@@ -2667,7 +2667,7 @@ fn strip_inline_text_attributes(text: &str) -> String {
 /// Known abbreviations whose trailing period should not be treated as a
 /// sentence boundary (e.g. "e.g.", "i.e.", "etc."). Compared case-insensitively
 /// against the token immediately preceding the terminator.
-const SENTENCE_ABBREVIATIONS: &[&str] = &[
+pub(crate) const SENTENCE_ABBREVIATIONS: &[&str] = &[
     "e.g", "i.e", "etc", "vs", "versus", "cf", "approx", "fig", "no", "vol", "pp", "ch", "sec",
     "ref", "eq", "al", "inc", "ltd", "co", "st", "dr", "mr", "mrs", "ms", "prof", "sr", "jr",
 ];

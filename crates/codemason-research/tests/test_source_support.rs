@@ -645,6 +645,162 @@ fn test_a_findings_own_words_stay_whole() {
     assert_eq!(shown_analyses(&after), ["Farmers gain [#1]."; 2]);
 }
 
+/// The rule for "source support" in a finding, sentence by sentence: on a line
+/// of its own, and after another sentence on the same line.
+#[test]
+fn test_made_up_scores_are_judged_by_the_sentence() {
+    const GOES: [bool; 2] = [true, true];
+    const STAYS: [bool; 2] = [false, false];
+    // Without a score, only a bold label that opens the line goes.
+    const GOES_AT_THE_START: [bool; 2] = [true, false];
+    let cases = [
+        // A score and no citation.
+        ("Source support: strong, 9/10", GOES),
+        ("Source support: strong (9/10)", GOES),
+        ("Source support is high, 9/10", GOES),
+        ("**Source support is strong** 9/10", GOES),
+        ("Source support: high (10/10)", GOES),
+        ("Source support (high): 9/10", GOES),
+        ("*Source support (high):* 10/10", GOES),
+        ("Source support for this finding: 10/10", GOES),
+        ("SOURCE SUPPORT: strong, 9 / 10", GOES),
+        ("Source support: strong, 9.5/10", GOES),
+        ("_Source support_: strong, 9 out of 10", GOES),
+        ("Source support: **9**/10", GOES),
+        ("Source support (high):\n\n9/10", GOES),
+        ("**Source support schemes** 9/10", GOES),
+        ("**Source support: 9/10**", GOES),
+        ("With nine sites, the source support is 9/10.", GOES),
+        // A score and a citation: only a plain label with its score.
+        ("Source support: 9/10 [#1].", GOES),
+        ("**Source support (high)** - 9.5/10. [#1]", GOES),
+        ("Source support rating 9/10 [#1][#2]", GOES),
+        (
+            "Source support for farmers fell, and 7/10 farms closed [#1].",
+            STAYS,
+        ),
+        (
+            "Source support schemes pay [#1]; 7/10 farmers agree [#1].",
+            STAYS,
+        ),
+        (
+            "Source support for farmers fell, and 7/10 farms closed. [#1]",
+            STAYS,
+        ),
+        ("Source support got 7/10 vs. 8/10 before [#1].", STAYS),
+        ("Source support reached 7/10\nfarms in the EU [#1].", STAYS),
+        ("Source support: 7/10 farms closed [#1].", STAYS),
+        // No score.
+        ("**Source support** 9 sites agree.", GOES_AT_THE_START),
+        (
+            "**Source support (high)** 9 sites agree.",
+            GOES_AT_THE_START,
+        ),
+        (
+            "**Source support rating** - 9 sites agree.",
+            GOES_AT_THE_START,
+        ),
+        ("**Source support (high):** 9 sites agree [#1].", STAYS),
+        ("**Source support** - 9 sites agree [#1].", STAYS),
+        ("**Source support**: 9 sites agree [#1].", STAYS),
+        ("**Source support** (SS) pays farmers [#1].", STAYS),
+        ("The plan (**source support**) is new [#1].", STAYS),
+        (
+            "The EU's **source support scheme** pays farmers [#1].",
+            STAYS,
+        ),
+        ("The EU's **source support scheme** pays farmers.", STAYS),
+        ("The EU's **source support** pays farmers [#1].", STAYS),
+        ("Farmers get **source support** [#1].", STAYS),
+        ("**Source support schemes** pay farmers [#1].", STAYS),
+        ("**Source support** pays farmers [#1].", STAYS),
+        ("The EU's **source support-based** plan is new.", STAYS),
+        (
+            "Source support 2024 programme pays farmers for turbines.",
+            STAYS,
+        ),
+        ("Source support: a 2024 programme pays farmers.", STAYS),
+        ("Source support: strong", STAYS),
+        ("Source support opened on 9/10/2024 for farmers.", STAYS),
+        ("Open source support is 5/10 here.", STAYS),
+    ];
+    let mut texts = Vec::new();
+    let mut expected = Vec::new();
+    for (text, goes) in cases {
+        for (before, goes) in ["Well.\n\n", "Well. "].into_iter().zip(goes) {
+            texts.push(format!("{before}{text}"));
+            expected.push(if goes {
+                "Well.".to_string()
+            } else {
+                format!("Well. {text}")
+            });
+        }
+    }
+    for (text, shown) in [
+        ("Well.\n\n- Source support: strong, 9.5/10", "Well."),
+        (
+            "Well.\n\n> 1. _Source support_: strong, 9 out of 10",
+            "Well.",
+        ),
+        // What the next sentence says is its own.
+        (
+            "Source support: strong, 9/10. Farmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        (
+            "**Source support: 10/10.** Farmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        (
+            "Source support: strong, 9/10\nFarmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        (
+            "**Source support: 9/10.** 4 independent sites agree [#1].",
+            "4 independent sites agree [#1].",
+        ),
+        (
+            "**Source support (high)**\nFarmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        ("Farmers gain\nSource support: strong, 9/10", "Farmers gain"),
+        // The value of a label can stand under it.
+        ("**Source support:**\n10/10", ""),
+        ("**Source support (high):**\n9 sites agree.", ""),
+        (
+            "**Source support:**\n\n9/10 farms closed [#1].",
+            "9/10 farms closed [#1].",
+        ),
+    ] {
+        texts.push(text.to_string());
+        expected.push(shown.to_string());
+    }
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let one_line = |text: &String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown: Vec<String> = shown_analyses(&texts).iter().map(one_line).collect();
+    let expected: Vec<String> = expected.iter().map(one_line).collect();
+    let wrong: Vec<_> = texts
+        .iter()
+        .zip(shown.iter().zip(&expected))
+        .filter(|(_, (shown, expected))| shown != expected)
+        .collect();
+    assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+}
+
+/// A bold label before the claim is no part of it.
+#[test]
+fn test_a_label_before_a_made_up_score_stays() {
+    let sources = vec![web("https://energy.gov/a", TURBINE)];
+    let plain = finding("Power", &format!("{TURBINE} [#1]"));
+    let text = format!("{plain}\n\n- **Power (2024):** Source support: strong, 9/10\n- It turns.");
+    let body = assemble_document(&doc(sources, vec![text])).body;
+    assert!(
+        body.contains("**Power (2024):**") && body.contains("It turns."),
+        "{body}"
+    );
+    assert!(!body.contains("9/10"), "{body}");
+}
+
 /// Only a score makes words without a bold label a support line.
 #[test]
 fn test_ordinary_text_about_source_support_stays() {

@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::contradiction::{ContradictionConfig, ContradictionEdge, opposing_claims};
+use crate::document::SENTENCE_ABBREVIATIONS;
 use crate::domain_filter::host_matches;
 use crate::polarity::cited_indices;
 use crate::recipe::evidence::{clean_value, fenced, site_of};
@@ -742,193 +743,326 @@ fn statement(finding: &str) -> String {
     out
 }
 
-/// `text` without anything that reads as a support line.
+/// `text` without the support scores that a model made up.
 ///
 /// A model that wrote one would put a score of its own beside the real one, so
 /// this is applied to a finding before the report adds the real line. A reader
-/// of the report uses it to leave the real line out. "Source support" is taken
-/// away, with the rest of its line, where
+/// of the report uses it to leave the real line out.
 ///
-/// - it opens the line, after list, quote or emphasis marks or the label of a
-///   paragraph, and a score out of ten comes anywhere after it, or it is bold;
-/// - it is a bold label in the middle of the line;
-/// - a score comes directly after it.
+/// Each sentence that names "source support" is judged on its own, by its plain
+/// text:
 ///
-/// A label alone on its line takes its value on the next one with it. What the
-/// finding goes on to say after a score stays when a citation or the text
-/// before it shows that it belongs to the finding. So does bold text in a cited
-/// sentence that is no label: "The **source support scheme** pays \[#1\]".
+/// - with a score out of ten and no citation, it goes;
+/// - with both, it goes only when it is no more than a label and its score;
+/// - without a score, it goes when it is a bold label that opens its line and
+///   has no citation. A label alone on its line takes its value along.
+///
+/// Every other sentence stays whole: to lose what a finding says is worse than
+/// to show an odd phrase.
 pub(crate) fn without_support_lines(text: &str) -> String {
+    /// Stands for a sentence that is taken out, until its line is tidied.
+    const CUT: char = '\0';
+
     let words = ClaimWords::get();
-    let mut out: Vec<String> = Vec::new();
-    let mut lines = text.split('\n').peekable();
-    while let Some(line) = lines.next() {
-        let mut line = line.to_string();
-        loop {
-            // Blank lines can stand before a score.
-            let mut below = lines.clone();
-            while below.next_if(|next| next.trim().is_empty()).is_some() {}
-            let scored_below = below.next_if(|next| words.opens_with_score(next)).is_some();
-            let Some(claim) = words.claim(&line, scored_below) else {
-                break;
-            };
-            line = claim.left;
-            if claim.alone && scored_below {
-                lines = below;
-            } else if claim.alone {
-                // INTENTIONAL: the value of the label is dropped.
-                let _ = lines.next_if(|next| {
-                    next.contains(char::is_alphanumeric)
-                        && !next.contains("**")
-                        && !next.contains("[#")
-                });
-            }
-        }
-        out.push(line);
+    if !words.names_support(&words.plain(text)) {
+        return text.to_string();
     }
-    out.join("\n")
+    let sentences = words.sentences(text);
+    let mut out = String::with_capacity(text.len());
+    let mut kept_to = 0;
+    for (sentence, goes) in sentences.iter().zip(words.judge(text, &sentences)) {
+        if goes {
+            out.push_str(&text[kept_to..sentence.start]);
+            out.push(CUT);
+            kept_to = sentence.end;
+        }
+    }
+    out.push_str(&text[kept_to..]);
+
+    let tidy = |line: &str| {
+        let mut parts = line.split(CUT);
+        let mut tidied = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            tidied.push_str(part.trim_start());
+        }
+        // A list or quote mark without its text.
+        if words.marks.is_match(&tidied) {
+            String::new()
+        } else {
+            tidied.trim_end().to_string()
+        }
+    };
+    let lines = out.split('\n').map(|line| {
+        if line.contains(CUT) {
+            tidy(line)
+        } else {
+            line.to_string()
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
-/// A made-up support line, or a part of a line that reads as one.
-struct Claim {
-    /// The line without it.
-    left: String,
-    /// Whether it was a label without a value.
-    alone: bool,
+/// Where a sentence is in a text, without list marks or a paragraph label.
+#[derive(Debug, Clone, Copy)]
+struct Sentence {
+    start: usize,
+    end: usize,
+    /// Whether it is the first of its line.
+    opens: bool,
 }
 
-/// The patterns that [`without_support_lines`] reads a line with.
+/// The patterns that [`without_support_lines`] reads a finding with. Those for
+/// plain text are for the result of [`ClaimWords::plain`].
 struct ClaimWords {
-    /// "Source support" itself.
-    phrase: Regex,
+    /// Raw: tags and signs of emphasis.
+    markup: Regex,
+    /// Raw: list, quote and heading marks and the label of a paragraph.
+    lead: Regex,
+    /// Raw: the end of a sentence, with closing marks and citations after it.
+    stop: Regex,
+    /// Raw: "Source support" as a bold label.
+    bold_label: Regex,
     /// Nothing but marks, and a list number.
     marks: Regex,
-    /// The label of a paragraph.
-    paragraph: Regex,
-    /// Marks that open what comes after the text.
-    opening: Regex,
-    /// Nothing but marks and words that belong to a score.
-    filler: Regex,
-    /// What follows "Source support" when that is a label. It has the group
-    /// `bare` when the bold text ends there and the sentence goes on.
-    label: Regex,
-    /// A score out of ten.
+    /// Plain: the words, with "open" in the group `open` when it is before them.
+    name: Regex,
+    /// Plain: the words as a label and nothing else.
+    alone: Regex,
+    /// Plain: the same with a colon and more.
+    named_value: Regex,
+    /// Plain: a score out of ten.
     score: Regex,
-    /// What a support line says after its score.
+    /// Plain: what a support line says after its score.
     sites: Regex,
 }
 
 impl ClaimWords {
     fn get() -> &'static Self {
-        // Markup, punctuation or space.
-        const GAP: &str = r"(?:</?[a-z]+>|&nbsp;|[\W_])";
-        const CLOSE: &str = r"(?:[*_]|</[a-z]+>)+";
-        const DASH: &str = r"(?:-(?:\W|$)|[\x{2013}\x{2014}])";
+        const NAME: &str = r"source[\s-]+support";
+        const QUALIFIERS: &str = r"(?:\s*(?:score|rating|level|\([^()]*\)))*";
         static WORDS: OnceLock<ClaimWords> = OnceLock::new();
         let regex = |pattern: &str| {
             let regex = Regex::new(&format!("(?i){pattern}"));
             regex.expect("valid regex") // no-panic-ok: constant regex
         };
         WORDS.get_or_init(|| Self {
-            phrase: regex(&format!("source{GAP}+support")),
-            marks: regex(&format!(r"^{GAP}*(?:\d+[.)])?{GAP}*$")),
-            paragraph: regex(r"^\*\*[^*]+:\*\*\s*"),
-            opening: regex(r"(?:[*_(\[]|<[a-z]+>|&nbsp;)+$"),
-            filler: regex(&format!(
-                r"^(?:{GAP}|\([^()]*\)|(?:score|rating|level|is|of|at)\b)*$"
-            )),
-            label: regex(&format!(
-                r"^(?:(?P<bare>{CLOSE}\s*(?-i:[a-z,;.\[]))|(?:\s*(?:score|rating|level|\([^()]*\)))*\s*(?:$|:|{DASH}|{CLOSE}))"
-            )),
-            score: regex(r"\d+(?:\.\d+)?[\s*_]*(?:/|out\s+of)[\s*_]*10(?:\b|_)"),
-            sites: regex(
-                r"^[*_.)\]]*(?:\s*\d+ independent sites?\b[^.]*\.)?(?:\s*(?:no|a) conflicting source[^.]*\.)?\s*",
+            markup: regex(r"</?[a-z][^<>]*>|[*~`\\]"),
+            lead: regex(r"^\s*(?:(?:[-+*]|#{1,6}|\d+[.)])\s+|>\s*)*(?:\*\*[^*]+(?::\*\*|\*\*:)\s*)?"),
+            stop: regex(
+                r#"[.!?]+(?:[*_)\]"'`]|</[a-z]+>)*(?:[ \t]*\[#\d+\??\][.!?]?)*(?:[*_)]|</[a-z]+>)*"#,
             ),
+            bold_label: regex(&format!(
+                r"^[*_\s]*?(?:\*\*|__|<b>|<strong>)(?:[*_\s]|&nbsp;|<[a-z]+>)*source(?:[\s*_-]|&nbsp;)+support{QUALIFIERS}\s*(?:$|:|-(?:\W|$)|[\x{{2013}}\x{{2014}}*_]|</)"
+            )),
+            marks: regex(r"^\W*(?:\d+[.)])?\W*$"),
+            name: regex(&format!(r"(?P<open>\bopen[\s-]+)?\b{NAME}\b")),
+            alone: regex(&format!(r"^\W*{NAME}{QUALIFIERS}\W*$")),
+            named_value: regex(&format!(r"^\W*{NAME}\b[^:]*:")),
+            score: regex(r"\d+(?:\.\d+)?\s*(?:/|out\s+of)\s*10\b"),
+            sites: regex(r"^\W*(?:\d+ independent sites?|(?:no|a) conflicting source)\b"),
         })
     }
 
-    /// The first score out of ten in `text`. A date like 9/10/2024 has none.
-    fn score_in<'t>(&self, text: &'t str) -> Option<regex::Match<'t>> {
-        self.score.find_iter(text).find(|score| {
-            !text[..score.start()].ends_with('/') && !text[score.end()..].starts_with('/')
+    /// `raw` as a reader sees it, without markup.
+    fn plain(&self, raw: &str) -> String {
+        let text = raw.replace("&nbsp;", " ").replace('\u{a0}', " ");
+        self.markup.replace_all(&text, "").replace('_', " ")
+    }
+
+    /// Whether `plain` names source support. "Open source support" is something
+    /// else.
+    fn names_support(&self, plain: &str) -> bool {
+        self.name
+            .captures_iter(plain)
+            .any(|found| found.name("open").is_none())
+    }
+
+    /// Whether `plain` begins a new statement with the words, in a case that
+    /// the middle of a sentence does not have.
+    fn starts_with_name(&self, plain: &str) -> bool {
+        let plain = plain.trim_start_matches(|c: char| !c.is_alphanumeric());
+        plain.starts_with('S') && self.name.find(plain).is_some_and(|name| name.start() == 0)
+    }
+
+    /// The first score out of ten in `plain`. A date like 9/10/2024 has none.
+    fn score_in<'t>(&self, plain: &'t str) -> Option<regex::Match<'t>> {
+        self.score.find_iter(plain).find(|score| {
+            !plain[..score.start()].ends_with('/') && !plain[score.end()..].starts_with('/')
         })
     }
 
-    /// Whether `line` has a score behind nothing but marks.
-    fn opens_with_score(&self, line: &str) -> bool {
-        self.score_in(line)
-            .is_some_and(|score| self.marks.is_match(&line[..score.start()]))
+    /// Whether `plain` is the label with a score and nothing else but citations.
+    fn is_scored_label(&self, plain: &str) -> bool {
+        static CITATION: OnceLock<Regex> = OnceLock::new();
+        let citation = CITATION.get_or_init(|| {
+            Regex::new(r"\[#\d+\??\]").expect("valid regex") // no-panic-ok: constant regex
+        });
+        self.score_in(plain).is_some_and(|score| {
+            let rest = citation.replace_all(&plain[score.end()..], "");
+            self.alone.is_match(&plain[..score.start()]) && !rest.contains(char::is_alphanumeric)
+        })
     }
 
-    /// Whether bold text opens at the end of `before`, with only marks in it.
-    fn opens_bold(&self, before: &str) -> bool {
-        let tag = before.to_ascii_lowercase();
-        let tag = tag.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '>');
-        tag.ends_with("<b>")
-            || tag.ends_with("<strong>")
-            || ["**", "__"].iter().any(|mark| {
-                // Every second mark closes a label.
-                before.matches(mark).count() % 2 == 1
-                    && before
-                        .rfind(mark)
-                        .is_some_and(|at| self.marks.is_match(&before[at..]))
-            })
-    }
-
-    /// The first made-up claim in `line`. `scored_below` says whether the next
-    /// text under it opens with a score.
-    fn claim(&self, line: &str, scored_below: bool) -> Option<Claim> {
-        self.phrase.find_iter(line).find_map(|phrase| {
-            let (before, tail) = (&line[..phrase.start()], &line[phrase.end()..]);
-            // "Resource support" and "source supporting" are other words.
-            if before.ends_with(char::is_alphanumeric) || tail.starts_with(char::is_alphanumeric) {
-                return None;
+    /// Which of the `sentences` of `text` are made-up claims.
+    fn judge(&self, text: &str, sentences: &[Sentence]) -> Vec<bool> {
+        let raw = |at: usize| &text[sentences[at].start..sentences[at].end];
+        let plain: Vec<String> = (0..sentences.len()).map(|at| self.plain(raw(at))).collect();
+        let cited = |at: usize| plain[at].contains("[#");
+        let mut goes = vec![false; sentences.len()];
+        for at in 0..sentences.len() {
+            if !self.names_support(&plain[at]) {
+                continue;
             }
-            let paragraph = self.paragraph.find(line).map_or(0, |label| label.end());
-            // The label can be the phrase itself.
-            let paragraph = if paragraph <= before.len() {
-                paragraph
-            } else {
-                0
+            let scored = self.score_in(&plain[at]).is_some();
+            let label = sentences[at].opens && self.bold_label.is_match(raw(at));
+            goes[at] |= match (scored, cited(at)) {
+                (true, false) => true,
+                (true, true) => self.is_scored_label(&plain[at]),
+                (false, false) => label,
+                (false, true) => false,
             };
-            let (paragraph, before) = before.split_at(paragraph);
-            let opens = self.marks.is_match(before);
-            let bold = self.opens_bold(&line[..phrase.start()]);
-
-            let score = self.score_in(tail);
-            let direct = score.is_some_and(|score| self.filler.is_match(&tail[..score.start()]));
-            let alone = score.is_none() && self.filler.is_match(tail);
-            let label = self.label.captures(tail);
-            let is_label = label.is_some();
-            let bare = label.is_some_and(|label| label.name("bare").is_some());
-            let sentence = tail.contains("[#") && !direct && (!is_label || bare);
-
-            let claims = if opens {
-                score.is_some() || (bold && !sentence) || (alone && scored_below)
-            } else if bold {
-                direct || (is_label && !sentence)
-            } else {
-                // "Open source support" is something else.
-                let before = before.trim_end_matches(|c: char| !c.is_alphanumeric());
-                direct && !before.to_lowercase().ends_with("open")
-            };
-            if !claims {
-                return None;
+            let mut next = at + 1;
+            if scored {
+                // The rest of a copied support line.
+                while goes[at]
+                    && next < sentences.len()
+                    && !cited(next)
+                    && self.sites.is_match(&plain[next])
+                {
+                    goes[next] = true;
+                    next += 1;
+                }
+            } else if next < sentences.len() && !cited(next) && self.alone.is_match(&plain[at]) {
+                let opens_with_score = self
+                    .score_in(&plain[next])
+                    .is_some_and(|score| self.marks.is_match(&plain[next][..score.start()]));
+                let gap = &text[sentences[at].end..sentences[next].start];
+                let is_under = sentences[next].opens && gap.trim_matches(' ') == "\n";
+                if opens_with_score || (goes[at] && is_under) {
+                    goes[at] = true;
+                    goes[next] = true;
+                }
             }
-
-            let own_text = !opens || !paragraph.is_empty();
-            let rest = score.map_or("", |score| {
-                let rest = &tail[score.end()..];
-                &rest[self.sites.find(rest).map_or(0, |sites| sites.end())..]
-            });
-            let cited = rest.contains("[#");
-            let left = if own_text || cited {
-                let rest = if direct || cited { rest } else { "" };
-                format!("{paragraph}{}{rest}", self.opening.replace(before, ""))
-            } else {
-                String::new()
-            };
-            Some(Claim { left, alone })
-        })
+        }
+        goes
     }
+
+    /// The sentences of `text`. One can go on over the end of a line, but not
+    /// over a blank line, a list mark or a label.
+    fn sentences(&self, text: &str) -> Vec<Sentence> {
+        let mut found: Vec<Sentence> = Vec::new();
+        // The start of the sentence at hand, and whether it opens its line.
+        let mut current: Option<(usize, bool)> = None;
+        let mut close = |current: &mut Option<(usize, bool)>, end: usize| {
+            if let Some((start, opens)) = current.take() {
+                let end = start + text[start..end].trim_end().len();
+                found.push(Sentence { start, end, opens });
+            }
+        };
+        let mut line_start = 0;
+        for line in text.split('\n') {
+            let line_end = line_start + line.len();
+            let lead = self.lead_of(line);
+            let body = line_start + lead;
+            let is_plain_line = line[..lead].trim().is_empty();
+            if line.trim().is_empty()
+                || !is_plain_line
+                || current.is_some_and(|(start, opens)| {
+                    self.ends_at_line(&text[start..line_start], opens, &text[body..line_end])
+                })
+            {
+                close(&mut current, line_start);
+            }
+            if current.is_none() && body < line_end {
+                current = Some((body, true));
+            }
+            for stop in self.stop.find_iter(&text[body..line_end]) {
+                let (stop_start, stop_end) = (body + stop.start(), body + stop.end());
+                let Some((start, _)) = current else { break };
+                if self.is_end(&text[start..stop_start], &text[stop_end..]) {
+                    close(&mut current, stop_end);
+                    let next = stop_end + line_indent(&text[stop_end..line_end]);
+                    current = (next < line_end).then_some((next, false));
+                }
+            }
+            line_start = line_end + 1;
+        }
+        close(&mut current, text.len());
+        found
+    }
+
+    /// The length of the marks and the paragraph label that `line` starts with.
+    fn lead_of(&self, line: &str) -> usize {
+        let lead = self.lead.find(line).map_or(0, |lead| lead.end());
+        if self.names_support(&self.plain(&line[..lead])) {
+            // The label is the claim itself: only the marks before it count.
+            let label = line[..lead]
+                .rfind("**")
+                .and_then(|end| line[..end].rfind("**"));
+            label.unwrap_or(0)
+        } else {
+            lead
+        }
+    }
+
+    /// Whether the sentence `so_far` ends with its line, without a full stop,
+    /// when `next` is the line under it.
+    fn ends_at_line(&self, so_far: &str, opens: bool, next: &str) -> bool {
+        let next = self.plain(next);
+        if self.starts_with_name(&next) {
+            return true;
+        }
+        let plain = self.plain(so_far);
+        if self.alone.is_match(&plain) && opens && self.bold_label.is_match(so_far) {
+            return true;
+        }
+        let scored = self.is_scored_label(&plain)
+            || (self.named_value.is_match(&plain) && self.score_in(&plain).is_some());
+        scored && starts_upper(&next)
+    }
+
+    /// Whether a sentence ends at a stop between `before` and `after`.
+    fn is_end(&self, before: &str, after: &str) -> bool {
+        if after.trim().is_empty() {
+            return true;
+        }
+        // Not inside a number, a name or an address.
+        if !after.starts_with(char::is_whitespace) {
+            return false;
+        }
+        let after = self.plain(
+            after
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or(""),
+        );
+        let named = self
+            .name
+            .find(&after)
+            .is_some_and(|name| !after[..name.start()].contains(char::is_alphanumeric));
+        if named {
+            return true;
+        }
+        let word = before.split_whitespace().next_back().unwrap_or_default();
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let is_initial = word.len() == 1 && word.starts_with(|c: char| c.is_ascii_uppercase());
+        let goes_on = after
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .is_none_or(char::is_lowercase);
+        !(goes_on
+            || (is_initial && starts_upper(&after))
+            || SENTENCE_ABBREVIATIONS.contains(&word.to_lowercase().as_str()))
+    }
+}
+
+/// Whether the first letter or digit of `plain` is a capital letter.
+fn starts_upper(plain: &str) -> bool {
+    let first = plain.chars().find(|c| c.is_alphanumeric());
+    first.is_some_and(char::is_uppercase)
+}
+
+/// The length of the space at the start of `text`.
+fn line_indent(text: &str) -> usize {
+    text.len() - text.trim_start().len()
 }
