@@ -18,7 +18,7 @@ Each stage leaves `main` working and can be its own pull request.
 |---|---|---|
 | A. Base | 1-5 | Depth is real for Report; types parse and are recorded |
 | B. Comparison | 6-9 | `/research create ... --type compare` end to end |
-| C. Tracker | 10-12 | `--type track`, newsletters, schedules |
+| C. Tracker | 10-12b | `--type track`, newsletters, schedules, a report turned into a tracker |
 | D. Screens | 13-18 | Create, review, card, viewer, list |
 | E. Finish | 19-20 | HTTP, docs, live check |
 
@@ -595,6 +595,38 @@ Also: `test_new_value_is_changed_with_before_and_after`; `test_ended_stays_in_th
 - [ ] **Step 4: Run to pass**
 - [ ] **Step 5: Commit** - `feat(research): newsletters in schedules and export`
 
+### Task 12b: Turn a report into a tracker
+
+Added on 2026-12-23 at the user's request. Spec section 8.6.
+
+**Files:**
+- Create: research `recipe/track/baseline.rs`
+- Modify: research `cli.rs` (`Update`), `run_request.rs`, `recipe/track/run.rs`, `manager.rs`, `io.rs`; app-core `app/research.rs`; `src/cli.rs`
+- Test: research `tests/test_recipe_track_from_report.rs`; app-core `tests/test_research_run_lifecycle.rs`
+
+**Interfaces:**
+- Consumes: Tasks 9 to 12
+- Produces: `Update { name, track: Option<TrackFrom> }` with `struct TrackFrom { properties: Vec<String>, no_review: bool }`; `ResearchRunRequest::into_tracker(self, from: &TrackFrom) -> (Self, Vec<String>)`, the second value naming the dropped options
+
+- [ ] **Step 1: Write the failing tests** (stub web, scripted model):
+
+  - `test_a_report_becomes_the_first_edition` - the snapshot has the report's date, and the same run writes a newsletter
+  - `test_the_baseline_searches_and_fetches_nothing`
+  - `test_the_baseline_has_no_item_limit`; `test_the_baseline_ignores_the_span`
+  - `test_a_later_day_keeps_the_report_file`; `test_the_same_day_copies_the_report_first`
+  - `test_the_copy_is_never_the_current_report` - open, search, list and export
+  - `test_a_stopped_or_failed_conversion_leaves_a_report` - type, command and bytes; the next plain update still runs a report, and a second conversion works
+  - `test_later_updates_and_schedules_run_the_tracker`
+  - `test_report_only_options_are_dropped_and_named`
+  - `test_a_report_without_page_text_is_refused_before_any_ask`
+  - `test_other_type_changes_are_refused`; `test_type_track_on_a_tracker_is_an_update`
+  - `test_the_first_newsletter_names_the_report`
+
+- [ ] **Step 2: Run to fail**
+- [ ] **Step 3: Implement.** Write the baseline snapshot in the write stage, before the newsletter, so that a stop writes nothing. After a crash between the two, the next conversion finds the snapshot and goes on from it.
+- [ ] **Step 4: Run to pass**, then the whole research crate once.
+- [ ] **Step 5: Commit** - `feat(research): turn a report into a tracker`
+
 ---
 
 ## Stage D: Screens
@@ -705,7 +737,7 @@ pub fn research_review_decide(&mut self, name: &str, decision: ReviewDecision);
 
 - [ ] **Step 1: Write the failing tests**: `test_row_type_from_frontmatter`; `test_old_items_are_reports_even_competitive_ones`; `test_tracker_row_shows_last_counts`; `test_type_chips_filter_the_list`
 - [ ] **Step 2: Run to fail**
-- [ ] **Step 3: Implement** spec 9.5. Counts come from `counts:` in the newest `UPDATE` file's frontmatter, which Task 11's `render_update` writes.
+- [ ] **Step 3: Implement** spec 9.5, and a "Track changes" action on a finished Report's row that runs spec 8.6 (`test_track_changes_is_offered_on_reports_only`). Counts come from `counts:` in the newest `UPDATE` file's frontmatter, which Task 11's `render_update` writes.
 - [ ] **Step 4: Run to pass**
 - [ ] **Step 5: Commit** - `feat(gui): research types in the list`
 
@@ -719,7 +751,7 @@ pub fn research_review_decide(&mut self, name: &str, decision: ReviewDecision);
 - Modify: server `src/routes/research.rs`; `SPEC.md` section 11, `QUICKSTART.md`, `GUI-QUICKSTART.md`, `CHANGELOG.md`, `docs/howtos/research.md`
 - Test: server `tests/test_research_routes.rs`
 
-- [ ] **Step 1: Write the failing tests**: `test_create_accepts_type_alternatives_and_properties`; `test_max_age_applies_to_every_type`; `test_create_refuses_a_report_only_field_with_400`; `test_recipe_events_reach_the_stream`
+- [ ] **Step 1: Write the failing tests**: `test_create_accepts_type_alternatives_and_properties`; `test_max_age_applies_to_every_type`; `test_create_refuses_a_report_only_field_with_400`; `test_recipe_events_reach_the_stream`; `test_put_with_type_track_converts_a_report`
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Implement** through `recipe_options` (Task 3), then update the documents. The changelog states the two changes to old items: a recorded `--depth shallow` does a smaller run, and a recorded `--depth deep` may search for 10 minutes.
 - [ ] **Step 4: Run to pass**, and `python3 scripts/check-doc-links.py`

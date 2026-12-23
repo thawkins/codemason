@@ -340,6 +340,40 @@ extra model call. The Report tab, Ask and export work on it.
 | Stopped by you | Nothing is written. |
 | The newest snapshot cannot be read | The run stops and names the file. It does not start over as a first edition. |
 
+### 8.6 Turning a report into a tracker
+
+Added on 2026-12-23 at the user's request.
+
+`/research update <name> --type track` makes a finished Report the starting edition of
+a tracker, in the same item.
+
+1. **Agree what to watch**, as on any first run, with the pause for your check.
+2. **Read the report's own pages.** Items are extracted from the page texts saved in
+   `sources/`, with the usual quotes. Nothing is searched or fetched for this step. The
+   result is a snapshot dated the day of the report.
+3. **Run as a second edition.** Search, re-check, compare and write as usual, so this run
+   already writes a newsletter. It says "Compared with the report of 1 December 2026."
+
+Rules:
+
+- No limit on items applies to step 2: an item left out there would be Added later,
+  falsely. `--age` does not apply to it either.
+- Topic, depth, `--age`, site filters, models and tags carry over from the report. Options
+  only a report has are dropped, and the run's log names them. `--property` and
+  `--no-review` can be given with `--type track`.
+- The report is kept. A run on a later day writes a new `RESEARCH-<date>.md` beside it. A
+  run on the same day first copies the report to `REPORT-<date>.md`, which is never
+  overwritten and never taken for the item's current report.
+- Until the first newsletter is written the item stays a Report. A stopped or failed run
+  leaves its type, its report and its recorded command as they were.
+- After it, `/research update <name>` and schedules run the tracker.
+- A report with no saved web page text, or from which no item can be read, is refused with
+  the advice to start a tracker under a new name.
+- Only Report to Tracker is possible. Any other change of type is refused. `--type track`
+  on a tracker is an ordinary update.
+- The first newsletter can list as Added something the report's pages did not state
+  plainly. It says so in one line.
+
 ## 9. Screens
 
 All built from `codemason_gui::material`. The new parts are a choice card
@@ -502,6 +536,7 @@ Everything stays in `research/<name>/`.
 | `plan.json` | - | approved list and properties | what to watch | no: written once, when the list is settled, with or without a review |
 | `COMPARISON-<date>.json` | - | cells, quotes, scores | - | same day only |
 | `SNAPSHOT-<edition>.json` | - | - | every item | never |
+| `REPORT-<date>.md` | - | - | the report it began as, when turned into a tracker the same day | never |
 | `UPDATE-<edition>.md` | - | - | newsletter | never |
 
 - An edition is the date, then `-2`, `-3` for more runs that day. Order is by date
@@ -519,7 +554,7 @@ Everything stays in `research/<name>/`.
 /research create <name> <topic> [--type report|compare|track]
                  [--depth shallow|standard|deep] [--age <span>]
                  [--alternative <name>]... [--property <text>]... [--no-review]
-/research update <name>
+/research update <name> [--type track [--property <text>]... [--no-review]]
 /research export <name> [--format pdf|docx|html] [--update]
 ```
 
@@ -608,7 +643,7 @@ These were not discussed. Change any of them at approval.
 - "Top" means *most often recommended* when the prompt does not say.
 - At most 12 alternatives, and 50% coverage to be recommended.
 - `/research update` keeps a comparison's approved list.
-- The first tracker run produces no newsletter.
+- The first tracker run produces no newsletter, unless it starts from a report (8.6).
 - A tracker watches at most five details per item, and never drops an earlier item.
 - `--age` is a span counted back from each run, not a pair of fixed dates. A tracker still
   re-reads its earlier items' own pages when they are older than the span.
