@@ -13,7 +13,8 @@ use crate::analysis::{
 };
 use crate::cite_checker::{CitationCheckResult, check_citations, mark_unsupported_citations};
 use crate::contradiction::{
-    ContradictionGraph, build_contradiction_graph, build_contradiction_graph_with,
+    ContradictionConfig, ContradictionGraph, build_contradiction_graph,
+    build_contradiction_graph_with,
 };
 use crate::corpus_critic::{GapFetchResult, build_corpus_critic};
 use crate::digest::{build_evidence_digest, build_triple_draft};
@@ -393,23 +394,23 @@ impl ResearchSession {
     /// report. The run's model is asked at most once.
     ///
     /// # Arguments
-    /// * `config` - supplies the contradiction dimensions.
     /// * `observer` - shows the ask on the progress card.
     /// * `sources` - the sources that the report cites.
-    /// * `contradictions` - whether the run looked for contradictions.
+    /// * `findings` - the findings as the report shows them.
+    /// * `contradictions` - how the run looked for contradictions, if it did.
     ///
     /// # Errors
     /// [`crate::manager::ResearchError::Cancelled`] when the run was stopped. A failed ask is
     /// a note in the result.
     pub(super) async fn support_inputs(
         &self,
-        config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
         sources: &[Source],
-        contradictions: bool,
+        findings: &[String],
+        contradictions: Option<ContradictionConfig>,
     ) -> crate::manager::Result<SupportInputs> {
         let model = self.recipe_model(observer.clone()).ok(); // INTENTIONAL: the rules do without
-        let pages = SitePage::of_sources(sources);
+        let pages = SitePage::of_sources(sources, findings);
         let (site_types, note) = site_types(model.as_ref(), &pages).await;
         if self
             .cancel
@@ -421,8 +422,7 @@ impl ResearchSession {
         Ok(SupportInputs {
             site_types,
             note,
-            contradictions: contradictions
-                .then(|| config.analysis.contradiction.clone().unwrap_or_default()),
+            contradictions,
         })
     }
 
@@ -946,7 +946,7 @@ impl ResearchSession {
             evaluation_scorecard: None,
             provider_stats: None,
             time_span: state.age_window.map(|window| window.describe()),
-            // Set by the caller, which has the site types.
+            // Set by the caller, once the findings are final.
             support: SupportInputs::default(),
         }
     }

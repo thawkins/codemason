@@ -505,17 +505,19 @@ it, so the same pages and site types always give the same score:
 - Government, academic and standards sites weigh the most, then news and
   specialist sites, then companies. Blogs, forums and unknown sites weigh the
   least. One blog gives 1, one government site 5, three news sites 7.
-- A source that says the opposite of the finding takes off 2, but never below 1.
-  The line mentions conflicts only when the run looked for contradictions.
+- A source about the same subject that says the opposite takes off 2, but never
+  below 1. The line mentions conflicts only when the run looked for
+  contradictions.
 - A finding without such a page has no score. The line then says
   `Project files only.` or `No cited web page covers this finding.`
 
 Rules settle the type of clear sites, such as `.gov`, `.gov.uk` and `.edu`. The
 model sorts the rest in one request per run, from the site names and page titles
-only. The `Site type` column of the References Index shows every site's type, so
-you can check them. If that request fails, the remaining sites count as
-unknown and the report says so, under Data Quality & Consistency or, in formats
-without that section, above the findings.
+only, and for the 60 most cited of them at most. The `Site type` column of the
+References Index shows every site's type, so you can check them. If that request
+fails or leaves sites out, those sites count as unknown and the report says so,
+under Data Quality & Consistency or, in formats without that section, above the
+findings.
 
 **Cloaking source URLs.** Pass `--url-cloak` to write the report's source
 URLs as defanged plain text instead of clickable links. The transformation

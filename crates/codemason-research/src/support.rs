@@ -125,42 +125,53 @@ impl SiteType {
     }
 }
 
-/// Ends of host names that only governments can register.
-///
-/// National forms are written out: in a country without such a reserved name,
-/// `gov.<country>` is a site that anyone can own.
+/// Ends of host names that only governments can register. See also
+/// [`NATIONAL_GOVERNMENTS`].
 const OFFICIAL_HOSTS: &[&str] = &[
     "gov",
     "mil",
     "int",
     "europa.eu",
-    "gov.uk",
-    "gov.au",
-    "gov.br",
-    "gov.cn",
-    "gov.hk",
-    "gov.ie",
-    "gov.il",
-    "gov.in",
-    "gov.it",
-    "gov.pl",
-    "gov.pt",
-    "gov.sg",
-    "gov.tr",
-    "gov.tw",
-    "gov.ua",
-    "gov.za",
     "govt.nz",
+    "gub.uy",
     "gc.ca",
-    "gouv.fr",
-    "gob.es",
-    "gob.mx",
-    "gob.ar",
-    "go.jp",
-    "go.kr",
     "admin.ch",
     "bund.de",
 ];
+
+/// The word that a country reserves for its government directly before its own
+/// ending, with the countries that do, as in `gov.uk`.
+///
+/// The countries are written out because the word alone proves nothing: anyone
+/// can own `gov.de` or `go.de`, and `go.it` is a region. These are the ones
+/// whose registry reserves the name, from the ICANN part of the Public Suffix
+/// List.
+const NATIONAL_GOVERNMENTS: &[(&str, &str)] = &[
+    (
+        "gov",
+        "ac ae af al ao ar as au az ba bb bd bf bh bm bn br bs bt bw by bz cd cl \
+         cm cn co cy cz dm do dz ec ee eg et fj gd ge gh gi gn gr gu gy hk ie il \
+         in io iq ir it jo kg kh ki km kn kp kw kz la lb lc lk lr ls lt lv ly ma \
+         me mg mk ml mn mo mr ms mu mv mw my mz na ng nr om ph pk pl pn pr ps pt \
+         pw py qa rs rw sa sb sc sd sg sh sl so ss sx sy tj tl tm tn to tr tt tw \
+         ua ug uk vc ve vn ws ye za zm zw",
+    ),
+    ("gob", "ar bo cl cu do ec es gt hn mx ni pa pe pk sv ve"),
+    ("gouv", "ci fr ht km ml sn"),
+    ("go", "cr id jp ke kr th tj tz ug"),
+];
+
+/// Whether `site` ends in a name of [`NATIONAL_GOVERNMENTS`].
+fn is_national_government(site: &str) -> bool {
+    let mut labels = site.rsplit('.');
+    let (Some(country), Some(word)) = (labels.next(), labels.next()) else {
+        return false;
+    };
+    NATIONAL_GOVERNMENTS
+        .iter()
+        .filter(|(reserved, _)| *reserved == word)
+        .any(|(_, countries)| countries.split(' ').any(|code| code == country))
+}
 
 /// Ends of host names of universities, and hosts of peer-reviewed work.
 const ACADEMIC_HOSTS: &[&str] = &[
@@ -222,6 +233,7 @@ pub fn site_type_by_rule(site: &str) -> Option<SiteType> {
         .into_iter()
         .find(|(hosts, _)| hosts.iter().any(|host| host_matches(&site, host)))
         .map(|(_, kind)| kind)
+        .or_else(|| is_national_government(&site).then_some(SiteType::Official))
 }
 
 /// The type of `site` in `types`, else by rule, else unknown.
@@ -241,18 +253,27 @@ pub struct SitePage {
     pub site: String,
     /// The page's title, as the page has it.
     pub title: String,
+    /// How many statements cite the page: the most cited sites are asked about
+    /// first.
+    pub cited: usize,
 }
 
 impl SitePage {
-    /// The web pages among `sources`.
+    /// The web pages among `sources`, which `findings` cite as `[#n]`.
     #[must_use]
-    pub fn of_sources(sources: &[Source]) -> Vec<Self> {
+    pub fn of_sources(sources: &[Source], findings: &[String]) -> Vec<Self> {
+        let cited: Vec<usize> = findings
+            .iter()
+            .flat_map(|finding| cited_indices(finding))
+            .collect();
         sources
             .iter()
-            .filter(|source| matches!(source, Source::Web { .. }))
-            .map(|source| Self {
+            .enumerate()
+            .filter(|(_, source)| matches!(source, Source::Web { .. }))
+            .map(|(at, source)| Self {
                 site: site_of(source.path_or_url()),
                 title: source.title().to_string(),
+                cited: cited.iter().filter(|n| **n == at + 1).count(),
             })
             .collect()
     }
@@ -261,6 +282,9 @@ impl SitePage {
 /// The most titles of one site that the model is shown.
 const TITLES_PER_SITE: usize = 2;
 
+/// The most sites that one ask lists, which keeps its size within bounds.
+const SITES_PER_ASK: usize = 60;
+
 /// The note of a run whose ask failed.
 const ASK_FAILED: &str = "Source support: the model could not sort the sites by type. Sites that \
                           no rule covers count as unknown, which lowers the scores.";
@@ -268,9 +292,10 @@ const ASK_FAILED: &str = "Source support: the model could not sort the sites by 
 /// The type of every site in `pages`: by rule where one applies, else as the
 /// model says in one ask for all of them.
 ///
-/// A site the model does not answer for is unknown, and so is one it gives two
-/// different types. Without a model, or when the ask fails, that is every site
-/// that no rule covers.
+/// The ask lists the 60 most cited sites, and sites that are cited equally often
+/// by name. A site it leaves out or that the model does not answer for is
+/// unknown, and so is one that gets two different types. Without a model, or
+/// when the ask fails, that is every site that no rule covers.
 ///
 /// A stopped run ends the ask at once and gives the same result as a failed
 /// one: the caller must check for the stop itself.
@@ -280,20 +305,21 @@ const ASK_FAILED: &str = "Source support: the model could not sort the sites by 
 /// * `pages` - the pages of the run. Those without a site are left out.
 ///
 /// # Returns
-/// The types, and a note for the report when the ask failed.
+/// The types, and a note for the report when the ask failed or left sites out.
 pub async fn site_types(
     model: Option<&RecipeModel>,
     pages: &[SitePage],
 ) -> (BTreeMap<String, SiteType>, Option<String>) {
     let mut types = BTreeMap::new();
-    let mut open: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut open: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
     for page in pages.iter().filter(|page| !page.site.is_empty()) {
         if let Some(kind) = site_type_by_rule(&page.site) {
             types.insert(page.site.clone(), kind);
             continue;
         }
         types.insert(page.site.clone(), SiteType::Unknown);
-        let titles = open.entry(&page.site).or_default();
+        let (cited, titles) = open.entry(&page.site).or_default();
+        *cited += page.cited;
         let title = clean_value(&page.title);
         if titles.len() < TITLES_PER_SITE && !title.is_empty() && !titles.contains(&title) {
             titles.push(title);
@@ -302,12 +328,19 @@ pub async fn site_types(
     let Some(model) = model.filter(|_| !open.is_empty()) else {
         return (types, None);
     };
+    // A stable sort: sites with the same count stay in the order of their names.
+    let mut open: Vec<(&str, (usize, Vec<String>))> = open.into_iter().collect();
+    open.sort_by_key(|(_, (cited, _))| std::cmp::Reverse(*cited));
+    let left_out = open.len().saturating_sub(SITES_PER_ASK);
+    open.truncate(SITES_PER_ASK);
 
     // Cleaned texts have no line breaks, so no title can add a line of its own.
     let lines = open
         .iter()
         .enumerate()
-        .map(|(at, (site, titles))| format!("{at}: {} | {}", clean_value(site), titles.join(" | ")))
+        .map(|(at, (site, (_, titles)))| {
+            format!("{at}: {} | {}", clean_value(site), titles.join(" | "))
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let system = format!("You sort websites by the kind of publisher behind them. {REPLY_RULES}");
@@ -339,7 +372,7 @@ pub async fn site_types(
             return (types, Some(ASK_FAILED.to_string()));
         }
     };
-    let sites: Vec<&str> = open.into_keys().collect();
+    let sites: Vec<&str> = open.into_iter().map(|(site, _)| site).collect();
     let mut answers: BTreeMap<&str, SiteType> = BTreeMap::new();
     for entry in &reply {
         let site = entry.get("site").and_then(index);
@@ -360,7 +393,18 @@ pub async fn site_types(
     for (site, kind) in answers {
         types.insert(site.to_string(), kind);
     }
-    (types, None)
+    let note = (left_out > 0).then(|| {
+        let (sites, they) = if left_out == 1 {
+            ("site was", "It counts")
+        } else {
+            ("sites were", "They count")
+        };
+        format!(
+            "Source support: {left_out} {sites} not sorted by type, because the run asks about \
+             {SITES_PER_ASK} at most. {they} as unknown."
+        )
+    });
+    (types, note)
 }
 
 /// The words of a run of text that [`TextPrint`] takes together.
@@ -579,9 +623,19 @@ impl<'a> ReportSupport<'a> {
         let words = KeywordVerifier::words(&statement);
         let mut cited = cited_indices(finding);
         cited.retain(|n| *n <= self.sources.len());
-        for n in &cited {
+        // The other side of a contradiction need not be cited.
+        let about: Vec<&ContradictionEdge> = self
+            .opposing
+            .iter()
+            .flatten()
+            .filter(|edge| self.speaks_of(&statement, edge))
+            .collect();
+        let ends = about
+            .iter()
+            .flat_map(|edge| [edge.claim_a.source_index, edge.claim_b.source_index]);
+        for n in cited.iter().copied().chain(ends) {
             let body = self.sources[n - 1].body().unwrap_or_default();
-            self.read.entry(*n).or_insert_with(|| {
+            self.read.entry(n).or_insert_with(|| {
                 let words = KeywordVerifier::words(body).into_iter().collect();
                 (words, TextPrint::of(body))
             });
@@ -608,10 +662,12 @@ impl<'a> ReportSupport<'a> {
                 })
             })
             .collect();
-        let conflict = self.opposing.as_ref().map(|opposing| {
-            opposing.iter().any(|edge| {
+        // Both sides must cover the finding: a page about something else can use
+        // an opposite word too.
+        let conflict = self.opposing.as_ref().map(|_| {
+            about.iter().any(|edge| {
                 let ends = [edge.claim_a.source_index, edge.claim_b.source_index];
-                ends.iter().any(|n| covering.contains(n)) && self.speaks_of(&statement, edge)
+                ends.iter().any(|n| covering.contains(n)) && ends.iter().all(covers)
             })
         });
         match support(&pages, false, conflict) {
@@ -686,39 +742,44 @@ fn statement(finding: &str) -> String {
     out
 }
 
+/// Markup, punctuation or space, on one line.
+const GAP: &str = r"(?:</?[a-z]+>|&nbsp;|[\W_&&[^\n]])";
+
+/// A score out of ten.
+const SCORE: &str = r"\d+(?:\.\d+)?\s*(?:/|out\s+of)\s*10(?:\b|_)";
+
 /// `text` without anything that reads as a support line.
 ///
 /// A model that wrote one would put a score of its own beside the real one, so
 /// this is applied to a finding before the report adds the real line. A reader
-/// of the report uses it to leave the real line out. It takes away the lines
-/// that open with "Source support" as a label or a score, also behind the label
-/// of a paragraph, and such a score inside a line. What a finding goes on to
-/// say after the score on the same line stays when a label or a citation shows
-/// that it belongs to the finding.
+/// of the report uses it to leave the real line out. It takes away:
+///
+/// - a bold label that begins with "Source support", with the rest of its line,
+///   or the next line when the label is alone on its own;
+/// - without a bold label, "Source support" with a score. Other text with these
+///   words is the finding's own.
+///
+/// What a finding goes on to say after a score on the same line stays when a
+/// label or a citation shows that it belongs to the finding.
 pub(crate) fn without_support_lines(text: &str) -> String {
     static LINE: OnceLock<Regex> = OnceLock::new();
     static INSIDE: OnceLock<Regex> = OnceLock::new();
-    // `gap` is markup, punctuation or space, on one line.
-    const GAP: &str = r"(?:</?[a-z]+>|&nbsp;|[\W_&&[^\n]])";
-    const SCORE: &str = r"\d+(?:\.\d+)?\s*(?:/|out\s+of)\s*10\b";
     let line = LINE.get_or_init(|| {
         Regex::new(&format!(
-            r"(?im)^(\*\*[^*\n]+:\*\*[^\S\n]*)?{GAP}*(?:\d+[.)])?{GAP}*source{GAP}+support(?:{GAP}+(?:score|rating|level))?(?:{GAP}*$(?:\n+{GAP}*{SCORE}.*$)?|{GAP}*(?::|\d).*$)"
+            r"(?im)^(\*\*[^*\n]+:\*\*[^\S\n]*)?{GAP}*(?:\d+[.)])?{GAP}*source{GAP}+support(?:{GAP}+(?:score|rating|level))?(?:{GAP}|\n)*{SCORE}.*$"
         ))
         .expect("valid regex") // no-panic-ok: constant regex
     });
     let inside = INSIDE.get_or_init(|| {
         Regex::new(&format!(
-            r"(?i)\bsource{GAP}+support{GAP}*(?:(?:score|rating|level|is|of|at){GAP}+)*{SCORE}[*_.)\]]*(?:\s*\d+ independent sites?\b[^.\n]*\.)?(?:\s*(?:no|a) conflicting source[^.\n]*\.)?"
+            r"(?i)(?:\b|_)source{GAP}+support{GAP}*(?:(?:score|rating|level|is|of|at){GAP}+)*{SCORE}[*_.)\]]*(?:\s*\d+ independent sites?\b[^.\n]*\.)?(?:\s*(?:no|a) conflicting source[^.\n]*\.)?"
         ))
         .expect("valid regex") // no-panic-ok: constant regex
     });
-    let text = line.replace_all(text, |found: &regex::Captures<'_>| {
+    let text = without_bold_support(text, inside);
+    let text = line.replace_all(&text, |found: &regex::Captures<'_>| {
         let label = found.get(1).map_or("", |label| label.as_str());
-        // The finding can go on after the score, on the same line.
-        let rest = inside
-            .find(&found[0])
-            .map_or("", |score| found[0][score.end()..].trim_start());
+        let rest = after_score(&found[0], inside);
         if label.is_empty() && !rest.contains("[#") {
             String::new()
         } else {
@@ -738,4 +799,75 @@ pub(crate) fn without_support_lines(text: &str) -> String {
             }
         })
         .into_owned()
+}
+
+/// What `line` says after the support score in it, or nothing without a score.
+fn after_score<'a>(line: &'a str, inside: &Regex) -> &'a str {
+    inside
+        .find(line)
+        .map_or("", |score| line[score.end()..].trim_start())
+}
+
+/// The part of [`without_support_lines`] for bold labels.
+fn without_bold_support(text: &str, inside: &Regex) -> String {
+    static LABEL: OnceLock<Regex> = OnceLock::new();
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    static BOLD: OnceLock<Regex> = OnceLock::new();
+    let bold = BOLD.get_or_init(|| {
+        let bold = Regex::new(r"(?i)\*\*|__|<b>|<strong>");
+        bold.expect("valid regex") // no-panic-ok: constant regex
+    });
+    let label = LABEL.get_or_init(|| {
+        let label = Regex::new(&format!(r"(?i)^{GAP}*source{GAP}+support(?:[\W_]|$)"));
+        label.expect("valid regex") // no-panic-ok: constant regex
+    });
+    let value = VALUE.get_or_init(|| {
+        let value = Regex::new(&format!(r"(?i)^{GAP}*{SCORE}"));
+        value.expect("valid regex") // no-panic-ok: constant regex
+    });
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = text.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let start = bold.find_iter(line).find_map(|mark| {
+            // Every second `**` closes a label, and what follows it is not bold.
+            let opens = mark.as_str().starts_with('<')
+                || line[..mark.start()].matches(mark.as_str()).count() % 2 == 0;
+            (opens && label.is_match(&line[mark.end()..]))
+                .then(|| (mark.start(), mark.end(), mark.as_str()))
+        });
+        let Some((start, open, mark)) = start else {
+            out.push(line.to_string());
+            continue;
+        };
+        let before = &line[..start];
+        let rest = after_score(&line[start..], inside);
+        let is_marker = |c: char| !c.is_alphabetic();
+        if !before.chars().all(is_marker) || rest.contains("[#") {
+            out.push(format!("{before}{rest}"));
+        } else {
+            out.push(String::new());
+        }
+
+        // A label alone on its line has its value on the next one.
+        let close = mark.to_lowercase().replace('<', "</");
+        let has_text = |text: &str| text.chars().any(char::is_alphanumeric);
+        let alone = line[open..]
+            .to_ascii_lowercase()
+            .split_once(&close)
+            .is_none_or(|(_, after)| !has_text(after));
+        if !alone || inside.is_match(&line[start..]) {
+            continue;
+        }
+        let is_value = |next: &&str| has_text(next) && !next.contains("**") && !next.contains("[#");
+        if lines.next_if(is_value).is_some() {
+            continue;
+        }
+        // Blank lines can stand before a score.
+        let mut ahead = lines.clone();
+        while ahead.next_if(|next| next.trim().is_empty()).is_some() {}
+        if ahead.next_if(|next| value.is_match(next)).is_some() {
+            lines = ahead;
+        }
+    }
+    out.join("\n")
 }

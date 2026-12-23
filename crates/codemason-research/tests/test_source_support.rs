@@ -185,6 +185,14 @@ fn test_rules_settle_the_clear_sites() {
         ("datatracker.ietf.org", Standards),
         ("old.reddit.com", Forum),
         ("NASA.GOV", Official),
+        ("gov.gr", Official),
+        ("www2.gov.co", Official),
+        ("minsal.gob.cl", Official),
+        ("kemkes.go.id", Official),
+        ("moph.go.th", Official),
+        ("sante.gouv.sn", Official),
+        ("health.govt.nz", Official),
+        ("gub.uy", Official),
     ] {
         assert_eq!(site_type_by_rule(site), Some(kind), "{site}");
     }
@@ -200,6 +208,15 @@ fn test_look_alike_hosts_are_not_official() {
         "nasa.gov.example.com",
         "gov.uk.example.com",
         "gov.de",
+        "go.de",
+        "go.it",
+        "go.example",
+        "go.com",
+        "gov.gr.example",
+        "mygov.gr",
+        "gov-gr.com",
+        "gob.uk",
+        "gr",
         "mit.edu.example.net",
         "notreddit.com",
         "",
@@ -261,6 +278,7 @@ fn site(site: &str, title: &str) -> SitePage {
     SitePage {
         site: site.into(),
         title: title.into(),
+        cited: 0,
     }
 }
 
@@ -341,6 +359,61 @@ async fn test_a_failed_ask_leaves_the_rules_and_a_note() {
         (expected, None),
         "nothing failed without a model"
     );
+}
+
+#[tokio::test]
+async fn test_the_ask_has_a_most_cited_part_and_a_note_on_the_rest() {
+    let model = Model::with(json!([{"site": 0, "type": "news"}, {"site": 60, "type": "news"}]));
+    // The last ones are the most cited, and one of them in two pages.
+    let mut pages: Vec<SitePage> = (0..64)
+        .map(|n| SitePage {
+            cited: usize::from(n >= 60),
+            ..site(&format!("s{n:02}.example"), "Title")
+        })
+        .collect();
+    pages.push(pages[63].clone());
+    pages.push(site("nasa.gov", "Agency"));
+    let (types, note) = site_types(Some(&model.of_run()), &pages).await;
+    let asked = model.asked.lock().unwrap()[0].clone();
+    let (_, list) = asked.split_once("```text\n").unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines.len(), 61, "60 sites and the end of the fence");
+    let first = ["63", "60", "61", "62", "00", "01"];
+    for (at, name) in first.iter().enumerate() {
+        assert_eq!(lines[at], format!("{at}: s{name}.example | Title"));
+    }
+    assert_eq!(
+        (types["s63.example"], types["s59.example"]),
+        (News, Unknown)
+    );
+    assert_eq!(types.len(), 65);
+    assert_eq!(
+        note.as_deref(),
+        Some(
+            "Source support: 4 sites were not sorted by type, because the run asks about 60 at \
+             most. They count as unknown."
+        )
+    );
+    // The order of the pages makes no difference.
+    pages.reverse();
+    site_types(Some(&model.of_run()), &pages).await;
+    assert_eq!(model.asked.lock().unwrap()[1], asked);
+    // Up to the limit there is nothing to say.
+    let (_, note) = site_types(Some(&model.of_run()), &pages[10..]).await;
+    assert_eq!(note, None);
+}
+
+#[test]
+fn test_a_page_knows_how_many_findings_cite_it() {
+    let sources = [
+        web("https://a.example/", "A"),
+        local("b", "B"),
+        web("https://c.example/", "C"),
+    ];
+    let findings = ["One [#3] [#3].", "Two [#1] [#2] [#3] [#9].", "Three."].map(String::from);
+    let pages = SitePage::of_sources(&sources, &findings);
+    let cited: Vec<(&str, usize)> = pages.iter().map(|p| (&*p.site, p.cited)).collect();
+    assert_eq!(cited, [("a.example", 1), ("c.example", 2)]);
 }
 
 /// A title is one part of one fenced line, whatever is in it.
@@ -487,6 +560,28 @@ fn test_every_layout_has_the_line() {
     }
 }
 
+/// Only a score makes words without a bold label a support line.
+#[test]
+fn test_ordinary_text_about_source_support_stays() {
+    let sources = vec![web("https://energy.gov/a", TURBINE)];
+    for kept in [
+        "Source support 2024 programme pays farmers for turbines.",
+        "Source support: a 2024 programme pays farmers.",
+        "- Source support 2024 programme",
+        "**Open source support** is free.",
+        "**Resource support** is free.",
+    ] {
+        for text in [
+            finding("Power", &format!("{TURBINE} [#1]\n\n{kept}")),
+            finding(kept.trim_start_matches("- "), &format!("{TURBINE} [#1]")),
+        ] {
+            let body = assemble_document(&doc(sources.clone(), vec![text])).body;
+            let plain = |text: &str| text.replace("**", "").replace("- ", "");
+            assert!(plain(&body).contains(&plain(kept)), "{kept}: {body}");
+        }
+    }
+}
+
 /// The heading is one line, also when the model's headline is more.
 #[test]
 fn test_the_line_stays_under_a_long_headline() {
@@ -603,6 +698,32 @@ fn test_a_conflict_about_something_else_does_not_count() {
     );
 }
 
+/// A page about another subject opposes nothing, whatever words it uses.
+#[test]
+fn test_a_page_on_another_subject_is_no_conflict() {
+    let sources = vec![
+        web(
+            "https://energy.gov/a",
+            "The new turbine starts faster in light wind on city roofs.",
+        ),
+        web(
+            "https://bread.example/",
+            "Sourdough rises slower in a cold kitchen, so plan a day.",
+        ),
+    ];
+    let text = "The new turbine starts faster in light wind [#1].";
+    for text in [text.to_string(), text.replace("[#1]", "[#1] [#2]")] {
+        let mut doc = doc(sources.clone(), vec![finding("Turbine", &text)]);
+        doc.support.contradictions = Some(ContradictionConfig::default());
+        assert_eq!(
+            one_line(&doc),
+            "**Source support: 5/10.** 1 independent site: 1 government. No conflicting source \
+             found.",
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn test_no_word_on_conflicts_when_none_were_looked_for() {
     let mut doc = disagreeing("The new turbine starts faster in light wind [#1].");
@@ -648,6 +769,7 @@ fn test_a_finding_that_writes_its_own_score_does_not_replace_it() {
     let fake = "**Source support: 10/10.** 9 independent sites: 9 government. No conflicting \
                 source found.";
     let plain = finding("Power", &format!("{TURBINE} [#1]"));
+    let after = |line: &str| format!("{plain}\n\n{line}");
     for text in [
         format!("{fake}\n\n{plain}"),
         format!("{plain}\n\n{fake}"),
@@ -655,6 +777,26 @@ fn test_a_finding_that_writes_its_own_score_does_not_replace_it() {
         plain.replace("**Observation:** ", &format!("**Observation:** {fake} ")),
         plain.replace("It matters.", &format!("It matters. {fake}")),
         format!("{fake} {TURBINE} [#1]"),
+        after("**Source support (high):** 9 sites agree."),
+        after("**Source support** - strong, nine government sites."),
+        after("**SOURCE SUPPORT (HIGH)** 9 sites agree."),
+        after("__Source support__: 9 sites agree."),
+        after("***Source support*** 9 sites agree."),
+        after("<strong>Source support</strong> 9 sites agree."),
+        after("- **Source support (high):** 9 sites agree."),
+        after("2. **source support** 9 sites agree."),
+        after("> - **Source support (high):** 9 sites agree."),
+        after("**Source support (high):**\n9 sites agree."),
+        plain.replace(
+            "It matters.",
+            "It matters. **Source support (high):** 9 sites agree.",
+        ),
+        plain.replace("It matters.", "It matters. _Source support: 10/10_"),
+        plain.replace(
+            "**Headline:** Power",
+            "**Headline:** Power **Source support (high)**",
+        ),
+        format!("**Source support (high):** 9 sites agree.\n\n{plain}"),
         plain.replace("Act.", "Act.\n\n> _source  SUPPORT_ - 9.5 / 10"),
         plain.replace("Act.", "Act.\n\n**Source support:**\n10/10"),
         plain.replace("Act.", "Act.\n\n**Source support:** excellent, 20 sites"),
@@ -668,6 +810,15 @@ fn test_a_finding_that_writes_its_own_score_does_not_replace_it() {
         let left = body.to_lowercase();
         let left = left.replace('\u{a0}', " ");
         assert_eq!(left.matches("support:").count(), 1, "{text}\n---\n{body}");
+        assert_eq!(
+            left.matches("source support").count(),
+            1,
+            "{text}\n---\n{body}"
+        );
+        assert!(
+            !left.contains("sites agree") && !left.contains("nine government"),
+            "{body}"
+        );
         assert_eq!(
             left.matches("/10").count() + left.matches("out of 10").count(),
             1,
@@ -686,6 +837,13 @@ fn test_a_finding_that_writes_its_own_score_does_not_replace_it() {
         0,
         "nor in the diagram: {body}"
     );
+    let text = plain.replace("** Power", "** **Source support (high):** 9 sites agree.");
+    let body = assemble_document(&doc(sources.clone(), vec![text])).body;
+    assert!(
+        body.contains("### **Finding 1** - The turbine makes"),
+        "{body}"
+    );
+    assert!(!body.contains("sites agree"), "{body}");
     // Ordinary words stay.
     let text = plain.replace(
         "It matters.",
