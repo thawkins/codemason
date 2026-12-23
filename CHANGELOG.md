@@ -44,6 +44,8 @@
 - A plugin whose command has the name of a built-in or of another plugin's
   command loads. It used to be refused whole, tools included; now only that
   command gets the longer name `/plugin:<id>:<name>`.
+- Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
+  spaces is refused, and reopening the dialog starts from an empty field.
 
 ### Changed
 
@@ -212,6 +214,9 @@
 - The theme editor's GUI tests failed now and then on a busy machine, when a
   background pass of the window fell due in the last redraw they allowed. They now
   allow for it.
+- Two `/osinfo` tests failed now and then on Windows, where the boot time is
+  worked out from the uptime and can differ by a second between two readings.
+  They now allow for that second.
 
 ### Removed
 
