@@ -1,6 +1,6 @@
 # Workflow editor (visual workflows, phase 3, first part)
 
-Status: draft for approval, 2026-12-23. Scope and order come from section 6.3 of
+Status: approved 2026-12-23. Scope and order come from section 6.3 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md). It builds on the live view,
 [2026-12-22-workflow-live-view-design.md](2026-12-22-workflow-live-view-design.md).
 
@@ -30,7 +30,7 @@ system logging out. Unsaved changes are lost then.
 ## Approaches
 
 Decided with the user: phase 3 is split into two pull requests, and the hand editor
-comes first. The other choices are proposals that this document asks to approve.
+comes first. The other choices were proposed here and approved with this document.
 
 | Question | Choice | Not chosen |
 | --- | --- | --- |
@@ -91,9 +91,9 @@ A key typed in the editor never reaches the chat's prompt.
 
 **Problems.** The same checks as `run`, after every edit: `validate`, that each role's
 agent exists, and that `name` equals the file name. A wrong `name`, usual after copying
-a file by hand, comes with a button that sets it to the file name. A problem is shown by icon and text on its step, in full in
-the settings, and in the count at the top. A workflow with errors can be saved, but
-not run. Warnings do not block a run.
+a file by hand, comes with a button that sets it to the file name. A problem is shown by
+icon and text on its step, in full in the settings, and in the count at the top. A
+workflow with errors can be saved, but not run. Warnings do not block a run.
 
 **Saving**
 
