@@ -254,7 +254,53 @@ fn appends_and_removes_array_elements() {
     assert_eq!(change("[1, 2, 3, 4]", json!([1, 4])), "[1, 4]");
     assert_eq!(
         change("{\n  \"l\": []\n}", json!({"l": [1, 2]})),
-        "{\n  \"l\": [\n    1,\n    2\n  ]\n}"
+        "{\n  \"l\": [1, 2]\n}"
+    );
+    assert_eq!(
+        change("{\n  \"l\": []\n}", json!({"l": ["x", 2]})),
+        "{\n  \"l\": [\n    \"x\",\n    2\n  ]\n}"
+    );
+}
+
+#[test]
+fn separated_array_elements_are_removed_or_added_alone() {
+    let all = r#"{
+  "links": [
+    {"from": "a", "to": "x"},
+    {"to": "c", "from": "b", "when": null},
+    {"from": "x", "to": "c"},
+    { "from":"c",   "to":"d" },
+    {"from": "d", "to": "x"}
+  ]
+}
+"#;
+    let some = r#"{
+  "links": [
+    {"to": "c", "from": "b", "when": null},
+    { "from":"c",   "to":"d" }
+  ]
+}
+"#;
+    let link = |from: &str, to: &str| json!({"from": from, "to": to});
+    let all_links = json!({"links": [
+        link("a", "x"), link("b", "c"), link("x", "c"), link("c", "d"), link("d", "x"),
+    ]});
+    let some_links = json!({"links": [link("b", "c"), link("c", "d")]});
+    assert_eq!(splice(all, &all_links, &some_links, &[]).unwrap(), some);
+    // Added elements are written in the style of the first link in the list.
+    assert_eq!(splice(some, &some_links, &all_links, &[]).unwrap(), all);
+    // A default that a kept element leaves out stays out.
+    let with_default =
+        |ids: &[i32]| -> Value { ids.iter().map(|id| json!({"id": id, "d": 0})).collect() };
+    assert_eq!(
+        splice(
+            "[{\"id\":1}, {\"id\": 2}, {\"id\":3},  {\"id\" :4}]",
+            &with_default(&[1, 2, 3, 4]),
+            &with_default(&[2, 4]),
+            &[]
+        )
+        .unwrap(),
+        "[{\"id\": 2},  {\"id\" :4}]"
     );
 }
 
@@ -402,6 +448,8 @@ fn syntax_error_gives_its_byte_offset() {
         ("{\"a\": x}", 6),
         ("\u{feff}{\n  \"\u{e9}\": 1,\n  x}", 18),
         ("{\"a\": 1} x", 9),
+        ("{\"a\": \"\u{e9}0\" \u{e9}}", 12),
+        ("{\"a\": \"\\\u{e9}\"}", 8),
         ("", 0),
         ("{\"a\": 1", 7),
     ] {
@@ -410,6 +458,34 @@ fn syntax_error_gives_its_byte_offset() {
             Err(SpliceError::Syntax { offset }),
             "{text:?}"
         );
+    }
+    // Wherever the error is, its offset is the start of a character or the end.
+    let text = "\u{feff}{\n \"\u{e9}\": \"\u{e9}0\u{1f600}\"}";
+    let places = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+    for (at, wrong) in places.flat_map(|at| {
+        [
+            "\u{e9}",
+            "\u{1}",
+            "}",
+            "1\u{e9}",
+            "tr\u{e9}",
+            "\\\u{e9}",
+            "\\u\u{e9}0",
+            "\\u0\u{e9}",
+            "\\u00\u{e9}",
+            "\\u000\u{e9}",
+            "\\ud800\u{e9}",
+            "\\ud800\\u\u{e9}0",
+        ]
+        .map(|w| (at, w))
+    }) {
+        let broken = format!("{}{wrong}{}", &text[..at], &text[at..]);
+        for broken in [broken.as_str(), &broken[..at + wrong.len()]] {
+            if let Err(SpliceError::Syntax { offset }) = splice(broken, &json!({}), &json!({}), &[])
+            {
+                assert!(broken.is_char_boundary(offset), "{offset} in {broken:?}");
+            }
+        }
     }
 }
 
@@ -456,7 +532,7 @@ impl Random {
             2 => json!(self.below(4) as i64 - 1),
             3 => json!(self.below(4) as f64 + 0.5),
             4 => json!(self.pick(&["", "x", "]}", "\"", "\\", "\u{1f600}\n", ",:"])),
-            5 | 6 => (0..self.below(5)).map(|_| self.value(depth - 1)).collect(),
+            5 | 6 => (0..self.below(7)).map(|_| self.value(depth - 1)).collect(),
             _ => Value::Object(self.object(depth)),
         }
     }
@@ -489,7 +565,7 @@ impl Random {
             }
             Value::Array(items) if self.below(8) > 0 => {
                 let mut items = items.clone();
-                for _ in 0..self.below(3) {
+                for _ in 0..self.below(4) {
                     let at = self.below(items.len() + 1);
                     if at < items.len() && self.below(2) == 0 {
                         items.remove(at);
@@ -507,22 +583,49 @@ impl Random {
         self.pick(&["", "", " ", "  ", "\n", "\n  ", "\r\n\t", "\t", "\n\n    "])
     }
 
-    /// `value` as a text in random key order and spacing.
+    /// Up to two renames in `value`, sometimes two members that swap names.
+    fn renames(&mut self, value: &Value) -> Vec<Rename> {
+        let mut found = Vec::new();
+        members(value, &mut Vec::new(), &mut found);
+        let mut renames: Vec<Rename> = Vec::new();
+        for to in ["r0", "r1"] {
+            if !found.is_empty() && self.below(2) == 0 {
+                let (path, from) = found.swap_remove(self.below(found.len()));
+                let to = to.into();
+                renames.push(Rename { path, from, to });
+            }
+        }
+        if let [a, b] = renames.as_mut_slice()
+            && a.path == b.path
+            && self.below(2) == 0
+        {
+            (a.to, b.to) = (b.from.clone(), a.from.clone());
+        }
+        renames
+    }
+
+    /// `value` as a text in random key order and spacing. Members that have
+    /// their default are sometimes left out.
     fn text(&mut self, value: &Value) -> Text {
+        self.text_of(value, None)
+    }
+
+    /// As `text`; `defaults` are those of the members of `value`.
+    fn text_of(&mut self, value: &Value, defaults: Option<&Value>) -> Text {
+        let every = json!({ "dflt": default_member() });
+        let defaults = defaults.unwrap_or(&every);
         let mut members = Vec::new();
         let (open, close) = match value {
             Value::Object(map) => {
                 let mut left: Vec<_> = map.iter().collect();
                 while !left.is_empty() {
                     let (key, v) = left.swap_remove(self.below(left.len()));
-                    let inner = self.text(v);
-                    let head = format!(
-                        "{}{}:{}",
-                        Value::from(key.as_str()),
-                        self.space(),
-                        self.space()
-                    );
-                    members.push((Some((key.clone(), head)), inner));
+                    if defaults.get(key) == Some(v) && self.below(2) == 0 {
+                        continue;
+                    }
+                    let inner = self.text_of(v, defaults.get(key).filter(|_| key == "dflt"));
+                    let colon = format!("{}:{}", self.space(), self.space());
+                    members.push((Some((key.clone(), colon)), inner));
                 }
                 ('{', '}')
             }
@@ -543,7 +646,9 @@ impl Random {
                 raw.push(',');
             }
             raw += self.space();
-            raw += key.as_ref().map_or("", |(_, head)| head);
+            if let Some((key, colon)) = key {
+                raw += &format!("{}{colon}", Value::from(key.as_str()));
+            }
             raw += &inner.raw;
             raw += self.space();
         }
@@ -552,65 +657,183 @@ impl Random {
     }
 }
 
-/// A text with the texts of its parts, in the order of the text.
+/// The value of the member `dflt`, which every random object has by default,
+/// as a workflow has `limits`.
+fn default_member() -> Value {
+    json!({"p": 1, "q": [2]})
+}
+
+/// `value` with every default that it leaves out, as the model would read it.
+fn with_defaults(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut map: Map<String, Value> = map
+                .iter()
+                .map(|(key, v)| {
+                    let is_default = key == "dflt";
+                    (
+                        key.clone(),
+                        if is_default {
+                            v.clone()
+                        } else {
+                            with_defaults(v)
+                        },
+                    )
+                })
+                .collect();
+            let member = map.entry("dflt").or_insert_with(default_member);
+            if let Value::Object(member) = member {
+                for (key, v) in default_member().as_object().unwrap() {
+                    member.entry(key.as_str()).or_insert_with(|| v.clone());
+                }
+            }
+            Value::Object(map)
+        }
+        Value::Array(items) => items.iter().map(with_defaults).collect(),
+        _ => value.clone(),
+    }
+}
+
+/// Every member that can be renamed, as the path of its object and its key.
+fn members(value: &Value, path: &mut Vec<String>, found: &mut Vec<(Vec<String>, String)>) {
+    for (key, v) in value.as_object().into_iter().flatten() {
+        if key != "dflt" {
+            found.push((path.clone(), key.clone()));
+            path.push(key.clone());
+            members(v, path, found);
+            path.pop();
+        }
+    }
+}
+
+/// The key that the member `key` of the object at `path` gets.
+fn new_key<'a>(renames: &'a [Rename], path: &[String], key: &'a str) -> &'a str {
+    renames
+        .iter()
+        .find(|r| r.path == path && r.from == key)
+        .map_or(key, |r| &r.to)
+}
+
+fn with_renames(value: &Value, renames: &[Rename], path: &mut Vec<String>) -> Value {
+    let Value::Object(map) = value else {
+        return value.clone();
+    };
+    map.iter()
+        .map(|(key, v)| {
+            path.push(key.clone());
+            let v = with_renames(v, renames, path);
+            path.pop();
+            (new_key(renames, path, key).to_string(), v)
+        })
+        .collect()
+}
+
+/// A text with the texts of its parts, in the order of the text. A member has
+/// its key and the colon with the space around it.
 struct Text {
     raw: String,
     members: Vec<(Option<(String, String)>, Self)>,
 }
 
-/// Append the exact text of each member that `old` and `new` agree on.
-fn unchanged(text: &Text, old: &Value, new: &Value, found: &mut Vec<String>) {
-    let (Value::Object(old), Value::Object(new)) = (old, new) else {
-        return;
-    };
-    for (key, inner) in &text.members {
-        let (key, head) = key.as_ref().unwrap();
-        match new.get(key) {
-            Some(v) if *v == old[key] => found.push(format!("{head}{}", inner.raw)),
-            Some(v) => unchanged(inner, &old[key], v, found),
-            None => {}
+/// Whether `part` is `whole` with elements left out.
+fn is_subsequence(part: &[Value], whole: &[Value]) -> bool {
+    let mut whole = whole.iter();
+    part.iter().all(|p| whole.any(|w| w == p))
+}
+
+/// What a change must leave as it was written.
+struct Kept<'a> {
+    renames: &'a [Rename],
+    /// The exact texts, in the order of the text.
+    parts: Vec<String>,
+    /// How many of them are elements of an array that did change.
+    elements: usize,
+}
+
+impl Kept<'_> {
+    /// Find the parts of `text` that `old`, with its renames made, and `new`
+    /// agree on. `path` leads to `text` by the old keys.
+    fn find(&mut self, text: &Text, old: &Value, new: &Value, path: &mut Vec<String>) {
+        match (old, new) {
+            (Value::Object(old), Value::Object(new)) => {
+                for (key, inner) in &text.members {
+                    let (key, colon) = key.as_ref().unwrap();
+                    let to = new_key(self.renames, path, key);
+                    let Some(value) = new.get(to) else {
+                        continue;
+                    };
+                    path.push(key.clone());
+                    let renamed_inside = self.renames.iter().any(|r| r.path.starts_with(path));
+                    if *value == old[to] && !renamed_inside {
+                        let key = Value::from(to);
+                        self.parts.push(format!("{key}{colon}{}", inner.raw));
+                    } else {
+                        self.find(inner, &old[to], value, path);
+                    }
+                    path.pop();
+                }
+            }
+            (Value::Array(old), Value::Array(new)) if old != new => {
+                // Of equal elements either could be the one that was removed.
+                let distinct = (1..old.len()).all(|i| !old[..i].contains(&old[i]));
+                let only_removed = distinct && is_subsequence(new, old);
+                if only_removed || is_subsequence(old, new) {
+                    for ((_, inner), v) in text.members.iter().zip(old) {
+                        if new.contains(v) {
+                            self.parts.push(inner.raw.clone());
+                            self.elements += 1;
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
 
 #[test]
 fn random_changes_give_the_expected_value() {
-    let (mut changed, mut kept) = (0, 0);
+    let (mut changed, mut parts, mut elements, mut renamed) = (0, 0, 0, 0);
     for seed in 0..2000 {
         let mut random = Random(seed);
-        let mut old = Value::Object(random.object(4));
-        let mut new = random.changed(&old, 4);
+        let old = with_defaults(&Value::Object(random.object(4)));
+        let renames = random.renames(&old);
+        let old_renamed = with_renames(&old, &renames, &mut Vec::new());
+        let new = with_defaults(&random.changed(&old_renamed, 4));
         let text = random.text(&old);
-        let expected = new.clone();
-        // Half of the texts leave out a default that `old` and `new` have.
-        if random.below(2) == 0 && new.is_object() {
-            old["omitted"] = json!({"x": [1]});
-            new["omitted"] = json!({"x": [1]});
-        }
-        let result = splice(&text.raw, &old, &new, &[])
-            .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}\n{new}", text.raw));
+        let result = splice(&text.raw, &old, &new, &renames)
+            .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}\n{new}\n{renames:?}", text.raw));
         assert_eq!(
-            value(&result),
-            expected,
+            with_defaults(&value(&result)),
+            new,
             "seed {seed}\n{}\n{result}",
             text.raw
         );
 
-        let mut parts = Vec::new();
-        unchanged(&text, &old, &new, &mut parts);
+        let mut kept = Kept {
+            renames: &renames,
+            parts: Vec::new(),
+            elements: 0,
+        };
+        kept.find(&text, &old_renamed, &new, &mut Vec::new());
         let mut rest = result.as_str();
-        for part in &parts {
-            let at = rest
-                .find(part.as_str())
-                .unwrap_or_else(|| panic!("seed {seed}: lost {part:?}\n{}\n{result}", text.raw));
+        for part in &kept.parts {
+            let at = rest.find(part.as_str()).unwrap_or_else(|| {
+                panic!(
+                    "seed {seed}: lost {part:?}\n{}\n{result}\n{renames:?}",
+                    text.raw
+                )
+            });
             rest = &rest[at + part.len()..];
         }
         changed += usize::from(result != text.raw);
-        kept += parts.len();
+        parts += kept.parts.len();
+        elements += kept.elements;
+        renamed += renames.len();
     }
-    // The generator must really produce both changes and unchanged members.
+    // The generator must really produce each kind of change.
     assert!(
-        changed > 1000 && kept > 1000,
-        "{changed} changed, {kept} kept"
+        changed > 1000 && parts > 1000 && elements > 200 && renamed > 1000,
+        "{changed} changed, {parts} parts and {elements} elements kept, {renamed} renamed"
     );
 }

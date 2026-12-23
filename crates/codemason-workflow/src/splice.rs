@@ -203,7 +203,8 @@ fn error_offset(text: &str, error: &serde_json::Error) -> usize {
         .map(str::len)
         .sum();
     let offset = line_start + error.column().saturating_sub(1);
-    text.len() - body.len() + offset.min(body.len())
+    // `serde_json` counts bytes, and can stop inside a character.
+    text.floor_char_boundary(text.len() - body.len() + offset)
 }
 
 /// Reads JSON that is known to be valid; `None` would mean that it is not.
@@ -344,25 +345,52 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// How the elements of an old array became those of a new one: `start` elements
-/// are equal at the start and `end` at the end, none of them counted twice.
-struct EqualEnds {
-    start: usize,
-    end: usize,
+/// For each element of `new`, the index of the element of `old` it comes from,
+/// or `None` when it was added. The indices only go up.
+///
+/// The equal elements at both ends belong together. If the elements between them
+/// were only removed or only added, so do the ones that are left; otherwise they
+/// are paired by position, which keeps the layout of an element that changed.
+fn origins(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
+    let equal = |(a, b): &(&Value, &Value)| same(a, b);
+    let start = old.iter().zip(new).take_while(equal).count();
+    let end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(equal)
+        .count();
+    let old_middle = &old[start..old.len() - end];
+    let new_middle = &new[start..new.len() - end];
+
+    let middle: Vec<Option<usize>> = if let Some(kept) = find_all(new_middle, old_middle) {
+        kept.into_iter().map(Some).collect()
+    } else if let Some(kept) = find_all(old_middle, new_middle) {
+        let mut middle = vec![None; new_middle.len()];
+        for (i, at) in kept.into_iter().enumerate() {
+            middle[at] = Some(i);
+        }
+        middle
+    } else {
+        (0..new_middle.len())
+            .map(|i| (i < old_middle.len()).then_some(i))
+            .collect()
+    };
+
+    (0..start)
+        .map(Some)
+        .chain(middle.into_iter().map(|i| i.map(|i| start + i)))
+        .chain((old.len() - end..old.len()).map(Some))
+        .collect()
 }
 
-impl EqualEnds {
-    fn of(old: &[Value], new: &[Value]) -> Self {
-        let equal = |(a, b): &(&Value, &Value)| same(a, b);
-        let start = old.iter().zip(new).take_while(equal).count();
-        let end = old[start..]
-            .iter()
-            .rev()
-            .zip(new[start..].iter().rev())
-            .take_while(equal)
-            .count();
-        Self { start, end }
-    }
+/// Where each of `items` is in `list`, in the same order, if all are there.
+fn find_all(items: &[Value], list: &[Value]) -> Option<Vec<usize>> {
+    let mut rest = list.iter().enumerate();
+    items
+        .iter()
+        .map(|item| rest.find(|(_, other)| same(item, other)).map(|(at, _)| at))
+        .collect()
 }
 
 /// Whether `value`, read from the changed text, stands for `new`.
@@ -383,20 +411,13 @@ fn stands_for(value: &Value, new: &Value, old: Option<&Value>) -> bool {
         }
         (Value::Array(value), Value::Array(new)) => {
             let old = old.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-            let ends = EqualEnds::of(old, new);
             value.len() == new.len()
                 && value
                     .iter()
                     .zip(new)
-                    .enumerate()
-                    .all(|(i, (value, new_item))| {
-                        let from_end = new.len() - i;
-                        let old = if from_end <= ends.end {
-                            old.get(old.len() - from_end)
-                        } else {
-                            old.get(i).filter(|_| i < old.len() - ends.end)
-                        };
-                        stands_for(value, new_item, old)
+                    .zip(origins(old, new))
+                    .all(|((value, new), from)| {
+                        stands_for(value, new, from.and_then(|i| old.get(i)))
                     })
         }
         _ => same(value, new),
@@ -546,7 +567,7 @@ impl Splicer<'_> {
                 self.change_object(node, members, old, new, place)
             }
             (Kind::Array(items), Some(Value::Array(old)), Value::Array(new))
-                if items.len() == old.len() =>
+                if items.len() == old.len() && !items.is_empty() =>
             {
                 self.change_array(node, items, old, new, place)
             }
@@ -594,7 +615,8 @@ impl Splicer<'_> {
             }
         }
 
-        let mut inserted = Vec::new();
+        let mut inserted = vec![Vec::new(); members.len() + 1];
+        let last = &mut inserted[members.len()];
         for (key, value) in new.iter().filter(|(k, _)| !new_keys.contains(k.as_str())) {
             let value = match old.get(key) {
                 Some(old) if same(old, value) => continue,
@@ -603,9 +625,9 @@ impl Splicer<'_> {
             };
             let written = self.write_item(node, &value, &place);
             let colon = place.style.colon();
-            inserted.push(format!("{}{colon}{written}", Value::from(key.as_str())));
+            last.push(format!("{}{colon}{written}", Value::from(key.as_str())));
         }
-        self.change_items(node, &removed, members.len(), &inserted, &place);
+        self.change_items(node, &removed, &inserted, &place);
         Ok(())
     }
 
@@ -618,45 +640,43 @@ impl Splicer<'_> {
         around: &Place,
     ) -> Result<(), SpliceError> {
         let place = self.place(node, around);
-        let ends = EqualEnds::of(old, new);
-        let (old_end, new_end) = (old.len() - ends.end, new.len() - ends.end);
-        let both_end = old_end.min(new_end);
-        for i in ends.start..both_end {
-            self.change(&items[i], old.get(i), &new[i], &place)?;
+        let mut removed = vec![true; items.len()];
+        let mut inserted = vec![Vec::new(); items.len() + 1];
+        let mut next = 0;
+        for (value, from) in new.iter().zip(origins(old, new)) {
+            if let Some(i) = from {
+                self.change(&items[i], old.get(i), value, &place)?;
+                removed[i] = false;
+                next = i + 1;
+            } else {
+                inserted[next].push(self.write_item(node, value, &place));
+            }
         }
-        let removed: Vec<bool> = (0..items.len())
-            .map(|i| (both_end..old_end).contains(&i))
-            .collect();
-        let inserted: Vec<String> = new[both_end..new_end]
-            .iter()
-            .map(|value| self.write_item(node, value, &place))
-            .collect();
-        self.change_items(node, &removed, both_end, &inserted, &place);
+        self.change_items(node, &removed, &inserted, &place);
         Ok(())
     }
 
-    /// Remove the marked items of `node` and insert others before item `at`.
-    ///
-    /// Items that are inserted follow the removed ones, if there are any.
+    /// Remove the marked items of `node`, and insert `inserted[i]` before item
+    /// `i`; the last of `inserted` go after all items.
     fn change_items(
         &mut self,
         node: &Node,
         removed: &[bool],
-        at: usize,
-        inserted: &[String],
+        inserted: &[Vec<String>],
         place: &Place,
     ) {
         let spans = node.item_spans();
-        let inside = node.span.start + 1..node.span.end - 1;
-        let joined = inserted.join(&format!(",{}", place.between));
+        let separator = format!(",{}", place.between);
 
         if removed.iter().all(|r| *r) {
+            let joined = inserted.concat().join(&separator);
+            let inside = node.span.start + 1..node.span.end - 1;
             match (spans.first(), spans.last()) {
-                (Some(first), Some(last)) if !inserted.is_empty() => {
+                (Some(first), Some(last)) if !joined.is_empty() => {
                     self.edits.push((first.start..last.end, joined));
                 }
                 (Some(_), Some(_)) => self.edits.push((inside, String::new())),
-                _ if inserted.is_empty() => {}
+                _ if joined.is_empty() => {}
                 _ => {
                     let written = match &place.lines {
                         Some(_) => {
@@ -671,27 +691,21 @@ impl Splicer<'_> {
             return;
         }
 
-        let mut insert = (!inserted.is_empty()).then_some(joined);
         let mut i = 0;
         while i <= spans.len() {
             // `i..end` is a run of removed items, often an empty one.
             let end = i + removed[i..].iter().take_while(|r| **r).count();
-            let written = if end == at { insert.take() } else { None };
-            if i > 0 {
-                // With the comma and the space before each, so that what
-                // follows keeps its own line.
-                let text = written.map(|w| format!(",{}{w}", place.between));
-                if end > i || text.is_some() {
-                    let range = spans[i - 1].end..spans[end - 1].end;
-                    self.edits.push((range, text.unwrap_or_default()));
-                }
-            } else if end > 0 {
-                self.edits
-                    .push((spans[0].start..spans[end].start, String::new()));
-            } else if let Some(written) = written {
-                let start = spans[0].start;
-                self.edits
-                    .push((start..start, format!("{written},{}", place.between)));
+            let added = inserted[i..=end].concat();
+            if end > i || !added.is_empty() {
+                self.edits.push(if i > 0 {
+                    // With the comma and the space before each, so that what
+                    // follows keeps its own line.
+                    let written = added.iter().map(|item| format!("{separator}{item}"));
+                    (spans[i - 1].end..spans[end - 1].end, written.collect())
+                } else {
+                    let written = added.iter().map(|item| format!("{item}{separator}"));
+                    (spans[0].start..spans[end].start, written.collect())
+                });
             }
             i = end + 1;
         }
