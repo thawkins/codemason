@@ -89,6 +89,16 @@ fn test_picture_create_report() {
     });
 }
 
+/// A comparison before anything is typed, which must fit without scrolling.
+#[test]
+fn test_picture_create_comparison_empty() {
+    for theme in [Theme::Dark, Theme::Light] {
+        shoot("create-comparison-empty", NORMAL, theme, &|harness| {
+            click(harness, "Comparison");
+        });
+    }
+}
+
 #[test]
 fn test_picture_create_comparison() {
     pictures("comparison", |harness| {

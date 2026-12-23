@@ -23,8 +23,8 @@
 //! [`App::research_create_from_menu`](codemason_app_core::app::App::research_create_from_menu),
 //! the same backend `/research create` reaches, as values rather than as
 //! command text. Start stays disabled until there is a topic and a well-formed
-//! name and no field holds what the run would refuse or cut; the footer names
-//! the field and leads to it.
+//! name and no field holds what the run would refuse or cut; the footer says
+//! what to do and its button leads to the field.
 //!
 //! Cancel, Esc or a click outside closes it and runs nothing. While it is open
 //! the shell sends no keys or menu commands to the App ([`is_open`]), so
@@ -56,7 +56,7 @@ use crate::material::list::{Disclosure, dense_item};
 use crate::material::segmented::segmented_field;
 use crate::material::select::select_sized;
 use crate::material::text_field::{
-    outlined_text_area, outlined_text_field_placeholder, outlined_text_field_with_id,
+    self, outlined_text_area, outlined_text_field_placeholder, outlined_text_field_with_id,
 };
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
@@ -72,17 +72,17 @@ pub const TYPE_CARDS: [(ResearchKind, &str, &str); 3] = [
     (
         ResearchKind::Report,
         "Report",
-        "What is known about a topic",
+        "What is known about a topic?",
     ),
     (
         ResearchKind::Compare,
         "Comparison",
-        "Which option should I choose",
+        "Which option should I choose?",
     ),
     (
         ResearchKind::Track,
         "Tracker",
-        "What changed since the last run",
+        "What changed since last run?",
     ),
 ];
 
@@ -120,6 +120,9 @@ pub const CUSTOM_SPAN_LABEL: &str = "Time span";
 /// Placeholder of the custom time span's field.
 const CUSTOM_SPAN_EXAMPLE: &str = "45d";
 
+/// What the custom time span's field asks for while it is empty.
+const CUSTOM_SPAN_ASK: &str = "Enter a time span, such as 45d";
+
 /// The disclosure over the fields most runs leave alone.
 pub const OPTIONS_LABEL: &str = "Options";
 
@@ -138,15 +141,18 @@ pub const PROJECT_FILES_LABEL: &str = "Also search this project's files";
 /// Label of the name field, also its accessible name.
 pub const NAME_LABEL: &str = "Name";
 
-/// Supporting text under the name field.
+/// Supporting text beside the name field.
 const NAME_HINT: &str =
-    "Folder of the results: 3 to 64 lowercase letters, digits and hyphens, letter first";
+    "Folder of the results.\n3 to 64 lowercase letters, digits and hyphens, letter first.";
 
 /// The button that starts the run. It is not just "Create": the ribbon's
 /// Research tab keeps its own Create button behind the dialog, and two buttons
 /// with one accessible name are ambiguous to a screen reader as well as to a
 /// test.
 pub const OK_CREATE: &str = "Start research";
+
+/// The button beside the footer's message that leads to the field it is about.
+pub const SHOW_PROBLEM: &str = "Show";
 
 /// The button that closes the dialog without starting anything.
 pub const CANCEL_CREATE: &str = "Cancel";
@@ -155,13 +161,29 @@ pub const CANCEL_CREATE: &str = "Cancel";
 const HINT: &str = "Ctrl+Enter start  Esc cancel";
 
 /// Width of the dialog, in points.
-const WIDTH: f32 = 620.0;
+const WIDTH: f32 = 720.0;
 
-/// Height of the topic area, in points.
-const TOPIC_HEIGHT: f32 = 76.0;
+/// Height of a window that is too low for the cards' texts, in points.
+const LOW_WINDOW: f32 = 560.0;
+
+/// Height of the topic area with one line of text, in points.
+const TOPIC_HEIGHT: f32 = 64.0;
+
+/// Size of the topic's text, in points: that of the text area.
+const TOPIC_TEXT: f32 = 16.0;
+
+/// The most lines the topic area grows to; longer text scrolls inside it.
+const TOPIC_LINES: usize = 3;
 
 /// Height kept for the line under the topic, with the hint's button or without.
-const HINT_ROW: f32 = 28.0;
+const HINT_ROW: f32 = 24.0;
+
+/// Width of the time span dropdown, in points; its line or its custom field
+/// has the rest of the row.
+const PUBLISHED_WIDTH: f32 = 240.0;
+
+/// Room of the scroll bar in the padding beside the fields, in points.
+const BAR_ROOM: f32 = 16.0;
 
 /// Indent of a supporting line, in points: that of a field's supporting text.
 const SUPPORTING_INDENT: f32 = 16.0;
@@ -220,31 +242,66 @@ impl Field {
     }
 }
 
+/// What keeps Start disabled, for the footer.
+struct Problem {
+    /// The field it is about.
+    field: Field,
+    /// What to do about it.
+    text: String,
+    /// Whether something is wrong rather than not filled in yet.
+    wrong: bool,
+}
+
+impl Problem {
+    fn new(field: Field, text: &str, wrong: bool) -> Self {
+        Self {
+            field,
+            text: text.to_string(),
+            wrong,
+        }
+    }
+}
+
 impl Form {
-    /// What keeps Start disabled, with the field it is about.
-    fn problem(&self) -> Option<(Field, &'static str)> {
+    /// What keeps Start disabled.
+    fn problem(&self) -> Option<Problem> {
         let create = &self.create;
-        if self.custom_span && cutoff_line(create.text("--age"), Utc::now()).is_err() {
-            return Some((Field::Span, "Check the time span."));
+        let wrong = |field, text: &str| Some(Problem::new(field, text, true));
+        // What is not filled in yet is not a mistake.
+        let missing = |field, text: &str| Some(Problem::new(field, text, false));
+        let span = create.text("--age");
+        if self.custom_span && span.trim().is_empty() {
+            return missing(Field::Span, "Enter a time span.");
         }
-        if create.alternatives_problem().is_some() {
-            return Some((Field::Alternatives, "Too many alternatives."));
+        if self.custom_span && cutoff_line(span, Utc::now()).is_err() {
+            return wrong(Field::Span, "Check the time span.");
         }
-        if create.properties_problem().is_some() {
-            return Some((Field::Properties, "Too many details."));
+        if let Some(over) = create.alternatives_over() {
+            let plural = if over == 1 { "" } else { "s" };
+            let text = format!("Remove {over} alternative{plural}.");
+            return wrong(Field::Alternatives, &text);
         }
-        if !create.name.trim().is_empty() && !valid_research_name(&create.name) {
-            return Some((Field::Name, "Check the name."));
+        if let Some(over) = create.details_over() {
+            let plural = if over == 1 { "" } else { "s" };
+            return wrong(Field::Properties, &format!("Remove {over} detail{plural}."));
         }
-        // A blank form is not a mistake, only one that is not filled in yet.
+        if self.has_bad_name() {
+            return wrong(Field::Name, "Check the name.");
+        }
+        // Nothing is said about a blank form.
         match (
             create.topic.trim().is_empty(),
             create.name.trim().is_empty(),
         ) {
-            (true, false) => Some((Field::Topic, "Enter a topic.")),
-            (false, true) => Some((Field::Name, "Enter a name.")),
+            (true, false) => missing(Field::Topic, "Enter a topic."),
+            (false, true) => missing(Field::Name, "Enter a name."),
             (true, true) | (false, false) => None,
         }
+    }
+
+    /// Whether a name is typed that no item can have.
+    fn has_bad_name(&self) -> bool {
+        !self.create.name.trim().is_empty() && !valid_research_name(&self.create.name)
     }
 
     /// Whether the run can start.
@@ -336,12 +393,7 @@ pub fn show_at(
         None,
         &mut frame,
         |ui, frame| {
-            // A scroll bar gets room of its own beside the fields.
-            ui.spacing_mut().scroll.floating_allocated_width = space::MD;
-            egui::ScrollArea::vertical()
-                .id_salt("codemason_research_create_fields")
-                .max_height(ui.available_height())
-                .show(ui, |ui| body(ui, palette, frame.form, now));
+            scrolled(ui, |ui| body(ui, palette, frame.form, now));
         },
         |ui, frame| footer(ui, palette, frame),
     );
@@ -366,6 +418,28 @@ pub fn show_at(
     chosen
 }
 
+/// Draw `add` in a scroll area whose bar has the dialog's padding for itself, so
+/// that the fields end where the footer's buttons do, with a bar or without.
+fn scrolled(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width();
+    let mut rect = ui.available_rect_before_wrap();
+    rect.max.x += BAR_ROOM;
+    let mut wide = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let mut clip = wide.clip_rect();
+    clip.max.x = clip.max.x.max(rect.right());
+    wide.set_clip_rect(clip);
+    wide.spacing_mut().scroll.floating_allocated_width = 0.0;
+    egui::ScrollArea::vertical()
+        .id_salt("codemason_research_create_fields")
+        .max_height(rect.height())
+        .show(&mut wide, |ui| {
+            ui.set_max_width(width);
+            add(ui);
+        });
+    let drawn = Vec2::new(width, wide.min_rect().height());
+    ui.allocate_exact_size(drawn, egui::Sense::hover());
+}
+
 /// What the dialog's body and footer both change in a frame.
 struct Frame<'a> {
     form: &'a mut Form,
@@ -377,23 +451,29 @@ struct Frame<'a> {
 
 /// Draw the fields, from the type down to the Options.
 fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc>) {
+    // A supporting line belongs to the field right above it.
+    ui.spacing_mut().item_spacing.y = space::XS;
+    // The focus ring of a card is drawn outside it.
+    ui.add_space(space::XS);
     let mut chosen = TYPE_CARDS
         .iter()
         .position(|(kind, ..)| *kind == form.create.kind)
         .unwrap_or(0);
     let cards = TYPE_CARDS.map(|(_, title, body)| (title, body));
     let id = Id::unique("codemason_research_create_type");
-    choice_cards(ui, palette, id, TYPE_LABEL, &cards, &mut chosen);
+    let low = ui.ctx().content_rect().height() < LOW_WINDOW;
+    choice_cards(ui, palette, id, TYPE_LABEL, &cards, low, &mut chosen);
     form.create.kind = TYPE_CARDS[chosen].0;
-    ui.add_space(space::LG);
+    ui.add_space(space::MD);
 
+    let height = topic_height(ui, &form.create.topic);
     let topic = outlined_text_area(
         ui,
         palette,
         Field::Topic.id(),
         TOPIC_LABEL,
         &mut form.create.topic,
-        TOPIC_HEIGHT,
+        height,
         None,
         false,
     );
@@ -403,13 +483,11 @@ fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc
     if !form.named {
         form.create.name = suggest_research_name(&form.create.topic);
     }
-    topic_line(ui, palette, form);
-    ui.add_space(space::SM);
+    topic_line(ui, palette, form, low);
 
     depth(ui, palette, form);
-    ui.add_space(space::LG);
-    published(ui, palette, form, now);
     ui.add_space(space::SM);
+    published(ui, palette, form, now);
 
     let disclosure = if form.options_closed {
         Disclosure::Collapsed
@@ -420,9 +498,23 @@ fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc
         form.options_closed = !form.options_closed;
     }
     if !form.options_closed {
-        ui.add_space(space::SM);
+        ui.add_space(space::XS);
         options(ui, palette, form);
     }
+}
+
+/// The height of the topic area for `topic`: a line more for each line of text,
+/// up to [`TOPIC_LINES`].
+fn topic_height(ui: &egui::Ui, topic: &str) -> f32 {
+    let font = egui::FontId::proportional(TOPIC_TEXT);
+    let width = (ui.available_width() - SUPPORTING_INDENT - SUPPORTING_INDENT).max(1.0);
+    let colour = egui::Color32::TRANSPARENT;
+    let text = ui
+        .painter()
+        .layout(topic.to_string(), font.clone(), colour, width);
+    let more = text.rows.len().clamp(1, TOPIC_LINES) - 1;
+    let line = ui.painter().layout_no_wrap("x".to_string(), font, colour);
+    line.size().y.mul_add(more as f32, TOPIC_HEIGHT)
 }
 
 /// Give `drawn`, the editor of `field`, the keyboard and bring it into view
@@ -446,9 +538,13 @@ fn reveal_names(ui: &egui::Ui, form: &mut Form, field: Field) {
 }
 
 /// Draw the line under the topic: the type its words hint at, or what the
-/// field is for. Both take the same room, so nothing below moves.
-fn topic_line(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
+/// field is for. Both take the same room, so nothing below moves; in a `low`
+/// window the room goes to the depth and its cost until there is a hint.
+fn topic_line(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, low: bool) {
     let hinted = suggest_kind(&form.create.topic).filter(|kind| *kind != form.create.kind);
+    if low && hinted.is_none() {
+        return;
+    }
     let size = Vec2::new(ui.available_width(), HINT_ROW);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_size(size);
@@ -456,7 +552,7 @@ fn topic_line(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
         ui.add_space(SUPPORTING_INDENT);
         let (text, switch) = match hinted {
             None | Some(ResearchKind::Report) => {
-                line(ui, palette, TOPIC_HINT, false);
+                line(ui, palette, TOPIC_HINT);
                 return;
             }
             Some(ResearchKind::Compare) => ("Looks like a comparison.", "Switch to Comparison"),
@@ -476,17 +572,41 @@ fn topic_line(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
     });
 }
 
-/// Draw one line of supporting text, cut at the end of the row.
-fn line(ui: &mut egui::Ui, palette: &Palette, text: &str, error: bool) {
+/// Supporting text, in the error colour when `error`.
+fn small(palette: &Palette, text: &str, error: bool) -> egui::RichText {
     let colour = if error {
         palette.m3.error
     } else {
         palette.m3.on_surface_variant
     };
-    let text = egui::RichText::new(text)
-        .size(text_size::SMALL)
-        .color(rgb(colour));
-    ui.add(egui::Label::new(text).truncate());
+    let text = egui::RichText::new(text).size(text_size::SMALL);
+    text.color(rgb(colour))
+}
+
+/// Draw one line of supporting text, cut at the end of the row.
+fn line(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    ui.add(egui::Label::new(small(palette, text, false)).truncate());
+}
+
+/// Draw supporting text that can take up to three lines in a narrow window. Any
+/// more, as an error that quotes a long value has, is cut.
+fn wrapped(ui: &mut egui::Ui, palette: &Palette, text: &str, error: bool) {
+    let mut job = egui::text::LayoutJob::default();
+    let valign = Align::Center;
+    let font = egui::FontSelection::Default;
+    small(palette, text, error).append_to(&mut job, ui.style(), font, valign);
+    job.wrap.max_rows = 3;
+    ui.add(egui::Label::new(job).wrap());
+}
+
+/// Draw supporting text beside a field, level with it, which takes less height
+/// than under it.
+fn beside(ui: &mut egui::Ui, palette: &Palette, text: &str, error: bool) {
+    let size = Vec2::new(ui.available_width(), text_field::HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(size);
+        wrapped(ui, palette, text, error);
+    });
 }
 
 /// Draw the depth segments over the line that says what the run can cost.
@@ -506,9 +626,8 @@ fn depth(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
     }
 }
 
-/// Draw the time span: the dropdown, the field of a custom one beside it, and
-/// under both the date it reaches back to. The line keeps its room when there
-/// is no span, so nothing below moves.
+/// Draw the time span: the dropdown and, beside it, the date it reaches back to
+/// or the field of a custom one with that date under it.
 fn published(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc>) {
     let mut names = SPANS.map(|(name, _)| name).to_vec();
     names.push(CUSTOM_SPAN);
@@ -521,10 +640,9 @@ fn published(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTim
     };
     // Half a label's height of its border label sits above the dropdown.
     ui.add_space(space::XS);
-    let mut field = None;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::MD;
-        let width = (ui.available_width() - space::MD) / 2.0;
+        let width = PUBLISHED_WIDTH;
         let id = Id::unique("codemason_research_create_published");
         if select_sized(ui, palette, id, PUBLISHED_LABEL, width, &names, &mut index).changed() {
             form.custom_span = index == custom;
@@ -535,45 +653,49 @@ fn published(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTim
             }
         }
         if form.custom_span {
-            let text = form.create.text_mut("--age");
-            let error = !text.trim().is_empty() && cutoff_line(text, now).is_err();
-            let response = outlined_text_field_placeholder(
-                ui,
-                palette,
-                Field::Span.id(),
-                CUSTOM_SPAN_LABEL,
-                text,
-                CUSTOM_SPAN_EXAMPLE,
-                None,
-                error,
-            );
-            field = Some(response.id);
-            reveal(form, Field::Span, &response);
-        }
-    });
-    let age = form.create.text("--age");
-    let (text, error) = if age.trim().is_empty() && !form.custom_span {
-        (String::new(), false)
-    } else {
-        match cutoff_line(age, now) {
-            Ok(text) => (text, false),
-            // Nothing typed yet is not a mistake: the text says what to type.
-            Err(text) => (text, !age.trim().is_empty()),
-        }
-    };
-    if let Some(field) = field {
-        ui.ctx()
-            .accesskit_node_builder(field, |node| node.set_description(text.as_str()));
-    }
-    let size = Vec2::new(ui.available_width(), space::LG);
-    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-        ui.set_min_size(size);
-        ui.add_space(SUPPORTING_INDENT);
-        if !text.is_empty() {
-            line(ui, palette, &text, error);
+            ui.vertical(|ui| custom_span(ui, palette, form, now));
+        } else if let Ok(text) = cutoff_line(form.create.text("--age"), now) {
+            beside(ui, palette, &text, false);
             repaint_at_midnight(ui.ctx(), now);
         }
     });
+}
+
+/// Draw the field of a custom time span over its date, or over what is wrong
+/// with it.
+fn custom_span(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc>) {
+    let text = form.create.text_mut("--age");
+    let line_of = |text: &str| {
+        if text.trim().is_empty() {
+            // Nothing typed yet is not a mistake.
+            (CUSTOM_SPAN_ASK.to_string(), false)
+        } else {
+            let line = cutoff_line(text, now);
+            let error = line.is_err();
+            (line.unwrap_or_else(|error| error), error)
+        }
+    };
+    let (_, error) = line_of(text);
+    let response = outlined_text_field_placeholder(
+        ui,
+        palette,
+        Field::Span.id(),
+        CUSTOM_SPAN_LABEL,
+        text,
+        CUSTOM_SPAN_EXAMPLE,
+        None,
+        error,
+    );
+    let (line, error) = line_of(text);
+    reveal(form, Field::Span, &response);
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(line.as_str()));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(SUPPORTING_INDENT);
+        ui.vertical(|ui| wrapped(ui, palette, &line, error));
+    });
+    repaint_at_midnight(ui.ctx(), now);
 }
 
 /// Ask for a frame when the date changes, for a dialog left open: the run
@@ -599,20 +721,20 @@ fn options(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
             Field::Alternatives,
             ALTERNATIVES_LABEL,
             form.create.alternatives_problem(),
-            "Names to compare, Enter after each. Leave empty to find them.",
+            "Names to compare, Enter after each.",
+            "Leave empty and the run finds them.",
             &mut form.create.alternatives,
         );
         reveal_names(ui, form, Field::Alternatives);
     }
     let properties = match kind {
         ResearchKind::Report => None,
-        ResearchKind::Compare => Some((
-            PROPERTIES_LABEL,
-            "What to compare them on, such as price. Leave empty to choose them for you.",
-        )),
+        ResearchKind::Compare => {
+            Some((PROPERTIES_LABEL, "What to compare them on, such as price."))
+        }
         ResearchKind::Track => Some((
             DETAILS_LABEL,
-            "Facts to record for each item, such as price. Leave empty to choose them for you.",
+            "Facts to record for each item, such as price.",
         )),
     };
     match properties {
@@ -626,27 +748,45 @@ fn options(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
         Some((label, hint)) => {
             let problem = form.create.properties_problem();
             let values = &mut form.create.properties;
-            names(ui, palette, Field::Properties, label, problem, hint, values);
+            let empty = "Leave empty and the run chooses them.";
+            let field = Field::Properties;
+            names(ui, palette, field, label, problem, hint, empty, values);
             reveal_names(ui, form, Field::Properties);
         }
     }
 
-    let bad = !form.create.name.trim().is_empty() && !valid_research_name(&form.create.name);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::MD;
+        let size = Vec2::new((ui.available_width() - space::MD) / 2.0, text_field::HEIGHT);
+        let column = Layout::top_down(Align::Min);
+        ui.allocate_ui_with_layout(size, column, |ui| name(ui, palette, form));
+        let bad = form.has_bad_name();
+        beside(ui, palette, NAME_HINT, bad);
+    });
+}
+
+/// Draw the field of the item's name.
+fn name(ui: &mut egui::Ui, palette: &Palette, form: &mut Form) {
+    let bad = form.has_bad_name();
     let name = outlined_text_field_with_id(
         ui,
         palette,
         Field::Name.id(),
         NAME_LABEL,
         &mut form.create.name,
-        Some(NAME_HINT),
+        None,
         bad,
     );
+    ui.ctx()
+        .accesskit_node_builder(name.id, |node| node.set_description(NAME_HINT));
     reveal(form, Field::Name, &name);
     // A name typed by the reader is theirs: the topic no longer rewrites it.
     form.named |= name.changed();
 }
 
-/// Draw a field of names as chips, over its hint or what is wrong with them.
+/// Draw a field of names as chips, over its hint (and what leaving it empty
+/// means) or what is wrong with them.
+#[allow(clippy::too_many_arguments)]
 fn names(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -654,6 +794,7 @@ fn names(
     label: &str,
     problem: Option<String>,
     hint: &str,
+    when_empty: &str,
     values: &mut Vec<String>,
 ) {
     let supporting = problem.as_deref().unwrap_or(hint);
@@ -665,12 +806,13 @@ fn names(
         label,
         values,
         Some(supporting),
+        Some(when_empty),
         error,
     ) {
         // The cost line above and the problem count the new names.
         ui.ctx().request_repaint();
     }
-    ui.add_space(space::LG);
+    ui.add_space(space::SM);
 }
 
 /// Draw the footer: what keeps Start disabled, or the keys, and the buttons.
@@ -680,7 +822,7 @@ fn names(
 fn footer(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame<'_>) {
     let problem = frame.form.problem();
     let ready = frame.form.is_ready();
-    ui.add_space(space::MD);
+    ui.add_space(space::SM);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::SM;
         let buttons = [CANCEL_CREATE, OK_CREATE].map(|label| button::width(ui, label));
@@ -689,13 +831,15 @@ fn footer(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame<'_>) {
         ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(size);
             match problem {
-                None => line(ui, palette, HINT, false),
-                Some((field, text)) => {
-                    let link = dialog_error(ui, palette, text)
-                        .interact(egui::Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if link.clicked() {
-                        frame.form.lead_to(field);
+                None => line(ui, palette, HINT),
+                Some(problem) => {
+                    if problem.wrong {
+                        dialog_error(ui, palette, &problem.text);
+                    } else {
+                        line(ui, palette, &problem.text);
+                    }
+                    if focusable_small_button(ui, palette, SHOW_PROBLEM, None).clicked() {
+                        frame.form.lead_to(problem.field);
                         ui.ctx().request_repaint();
                     }
                 }

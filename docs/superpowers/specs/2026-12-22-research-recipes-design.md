@@ -536,7 +536,8 @@ All built from `codemason_gui::material`. The new parts are a choice card
 | Looks like a comparison.  [Switch to Comparison]             |
 |                                                              |
 | Depth    [ Shallow |  Standard  | Deep ]                     |
-| Up to 23 searches and 52 pages. Web search stops at 5 min.   |
+| For 5 alternatives: up to 23 searches and 52 pages.          |
+| Web search stops at 5 min.                                   |
 |                                                              |
 | Published [ Last 6 months         v ]                        |
 | Since 25 June 2026. Pages without a date are left out.       |

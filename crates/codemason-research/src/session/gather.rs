@@ -11,7 +11,6 @@ use crate::corpus_critic::{GapFetchResult, derive_gap_queries};
 use crate::engine::IterativeEngine;
 use crate::local_gatherer::LocalGatherConfig;
 use crate::manager::{ResearchError, Result};
-use crate::run_config::Depth;
 use crate::run_manifest::RunStep;
 use crate::source::Source;
 use crate::source_age::AgeWindow;
@@ -114,9 +113,6 @@ impl ResearchSession {
         router_observer: &TierRouterToSessionObserver,
     ) {
         // -- Decide single-pass vs. iterative engine ---------------------
-        let engine_cfg = config.engine_config();
-        let use_iterative =
-            config.analysis.iterations.is_some() || config.analysis.depth == Some(Depth::Deep);
         let gather_start = Instant::now();
 
         // Dissertation runs partition the topic into chapters first (FR-013);
@@ -133,7 +129,7 @@ impl ResearchSession {
         // One `--max-search-calls` pool for every web pass of the run, so
         // the chapter pass and gap-fill draw from what the main pass left.
         let search_budget = state.search_budget(config);
-        if use_iterative && engine_cfg.max_iterations > 1 {
+        if config.search_rounds().is_some() {
             self.gather_iterative(
                 config,
                 observer,

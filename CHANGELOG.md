@@ -140,8 +140,9 @@
 
 - An `--age` value that ends in an accented letter, an emoji or another wide
   character is refused with a message instead of crashing the app.
-- Chips under a field go on to the next row at the end of one, stand level, and
-  are cut when they are longer than a row, instead of widening the dialog.
+- Chips are inside the field they belong to, under its label. They go on to the
+  next row at the end of one, stand level, and are cut when they are longer than
+  a row, instead of widening the dialog.
 - Research: a page served as HTML at an address ending in `.pdf` is read as the page it
   is, and a page whose type is written unusually, such as `text/html charset=utf-8`,
   keeps its date.

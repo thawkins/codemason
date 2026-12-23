@@ -4872,12 +4872,18 @@ Material dialog of one short screen (`dialogs::research_create`), top to bottom:
 - The depth (Shallow, Standard, Deep) over the run's cost
   (`CreateContext::cost_line`). `cost_line` reads the `SessionConfig` that
   `build_session_config` makes for the run, so it follows `research.limits`,
-  `research.max_queries` and the depth table. For a comparison it counts the
-  number in the topic, the names in it and the alternatives given by hand.
+  `research.max_queries` and the depth table. For a report it adds the most
+  follow-up searches of the gap-fill pass (`corpus_critic::MAX_GAP_QUERIES`, 5),
+  or states the rounds of a deep one. For a comparison it names the number of
+  alternatives it is for ("For 5 alternatives: up to 23 searches and 52 pages.")
+  from the rule the run uses (`ComparePlan::options_wanted`): the number the
+  topic states ("top 5"), else the depth's, never fewer than are given by hand,
+  and from 2 to 12.
 - **Published**: Any time (the default), 7 days, 30 days, 3 months, 6 months, a
-  year, or Custom, sent as `--age`. The line under it is the cut-off date from
-  the run's own span parser and calendar (UTC), renewed at midnight while the
-  dialog is open, or the parser's error (`research_menu::cutoff_line`).
+  year, or Custom, sent as `--age`. The line beside it (under the field of a
+  Custom one) is the cut-off date from the run's own span parser and calendar
+  (UTC), renewed at midnight while the dialog is open, or the parser's error as
+  a sentence (`research_menu::cutoff_line`).
 - **Options**, a disclosure that opens unfolded: Alternatives and Properties for
   a comparison, Details to record for a tracker, "Also search this project's
   files" for a report, and the Name, which follows the topic
@@ -4891,7 +4897,8 @@ never sends them, so the configuration applies to them.
 The dialog is a fixed headline and footer (the problem, or the keys, beside
 Cancel and Start research) around a body that scrolls between them
 (`dialogs::material_modal_framed`), so the actions stay on screen at the smallest
-window. The problem in the footer is a link to its field. Only Ctrl+Enter or
+window. Beside the problem in the footer, **Show** leads to its field. In a window
+lower than 560 points the cards show their titles only. Only Ctrl+Enter or
 Start research starts a run; Enter in a field does not.
 
 A `/research` run **reports only on its own progress card**, never on the

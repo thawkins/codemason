@@ -34,6 +34,8 @@ struct Layout {
     body: Arc<Galley>,
     colour: Color32,
     body_colour: Color32,
+    /// Whether only the title is drawn.
+    compact: bool,
 }
 
 impl Layout {
@@ -44,6 +46,7 @@ impl Layout {
         selected: bool,
         title: &str,
         body: &str,
+        compact: bool,
         width: f32,
     ) -> Self {
         let m3 = &palette.m3;
@@ -69,7 +72,13 @@ impl Layout {
             body,
             colour,
             body_colour,
+            compact,
         }
+    }
+
+    /// The room between the card's edge and its texts.
+    fn padding(&self) -> f32 {
+        if self.compact { space::MD } else { padding() }
     }
 
     /// The height of the row with the circle and the title.
@@ -79,7 +88,12 @@ impl Layout {
 
     /// The height the card needs.
     fn height(&self) -> f32 {
-        padding() + self.head() + space::SM + self.body.size().y + padding()
+        let body = if self.compact {
+            0.0
+        } else {
+            space::SM + self.body.size().y
+        };
+        self.padding() + self.head() + body + self.padding()
     }
 }
 
@@ -105,7 +119,7 @@ pub fn choice_card(
     body: &str,
 ) -> Response {
     let width = ui.available_width();
-    let layout = Layout::new(ui, palette, selected, title, body, width);
+    let layout = Layout::new(ui, palette, selected, title, body, false, width);
     let (_, response) = ui.allocate_exact_size(Vec2::new(width, layout.height()), Sense::click());
     paint(ui, palette, selected, title, body, layout, &response);
     response
@@ -155,7 +169,7 @@ fn paint(
         );
     }
     paint_state_layer(ui, response, corner_radius(), layout.colour);
-    let origin = rect.min + Vec2::splat(padding());
+    let origin = rect.min + Vec2::splat(layout.padding());
     let head = layout.head();
     let centre = origin + Vec2::new(CIRCLE / 2.0, head / 2.0);
     // On the chosen card's own fill the circle takes the text's colour, which
@@ -169,9 +183,11 @@ fn paint(
     paint_circle(ui.painter(), centre, CIRCLE - 2.0, selected, circle);
     let title_at = origin + Vec2::new(CIRCLE + space::SM, (head - layout.title.size().y) / 2.0);
     ui.painter().galley(title_at, layout.title, layout.colour);
-    let body_at = origin + Vec2::new(0.0, head + space::SM);
-    ui.painter()
-        .galley(body_at, layout.body, layout.body_colour);
+    if !layout.compact {
+        let body_at = origin + Vec2::new(0.0, head + space::SM);
+        ui.painter()
+            .galley(body_at, layout.body, layout.body_colour);
+    }
     paint_focus_ring(ui, response, corner_radius(), palette);
 }
 
@@ -184,6 +200,8 @@ fn paint(
 /// * `id` - the group's id, unique among the widgets drawn at once.
 /// * `label` - what is chosen, the group's accessible name. It is not drawn.
 /// * `options` - each card's title and body, left to right.
+/// * `compact` - whether to draw the titles only, for a window with little
+///   height; the bodies then show while the pointer is on a card.
 /// * `selected` - the index of the chosen card; a click on another card, or an
 ///   arrow key while the group holds the keyboard, sets it.
 ///
@@ -196,6 +214,7 @@ pub fn choice_cards(
     id: Id,
     label: &str,
     options: &[(&str, &str)],
+    compact: bool,
     selected: &mut usize,
 ) -> Response {
     let gap = space::MD;
@@ -233,7 +252,7 @@ pub fn choice_cards(
         .iter()
         .enumerate()
         .map(|(index, (title, body))| {
-            Layout::new(ui, palette, index == *selected, title, body, width)
+            Layout::new(ui, palette, index == *selected, title, body, compact, width)
         })
         .collect();
     let height = layouts.iter().map(Layout::height).fold(0.0, f32::max);
@@ -256,6 +275,9 @@ pub fn choice_cards(
             *selected = index;
         }
         paint(ui, palette, index == drawn, title, body, layout, &response);
+        if compact {
+            response.on_hover_text(*body);
+        }
     }
     if *selected != before {
         ui.memory_mut(|m| m.request_focus(card_id(*selected)));

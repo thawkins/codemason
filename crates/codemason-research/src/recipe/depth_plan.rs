@@ -3,13 +3,15 @@
 //! The screen, the commands and the engine all read these numbers, so a hint
 //! cannot disagree with a run. Depends on [`crate::run_config`] for `Depth` and
 //! `Tier`, and takes today's report defaults from [`crate::web_gatherer`],
-//! [`crate::limits`] and [`crate::session`].
+//! [`crate::limits`], [`crate::corpus_critic`] and [`crate::session`], and the
+//! steps of a tier from [`crate::run_manifest`].
 
-use super::compare::understand::items;
-use super::compare::{distinct_names, name_key};
+use super::compare::distinct_names;
 use super::kind::ResearchKind;
+use crate::corpus_critic::MAX_GAP_QUERIES;
 use crate::limits::DEFAULT_MAX_FINDINGS;
 use crate::run_config::{Depth, Tier};
+use crate::run_manifest::RunStep;
 use crate::session::{DEFAULT_WEB_PHASE_TIMEOUT_SECS, SessionConfig};
 use crate::web_gatherer::DEFAULT_MAX_QUERIES;
 
@@ -189,6 +191,22 @@ pub const fn track_plan(depth: Depth) -> TrackPlan {
 }
 
 impl ComparePlan {
+    /// How many alternatives a comparison holds: the number asked for, else the
+    /// depth's own, never fewer than were named and never above
+    /// [`MAX_ALTERNATIVES`]. It takes two to compare, so "the top 1" gives 2.
+    ///
+    /// # Arguments
+    ///
+    /// * `asked` - the number the prompt states, if any (see [`stated_count`]).
+    /// * `named` - how many alternatives are named.
+    #[must_use]
+    pub fn options_wanted(&self, asked: Option<usize>, named: usize) -> usize {
+        asked
+            .unwrap_or(self.alternatives)
+            .max(named)
+            .clamp(2, MAX_ALTERNATIVES)
+    }
+
     /// The most web work a comparison of `alternatives` options can do.
     #[must_use]
     pub const fn bounds(&self, alternatives: usize) -> Bounds {
@@ -220,9 +238,9 @@ impl TrackPlan {
 ///
 /// `config` is the run's own, fully resolved configuration (see
 /// [`build_session_config`](crate::build_session_config)), so the line states
-/// the limits the run will use, wherever they were set. The engine learns the
-/// number of alternatives of a comparison only while it runs; the line counts
-/// everything that can be one, so that it does not promise too little.
+/// the limits the run will use, wherever they were set. What a topic names is
+/// known only once the model has read it, so the line of a comparison says how
+/// many alternatives it counts instead of guessing.
 ///
 /// # Arguments
 ///
@@ -232,22 +250,28 @@ pub fn cost_line(config: &SessionConfig) -> String {
     let depth = config.analysis.depth.unwrap_or(Depth::Standard);
     let most = config.web.max_search_calls;
     let work = match config.recipe.kind {
-        ResearchKind::Report => report_sentence(config, depth, most),
+        ResearchKind::Report => report_sentence(config, most),
         ResearchKind::Compare => {
             let plan = compare_plan(depth);
-            let named = &config.recipe.alternatives;
-            let count = most_alternatives(&plan, &config.input.topic, named);
+            let named = distinct_names(&config.recipe.alternatives).len();
+            let count = plan.options_wanted(stated_count(&config.input.topic), named);
             let per_search = plan
                 .discovery_pages
                 .max(plan.pages_per_query)
                 .max(GAP_PAGES_PER_ALTERNATIVE);
-            bounds_sentence(plan.bounds(count).capped(most, per_search, 0))
+            format!(
+                "For {count} alternatives: up to {}.",
+                bounds_text(plan.bounds(count).capped(most, per_search, 0))
+            )
         }
         ResearchKind::Track => {
             let plan = track_plan(depth);
             let bounds = plan.bounds();
             // Reading an item's own page again takes no search.
-            bounds_sentence(bounds.capped(most, plan.pages_per_query, plan.max_rechecks))
+            format!(
+                "Up to {}.",
+                bounds_text(bounds.capped(most, plan.pages_per_query, plan.max_rechecks))
+            )
         }
     };
     format!(
@@ -257,33 +281,53 @@ pub fn cost_line(config: &SessionConfig) -> String {
 }
 
 /// What a report run can search and read.
-fn report_sentence(config: &SessionConfig, depth: Depth, most: Option<usize>) -> String {
+///
+/// The chapter searches of `--tier dissertation`, which no screen offers, are
+/// not part of it.
+fn report_sentence(config: &SessionConfig, most: Option<usize>) -> String {
+    let follow_ups = if RunStep::steps_for_tier(config.engine.tier).contains(&RunStep::GapFetch) {
+        MAX_GAP_QUERIES
+    } else {
+        0
+    };
+    let searched = |count| counted(count, "search", "searches");
+    let followed = |count| match count {
+        0 => String::new(),
+        _ => format!(
+            " and {}",
+            counted(count, "follow-up search", "follow-up searches")
+        ),
+    };
+    let reads = "reads every relevant page.";
+    if let Some(rounds) = config.search_rounds() {
+        return match most {
+            Some(most) => format!("Up to {} in rounds; {reads}", searched(most)),
+            None => format!(
+                "Up to {rounds} rounds of searches{}; {reads}",
+                followed(follow_ups)
+            ),
+        };
+    }
     let queries = Some(config.web.max_queries).filter(|queries| *queries > 0);
     let searches = match (queries, most) {
         (Some(queries), Some(most)) => Some(queries.min(most)),
         (queries, most) => queries.or(most),
     };
-    match (config.web.pages_per_query, depth, searches) {
-        (Some(pages), _, Some(searches)) => bounds_sentence(Bounds {
-            searches,
-            pages: searches.saturating_mul(pages),
-        }),
-        (Some(pages), _, None) => {
-            format!("No limit on searches; reads up to {pages} pages for each.")
-        }
-        (None, Depth::Deep, _) => match most {
-            Some(most) => format!(
-                "Rounds of follow-up searches, up to {most} in all; reads every relevant page."
-            ),
-            None => "Rounds of follow-up searches; reads every relevant page.".to_string(),
-        },
-        (None, Depth::Shallow | Depth::Standard, Some(searches)) => format!(
-            "Up to {}; reads every relevant page.",
-            counted(searches, "search", "searches")
+    match (config.web.pages_per_query, searches) {
+        // A run with a page cap holds its follow-ups to the same searches.
+        (Some(pages), Some(searches)) => format!(
+            "Up to {}.",
+            bounds_text(Bounds {
+                searches,
+                pages: searches.saturating_mul(pages),
+            })
         ),
-        (None, Depth::Shallow | Depth::Standard, None) => {
-            "No limit on searches; reads every relevant page.".to_string()
+        (Some(pages), None) => format!("No limit on searches; reads up to {pages} pages for each."),
+        (None, Some(searches)) => {
+            let left = most.map_or(follow_ups, |most| follow_ups.min(most - searches));
+            format!("Up to {}{}; {reads}", searched(searches), followed(left))
         }
+        (None, None) => format!("No limit on searches; {reads}"),
     }
 }
 
@@ -299,66 +343,15 @@ fn time_sentence(secs: Option<u64>) -> String {
     }
 }
 
-/// The most alternatives a comparison of `topic` can hold, with `named` given
-/// by hand.
-///
-/// The model reads the names in a topic; without it, the parts of a list ("A, B
-/// and C") and a plain number ("compare 8 phones") are taken for them. Both are
-/// guesses, so they only ever raise the number.
-fn most_alternatives(plan: &ComparePlan, topic: &str, named: &[String]) -> usize {
-    let named: Vec<String> = distinct_names(named).iter().map(|n| name_key(n)).collect();
-    let parts = items(topic);
-    let listed = if parts.len() < 2 {
-        0
-    } else {
-        let keys = parts.iter().map(|part| {
-            let words: Vec<&str> = part.iter().map(|(_, word)| *word).collect();
-            name_key(&words.join(" "))
-        });
-        keys.filter(|key| !named.iter().any(|name| key.contains(name.as_str())))
-            .count()
-    };
-    stated_count(topic)
-        .unwrap_or(plan.alternatives)
-        .max(named.len() + listed)
-        .max(plain_count(topic))
-        .min(MAX_ALTERNATIVES)
-}
-
-/// The largest number in `topic` that can ask for that many options, as in
-/// "compare 8 phones" or "the five best phones"; 0 when there is none.
-fn plain_count(topic: &str) -> usize {
-    const NUMBERS: [&str; 11] = [
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-    ];
-    let words = plain_words(topic);
-    let count = |word: &str| {
-        let spelled = NUMBERS.iter().position(|number| *number == word);
-        spelled.map(|at| at + 2).or_else(|| count_word(word))
-    };
-    let leads = |at: usize| {
-        at.checked_sub(1).is_none_or(|before| {
-            matches!(
-                words[before].as_str(),
-                "top" | "best" | "the" | "compare" | "find" | "list" | "me" | "are" | "of"
-            )
-        })
-    };
-    (0..words.len())
-        .filter(|at| leads(*at))
-        .filter_map(|at| count(&words[at]))
-        .max()
-        .unwrap_or(0)
-}
-
 /// `count` with the word for it.
 fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn bounds_sentence(bounds: Bounds) -> String {
+/// `bounds` in words.
+fn bounds_text(bounds: Bounds) -> String {
     format!(
-        "Up to {} and {}.",
+        "{} and {}",
         counted(bounds.searches, "search", "searches"),
         counted(bounds.pages, "page", "pages")
     )
@@ -372,11 +365,15 @@ fn plain_words(topic: &str) -> Vec<String> {
             w.trim_matches(|c: char| ",.:;!?()\"'".contains(c))
                 .to_lowercase()
         })
+        .flat_map(|w| match w.strip_prefix("top-") {
+            Some(rest) => vec!["top".to_string(), rest.to_string()],
+            None => vec![w],
+        })
         .collect()
 }
 
 /// The number of alternatives `topic` asks for, as in "top 5", "best 3" or
-/// "5 best", capped at [`MAX_ALTERNATIVES`]. `None` when it states none.
+/// "5 best" ("top-5" too), capped at [`MAX_ALTERNATIVES`]. `None` when it states none.
 #[must_use]
 pub fn stated_count(topic: &str) -> Option<usize> {
     let words = plain_words(topic);

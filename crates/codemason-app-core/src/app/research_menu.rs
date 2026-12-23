@@ -302,19 +302,6 @@ pub const GROUP_LIMITS: &str = "Limits";
 /// The heading of the options that switch a behaviour on.
 pub const GROUP_OPTIONS: &str = "Options";
 
-/// The option groups, in the order a dialog draws them.
-///
-/// [`CREATE_OPTIONS`] is ordered to match, so a dialog that filters the list
-/// by group draws every option of one group together, in the help block's
-/// order.
-pub const GROUPS: &[&str] = &[
-    GROUP_RUN,
-    GROUP_SOURCES,
-    GROUP_MODELS,
-    GROUP_LIMITS,
-    GROUP_OPTIONS,
-];
-
 /// Every option `/research create` takes, in the order the dialog draws them.
 ///
 /// The list is the help block's "Common create flags" in the same order, so a
@@ -681,10 +668,6 @@ pub fn valid_research_name(name: &str) -> bool {
     ResearchName::try_new(name.trim()).is_ok()
 }
 
-/// The closed-set options that shape a run most (R-36), which a form can leave
-/// out of [`ResearchCreate::group_status`] when it shows them elsewhere.
-pub const PRIMARY_OPTIONS: &[&str] = &["--depth", "--tier", "--mode", "--format"];
-
 /// A research name suggested from `topic` (R-36): its words, lowercase, joined
 /// by `-`, cut to the name rule's 64 characters.
 ///
@@ -721,8 +704,8 @@ pub fn suggest_research_name(topic: &str) -> String {
     name.trim_end_matches('-').to_string()
 }
 
-/// What the Create dialog shows beside its fields (R-36): the models a model
-/// option can be set to, and the value each option takes when left blank.
+/// What the Create dialog knows of the run it starts beside the typed values:
+/// the configuration, from which it states the cost.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CreateContext {
     /// The `research` section of the loaded configuration, which sets what the
@@ -770,9 +753,10 @@ impl CreateContext {
 ///
 /// # Errors
 ///
-/// The span parser's own message for a value that names no span.
+/// The span parser's own message for a value that names no span, as a sentence
+/// without the backticks a terminal shows.
 pub fn cutoff_line(span: &str, now: DateTime<Utc>) -> Result<String, String> {
-    let span = AgeSpan::parse(span).map_err(|error| error.to_string())?;
+    let span = AgeSpan::parse(span).map_err(|error| sentence(&error.to_string()))?;
     let oldest = span.oldest_allowed(now);
     // A span longer than the calendar reaches back before the year 1.
     let reach = if oldest.year() < 1 {
@@ -783,12 +767,53 @@ pub fn cutoff_line(span: &str, now: DateTime<Utc>) -> Result<String, String> {
     Ok(format!("{reach}. Pages without a date are left out."))
 }
 
+/// An error `message` as a sentence for a form: with a capital and a full stop,
+/// and without backticks.
+fn sentence(message: &str) -> String {
+    let plain = message.replace('`', "");
+    let mut letters = plain.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), letters.as_str())
+}
+
+/// Words for what a tracker follows; next to "track" or "monitor" they make it
+/// a request.
+const CHANGING: [&str; 10] = [
+    "price", "prices", "new", "news", "release", "releases", "change", "changes", "update",
+    "updates",
+];
+
+/// What follows "best" where it does not ask for the best of several things.
+const NOT_BEST: [&str; 9] = [
+    "",
+    "practice",
+    "practices",
+    "way",
+    "ways",
+    "man",
+    "friend",
+    "before",
+    "of",
+];
+
+/// `words` without a polite start, such as "please" or "I want to".
+fn without_lead_in<'a, 'b>(words: &'a [&'b str]) -> &'a [&'b str] {
+    match words {
+        ["please", rest @ ..]
+        | ["i", "want" | "need", "to", rest @ ..]
+        | ["i'd", "like", "to", rest @ ..]
+        | ["i", "would", "like", "to", rest @ ..]
+        | ["can" | "could", "you", rest @ ..] => without_lead_in(rest),
+        _ => words,
+    }
+}
+
 /// The research type the words of `topic` hint at, if any.
 ///
 /// A short list of plain phrases, matched as whole words, so "best" is not
 /// found in "asbestos". It is a hint for a person who can ignore it, so it
 /// stays silent where the words have a common other meaning ("best
-/// practices", "race track").
+/// practices", "race track", "monitor arms"): a wrong hint is worse than none.
 ///
 /// # Arguments
 ///
@@ -806,23 +831,37 @@ pub fn suggest_kind(topic: &str) -> Option<ResearchKind> {
         .map(|word| word.trim_matches('\''))
         .filter(|word| !word.is_empty())
         .collect();
-    let word = |at: usize| words.get(at).copied().unwrap_or("");
     // What the topic asks for first says more than a word further on.
+    let words = without_lead_in(&words);
+    let word = |at: usize| words.get(at).copied().unwrap_or("");
+    let count = |at: usize| {
+        let digits = word(at).parse::<u16>().is_ok_and(|count| count > 0);
+        digits
+            || matches!(
+                word(at),
+                "three" | "four" | "five" | "six" | "seven" | "ten"
+            )
+    };
     match (word(0), word(1), word(2)) {
         ("compare" | "comparison", ..) => return Some(ResearchKind::Compare),
-        ("track" | "tracking" | "monitor", ..)
-        | ("what's" | "whats", "new" | "changed", _)
+        // Both are names of things too ("track and field", "monitor arms"), so
+        // only what can change makes them a request.
+        ("track" | "monitor", ..) if words.iter().any(|word| CHANGING.contains(word)) => {
+            return Some(ResearchKind::Track);
+        }
+        ("what's" | "whats", "new" | "changed", _)
         | ("what", "is", "new")
+        | ("what", "changed", _)
         | ("what", "has", "changed")
-        | ("changes" | "updates", "to" | "in", _) => return Some(ResearchKind::Track),
+        | ("changes" | "updates", "to", _) => return Some(ResearchKind::Track),
         _ => {}
     }
     let compares = (0..words.len()).any(|at| match word(at) {
         "comparison" | "versus" => true,
         "vs" => at > 0 && at + 1 < words.len(),
         "alternatives" => word(at + 1) == "to",
-        "best" => !matches!(word(at + 1), "" | "practice" | "practices" | "way" | "ways"),
-        "top" => word(at + 1).parse::<u16>().is_ok_and(|count| count > 0),
+        "best" => (at == 0 || word(at - 1) != "at") && !NOT_BEST.contains(&word(at + 1)),
+        "top" => count(at + 1),
         _ => false,
     });
     if compares {
@@ -834,104 +873,6 @@ pub fn suggest_kind(topic: &str) -> Option<ResearchKind> {
         _ => false,
     });
     tracks.then_some(ResearchKind::Track)
-}
-
-/// The effective blank-field values the research configuration sets (R-36).
-///
-/// # Arguments
-///
-/// * `research` - the `research` section of the loaded configuration.
-///
-/// # Returns
-///
-/// One entry per option whose default the configuration holds.
-#[must_use]
-pub fn create_defaults(
-    research: &codemason_config::config::ResearchConfig,
-) -> BTreeMap<&'static str, String> {
-    let mut out = BTreeMap::new();
-    out.insert("--max-concepts", research.max_concepts.to_string());
-    out.insert("--max-findings", research.max_findings.to_string());
-    out.insert("--max-queries", research.max_queries.to_string());
-    out.insert(
-        "--max-concurrent-research-units",
-        research
-            .supervisor
-            .max_concurrent_research_units
-            .to_string(),
-    );
-    // R-47: the tuning knobs set once in `research.limits`.
-    let limits = &research.limits;
-    let knobs = [
-        (
-            "--fetch-concurrency",
-            limits.fetch_concurrency.map(|v| v.to_string()),
-        ),
-        (
-            "--local-concurrently",
-            limits.local_concurrency.map(|v| v.to_string()),
-        ),
-        (
-            "--fetch-timeout-secs",
-            limits.fetch_timeout_secs.map(|v| v.to_string()),
-        ),
-        (
-            "--web-phase-timeout-secs",
-            limits.web_phase_timeout_secs.map(|v| v.to_string()),
-        ),
-        (
-            "--local-phase-timeout-secs",
-            limits.local_phase_timeout_secs.map(|v| v.to_string()),
-        ),
-        (
-            "--search-max-retries",
-            limits.search_max_retries.map(|v| v.to_string()),
-        ),
-        (
-            "--search-retry-base-delay-ms",
-            limits.search_retry_base_delay_ms.map(|v| v.to_string()),
-        ),
-        (
-            "--max-search-calls",
-            limits.max_search_calls.map(|v| v.to_string()),
-        ),
-        (
-            "--max-web-results",
-            limits.max_web_results.map(|v| v.to_string()),
-        ),
-        (
-            "--max-local-sources",
-            limits.max_local_sources.map(|v| v.to_string()),
-        ),
-        (
-            "--max-synthesis-sources",
-            limits.max_synthesis_sources.map(|v| v.to_string()),
-        ),
-    ];
-    for (flag, value) in knobs {
-        if let Some(value) = value {
-            out.insert(flag, value);
-        }
-    }
-    // The answer Clarify's unset segment gives (PR 244 review).
-    if let Some(clarify) = research.clarify {
-        out.insert("--clarify", if clarify { "on" } else { "off" }.to_string());
-    }
-    let models = [
-        (
-            "--summarization-model",
-            &research.models.summarization_model,
-        ),
-        ("--research-model", &research.models.research_model),
-        ("--compression-model", &research.models.compression_model),
-        ("--final-report-model", &research.models.final_report_model),
-    ];
-    for (flag, model) in models {
-        if let Some(model) = model {
-            out.insert(flag, model.clone());
-        }
-    }
-    out
 }
 
 /// What the Research menu's Create dialog hands over: the two positionals and
@@ -1068,57 +1009,43 @@ impl ResearchCreate {
         self.kind == ResearchKind::Report && self.is_on("--use-local")
     }
 
+    /// How many alternatives are past the run's limit, or `None` when they fit.
+    #[must_use]
+    pub fn alternatives_over(&self) -> Option<usize> {
+        excess(self.sent_alternatives(), MAX_ALTERNATIVES)
+    }
+
+    /// How many details are past a tracker's limit, or `None` when they fit.
+    ///
+    /// Only a tracker has a limit: a comparison keeps every property it is
+    /// given.
+    #[must_use]
+    pub fn details_over(&self) -> Option<usize> {
+        if self.kind != ResearchKind::Track {
+            return None;
+        }
+        excess(&self.properties, MAX_DETAILS)
+    }
+
     /// Why the alternatives cannot all be compared, or `None` when they can.
     ///
     /// The run would leave out the ones past its limit, so a form says so
     /// before the start. Alternatives that are not sent are never a problem.
     #[must_use]
     pub fn alternatives_problem(&self) -> Option<String> {
-        let over = excess(self.sent_alternatives(), MAX_ALTERNATIVES)?;
+        let over = self.alternatives_over()?;
         Some(format!(
             "A comparison holds up to {MAX_ALTERNATIVES} alternatives. Remove {over}."
         ))
     }
 
     /// Why the details cannot all be recorded, or `None` when they can.
-    ///
-    /// Only a tracker has a limit: a comparison keeps every property it is
-    /// given.
     #[must_use]
     pub fn properties_problem(&self) -> Option<String> {
-        if self.kind != ResearchKind::Track {
-            return None;
-        }
-        let over = excess(&self.properties, MAX_DETAILS)?;
+        let over = self.details_over()?;
         Some(format!(
             "A tracker records up to {MAX_DETAILS} details. Remove {over}."
         ))
-    }
-
-    /// How a group's options stand (R-37): whether any holds a value the
-    /// command would refuse, and how many hold a value at all (a blank option
-    /// is its default, so a value is a change from it).
-    ///
-    /// # Arguments
-    ///
-    /// * `group` - the group's heading, one of [`GROUPS`].
-    /// * `skip` - flags not counted (the ones a dialog shows elsewhere).
-    ///
-    /// # Returns
-    ///
-    /// `(has_error, changed)`.
-    #[must_use]
-    pub fn group_status(&self, group: &str, skip: &[&str]) -> (bool, usize) {
-        CREATE_OPTIONS
-            .iter()
-            .filter(|spec| spec.group == group && !skip.contains(&spec.flag))
-            .fold((false, 0), |(error, changed), spec| {
-                let value = self.text(spec.flag);
-                (
-                    error || spec.error(value).is_some(),
-                    changed + usize::from(!value.trim().is_empty()),
-                )
-            })
     }
 
     /// The `/research create` command these values name.

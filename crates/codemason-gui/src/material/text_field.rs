@@ -59,7 +59,7 @@ pub const DENSE_HEIGHT: f32 = 20.0;
 const DENSE_PADDING: f32 = 8.0;
 
 /// Horizontal padding inside the field, in points.
-const PADDING: f32 = 16.0;
+pub(super) const PADDING: f32 = 16.0;
 
 /// Size of the input text and of the resting label, in points.
 const INPUT_SIZE: f32 = 16.0;
@@ -1234,6 +1234,71 @@ fn field_with_placeholder(
             *flag = !*flag;
         }
     }
+    response
+}
+
+/// The room of a field that holds more than its editor, from the field's
+/// top-left corner.
+pub(super) struct Room {
+    /// The field's height, in points.
+    pub height: f32,
+    /// Where the editor goes.
+    pub editor: Rect,
+    /// Whether the field holds anything beside the editor, which keeps its
+    /// label on the border.
+    pub filled: bool,
+}
+
+/// [`outlined_text_field_with_id`] with room for other widgets inside its
+/// border, which `inside` draws given the field's top-left corner. They come
+/// before the editor in the order of the Tab key.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn outlined_field_holding(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    room: &Room,
+    supporting: Option<&str>,
+    error: bool,
+    inside: impl FnOnce(&mut egui::Ui, egui::Pos2),
+) -> Response {
+    let size = Vec2::new(ui.available_width(), room.height);
+    // As in a plain field: a click on the padding edits it, and the border's
+    // place is under what it holds.
+    let (rect, field) = ui.allocate_exact_size(size, Sense::CLICK);
+    let field = field.on_hover_cursor(egui::CursorIcon::Text);
+    let border_slot = ui.painter().add(Shape::Noop);
+    inside(ui, rect.min);
+    let editor = room.editor.translate(rect.min.to_vec2());
+    let on_surface = content_colour(ui, palette, rgb(palette.m3.on_surface));
+    let edit = TextEdit::singleline(text)
+        .id(id)
+        .frame(Frame::NONE)
+        .font(egui::FontId::proportional(INPUT_SIZE))
+        .text_color(on_surface)
+        .desired_width(editor.width());
+    save_state_before_right_press(ui.ctx(), id, editor);
+    let response = ui.place(editor, edit);
+    editor_context_menu(palette, &response, id, text, false);
+    if field.clicked() {
+        ui.memory_mut(|m| m.request_focus(response.id));
+    }
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+    let look = Look {
+        label,
+        empty: text.is_empty() && !room.filled,
+        focused: response.has_focus(),
+        error,
+        supporting,
+    };
+    decorate(ui, palette, rect, border_slot, &look);
     response
 }
 

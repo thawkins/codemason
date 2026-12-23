@@ -22,13 +22,19 @@ const CARDS: [(&str, &str); 3] = [
 
 /// A harness over a row of [`CARDS`] between two buttons, with `chosen` on.
 fn row(chosen: usize) -> Harness<'static, usize> {
+    row_of(chosen, false)
+}
+
+/// [`row`], of cards with their titles only when `compact`.
+fn row_of(chosen: usize, compact: bool) -> Harness<'static, usize> {
     let palette = support_material::palette();
     let mut harness = support_material::builder()
         .with_size(egui::vec2(600.0, 300.0))
         .build_ui_state(
             move |ui, chosen: &mut usize| {
                 let _ = ui.button("before");
-                choice_cards(ui, &palette, Id::unique("drinks"), "Drink", &CARDS, chosen);
+                let id = Id::unique("drinks");
+                choice_cards(ui, &palette, id, "Drink", &CARDS, compact, chosen);
                 let _ = ui.button("after");
             },
             chosen,
@@ -99,6 +105,21 @@ fn test_choice_cards_are_equal_and_chosen_by_a_click() {
     harness.run();
     assert_eq!(*harness.state(), 2);
     assert!(harness.get_by_label("Water").is_focused());
+}
+
+/// Compact cards are lower, as they do not draw their texts, which are still
+/// their descriptions.
+#[test]
+fn test_compact_choice_cards_are_lower_and_keep_their_descriptions() {
+    let height = |harness: &Harness<'static, usize>| harness.get_by_label("Tea").rect().height();
+    let (full, compact) = (row_of(0, false), row_of(0, true));
+    assert!(height(&compact) <= 44.5, "{}", height(&compact));
+    assert!(height(&full) > height(&compact) + 20.0);
+    for (title, body) in CARDS {
+        let card = compact.get_by_role_and_label(Role::RadioButton, title);
+        let node = card.accesskit_node();
+        assert_eq!(node.data().description(), Some(body), "{title}");
+    }
 }
 
 /// A card alone is a radio button with its text as the description.

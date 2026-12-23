@@ -130,6 +130,8 @@ fn test_stated_count_reads_the_number_wanted() {
     assert_eq!(stated_count("5 best laptops"), Some(5));
     assert_eq!(stated_count("The BEST 3, please"), Some(3));
     assert_eq!(stated_count("compare the top 40 phones"), Some(12));
+    assert_eq!(stated_count("top-10 laptops"), Some(10));
+    assert_eq!(stated_count("the Top-3 phones"), Some(3));
     assert_eq!(MAX_ALTERNATIVES, 12);
 }
 
@@ -146,6 +148,12 @@ fn test_stated_count_ignores_other_numbers() {
         "best 5.5 inch phones",
         "top 0 phones",
         "best five phones",
+        "best 5-inch phones",
+        "top-5-rated phones",
+        "laptop-10 reviews",
+        "compare 911 and Cayman",
+        "compare the 500 and the Mini",
+        "compare 12 V batteries",
         "",
     ] {
         assert_eq!(stated_count(topic), None, "{topic}");
@@ -154,18 +162,57 @@ fn test_stated_count_ignores_other_numbers() {
 
 #[test]
 fn test_cost_line_uses_the_stated_count() {
-    assert_eq!(
-        cost_line(ResearchKind::Compare, Depth::Standard, "top 5 small SUVs"),
-        "Up to 23 searches and 52 pages. Web search stops at 5 min."
-    );
-    // 3 alternatives: 3 + 9 + 3 searches and 12 + 18 + 6 pages.
-    assert_eq!(
-        cost_line(ResearchKind::Compare, Depth::Standard, "top 3 small SUVs"),
-        "Up to 15 searches and 36 pages. Web search stops at 5 min."
-    );
+    for (topic, line) in [
+        (
+            "top 5 small SUVs",
+            "For 5 alternatives: up to 23 searches and 52 pages. Web search stops at 5 min.",
+        ),
+        // 3 alternatives: 3 + 9 + 3 searches and 12 + 18 + 6 pages.
+        (
+            "top 3 small SUVs",
+            "For 3 alternatives: up to 15 searches and 36 pages. Web search stops at 5 min.",
+        ),
+        (
+            "top-10 laptops",
+            "For 10 alternatives: up to 43 searches and 92 pages. Web search stops at 5 min.",
+        ),
+        // It takes two to compare, so the run raises a 1.
+        (
+            "top 1 small SUV",
+            "For 2 alternatives: up to 11 searches and 28 pages. Web search stops at 5 min.",
+        ),
+    ] {
+        assert_eq!(
+            cost_line(ResearchKind::Compare, Depth::Standard, topic),
+            line,
+            "{topic}"
+        );
+    }
+}
+
+/// The line does not guess what other numbers and lists in the topic mean: it
+/// says how many alternatives it counts, which is the depth's own number.
+#[test]
+fn test_cost_line_counts_the_depths_alternatives_when_no_number_is_stated() {
+    for topic in [
+        "small SUVs",
+        "What are the UK's 10 best-selling small SUVs",
+        "Which 10 small SUVs",
+        "recommend 10 laptops",
+        "compare 911 and Cayman",
+        "compare the 500 and the Mini",
+        "compare 12 V batteries",
+        "Ford Puma, Nissan Juke, Kia Stonic and Seat Arona",
+    ] {
+        assert_eq!(
+            cost_line(ResearchKind::Compare, Depth::Shallow, topic),
+            "For 3 alternatives: up to 8 searches and 18 pages. Web search stops at 2 min.",
+            "{topic}"
+        );
+    }
     assert_eq!(
         cost_line(ResearchKind::Compare, Depth::Deep, "small SUVs"),
-        "Up to 53 searches and 148 pages. Web search stops at 15 min."
+        "For 8 alternatives: up to 53 searches and 148 pages. Web search stops at 15 min."
     );
 }
 
@@ -178,11 +225,13 @@ fn test_cost_line_for_report_and_track() {
         ),
         (
             Depth::Standard,
-            "Up to 20 searches; reads every relevant page. Web search stops at 3 min.",
+            "Up to 20 searches and 5 follow-up searches; reads every relevant page. \
+             Web search stops at 3 min.",
         ),
         (
             Depth::Deep,
-            "Rounds of follow-up searches; reads every relevant page. Web search stops at 10 min.",
+            "Up to 5 rounds of searches and 5 follow-up searches; reads every relevant page. \
+             Web search stops at 10 min.",
         ),
     ] {
         assert_eq!(cost_line(ResearchKind::Report, depth, "top 5 SUVs"), line);
@@ -203,8 +252,8 @@ fn test_cost_line_counts_the_named_alternatives() {
         configured(&request, &Config::default())
     };
     // 4 alternatives: 2 + 8 searches and 6 + 16 pages.
-    let four = "Up to 10 searches and 22 pages. Web search stops at 2 min.";
-    let three = "Up to 8 searches and 18 pages. Web search stops at 2 min.";
+    let four = "For 4 alternatives: up to 10 searches and 22 pages. Web search stops at 2 min.";
+    let three = "For 3 alternatives: up to 8 searches and 18 pages. Web search stops at 2 min.";
     assert_eq!(line("small SUVs", &names), four);
     assert_eq!(line("top 3 small SUVs", &names), four);
     assert_eq!(line("small SUVs", &names[..2]), three);
@@ -213,37 +262,7 @@ fn test_cost_line_counts_the_named_alternatives() {
     // More than the topic asks for never lowers the number it asks for.
     assert_eq!(
         line("top 5 small SUVs", &names),
-        "Up to 12 searches and 26 pages. Web search stops at 2 min."
-    );
-}
-
-/// The run finds options in the words of the topic, which only the model reads
-/// for certain. The line counts what can be one, so that it is not too low.
-#[test]
-fn test_cost_line_counts_a_list_and_a_plain_number_in_the_topic() {
-    let line = |topic: &str| cost_line(ResearchKind::Compare, Depth::Shallow, topic);
-    let four = "Up to 10 searches and 22 pages. Web search stops at 2 min.";
-    let three = "Up to 8 searches and 18 pages. Web search stops at 2 min.";
-    assert_eq!(
-        line("Ford Puma, Nissan Juke, Kia Stonic and Seat Arona"),
-        four
-    );
-    assert_eq!(line("compare 4 small SUVs"), four);
-    assert_eq!(line("compare four small SUVs"), four);
-    assert_eq!(line("the four best small SUVs"), four);
-    // Fewer than the depth holds is only a guess, so it lowers nothing.
-    assert_eq!(line("compare 2 wheel drives"), three);
-    assert_eq!(line("Pixel 9 vs iPhone 16"), three);
-    let both = request(
-        ResearchKind::Compare,
-        Depth::Shallow,
-        "Ford Puma vs Nissan Juke",
-        &["Ford Puma", "Kia Stonic", "Seat Arona"],
-    );
-    assert_eq!(
-        configured(&both, &Config::default()),
-        four,
-        "Puma counts once"
+        "For 5 alternatives: up to 12 searches and 26 pages. Web search stops at 2 min."
     );
 }
 
@@ -255,13 +274,13 @@ fn test_cost_line_uses_the_configured_limits() {
     let compare = request(ResearchKind::Compare, Depth::Standard, "small SUVs", &[]);
     assert_eq!(
         configured(&compare, &config),
-        "Up to 23 searches and 52 pages. Web search stops at 7 min."
+        "For 5 alternatives: up to 23 searches and 52 pages. Web search stops at 7 min."
     );
     config.research.limits.web_phase_timeout_secs = Some(100);
     config.research.limits.max_search_calls = Some(4);
     assert_eq!(
         configured(&compare, &config),
-        "Up to 4 searches and 16 pages. Web search stops at 100 s."
+        "For 5 alternatives: up to 4 searches and 16 pages. Web search stops at 100 s."
     );
     // 4 searches with 3 pages each, and the 20 pages of the re-checks.
     let track = request(ResearchKind::Track, Depth::Standard, "SUV news", &[]);
@@ -275,7 +294,8 @@ fn test_cost_line_uses_the_configured_limits() {
     let report = |depth| request(ResearchKind::Report, depth, "SUVs", &[]);
     assert_eq!(
         configured(&report(Depth::Standard), &config),
-        "Up to 40 searches; reads every relevant page. Web search stops at 3 min."
+        "Up to 40 searches and 5 follow-up searches; reads every relevant page. \
+         Web search stops at 3 min."
     );
     config.research.max_queries = 3;
     assert_eq!(
@@ -295,8 +315,20 @@ fn test_cost_line_uses_the_configured_limits() {
     );
     assert_eq!(
         configured(&report(Depth::Deep), &config),
-        "Rounds of follow-up searches, up to 1 in all; reads every relevant page. \
+        "Up to 1 search in rounds; reads every relevant page. Web search has no time limit."
+    );
+    // The follow-ups draw on what the main searches left of the limit.
+    config.research.max_queries = 20;
+    config.research.limits.max_search_calls = Some(22);
+    assert_eq!(
+        configured(&report(Depth::Standard), &config),
+        "Up to 20 searches and 2 follow-up searches; reads every relevant page. \
          Web search has no time limit."
+    );
+    config.research.limits.max_search_calls = Some(20);
+    assert_eq!(
+        configured(&report(Depth::Standard), &config),
+        "Up to 20 searches; reads every relevant page. Web search has no time limit."
     );
 }
 

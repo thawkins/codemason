@@ -352,6 +352,17 @@ impl SessionConfig {
         depth.engine_config(self.analysis.iterations, depth == Depth::Deep)
     }
 
+    /// How many rounds of searches the iterative engine may run, or `None` when
+    /// the run searches in a single pass: neither `--iterations` nor the deep
+    /// depth asks for more than one round.
+    #[must_use]
+    pub fn search_rounds(&self) -> Option<u32> {
+        let iterative =
+            self.analysis.iterations.is_some() || self.analysis.depth == Some(Depth::Deep);
+        let rounds = self.engine_config().max_iterations;
+        (iterative && rounds > 1).then_some(rounds)
+    }
+
     /// Resolve the effective supervisor configuration.
     #[must_use]
     pub fn supervisor_config(&self) -> SupervisorConfig {

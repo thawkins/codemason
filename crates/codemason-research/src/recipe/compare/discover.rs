@@ -120,17 +120,11 @@ pub fn needs_search(brief: &Brief) -> bool {
         && (named < 2 || brief.open_ended || brief.count.is_some_and(|count| count > named))
 }
 
-/// How many options the comparison holds: the number in the prompt, else the
-/// depth's, never fewer than the user named and never above
-/// [`MAX_ALTERNATIVES`]. It takes two to compare, so "the top 1" gives 2. The
-/// user's own options are part of the number.
+/// How many options the comparison holds (see [`ComparePlan::options_wanted`]).
+/// The user's own options are part of the number.
 #[must_use]
 pub fn options_wanted(brief: &Brief, plan: &ComparePlan) -> usize {
-    brief
-        .count
-        .unwrap_or(plan.alternatives)
-        .max(brief.named.len())
-        .clamp(2, MAX_ALTERNATIVES)
+    plan.options_wanted(brief.count, brief.named.len())
 }
 
 /// The options to compare, and those seen but not chosen.

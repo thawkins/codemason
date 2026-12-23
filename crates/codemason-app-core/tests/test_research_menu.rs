@@ -9,7 +9,7 @@
 //! apply to every option a person did not fill in.
 
 use codemason_app_core::app::research_menu::{
-    CREATE_OPTIONS, Choice, CreateContext, GROUPS, Integer, Kind, ResearchCreate, ResearchKind,
+    CREATE_OPTIONS, Choice, CreateContext, Integer, Kind, ResearchCreate, ResearchKind,
     cutoff_line, option, suggest_kind, valid_research_name,
 };
 use codemason_research::cli::ResearchCliCommand;
@@ -95,35 +95,14 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         flags, documented,
         "the dialog offers what the command takes"
     );
-    // Every row belongs to a group the dialog draws, or it would be unreachable.
     for spec in CREATE_OPTIONS {
-        assert!(
-            GROUPS.contains(&spec.group),
-            "{} is in no drawn group",
-            spec.flag
-        );
         assert_eq!(
             option(spec.flag).map(|found| found.flag),
             Some(spec.flag),
             "{} is found by its flag",
             spec.flag
         );
-        // The groups are drawn in one pass each, so a group's options have to
-        // be contiguous in the list.
         assert!(!spec.label.is_empty() && !spec.hint.is_empty());
-    }
-    for window in CREATE_OPTIONS.windows(2) {
-        let (first, second) = (&window[0], &window[1]);
-        if first.group != second.group {
-            let first_at = GROUPS.iter().position(|g| *g == first.group);
-            let second_at = GROUPS.iter().position(|g| *g == second.group);
-            assert!(
-                first_at < second_at,
-                "{} comes before {} in the list but after it in the groups",
-                first.flag,
-                second.flag
-            );
-        }
     }
 }
 
@@ -704,21 +683,13 @@ fn test_research_menu_suggests_a_valid_name_from_the_topic() {
     }
 }
 
-/// R-37: a group reports an option the command would refuse, and how many of
-/// its options hold a value, leaving out the flags it is told to skip.
+/// R-37: the option the command would refuse is named, for a form to lead to.
 #[test]
-fn test_research_menu_group_status_counts_errors_and_changes() {
-    use codemason_app_core::app::research_menu::{GROUP_RUN, PRIMARY_OPTIONS, ResearchCreate};
+fn test_research_menu_problem_names_its_option() {
     let mut create = ResearchCreate::default();
-    assert_eq!(create.group_status(GROUP_RUN, PRIMARY_OPTIONS), (false, 0));
     *create.text_mut("--depth") = "deep".to_string();
-    assert_eq!(
-        create.group_status(GROUP_RUN, PRIMARY_OPTIONS),
-        (false, 0),
-        "a skipped flag is not counted"
-    );
+    assert!(create.problem_at().is_none());
     *create.text_mut("--iterations") = "3x".to_string();
-    assert_eq!(create.group_status(GROUP_RUN, PRIMARY_OPTIONS), (true, 1));
     let (spec, _) = create.problem_at().expect("a problem");
     assert_eq!(spec.flag, "--iterations");
 }
@@ -773,33 +744,6 @@ fn test_research_menu_every_create_option_is_completed() {
     }
 }
 
-/// R-47: a knob set in `research.limits` (and the summarisation model) is the
-/// value a blank Create field takes, so the dialog shows it.
-#[test]
-fn test_research_menu_defaults_show_configured_tuning_knobs() {
-    let mut research = codemason_config::ResearchConfig::default();
-    research.limits.fetch_concurrency = Some(3);
-    research.limits.max_web_results = Some(40);
-    research.models.summarization_model = Some("a:sum".to_string());
-    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
-    assert_eq!(
-        defaults.get("--fetch-concurrency").map(String::as_str),
-        Some("3")
-    );
-    assert_eq!(
-        defaults.get("--max-web-results").map(String::as_str),
-        Some("40")
-    );
-    assert_eq!(
-        defaults.get("--summarization-model").map(String::as_str),
-        Some("a:sum")
-    );
-    assert!(
-        !defaults.contains_key("--search-max-retries"),
-        "unset knobs stay blank"
-    );
-}
-
 /// PR 244 review: Clarify first has three answers, so an explicit Off sends
 /// `--no-clarify` and overrides `research.clarify`; unset leaves it to the
 /// configuration.
@@ -828,18 +772,6 @@ fn test_research_menu_clarify_off_overrides_the_configuration() {
         Ok(ResearchCliCommand::Create { clarify, .. }) => assert_eq!(clarify, None),
         other => panic!("expected Create, got {other:?}"),
     }
-}
-
-/// PR 244 review: a configured `research.clarify` is the answer the Create
-/// dialog's unset Clarify gives, so the dialog shows it.
-#[test]
-fn test_research_menu_defaults_show_configured_clarify() {
-    let mut research = codemason_config::ResearchConfig::default();
-    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
-    assert!(!defaults.contains_key("--clarify"), "unset stays blank");
-    research.clarify = Some(true);
-    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
-    assert_eq!(defaults.get("--clarify").map(String::as_str), Some("on"));
 }
 
 #[test]
@@ -978,6 +910,10 @@ fn test_suggest_kind_words() {
         "the best headphones under 200",
         "compare what's new in Rust and Go",
         "alternatives to Slack",
+        "I want to compare Rust and Go",
+        "Please compare two laptops",
+        "top ten laptops",
+        "top-10 laptops",
     ] {
         assert_eq!(suggest_kind(topic), Some(ResearchKind::Compare), "{topic}");
     }
@@ -988,6 +924,10 @@ fn test_suggest_kind_words() {
         "track GPU prices",
         "Keep track of model releases",
         "changes to the UK tax rules",
+        "please track GPU prices",
+        "I'd like to monitor new kettles",
+        "what changed in Rust 1.80",
+        "what has changed in Rust",
     ] {
         assert_eq!(suggest_kind(topic), Some(ResearchKind::Track), "{topic}");
     }
@@ -1003,6 +943,12 @@ fn test_suggest_kind_words() {
         "stop 5 trains",
         "top management styles",
         "exchanges and their fees",
+        "Track and field history",
+        "Monitor arms for a desk",
+        "Tracking cookies explained",
+        "Updates in place in SQLite",
+        "best man speech",
+        "at best a guess",
     ] {
         assert_eq!(suggest_kind(topic), None, "{topic}");
     }
@@ -1017,7 +963,9 @@ fn test_too_many_names_are_refused_before_the_start() {
     create.alternatives = names(12);
     create.alternatives.push("model 3".to_string());
     assert_eq!(create.alternatives_problem(), None);
+    assert_eq!(create.alternatives_over(), None);
     create.alternatives = names(14);
+    assert_eq!(create.alternatives_over(), Some(2));
     assert_eq!(
         create.alternatives_problem().as_deref(),
         Some("A comparison holds up to 12 alternatives. Remove 2.")
@@ -1034,6 +982,7 @@ fn test_too_many_names_are_refused_before_the_start() {
         create.properties_problem().as_deref(),
         Some("A tracker records up to 5 details. Remove 15.")
     );
+    assert_eq!(create.details_over(), Some(15));
     create.kind = ResearchKind::Report;
     assert_eq!(create.properties_problem(), None);
 }
@@ -1062,10 +1011,19 @@ fn test_cutoff_line_is_the_runs_own_date() {
         cutoff_line("999999999y", evening).as_deref(),
         Ok("Pages of any age. Pages without a date are left out.")
     );
-    for bad in ["", "45", "0d", "3w", "6\u{e9}", "d"] {
+    // The parser's own words, as a sentence without the marks of a terminal.
+    for bad in ["", "45", "0d", "3w", "6\u{e9}", "d", "99999999999d"] {
         let words = AgeSpan::parse(bad).expect_err("no span").to_string();
-        assert_eq!(cutoff_line(bad, evening), Err(words), "{bad}");
+        let line = cutoff_line(bad, evening).expect_err("no date");
+        assert!(!line.starts_with(char::is_lowercase), "{line}");
+        assert!(line.ends_with('.') && !line.contains('`'), "{line}");
+        let same = line.trim_end_matches('.').to_lowercase();
+        assert_eq!(same, words.replace('`', "").to_lowercase(), "{bad}");
     }
+    assert_eq!(
+        cutoff_line("45x", evening).expect_err("no date"),
+        "Unknown unit x: expected d (days), m (months), or y (years)."
+    );
 }
 
 /// The cost line reads the configuration the run reads, and only the fields
@@ -1076,12 +1034,12 @@ fn test_create_context_states_the_cost_of_the_run() {
     let mut create = typed(ResearchKind::Compare);
     assert_eq!(
         context.cost_line(&create),
-        "Up to 23 searches and 52 pages. Web search stops at 5 min."
+        "For 5 alternatives: up to 23 searches and 52 pages. Web search stops at 5 min."
     );
     create.alternatives = (0..7).map(|n| format!("Model {n}")).collect();
     assert_eq!(
         context.cost_line(&create),
-        "Up to 31 searches and 68 pages. Web search stops at 5 min."
+        "For 7 alternatives: up to 31 searches and 68 pages. Web search stops at 5 min."
     );
     create.kind = ResearchKind::Report;
     context.research.limits.web_phase_timeout_secs = Some(600);

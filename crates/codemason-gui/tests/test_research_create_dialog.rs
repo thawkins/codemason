@@ -14,7 +14,7 @@ use codemason_app_core::app::research_menu::{CreateContext, ResearchCreate, Rese
 use codemason_gui::dialogs::research_create::{
     ALTERNATIVES_LABEL, CANCEL_CREATE, CUSTOM_SPAN_LABEL, DETAILS_LABEL, NAME_LABEL, OK_CREATE,
     OPTIONS_LABEL, PROJECT_FILES_LABEL, PROPERTIES_LABEL, PUBLISHED_LABEL, RESEARCH_CREATE_TITLE,
-    TOPIC_LABEL, is_open, open, show_at,
+    SHOW_PROBLEM, TOPIC_LABEL, is_open, open, show_at,
 };
 use codemason_gui::material::editable::remove_label;
 use egui::Key;
@@ -177,28 +177,29 @@ fn test_cost_line_follows_type_depth_and_topic() {
     let line = |harness: &Harness<'static>, text: &str| assert!(shows(harness, text), "{text}");
     line(
         &harness,
-        "Up to 20 searches; reads every relevant page. Web search stops at 3 min.",
+        "Up to 20 searches and 5 follow-up searches; reads every relevant page. \
+         Web search stops at 3 min.",
     );
     choose(&mut harness, "Comparison");
     line(
         &harness,
-        "Up to 23 searches and 52 pages. Web search stops at 5 min.",
+        "For 5 alternatives: up to 23 searches and 52 pages. Web search stops at 5 min.",
     );
     click(&mut harness, "Shallow");
     line(
         &harness,
-        "Up to 8 searches and 18 pages. Web search stops at 2 min.",
+        "For 3 alternatives: up to 8 searches and 18 pages. Web search stops at 2 min.",
     );
     type_into(&mut harness, TOPIC_LABEL, "top 5 small SUVs");
     line(
         &harness,
-        "Up to 12 searches and 26 pages. Web search stops at 2 min.",
+        "For 5 alternatives: up to 12 searches and 26 pages. Web search stops at 2 min.",
     );
     // Six options by name are more than the five of the topic.
     type_into(&mut harness, ALTERNATIVES_LABEL, "A1, B2, C3, D4, E5, F6,");
     line(
         &harness,
-        "Up to 14 searches and 30 pages. Web search stops at 2 min.",
+        "For 6 alternatives: up to 14 searches and 30 pages. Web search stops at 2 min.",
     );
 
     let mut context = CreateContext::default();
@@ -206,7 +207,8 @@ fn test_cost_line_follows_type_depth_and_topic() {
     let (harness, _) = dialog(context);
     line(
         &harness,
-        "Up to 20 searches; reads every relevant page. Web search stops at 7 min.",
+        "Up to 20 searches and 5 follow-up searches; reads every relevant page. \
+         Web search stops at 7 min.",
     );
 }
 
@@ -281,17 +283,20 @@ fn test_custom_span_shows_its_cutoff_or_the_parsers_error() {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
     harness.key_press(Key::Backspace);
     harness.run();
-    assert!(shows(
-        &harness,
-        "expected a span such as `30d`, `6m`, or `2y`"
-    ));
+    let ask = "Enter a time span, such as 45d";
+    assert!(shows(&harness, ask));
     assert!(blocked(&harness), "Custom without a span is not Any time");
+    assert!(!reds(&mut harness), "nothing typed yet is not a mistake");
     type_into(&mut harness, CUSTOM_SPAN_LABEL, "45x");
-    assert!(shows(
-        &harness,
-        "unknown unit `x`: expected `d` (days), `m` (months), or `y` (years)"
-    ));
+    let words = "Unknown unit x: expected d (days), m (months), or y (years).";
+    let error = harness.get_by_label(words).rect();
+    let field = harness.get_by_label(CUSTOM_SPAN_LABEL).rect();
+    assert!(
+        (error.left() - field.left()).abs() < 1.0 && error.top() > field.bottom(),
+        "{error:?} is under {field:?}"
+    );
     assert!(blocked(&harness));
+    assert!(reds(&mut harness));
     harness.key_press(Key::Backspace);
     type_into(&mut harness, CUSTOM_SPAN_LABEL, "d");
     assert!(shows(
@@ -300,6 +305,21 @@ fn test_custom_span_shows_its_cutoff_or_the_parsers_error() {
     ));
     click(&mut harness, OK_CREATE);
     assert_eq!(taken(&started).text("--age"), "45d");
+}
+
+/// Whether anything is drawn in the error colour.
+fn reds(harness: &mut Harness<'static>) -> bool {
+    let error = codemason_gui::palette::rgb(support_material::palette().m3.error);
+    harness.run();
+    let shapes = &harness.output().shapes;
+    shapes.iter().any(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) => {
+            let sections = &text.galley.job.sections;
+            sections.iter().any(|section| section.format.color == error)
+        }
+        egui::Shape::Rect(rect) => rect.stroke.color == error,
+        _ => false,
+    })
 }
 
 /// The hint is a line with a button. It changes nothing by itself, and nothing
@@ -440,7 +460,8 @@ fn test_too_many_alternatives_block_start_and_lead_to_the_field() {
     assert!(is_open(&harness.ctx), "Ctrl+Enter starts nothing either");
     click(&mut harness, OPTIONS_LABEL);
     assert!(!shows(&harness, ALTERNATIVES_LABEL), "folded");
-    click(&mut harness, "Too many alternatives.");
+    assert!(shows(&harness, "Remove 2 alternatives."));
+    click(&mut harness, SHOW_PROBLEM);
     assert!(harness.get_by_label(ALTERNATIVES_LABEL).is_focused());
     // A type that does not send them is not held up by them. The cards are
     // scrolled back in, since the field was brought into view.
@@ -543,6 +564,84 @@ fn test_everything_fits_the_smallest_window() {
         assert!(
             rect.left() >= dialog.left() && rect.right() <= dialog.right(),
             "{label}: {rect:?} in {dialog:?}"
+        );
+    }
+}
+
+/// A name past the limit is one alternative, not "1 alternatives".
+#[test]
+fn test_the_footer_counts_what_is_too_much() {
+    let (mut harness, _) = dialog(CreateContext::default());
+    type_into(&mut harness, TOPIC_LABEL, "electric kettles");
+    let names = |count| (1..=count).map(|n| format!("K{n},")).collect::<String>();
+    choose(&mut harness, "Tracker");
+    type_into(&mut harness, DETAILS_LABEL, &names(8));
+    assert!(shows(&harness, "Remove 3 details."));
+    choose(&mut harness, "Comparison");
+    type_into(&mut harness, ALTERNATIVES_LABEL, &names(13));
+    assert!(shows(&harness, "Remove 1 alternative."));
+}
+
+/// What to do about an empty field of names is said while it is empty.
+#[test]
+fn test_names_say_what_empty_means_only_while_empty() {
+    let (mut harness, _) = dialog(CreateContext::default());
+    choose(&mut harness, "Comparison");
+    let hint = "Names to compare, Enter after each.";
+    let empty = format!("{hint} Leave empty and the run finds them.");
+    assert!(shows(&harness, &empty));
+    type_into(&mut harness, ALTERNATIVES_LABEL, "Kettle A,");
+    assert!(shows(&harness, hint) && !shows(&harness, &empty));
+    assert!(shows(
+        &harness,
+        "What to compare them on, such as price. Leave empty and the run chooses them."
+    ));
+}
+
+/// An empty comparison with Options open needs no scrolling in the normal
+/// window, down to its name.
+#[test]
+fn test_an_empty_comparison_fits_the_normal_window() {
+    let (mut harness, _, _) = dialog_at(CreateContext::default(), egui::vec2(1200.0, 800.0));
+    choose(&mut harness, "Comparison");
+    let cards = harness.get_by_label("Comparison").rect();
+    let start = harness.get_by_label(OK_CREATE).rect();
+    assert!(cards.top() > 40.0, "{cards:?}");
+    // The field's box ends 16 points under its editor.
+    let name = harness.get_by_label(NAME_LABEL).rect().bottom() + 16.0;
+    assert!(name + 8.0 <= start.top(), "{name} over {start:?}");
+}
+
+/// The smallest window shows what is researched, how deep and at what cost
+/// before any scrolling.
+#[test]
+fn test_the_smallest_window_shows_the_cost() {
+    let smallest = egui::vec2(640.0, 420.0);
+    let (mut harness, _, _) = dialog_at(CreateContext::default(), smallest);
+    let start = harness.get_by_label(OK_CREATE).rect();
+    for label in ["Report", TOPIC_LABEL, "Standard"] {
+        let rect = harness.get_by_label(label).rect();
+        assert!(rect.bottom() < start.top(), "{label}: {rect:?}");
+    }
+    // A deep report has the longest line, which still fits the row.
+    for depth in ["Standard", "Deep"] {
+        click(&mut harness, depth);
+        let cost = harness.get_by_label_contains("follow-up searches").rect();
+        assert!(cost.bottom() <= start.top(), "{depth}: {cost:?} {start:?}");
+        assert!(cost.right() <= start.right(), "{depth}: {cost:?} {start:?}");
+    }
+}
+
+/// The fields end where Start does, also beside a scroll bar.
+#[test]
+fn test_fields_and_start_share_the_right_edge() {
+    for size in [egui::vec2(1200.0, 1300.0), egui::vec2(640.0, 420.0)] {
+        let (harness, _, _) = dialog_at(CreateContext::default(), size);
+        let start = harness.get_by_label(OK_CREATE).rect();
+        let card = harness.get_by_label("Tracker").rect();
+        assert!(
+            (start.right() - card.right()).abs() < 1.0,
+            "{size:?}: {start:?} {card:?}"
         );
     }
 }

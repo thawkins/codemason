@@ -409,9 +409,7 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
     // The message says why it is refused, as a typed command's refusal does.
     assert!(
         harness
-            .query_all_by_label(
-                "unknown unit `x`: expected `d` (days), `m` (months), or `y` (years)"
-            )
+            .query_all_by_label("Unknown unit x: expected d (days), m (months), or y (years).")
             .next()
             .is_some(),
         "the dialog says why the value is refused"

@@ -224,9 +224,11 @@ without a typed line:
 2. Type the topic. When its words look like another type, a line under it offers
    to switch; nothing switches by itself.
 3. Pick the depth. The line under it says how many searches and pages the run
-   can use and when its web search stops, with your configured limits.
+   can use and when its web search stops, with your configured limits. For a
+   comparison it says how many alternatives it counts: the number in the topic
+   ("top 5"), or the depth's own, or as many as you name.
 4. Under **Published**, limit how old pages may be if you want to (`--age`). The
-   line under it shows the date that gives.
+   line beside it shows the date that gives.
 5. Under **Options**, name the alternatives and properties of a comparison (up
    to 12 alternatives), or the details a tracker records (up to 5), or let a
    report search this project's files too. The name follows the topic until you
