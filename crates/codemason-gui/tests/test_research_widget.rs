@@ -289,6 +289,7 @@ fn test_research_widget_draws_one_group_and_the_rail_while_running() {
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             );
@@ -344,6 +345,7 @@ fn test_research_widget_draws_no_log_until_it_is_opened() {
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             );
@@ -370,6 +372,7 @@ fn test_research_widget_draws_a_completed_run_as_complete() {
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             );
@@ -416,6 +419,7 @@ fn test_research_widget_stop_button_reports_a_click_while_running() {
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             ) == Some(CardAction::Stop)
@@ -442,6 +446,7 @@ fn test_research_widget_stop_button_reports_a_click_while_running() {
                 ui,
                 &palette,
                 &cancelled,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             );
@@ -478,6 +483,7 @@ fn test_research_widget_collapsed_log_is_not_built() {
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             );
@@ -510,6 +516,7 @@ fn card_harness(
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             ) {
@@ -693,6 +700,7 @@ fn test_research_widget_log_work_stays_flat_over_100_frames() {
                 ui,
                 &palette,
                 &progress,
+                None,
                 &mut markdown,
                 std::path::Path::new("."),
             );

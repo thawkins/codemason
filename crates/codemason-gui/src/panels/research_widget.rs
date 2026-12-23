@@ -61,6 +61,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::deck_progress::{DeckStepStatus, DeckTracker};
 use codemason_app_core::research_progress::{
     ResearchProgress, SessionPhase, StepStatus, is_table_row,
@@ -68,6 +69,7 @@ use codemason_app_core::research_progress::{
 use egui::{RichText, Role, Sense, WidgetInfo};
 use egui_commonmark::CommonMarkCache;
 
+use crate::dialogs::research_review::clock_text;
 use crate::icons::{Icon, icon_label};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::focusable_small_button;
@@ -127,6 +129,12 @@ pub const RETRY_LABEL: &str = "Retry";
 /// as `/research continue <name>` does (R-55).
 pub const CONTINUE_LABEL: &str = "Continue";
 
+/// Label of a waiting card's button that opens the list to check.
+pub const REVIEW_LIST_LABEL: &str = "Review list";
+
+/// The word a running card's badge carries while its list waits.
+pub const WAITING_WORD: &str = "Waiting for your check";
+
 /// Label of a failed card's button that copies the error (R-31).
 pub const COPY_ERROR_LABEL: &str = "Copy error";
 
@@ -177,6 +185,8 @@ pub enum Outcome {
 pub enum CardAction {
     /// Stop the running run (R-20).
     Stop,
+    /// Open the list the run waits for the reader to check.
+    ReviewList,
     /// Open the finished run's report in the viewer (R-31).
     OpenReport,
     /// Build a diff deck for the finished run's item (R-31).
@@ -646,6 +656,7 @@ fn disclosure_word(count: usize, noun: &str) -> String {
 /// * `ui` - the transcript, where the message this card replaces sits.
 /// * `palette` - the colours to draw with.
 /// * `progress` - the run's live tracker.
+/// * `review` - the run's list, while the run waits for it to be checked.
 /// * `markdown` - the transcript's markdown cache, which draws a table in the
 ///   run's log.
 /// * `root` - the folder a relative path in the log is read from.
@@ -658,6 +669,7 @@ pub fn run_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     progress: &ResearchProgress,
+    review: Option<&PendingReview>,
     markdown: &mut CommonMarkCache,
     root: &Path,
 ) -> Option<CardAction> {
@@ -667,7 +679,7 @@ pub fn run_ui(
     let frame = card_frame(CardKind::Filled, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = space::SM;
-        stop = header(ui, palette, progress, outcome);
+        stop = header(ui, palette, progress, outcome, review.is_some());
         if outcome == Outcome::Running && progress.deck.is_none() {
             line(
                 ui,
@@ -695,6 +707,23 @@ pub fn run_ui(
             None => research_body(ui, palette, progress, outcome, markdown, root),
         }
         action = next_steps(ui, palette, progress, outcome);
+        if let Some(review) = review
+            && outcome == Outcome::Running
+        {
+            ui.horizontal(|ui| {
+                if card_button(ui, palette, REVIEW_LIST_LABEL) {
+                    action = Some(CardAction::ReviewList);
+                }
+                line(
+                    ui,
+                    palette,
+                    &clock_text(review, Instant::now()),
+                    text_size::SMALL,
+                    rgb(palette.m3.on_surface_variant),
+                    Weight::Regular,
+                );
+            });
+        }
     });
     let response = ui.interact(
         frame.response.rect,
@@ -830,8 +859,9 @@ fn headline(progress: &ResearchProgress) -> String {
 /// The card's first row: a marker, the run's name and, once it has stopped, the
 /// word that says how it ended; while it runs, a Stop button at the end.
 ///
-/// A running card carries no badge: the marker turns, and a word beside it
-/// would say the same thing twice.
+/// A running card carries no badge, because the marker turns and a word beside
+/// it would say the same thing twice, unless the run is `waiting` for the
+/// reader.
 ///
 /// # Returns
 ///
@@ -841,6 +871,7 @@ fn header(
     palette: &Palette,
     progress: &ResearchProgress,
     outcome: Outcome,
+    waiting: bool,
 ) -> bool {
     ui.horizontal(|ui| {
         marker(ui, palette, outcome);
@@ -850,7 +881,7 @@ fn header(
                 .font(label_large(ui.ctx()))
                 .color(rgb(palette.m3.on_surface)),
         );
-        if let Some((tone, word)) = state_badge(outcome) {
+        if let Some((tone, word)) = state_badge(outcome, waiting) {
             ui.add_space(space::SM);
             badge(ui, palette, tone, word);
         }
@@ -927,9 +958,10 @@ pub fn marker_colour(outcome: Outcome, palette: &Palette) -> egui::Color32 {
     }
 }
 
-/// The badge a stopped run carries, if any.
-fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
+/// The badge a stopped run, or one `waiting` for the reader, carries.
+fn state_badge(outcome: Outcome, waiting: bool) -> Option<(BadgeTone, &'static str)> {
     match outcome {
+        Outcome::Running if waiting => Some((BadgeTone::Primary, WAITING_WORD)),
         Outcome::Running => None,
         Outcome::Complete => Some((BadgeTone::Success, COMPLETE_WORD)),
         Outcome::Failed => Some((BadgeTone::Error, FAILED_WORD)),

@@ -87,6 +87,7 @@ pub mod research_extract;
 pub mod research_menu;
 pub mod research_plan;
 pub mod research_review;
+pub mod research_review_edit;
 pub mod research_schedule;
 pub mod skillgen;
 pub(crate) mod slash;

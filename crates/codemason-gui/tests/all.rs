@@ -29,6 +29,9 @@ pub mod screenshots;
 #[cfg(feature = "screenshots")]
 #[path = "test_screenshots_research_create.rs"]
 mod test_screenshots_research_create;
+#[cfg(feature = "screenshots")]
+#[path = "test_screenshots_research_review.rs"]
+mod test_screenshots_research_review;
 
 /// Disable, in `storage`, every provider the app would auto-detect from the
 /// host environment (a credential env var, the Bedrock `AWS_*` pair, or
@@ -190,6 +193,8 @@ mod test_material_list;
 mod test_material_menu;
 #[path = "test_material_radio.rs"]
 mod test_material_radio;
+#[path = "test_material_rating.rs"]
+mod test_material_rating;
 #[path = "test_material_segmented.rs"]
 mod test_material_segmented;
 #[path = "test_material_select.rs"]
@@ -271,6 +276,8 @@ mod test_research;
 mod test_research_create_dialog;
 #[path = "test_research_menu_gui.rs"]
 mod test_research_menu_gui;
+#[path = "test_research_review_dialog.rs"]
+mod test_research_review_dialog;
 #[path = "test_research_view_sections.rs"]
 mod test_research_view_sections;
 #[path = "test_research_widget.rs"]

@@ -67,6 +67,7 @@ pub mod research_collections;
 pub mod research_create;
 pub mod research_list;
 pub mod research_plan;
+pub mod research_review;
 pub mod research_table_tab;
 pub mod research_view;
 pub mod research_view_tabs;
@@ -356,7 +357,7 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the Research Create and Research List dialogs, the Cron dialog, the
+/// dialogs, the Research Create, Review and List dialogs, the Cron dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
 /// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation or the
 /// Web search settings.
@@ -382,6 +383,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || spec_create::is_open(ctx)
         || spec_implement::is_open(ctx)
         || research_create::is_open(ctx)
+        || research_review::is_open(ctx)
         || research_list::is_open(ctx)
         || cron::is_open(ctx)
         || diff_view::is_open(ctx)
@@ -447,6 +449,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     banner::show(ctx, app);
     research_alert::show(ctx, app);
     research_plan::show(ctx, app);
+    research_review::show(ctx, app);
     match dialog {
         Some(ActiveDialog::ConfigSavePicker) => pickers::show_config_saves(ctx, app),
         Some(ActiveDialog::Palette) => palette::show(ctx, app),

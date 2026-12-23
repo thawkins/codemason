@@ -553,6 +553,8 @@ mod test_research_progress_sanitize;
 mod test_research_recipe_progress;
 #[path = "test_research_review_app.rs"]
 mod test_research_review_app;
+#[path = "test_research_review_edit.rs"]
+mod test_research_review_edit;
 #[path = "test_research_run_lifecycle.rs"]
 mod test_research_run_lifecycle;
 #[path = "test_research_schedule.rs"]

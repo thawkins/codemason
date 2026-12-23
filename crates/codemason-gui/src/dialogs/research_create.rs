@@ -184,6 +184,9 @@ const BAR_ROOM: f32 = 16.0;
 /// Indent of a supporting line, in points: that of a field's supporting text.
 const SUPPORTING_INDENT: f32 = 16.0;
 
+/// The scroll area of the fields.
+const FIELDS: &str = "codemason_research_create_fields";
+
 /// The dialog while it is open.
 #[derive(Default)]
 struct Form {
@@ -389,7 +392,7 @@ pub fn show_at(
         None,
         &mut frame,
         |ui, frame| {
-            scrolled(ui, |ui| body(ui, palette, frame.form, now));
+            scrolled(ui, FIELDS, |ui| body(ui, palette, frame.form, now));
         },
         |ui, frame| footer(ui, palette, frame),
     );
@@ -416,7 +419,8 @@ pub fn show_at(
 
 /// Draw `add` in a scroll area whose bar has the dialog's padding for itself, so
 /// that the fields end where the footer's buttons do, with a bar or without.
-fn scrolled(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+/// `id_salt` keeps the place scrolled to.
+pub(super) fn scrolled(ui: &mut egui::Ui, id_salt: &str, add: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
     let mut rect = ui.available_rect_before_wrap();
     rect.max.x += BAR_ROOM;
@@ -426,8 +430,10 @@ fn scrolled(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     wide.set_clip_rect(clip);
     wide.spacing_mut().scroll.floating_allocated_width = 0.0;
     egui::ScrollArea::vertical()
-        .id_salt("codemason_research_create_fields")
+        .id_salt(id_salt)
         .max_height(rect.height())
+        // Else the area is as narrow as the fields, and its bar over their end.
+        .auto_shrink([false, true])
         .show(&mut wide, |ui| {
             ui.set_max_width(width);
             add(ui);
@@ -566,13 +572,13 @@ fn small(palette: &Palette, text: &str, error: bool) -> egui::RichText {
 }
 
 /// Draw one line of supporting text, cut at the end of the row.
-fn line(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+pub(super) fn line(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     ui.add(egui::Label::new(small(palette, text, false)).truncate());
 }
 
 /// Draw supporting text that can take up to three lines in a narrow window. Any
 /// more, as an error that quotes a long value has, is cut.
-fn wrapped(ui: &mut egui::Ui, palette: &Palette, text: &str, error: bool) {
+pub(super) fn wrapped(ui: &mut egui::Ui, palette: &Palette, text: &str, error: bool) {
     let mut job = egui::text::LayoutJob::default();
     let valign = Align::Center;
     let font = egui::FontSelection::Default;

@@ -17,14 +17,11 @@ use crate::recipe::kind::ResearchKind;
 use crate::recipe::model::{REPLY_RULES, RecipeError};
 use crate::recipe::run::{Card, RecipeContext};
 use crate::recipe::setup::{
-    Better, PLAN_FILE, Property, RecipePlan, ReviewDecision, load_plan_for, save_plan,
+    PLAN_FILE, Property, RecipePlan, ReviewDecision, load_plan_for, save_plan,
 };
 
 /// The most details recorded for each item.
 pub const MAX_DETAILS: usize = 5;
-
-/// The weight of a detail, which a tracker does not use.
-const WEIGHT: u8 = 3;
 
 /// What the model suggests to watch.
 #[derive(Deserialize)]
@@ -146,10 +143,9 @@ async fn propose(
         let room = at < wanted || properties.len() < MAX_DETAILS;
         if room && seen.insert(name_key(name)) {
             properties.push(Property {
-                name: name.to_string(),
                 look_for: look_for(name),
-                better: Better::Judgement,
-                weight: WEIGHT,
+                // A tracker does not use the rest.
+                ..Property::named(name)
             });
         }
     }

@@ -43,7 +43,10 @@
   still apply.
 - Research: a comparison or tracker started in the app waits up to 5 minutes for its
   list to be checked before it searches, and then goes on with its own list. The
-  status line says so. `--no-review` starts at once, and `/research cancel <name>` or
+  window shows the list on one screen: remove or add alternatives, take one that was
+  also seen, set what is better and how much each property counts, or change what a
+  tracker records. The first change stops the clock. Closing the screen does not stop
+  the run; **Review list** on its card opens it again. `--no-review` starts at once, and `/research cancel <name>` or
   the card's Stop ends the run. Schedules and the command line never wait.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a

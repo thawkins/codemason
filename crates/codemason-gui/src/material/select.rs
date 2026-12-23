@@ -25,7 +25,7 @@ use super::menu::{menu_frame, menu_item, menu_item_selected};
 use super::text_field::HEIGHT;
 use super::{content_colour, icon_galley, paint_focus_ring, paint_state_layer, text_galley};
 use crate::icons::Icon;
-use crate::metrics::radius;
+use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// Horizontal padding inside the field, in points.
@@ -33,6 +33,9 @@ const PADDING: f32 = 16.0;
 
 /// Size of the value text, in points.
 const VALUE_SIZE: f32 = 16.0;
+
+/// Height of a [`select_dense`], in points.
+pub const DENSE_HEIGHT: f32 = 28.0;
 
 /// Size of the floating label, in points.
 const SMALL_SIZE: f32 = 12.0;
@@ -93,10 +96,53 @@ pub fn select_sized(
     options: &[&str],
     selected: &mut usize,
 ) -> Response {
-    let m3 = &palette.m3;
-    let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
     let width = width.clamp(MIN_WIDTH, ui.available_width().max(MIN_WIDTH));
-    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
+    let size = Vec2::new(width, HEIGHT);
+    draw(ui, palette, id, label, size, options, selected)
+}
+
+/// Draw a select [`DENSE_HEIGHT`] points high and exactly `width` wide, for a
+/// row of a list. It draws no label, which is its accessible name only, so the
+/// row or a heading over the column has to say what is chosen.
+///
+/// The arguments and the returned response are otherwise those of
+/// [`select_sized`].
+pub fn select_dense(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    width: f32,
+    options: &[&str],
+    selected: &mut usize,
+) -> Response {
+    let size = Vec2::new(width, DENSE_HEIGHT);
+    draw(ui, palette, id, label, size, options, selected)
+}
+
+/// Whether the menu of the select `id` is open.
+#[must_use]
+pub fn is_menu_open(ctx: &egui::Context, id: Id) -> bool {
+    egui::Popup::is_id_open(ctx, menu_id(id))
+}
+
+/// The id of the menu of the select `id`.
+fn menu_id(id: Id) -> Id {
+    id.with("menu")
+}
+
+/// Draw a select of `size` and its menu.
+fn draw(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    size: Vec2,
+    options: &[&str],
+    selected: &mut usize,
+) -> Response {
+    let on_surface = content_colour(ui, palette, rgb(palette.m3.on_surface));
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::ComboBox, ui.is_enabled(), false, label));
     paint_state_layer(ui, &response, corner(), on_surface);
     // The menu opens on a press, or on Enter or Space while the field holds the
@@ -109,13 +155,12 @@ pub fn select_sized(
     } else {
         None
     };
-    let menu_id = id.with("menu");
     let shown = egui::Popup::menu(&response)
-        .id(menu_id)
+        .id(menu_id(id))
         .open_memory(open)
         .frame(menu_frame(palette))
         .show(|ui| {
-            ui.set_width(width);
+            ui.set_width(size.x);
             let mut clicked = None;
             for (index, option) in options.iter().enumerate() {
                 let item = if index == *selected {
@@ -189,24 +234,20 @@ fn paint_field(
         Stroke::new(border_width, accent),
         StrokeKind::Inside,
     );
+    let dense = rect.height() < HEIGHT;
+    let (padding, value_size) = if dense {
+        (space::SM, text_size::BODY)
+    } else {
+        (PADDING, VALUE_SIZE)
+    };
     // A select always carries a value, so its label always floats.
-    let small = text_galley(
-        ui,
-        label,
-        egui::FontId::proportional(SMALL_SIZE),
-        label_colour,
-    );
-    let pos = egui::pos2(rect.left() + PADDING, rect.top() - small.size().y / 2.0);
-    let gap = Rect::from_min_size(
-        egui::pos2(pos.x - LABEL_GAP, rect.top() - border_width),
-        Vec2::new(LABEL_GAP.mul_add(2.0, small.size().x), 2.0 * border_width),
-    );
-    ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
-    ui.painter().galley(pos, small, label_colour);
+    if !dense {
+        paint_label(ui, rect, label, label_colour, border_width);
+    }
     let chevron = icon_galley(ui, Icon::ChevronDown, CHEVRON_SIZE, label_colour);
     ui.painter().galley(
         egui::pos2(
-            rect.right() - PADDING - chevron.size().x,
+            rect.right() - padding - chevron.size().x,
             rect.center().y - chevron.size().y / 2.0,
         ),
         chevron,
@@ -215,16 +256,28 @@ fn paint_field(
     let value = text_galley(
         ui,
         chosen,
-        egui::FontId::proportional(VALUE_SIZE),
+        egui::FontId::proportional(value_size),
         on_surface,
     );
     ui.painter().galley(
         egui::pos2(
-            rect.left() + PADDING,
+            rect.left() + padding,
             rect.center().y - value.size().y / 2.0,
         ),
         value,
         on_surface,
     );
     paint_focus_ring(ui, response, corner(), palette);
+}
+
+/// Paint `label` over the top border of `rect`, in a gap in that border.
+fn paint_label(ui: &egui::Ui, rect: Rect, label: &str, colour: egui::Color32, border_width: f32) {
+    let small = text_galley(ui, label, egui::FontId::proportional(SMALL_SIZE), colour);
+    let pos = egui::pos2(rect.left() + PADDING, rect.top() - small.size().y / 2.0);
+    let gap = Rect::from_min_size(
+        egui::pos2(pos.x - LABEL_GAP, rect.top() - border_width),
+        Vec2::new(LABEL_GAP.mul_add(2.0, small.size().x), 2.0 * border_width),
+    );
+    ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
+    ui.painter().galley(pos, small, colour);
 }

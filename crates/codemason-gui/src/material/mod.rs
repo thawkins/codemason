@@ -49,6 +49,7 @@ pub mod icon_button;
 pub mod list;
 pub mod menu;
 pub mod radio;
+pub mod rating;
 pub mod segmented;
 pub mod select;
 pub mod sheet;

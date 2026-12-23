@@ -91,6 +91,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::{Message, Role as MessageRole};
 use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::app::{
     PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion, SettledSpec,
     SpecImplState,
@@ -1166,6 +1167,7 @@ impl MessagesView {
                         app.session.session_id.as_deref().unwrap_or_default(),
                         &app.cwd_path,
                         &app.research_progress,
+                        &app.research_reviews,
                     );
                     if to_bottom {
                         // Scroll to the end of the content; once there, the
@@ -1964,6 +1966,7 @@ impl MessagesView {
         session: &str,
         root: &Path,
         research: &[ResearchProgress],
+        reviews: &[PendingReview],
     ) {
         let width = ui.available_width().max(1.0);
         if self.offsets_dirty {
@@ -2012,6 +2015,7 @@ impl MessagesView {
                 session,
                 root,
                 research,
+                reviews,
             };
             draw_message(&mut child, entry, style, &mut self.markdown, &mut actions);
             for action in actions {
@@ -2083,6 +2087,8 @@ struct BlockStyle<'a> {
     /// drawn as its card from the live tracker rather than re-parsed from the
     /// log the message holds (see [`crate::panels::research_widget`]).
     research: &'a [ResearchProgress],
+    /// The lists that wait to be checked, which the cards of their runs offer.
+    reviews: &'a [PendingReview],
 }
 
 /// Draw one message: its frame for the role, then its blocks. A pending
@@ -2168,6 +2174,7 @@ fn draw_blocks(
         session,
         root,
         research,
+        reviews,
     } = style;
     ui.spacing_mut().item_spacing.y = space::XS;
     let mut drawn = 0;
@@ -2329,8 +2336,11 @@ fn draw_blocks(
                     &progress.name == name && progress.session_id.as_deref() == Some(style.session)
                 }) {
                     Some(progress) => {
+                        let review = reviews.iter().find(|review| {
+                            &review.name == name && review.session_id == progress.session_id
+                        });
                         if let Some(action) =
-                            research_widget::run_ui(ui, palette, progress, markdown, root)
+                            research_widget::run_ui(ui, palette, progress, review, markdown, root)
                         {
                             actions.push(BlockAction::Research(ResearchCardClick {
                                 name: name.clone(),
@@ -2380,6 +2390,7 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         CardAction::Stop => {
             app.request_research_cancel(&name);
         }
+        CardAction::ReviewList => crate::dialogs::research_review::open(ctx, &name),
         CardAction::OpenReport => app.research_open_from_menu(&name),
         CardAction::BuildDeck => {
             app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));

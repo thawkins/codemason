@@ -12,14 +12,10 @@ use crate::recipe::depth_plan::{MAX_ALTERNATIVES, stated_count};
 use crate::recipe::evidence::{clean_name, clean_value, fenced};
 use crate::recipe::kind::RecipeOptions;
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel};
-use crate::recipe::setup::{Better, Property};
+use crate::recipe::setup::Property;
 
 /// How options are ranked when the prompt does not say.
 pub const DEFAULT_RANKING: &str = "most often recommended";
-
-/// The weight of a property the user asked for and the model did not describe:
-/// the middle of 1 to 5.
-const DEFAULT_WEIGHT: u8 = 3;
 
 /// What the prompt of a comparison asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,12 +335,13 @@ pub async fn propose_properties(
         .iter()
         .map(|name| {
             let key = name_key(name);
-            let described = proposed.iter().find(|p| name_key(&p.name) == key);
-            Property {
-                name: name.clone(),
-                look_for: described.map_or_else(|| name.clone(), |p| look_for(p, name)),
-                better: described.map_or(Better::Judgement, |p| p.better),
-                weight: described.map_or(DEFAULT_WEIGHT, |p| p.weight),
+            match proposed.iter().find(|p| name_key(&p.name) == key) {
+                Some(described) => Property {
+                    name: name.clone(),
+                    look_for: look_for(described, name),
+                    ..*described
+                },
+                None => Property::named(name),
             }
         })
         .collect();

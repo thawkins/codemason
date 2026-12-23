@@ -52,6 +52,20 @@ pub struct Property {
     pub weight: u8,
 }
 
+impl Property {
+    /// A property known only by its name, as one a person adds: it is looked
+    /// for under that name and judged, at the middle weight.
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            look_for: name.to_string(),
+            better: Better::Judgement,
+            weight: 3,
+        }
+    }
+}
+
 /// Read a weight, bringing a number outside 1 to 5 to the nearer end.
 fn weight_in_range<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
     // As f64, so that 0, -4, 900 and 3.0 are all read rather than refused.
