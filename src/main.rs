@@ -2488,15 +2488,14 @@ async fn serve(
         );
         token
     };
-    // The scheduled job engine (spec `openhands` T-016; FR-014) starts due jobs
-    // for the lifetime of the served process. It keeps the config the server
-    // was started with, including `--config <file>`.
+    // The scheduled job engine (spec `openhands` T-016; FR-014) keeps the
+    // config the server was started with, including `--config <file>`. It is
+    // started below, once the port is bound.
     let job_engine = JobEngine::new(
         Arc::clone(&session_processor),
         ConfigSource::Fixed(config.read().await.automation_config()),
         crate::working_dir(),
     );
-    let _job_engine_handle = job_engine.start();
     let orchestrator_registry = codemason_agent::orchestrator::AgentRegistry::new();
     let coordinator = codemason_agent::orchestrator::Coordinator::new(orchestrator_registry);
     // Auto-fix is a per-process background task, not a window feature: a bound
@@ -2523,7 +2522,7 @@ async fn serve(
         config,
         storage,
         session_processor,
-        job_engine,
+        job_engine: Arc::clone(&job_engine),
         auth_token,
         rate_limiter: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         coordinator: Some(coordinator),
@@ -2537,8 +2536,11 @@ async fn serve(
                 .unwrap_or_else(|| crate::working_dir().join(".codemason/worktrees")),
         ),
     };
-    codemason_server::start_server(&addr, state).await?;
-    Ok(())
+    let listener = codemason_server::routes::bind(&addr).await?;
+    // Only now: the engine claims due jobs at once, and a claimed due time is
+    // lost if the process then ends because the port is taken.
+    let _job_engine_handle = job_engine.start();
+    codemason_server::routes::serve_on(listener, state).await
 }
 
 /// Run a `codemason project` subcommand.

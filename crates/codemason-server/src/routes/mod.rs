@@ -28,6 +28,7 @@ use axum::{
 };
 use futures::stream::StreamExt;
 use serde::{Deserialize, Serialize};
+use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::timeout::TimeoutLayer;
@@ -154,11 +155,33 @@ static SSE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 /// # }
 /// ```
 pub async fn start_server(addr: &str, state: AppState) -> anyhow::Result<()> {
-    tracing::info!("Server auth token configured");
-    let app = router(state);
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = bind(addr).await?;
+    serve_on(listener, state).await
+}
+
+/// Bind the server's listener to `addr`.
+///
+/// Clients can connect from here on, but get no answer until [`serve_on`]
+/// runs, so do nothing slow in between. `cdmn serve` starts its job engine
+/// there: a taken port must not use up a due job.
+///
+/// # Errors
+///
+/// Returns an error if `addr` is not a valid address or cannot be bound.
+pub async fn bind(addr: &str) -> anyhow::Result<TcpListener> {
+    let listener = TcpListener::bind(addr).await?;
     tracing::info!("Server listening on {}", addr);
-    axum::serve(listener, app).await?;
+    Ok(listener)
+}
+
+/// Serve the codemason HTTP/SSE API on a listener from [`bind`].
+///
+/// # Errors
+///
+/// Returns an error if the server fails.
+pub async fn serve_on(listener: TcpListener, state: AppState) -> anyhow::Result<()> {
+    tracing::info!("Server auth token configured");
+    axum::serve(listener, router(state)).await?;
     Ok(())
 }
 

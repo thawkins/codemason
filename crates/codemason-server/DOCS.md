@@ -41,6 +41,7 @@ and server-sent events so any frontend can drive the agent.
 ### Module: routes
 
 - **AppState** (struct) — Shared server state: `event_bus`, `config`, `storage`, `session_processor`, `auth_token`, `rate_limiter`, `coordinator`, `research_runs`, `research_root`.
+- **bind** (async fn) / **serve_on** (async fn) — The two halves of `start_server`, for a caller that starts work only once the port is bound.
 - **router** (fn) — Build the Axum router with all routes and middleware (auth, timeout, body limit, CORS).
 - **constant_time_eq** (fn) — Constant-time token comparison used by the auth middleware.
 - **redact_config_secrets** (fn) / **REDACTED** (const) — Secret redaction for `GET /config`.
