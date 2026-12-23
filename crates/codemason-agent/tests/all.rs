@@ -563,6 +563,9 @@ mod test_skill_invoke;
 #[path = "test_skill_manage.rs"]
 mod test_skill_manage;
 
+#[path = "test_spawn_in_session_config.rs"]
+mod test_spawn_in_session_config;
+
 #[path = "test_spawn_detached.rs"]
 mod test_spawn_detached;
 
