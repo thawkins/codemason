@@ -32,15 +32,12 @@ use crate::event::Event;
 use crate::hooks::{HookConfig, HookTrigger, PostToolUseResult, PreToolUseResult};
 use crate::permission::PermissionAction;
 use crate::session::dispatch::is_permission_denial;
-use crate::session::finish_reason_label;
 use crate::session::history::PendingToolCall;
 use crate::session::permissions::{
     agent_deny_checker, agent_rules_deny, with_permission_log, without_permission_prompts,
 };
-use crate::session::processor::{
-    DEFAULT_MAX_STEPS, SessionProcessor, dispatch_tool_with_permissions,
-};
-use crate::task::{ReportStatus, TaskEntry, TaskResult, TaskStatus};
+use crate::session::processor::{SessionProcessor, dispatch_tool_with_permissions};
+use crate::task::{TaskResult, agent_max_steps, incomplete_reply};
 use crate::tool::{ToolContext, ToolOutput};
 
 /// Seconds an agent may run when its step sets no `timeout_secs`.
@@ -169,7 +166,12 @@ async fn run_to_end(
     let Some(manager) = env.processor.agent_manager.get() else {
         return failed(String::new(), NO_AGENTS.to_string());
     };
-    let max_steps = max_steps(env, role);
+    let max_steps = agent_max_steps(
+        &env.processor,
+        &env.processor.load_config_cached(),
+        &role.agent,
+        &env.working_dir,
+    );
     let ended = manager
         .spawn_sync_with_allowed_tools(
             &env.run_session_id,
@@ -187,52 +189,11 @@ async fn run_to_end(
     // because every step uses only the copy its own spawn returned.
     manager.drain_completed(&env.run_session_id).await;
     match ended {
-        Ok(result) => match incomplete(&env.processor, &result.entry, max_steps) {
+        Ok(result) => match incomplete_reply(&env.processor, &result.entry, max_steps) {
             Some(reason) => failed(result.response, reason),
             None => Ok(result),
         },
         Err(e) => failed(String::new(), format!("{e:#}")),
-    }
-}
-
-/// The steps an agent run for `role` may take, resolved as the run does it.
-fn max_steps(env: &StepEnv, role: &Role) -> u32 {
-    crate::agent::resolve_agent_with_customs_and_model(
-        &role.agent,
-        &env.processor.load_config_cached(),
-        &env.working_dir,
-        &env.processor.provider_registry,
-    )
-    // INTENTIONAL: the run itself resolves the agent next and reports the error.
-    .ok()
-    .and_then(|agent| agent.max_steps)
-    .unwrap_or(DEFAULT_MAX_STEPS)
-}
-
-/// Why the reply of a finished agent cannot be used, or `None` when it can:
-/// a sub-agent also returns `Ok` when it was cancelled, cut off or stopped by
-/// its limit of `max_steps`.
-fn incomplete(processor: &SessionProcessor, entry: &TaskEntry, max_steps: u32) -> Option<String> {
-    if entry.status != TaskStatus::Completed {
-        return Some(format!("the agent was {}", entry.status));
-    }
-    // The finish reason does not show the limit: it stays that of the last
-    // step taken. The loop counts a step before it checks the limit, so only
-    // a run stopped there has counted more steps than it may take. The shared
-    // loop can drop a plain-text reply given on the last allowed step, which
-    // then reads as failed here: the safe direction.
-    if processor.event_bus.current_step(&entry.child_session_id) > u64::from(max_steps) {
-        return Some(format!("the agent reached its limit of {max_steps} steps"));
-    }
-    let Some(reason) = processor.last_message_end_reason(&entry.child_session_id) else {
-        return Some("the agent stopped without finishing its reply".to_string());
-    };
-    let label = finish_reason_label(&reason);
-    match ReportStatus::from_finish_reason_label(label) {
-        ReportStatus::Complete => None,
-        ReportStatus::Continued | ReportStatus::Truncated => {
-            Some(format!("the agent's reply was cut off ({label})"))
-        }
     }
 }
 
@@ -595,7 +556,13 @@ async fn analyze(
             .agent_manager
             .get()
             .and_then(|m| {
-                m.resolve_subagent_model(&config.default_agent, None, &env.working_dir, "command")
+                m.resolve_subagent_model(
+                    &config.default_agent,
+                    None,
+                    &env.working_dir,
+                    &processor.load_config_cached(),
+                    "command",
+                )
             })
             .and_then(|model| ModelRef::split_slash_or_colon(&model)),
     };

@@ -32,13 +32,12 @@ uuid = { workspace = true }
 blake3 = { workspace = true }
 hmac = { workspace = true }
 sha2 = { workspace = true }
-# Automation service surface (spec `openhands` T-016): run-history types and
-# the schedule next-due computation.
+# Automation surface (spec `openhands` T-016): run-history types.
 codemason-types = { workspace = true }
 codemason-config = { path = "../codemason-config" }
-chrono = { workspace = true }
 
 [dev-dependencies]
+chrono = { workspace = true }
 ctor = { workspace = true }
 # `tower::ServiceExt::oneshot` drives the router in tests; production code
 # only needs `tower-http`.

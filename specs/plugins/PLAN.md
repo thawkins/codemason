@@ -237,7 +237,7 @@ API directly; swapping engines later touches only that module.
   marshals the JSON argument into the context, calls the handler with the tool budget,
   converts the result into the standard tool output shape, and maps engine/JS failures
   into tool-call failures (FR-015).
-- Name collisions with built-ins or other plugins are rejected at registration time and
+- Tool name collisions with built-ins or other plugins are rejected at registration time and
   recorded in `errored` cause `name-collision` (FR-024).
 - Permission domain `plugin:<pluginid>` with default action `ask` (Assumption A5).
 
@@ -253,8 +253,9 @@ API directly; swapping engines later touches only that module.
 ### T-012 — `PluginCommandAdapter`
 
 - Plugin-contributed slash commands register into the TUI command surface under their
-  declared names; registration fails and records a collision when the name already
-  exists in `SLASH_COMMANDS` or in another plugin (FR-024).
+  declared names; a name that already exists in `SLASH_COMMANDS` or in another plugin
+  registers as `plugin:<plugin-id>:<name>` (FR-031), and one the plugin declares twice
+  fails and records a collision (FR-024).
 - Handler invocation marshals the argument string into the context and prints returned
   text into the message window.
 

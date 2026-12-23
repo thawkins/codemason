@@ -79,8 +79,13 @@ fn rig_with(
     let shell = Shell::new(app)
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone());
+    // Pressing a button closes the editor in 4 steps, `Harness::run`'s default
+    // limit. When the shell's 200 ms housekeeping pass falls due during the
+    // last of them while a background job is still running, it asks for a
+    // repaint at once and the frames settle after 6 (seen on Linux CI).
     let harness = Harness::builder()
         .with_size(egui::vec2(1000.0, 800.0))
+        .with_max_steps(16)
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     (runtime, harness)
 }

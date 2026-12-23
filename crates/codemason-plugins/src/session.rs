@@ -10,7 +10,8 @@
 //!    (FR-008: descriptor validation, host-API version check, sandbox checkout,
 //!    host-API install, entry execution), then registers each loaded plugin's
 //!    tools and commands through caller-supplied closures. Registration is
-//!    collision-checked and all-or-nothing per plugin (FR-024); a collision
+//!    collision-checked and all-or-nothing per plugin (FR-024): a taken command
+//!    name registers under a namespaced trigger (FR-031), any other collision
 //!    marks the plugin `errored` with cause `name-collision` and contributes
 //!    nothing.
 //! 2. [`PluginSession::shutdown`] unloads every loaded plugin cleanly (dropping
@@ -50,8 +51,8 @@ pub trait PluginSurface {
     /// registered this session) - the tool collision surface (FR-024).
     fn existing_tool_names(&self) -> BTreeSet<String>;
     /// Triggers already taken (built-in `SLASH_COMMANDS` plus any command
-    /// already registered this session) - the command collision surface
-    /// (FR-024).
+    /// already registered this session); a command with one of these names
+    /// registers under a namespaced trigger (FR-031).
     fn existing_command_names(&self) -> BTreeSet<String>;
     /// Register one plugin-contributed tool.
     fn register_tool(&mut self, adapter: Arc<PluginToolAdapter>);
@@ -124,8 +125,8 @@ impl PluginSession {
     ///
     /// A plugin whose manifest fails to parse or whose entry fails is recorded
     /// `errored` by the manager and contributes nothing; a plugin whose
-    /// contributed names collide with the surface is refused (all-or-nothing)
-    /// and marked `errored` with cause `name-collision`.
+    /// tool names collide with the surface, or that declares a name twice, is
+    /// refused (all-or-nothing) and marked `errored` with cause `name-collision`.
     #[must_use]
     pub fn start(
         dirs: StoreDirs,
@@ -257,16 +258,7 @@ impl PluginSession {
     pub fn shutdown(&mut self, surface: &mut impl PluginSurface) -> Vec<UnloadedPlugin> {
         let unloaded = self.manager.unload_all();
         for plugin in &unloaded {
-            for name in &plugin.tools {
-                if self.registered_tools.remove(name) {
-                    surface.deregister_tool(name);
-                }
-            }
-            for trigger in &plugin.commands {
-                if self.registered_commands.remove(trigger) {
-                    surface.deregister_command(trigger);
-                }
-            }
+            self.deregister(&plugin.plugin_id, surface);
         }
         unloaded
     }
@@ -355,29 +347,8 @@ impl PluginSession {
         plugin_id: &str,
         surface: &mut impl PluginSurface,
     ) -> Result<DisableOutcome, PluginError> {
-        // Capture the contributed names before the manager drops the record.
-        let prefix = format!("plugin_{plugin_id}_");
-        let own_tools: Vec<String> = self
-            .registered_tools
-            .iter()
-            .filter(|n| n.starts_with(&prefix))
-            .cloned()
-            .collect();
-        let own_commands = self.own_command_names(plugin_id);
-
         let report = self.manager.disable(plugin_id)?;
-
-        for name in own_tools {
-            if self.registered_tools.remove(&name) {
-                surface.deregister_tool(&name);
-            }
-        }
-        for trigger in own_commands {
-            if self.registered_commands.remove(&trigger) {
-                surface.deregister_command(&trigger);
-            }
-        }
-        self.registrations.retain(|r| r.plugin_id != plugin_id);
+        self.deregister(plugin_id, surface);
         Ok(DisableOutcome {
             id: report.id,
             tools_deregistered: report.tools_deregistered,
@@ -445,6 +416,36 @@ impl PluginSession {
         (result, unloaded)
     }
 
+    /// Call a plugin's slash command. When the call trips the auto-unload
+    /// threshold, the plugin's tools and commands are taken off `surface`.
+    ///
+    /// # Arguments
+    ///
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `command_name` - the command's own name.
+    /// * `args` - the text typed after the trigger.
+    /// * `surface` - the surface this session registered into.
+    ///
+    /// # Returns
+    ///
+    /// The command's text, and whether this call unloaded the plugin; see
+    /// [`PluginManager::execute_plugin_command`].
+    pub fn execute_command(
+        &mut self,
+        plugin_id: &str,
+        command_name: &str,
+        args: &str,
+        surface: &mut impl PluginSurface,
+    ) -> (Result<String, PluginError>, bool) {
+        let (result, unloaded) = self
+            .manager
+            .execute_plugin_command(plugin_id, command_name, args);
+        if unloaded {
+            self.deregister(plugin_id, surface);
+        }
+        (result, unloaded)
+    }
+
     /// Take everything this session registered for `plugin_id` off `surface`.
     fn deregister(&mut self, plugin_id: &str, surface: &mut impl PluginSurface) {
         let (own, kept) = std::mem::take(&mut self.registrations)
@@ -464,14 +465,6 @@ impl PluginSession {
                 }
             }
         }
-    }
-
-    /// The command triggers this session registered for `plugin_id`.
-    fn own_command_names(&self, plugin_id: &str) -> Vec<String> {
-        self.manager
-            .get(plugin_id)
-            .map(|p| p.commands.iter().map(|c| c.decl.name.clone()).collect())
-            .unwrap_or_default()
     }
 
     /// Per-plugin load reports from session start (FR-008).

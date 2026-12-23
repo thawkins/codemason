@@ -710,7 +710,7 @@ pub const ROUTES: &[Operation] = &[
     Operation {
         path: "/automation/{id}/run",
         method: "POST",
-        summary: "Enqueue a manual automation run",
+        summary: "Start a manual automation run",
         tag: "automation",
         auth: true,
         body_schema: None,
@@ -884,6 +884,17 @@ fn operation_object(op: &Operation) -> Value {
             "401".to_string(),
             json!({
                 "description": "Missing or invalid bearer token",
+                "content": {
+                    "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+                }
+            }),
+        );
+    }
+    if op.path == "/automation/{id}/run" {
+        responses.insert(
+            "409".to_string(),
+            json!({
+                "description": "A run of this automation is still going in the same folder",
                 "content": {
                     "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
                 }
@@ -1210,15 +1221,23 @@ fn schemas() -> Value {
             "type": "object",
             "properties": {
                 "id": { "type": "string" },
-                "automation_id": { "type": "string" },
+                "source": { "type": "string", "enum": ["app", "config"] },
+                "job_id": { "type": "string" },
+                "directory": { "type": "string" },
                 "trigger": { "type": "string", "enum": ["webhook", "schedule", "manual"] },
                 "started_at": { "type": "string" },
                 "ended_at": { "type": ["string", "null"] },
-                "outcome": { "type": ["string", "null"], "enum": ["success", "error", "cancelled", null] },
+                "outcome": { "type": ["string", "null"], "enum": ["success", "error", "cancelled", "skipped", null] },
                 "backend": { "type": "string" },
-                "output_ref": { "type": ["string", "null"] }
+                "output_ref": { "type": ["string", "null"] },
+                "session_id": { "type": ["string", "null"] },
+                "detail": { "type": ["string", "null"] },
+                "suspended": { "type": "boolean" }
             },
-            "required": ["id", "automation_id", "trigger", "started_at", "backend"]
+            "required": [
+                "id", "source", "job_id", "directory", "trigger", "started_at", "backend",
+                "suspended"
+            ]
         },
         "AutomationRunList": {
             "type": "array",

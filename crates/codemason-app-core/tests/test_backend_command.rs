@@ -24,6 +24,7 @@ use crate::term_events::CrosstermAppExt;
 use std::sync::MutexGuard;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
+use codemason_app_core::app::App;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -406,4 +407,197 @@ fn backend_switch_retry_leaves_an_unrelated_status_alone() {
         app.status, "codeindex: indexing",
         "a switch that saves clears only its own warning"
     );
+}
+
+// ---------------------------------------------------------------------------
+// An `execution_backend` that names no usable backend
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn panel_warns_about_an_unknown_execution_backend() {
+    let (_guard, _env, _temp) = enter_project(r#"{"execution_backend": "dockerr"}"#);
+    let mut app = support::make_app();
+
+    app.execute_slash_command("/backend").await;
+
+    let panel = app.backend_panel.as_ref().expect("panel must open");
+    let warning = panel.warning.as_deref().expect("the typo is reported");
+    assert!(warning.contains("`dockerr`"), "{warning}");
+}
+
+#[tokio::test]
+async fn selecting_local_replaces_an_unknown_execution_backend() {
+    let (_guard, _env, _temp) = enter_project(r#"{"execution_backend": "dockerr"}"#);
+    let mut app = support::make_app();
+    app.status = "[warn] execution_backend `dockerr` is not usable".to_string();
+
+    // `local` is already in effect, but only as the fallback for the typo.
+    app.execute_slash_command("/backend local").await;
+
+    let saved: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(".config/codemason/codemason.json").expect("read"),
+    )
+    .expect("parse config");
+    assert_eq!(saved["execution_backend"], "local");
+    assert_eq!(app.status, "ready", "the resolved warning is cleared");
+}
+
+// ---------------------------------------------------------------------------
+// Several `backends` entries of one kind
+// ---------------------------------------------------------------------------
+
+/// Two entries of one kind. `remote` with a named credential is healthy on any
+/// host, so these tests do not depend on an installed container runtime.
+const TWO_REMOTES: &str = r#""backends": [
+    { "id": "box", "kind": "remote", "url": "http://127.0.0.1:1", "credentials": ["K"] },
+    { "id": "sandbox", "kind": "remote", "url": "http://127.0.0.1:2", "credentials": ["K"] }
+]"#;
+
+/// The config file as the switcher left it.
+fn saved_config() -> serde_json::Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(".config/codemason/codemason.json").expect("read"),
+    )
+    .expect("parse config")
+}
+
+/// The id of the entry the saved config makes the next turn use.
+fn entry_in_use(app: &App) -> Option<String> {
+    codemason_agent::Config::load_for(&app.cwd_path)
+        .expect("load config")
+        .effective_backend_config()
+        .map(|entry| entry.id.clone())
+}
+
+/// The ids of the panel rows marked active.
+fn active_ids(app: &App) -> Vec<&str> {
+    let panel = app.backend_panel.as_ref().expect("panel open");
+    panel
+        .rows
+        .iter()
+        .filter(|row| row.active)
+        .map(|row| row.id.as_str())
+        .collect()
+}
+
+/// The text of the last chat message.
+fn last_text(app: &App) -> String {
+    app.session
+        .messages
+        .last()
+        .map(codemason_types::message::Message::text_content)
+        .unwrap_or_default()
+}
+
+/// Highlight the panel row with `id` and press Enter on it.
+fn pick_in_panel(app: &mut App, id: &str) {
+    app.open_backend_panel();
+    let panel = app.backend_panel.as_mut().expect("panel open");
+    panel.cursor = panel
+        .rows
+        .iter()
+        .position(|row| row.id == id)
+        .expect("row listed");
+    app.backend_panel_activate_selected();
+}
+
+#[test]
+fn panel_switches_between_entries_of_one_kind() {
+    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+    let mut app = support::make_app();
+
+    pick_in_panel(&mut app, "sandbox");
+    assert_eq!(saved_config()["execution_backend"], "sandbox");
+    assert_eq!(entry_in_use(&app).as_deref(), Some("sandbox"));
+    assert_eq!(active_ids(&app), ["sandbox"], "only the chosen row");
+    assert_eq!(app.session.active_backend, "remote");
+
+    // Back to the first entry of the kind: the kind label alone selects it.
+    pick_in_panel(&mut app, "box");
+    assert_eq!(saved_config()["execution_backend"], "remote");
+    assert_eq!(entry_in_use(&app).as_deref(), Some("box"));
+    assert_eq!(active_ids(&app), ["box"]);
+}
+
+#[test]
+fn a_kind_selector_keeps_the_active_entry_of_that_kind() {
+    let (_guard, _env, _temp) = enter_project(&format!(
+        r#"{{ "execution_backend": "sandbox", {TWO_REMOTES} }}"#
+    ));
+    let mut app = support::make_app();
+    app.session.session_id = Some("backend-test".to_string());
+
+    app.switch_backend_by_selector("remote");
+
+    assert_eq!(saved_config()["execution_backend"], "sandbox");
+    let text = last_text(&app);
+    assert!(text.contains("`sandbox` is already the active"), "{text}");
+}
+
+#[test]
+fn an_entry_whose_id_is_a_kind_label_is_saved_as_an_id() {
+    // The bare string "docker" would select the docker kind, not this entry.
+    let (_guard, _env, _temp) = enter_project(
+        r#"{ "backends": [
+            { "id": "box", "kind": "remote", "url": "http://127.0.0.1:1", "credentials": ["K"] },
+            { "id": "docker", "kind": "remote", "url": "http://127.0.0.1:2", "credentials": ["K"] }
+        ] }"#,
+    );
+    let mut app = support::make_app();
+
+    pick_in_panel(&mut app, "docker");
+
+    assert_eq!(entry_in_use(&app).as_deref(), Some("docker"));
+    assert_eq!(app.session.active_backend, "remote");
+    assert_eq!(active_ids(&app), ["docker"]);
+}
+
+#[test]
+fn an_entry_no_value_can_select_is_refused() {
+    // Without an id the second entry cannot be named, and its kind selects the
+    // first one.
+    let (_guard, _env, _temp) = enter_project(
+        r#"{ "backends": [
+            { "id": "box", "kind": "remote", "url": "http://127.0.0.1:1", "credentials": ["K"] },
+            { "id": "", "kind": "remote", "url": "http://127.0.0.1:2", "credentials": ["K"] }
+        ] }"#,
+    );
+    let mut app = support::make_app();
+    app.session.session_id = Some("backend-test".to_string());
+
+    pick_in_panel(&mut app, "remote");
+
+    assert!(saved_config().get("execution_backend").is_none());
+    assert_eq!(app.session.active_backend, "local");
+    assert_eq!(app.status, "backend: unavailable");
+    let text = last_text(&app);
+    assert!(text.contains("unique `id`"), "{text}");
+}
+
+#[test]
+fn a_session_with_its_own_backend_names_the_entry_it_really_uses() {
+    // Such a session stores a kind only, which selects the first entry.
+    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+    let mut app = support::make_app();
+    let cwd = app.cwd_path.display().to_string();
+    app.storage
+        .create_session("own-backend", &cwd)
+        .expect("create session");
+    app.storage
+        .set_session_backend("own-backend", Some("local"))
+        .expect("set backend");
+    app.session.session_id = Some("own-backend".to_string());
+
+    pick_in_panel(&mut app, "sandbox");
+
+    assert_eq!(
+        app.storage.session_backend("own-backend").expect("read"),
+        Some("remote".to_string())
+    );
+    let text = last_text(&app);
+    assert!(
+        text.contains("[warn]") && text.contains("uses `box`"),
+        "{text}"
+    );
+    assert_eq!(active_ids(&app), ["box"]);
 }

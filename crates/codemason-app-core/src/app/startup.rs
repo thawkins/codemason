@@ -6,8 +6,8 @@
 //! providers that need them, starts the provider health check, adopts the
 //! startup MCP connection state, opens the first session (restore, new or
 //! resume), starts the Auto-fix watcher, loads the input history, starts the
-//! background services (code index, spec manager, cron and automation
-//! schedulers), records the open-session list and freezes the startup
+//! background services (code index, spec manager, cron
+//! scheduler, scheduled job engine), records the open-session list and freezes the startup
 //! timings. It also sweeps stale pasted-image temp files once.
 //!
 //! Depends on `codemason-agent` (session manager, startup timings),
@@ -232,7 +232,16 @@ impl super::App {
 
         timings.finish(); // Freeze the wall-clock total so /startup stays stable.
         self.startup_timings = Some(timings);
-        self.status = "ready".to_string();
+        // A mistyped backend runs tools on the host, so say it where the user
+        // looks; a `[warn]` line does not expire.
+        self.status = self
+            .session_processor
+            .load_config_for(&self.cwd_path)
+            .unknown_execution_backend_warning()
+            .map_or_else(
+                || "ready".to_string(),
+                |warning| format!("[warn] {warning}"),
+            );
     }
 
     /// Whether a default provider/model has been configured.
@@ -283,8 +292,8 @@ impl super::App {
     ///    [`Self::poll_code_index_startup`] from housekeeping;
     /// 2. the spec manager over `<cwd>/specs`, on the App and the processor;
     /// 3. the cron scheduler (FR-010, FR-017);
-    /// 4. the automation scheduler, only when the config enables automation
-    ///    (spec `openhands` FR-014);
+    /// 4. the scheduled job engine (spec `openhands` FR-014), also with the
+    ///    service off, so that a config change applies at the next tick;
     /// 5. the marketplace index prefetch ([`Self::prefetch_store_indexes`]):
     ///    background fetches of the Codex and Claude plugin stores and, when
     ///    connectors are enabled, the connector catalogue into the in-memory
@@ -321,7 +330,7 @@ impl super::App {
         self.cron_scheduler = Some(super::cron::start_cron_scheduler(
             Arc::clone(&self.storage),
             Arc::clone(&self.session_processor),
-            cwd.clone(),
+            cwd,
         ));
         // MCP server notifications are drained on the housekeeping tick
         // (piegap FR-003); the app is their one consumer.
@@ -331,20 +340,7 @@ impl super::App {
             Arc::clone(&self.session_processor),
         ));
 
-        let automation_config = self
-            .session_processor
-            .load_config_cached()
-            .automation_config();
-        self.automation_scheduler = if automation_config.is_enabled() {
-            let service = Arc::new(codemason_agent::automation::AutomationService::new(
-                Arc::clone(&self.session_processor),
-                automation_config,
-                cwd,
-            ));
-            Some(service.spawn_scheduler())
-        } else {
-            None
-        };
+        self.job_engine_handle = Some(self.job_engine.start());
 
         // Warm the marketplace index cache so the store browsers open instantly.
         self.prefetch_store_indexes();

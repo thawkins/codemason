@@ -274,8 +274,8 @@ fn test_session_grouping_children_record_parent_and_kind() {
         )
         .expect("mate");
     storage
-        .create_session_with("run", "/nonexistent/kids", None, SessionKind::Automation)
-        .expect("automation run");
+        .create_session_with("run", "/nonexistent/kids", None, SessionKind::ScheduledRun)
+        .expect("scheduled run");
 
     let children: Vec<String> = storage
         .list_child_sessions("lead")
@@ -304,7 +304,7 @@ fn test_session_grouping_children_record_parent_and_kind() {
     assert_eq!(
         listed,
         vec!["lead".to_string()],
-        "children and automation runs are not top-level sessions"
+        "children and scheduled runs are not top-level sessions"
     );
 }
 

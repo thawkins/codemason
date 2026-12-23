@@ -15,17 +15,17 @@ fn test_session_project_attach_every_creation_path() {
     let dir = PathBuf::from("/nonexistent/attach/app");
 
     let interactive = m.sessions.create_session(dir.clone()).expect("interactive");
-    let automation = m
+    let scheduled = m
         .sessions
-        .create_session_of_kind(dir.clone(), SessionKind::Automation)
-        .expect("automation");
+        .create_session_of_kind(dir.clone(), SessionKind::ScheduledRun)
+        .expect("scheduled run");
     let project = m
         .projects
         .get(&interactive.project_id)
         .expect("get")
         .expect("the session reports the id of a stored project");
     assert_eq!(project.worktree, dir);
-    assert_eq!(automation.project_id, project.id);
+    assert_eq!(scheduled.project_id, project.id);
 
     // Children belong to the parent's project even from another directory.
     let elsewhere = PathBuf::from("/nonexistent/attach/elsewhere");

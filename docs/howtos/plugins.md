@@ -536,8 +536,16 @@ afresh when the `plugins` settings in `codemason.json` change.
 - Calls in one project run one at a time.
 - `codemason.message.*` text appears in the session as a notice, and
   `codemason.log` text goes to the application log.
-- A slash command that a plugin defines in JavaScript cannot be run from a
-  session yet; one backed by a `commands/*.md` prompt file can.
+- A slash command with a JavaScript handler runs in the background in the app,
+  under the same time limit as a tool. Its result, cut at 64 KiB, appears in the
+  session that ran it and no agent turn starts. You ran it yourself, so it does not ask for
+  permission. A failure is shown as `[err]`; repeated ones unload the plugin.
+- A command that only the plugin's code registers, with no `commands[]` entry in
+  the manifest, joins the `/` menu when the plugin has loaded. Its name must not
+  contain spaces.
+- A command named like a built-in one, a skill, one of your own commands or
+  another plugin's command runs as `/plugin:<id>:<name>`. The rest of the plugin
+  is not affected.
 
 ## 7. Managing Plugins
 
@@ -1204,7 +1212,7 @@ a plugin without registering anything in the live session.
 | Manifest parse failure | Plugin marked `errored` with cause `manifest-parse` and the JSON error position; never loads. |
 | Entry-point execution failure | Plugin marked `errored` with cause `entry` and the JS exception message; partial tool registration is deregistered. |
 | Tool-invocation failure (exception, timeout, memory ceiling, bad return) | Fails the individual call and is recorded in the usage counters; the plugin state is unchanged **unless** consecutive failures reach the auto-unload threshold (default 3), when the plugin is auto-unloaded and marked `errored`. |
-| Name collision | Registration is all-or-nothing per plugin; the plugin is marked `errored` with cause `name-collision` and contributes nothing. |
+| Name collision (a tool name that is taken, or a tool or command declared twice by the plugin) | Registration is all-or-nothing per plugin; the plugin is marked `errored` with cause `name-collision` and contributes nothing. |
 | Version mismatch (`api_version` newer than host) | Refused at enable/test time with a version-mismatch report. |
 | `/plugins` argument errors, unknown ids, duplicate add without `--force` | Reported as `[err]` rows in the message window; no state changes. |
 
@@ -1243,7 +1251,7 @@ at an 800 ms budget).
 | `plugin add: no plugin manifest found in <dir>` | The installed tree carries no manifest codemason recognises | Check for `.claude-plugin/plugin.json`, `claude-plugin.json`, `.codex-plugin/plugin.json`, `codex-plugin.json`, or a `plugin.json` with a top-level `"codex"` marker. A Claude-dialect plugin's only manifest is the *nested* `.claude-plugin/plugin.json`, so a source that names a subdirectory without it fails: point the source at the directory that actually holds the manifest |
 | `plugin requires host API vN` | Declared `api_version` newer than 1 | Lower the declaration to `1` |
 | Enable reports cause `entry` | Entry point threw or timed out | Run `/plugins test <id>` for the exception/timeout detail |
-| Enable reports cause `name-collision` | A command name collides with a built-in trigger, or a tool/command is declared twice by the same plugin | Rename the contribution |
+| Enable reports cause `name-collision` | A tool or command is declared twice by the same plugin. A command name that something else has is not an error: it runs as `/plugin:<id>:<name>` | Rename the contribution |
 | Tool call fails with a serialisation error | Handler returned a value `JSON.stringify` cannot serialise (e.g. cyclic) | Return a plain object or string |
 | `[err] Plugin subsystem is disabled` | `plugins.enabled` is `false` | Set `plugins.enabled: true` in `codemason.json` |
 | A capability is missing from the `codemason` object | The plugin's `plugins.permissions` grant omits that group | Add the capability (or `"*"`) to the grant list |

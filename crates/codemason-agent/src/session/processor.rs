@@ -713,6 +713,8 @@ pub struct SessionProcessor {
     /// Optional MCP client for dynamic MCP tool registration.
     /// Set once after startup via [`SessionProcessor::set_mcp_client`].
     pub mcp_client: std::sync::OnceLock<Arc<tokio::sync::RwLock<crate::mcp::McpClient>>>,
+    /// Whether the launch servers of [`Self::mcp_client`] are still connecting.
+    pub mcp_launch: crate::mcp::launch::McpLaunch,
     /// The connector lifecycle session, owned here so a `/connectors
     /// enable|connect` invocation drives the same tracked connectors
     /// session-start loaded (spec `connectors` T-008; FR-008, FR-012, FR-013,
@@ -1850,34 +1852,10 @@ impl SessionProcessor {
     /// [`bridge_server_tools`](crate::tool::mcp_tool::bridge_server_tools) so FR-032's
     /// namespacing rule is applied here and in the TUI by one implementation.
     pub async fn set_mcp_client(&self, client: Arc<tokio::sync::RwLock<crate::mcp::McpClient>>) {
-        // Group each connected server's advertised tools before releasing the lock:
-        // the bridge needs the whole list, because a refusal is reported per server.
-        let per_server = {
-            let c = client.read().await;
-            c.servers()
-                .iter()
-                .filter(|server| server.status == crate::mcp::McpStatus::Connected)
-                .map(|server| (server.id.clone(), server.tools.clone()))
-                .collect::<Vec<_>>()
+        let registered = {
+            let guard = client.read().await;
+            self.register_connected_tools(&client, &guard)
         };
-
-        let mut registered = 0usize;
-        for (server_id, tools) in per_server {
-            let bridged =
-                crate::tool::mcp_tool::bridge_server_tools(&server_id, &tools, Arc::clone(&client));
-            if !bridged.refusals.is_empty() {
-                tracing::debug!(
-                    server_id = %server_id,
-                    refused = bridged.refusals.len(),
-                    "Refused MCP tools that break FR-032 (each reported once per source and name)"
-                );
-            }
-            registered += bridged.wrappers.len();
-            for wrapper in bridged.wrappers {
-                self.tool_registry.register(Arc::new(wrapper));
-            }
-        }
-
         if registered > 0 {
             tracing::info!(
                 count = registered,
@@ -1895,6 +1873,104 @@ impl SessionProcessor {
             // handle's tools are registered on their own connect path.
             tracing::debug!("MCP client already published; retained the existing handle");
         }
+    }
+
+    /// Registers the tools of every connected server of `client`, which `guard`
+    /// locks, and returns their number. A tool that is already registered is
+    /// replaced, since the registry is keyed by name.
+    fn register_connected_tools(
+        &self,
+        client: &Arc<tokio::sync::RwLock<crate::mcp::McpClient>>,
+        guard: &crate::mcp::McpClient,
+    ) -> usize {
+        let mut registered = 0usize;
+        for server in guard.servers() {
+            if server.status != crate::mcp::McpStatus::Connected {
+                continue;
+            }
+            // The one MCP bridge, so FR-032's namespacing rule is applied by one
+            // implementation; a refused tool is reported once and simply does
+            // not appear in `wrappers`.
+            let bridged = crate::tool::mcp_tool::bridge_server_tools(
+                &server.id,
+                &server.tools,
+                Arc::clone(client),
+            );
+            if !bridged.refusals.is_empty() {
+                tracing::debug!(
+                    server_id = %server.id,
+                    refused = bridged.refusals.len(),
+                    "Refused MCP tools that break FR-032 (each reported once per source and name)"
+                );
+            }
+            registered += bridged.wrappers.len();
+            for wrapper in bridged.wrappers {
+                self.tool_registry.register(Arc::new(wrapper));
+            }
+        }
+        registered
+    }
+
+    /// Reconcile the tool registry with the live state of the published MCP
+    /// client.
+    ///
+    /// The launch connect loop calls this after each server. Startup
+    /// [`Self::set_mcp_client`] runs before any server is Connected, so without
+    /// this the registry would stay empty of MCP tools and `/tools` (and the
+    /// model's own tool surface) would never list them.
+    pub async fn register_mcp_tools(&self) {
+        if let Some(client) = self.mcp_client.get() {
+            let guard = client.read().await;
+            self.reconcile_mcp_tools(client, &guard);
+        }
+    }
+
+    /// [`Self::register_mcp_tools`] for the app's event loop, which must not
+    /// stall behind the connect loop's write lock: when the client is locked,
+    /// this does nothing. The connect loop then registers the tools itself, and
+    /// any other change repairs the registry at its next trigger.
+    pub fn try_register_mcp_tools(&self) {
+        if let Some(client) = self.mcp_client.get()
+            && let Ok(guard) = client.try_read()
+        {
+            self.reconcile_mcp_tools(client, &guard);
+        }
+    }
+
+    /// The body of [`Self::register_mcp_tools`]. It takes the locked client so
+    /// that the servers cannot change before the registry is up to date; an
+    /// older view could otherwise bring back the tools of a disabled server.
+    ///
+    /// Disconnect works by removal, not just re-registration: dropping the
+    /// connection without dropping the tools would leave dead
+    /// `mcp_<server>_*` wrappers in the registry that can only fail when the
+    /// model calls them, so every registered MCP tool whose server is no
+    /// longer Connected is removed first.
+    fn reconcile_mcp_tools(
+        &self,
+        client: &Arc<tokio::sync::RwLock<crate::mcp::McpClient>>,
+        guard: &crate::mcp::McpClient,
+    ) {
+        // The registered-name prefix of each Connected server
+        // (`mcp_<sanitized-server>_`). Comparing prefixes (not the first
+        // `_`-segment) is what keeps multi-segment ids like `mongodb.mongodb`
+        // (`mcp_mongodb_mongodb_*`) alive.
+        let live: Vec<String> = guard
+            .servers()
+            .iter()
+            .filter(|server| server.status == crate::mcp::McpStatus::Connected)
+            .map(|server| crate::tool::McpToolWrapper::codemason_prefix_for(&server.id))
+            .collect();
+        let stale: Vec<String> = self
+            .tool_registry
+            .list()
+            .into_iter()
+            .filter(|name| name.starts_with("mcp_"))
+            .filter(|name| !live.iter().any(|prefix| name.starts_with(prefix)))
+            .collect();
+        self.tool_registry.remove_all(&stale);
+        self.register_connected_tools(client, guard);
+        self.invalidate_tool_cache();
     }
 
     /// Publish the connector lifecycle session for this processor (spec
@@ -2690,6 +2766,70 @@ impl SessionProcessor {
         lease
     }
 
+    /// Whether `working_dir`'s project runs any plugin JavaScript. Opens the
+    /// project's host when needed, without waiting for the plugins to load.
+    #[must_use]
+    pub fn has_plugin_host(&self, working_dir: &std::path::Path) -> bool {
+        let _lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts.has_host(working_dir)
+    }
+
+    /// The slash commands the plugins of `working_dir`'s project handle in
+    /// JavaScript, each with its plugin's id (spec `plugins` FR-031). Empty until
+    /// the plugins have loaded.
+    #[must_use]
+    pub fn running_plugin_commands(
+        &self,
+        working_dir: &std::path::Path,
+    ) -> Vec<(String, codemason_plugins::PluginCommandDef)> {
+        self.plugin_hosts.commands(working_dir)
+    }
+
+    /// Runs a plugin's JavaScript slash command and waits for its text, loading
+    /// the project's plugins first when needed (spec `plugins` FR-031). The time
+    /// limit is `plugins.max_execution_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session that is shown what the plugin reports.
+    /// * `working_dir` - that session's working directory.
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `name` - the command's own name, without a namespace.
+    /// * `args` - the text typed after the command.
+    ///
+    /// # Returns
+    ///
+    /// The text the command returned, which may be empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the plugin is not loaded or the command fails.
+    pub async fn run_plugin_command(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        plugin_id: &str,
+        name: &str,
+        args: &str,
+    ) -> anyhow::Result<String> {
+        // Not `plugins_ready`: a turn of this session may be running, and it
+        // keeps the tool definitions it started with.
+        let _lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts
+            .loaded(working_dir, session_id, &self.event_bus)
+            .await;
+        self.plugin_hosts
+            .run_command(
+                working_dir,
+                plugin_id,
+                name,
+                args,
+                session_id,
+                &self.event_bus,
+            )
+            .await
+    }
+
     /// Makes every open project adopt a change to the installed or enabled
     /// plugins (spec `plugins` FR-011, FR-012). Returns at once; the next turn
     /// waits for the change.
@@ -2977,7 +3117,7 @@ impl SessionProcessor {
     /// `cfg` with session `session_id`'s execution backend applied, for a
     /// whole turn: remote routing and every tool dispatch read the result.
     ///
-    /// An automation run's override (FR-033) wins, so its confinement
+    /// A scheduled run's override (FR-033) wins, so its confinement
     /// cannot be loosened by a project setting. Otherwise a session created
     /// in a project with its own backend (`sessions.execution_backend`) runs
     /// on that kind. With neither, `cfg` is returned as it is.
@@ -2986,8 +3126,8 @@ impl SessionProcessor {
         cfg: &Arc<codemason_config::Config>,
         session_id: &str,
     ) -> Arc<codemason_config::Config> {
-        if crate::automation::session_backend_override(session_id).is_some() {
-            return crate::automation::apply_session_backend_override(cfg, session_id);
+        if crate::scheduled::backend::session_backend_override(session_id).is_some() {
+            return crate::scheduled::backend::apply_session_backend_override(cfg, session_id);
         }
         let id = session_id.to_string();
         let stored = match self.storage_op(move |s| s.session_backend(&id)).await {

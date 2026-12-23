@@ -49,11 +49,63 @@
   and stay in the project the plugin belongs to.
   Adding, removing, enabling or disabling a plugin applies to every open
   project without a restart. A plugin that comes with a cloned repository still
-  does nothing until you enable it. Slash commands that a plugin defines in
-  JavaScript cannot be run from a session yet.
+  does nothing until you enable it.
+- Slash commands that a plugin defines in JavaScript run in the app. They used
+  to print that they need the plugin host. The command runs in the background
+  and its result appears in the session that ran it, without starting an agent
+  turn. Commands that a plugin registers only while its code runs, with no entry
+  in its manifest, now appear in the `/` menu and in `/help` as well.
+- A plugin whose command has the name of a built-in or of another plugin's
+  command loads. It used to be refused whole, tools included; now only that
+  command gets the longer name `/plugin:<id>:<name>`.
+- An automation can name the folder it runs in: `directory`, an absolute path or
+  one that starts with `~/`. The run uses the config of that folder, if it has one.
+- `/automation runs`, `cdmn automation runs` and the HTTP run list give the reason
+  of a failed or skipped run.
+- Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
+  spaces is refused, and reopening the dialog starts from an empty field.
 
 ### Changed
 
+- **Old automation runs are deleted.** At the first start of this version, the run
+  history of automations and the sessions of those runs, archived ones included, are
+  removed and cannot be brought back. All other sessions stay, and so do the
+  automations in your config.
+  - Close every older app and server before the first start. An older one that is
+    still open can no longer record automation runs, and an older version that opens
+    the database again creates the old table again. It also has its own schedule, so it
+    can run automations a second time.
+  - Remove a one-time automation (`at ...`) that has already run before you upgrade,
+    because nothing remembers that it ran. One with a past date runs at the first
+    start, and `at 5pm` runs at the next 5pm.
+- Automations run on a new engine that the app, `cdmn serve` and the shell share. A
+  due time is stored in the database and starts one run, even with several windows
+  and servers open. The exception is a repeating automation without `directory`: it
+  runs once in each folder an app or server was started in. Set `directory` to have
+  it run once. A time that passed while nothing was open is made up for by one run at
+  the next start. A run whose app or server was closed is listed as an error with the
+  reason `interrupted`.
+- `cdmn automation run <id>` runs the job, prints the reply and exits with 0, or 1
+  when the run failed. It used to record a failure and start nothing. An unknown id
+  now exits with 2.
+- An automation with an external ACP agent and a `backend` other than `local` ends as
+  an error with the reason. Such an agent always works on this computer, so the run
+  ignored the sandbox.
+- The docs no longer say that an automation runs only in its `backend`. Sub-agents
+  that its agent starts use the general `execution_backend` setting.
+- An automation that is still running is not started a second time by hand: the
+  commands say so and `POST /automation/{id}/run` answers `409`. A scheduled run is
+  then listed as `skipped`.
+- HTTP answers about automation runs, and the generic `webhook` notification, name
+  the job `job_id` instead of `automation_id`.
+- An automation's run counts as failed when the reply was cut off or the agent
+  reached its step limit, and it obeys the time limit of background agents
+  (`experimental.background_agent_timeout`). It takes none of the places of
+  `experimental.max_background_agents`; the sub-agents it starts do.
+- The app applies a change to the `automation` block without a restart. `cdmn serve`
+  still needs one.
+- A cron run uses the agents and model from the config of its own folder, if that has
+  one, instead of those of the project the app was started in.
 - Workflows: a check by an agent reads its verdict only from the agent's final
   text: its completion summary or, without one, what it wrote after its last
   tool call. A sentence before a tool call used to spoil a correct verdict after
@@ -93,6 +145,39 @@
 
 ### Fixed
 
+- The tools of your MCP servers are available without the app too: in `cdmn serve`,
+  `cdmn automation run` and `cdmn run`. They were never offered there.
+- An automation that starts together with the app or server waits up to 30 seconds
+  for your MCP servers to connect, and then starts without the missing ones. It used
+  to run without their tools and could still be listed as `success`.
+- When two processes opened an older database at the same time, one could fail at
+  once with "database is locked". It now waits for the other to finish the upgrade.
+- `cdmn serve` opens its port before it starts automations. With the port taken, a
+  due automation was used up without a run.
+- A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
+  or repeat that time. A skipped time now runs one hour later and a repeated one at
+  the earlier. This applies to `/cron` too.
+- An automation whose `backend` was a typo or the id of a `backends` entry ran
+  its tools on the host instead of in a sandbox. An id now selects that entry. A
+  value that matches nothing fails the run before any tool runs, and the run
+  history says why.
+- `/backend` can switch between two `backends` entries of the same kind. Picking
+  the second one used to select the first, or report that it was already active,
+  and the panel marked both as active. The entry's id is now saved when the kind
+  alone would select another entry. A session of a project with its own backend
+  still stores only the kind; the reply now warns when that uses another entry.
+- `execution_backend` accepts the id of a `backends` entry, as the docs said.
+  Such a config used to run tools on the host instead of in that sandbox, with
+  no warning. A value that matches nothing still runs them on the host, but now
+  warns at startup and in the `/backend` panel, and `/backend local` replaces it.
+- Without an `automation` block in the config the automation service is off: no
+  automation starts, also not by hand or by webhook, and the background check for
+  due ones leaves the database alone. The docs now agree on the switch: a block
+  that is present is on unless it sets `enabled: false`; several pages wrongly
+  said it needed `enabled: true`.
+- An automation scheduled once (`at <time>`) started again on every scheduler
+  tick after its time had passed, 30 seconds apart by default, and again after
+  each restart. It now runs once.
 - After you answered a permission question of a workflow step or a background
   sub-agent in an idle session, the status line stayed at `processing`, even once
   the work had ended. It now returns to `ready`.
@@ -212,6 +297,12 @@
   `gave_up_reason`.
 - Swarm: the end of a swarm no longer marks the open subtask of a failed
   teammate as completed, and its tally counts each subtask once.
+- The theme editor's GUI tests failed now and then on a busy machine, when a
+  background pass of the window fell due in the last redraw they allowed. They now
+  allow for it.
+- Two `/osinfo` tests failed now and then on Windows, where the boot time is
+  worked out from the uptime and can differ by a second between two readings.
+  They now allow for that second.
 
 ### Removed
 

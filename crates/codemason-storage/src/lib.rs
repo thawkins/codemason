@@ -24,21 +24,21 @@ pub use project::{
 pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{
     AutofixBinding, AutofixClaim, AutofixState, AutofixWakeup, BackgroundTaskRow, CancelOutcome,
-    ConversationStats, CronEventRow, CycleError, DecideOutcome, DedupScope, DiffStats,
-    DriftCheckCounts, DriftCheckRow, Heartbeat, InitiativeMilestone, InitiativeRow, KgEntityRow,
-    KgRelationshipRow, MemoryRow, MemoryScope, MessageSearchResult, NOTICE_KIND, NewDriftCheck,
-    NewWorkflowRun, PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode, PrReviewFinish,
-    PrReviewState, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, SCHEMA_VERSION,
-    SESSION_NOTICES_MAX, SessionKind, SessionRequest, SessionRow, SessionSearchParams,
-    SidebarSection, Storage, TaskDerived, TaskRow, TaskUpdateParams, TaskView, TriggerRuleRow,
-    WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
-    compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
+    ClaimOutcome, ConversationStats, CronEventRow, CycleError, DecideOutcome, DedupScope,
+    DiffStats, DriftCheckCounts, DriftCheckRow, Heartbeat, InitiativeMilestone, InitiativeRow,
+    KgEntityRow, KgRelationshipRow, MemoryRow, MemoryScope, MessageSearchResult, NOTICE_KIND,
+    NewDriftCheck, NewWorkflowRun, PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode,
+    PrReviewFinish, PrReviewState, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow,
+    RunOwner, SCHEMA_VERSION, SESSION_NOTICES_MAX, ScheduledTimer, SessionKind, SessionRequest,
+    SessionRow, SessionSearchParams, SidebarSection, Storage, TaskDerived, TaskRow,
+    TaskUpdateParams, TaskView, TimerClaim, TriggerRuleRow, WorkflowRunHead, WorkflowRunRow,
+    WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus, compute_task_dag, decrypt_key,
+    detect_cycle, encrypt_key,
 };
 
-// Automation run-history types (spec `openhands` T-016; FR-018). Re-exported
-// so callers of the run-history storage methods need not depend on
-// `codemason-types` directly.
-pub use codemason_types::{AutomationRun, AutomationTrigger, RunOutcome};
+// The run record types of scheduled jobs, re-exported so callers of the run
+// storage methods need not depend on `codemason-types` directly.
+pub use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 // Re-export sanitize module from codemason_types
 pub use codemason_types::sanitize;

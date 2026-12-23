@@ -271,8 +271,10 @@ impl App {
         if let Some(triggers) = self.trigger_poller.take() {
             triggers.stop();
         }
-        if let Some(automation) = self.automation_scheduler.take() {
-            automation.stop();
+        // A run still going is not waited for: the next engine closes it as
+        // interrupted.
+        if let Some(engine) = self.job_engine_handle.take() {
+            engine.stop();
         }
         // Dropping a job aborts it (`Drop for SwarmAutoComplete`); doing it
         // here rather than when the App drops also covers a platform whose

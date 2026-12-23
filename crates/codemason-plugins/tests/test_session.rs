@@ -208,19 +208,19 @@ fn session_start_rejects_tool_name_collision_with_builtin() {
     );
 }
 
-/// A command trigger colliding with a built-in makes the whole plugin inert:
-/// tools registered for the same plugin are not left behind.
+/// A plugin whose command has a built-in's name loads with its tools; only the
+/// command's trigger differs (FR-031), and it leaves with the plugin.
 #[test]
-fn session_start_command_collision_rolls_back_tools() {
+fn session_start_namespaces_a_builtin_command_name() {
     let tree = TempTree::new("start-cmd-collision");
     write_plugin(&tree, "todo", TODO_ENTRY);
     enable_in_ledger(&tree, "todo");
 
     let mut surface = TestSurface::default();
-    // `spec` is a real built-in slash command; simulate it as pre-existing.
+    // Simulates a built-in slash command of the same name.
     surface.existing_commands.insert("todo-add".to_string());
 
-    let session = PluginSession::start(
+    let mut session = PluginSession::start(
         tree.dirs(),
         codemason_config::PluginsConfig::default(),
         &mut surface,
@@ -231,20 +231,21 @@ fn session_start_command_collision_rolls_back_tools() {
         .iter()
         .find(|r| r.plugin_id == "todo")
         .expect("outcome");
-    assert!(outcome.error.is_some());
-    assert!(
-        !surface.tools.contains("plugin_todo_add_todo"),
-        "tool from a plugin whose command collided is not registered"
-    );
-    assert_eq!(session.manager().state_of("todo"), LifecycleState::Errored);
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.commands, ["plugin:todo:todo-add"]);
+    assert!(surface.tools.contains("plugin_todo_add_todo"));
+    assert_eq!(session.manager().state_of("todo"), LifecycleState::Loaded);
+
+    session.shutdown(&mut surface);
+    assert_eq!(surface.deregistered_commands, ["plugin:todo:todo-add"]);
+    assert!(surface.tools.is_empty());
 }
 
-/// Two plugins contributing the same tool/command name: the second collides.
+/// Two plugins with the same command name both load; disabling one leaves the
+/// other's command alone.
 #[test]
-fn session_start_second_plugin_collides_on_shared_name() {
+fn session_start_second_plugin_keeps_a_shared_command_name() {
     let tree = TempTree::new("start-cross-collision");
-    // Same tool name under different ids does not collide (names are prefixed),
-    // but the *command* trigger is unprefixed, so it does.
     write_plugin(
         &tree,
         "one",
@@ -259,23 +260,31 @@ fn session_start_second_plugin_collides_on_shared_name() {
     enable_in_ledger(&tree, "two");
 
     let mut surface = TestSurface::default();
-    let session = PluginSession::start(
+    let mut session = PluginSession::start(
         tree.dirs(),
         codemason_config::PluginsConfig::default(),
         &mut surface,
     );
 
-    let errored = session
+    assert!(session.registrations().iter().all(|r| r.error.is_none()));
+    let namespaced = session
         .registrations()
         .iter()
-        .filter(|r| r.error.is_some())
-        .count();
-    assert_eq!(errored, 1, "exactly one of the two collides");
-    // Exactly one registration succeeded with the shared trigger.
+        .find(|r| r.commands != ["shared"])
+        .expect("one of the two is namespaced")
+        .clone();
+    let trigger = format!("plugin:{}:shared", namespaced.plugin_id);
+    assert_eq!(namespaced.commands, [trigger.as_str()]);
     assert_eq!(
-        surface.commands.iter().filter(|c| *c == "shared").count(),
-        1
+        surface.commands,
+        BTreeSet::from(["shared".to_string(), trigger.clone()])
     );
+
+    session
+        .disable(&namespaced.plugin_id, &mut surface)
+        .expect("disable");
+    assert_eq!(surface.deregistered_commands, [trigger]);
+    assert_eq!(surface.commands, BTreeSet::from(["shared".to_string()]));
 }
 
 /// Shutdown unloads loaded plugins and deregisters what session start added.
@@ -533,6 +542,82 @@ fn session_execute_tool_deregisters_an_auto_unloaded_plugin() {
     let reports = session.sync(&mut surface);
     assert_eq!(reports[0].state, LifecycleState::Loaded);
     assert!(surface.tools.contains("plugin_broken_boom"));
+}
+
+/// A command is called on the plugin that owns it, even when another plugin has
+/// one of the same name, and repeated failures unload the plugin.
+#[test]
+fn session_execute_command_calls_the_named_plugin() {
+    let tree = TempTree::new("command-owner");
+    write_plugin(
+        &tree,
+        "alpha",
+        r#"codemason.register_command({ name: "go", description: "d", handler: function(a){ return "alpha " + a; } });"#,
+    );
+    write_plugin(
+        &tree,
+        "beta",
+        r#"
+codemason.register_command({ name: "stop", description: "d", handler: function(){ throw new Error("boom"); } });
+codemason.register_tool({ name: "t", description: "d", handler: function(){ return "t"; } });"#,
+    );
+    set_ledger_enabled(&tree, "alpha", true);
+    set_ledger_enabled(&tree, "beta", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    let text = session
+        .execute_command("alpha", "go", "x y", &mut surface)
+        .0
+        .expect("alpha's command");
+    assert_eq!(text, "alpha x y");
+    let wrong_owner = session
+        .execute_command("beta", "go", "", &mut surface)
+        .0
+        .expect_err("beta has no such command");
+    assert!(
+        wrong_owner.to_string().contains("no command 'go'"),
+        "{wrong_owner}"
+    );
+
+    let mut unloaded = false;
+    for _ in 0..codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        assert!(!unloaded, "unloaded too early");
+        let (result, now) = session.execute_command("beta", "stop", "", &mut surface);
+        assert!(result.expect_err("throws").to_string().contains("boom"));
+        unloaded = now;
+    }
+    assert!(unloaded);
+    assert!(surface.tools.is_empty(), "the plugin's tools go too");
+    let gone = session
+        .execute_command("beta", "stop", "", &mut surface)
+        .0
+        .expect_err("unloaded");
+    assert!(gone.to_string().contains("auto-unload"), "{gone}");
+}
+
+/// Calling a declared command of a plugin without JavaScript is refused, and not
+/// held against the plugin.
+#[test]
+fn session_execute_command_without_javascript_is_no_failure() {
+    let tree = TempTree::new("command-no-js");
+    let dir = tree.store().join("inert");
+    std::fs::create_dir_all(&dir).expect("plugin dir");
+    std::fs::write(
+        dir.join("codex-plugin.json"),
+        r#"{ "id": "inert", "name": "inert", "version": "1.0.0", "commands": [{ "name": "x", "description": "d" }] }"#,
+    )
+    .expect("manifest");
+    set_ledger_enabled(&tree, "inert", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    for _ in 0..=codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        let (result, unloaded) = session.execute_command("inert", "x", "", &mut surface);
+        let error = result.expect_err("nothing to run").to_string();
+        assert!(error.contains("no JavaScript to run"), "{error}");
+        assert!(!unloaded);
+    }
 }
 
 /// Draining a plugin's output returns each entry once.
