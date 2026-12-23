@@ -430,23 +430,23 @@ fn the_workflow_is_a_tab_beside_the_transcript() {
 #[test]
 fn older_layouts_get_the_tab_beside_the_transcript_once() {
     let chat = r#"{"Tabs":{"panels":["Messages"],"active":0}}"#;
-    let with_editor = r#"{"Split":{"axis":"Horizontal","size":{"Ratio":0.4},
+    let with_teams = r#"{"Split":{"axis":"Horizontal","size":{"Ratio":0.4},
         "first":{"Tabs":{"panels":["Messages"],"active":0}},
-        "second":{"Tabs":{"panels":["WorkflowEditor"],"active":0}}}}"#;
+        "second":{"Tabs":{"panels":["Teams"],"active":0}}}}"#;
     let shown = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":2}}"#;
     let not_shown = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
     let hidden = format!("{{{}}}", place("Workflow", "Diff", "null"));
     let both_hidden = format!(
         "{{{},{}}}",
         place("Workflow", "Diff", "null"),
-        place("WorkflowEditor", "Messages", "null")
+        place("Teams", "Messages", "null")
     );
     for (name, layout, hidden) in [
         ("shown", older_layout(chat, shown), "{}"),
         ("hidden", older_layout(chat, not_shown), &*hidden),
         ("unknown", older_layout(chat, not_shown), "{}"),
-        ("editor_shown", older_layout(with_editor, shown), "{}"),
-        ("editor_hidden", older_layout(chat, not_shown), &both_hidden),
+        ("teams_shown", older_layout(with_teams, shown), "{}"),
+        ("teams_hidden", older_layout(chat, not_shown), &both_hidden),
     ] {
         let path = write_older(&format!("older_{name}"), &layout, hidden);
         let (loaded, places) = codemason_gui::dock::load_dock(&path);
@@ -500,7 +500,7 @@ fn a_hidden_pane_does_not_come_back_beside_the_moved_workflow() {
 }
 
 #[test]
-fn a_window_that_held_only_the_editor_is_gone() {
+fn a_window_that_held_only_a_removed_pane_is_gone() {
     let mut layout = default_layout();
     layout
         .apply(craft_ui::docking::Action::Float {
@@ -509,9 +509,9 @@ fn a_window_that_held_only_the_editor_is_gone() {
         })
         .expect("move out");
     let text = serde_json::to_string(&layout).expect("encode");
-    let text = text.replace(r#"["Workflow"]"#, r#"["WorkflowEditor"]"#);
+    let text = text.replace(r#"["Workflow"]"#, r#"["Teams"]"#);
     let value = serde_json::from_str(&text).expect("decode");
-    let path = write_older("editor_window", &value, "{}");
+    let path = write_older("teams_window", &value, "{}");
     let (loaded, _) = codemason_gui::dock::load_dock(&path);
     assert_eq!(loaded.floating.len(), 0);
     assert_eq!(

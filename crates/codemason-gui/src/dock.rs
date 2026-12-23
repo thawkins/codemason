@@ -797,28 +797,9 @@ enum StoredDock {
 }
 
 /// Panes earlier versions had and this one does not: the Active agents and
-/// Teams panes, whose rows and actions moved into the Sessions pane, the
-/// Profile pane, removed with the agent-loop profiler, and the workflow editor's
-/// own pane, which was never released.
-const REMOVED_PANES: [&str; 4] = ["ActiveAgents", "Teams", "Profile", "WorkflowEditor"];
-
-/// `node` without the tab groups that held only [`REMOVED_PANES`]; `None` when
-/// nothing is left of it.
-fn without_empty_groups(node: Node<PaneId>) -> Option<Node<PaneId>> {
-    match node {
-        Node::Tabs { ref panels, .. } if panels.is_empty() => None,
-        Node::Split {
-            axis,
-            size,
-            first,
-            second,
-        } => match (without_empty_groups(*first), without_empty_groups(*second)) {
-            (Some(first), Some(second)) => Some(split(axis, size, first, second)),
-            (first, second) => first.or(second),
-        },
-        other => Some(other),
-    }
-}
+/// Teams panes, whose rows and actions moved into the Sessions pane, and the
+/// Profile pane, removed with the agent-loop profiler.
+const REMOVED_PANES: [&str; 3] = ["ActiveAgents", "Teams", "Profile"];
 
 /// `value`, a stored layout file, without the `REMOVED_PANES`: they are
 /// taken out of every tab group (its `active` index kept in range) and out
@@ -911,15 +892,7 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
             } => (layout, hidden, workflow_tab),
             StoredDock::Bare(layout) => (layout, HiddenPanes::new(), false),
         })
-        .and_then(|(mut layout, hidden, workflow_tab)| {
-            layout.root = layout.root.and_then(without_empty_groups);
-            layout.floating = std::mem::take(&mut layout.floating)
-                .into_iter()
-                .filter_map(|mut window| {
-                    window.root = without_empty_groups(window.root)?;
-                    Some(window)
-                })
-                .collect();
+        .and_then(|(layout, hidden, workflow_tab)| {
             layout
                 .validate()
                 .map(|()| (layout, hidden, workflow_tab))
