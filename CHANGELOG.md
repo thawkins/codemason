@@ -86,6 +86,9 @@
 
 ### Fixed
 
+- An automation scheduled once (`at <time>`) started again on every scheduler
+  tick after its time had passed, 30 seconds apart by default, and again after
+  each restart. It now runs once.
 - After you answered a permission question of a workflow step or a background
   sub-agent in an idle session, the status line stayed at `processing`, even once
   the work had ended. It now returns to `ready`.

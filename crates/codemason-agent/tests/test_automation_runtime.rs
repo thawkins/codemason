@@ -442,3 +442,61 @@ async fn scheduler_loop_returns_immediately_when_disabled() {
     assert_eq!(service.list_runs("sched", 10).await.expect("list").len(), 0);
     handle.stop();
 }
+
+/// A service whose only automation is the one-shot `sched`, due in the past.
+fn past_one_shot_service(
+    processor: Arc<SessionProcessor>,
+    working_dir: &std::path::Path,
+) -> Arc<AutomationService> {
+    Arc::new(AutomationService::new(
+        processor,
+        config_with(vec![definition(
+            "sched",
+            AutomationTriggerKind::Schedule {
+                schedule: "at 2020-01-01T00:00:00Z".to_string(),
+            },
+            true,
+        )]),
+        working_dir.to_path_buf(),
+    ))
+}
+
+#[tokio::test]
+async fn scheduler_fires_a_one_shot_only_once() {
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let service = past_one_shot_service(bare_processor(), tmp.path());
+
+    let handle = service.spawn_scheduler();
+    // Several 1 s ticks: a one-shot parsed again after its fire is due again.
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    handle.stop();
+
+    let runs = service.list_runs("sched", 10).await.expect("list");
+    assert_eq!(runs.len(), 1, "a one-shot must fire exactly once");
+}
+
+#[tokio::test]
+async fn scheduler_does_not_repeat_a_one_shot_after_a_restart() {
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let processor = bare_processor();
+
+    // A manual run is not the scheduled fire, so it must not use it up.
+    let first = past_one_shot_service(Arc::clone(&processor), tmp.path());
+    let manual = first.run_now("sched").await.expect("manual run");
+    wait_terminal(&first, &manual.id).await;
+    let handle = first.spawn_scheduler();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    handle.stop();
+    assert_eq!(first.list_runs("sched", 10).await.expect("list").len(), 2);
+
+    // A new service over the same storage is what a restart builds.
+    let second = past_one_shot_service(processor, tmp.path());
+    let handle = second.spawn_scheduler();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    handle.stop();
+    assert_eq!(
+        second.list_runs("sched", 10).await.expect("list").len(),
+        2,
+        "a one-shot that already fired must stay done after a restart"
+    );
+}
