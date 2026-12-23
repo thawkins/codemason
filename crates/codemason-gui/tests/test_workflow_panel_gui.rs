@@ -687,7 +687,12 @@ fn open_session_focuses_the_step_session() {
     let app = rig.app();
     assert_eq!(app.workflow_pane.action_error, None);
     assert_eq!(app.session.session_id.as_deref(), Some("run-a-build"));
-    assert!(rig.app().workflow_pane.shown, "the pane stays");
+    let layout = rig.harness.state().layout();
+    assert_eq!(
+        layout.panel_state(&PaneId::Messages),
+        craft_ui::docking::PanelState::Front,
+        "what the step did can be seen"
+    );
 }
 
 #[test]
@@ -1402,8 +1407,8 @@ fn whole_graph(source: &Value, columns: usize) -> Harness<'static, App> {
 }
 
 /// Checks the drawing of `source`: each link is there and crosses no card, its
-/// label is on it, and near its start when others share its line, no label covers a card or another label, and
-/// only links with a common end share a line.
+/// label is on it, and near its start when others share its line, no label
+/// covers a card or another label, and only links with a common end share a line.
 fn assert_readable(source: &Value, columns: usize) {
     let harness = whole_graph(source, columns);
     let mut expected: Vec<(String, String)> = source["links"]

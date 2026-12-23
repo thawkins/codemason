@@ -11,12 +11,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codemason_agent::message::Message;
-use codemason_app_core::app::{App, PendingQuestion, QuestionRequest};
+use codemason_app_core::app::{
+    App, ConfiguredProvider, PendingQuestion, PlanApprovalState, ProviderSource, QuestionRequest,
+};
+use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::Shell;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
-use codemason_gui::keys::default_keymap;
+use codemason_gui::keys::load_keymap;
+use codemason_gui::panels::plan_widget::PLAN_WAITING_LABEL;
 use codemason_gui::panels::workflow::{
     CANCEL_RUN, NOTE_LABEL, RUN_LABEL, STEPS_LABEL as RUN_STEPS_LABEL,
 };
@@ -44,6 +48,9 @@ const CTRL: Modifiers = Modifiers {
     command: true,
     ..Modifiers::NONE
 };
+
+/// The file with the keys that a person has changed.
+const KEYS: &str = "gui-keys.json";
 
 /// The process that owns the stored runs.
 const OWNER: &str = "other";
@@ -113,9 +120,11 @@ fn rig_over(dir: tempfile::TempDir, size: Vec2, platform: Platform) -> Rig {
     };
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
+    let (keymap, warnings) = load_keymap(platform, &dir.path().join(KEYS));
+    assert_eq!(warnings, Vec::<String>::new());
     let shell = Shell::new(app)
         .with_layout_file(layout_file(dir.path()))
-        .with_keymap(default_keymap(platform))
+        .with_keymap(keymap)
         .with_sources(events, logs, runtime.handle().clone());
     let mut harness = Harness::builder()
         .with_size(size)
@@ -181,6 +190,37 @@ impl Rig {
     /// Goes to the workflow by keyboard.
     fn alt_2(&mut self) {
         self.press_with(Modifiers::ALT, Key::Num2);
+    }
+
+    /// Stores and opens a session with this title.
+    fn open_session(&mut self, title: &str) -> String {
+        self.act(|app| app.open_new_session().expect("a session"));
+        let id = self.app().session.session_id.clone().expect("its id");
+        let storage = &self.app().storage;
+        storage.update_session(&id, title).expect("name it");
+        self.app_mut().sidebar.dirty = true;
+        self.harness.run_steps(5);
+        id
+    }
+
+    /// The row of a session in the sidebar. The window's title has its name too.
+    fn session_row(&self, title: &str) -> Rect {
+        let nodes = self.harness.query_all_by_label_contains(title);
+        let mut rows = nodes.map(|node| node.rect());
+        rows.find(|rect| rect.right() < 400.0 && rect.top() > 100.0)
+            .expect("the row of the session")
+    }
+
+    /// Brings the sidebar with the sessions to the front of its tabs.
+    fn show_sessions(&mut self) {
+        let tabs = self.harness.query_all_by_role(Role::Tab);
+        let is_it = |label: &str| label.starts_with("Sessions");
+        let tab = tabs
+            .into_iter()
+            .find(|tab| tab.accesskit_node().label().is_some_and(|it| is_it(&it)))
+            .expect("the tab of the sessions")
+            .rect();
+        self.click_at(tab.center());
     }
 
     fn type_text(&mut self, text: &str) {
@@ -322,6 +362,21 @@ impl Rig {
         }
         assert_eq!(self.app().session.input, "", "{command} was run");
         self.settle();
+    }
+
+    /// [`Self::run_command`] with the workflow in front, after a press on the
+    /// prompt.
+    fn run_covered(&mut self, command: &str) {
+        self.alt_2();
+        self.click(Role::MultilineTextInput, PROMPT_LABEL);
+        self.type_text(command);
+        for _ in 0..2 {
+            if !self.app().session.input.is_empty() {
+                self.press(Key::Enter);
+            }
+        }
+        assert_eq!(self.app().session.input, "", "{command} was run");
+        self.harness.run_steps(5);
     }
 
     /// Puts `count` long messages in the transcript.
@@ -552,9 +607,136 @@ fn the_keys_do_nothing_under_a_dialog() {
         rig.harness.run_steps(5);
         rig.alt_1();
         assert_eq!(rig.front(), PaneId::Messages, "after {what}");
+        // The other way. The question about a run is open only over the run.
+        if what != "the question about a run" {
+            open(&mut rig);
+            rig.harness.run_steps(3);
+            rig.alt_2();
+            assert_eq!(rig.front(), PaneId::Messages, "under {what}");
+            rig.press(Key::Escape);
+            rig.harness.run_steps(5);
+        }
         rig.alt_2();
         assert_eq!(rig.front(), PaneId::Workflow, "after {what}");
     }
+}
+
+#[test]
+fn the_keys_of_the_tabs_can_be_changed() {
+    let dir = crate::scratch_tempdir("workflow-tabs-");
+    let keys = json!({ "view.transcript": "Alt+8", "view.workflow": "Ctrl+Alt+9" });
+    std::fs::write(dir.path().join(KEYS), keys.to_string()).expect("write");
+    let mut rig = rig_over(dir, WINDOW, Platform::Linux);
+    rig.alt_2();
+    assert_eq!(rig.front(), PaneId::Messages, "the old key does nothing");
+    rig.press_with(CTRL | Modifiers::ALT, Key::Num9);
+    assert_eq!(rig.front(), PaneId::Workflow);
+    rig.settle();
+    rig.assert_has_the_keyboard(Role::TextInput, NAME_LABEL, "the new key");
+    rig.alt_1();
+    assert_eq!(rig.front(), PaneId::Workflow, "the old key does nothing");
+    rig.press_with(Modifiers::ALT, Key::Num8);
+    assert_eq!(rig.front(), PaneId::Messages);
+    rig.assert_prompt_has_the_keyboard("the new key");
+}
+
+// --------------------------------------------------- sessions, and the transcript
+
+#[test]
+fn opening_a_session_brings_the_transcript_to_the_front() {
+    let ways: [(&str, &dyn Fn(&mut Rig, &str)); 7] = [
+        ("a press in the sidebar", &|rig, _| {
+            let row = rig.session_row("First one");
+            rig.click_at(row.center());
+        }),
+        ("a press on the session that is shown", &|rig, _| {
+            let row = rig.session_row("Second one");
+            rig.click_at(row.center());
+        }),
+        ("Ctrl+N", &|rig, _| rig.press_with(CTRL, Key::N)),
+        ("the last session", &|rig, _| {
+            rig.press_with(Modifiers::ALT, Key::R);
+        }),
+        ("/session new", &|rig, _| rig.run_covered("/session new")),
+        ("/session switch", &|rig, id| {
+            rig.run_covered(&format!("/session switch {id}"));
+        }),
+        ("the next session", &|rig, _| {
+            // A control that has the keyboard keeps the arrows.
+            rig.click(Role::MultilineTextInput, PROMPT_LABEL);
+            rig.press_with(CTRL, Key::ArrowDown);
+        }),
+    ];
+    for (what, open) in ways {
+        let mut rig = rig();
+        rig.app_mut().sidebar.visible = true;
+        let first = rig.open_session("First one");
+        rig.open_session("Second one");
+        rig.show_sessions();
+        rig.open_flow();
+        rig.alt_2();
+        assert_eq!(rig.front(), PaneId::Workflow, "{what}");
+        open(&mut rig, &first);
+        rig.harness.run_steps(5);
+        assert_eq!(rig.front(), PaneId::Messages, "{what}");
+        rig.assert_prompt_has_the_keyboard(what);
+    }
+}
+
+#[test]
+fn nothing_else_brings_the_transcript_to_the_front() {
+    let mut rig = rig();
+    rig.app_mut().sidebar.visible = true;
+    rig.open_session("First one");
+    rig.open_session("Second one");
+    rig.open_flow();
+    for command in ["/session list", "/session switch missing"] {
+        rig.run_covered(command);
+        assert_eq!(rig.front(), PaneId::Workflow, "{command}");
+    }
+    let status = rig.app().status.clone();
+    assert!(status.contains("no session matches"), "{status}");
+    assert!(rig.is_shown(&status), "the error is seen");
+
+    // To move through the sidebar opens nothing, and it keeps the keyboard when
+    // the next session is opened from there.
+    rig.press_with(Modifiers::ALT, Key::S);
+    rig.press(Key::ArrowDown);
+    rig.press(Key::ArrowUp);
+    assert_eq!(rig.front(), PaneId::Workflow, "the arrows");
+    assert!(rig.app().sidebar.focused);
+    rig.press_with(CTRL, Key::ArrowDown);
+    assert_eq!(rig.front(), PaneId::Messages);
+    assert!(rig.app().sidebar.focused, "as before");
+
+    // A prompt. While a turn is running it only waits.
+    let app = rig.app_mut();
+    app.session.is_processing = true;
+    app.session.selected_model = Some("test/model".to_string());
+    app.configured_provider = Some(ConfiguredProvider {
+        id: "test".to_string(),
+        name: "Test".to_string(),
+        source: ProviderSource::Database,
+    });
+    rig.run_covered("hello");
+    assert_eq!(rig.app().session.input_queue.len(), 1);
+    assert_eq!(rig.front(), PaneId::Workflow, "a prompt");
+}
+
+#[test]
+fn a_session_opens_beside_a_moved_workflow() {
+    let layout = layout_after(Action::Move {
+        panel: PaneId::Workflow,
+        anchor: PaneId::Messages,
+        placement: Placement::Split(Zone::Right),
+    });
+    let mut rig = rig_with(WINDOW, Platform::Linux, Some(&layout));
+    rig.alt_2();
+    let before = rig.harness.state().layout().clone();
+    rig.press_with(CTRL, Key::N);
+    rig.harness.run_steps(5);
+    assert_eq!(rig.harness.state().layout(), &before);
+    rig.assert_prompt_has_the_keyboard("Ctrl+N");
 }
 
 #[test]
@@ -834,6 +1016,11 @@ fn a_covered_tab_reads_nothing_and_takes_no_key() {
         assert!(rig.app().workflow_pane.read_at.is_none(), "under {covers}");
         assert!(!rig.app().workflow_pane.shown, "under {covers}");
     }
+    // Its keys act on the step that is selected, but only there.
+    rig.app_mut().workflow_side = WorkflowSide::Edit;
+    let selected = Selection::Step("agent-1".to_string());
+    let document = rig.app().workflow_editor.document.as_ref();
+    assert_eq!(document.expect("open").selection(), &selected);
     rig.press(Key::Delete);
     rig.press(Key::Backspace);
     rig.press_with(CTRL, Key::Z);
@@ -842,6 +1029,13 @@ fn a_covered_tab_reads_nothing_and_takes_no_key() {
     assert_eq!(text(&rig), before);
     assert!(rig.app().workflow_editor.has_unsaved_changes());
     assert!(rig.app().session.input.contains('x'));
+    // They are the prompt's now, also the one to undo.
+    rig.harness.run_steps(120);
+    rig.type_text("y");
+    let typed = rig.app().session.input.clone();
+    rig.press_with(CTRL, Key::Z);
+    assert_ne!(rig.app().session.input, typed);
+    assert_eq!(text(&rig), before);
 }
 
 #[test]
@@ -892,6 +1086,53 @@ fn a_question_under_the_other_tab_is_said_in_its_title() {
     rig.click(Role::Tab, "Transcript (answer needed)");
     assert!(rig.is_shown("Which one?"));
     assert!(rig.is_shown("Transcript"), "it is in sight");
+}
+
+#[test]
+fn a_plan_under_the_other_tab_is_said_in_its_title() {
+    let mut rig = rig();
+    rig.alt_2();
+    rig.app_mut().session.plan_approval_pending = Some(PlanApprovalState {
+        plan_text: "Read the code".to_string(),
+        anchor: None,
+    });
+    rig.harness.run_steps(3);
+    assert_eq!(rig.front(), PaneId::Workflow);
+    rig.click(Role::Tab, "Transcript (answer needed)");
+    assert!(rig.is_shown(PLAN_WAITING_LABEL));
+    assert!(rig.is_shown("Transcript"), "it is in sight");
+}
+
+#[test]
+fn the_research_chip_brings_the_transcript_to_the_front() {
+    let mut rig = rig();
+    let shown = rig.open_session("First one");
+    let run = |session: &str| {
+        let mut run = ResearchProgress::new("chip-run", "a topic");
+        run.session_id = Some(session.to_string());
+        run.apply(SessionPhase::Setup, StepStatus::Done, "ready");
+        run.apply(SessionPhase::Web, StepStatus::Started, "web_phase_start");
+        run
+    };
+    let card = "Codemason Research Tool: chip-run";
+    let text = run(&shown).render();
+    rig.act(|app| app.append_assistant_text(&text));
+    rig.add_messages(20);
+    // The run of a session that is gone, and then of the one that is shown.
+    for (session, front) in [("missing", PaneId::Workflow), (&*shown, PaneId::Messages)] {
+        rig.app_mut().research_progress = vec![run(session)];
+        rig.alt_2();
+        let chips = rig.harness.query_all_by_label_contains("Research: ");
+        let chip = chips.last().expect("the chip").rect();
+        rig.click_at(chip.center());
+        rig.harness.run_steps(10);
+        assert_eq!(rig.front(), front, "the run of {session}");
+        let status = rig.app().status.clone();
+        let is_error = status.contains("session not found");
+        assert_eq!(is_error, session == "missing", "{status}");
+        assert_eq!(rig.is_shown(card), front == PaneId::Messages);
+        rig.app_mut().status.clear();
+    }
 }
 
 #[test]

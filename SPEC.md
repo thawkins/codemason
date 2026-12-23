@@ -7942,6 +7942,14 @@ the keyboard and leaves the workflow in front. The Workflow tab cannot be closed
 It can be moved to another place or window; `Alt+2` brings it to the front there.
 A layout from an older version gets the tab beside the transcript once.
 
+Opening or selecting a session goes to the transcript as `Alt+1` does: from the
+sessions sidebar, `Open session` on a step or an Auto-fix card, the research chip,
+a new session or a fork, `/session` and the shortcuts, also when that session is
+shown already (`App::take_transcript_request`). Who moves through the sessions in
+the sidebar by keyboard keeps it there. If the session cannot be opened, the
+workflow stays in front. Sending a prompt and other commands leave it there too, and
+so does a session that the app opens by itself.
+
 The transcript is in front at start, unless the saved layout has the workflow in
 front. The title of a tab says when something in it waits: `Workflow (approval
 waiting)`, `Transcript (answer needed)`. Without a run in progress, and until a

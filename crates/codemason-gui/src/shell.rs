@@ -844,6 +844,15 @@ impl Shell {
             Ok(false) => {}
             Err(err) => tracing::warn!(%err, "dock visibility sync failed"),
         }
+        // Before the request for the workflow: a run that starts in a session
+        // that has just been opened is shown.
+        if self.app.take_transcript_request() {
+            self.bring_to_front(ctx, PaneId::Messages);
+            // A person who goes through the sessions in the sidebar stays there.
+            if !(self.app.sidebar.focused && self.app.sidebar.visible) {
+                workflow_tab::keyboard::give_up(ctx, &mut self.app);
+            }
+        }
         if let Some(request) = self.app.take_workflow_tab_request() {
             self.bring_to_front(ctx, PaneId::Workflow);
             if request.gets_keyboard {

@@ -388,6 +388,7 @@ impl App {
         // Every newly created session prints the startup block.
         self.announce_session_startup();
         self.request_counts.nudge(&project.id);
+        self.transcript_asked_for = true;
     }
 
     /// `/session new [path] [--project <name>] [--branch <branch>]`.

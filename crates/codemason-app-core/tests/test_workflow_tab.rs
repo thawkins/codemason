@@ -290,3 +290,34 @@ async fn the_title_says_that_an_answer_is_needed() {
     f.frame(false);
     assert_eq!(f.app.workflow_tab_notice(), Some("answer needed"));
 }
+
+#[tokio::test]
+async fn opening_a_session_asks_for_the_transcript() {
+    let mut f = Fixture::new();
+    let first = f.app.session.session_id.clone().expect("a session");
+    assert!(!f.app.take_transcript_request());
+
+    f.app.open_new_session().expect("a new session");
+    assert!(f.app.take_transcript_request(), "a new session");
+    assert!(!f.app.take_transcript_request(), "once");
+    f.app.switch_to_session(&first).expect("an open session");
+    assert!(f.app.take_transcript_request(), "an open session");
+    f.app.switch_to_session(&first).expect("the same session");
+    assert!(f.app.take_transcript_request(), "the session that is shown");
+    assert!(f.app.switch_to_session("missing").is_err());
+    assert!(!f.app.take_transcript_request(), "a failure");
+
+    for command in ["/session new", "/session fork"] {
+        f.run(command).await;
+        assert!(f.app.take_transcript_request(), "{command}");
+    }
+    for command in ["/session list", "/help", "/session switch missing"] {
+        f.run(command).await;
+        assert!(!f.app.take_transcript_request(), "{command}");
+    }
+
+    // What the app opens by itself.
+    f.app.persist_open_sessions();
+    assert!(f.app.restore_open_sessions() > 0);
+    assert!(!f.app.take_transcript_request(), "at start");
+}

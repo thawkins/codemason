@@ -364,7 +364,8 @@ impl Rig {
         assert!(self.list_has_focus(), "after {after}");
     }
 
-    /// Shows the sessions sidebar with two sessions.
+    /// Shows the sessions sidebar with two sessions, and the workflow, which
+    /// the new session has covered.
     fn show_sessions(&mut self) {
         for command in ["/session list", "/session new"] {
             let app = self.harness.state_mut().app_mut();
@@ -375,6 +376,7 @@ impl Rig {
         let tab = self.node_rect(Role::Tab, "Sessions (2)");
         self.press_at(tab.center());
         self.harness.run_steps(5);
+        self.press_with(Modifiers::ALT, Key::Num2);
     }
 
     /// Opens the command palette, looks for `query` and runs the first entry
@@ -1073,7 +1075,13 @@ fn the_sessions_sidebar_gives_the_keyboard_to_the_prompt() {
             rig.press(Key::Enter);
         }
         assert!(!rig.app().sidebar.focused, "{leave}");
-        assert!(!rig.list_has_focus(), "{leave}");
+        if leave == "Escape" {
+            assert!(!rig.list_has_focus(), "{leave}");
+        } else {
+            let list = &rig.harness;
+            let list = list.query_by_role_and_label(Role::ListBox, STEPS_LABEL);
+            assert!(list.is_none(), "the transcript covers it");
+        }
         rig.assert_typing_reaches_the_prompt(leave);
     }
 }

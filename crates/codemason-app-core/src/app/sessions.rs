@@ -1061,7 +1061,7 @@ impl App {
         // in their saved order (each switch parks the previous one in front).
         let mut reopened = 0;
         for id in reopenable.iter().rev() {
-            match self.switch_to_session(id) {
+            match self.focus_session(id) {
                 Ok(()) => reopened += 1,
                 Err(e) => tracing::warn!(error = %e, session_id = %id, "failed to reopen session"),
             }
@@ -1286,10 +1286,12 @@ impl App {
         self.park_session(previous);
         self.after_focus_change();
         self.announce_session_startup();
+        self.transcript_asked_for = true;
         Ok(())
     }
 
-    /// Focuses the session with id `session_id` (FR-12).
+    /// Focuses the session with id `session_id` (FR-12) for a person, who then
+    /// also gets to see its transcript ([`App::take_transcript_request`]).
     ///
     /// An open background session is swapped in as is; a stored session is
     /// loaded from storage into a new view. The previously focused session
@@ -1303,6 +1305,14 @@ impl App {
     ///
     /// Returns a message when the session does not exist or cannot be loaded.
     pub fn switch_to_session(&mut self, session_id: &str) -> Result<(), String> {
+        self.focus_session(session_id)?;
+        self.transcript_asked_for = true;
+        Ok(())
+    }
+
+    /// [`Self::switch_to_session`] when the app does it by itself: what is in
+    /// front stays there.
+    pub(crate) fn focus_session(&mut self, session_id: &str) -> Result<(), String> {
         if self.session.session_id.as_deref() == Some(session_id) {
             return Ok(());
         }

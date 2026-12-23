@@ -5,7 +5,8 @@
 //! live view of a run ([`crate::workflow_pane`]). A frontend asks
 //! [`App::take_workflow_tab_request`] whether to bring the tab to the front, and
 //! tells [`App::note_workflow_tab_front`] whether it is there: a side that
-//! nobody sees reads nothing.
+//! nobody sees reads nothing. [`App::take_transcript_request`] is the way back to
+//! the transcript, beside which the tab is.
 //!
 //! Dependencies: the state of the two sides.
 
@@ -21,6 +22,16 @@ pub struct WorkflowTabRequest {
 }
 
 impl App {
+    /// Take the request to bring the transcript to the front, if there is one: a
+    /// person has opened or selected a session, and wants to see it.
+    ///
+    /// # Returns
+    ///
+    /// Whether there was one. It is there once.
+    pub fn take_transcript_request(&mut self) -> bool {
+        std::mem::take(&mut self.transcript_asked_for)
+    }
+
     /// Take the request to bring the Workflow tab to the front, if there is one,
     /// and choose the side that it is about.
     ///

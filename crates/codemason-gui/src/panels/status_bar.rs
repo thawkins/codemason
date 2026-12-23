@@ -698,12 +698,11 @@ pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Opt
         .ctx()
         .data_mut(|d| d.remove_temp::<ResearchChip>(research_jump_id()))
     {
-        if let Some(session) = jump.session_id.as_deref()
-            && let Err(error) = app.switch_to_session(session)
-        {
-            tracing::warn!(%error, "research chip: could not focus the run's session");
+        let session = jump.session_id.as_deref();
+        match session.map_or(Ok(()), |session| app.switch_to_session(session)) {
+            Ok(()) => crate::panels::messages::scroll_to_research(ui.ctx(), &jump.name),
+            Err(error) => app.status = format!("[warn] session: {error}"),
         }
-        crate::panels::messages::scroll_to_research(ui.ctx(), &jump.name);
     }
     inner.inner
 }

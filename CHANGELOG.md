@@ -24,6 +24,7 @@
   (`Cmd+1` and `Cmd+2` on macOS) go to one and give it the keyboard. The live view
   of a run is now in the Workflow tab, and starting a run shows it. The tab can be
   moved but not closed, and a saved layout gets it beside the transcript once.
+  Opening or selecting a session goes to the transcript.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
@@ -88,6 +89,7 @@
   the work had ended. It now returns to `ready`.
 - `Enter` on a focused divider between two panes sent the prompt's draft. It now
   does nothing; the arrow keys still move the divider.
+- A click on the research chip whose session is gone now says so in the status line.
 - A sub-agent whose caller was stopped or crashed, such as the agent of a
   cancelled workflow step, stayed listed as running until the app was closed. It
   is now listed as cancelled or failed.

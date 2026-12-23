@@ -3213,8 +3213,8 @@ cdmn workflow resume <run>        # after a crash or Ctrl+C
 `Show Workflow Run` in the command palette does the same as the first one.
 Both show the `Run` side of the Workflow tab, beside the Transcript tab. Starting a
 run does so too. `Alt+1` goes back to the transcript and `Alt+2` to the workflow
-(`Cmd+1` and `Cmd+2` on macOS). When an approval waits, the tab says so. From top to
-bottom it has:
+(`Cmd+1` and `Cmd+2` on macOS). Opening a session goes back to the transcript too.
+When an approval waits, the tab says so. From top to bottom it has:
 
 - **Workflow run:** choose one of the 20 newest runs, of any folder.
 - **Status and buttons:** `Fit` shows the whole graph, `Resume` continues an
@@ -3224,7 +3224,7 @@ bottom it has:
   zoom it; click a card to select the step.
 - **Step list:** the same steps. Press Tab to reach it and use the arrow keys.
 - **Details of the selected step:** its question, reason, output and earlier
-  attempts. `Open session` shows what the step did. When an approval waits,
+  attempts. `Open session` shows what the step did, in the transcript. When an approval waits,
   type a note if you want one and choose `Approve` or `Reject`.
 
 The view also follows a run started with `cdmn workflow` in a shell; it reads it
