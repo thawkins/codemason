@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use codemason_research::cli::{ResearchCliCommand, TrackFrom};
+use codemason_research::gather_log::GatherLog;
 use codemason_research::recipe::RecipePlan;
 use codemason_research::recipe::track::Snapshot;
 use codemason_research::source::Source;
@@ -219,6 +220,8 @@ struct Item {
     cancel: RunCancel,
     events: Arc<Events>,
     now: DateTime<Utc>,
+    /// Where the run's log goes.
+    log: Option<PathBuf>,
 }
 
 fn source(host: &str, body: &str) -> Source {
@@ -273,6 +276,7 @@ impl Item {
             cancel: RunCancel::new(),
             events: Arc::default(),
             now: day(8),
+            log: None,
         };
         std::fs::create_dir_all(item.path("sources")).unwrap();
         let name = ResearchName::try_new("models").unwrap();
@@ -355,6 +359,9 @@ impl Item {
             .with_recipe_model(self.model.clone());
         if let Some(gate) = &self.gate {
             session = session.with_recipe_gate(gate.clone());
+        }
+        if let Some(folder) = &self.log {
+            session = session.with_gather_log(GatherLog::new(folder, "models").unwrap());
         }
         let config = build_session_config(req, None);
         session
@@ -862,6 +869,7 @@ async fn test_a_copy_is_never_overwritten() {
     let error = item.over(later()).convert().await.unwrap_err();
     assert!(error.contains(&copy), "{error}");
     assert_eq!(item.all_files(), before);
+    item.assert_untouched(&before);
 
     // The same report, left by a run that was killed, is no obstacle.
     std::fs::write(item.path(&copy), &before[&format!("RESEARCH-{date}.md")]).unwrap();
@@ -1081,6 +1089,180 @@ async fn test_a_conversion_after_a_crash_goes_on_from_the_snapshot() {
     );
     assert!(update.contains(LINK), "{update}");
     assert_eq!(item.show().await.kind, ResearchKind::Track);
+}
+
+impl Item {
+    /// Take the finished conversion back to what a kill leaves between its first
+    /// files and the newsletter: of the new files only `kept` are there.
+    fn killed(&self, before: &BTreeMap<String, Vec<u8>>, kept: &[&str]) {
+        for name in self.all_files().keys() {
+            match before.get(name) {
+                Some(bytes) => std::fs::write(self.path(name), bytes).unwrap(),
+                None if kept.contains(&name.as_str()) => {}
+                None => std::fs::remove_file(self.path(name)).unwrap(),
+            }
+        }
+    }
+
+    /// Run the report again on `date`, over `pages`.
+    fn report_again(&self, date: &str, pages: &[Page]) {
+        let again = Self::report_of(date, RECORDED, false, pages);
+        for (name, bytes) in again.all_files() {
+            std::fs::write(self.path(&name), bytes).unwrap();
+        }
+    }
+
+    /// The run asked for nothing, and used the web for nothing.
+    fn assert_untouched(&self, before: &BTreeMap<String, Vec<u8>>) {
+        assert_eq!(self.model.asks("").len(), 0, "it asked");
+        assert!(self.web.used.lock().unwrap().is_empty(), "it searched");
+        assert_eq!(&self.all_files(), before);
+    }
+}
+
+/// The snapshot is of a report that is not the present one any more.
+#[tokio::test]
+async fn test_a_report_made_since_a_crash_is_the_one_converted() {
+    let mut item = Item::report(&two_pages());
+    let before = item.all_files();
+    item.on(8, later()).convert().await.unwrap();
+    item.killed(&before, &["SNAPSHOT-2026-12-01.json"]);
+    let left = item.read("SNAPSHOT-2026-12-01.json");
+    item.report_again("2026-12-05", &later());
+
+    item.on(9, later()).convert().await.unwrap();
+    let first = item.snapshot("2026-12-05");
+    assert_eq!(titles(&first), ["Model X", "Model Y", "Model Z"]);
+    assert_eq!(first.items[0].details["price"].value, "$30");
+    let update = item.read("UPDATE-2026-12-09.md");
+    assert!(update.contains("\nprevious: 2026-12-05\n"), "{update}");
+    assert!(update.contains("](RESEARCH-2026-12-05.md)."), "{update}");
+    assert!(update.contains("\ncounts: 0 added, 0 changed"), "{update}");
+    assert_eq!(item.read("SNAPSHOT-2026-12-01.json"), left, "it is kept");
+    let steps = item.events.steps.lock().unwrap().join("\n");
+    assert!(steps.contains("SNAPSHOT-2026-12-01.json"), "{steps}");
+    item.on(10, later()).update().await.unwrap();
+    let update = item.read("UPDATE-2026-12-10.md");
+    assert!(update.contains("\nprevious: 2026-12-09\n"), "{update}");
+}
+
+/// A snapshot that would stay the newest one cannot be passed over.
+#[tokio::test]
+async fn test_another_reports_snapshot_in_the_way_is_refused() {
+    let from = |date: &str, file: &str| json!({"date": date, "file": file});
+    for started_from in [
+        from("2026-12-01", "RESEARCH-2026-11-30.md"),
+        from("2026-12-01", "REPORT-2026-12-01.md"),
+        from("2026-12-01", "../RESEARCH-2026-12-01.md"),
+        from("2026-11-30", "RESEARCH-2026-12-01.md"),
+        Value::Null,
+    ] {
+        let mut item = Item::report(&two_pages());
+        let before = item.all_files();
+        item.on(8, later()).convert().await.unwrap();
+        let file = "SNAPSHOT-2026-12-01.json";
+        item.killed(&before, &[file]);
+        let mut left: Value = serde_json::from_str(&item.read(file)).unwrap();
+        left["started_from"] = started_from.clone();
+        std::fs::write(item.path(file), left.to_string()).unwrap();
+        let before = item.all_files();
+        let error = item.on(9, later()).convert().await.unwrap_err();
+        assert!(error.contains(file), "{started_from}: {error}");
+        assert!(error.contains("another report"), "{started_from}: {error}");
+        item.assert_untouched(&before);
+    }
+}
+
+/// A conversion of the report's own day refers to the copy.
+#[tokio::test]
+async fn test_a_crash_after_the_copy_goes_on_only_for_the_same_text() {
+    let date = today();
+    let mut item = Item::report_of(&date, RECORDED, false, &two_pages());
+    let before = item.all_files();
+    item.over(later()).now = Utc::now();
+    item.convert().await.unwrap();
+    let (copy, first) = (format!("REPORT-{date}.md"), format!("SNAPSHOT-{date}.json"));
+    item.killed(&before, &[&copy, &first]);
+    let snapshot = item.snapshot(&date).started_from.unwrap();
+    assert_eq!(snapshot.file, copy);
+
+    // The report is run again, and its first copy taken away.
+    let text = item.read(&format!("RESEARCH-{date}.md"));
+    let other = text.replace("The words of the original.", "Other words.");
+    std::fs::write(item.path(&format!("RESEARCH-{date}.md")), &other).unwrap();
+    let kept = item.read(&copy);
+    std::fs::remove_file(item.path(&copy)).unwrap();
+    let files = item.all_files();
+    let error = item.over(later()).convert().await.unwrap_err();
+    assert!(error.contains(&first), "{error}");
+    item.assert_untouched(&files);
+
+    std::fs::write(item.path(&copy), kept).unwrap();
+    std::fs::write(item.path(&format!("RESEARCH-{date}.md")), text).unwrap();
+    item.over(later()).convert().await.unwrap();
+    assert_eq!(item.model.asks(ITEMS).len(), 3, "it goes on");
+    assert_eq!(item.show().await.kind, ResearchKind::Track);
+}
+
+#[tokio::test]
+async fn test_details_that_a_conversion_does_not_use_are_named() {
+    let from = TrackFrom {
+        properties: vec!["status".into()],
+        no_review: true,
+    };
+    for has_plan in [true, false] {
+        let mut item = Item::report(&two_pages());
+        let before = item.all_files();
+        item.on(8, later()).convert().await.unwrap();
+        item.killed(&before, &["SNAPSHOT-2026-12-01.json"]);
+        if !has_plan {
+            std::fs::remove_file(item.path("plan.json")).unwrap();
+        }
+        let log = item.dir.path().join("logs");
+        item.log = Some(log.clone());
+        item.on(9, later()).update_as(Some(&from)).await.unwrap();
+        let steps = item.events.steps.lock().unwrap().join("\n");
+        let named = steps.contains("--property is not used");
+        assert_eq!(named, has_plan, "{steps}");
+        let logs = std::fs::read_dir(log).unwrap().flatten();
+        let log: String = logs
+            .map(|file| std::fs::read_to_string(file.path()).unwrap())
+            .collect();
+        assert_eq!(log.contains("--property is not used"), has_plan, "{log}");
+    }
+}
+
+/// Only what the run wrote is taken back.
+#[tokio::test]
+async fn test_a_failed_write_leaves_what_others_wrote() {
+    let mut item = Item::report(&two_pages());
+    let before = item.all_files();
+    let taken = item.path("SNAPSHOT-2026-12-08.json");
+    item.on(8, later()).with_model(Model {
+        writes: Some(taken.clone()),
+        ..Model::default()
+    });
+    // The last page is there, and the report with its snapshot is still to come.
+    let (last, mine) = (item.path("sources/web-03.md"), item.path("sources/mine.md"));
+    let page = item.path("sources/web-01.md");
+    let others = std::thread::spawn(move || {
+        let give_up = Instant::now() + Duration::from_secs(20);
+        while !last.exists() && Instant::now() < give_up {}
+        std::fs::write(mine, "My notes.").unwrap();
+        std::fs::write(page, "Edited.").unwrap();
+    });
+    let error = item.convert().await.unwrap_err();
+    others.join().unwrap();
+    assert!(error.contains("exists already"), "{error}");
+    std::fs::remove_file(taken).unwrap();
+    let mut after = item.all_files();
+    assert_eq!(after.remove("sources/mine.md").unwrap(), b"My notes.");
+    let edited = after.insert(
+        "sources/web-01.md".into(),
+        before["sources/web-01.md"].clone(),
+    );
+    assert_eq!(edited.unwrap(), b"Edited.");
+    assert_eq!(after, before, "the rest is as it was");
 }
 
 #[tokio::test]

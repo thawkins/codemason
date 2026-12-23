@@ -34,7 +34,7 @@ use super::{
     counts_line, items_to_recheck, match_items, newest_snapshot, next_edition, parse_day,
     render_current, render_update, take_back_changes,
 };
-use crate::document::fence_source_body;
+use crate::document::{assemble_recipe_document, fence_source_body};
 use crate::io::{ResearchIo, dated_research_file_name, dated_stamp};
 use crate::item::ResearchItem;
 use crate::manager::ResearchError;
@@ -216,21 +216,50 @@ impl<'a> Tracker<'a> {
         let name = &ctx.item.name;
         // Read before the stages are named, because these depend on both. An
         // error is returned after that, so that it shows on the first one.
-        let previous = newest_snapshot(ctx.root(), name).await;
+        let left = newest_snapshot(ctx.root(), name).await;
+        let previous = match (&ctx.report, left) {
+            (Some(report), Ok(Some(left))) => {
+                let edition = left.edition.clone();
+                let previous = report.goes_on_from(ctx.root(), name, left).await;
+                if matches!(previous, Ok(None)) {
+                    ctx.note(
+                        "earlier conversion",
+                        &format!(
+                            "SNAPSHOT-{edition}.json is not used: it was made from an earlier \
+                             report, by a run that did not finish"
+                        ),
+                    );
+                }
+                previous
+            }
+            (_, left) => left,
+        };
         let saved = saved_plan(ctx, notes).await;
         let new = matches!(previous, Ok(None));
-        // With a snapshot there, a run that made one from the report was killed
-        // before it finished. This one goes on from it.
+        // With a snapshot of the report there, a run that made it was killed before
+        // it finished. This one goes on from it.
         let report = ctx.report.as_ref().filter(|_| new);
         let with_check = new || matches!(saved, Ok(None));
         let stages = TrackStages::new(with_check, report.is_some());
         card.stages(&stage_labels(with_check, report.is_some()));
         card.start(stages.prepare);
         let (previous, mut saved) = (previous?, saved?);
-        if report.is_some() && !ctx.config.recipe.properties.is_empty() {
-            // Agreed for a conversion that did not finish. This one names what to
-            // watch itself.
-            saved = None;
+        if let Some(report) = &ctx.report {
+            let target = dated_research_file_name(&dated_stamp(dated(ctx, Utc::now())));
+            report.check_copy(ctx.root(), name, &target).await?;
+        }
+        if ctx.report.is_some() && saved.is_some() && !ctx.config.recipe.properties.is_empty() {
+            if report.is_some() {
+                // Agreed for a conversion that did not finish. This one names what
+                // to watch itself.
+                saved = None;
+            } else {
+                ctx.note(
+                    "what to watch",
+                    "--property is not used: this run goes on from one that did not finish, with \
+                     what that one agreed to watch",
+                );
+            }
         }
         let mut date = dated_stamp(ctx.started);
         let mut from_report = ReportPages::default();
@@ -568,6 +597,8 @@ impl<'a> Tracker<'a> {
             render_update(topic, from, to, &words, changes, window, &extras)
         });
 
+        let document = assemble_recipe_document(&item, &body, &corpa, &snapshot.site_types);
+
         // The last moment at which a stop leaves nothing behind.
         ctx.model.unless_cancelled(async {}).await?;
         ctx.phase(SessionPhase::Assemble);
@@ -576,8 +607,7 @@ impl<'a> Tracker<'a> {
             manager: ctx.manager.clone(),
             model: ctx.model.clone(),
             item: item.clone(),
-            body,
-            corpa,
+            document,
             newsletter,
             snapshot,
         };
@@ -655,14 +685,8 @@ fn written_item<'a>(
     let mut item = ctx.item.clone();
     // Each report is dated by its own run, as every type's is: the date leads to
     // the file.
-    item.created_at = Utc::now();
-    item.modified_at = item.created_at;
-    // Not before the report it replaces, which would stay the newest one.
-    let report_day = ctx
-        .report
-        .as_ref()
-        .and_then(|report| midnight(&report.date));
-    item.created_at = item.created_at.max(report_day.unwrap_or(item.created_at));
+    item.modified_at = Utc::now();
+    item.created_at = dated(ctx, item.modified_at);
     item.sources.clear();
     item.set_queries(totals.searches.clone());
     for cited in current_sources(snapshot) {
@@ -674,6 +698,14 @@ fn written_item<'a>(
         item.add_source(page.unwrap_or_else(|| recorded_page(snapshot, cited)));
     }
     item
+}
+
+/// The time that dates a report written at `now`: not before the one it replaces,
+/// which would stay the newest one.
+fn dated(ctx: &RecipeContext<'_>, now: DateTime<Utc>) -> DateTime<Utc> {
+    let report = ctx.report.as_ref();
+    let report_day = report.and_then(|report| midnight(&report.date));
+    now.max(report_day.unwrap_or(now))
 }
 
 /// The start of `day`.

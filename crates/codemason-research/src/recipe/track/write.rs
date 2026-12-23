@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 
-use super::baseline::{Before, keep_copy};
-use super::snapshot::{save_new, save_snapshot_then};
+use super::baseline::{Before, keep_copy, report_text};
+use super::snapshot::{save_new, save_snapshot_then, snapshot_text};
 use super::{Snapshot, save_snapshot, snapshot_path, update_path};
 use crate::document::AssembledDocument;
 use crate::io::{ResearchIo, ResearchIoError};
@@ -24,9 +24,8 @@ pub(super) struct EditionFiles {
     /// Tells whether the run is stopped.
     pub(super) model: RecipeModel,
     pub(super) item: ResearchItem,
-    /// The current view.
-    pub(super) body: String,
-    pub(super) corpa: String,
+    /// The report, which is the current view, and its companion.
+    pub(super) document: AssembledDocument,
     /// `None` for a first edition.
     pub(super) newsletter: Option<String>,
     pub(super) snapshot: Snapshot,
@@ -44,21 +43,15 @@ impl EditionFiles {
             let placed = move || Unfinished(Some(placed));
             newsletter = save_new(&path, text, "a newsletter", placed).await?;
         }
-        let document = self
-            .manager
-            .write_recipe_document(
-                &self.item,
-                &self.body,
-                &self.corpa,
-                &self.snapshot.site_types,
-            )
+        self.manager
+            .write_assembled(&self.item, &self.document)
             .await?;
         self.model.unless_cancelled(async {}).await?;
         // The newsletter stays from the moment the snapshot is there, which is one
         // step even for a run that is stopped. Without a snapshot it goes.
         let keep = move || newsletter.0.take();
         let path = save_snapshot_then(root, name, &self.snapshot, keep).await?;
-        Ok((document, path))
+        Ok((self.document.clone(), path))
     }
 }
 
@@ -89,13 +82,8 @@ impl Conversion {
         let lock = lock.lock_owned().await;
         let task = tokio::spawn(async move {
             let _lock = lock;
-            let (root, name) = (files.manager.root(), &files.item.name);
-            let first = self.first.as_ref();
-            let first_path = first.map(|first| snapshot_path(root, name, &first.edition));
-            let folder = ResearchIo::item_dir(root, name);
-            let copy_path = self.copy.as_ref().map(|(_, copy)| folder.join(copy));
-            let new: Vec<PathBuf> = copy_path.into_iter().chain(first_path).collect();
-            let before = Before::read(root, &files.item, &new).await?;
+            let name = &files.item.name;
+            let before = Before::read(self.all_files(&files).await?).await?;
             let written = self.write_all(&files).await;
             if written.is_err() {
                 before.restore().await;
@@ -107,6 +95,24 @@ impl Conversion {
         });
         task.await
             .unwrap_or_else(|e| Err(ResearchError::from(ResearchIoError::Io(e.into())).into()))
+    }
+
+    /// Every file that [`Self::write_all`] leaves behind when it fails, with its
+    /// text. The newsletter and the new edition's snapshot see to themselves.
+    async fn all_files(&self, files: &EditionFiles) -> Result<Vec<(PathBuf, String)>, RecipeError> {
+        let (root, item) = (files.manager.root(), &files.item);
+        let mut all = files
+            .manager
+            .document_files(item, &files.document, item.created_at);
+        if let Some((report, copy)) = &self.copy {
+            let path = ResearchIo::item_dir(root, &item.name).join(copy);
+            all.push((path, report_text(root, &item.name, report).await?));
+        }
+        if let Some(first) = &self.first {
+            let path = snapshot_path(root, &item.name, &first.edition);
+            all.push((path, snapshot_text(first)?));
+        }
+        Ok(all)
     }
 
     async fn write_all(

@@ -272,6 +272,14 @@ summary's words. Convert a report soon to have its pages read in full.
   the run's log names them.
 - Until the newsletter is written the item stays a report. A run that is
   stopped or fails leaves the report and its command as they were.
+  Files that something else changed or added meanwhile are left alone.
+- A conversion that was killed is continued from its `SNAPSHOT-<report
+  date>.json`, and `--property` is then not used, which the run's log says. If
+  the report was run again since, the newer report is converted and the old
+  snapshot stays unused. Where the two have the same date the run stops at once
+  and names the file to move away.
+- A `REPORT-<date>.md` that holds another text is never overwritten: the run
+  stops before it asks or searches anything.
 - A report without any web page text, or whose pages name nothing to track, is
   refused: start a tracker under a new name. No other type can be changed.
 

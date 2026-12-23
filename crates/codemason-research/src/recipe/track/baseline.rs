@@ -9,27 +9,25 @@
 //! does.
 //!
 //! The item stays a report until that edition is finished. [`Before`] holds
-//! every file the run writes over, so that one that fails or is stopped while
-//! writing puts them back.
+//! every file the run writes, so that one that fails or is stopped while writing
+//! puts them back. It leaves alone what something else changed meanwhile.
 //!
 //! Depends on [`crate::cluster`] for which saved pages are the report's, and on
 //! [`crate::source_vault`] for their full texts.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 
 use super::render::Origin;
 use super::snapshot::{StartedFrom, save_new};
-use super::{Edition, parse_day};
+use super::{Edition, Snapshot, parse_day};
 use crate::cluster::listed_web_sources;
 use crate::document::NO_BODY;
 use crate::io::{
-    ResearchIo, ResearchIoError, dated_corpa_file_name, dated_research_file_name, dated_stamp,
-    is_dated_research_file_name, is_iso_date_component, uncloak_url,
+    ResearchIo, ResearchIoError, dated_stamp, is_dated_research_file_name, is_iso_date_component,
+    uncloak_url,
 };
-use crate::item::ResearchItem;
 use crate::manager::{ResearchError, ResearchManager};
 use crate::recipe::kind::{ResearchKind, type_change_refusal};
 use crate::recipe::markdown::web_address;
@@ -109,6 +107,76 @@ impl ReportOnDisk {
             file: self.file.clone(),
             saved_texts,
         }
+    }
+
+    /// What this run compares with, when `left` is the item's newest snapshot.
+    ///
+    /// The item is still a report, so a conversion that was killed left the
+    /// snapshot. It is used when it was made from this report. One from an
+    /// earlier report stays on disk, and this report becomes the edition after
+    /// it, which is `None` here.
+    ///
+    /// # Errors
+    /// [`RecipeError::Snapshot`] when it is from another report and this one has
+    /// no later edition, so that later runs would go on from the wrong one.
+    pub(super) async fn goes_on_from(
+        &self,
+        root: &Path,
+        name: &ResearchName,
+        left: Snapshot,
+    ) -> Result<Option<Snapshot>, RecipeError> {
+        if let Some(from) = &left.started_from
+            && from.date == self.date
+            && self.is_file(root, name, &from.file).await?
+        {
+            return Ok(Some(left));
+        }
+        if left.edition < self.edition() {
+            return Ok(None);
+        }
+        Err(RecipeError::Snapshot {
+            file: format!("SNAPSHOT-{}.json", left.edition),
+            reason: format!(
+                "it was made from another report than {}, by a run that did not finish. Move it \
+                 out of the folder and try again",
+                self.file
+            ),
+        })
+    }
+
+    /// Whether `file` is this report or its copy.
+    async fn is_file(
+        &self,
+        root: &Path,
+        name: &ResearchName,
+        file: &str,
+    ) -> Result<bool, RecipeError> {
+        if file == self.file {
+            return Ok(true);
+        }
+        let copy = format!("REPORT-{}.md", self.date);
+        // A copy with another text is of an earlier run of the report.
+        Ok(file == copy && matches!(copied(root, name, &self.file, &copy).await, Ok(Some(_))))
+    }
+
+    /// Refuse a conversion that could not keep its copy of the report, before it
+    /// asks, searches or reads anything. [`keep_copy`] looks again.
+    ///
+    /// # Arguments
+    /// * `target` - the report file that the run is going to write.
+    ///
+    /// # Errors
+    /// Those of [`keep_copy`].
+    pub(super) async fn check_copy(
+        &self,
+        root: &Path,
+        name: &ResearchName,
+        target: &str,
+    ) -> Result<(), RecipeError> {
+        if let Some(copy) = self.copy_name(target) {
+            copied(root, name, &self.file, &copy).await?;
+        }
+        Ok(())
     }
 
     /// The name of its copy, when the run writes `target` in its place. An old
@@ -267,99 +335,131 @@ pub(super) fn is_report_file(file: &str) -> bool {
     is_dated_research_file_name(file) || copy.is_some_and(is_iso_date_component)
 }
 
-/// The item's files that a conversion writes over, as they were.
-pub(super) struct Before {
-    /// Each file with its bytes, or `None` when there was none.
-    files: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    /// `sources/`, where every file that is not in `files` is new.
-    sources: PathBuf,
+/// A file that a conversion writes.
+struct Written {
+    path: PathBuf,
+    /// What was there, or `None` when there was no such file.
+    before: Option<Vec<u8>>,
+    /// What the run writes.
+    text: String,
 }
 
+/// The files that a conversion writes, as they were.
+pub(super) struct Before(Vec<Written>);
+
 impl Before {
-    /// Read the files that writing `item` replaces.
+    /// Read what the run is about to replace.
     ///
     /// # Arguments
-    /// * `new` - other files the run is about to add to the item's folder.
+    /// * `files` - every file of the run that has to go when it does not
+    ///   finish, with the text it writes.
     ///
     /// # Errors
     /// [`RecipeError::Io`] when one cannot be read.
-    pub(super) async fn read(
-        root: &Path,
-        item: &ResearchItem,
-        new: &[PathBuf],
-    ) -> Result<Self, RecipeError> {
-        let failed = |e: std::io::Error| ResearchError::from(ResearchIoError::Io(e));
-        let sources = ResearchIo::sources_dir(root, &item.name);
-        let folder = ResearchIo::item_dir(root, &item.name);
-        let stamp = dated_stamp(item.created_at);
-        let mut paths = files_in(&sources).await.map_err(failed)?;
-        paths.push(folder.join(dated_research_file_name(&stamp)));
-        paths.push(folder.join(dated_corpa_file_name(&stamp)));
-        paths.extend_from_slice(new);
-        let mut files = BTreeMap::new();
-        for path in paths {
-            let bytes = match tokio::fs::read(&path).await {
-                Ok(bytes) => Some(bytes),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(failed(e).into()),
-            };
-            files.insert(path, bytes);
+    pub(super) async fn read(files: Vec<(PathBuf, String)>) -> Result<Self, RecipeError> {
+        let mut written = Vec::with_capacity(files.len());
+        for (path, text) in files {
+            let before = bytes_of(&path).await;
+            let before = before.map_err(|e| ResearchError::from(ResearchIoError::Io(e)))?;
+            written.push(Written { path, before, text });
         }
-        Ok(Self { files, sources })
+        Ok(Self(written))
     }
 
-    /// Put every file back as it was. One that cannot be is named in the log.
+    /// Put every file back as it was. One that has neither the old text nor that
+    /// of the run was changed by something else meanwhile and is left alone, as
+    /// is every file that the run did not write. What is not put back is named
+    /// in the log.
     pub(super) async fn restore(&self) {
-        let sources = files_in(&self.sources).await.unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "research: the new pages are not taken out");
-            Vec::new()
-        });
-        let added = sources
-            .iter()
-            .filter(|path| !self.files.contains_key(*path))
-            .map(|path| (path, &None));
-        for (path, bytes) in self.files.iter().chain(added) {
-            if let Err(e) = put_back(path, bytes.as_deref()).await {
-                let path = path.display();
-                tracing::warn!(%path, error = %e, "research: a file of the report is not restored");
+        for file in &self.0 {
+            let path = file.path.display();
+            match file.put_back().await {
+                Ok(true) => {}
+                Ok(false) => {
+                    tracing::warn!(%path, "research: a file changed meanwhile is not restored");
+                }
+                Err(e) => {
+                    tracing::warn!(%path, error = %e, "research: a file of the report is not restored");
+                }
             }
         }
     }
 }
 
-/// The files directly in `folder`; none when there is no such folder.
-async fn files_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut entries = match tokio::fs::read_dir(folder).await {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let mut files = Vec::new();
-    while let Some(entry) = entries.next_entry().await? {
-        if entry.file_type().await?.is_file() {
-            files.push(entry.path());
+impl Written {
+    /// Undo the write. `false` when the file is neither as before nor as written.
+    async fn put_back(&self) -> std::io::Result<bool> {
+        let now = bytes_of(&self.path).await?;
+        if now == self.before {
+            return Ok(true);
         }
+        if now.as_deref() != Some(self.text.as_bytes()) {
+            return Ok(false);
+        }
+        match &self.before {
+            None => tokio::fs::remove_file(&self.path).await?,
+            Some(bytes) => {
+                // In one step, so that a kill meanwhile leaves no half report.
+                let staged = format!(".RESTORE-{}.tmp", uuid::Uuid::new_v4());
+                let staged = self.path.with_file_name(staged);
+                tokio::fs::write(&staged, bytes).await?;
+                tokio::fs::rename(&staged, &self.path).await?;
+            }
+        }
+        Ok(true)
     }
-    Ok(files)
 }
 
-/// Make the file `path` hold `bytes`, or be gone for `None`.
-async fn put_back(path: &Path, bytes: Option<&[u8]>) -> std::io::Result<()> {
-    let now = match tokio::fs::read(path).await {
-        Ok(now) => Some(now),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    match bytes {
-        _ if now.as_deref() == bytes => Ok(()),
-        None => tokio::fs::remove_file(path).await,
-        Some(bytes) => {
-            // In one step, so that a kill meanwhile leaves no half report.
-            let staged = path.with_file_name(format!(".RESTORE-{}.tmp", uuid::Uuid::new_v4()));
-            tokio::fs::write(&staged, bytes).await?;
-            tokio::fs::rename(&staged, path).await
-        }
+/// The bytes of the file `path`, or `None` when there is no such file.
+async fn bytes_of(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
+}
+
+/// The text of the report `file`, if `copy` holds the same, and `None` when
+/// there is no `copy`. Both are in the folder of item `name`.
+///
+/// # Errors
+/// As [`keep_copy`].
+async fn copied(
+    root: &Path,
+    name: &ResearchName,
+    file: &str,
+    copy: &str,
+) -> Result<Option<String>, RecipeError> {
+    let folder = ResearchIo::item_dir(root, name);
+    let failed = |e: std::io::Error| ResearchError::from(ResearchIoError::Io(e));
+    let Some(there) = bytes_of(&folder.join(copy)).await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let report = report_text(root, name, file).await?;
+    if there == report.as_bytes() {
+        return Ok(Some(report));
+    }
+    Err(RecipeError::Snapshot {
+        file: copy.to_string(),
+        reason: format!("it exists already, and {COPY} is never overwritten"),
+    })
+}
+
+/// What a copy is, in an error.
+const COPY: &str = "the copy of a report";
+
+/// The text of the report `file` of item `name`.
+///
+/// # Errors
+/// [`RecipeError::Io`] when it cannot be read.
+pub(super) async fn report_text(
+    root: &Path,
+    name: &ResearchName,
+    file: &str,
+) -> Result<String, RecipeError> {
+    let path = ResearchIo::item_dir(root, name).join(file);
+    let text = ResearchIo::read_file(path).await;
+    Ok(text.map_err(ResearchError::from)?)
 }
 
 /// Copy the report `file` to `copy`, in the folder of item `name`.
@@ -373,15 +473,11 @@ pub(super) async fn keep_copy(
     file: &str,
     copy: &str,
 ) -> Result<(), RecipeError> {
-    let folder = ResearchIo::item_dir(root, name);
-    let report = ResearchIo::read_file(folder.join(file)).await;
-    let report = report.map_err(ResearchError::from)?;
-    let path = folder.join(copy);
-    if let Ok(there) = tokio::fs::read(&path).await
-        && there == report.as_bytes()
-    {
+    if copied(root, name, file, copy).await?.is_some() {
         // Left by a run that was killed.
         return Ok(());
     }
-    save_new(&path, &report, "the copy of a report", || ()).await
+    let report = report_text(root, name, file).await?;
+    let path = ResearchIo::item_dir(root, name).join(copy);
+    save_new(&path, &report, COPY, || ()).await
 }

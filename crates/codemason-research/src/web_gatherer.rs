@@ -1476,6 +1476,23 @@ impl WebGatherer {
         self
     }
 
+    /// Append the event `event` to the run's log, when there is one. A failure is
+    /// a warning, as for a page.
+    pub(crate) fn log_event(&self, event: &str, payload: &serde_json::Value) {
+        let Some(log) = &self.gather_log else {
+            return;
+        };
+        let record = serde_json::json!({
+            "timestamp": Utc::now().to_rfc3339(),
+            "event": event,
+            "payload": payload,
+        });
+        let log = log.lock().unwrap_or_else(|p| p.into_inner());
+        if let Err(e) = log.log_event(&record) {
+            tracing::warn!(error = %e, event, "research: run log write failed");
+        }
+    }
+
     /// Append one per-URL outcome record to the gather log, when configured.
     ///
     /// Best-effort: lock-poisoning is recovered and write failures are

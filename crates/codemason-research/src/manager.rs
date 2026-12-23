@@ -816,15 +816,27 @@ impl ResearchManager {
         corpa: &str,
         site_types: &BTreeMap<String, SiteType>,
     ) -> Result<AssembledDocument> {
+        let assembled = assemble_recipe_document(item, body, corpa, site_types);
+        self.write_assembled(item, &assembled).await?;
+        Ok(assembled)
+    }
+
+    /// Write the files that [`Self::document_files`] gives.
+    ///
+    /// # Errors
+    /// Those of [`Self::write_recipe_document`].
+    pub(crate) async fn write_assembled(
+        &self,
+        item: &ResearchItem,
+        assembled: &AssembledDocument,
+    ) -> Result<()> {
         if !ResearchIo::item_exists(&self.research_root, &item.name).await {
             return Err(ResearchError::NotFound(
                 item.name.to_string(),
                 self.suggest_closest(item.name.as_str()).await,
             ));
         }
-        let assembled = assemble_recipe_document(item, body, corpa, site_types);
-        self.write_files(item, &assembled, item.created_at).await?;
-        Ok(assembled)
+        self.write_files(item, assembled, item.created_at).await
     }
 
     /// Write `assembled`, named for `day`, and the supporting files of `item`'s
@@ -835,8 +847,31 @@ impl ResearchManager {
         assembled: &AssembledDocument,
         day: DateTime<Utc>,
     ) -> Result<()> {
-        let name = &item.name;
-        // 1. Rewrite supporting files for every source that has a body.
+        for (path, text) in self.document_files(item, assembled, day) {
+            ResearchIo::atomic_write(&path, &text).await?;
+        }
+        let stamp = crate::io::dated_stamp(day);
+        let path = ResearchIo::dated_research_md_path(&self.research_root, &item.name, &stamp);
+        tracing::info!(
+            name = %item.name,
+            sources = item.sources.len(),
+            path = %path.display(),
+            "research: wrote research report"
+        );
+        self.refresh_index_entry(&item.name).await
+    }
+
+    /// The files of `assembled`, named for `day`, with their texts, in the order
+    /// in which they are written.
+    pub(crate) fn document_files(
+        &self,
+        item: &ResearchItem,
+        assembled: &AssembledDocument,
+        day: DateTime<Utc>,
+    ) -> Vec<(PathBuf, String)> {
+        let (root, name) = (&self.research_root, &item.name);
+        let mut files = Vec::new();
+        // 1. A supporting file for every source that has a body.
         for (idx, source) in item.sources.iter().enumerate() {
             let prefix = match source {
                 Source::Web { .. } => "web",
@@ -847,29 +882,24 @@ impl ResearchManager {
             // Supporting files use 1-based zero-padded numbering (`web-01.md`),
             // not the position within the sources list.
             let index = supporting_index(prefix, &item.sources[..=idx]);
-            let path = ResearchIo::source_body_path(&self.research_root, name, prefix, index);
             if let Some(body) = render_supporting_file(source, item.url_cloak) {
-                ResearchIo::atomic_write(&path, &body).await?;
+                files.push((
+                    ResearchIo::source_body_path(root, name, prefix, index),
+                    body,
+                ));
             }
         }
 
-        // 2. Write the report under this run's dated name, so an earlier
-        //    run's `RESEARCH-<date>.md` survives.
+        // 2. The report under this run's dated name, so an earlier run's
+        //    `RESEARCH-<date>.md` survives.
         let stamp = crate::io::dated_stamp(day);
-        let path = ResearchIo::dated_research_md_path(&self.research_root, name, &stamp);
-        ResearchIo::atomic_write(&path, &assembled.content).await?;
+        let path = ResearchIo::dated_research_md_path(root, name, &stamp);
+        files.push((path, assembled.content.clone()));
 
-        // 3. Write the CORPA companion with the QA render sections.
-        let corpa_path = ResearchIo::dated_corpa_md_path(&self.research_root, name, &stamp);
-        ResearchIo::atomic_write(&corpa_path, &assembled.corpa).await?;
-
-        tracing::info!(
-            name = %name,
-            sources = item.sources.len(),
-            path = %path.display(),
-            "research: wrote research report"
-        );
-        self.refresh_index_entry(name).await
+        // 3. The CORPA companion with the QA render sections.
+        let path = ResearchIo::dated_corpa_md_path(root, name, &stamp);
+        files.push((path, assembled.corpa.clone()));
+        files
     }
 
     /// Mark the item `InProgress` and persist.

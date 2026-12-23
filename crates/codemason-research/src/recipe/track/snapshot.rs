@@ -457,9 +457,16 @@ pub(super) async fn save_snapshot_then<T: Send + 'static>(
 ) -> Result<T, RecipeError> {
     let edition = &snapshot.edition;
     let path = snapshot_path(root, name, edition);
-    let text =
-        serde_json::to_string_pretty(snapshot).map_err(|e| unusable(edition, e.to_string()))?;
+    let text = snapshot_text(snapshot)?;
     save_new(&path, &text, "a snapshot", placed).await
+}
+
+/// The text of the file of `snapshot`.
+///
+/// # Errors
+/// [`RecipeError::Snapshot`] when it cannot be written as JSON.
+pub(super) fn snapshot_text(snapshot: &Snapshot) -> Result<String, RecipeError> {
+    serde_json::to_string_pretty(snapshot).map_err(|e| unusable(&snapshot.edition, e.to_string()))
 }
 
 /// Write the new file `path` in one step. `what` names its kind in the error.

@@ -40,7 +40,8 @@
   the project's source vault has them and else from the texts saved with the
   report. The same run writes a newsletter with what changed since. Every edition links to the
   report. `--property` names what to watch and `--no-review` skips the review.
-  A run that is stopped or fails leaves the report as it was.
+  A run that is stopped or fails leaves the report as it was, and files that
+  something else changed meanwhile alone.
 - Research: schedules alert on what each type finds. A tracker's alert shows the
   counts of the new newsletter and opens it, and no `CHANGES-<date>.md` is
   written. A comparison's alert counts changed values, options added or removed

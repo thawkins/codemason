@@ -104,6 +104,18 @@ pub(crate) async fn run_recipe(ctx: &RecipeContext<'_>) -> Result<RunOutcome, Re
 }
 
 impl RecipeContext<'_> {
+    /// Say `detail` about `step` in the run's log and events: something that was
+    /// asked for or found is not used.
+    pub(crate) fn note(&self, step: &str, detail: &str) {
+        let payload = serde_json::json!({ "detail": detail });
+        self.web.log_event(&step.replace(' ', "_"), &payload);
+        self.observer.on_event(SessionEvent::RunStep {
+            step: step.to_string(),
+            status: "not used".to_string(),
+            detail: Some(detail.to_string()),
+        });
+    }
+
     /// The `research/` folder.
     pub(crate) fn root(&self) -> &Path {
         self.manager.root()
