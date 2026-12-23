@@ -1935,9 +1935,14 @@ fn decorate(
             label_colour,
         );
         let pos = egui::pos2(rect.left() + PADDING, rect.top() - small.size().y / 2.0);
+        // At a scale such as 150 % the border covers part of one more row of pixels.
+        let pixel = 1.0 / ui.ctx().pixels_per_point();
         let gap = Rect::from_min_size(
             egui::pos2(pos.x - LABEL_GAP, rect.top() - border_width),
-            Vec2::new(LABEL_GAP.mul_add(2.0, small.size().x), 2.0 * border_width),
+            Vec2::new(
+                LABEL_GAP.mul_add(2.0, small.size().x),
+                2.0_f32.mul_add(border_width, pixel),
+            ),
         );
         ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
         ui.painter().galley(pos, small, label_colour);
