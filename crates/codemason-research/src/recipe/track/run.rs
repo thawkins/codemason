@@ -19,34 +19,34 @@ use std::time::Instant;
 
 use chrono::{DateTime, NaiveTime, Utc};
 
-use super::baseline::{Before, ReportPages, keep_copy, origin, report_pages};
+use super::baseline::{ReportPages, origin, report_pages};
 use super::extract::{Reader, Reading, Unquoted, reading_notes, unquoted_section};
 use super::merge::{Merge, merge_titles, merges_section, new_titles, other_wordings};
 use super::recheck::{Rechecker, WebClock};
 use super::render::{current_sources, items};
 use super::search::plan_queries;
 use super::setup::{agree_plan, saved_plan};
-use super::snapshot::{StartedFrom, cited_texts, save_new, save_snapshot_then, sort_sites};
+use super::snapshot::{StartedFrom, cited_texts, sort_sites};
 use super::words::{first_facts, pick_facts, same_meaning};
+use super::write::{Conversion, EditionFiles};
 use super::{
     Changes, Edition, Extras, Matched, Newsletter, Recheck, SNAPSHOT_VERSION, Snapshot, compare,
     counts_line, items_to_recheck, match_items, newest_snapshot, next_edition, parse_day,
-    render_current, render_update, save_snapshot, snapshot_path, take_back_changes, update_path,
+    render_current, render_update, take_back_changes,
 };
-use crate::document::{AssembledDocument, fence_source_body};
-use crate::io::{ResearchIo, ResearchIoError, dated_research_file_name, dated_stamp};
+use crate::document::fence_source_body;
+use crate::io::{ResearchIo, dated_research_file_name, dated_stamp};
 use crate::item::ResearchItem;
-use crate::manager::{ResearchError, ResearchManager};
+use crate::manager::ResearchError;
 use crate::recipe::depth_plan::{TrackPlan, track_plan};
 use crate::recipe::events::RecipeEvent;
 use crate::recipe::evidence::Evidence;
-use crate::recipe::model::{RecipeError, RecipeModel};
+use crate::recipe::model::RecipeError;
 use crate::recipe::run::{Card, RecipeContext, RecipeDone};
 use crate::recipe::setup::{PLAN_FILE, RecipePlan};
 use crate::recipe::web::{WebLog, WebTotals, corpa_sections, limits_met};
 use crate::session::{RunOutcome, SessionPhase};
 use crate::source::{Source, canonical_url};
-use crate::status::ResearchStatus;
 
 /// The stages of a tracker run, in order. A run that agrees what to watch has
 /// one more: see [`track_stages`].
@@ -641,127 +641,6 @@ impl<'a> Tracker<'a> {
         }
         notes.extend(reading_notes(learned.unquoted.len(), &learned.skipped));
         notes
-    }
-}
-
-/// The files of an edition, ready to be written.
-struct EditionFiles {
-    manager: ResearchManager,
-    /// Tells whether the run is stopped.
-    model: RecipeModel,
-    item: ResearchItem,
-    /// The current view.
-    body: String,
-    corpa: String,
-    /// `None` for a first edition.
-    newsletter: Option<String>,
-    snapshot: Snapshot,
-}
-
-impl EditionFiles {
-    /// Write the newsletter, then the report and its companion, and the snapshot
-    /// last. Returns the report and where the newsletter is.
-    async fn write(&self) -> Result<(AssembledDocument, Option<PathBuf>), RecipeError> {
-        let (root, name) = (self.manager.root(), &self.item.name);
-        let mut newsletter = Unfinished(None);
-        if let Some(text) = &self.newsletter {
-            let path = update_path(root, name, &self.snapshot.edition);
-            let placed = path.clone();
-            let placed = move || Unfinished(Some(placed));
-            newsletter = save_new(&path, text, "a newsletter", placed).await?;
-        }
-        let document = self
-            .manager
-            .write_recipe_document(
-                &self.item,
-                &self.body,
-                &self.corpa,
-                &self.snapshot.site_types,
-            )
-            .await?;
-        self.model.unless_cancelled(async {}).await?;
-        // The newsletter stays from the moment the snapshot is there, which is one
-        // step even for a run that is stopped. Without a snapshot it goes.
-        let keep = move || newsletter.0.take();
-        let path = save_snapshot_then(root, name, &self.snapshot, keep).await?;
-        Ok((document, path))
-    }
-}
-
-/// What a run writes besides its edition when it makes a tracker of a report.
-struct Conversion {
-    /// The edition that the report becomes, unless it is saved already.
-    first: Option<Snapshot>,
-    /// The report's file and the name of its copy, when it is written over.
-    copy: Option<(String, String)>,
-}
-
-impl Conversion {
-    /// Write the copy, the report's edition and then `files`. When that fails or
-    /// the run is stopped, every file is put back: the item is a report until
-    /// the new edition is finished.
-    ///
-    /// A stop drops the caller at once, so the work is done in a task of its
-    /// own. That holds the item's write lock, and the session waits for it
-    /// before it ends a stopped run.
-    async fn write(
-        self,
-        mut files: EditionFiles,
-    ) -> Result<(AssembledDocument, Option<PathBuf>), RecipeError> {
-        // Written as finished: a run stopped at the very end has nobody left to
-        // mark the tracker as complete.
-        files.item.status = ResearchStatus::Complete;
-        let lock = files.manager.item_write_lock(&files.item.name);
-        let lock = lock.lock_owned().await;
-        let task = tokio::spawn(async move {
-            let _lock = lock;
-            let (root, name) = (files.manager.root(), &files.item.name);
-            let first = self.first.as_ref();
-            let first_path = first.map(|first| snapshot_path(root, name, &first.edition));
-            let folder = ResearchIo::item_dir(root, name);
-            let copy_path = self.copy.as_ref().map(|(_, copy)| folder.join(copy));
-            let new: Vec<PathBuf> = copy_path.into_iter().chain(first_path).collect();
-            let before = Before::read(root, &files.item, &new).await?;
-            let written = self.write_all(&files).await;
-            if written.is_err() {
-                before.restore().await;
-                if let Err(e) = files.manager.refresh_index_entry(name).await {
-                    tracing::warn!(error = %e, "research: the index is not up to date");
-                }
-            }
-            written
-        });
-        task.await
-            .unwrap_or_else(|e| Err(ResearchError::from(ResearchIoError::Io(e.into())).into()))
-    }
-
-    async fn write_all(
-        &self,
-        files: &EditionFiles,
-    ) -> Result<(AssembledDocument, Option<PathBuf>), RecipeError> {
-        let (root, name) = (files.manager.root(), &files.item.name);
-        if let Some((report, copy)) = &self.copy {
-            keep_copy(root, name, report, copy).await?;
-        }
-        if let Some(first) = &self.first {
-            save_snapshot(root, name, first).await?;
-        }
-        files.write().await
-    }
-}
-
-/// The newsletter of an edition that is not finished. It is removed when the
-/// run fails or is stopped, unless the path is taken out first.
-struct Unfinished(Option<PathBuf>);
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0
-            && let Err(e) = std::fs::remove_file(path)
-        {
-            // The next run then takes the next number.
-            tracing::warn!(error = %e, "research: an unfinished newsletter stays");
-        }
     }
 }
 

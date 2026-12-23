@@ -5,7 +5,8 @@
 //! - [`diff`] - what was added, changed, removed or not confirmed.
 //! - [`run`](mod@run) - joins them into a run. Its `setup` part agrees what to
 //!   watch, `search` plans the searches, `extract` reads the pages, `merge`
-//!   finds two titles of one item and `recheck` looks earlier items up again.
+//!   finds two titles of one item, `recheck` looks earlier items up again and
+//!   `write` writes the files.
 //! - `baseline` - a finished report as the first edition.
 //! - [`words`] - the words at the top of a newsletter.
 //! - [`render`] - the newsletter and the current view.
@@ -76,6 +77,7 @@ mod search;
 mod setup;
 pub mod snapshot;
 pub mod words;
+mod write;
 
 pub(crate) use baseline::ReportOnDisk;
 pub use diff::{
