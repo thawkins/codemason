@@ -633,3 +633,287 @@ async fn test_fetch_bulk_partial_failure_still_returns_results() {
         .count();
     assert_eq!(ok_count, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Files: PDF, Word, PowerPoint, Markdown
+// ---------------------------------------------------------------------------
+
+#[path = "office_files.rs"]
+mod office_files;
+use office_files::{docx, docx_parts, old_office, package, para, pptx, shape};
+
+/// The files of a site by path, each with its type, if any, and its bytes.
+type Files = Vec<(&'static str, Option<&'static str>, Vec<u8>)>;
+
+/// A site that also counts its requests.
+async fn file_site(files: Files) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = requests.clone();
+    let router = Router::new().fallback(move |uri: axum::http::Uri| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let file = files.iter().find(|(path, ..)| *path == uri.path());
+        let mut response = axum::http::Response::builder();
+        let body = match file {
+            Some((_, Some("redirect"), target)) => {
+                let target = String::from_utf8(target.clone()).unwrap();
+                response = response.status(302).header("location", target);
+                Vec::new()
+            }
+            Some((_, kind, body)) => {
+                if let Some(kind) = kind {
+                    response = response.header("content-type", *kind);
+                }
+                body.clone()
+            }
+            None => {
+                response = response.status(404);
+                Vec::new()
+            }
+        };
+        std::future::ready(response.body(axum::body::Body::from(body)).unwrap())
+    });
+    (start_server(router).await, requests)
+}
+
+/// What `mf_fetch` says about a file: its metadata, and its text without the
+/// header.
+async fn read(url: &str, ctx: &ToolContext) -> (serde_json::Value, String) {
+    let output = MfFetchTool.execute(json!({ "url": url }), ctx).await;
+    let output = output.unwrap();
+    let (_, text) = output.content.split_once("\n\n").unwrap();
+    (output.metadata.unwrap(), text.to_string())
+}
+
+fn a_pdf() -> Vec<u8> {
+    let mut pdf = printpdf::PdfDocument::new("A paper");
+    let font = printpdf::PdfFontHandle::Builtin(printpdf::BuiltinFont::Helvetica);
+    let ops = vec![
+        printpdf::Op::StartTextSection,
+        printpdf::Op::SetFont {
+            font,
+            size: printpdf::Pt(12.0),
+        },
+        printpdf::Op::ShowText {
+            items: vec![printpdf::TextItem::Text("Text of the paper.".into())],
+        },
+        printpdf::Op::EndTextSection,
+    ];
+    let (width, height) = (printpdf::Mm(210.0), printpdf::Mm(297.0));
+    pdf.pages = vec![printpdf::PdfPage::new(width, height, ops)];
+    pdf.save(&printpdf::PdfSaveOptions::default(), &mut Vec::new())
+}
+
+const HTML_PAGE: &[u8] = b"\n<!DOCTYPE html><html><head><title>A page</title></head>\
+    <body><article><p>Text of the page.</p></article></body></html>";
+
+#[tokio::test]
+async fn test_octet_stream_is_recognised_by_content() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let word = docx(&para("Title", "Text of the document."));
+    let slides = pptx(&[(&shape("title", "Text of the slide."), "")]);
+    let general = [
+        None,
+        Some("application/octet-stream"),
+        Some("binary/octet-stream"),
+        Some("application/zip"),
+    ];
+    for kind in general {
+        let (site, _) = file_site(vec![
+            ("/word", kind, word.clone()),
+            ("/slides", kind, slides.clone()),
+            ("/pdf", kind, a_pdf()),
+            ("/page.docx", kind, HTML_PAGE.to_vec()),
+            ("/notes.md", kind, b"# Notes\n\nText of the notes.".to_vec()),
+        ])
+        .await;
+        for (path, page_type, wanted) in [
+            ("/word", "word", "Text of the document."),
+            ("/slides", "slides", "Text of the slide."),
+            ("/pdf", "pdf", "Text of the paper."),
+            ("/page.docx", "unknown", "Text of the page."),
+            ("/notes.md", "text", "Text of the notes."),
+        ] {
+            let (metadata, text) = read(&format!("{site}{path}"), &ctx).await;
+            assert_eq!(metadata["page_type"], page_type, "{path} {kind:?}");
+            assert_eq!(metadata["content_ok"], true, "{path} {kind:?}");
+            assert!(text.contains(wanted), "{path} {kind:?}: {text}");
+            assert!(!text.contains("<article>"), "{path} {kind:?}: {text}");
+        }
+    }
+}
+
+/// A type that says what the file is counts for more than its address does.
+#[tokio::test]
+async fn test_a_specific_type_wins_over_the_address() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let html = Some("text/html; charset=utf-8");
+    let macros = Some("application/vnd.ms-word.document.macroEnabled.12");
+    let (site, _) = file_site(vec![
+        ("/a.pdf", html, HTML_PAGE.to_vec()),
+        ("/a.docx", html, HTML_PAGE.to_vec()),
+        ("/a.md", html, HTML_PAGE.to_vec()),
+        ("/b.md", Some("text/plain"), b"# Notes\n\nText.".to_vec()),
+        ("/b.html", macros, docx(&para("", "Text."))),
+        ("/b.pdf", Some("application/x-download"), a_pdf()),
+    ])
+    .await;
+    for (path, page_type) in [
+        ("/a.pdf", "unknown"),
+        ("/a.docx", "unknown"),
+        ("/a.md", "unknown"),
+        ("/b.md", "text"),
+        ("/b.html", "word"),
+        ("/b.pdf", "pdf"),
+    ] {
+        let (metadata, text) = read(&format!("{site}{path}"), &ctx).await;
+        assert_eq!(metadata["page_type"], page_type, "{path}");
+        assert!(text.contains("Text"), "{path}: {text}");
+        if page_type == "unknown" {
+            assert_eq!(metadata["metadata"]["title"], "A page", "{path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_a_zip_that_is_no_document_is_not_one() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let zip = package(&[("word/document.xml", "<w:document/>")]);
+    // It has the types but not the part they name.
+    let hollow = package(&docx_parts("")[..1]);
+    let word = Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    let (site, _) = file_site(vec![
+        ("/files", Some("application/zip"), zip.clone()),
+        ("/files.docx", Some("application/octet-stream"), hollow),
+        ("/claimed", word, zip),
+        ("/login", word, HTML_PAGE.to_vec()),
+    ])
+    .await;
+    for path in ["/files", "/files.docx", "/claimed", "/login"] {
+        let (metadata, text) = read(&format!("{site}{path}"), &ctx).await;
+        assert_eq!(metadata["content_ok"], false, "{path}");
+        let reason = "the file is not a Word or PowerPoint document";
+        assert_eq!(metadata["error"], reason, "{path}");
+        assert_eq!(text, format!("[The file was not read: {reason}]"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn test_markdown_is_not_read_as_html_and_has_a_title() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let notes = "<title>Not this</title>\n```sh\n# nor this\n```\n\n## Release notes ##\n\n\
+        Use `Vec<String>` & <b>bold</b>. Subscribe to read.";
+    let (site, _) = file_site(vec![
+        ("/a/notes.md", Some("text/markdown"), notes.into()),
+        (
+            "/a/My%20log.txt",
+            Some("text/plain"),
+            b"One <b>line</b>".to_vec(),
+        ),
+    ])
+    .await;
+    // The second time from the cache.
+    for _ in 0..2 {
+        let (metadata, text) = read(&format!("{site}/a/notes.md"), &ctx).await;
+        assert_eq!(text, notes);
+        assert_eq!(metadata["metadata"]["title"], "Release notes");
+        assert_eq!(metadata["page_type"], "text");
+        let (metadata, text) = read(&format!("{site}/a/My%20log.txt"), &ctx).await;
+        assert_eq!(text, "One <b>line</b>");
+        assert_eq!(metadata["metadata"]["title"], "My log.txt");
+    }
+}
+
+#[tokio::test]
+async fn test_a_file_that_is_not_read_says_why() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let word = docx(&para("", "Text."));
+    let cut = word[..word.len() / 2].to_vec();
+    let mut huge = b"PK\x03\x04".to_vec();
+    huge.resize(16 * 1024 * 1024 + 1, 0);
+    let (site, _) = file_site(vec![
+        (
+            "/old.doc",
+            Some("application/msword"),
+            old_office("WordDocument"),
+        ),
+        ("/old.ppt", None, old_office("PowerPoint Document")),
+        ("/locked.docx", None, old_office("EncryptedPackage")),
+        ("/cut.docx", None, cut),
+        ("/empty.docx", None, docx("")),
+        ("/huge.docx", None, huge),
+    ])
+    .await;
+    for (path, reason) in [
+        ("/old.doc", "old Office format"),
+        ("/old.ppt", "old Office format"),
+        ("/locked.docx", "password"),
+        ("/cut.docx", "damaged"),
+        ("/empty.docx", "no text"),
+        ("/huge.docx", "too large"),
+    ] {
+        let (metadata, _) = read(&format!("{site}{path}"), &ctx).await;
+        let error = metadata["error"].as_str().unwrap_or_default();
+        assert!(error.contains(reason), "{path}: {error}");
+        assert_eq!(metadata["content_ok"], false, "{path}");
+    }
+}
+
+/// A document takes one request, and from the cache it is the document it was.
+/// The rules of a site hold for it, for every address on the way to it, and for
+/// the entry in the cache.
+#[tokio::test]
+async fn test_a_document_is_read_once_and_under_the_rules_of_its_site() {
+    use codemason_tools_extended::masterfetch::fetch_slots::FetchSlot;
+    use codemason_tools_extended::masterfetch::site_rules::SiteRules;
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let slides = pptx(&[(&shape("title", "Roadmap"), "Notes.")]);
+    let (site, requests) = file_site(vec![
+        ("/link", Some("redirect"), b"/files/show.pptx".to_vec()),
+        ("/files/show.pptx", None, slides),
+    ])
+    .await;
+    let count = || requests.swap(0, std::sync::atomic::Ordering::SeqCst);
+    let url = format!("{site}/link");
+    let mut first = None;
+    for (run, expected) in [(1, 2), (2, 0)] {
+        let (metadata, text) = read(&url, &ctx).await;
+        assert_eq!(count(), expected, "run {run}");
+        assert_eq!(metadata["page_type"], "slides", "run {run}");
+        assert_eq!(metadata["metadata"]["title"], "Roadmap", "run {run}");
+        let kind = metadata["content_type"].as_str().unwrap();
+        assert!(kind.contains("presentationml"), "run {run}: {kind}");
+        assert_eq!(*first.get_or_insert(text.clone()), text, "run {run}");
+    }
+
+    let open = Arc::new(SiteRules::new());
+    let visit = open.visit(false, FetchSlot::alone());
+    let (metadata, _) = visit.scope(read(&url, &ctx)).await;
+    assert_eq!(metadata["page_type"], "slides");
+    assert_eq!(visit.html(), None, "a document has no HTML");
+    count();
+    // A later run at a site that has closed the folder: the entry is not used.
+    let robots = "User-agent: *\nDisallow: /files/\n";
+    let (closed, _) = file_site(vec![
+        ("/robots.txt", Some("text/plain"), robots.into()),
+        ("/files/a.docx", None, docx(&para("", "Text."))),
+    ])
+    .await;
+    let rules = Arc::new(SiteRules::new());
+    let visit = rules.visit(false, FetchSlot::alone());
+    let url = format!("{closed}/files/a.docx");
+    let output = visit.scope(MfFetchTool.execute(json!({ "url": url }), &ctx));
+    let metadata = output.await.unwrap().metadata.unwrap();
+    assert_eq!(metadata["error"], "robots.txt disallowed");
+}

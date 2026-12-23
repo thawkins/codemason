@@ -1155,8 +1155,8 @@ struct CreateResearchRequest {
     /// `researchnoacc` FR-009).
     #[serde(default)]
     papers: bool,
-    /// `--use-pdf`: allow PDF documents returned by web search or `--from-url`
-    /// to be captured as sources. By default PDF web sources are skipped.
+    /// `--use-pdf`: does nothing, as PDFs are always read. Accepted for clients
+    /// that still send it.
     #[serde(default)]
     use_pdf: bool,
     /// `--oa-enable` / `--no-oa`: per-run open-access recovery override.

@@ -548,8 +548,6 @@ pub struct EngineSweepStat {
 pub enum ExclusionReason {
     /// Scholarly engine (e.g. OpenAlex) filtered out when papers are disabled.
     ScholarlyEngine,
-    /// PDF web source skipped because `--use-pdf` is off.
-    PdfDisabled,
     /// Pre-fetch title/snippet or post-fetch relevance below the threshold.
     LowRelevance,
     /// Extracted content shorter than the minimum usable length.
@@ -565,9 +563,8 @@ pub enum ExclusionReason {
 
 impl ExclusionReason {
     /// Every reason, in the column order used by the progress table.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::ScholarlyEngine,
-        Self::PdfDisabled,
         Self::LowRelevance,
         Self::ContentTooShort,
         Self::TooOld,
@@ -580,7 +577,6 @@ impl ExclusionReason {
     pub const fn short_label(self) -> &'static str {
         match self {
             Self::ScholarlyEngine => "papers",
-            Self::PdfDisabled => "pdf",
             Self::LowRelevance => "relev",
             Self::ContentTooShort => "short",
             Self::TooOld => "age",
@@ -1087,7 +1083,7 @@ pub enum GatherEvent {
     },
     /// A single page fetch failed after the search produced a candidate URL.
     /// Reserved for genuine network/transport errors and timeouts; policy
-    /// exclusions (low relevance, too-short body, disabled PDFs) are
+    /// exclusions (low relevance, too-short body) are
     /// reported as [`GatherEvent::SourceExcluded`] instead so the UI can
     /// distinguish "the network failed" from "the page was filtered out".
     FetchFailed {
@@ -1108,7 +1104,7 @@ pub enum GatherEvent {
     },
     /// A candidate was deliberately excluded by a gather policy rather than
     /// failing on the network: pre-fetch relevance filter, post-fetch
-    /// relevance filter, minimum-content threshold, or PDF sources disabled.
+    /// relevance filter, or minimum-content threshold.
     /// Surfaced separately so fetch-failure counters stay meaningful.
     SourceExcluded {
         /// URL of the excluded candidate.
@@ -1268,11 +1264,6 @@ pub struct WebGatherer {
     /// filtered out during gathering so only general web search results are
     /// captured. Defaults to `false`.
     disable_scholarly: bool,
-    /// When `true`, PDF documents returned by web search or supplied via
-    /// `--from-url` are captured as web sources. Defaults to `false`; most
-    /// PDFs require additional extraction time and are often paywalled or
-    /// large, so they are skipped unless explicitly enabled.
-    allow_pdf_web_sources: bool,
     /// Maximum number of retry attempts for a failed sub-query search
     /// (Milestone H-002). Retries use exponential backoff with a base delay of
     /// `Self::search_retry_base_delay_ms`. Defaults to
@@ -1368,7 +1359,6 @@ impl std::fmt::Debug for WebGatherer {
             .field("disable_scholarly", &self.disable_scholarly)
             .field("age_window", &self.age_window)
             .field("domain_filter", &self.domain_filter)
-            .field("allow_pdf_web_sources", &self.allow_pdf_web_sources)
             .field("search_max_retries", &self.search_max_retries)
             .field("has_gather_log", &self.gather_log.is_some())
             .field("has_vault", &self.vault.is_some())
@@ -1395,7 +1385,6 @@ impl WebGatherer {
             fetch_timeout: DEFAULT_FETCH_TIMEOUT,
             keep_low_relevance: false,
             disable_scholarly: false,
-            allow_pdf_web_sources: false,
             search_max_retries: DEFAULT_SEARCH_MAX_RETRIES,
             search_retry_base_delay_ms: DEFAULT_SEARCH_RETRY_BASE_DELAY_MS,
             gather_log: None,
@@ -1698,20 +1687,6 @@ impl WebGatherer {
         self
     }
 
-    /// Allow PDF documents from the web to be captured as sources.
-    ///
-    /// When `false` (the default), any search hit whose URL or declared
-    /// `Content-Type` indicates a PDF is rejected before the expensive fetch
-    /// and extraction pass, and any `--from-url` seed that resolves to a PDF
-    /// is reported as a fetch failure. When `true`, PDFs are treated like
-    /// normal pages and are fetched/extracted by the underlying `webfetch`
-    /// tool.
-    #[must_use]
-    pub fn with_allow_pdf_web_sources(mut self, allow: bool) -> Self {
-        self.allow_pdf_web_sources = allow;
-        self
-    }
-
     /// Override the maximum number of retry attempts for a failed sub-query
     /// search (Milestone H-002). Retries use exponential backoff with a base
     /// delay of `Self::search_retry_base_delay_ms`. Setting this to `0`
@@ -1929,11 +1904,6 @@ impl WebGatherer {
         url: &str,
         slot: &FetchSlot,
     ) -> anyhow::Result<(Source, WebFetchedPage)> {
-        if !self.allow_pdf_web_sources && classify_web_source(url, None) == WebSourceKind::Pdf {
-            return Err(anyhow::anyhow!(
-                "PDF web source excluded; use --use-pdf to enable"
-            ));
-        }
         let page = match self.fetch_counted(url, slot).await {
             Ok(page) => page,
             Err(e) if self.note_refused(url, &e).is_some() => return Err(e),
@@ -2077,13 +2047,11 @@ impl WebGatherer {
         }
         // A source captured long ago may be out of date; only recent captures
         // stand in for a fresh search (R-17). An earlier run may have allowed
-        // what this one excludes, so this run's PDF and scholarly filters
-        // apply before the hits are counted.
+        // what this one excludes, so this run's scholarly filter applies
+        // before the hits are counted.
         let cutoff = Utc::now() - chrono::Duration::days(VAULT_FRESHNESS_DAYS);
         hits.retain(|hit| {
             hit.fetch_timestamp >= cutoff
-                && (self.allow_pdf_web_sources
-                    || classify_web_source(&hit.url, None) != WebSourceKind::Pdf)
                 && !(self.disable_scholarly
                     && is_sole_engine_class(&hit.search_engine, EngineClass::Academic))
         });
@@ -2129,12 +2097,11 @@ impl WebGatherer {
             };
             let relevance = format!("Vaulted - reused from {}", hit.run_tag);
             let body_preview = body_preview_of(&body);
-            let kind = classify_web_source(&hit.url, None);
-            match kind {
-                WebSourceKind::Pdf => pdf_count += 1,
-                WebSourceKind::YouTube => youtube_count += 1,
-                WebSourceKind::Page => {}
-            }
+            // As it was classified when it was read: the address alone does not
+            // tell what a file is.
+            let media_type = hit.media_type;
+            pdf_count += usize::from(media_type == WebSourceKind::Pdf.as_str());
+            youtube_count += usize::from(media_type == WebSourceKind::YouTube.as_str());
             let source = Source::Web {
                 url: hit.url.clone(),
                 title: hit.title,
@@ -2147,7 +2114,7 @@ impl WebGatherer {
                 search_engine: hit.search_engine,
                 content_type: None,
                 page_type: None,
-                media_type: kind.as_str().to_string(),
+                media_type,
                 language: None,
                 author: None,
                 oa_recovery: None,
@@ -2854,7 +2821,10 @@ impl WebGatherer {
                     match classify_web_source(url, content_type.as_deref()) {
                         WebSourceKind::Pdf => pdf_count += 1,
                         WebSourceKind::YouTube => youtube_count += 1,
-                        WebSourceKind::Page => {}
+                        WebSourceKind::Page
+                        | WebSourceKind::Text
+                        | WebSourceKind::Word
+                        | WebSourceKind::Slides => {}
                     }
                 }
                 src
@@ -3119,8 +3089,8 @@ impl WebGatherer {
     }
 
     /// Screen one deduplicated search hit before any fetch: count it as
-    /// considered, then drop scholarly hits (without `--papers`), PDF hits
-    /// (without `--use-pdf`) and low-relevance hits. Scholarly and
+    /// considered, then drop scholarly hits (without `--papers`) and
+    /// low-relevance hits. Scholarly and
     /// encyclopedia hits bypass the lexical pre-filter.
     ///
     /// Returns the hit, labelled with its matched query, when it is kept.
@@ -3195,33 +3165,6 @@ impl WebGatherer {
                 reason,
                 None,
             );
-            return None;
-        }
-        // Filter out PDF web sources unless explicitly enabled.
-        if !self.allow_pdf_web_sources && classify_web_source(&hit.url, None) == WebSourceKind::Pdf
-        {
-            tally.exclude(&hit.search_engine, ExclusionReason::PdfDisabled);
-            let reason = "PDF web source excluded; use --use-pdf to enable";
-            tracing::info!(
-                query = %query,
-                url = %hit.url,
-                "research: skipping PDF web source (use --use-pdf to enable)"
-            );
-            self.log_rejected(
-                &hit.url,
-                &query,
-                &hit.title,
-                &hit.search_tool,
-                &hit.search_engine,
-                reason,
-                None,
-            );
-            if let Some(obs) = observer {
-                obs.on_event(GatherEvent::SourceExcluded {
-                    url: hit.url.clone(),
-                    reason: reason.to_string(),
-                });
-            }
             return None;
         }
         // Scholarly hits (e.g. OpenAlex) are already ranked by
@@ -3388,12 +3331,14 @@ impl WebGatherer {
         let mut title = clean_web_source_title(&page.title, &hit.title);
         let body_path = web_body_path(index);
         let body = fence_source_body(&page.body);
-        // Classify the media type once per page; three render
+        // Classify the media type once per page read; three render
         // sites below (SourceCaptured event, vault store, final
         // Source::Web) previously re-classified independently.
-        let media_type = classify_web_source(&page.url, page.content_type.as_deref())
-            .as_str()
-            .to_string();
+        let media_type_of = |page: &WebFetchedPage| {
+            let kind = classify_web_source(&page.url, page.content_type.as_deref());
+            kind.as_str().to_string()
+        };
+        let mut media_type = media_type_of(&page);
         // Use the fetcher's language when available; otherwise run
         // an aggressive best-guess detector on the body so that
         // stored `Source::Web.language` is rarely `None`.
@@ -3455,6 +3400,7 @@ impl WebGatherer {
             // Recompute the source title from the recovered page
             // so the References Index reflects the OA copy.
             title = clean_web_source_title(&page.title, &hit.title);
+            media_type = media_type_of(&page);
         }
 
         // `--age`: drop pages published outside the requested span.

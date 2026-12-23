@@ -1415,7 +1415,6 @@ async fn test_a_pdf_behind_a_redirect_takes_no_second_request() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
     let web = WebGatherer::new(Arc::new(Finds(vec![link])), Arc::new(run_fetcher(&dir)))
         .with_keep_low_relevance(true)
-        .with_allow_pdf_web_sources(true)
         .with_phase_deadline(Some(deadline));
     let sources = web.gather("paper", 5).await.unwrap();
     assert_eq!(sources.len(), 1, "the PDF read is captured");
@@ -1680,4 +1679,166 @@ fn test_adapter_date_bound_is_omitted_for_legacy_websearch_and_when_none() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert!(inputs[0].get("published_after").is_none());
+}
+
+// --- sources that are files ------------------------------------------------
+
+#[path = "../../../codemason-tools-extended/tests/office_files.rs"]
+mod office_files;
+use office_files::{docx, old_office, para, pptx, shape};
+
+/// A site on localhost with these files: path, status, type and bytes.
+async fn site_with_files(
+    files: Vec<(&'static str, u16, &'static str, Vec<u8>)>,
+) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    // SAFETY: the callers are `#[serial]`.
+    unsafe { std::env::set_var("CODEMASON_TOOLS_EXTENDED_TEST_NO_SSRF", "1") };
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = log.clone();
+    let router = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let file = files.iter().find(|(path, ..)| *path == uri.path());
+        if file.is_some() {
+            requests.lock().unwrap().push(uri.path().to_string());
+        }
+        let (status, kind, body) = file.map_or((404, "text/html", Vec::new()), |file| {
+            (file.1, file.2, file.3.clone())
+        });
+        let response = axum::http::Response::builder().status(status);
+        let response = response.header("content-type", kind);
+        std::future::ready(response.body(axum::body::Body::from(body)).unwrap())
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (base, log)
+}
+
+const GENERAL: &str = "application/octet-stream";
+
+fn an_article() -> Vec<u8> {
+    let words = "The text of the page, which has a number of words. ".repeat(20);
+    let page = format!(
+        "<html><head><title>A page</title></head><body><article><p>{words}</p></article>\
+         </body></html>"
+    );
+    page.into_bytes()
+}
+
+/// Files are captured with their kind and title, with one request each. From the
+/// cache, in a later run, they are the same.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_files_are_captured_with_their_kind() {
+    let text = "Small cars and their price. ".repeat(20);
+    let word = docx(&(para("Title", "Letter") + &para("", &text)));
+    let slides = pptx(&[(&(shape("title", "Show") + &shape("", &text)), "")]);
+    let (site, log) = site_with_files(vec![
+        ("/word", 200, GENERAL, word),
+        ("/show", 200, GENERAL, slides),
+        (
+            "/notes.md",
+            200,
+            "text/plain",
+            format!("# Notes\n\n{text}").into(),
+        ),
+        ("/page.pdf", 200, "text/html; charset=utf-8", an_article()),
+        (
+            "/paper.pdf",
+            200,
+            GENERAL,
+            text_pdf::text_pdf(&[text.as_str(); 2]),
+        ),
+    ])
+    .await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let kinds = [
+        ("/word", "word", "Letter"),
+        ("/show", "slides", "Show"),
+        ("/notes.md", "text", "Notes"),
+        ("/page.pdf", "page", "A page"),
+        ("/paper.pdf", "pdf", ""),
+    ];
+    for run in 1..=2 {
+        let pages = kinds.map(|(path, ..)| format!("{site}{path}"));
+        let web = WebGatherer::new(Arc::new(Finds(pages.to_vec())), Arc::new(run_fetcher(&dir)))
+            .with_keep_low_relevance(true);
+        let sources = web.gather("small cars", 5).await.unwrap();
+        for (path, kind, title) in kinds {
+            let url = format!("{site}{path}");
+            let source = sources.iter().find(|s| s.path_or_url() == url);
+            let source = source.unwrap_or_else(|| panic!("run {run}: {path}"));
+            assert_eq!(source.media_type(), kind, "run {run}: {path}");
+            assert!(source.title().starts_with(title), "run {run}: {path}");
+        }
+    }
+    let log = log.lock().unwrap();
+    for (path, kind, _) in kinds {
+        // A PDF is not kept in the cache of the tool.
+        let expected = if kind == "pdf" { 2 } else { 1 };
+        let asked = log.iter().filter(|asked| *asked == path).count();
+        assert_eq!(asked, expected, "{path}");
+    }
+}
+
+/// The reason is one for a person, and the failure is none of the network.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_a_file_that_is_skipped_says_why() {
+    let text = "Not found, and more about it. ".repeat(20);
+    let word = docx(&para("", "Text."));
+    let (site, _) = site_with_files(vec![
+        (
+            "/old.doc",
+            200,
+            "application/msword",
+            old_office("WordDocument"),
+        ),
+        ("/locked", 200, GENERAL, old_office("EncryptedPackage")),
+        ("/cut.docx", 200, GENERAL, word[..word.len() / 2].to_vec()),
+        ("/empty.docx", 200, GENERAL, docx("")),
+        ("/missing.md", 404, "text/plain", text.into()),
+        ("/data", 200, "application/json", b"{\"a\": 1}".to_vec()),
+    ])
+    .await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let fetcher = run_fetcher(&dir);
+    for (path, kind, reason) in [
+        (
+            "/old.doc",
+            FetchFailureKind::Extraction,
+            "old Office format",
+        ),
+        ("/locked", FetchFailureKind::Extraction, "password"),
+        ("/cut.docx", FetchFailureKind::Extraction, "damaged"),
+        ("/empty.docx", FetchFailureKind::Extraction, "no text"),
+        ("/missing.md", FetchFailureKind::HttpStatus, "404"),
+        // As before: what is no page and no document is not taken.
+        ("/data", FetchFailureKind::Extraction, "readability"),
+    ] {
+        let error = fetcher.fetch(&format!("{site}{path}")).await.unwrap_err();
+        let failure = error.downcast_ref::<FetchFailure>().expect(path);
+        assert_eq!(failure.kind, kind, "{path}: {error}");
+        assert!(error.to_string().contains(reason), "{path}: {error}");
+    }
+}
+
+/// The legacy tool gives the bytes of a PDF as text.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_the_legacy_tool_takes_no_pdf() {
+    let pdf = text_pdf::text_pdf(&["The text of the paper."; 30]);
+    let (site, _) = site_with_files(vec![
+        ("/paper.pdf", 200, "application/pdf", pdf),
+        ("/page.pdf", 200, "text/html", an_article()),
+    ])
+    .await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let mut fetcher = run_fetcher(&dir);
+    fetcher.tool = crate::tool::create_default_registry()
+        .get("webfetch")
+        .unwrap();
+    let error = fetcher.fetch(&format!("{site}/paper.pdf")).await;
+    assert!(error.unwrap_err().to_string().contains("cannot read"));
+    let page = fetcher.fetch(&format!("{site}/page.pdf")).await.unwrap();
+    assert_eq!(page.content_type.as_deref(), Some("text/html"));
 }

@@ -240,6 +240,8 @@ mod test_mf_youtube;
 #[path = "test_no_percall_regex.rs"]
 mod test_no_percall_regex;
 
+#[path = "test_office_text.rs"]
+mod test_office_text;
 #[path = "test_pdf_expert_cff.rs"]
 mod test_pdf_expert_cff;
 

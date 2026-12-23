@@ -7,7 +7,7 @@
 //! unit testing (Milestone F-004 adds small template helpers on top of
 //! these builders).
 
-use crate::document::CrossReference;
+use crate::document::{CrossReference, page_text};
 use crate::source::{LocalSourceKind, Source};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -80,7 +80,7 @@ pub(super) fn default_summary(sources: &[Source], topic: &str) -> String {
     let web_titles: Vec<String> = web
         .iter()
         .filter_map(|s| match s {
-            Source::Web { title, url, .. } if !title.is_empty() => Some(title.clone()),
+            Source::Web { title, url, .. } if !title.is_empty() => Some(page_text(title, false)),
             Source::Web { url, .. } => Some(url.clone()),
             _ => None,
         })
@@ -157,12 +157,13 @@ pub(super) fn default_findings(sources: &[Source], topic: &str) -> Vec<String> {
             title, url, body, ..
         } = src
         {
+            // The words of the page or file, not its Markdown or HTML.
             let label = if title.is_empty() {
-                url.as_str()
+                url.clone()
             } else {
-                title.as_str()
+                page_text(title, false)
             };
-            let excerpt = body_excerpt(body, 200);
+            let excerpt = page_text(&body_excerpt(body, 200), false);
             let observation = if excerpt.is_empty() {
                 format!(
                     "The web source **{label}** from <{url}> was captured, but no body text was returned by the fetch. [#{n}]",

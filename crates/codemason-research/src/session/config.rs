@@ -99,9 +99,7 @@ pub struct InputConfig {
     /// `topic` is empty, a concise topic is derived from the
     /// extracted text. The extracted content from each file is captured as the
     /// first `Source::Other` source; the normal web-search phase still runs using
-    /// the derived topic. Repeat the flag to seed multiple files. If any
-    /// referenced file is a PDF, PDF web sources are automatically enabled for
-    /// the gather phase.
+    /// the derived topic. Repeat the flag to seed multiple files.
     pub from_files: Vec<PathBuf>,
 }
 
@@ -146,10 +144,8 @@ pub struct WebConfig {
     /// scholarly search engines (e.g. OpenAlex). Scholarly engines are
     /// excluded by default; the flag opts them back in.
     pub disable_scholarly: bool,
-    /// `--use-pdf`: when `true`, the web-gathering phase may capture PDF
-    /// documents returned by web search or supplied via `--from-url`. By default
-    /// PDF web sources are skipped because they require extra extraction time
-    /// and are often paywalled or large.
+    /// `--use-pdf`: does nothing. PDFs are always read; the setting is kept so
+    /// that requests, schedules and checkpoints that have it still work.
     pub use_pdf_web_sources: bool,
     /// Optional wall-clock timeout in seconds for the entire web-gathering
     /// phase (Milestone H-001). When `Some(N)`, the web gather pass is wrapped
@@ -349,18 +345,6 @@ pub struct ModelConfig {
 }
 
 impl SessionConfig {
-    /// Whether web PDF sources are gathered: `--pdf`, or implied when a
-    /// `--from-file` seed is a PDF.
-    #[must_use]
-    pub fn allow_pdf_web_sources(&self) -> bool {
-        self.web.use_pdf_web_sources
-            || self
-                .input
-                .from_files
-                .iter()
-                .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
-    }
-
     /// Resolve the effective [`EngineConfig`] from depth + iterations.
     #[must_use]
     pub fn engine_config(&self) -> EngineConfig {

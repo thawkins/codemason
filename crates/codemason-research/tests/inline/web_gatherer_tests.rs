@@ -1652,8 +1652,7 @@ async fn fetch_url_as_source_classifies_pdf_and_youtube_media_types() {
     let g = WebGatherer::new(
         Arc::new(FakeSearch::default()),
         Arc::new(TypedFetch { pages }),
-    )
-    .with_allow_pdf_web_sources(true);
+    );
 
     let (pdf_source, _) = g
         .fetch_url_as_source("https://example.com/paper.pdf")
@@ -1795,11 +1794,7 @@ async fn gather_counts_pdf_and_youtube_sources() {
         },
     );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
-    let result = g
-        .with_allow_pdf_web_sources(true)
-        .gather_with_observer("topic", 5, None)
-        .await
-        .unwrap();
+    let result = g.gather_with_observer("topic", 5, None).await.unwrap();
     assert_eq!(result.pdf_count, 1);
     assert_eq!(result.youtube_count, 1);
     assert_eq!(result.sources.len(), 2);
@@ -2254,8 +2249,8 @@ async fn searches_with_vaulted(
 }
 
 /// R-17: a vaulted source only stands in for a search when this run would
-/// have accepted it: PDFs need `--use-pdf`, scholarly sources need
-/// `--papers`, and `--age` needs publication dates the vault does not keep.
+/// have accepted it: scholarly sources need `--papers`, and `--age` needs
+/// publication dates the vault does not keep.
 #[tokio::test]
 async fn gather_applies_run_filters_to_vault_sources() {
     let page = "https://vaulted.example/page";
@@ -2264,9 +2259,10 @@ async fn gather_applies_run_filters_to_vault_sources() {
         0,
         "control: an eligible vaulted page skips the search"
     );
-    assert!(
-        searches_with_vaulted("https://vaulted.example/paper.pdf", "langsearch", |g| g).await > 0,
-        "a vaulted PDF without --use-pdf"
+    assert_eq!(
+        searches_with_vaulted("https://vaulted.example/paper.pdf", "langsearch", |g| g).await,
+        0,
+        "a vaulted PDF skips the search as a page does"
     );
     assert!(
         searches_with_vaulted(page, "openalex", |g| g.with_disable_scholarly(true)).await > 0,
@@ -3118,14 +3114,14 @@ async fn width_sweep_emits_summary_event() {
 
 /// T-006: the per-engine summary table balances exactly -
 /// considered == captured + excluded + capped + cancelled - and credits
-/// every engine in a consensus CSV. Covers a PDF exclusion, a pre-filter
+/// every engine in a consensus CSV. Covers a page that is too short, a pre-filter
 /// exclusion, and scholarly/encyclopedia snippet-only captures.
 #[tokio::test]
 async fn width_sweep_summary_per_engine_accounting_balances() {
     let hits = vec![
         WebSearchHit {
             url: "https://example.com/paper.pdf".into(),
-            title: "PDF paper".into(),
+            title: "Short PDF paper".into(),
             snippet: "topic Rust async runtime".into(),
             matched_query: String::new(),
             search_tool: "mf_search".into(),
@@ -3185,6 +3181,19 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
             author: None,
         },
     );
+    pages.insert(
+        "https://example.com/paper.pdf".into(),
+        WebFetchedPage {
+            published_at: None,
+            url: "https://example.com/paper.pdf".into(),
+            title: "Rust async runtime paper".into(),
+            body: Arc::from("Rust async runtime: a cover page."),
+            content_type: Some("application/pdf".into()),
+            page_type: None,
+            language: None,
+            author: None,
+        },
+    );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
 
     let obs = CollectEvents::default();
@@ -3193,7 +3202,7 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
         .await
         .unwrap();
 
-    // PDF excluded, pre-filter excluded, openalex + wikipedia synthesized,
+    // PDF too short, pre-filter excluded, openalex + wikipedia synthesized,
     // shared page fetched: 5 considered = 2 captured + 2 excluded + 0 + 0.
     assert_eq!(result.considered_count, 5);
     assert_eq!(result.sources.len(), 3);
@@ -3230,14 +3239,14 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
         .iter()
         .map(|s| (s.engine.as_str(), (s.considered, s.captured, s.excluded)))
         .collect();
-    // langsearch: PDF excluded + unrelated excluded + shared page
+    // langsearch: PDF too short + unrelated excluded + shared page
     // (captured - the shared URL is a normal page credited to both
     // engines in the consensus CSV).
     assert_eq!(by_engine.get("langsearch"), Some(&(3, 1, 2)));
     // tavily: consensus CSV credit for the shared captured page.
     assert_eq!(by_engine.get("tavily"), Some(&(1, 1, 0)));
     assert_eq!(by_engine.get("openalex"), Some(&(1, 1, 0)));
-    // Reason breakdown: one PDF-disabled and one low-relevance exclusion,
+    // Reason breakdown: one too-short and one low-relevance exclusion,
     // both credited to langsearch, each also tallied globally.
     let langsearch = per_engine
         .iter()
@@ -3246,7 +3255,7 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
     assert_eq!(
         langsearch
             .excluded_by_reason
-            .get(&ExclusionReason::PdfDisabled)
+            .get(&ExclusionReason::ContentTooShort)
             .copied(),
         Some(1)
     );
@@ -3259,7 +3268,7 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
     );
     assert_eq!(
         excluded_by_reason
-            .get(&ExclusionReason::PdfDisabled)
+            .get(&ExclusionReason::ContentTooShort)
             .copied(),
         Some(1)
     );

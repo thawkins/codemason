@@ -111,6 +111,8 @@ codemason-tools-extended = { path = "../codemason-tools-extended", features = ["
 tokio-stream = { workspace = true }
 # Builds the text PDF for the ranged `@file.pdf#a-b` mention test.
 lopdf = { workspace = true }
+# Builds the Word and PowerPoint files that a run reads.
+zip = { workspace = true }
 tempfile = "3.5"
 # SERIALISES process-global-state tests (perf profiling atomics); the inline
 # perf tests mutate static atomics shared across every test thread.

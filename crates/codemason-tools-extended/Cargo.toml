@@ -35,6 +35,8 @@ readability-rs = { workspace = true }
 reqwest = { workspace = true, features = ["cookies", "gzip", "deflate", "blocking"] }
 regex = { workspace = true }
 quick-xml = { workspace = true }
+# The package of Word and PowerPoint files (office_text.rs).
+zip = { workspace = true }
 printpdf = { workspace = true }
 pdf-extract = { workspace = true }
 lopdf = { workspace = true }

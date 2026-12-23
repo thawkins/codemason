@@ -7,7 +7,7 @@ same-domain crawling with a content cache. Outputs carry envelope signals
 
 | Tool | Description |
 |------|-------------|
-| `mf_fetch` | Rich URL/PDF extraction with envelope signals. |
+| `mf_fetch` | Text of web pages, PDF, Word and PowerPoint files, Markdown and plain text, with envelope signals. |
 | `mf_search` | Keyless multi-engine web search. |
 | `mf_crawl` | Best-first same-domain crawl. |
 | `mf_cache_clear` | Clear the content cache. |

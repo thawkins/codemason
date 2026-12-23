@@ -1399,6 +1399,7 @@ dependencies = [
  "walkdir",
  "which",
  "wiremock",
+ "zip",
 ]
 
 [[package]]
@@ -1856,6 +1857,7 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "zip",
 ]
 
 [[package]]

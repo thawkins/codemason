@@ -35,7 +35,7 @@ pub(super) fn plain(text: &str) -> String {
     escaped(&clean_text(text), true)
 }
 
-/// [`plain`] for text of a page or the model in the companion, with the
+/// `plain` for text of a page or the model in the companion, with the
 /// addresses in it defanged when `cloak` is set.
 pub fn page_text(text: &str, cloak: bool) -> String {
     if cloak {

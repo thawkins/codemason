@@ -2282,7 +2282,7 @@ fn researcher_web_settings(
     config: &SessionConfig,
     age_window: Option<AgeWindow>,
 ) -> WebGatherer {
-    apply_run_web_settings(web, config, age_window, config.allow_pdf_web_sources())
+    apply_run_web_settings(web, config, age_window)
         .with_sufficient_sources(config.engine.tier.sufficient_sources())
 }
 

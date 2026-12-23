@@ -82,7 +82,7 @@ pub struct ResearchRunRequest {
     /// excluded from the web-gathering phase by default; the flag opts them
     /// back in.
     pub papers: bool,
-    /// `--use-pdf` - allow PDF documents from web search/`--from-url`.
+    /// `--use-pdf` - does nothing: PDFs are always read.
     pub use_pdf: bool,
     /// `--oa-enable` / `--no-oa` - per-run open-access recovery override.
     ///

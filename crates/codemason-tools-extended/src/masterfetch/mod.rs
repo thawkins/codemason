@@ -45,6 +45,7 @@ pub mod robots;
 pub mod search;
 pub mod security;
 pub mod site_rules;
+pub mod source_format;
 pub mod tools;
 pub mod urlnorm;
 pub mod youtube;

@@ -41,7 +41,6 @@ const BODY_PREVIEW_CHARS: usize = 200;
 /// * `web` - the gatherer to configure.
 /// * `config` - the run configuration.
 /// * `age_window` - the run's one `--age` window.
-/// * `allow_pdf_web_sources` - whether web PDF sources are gathered.
 ///
 /// # Returns
 /// The configured gatherer.
@@ -49,7 +48,6 @@ pub(super) fn apply_run_web_settings(
     web: WebGatherer,
     config: &SessionConfig,
     age_window: Option<AgeWindow>,
-    allow_pdf_web_sources: bool,
 ) -> WebGatherer {
     web.with_fetch_concurrency(config.web.fetch_concurrency)
         .with_fetch_timeout(std::time::Duration::from_secs(
@@ -61,7 +59,6 @@ pub(super) fn apply_run_web_settings(
         .with_volume_cap(config.web.pages_per_query)
         .with_domain_filter(config.web.domain_filter.clone())
         .with_named_pages(&config.input.from_urls)
-        .with_allow_pdf_web_sources(allow_pdf_web_sources)
         .with_search_max_retries(config.resilience.search_max_retries)
         .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)
         .with_open_access_recovery(
@@ -103,7 +100,7 @@ impl ResearchSession {
     ///
     /// # Arguments
     /// * `project_root` - root searched by the local gatherer.
-    /// * `config` - selects the engine and the PDF web-source policy.
+    /// * `config` - selects the engine.
     /// * `observer` - receives the gather progress events.
     /// * `state` - gathered sources, queries and counters are added here.
     /// * `router` / `router_observer` - the tier router and its event bridge.
@@ -120,9 +117,6 @@ impl ResearchSession {
         let engine_cfg = config.engine_config();
         let use_iterative =
             config.analysis.iterations.is_some() || config.analysis.depth == Some(Depth::Deep);
-        // PDF files supplied via --from-file automatically enable PDF web sources
-        // for the gather phase.
-        let allow_pdf_web_sources = config.allow_pdf_web_sources();
         let gather_start = Instant::now();
 
         // Dissertation runs partition the topic into chapters first (FR-013);
@@ -159,7 +153,6 @@ impl ResearchSession {
             self.gather_overlapped(
                 project_root,
                 config,
-                allow_pdf_web_sources,
                 observer,
                 state,
                 web_deadline,
@@ -259,7 +252,6 @@ impl ResearchSession {
     /// # Arguments
     /// * `project_root` - root searched by the local gatherer.
     /// * `config` - the run configuration.
-    /// * `allow_pdf_web_sources` - whether PDF web sources are gathered.
     /// * `observer` - receives the local/spec capture events.
     /// * `state` - web and local sources, queries and counters are added here.
     /// * `web_deadline` - the run's web deadline.
@@ -268,7 +260,6 @@ impl ResearchSession {
         &self,
         project_root: &Path,
         config: &SessionConfig,
-        allow_pdf_web_sources: bool,
         observer: &Arc<dyn SessionObserver>,
         state: &mut RunState,
         web_deadline: Option<Instant>,
@@ -279,7 +270,6 @@ impl ResearchSession {
                 project_root,
                 &state.topic,
                 config,
-                allow_pdf_web_sources,
                 observer,
                 state.age_window,
                 web_deadline,
@@ -372,12 +362,7 @@ impl ResearchSession {
             opens_web_phase: false,
         };
         let mut web = gap_fill_gatherer(
-            apply_run_web_settings(
-                web.clone(),
-                config,
-                state.age_window,
-                config.allow_pdf_web_sources(),
-            ),
+            apply_run_web_settings(web.clone(), config, state.age_window),
             &queries,
         )
         // Fetch no more pages than the pass may keep: uncapped, the gatherer
@@ -456,12 +441,7 @@ impl ResearchSession {
                     // run's one web deadline, so a run whose web time is
                     // spent searches and fetches nothing more here.
                     let mut web = gap_fill_gatherer(
-                        apply_run_web_settings(
-                            web.clone(),
-                            config,
-                            state.age_window,
-                            config.allow_pdf_web_sources(),
-                        ),
+                        apply_run_web_settings(web.clone(), config, state.age_window),
                         &gap_queries,
                     )
                     // As for the chapter pass: fetch no more pages than
@@ -859,7 +839,6 @@ impl ResearchSession {
         project_root: &Path,
         topic: &str,
         config: &SessionConfig,
-        allow_pdf_web_sources: bool,
         observer: &Arc<dyn SessionObserver>,
         age_window: Option<AgeWindow>,
         web_deadline: Option<Instant>,
@@ -891,10 +870,9 @@ impl ResearchSession {
                                 as Arc<dyn crate::page_summarizer::PageSummarizer>,
                         )
                     });
-                let mut web =
-                    apply_run_web_settings(web.clone(), config, age_window, allow_pdf_web_sources)
-                        .with_sufficient_sources(config.engine.tier.sufficient_sources())
-                        .with_phase_deadline(web_deadline);
+                let mut web = apply_run_web_settings(web.clone(), config, age_window)
+                    .with_sufficient_sources(config.engine.tier.sufficient_sources())
+                    .with_phase_deadline(web_deadline);
                 // A reviewed plan is searched as approved (gap G5).
                 if let Some(queries) = approved_queries {
                     web = web.with_decomposer(Arc::new(crate::web_gatherer::FixedQueries::new(
@@ -1001,7 +979,7 @@ impl ResearchSession {
         // Run-scoped search budget (`--max-search-calls`): every engine
         // iteration draws from the same per-run pool.
         let engine_web = self.web.clone().map(|w| {
-            let w = apply_run_web_settings(w, config, age_window, config.allow_pdf_web_sources());
+            let w = apply_run_web_settings(w, config, age_window);
             let w = match search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,

@@ -204,7 +204,7 @@ This is the primary command.
   [--max-web-results N] [--max-search-calls N]
   [--max-queries N] [--chapter-count N]
   [--max-concepts N] [--max-findings N]
-  [--use-local] [--use-specs] [--use-low-relevance] [--papers] [--use-pdf]
+  [--use-local] [--use-specs] [--use-low-relevance] [--papers]
   [--oa-enable] [--no-oa] [--url-cloak]
 ```
 
@@ -363,12 +363,6 @@ Include project files and specs in the research:
 
 ```text
 /research create rust-async "Rust async patterns" --use-local --use-specs
-```
-
-Allow PDF web sources (skipped by default):
-
-```text
-/research create pdf-research "Machine learning benchmarks" --use-pdf
 ```
 
 Keep low-relevance sources that would normally be filtered:
@@ -1369,7 +1363,6 @@ These flags control the performance and resilience of the gathering phases.
 | `--max-findings N` | `research.max_findings` (20) | Output cap on the `## Findings` list. Entries are ordered most-relevant-first before truncation. `0` means unbounded. |
 | `--use-low-relevance` | off | Keep sources that would normally be filtered out as low-relevance. The pre-fetch filter matches query terms morphologically (plurals, gerunds, and derived forms such as "agentic" matching "agent" or "loops" matching "loop") and retains hits scoring Medium (35%+ term overlap) or better. |
 | `--papers` | off | Include academically-classified backends (OpenAlex) in the search sweep. Scholarly engines are excluded by default, so this flag opts them back in for academic topics. |
-| `--use-pdf` | off | Allow PDF documents from web search or `--from-url` to be captured as sources. |
 | `--oa-enable` | `research.open_access_recovery` (off) | Force open-access recovery on for this run, overriding `codemason.json`. |
 | `--no-oa` | `research.open_access_recovery` (off) | Force open-access recovery off for this run, overriding `codemason.json`. |
 | `--url-cloak` | off | Emit web source URLs as defanged plain text (`hxxps://host[.]tld/...` in a code span) in the `Sources` bullets and the `References Index` table, so automated URL scanners do not flag the document. Non-URL rows are unchanged. |
@@ -1508,8 +1501,8 @@ When a research session runs, the GUI shows progress in two places:
    width-sweep table lands (separated from the surrounding lines by a blank
    line), showing for each backend search engine how many candidates were
    `considered`, `captured`, and `excluded`, plus a breakdown of the
-   exclusion reasons: `papers` (scholarly-engine blocks - clear with `--papers`), `pdf`
-   (disabled PDF sources), `relev` (low title/snippet or post-fetch
+   exclusion reasons: `papers` (scholarly-engine blocks - clear with `--papers`),
+   `relev` (low title/snippet or post-fetch
    relevance), `short` (content below the minimum extractable length), and
    `fetch` (page fetch failures/timeouts). The `fetch` column is broken down
    further into the cause of each failed fetch: `t/o` (per-fetch timeout),
@@ -1719,6 +1712,32 @@ an item whose page was not read for either reason is "not confirmed", never
 
 ---
 
+## 13B. Source formats
+
+Every type of research reads these files from the web, whether a search finds them
+or `--from-url` names them. The `Media` column of the References Index shows the
+format.
+
+| Format | `Media` | What is read |
+|--------|---------|--------------|
+| Web page | `page` | The main text |
+| PDF | `pdf` | The text. A scan without text is skipped |
+| Markdown, plain text | `text` | The text as it is. The title is the first heading, else the file name |
+| Word (`.docx`) | `word` | Headings, paragraphs, lists and tables. Text deleted with tracked changes is left out |
+| PowerPoint (`.pptx`) | `slides` | Each slide in the order of the show, with its tables and speaker notes |
+
+The type comes from what the server says. When it says nothing useful, the start of
+the file decides, then the address. Files are read in memory: macros and embedded
+files are not opened, and links in a file are not followed. A file is skipped, with
+the reason in the progress log, when it is in the old `.doc` or `.ppt` format, has a
+password, is damaged, has no text, or is too large (16 MiB, or 64 MiB unpacked).
+
+`--from-file` reads PDF and text files, but no Word or PowerPoint files. Dates in the
+properties of a file are not used, so `--age` leaves files out, as pages without a
+date. `--use-pdf` is still accepted and does nothing: PDFs are always read.
+
+---
+
 ## 14. Open-access recovery
 
 For scholarly sources, codemason can attempt to recover a legal full-text copy
@@ -1766,7 +1785,7 @@ source text and metadata in a SQLite index. Each vault entry records:
 
 - Source URL, title, and fetch timestamp
 - Search tool and engine that discovered the source
-- Media type classifier (`page`, `pdf`, `youtube`, etc.)
+- Media type classifier (`page`, `pdf`, `youtube`, `text`, `word`, `slides`)
 - On-disk path to the raw content file
 - Blake3 hash of the body text
 - Full body text for full-text search
@@ -1881,7 +1900,6 @@ source count, and all session events as a JSON array.
     "use_specs": true,
     "use_low_relevance": false,
     "papers": false,
-    "use_pdf": false,
     "fetch_concurrency": 10,
     "fetch_timeout_secs": 30,
     "local_concurrency": 8,
@@ -2132,8 +2150,6 @@ Web search engine keys are top-level in `codemason.json`:
   failed, and whether the synthesis used the LLM or the mechanical fallback.
 - **Use `--papers`** for academic topics where scholarly results are wanted;
   they are excluded by default.
-- **Use `--use-pdf`** when PDFs are likely to contain the best evidence
-  (white papers, technical reports, academic papers).
 - **Use `--use-low-relevance`** when researching niche topics where even
   low-relevance sources may contain useful information.
 - **Use `--web-time`** to raise (or lower) the web phase deadline — by
@@ -2168,7 +2184,7 @@ Web search engine keys are top-level in `codemason.json`:
 | Very slow run | Deep depth + full tier + many sources | Use `--depth standard` or `--tier light`; reduce `--fetch-concurrently` |
 | No scholarly sources | Scholarly engines are excluded by default | Pass `--papers` to include them; check `/websearch test` for OpenAlex status |
 | OA recovery not working | Not enabled or `contact_email` missing | Pass `--oa-enable`, or set `research.open_access_recovery: true` (plus `contact_email`) in `codemason.json` |
-| PDFs skipped | `--use-pdf` not set | Add `--use-pdf` to allow PDF web sources |
+| A PDF, Word or PowerPoint file was skipped | It is in the old `.doc` or `.ppt` format, has a password, is damaged or too large, or has no text (a scan) | The progress log gives the reason. Save a copy as `.pdf`, `.docx` or text, and pass a PDF or text file with `--from-file` |
 | Pages "not allowed by the site", or "site rules not readable" | `robots.txt` or `agents.txt` closes them, or one of the two could not be read | See `CORPA-<date>.md` for the file. Save the page yourself and pass it with `--from-file` if you may use it |
 | Sources not reused on re-run | Vault threshold not met | The vault needs 3/8/15 sources (light/full/dissertation) before skipping web search |
 

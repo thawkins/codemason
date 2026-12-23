@@ -209,8 +209,8 @@ pub enum SessionEvent {
         language: String,
         /// Open-access recovery info, if applicable.
         oa_recovery: Option<Box<crate::open_access::RecoveredOpenAccess>>,
-        /// Classified content type (`"page"`, `"pdf"`, or `"youtube"`) so the
-        /// UI can aggregate captures by file type.
+        /// Classified media type: `"page"`, `"pdf"`, `"youtube"`, `"text"`,
+        /// `"word"` or `"slides"`, so the UI can aggregate captures by file type.
         media_type: String,
     },
     /// The `--from-url` primary page was fetched.
@@ -262,7 +262,7 @@ pub enum SessionEvent {
         reason: String,
     },
     /// A candidate was deliberately excluded by a gather policy (low
-    /// relevance, too-short extraction, PDFs disabled) rather than failing
+    /// relevance, too-short extraction) rather than failing
     /// on the network. Kept separate from [`SessionEvent::WebFetchFailed`]
     /// so fetch-failure counters stay meaningful in the UI.
     WebSourceExcluded {

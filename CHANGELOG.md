@@ -73,9 +73,16 @@
   rules not readable", `CORPA-<date>.md` lists both with the file, and the report names
   those given with `--from-url`. There is no option to
   turn this off. `mf_fetch` and `mf_crawl` work as before when the agent calls them.
+- Research reads PDF, Word (`.docx`), PowerPoint (`.pptx`) and Markdown files from the
+  web, in all three types. The sources list shows the format of each. Word files keep
+  their headings, lists and tables, and slides come in the order of the show with their
+  notes. A file in the old `.doc` or `.ppt` format, with a password, damaged, too large
+  or without text is skipped with that reason. `mf_fetch` reads these files too.
 
 ### Changed
 
+- Research: PDFs are always read. `--use-pdf` and `use_pdf` are still accepted and do
+  nothing, and are gone from the help, completion and the Create screen.
 - Team tools (#70): `team_approve_plan`, `team_submit_plan`,
   `team_shutdown_ack`, `team_shutdown_teammate` (disk-only path),
   `team_message`, `team_broadcast`, `team_cleanup`, `team_assign_task` and
@@ -110,6 +117,11 @@
 
 ### Fixed
 
+- Research: a page served as HTML at an address ending in `.pdf` is read as the page it
+  is, and a page whose type is written unusually, such as `text/html charset=utf-8`,
+  keeps its date.
+- Research: titles and excerpts of sources in a report are shown as plain text. Links,
+  images and HTML in them were live.
 - robots.txt rules are matched as RFC 9309 says, for `mf_fetch` and `mf_crawl` with
   `respect_robots` and for `/spec` crawls. Several groups for one agent count together,
   percent-encoded and plain characters compare as the same, a `*` or `$` written as

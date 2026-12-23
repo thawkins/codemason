@@ -109,8 +109,8 @@ pub enum Source {
         /// Page-type classification reported by the fetcher.
         #[serde(default)]
         page_type: Option<String>,
-        /// Classified media type of the source. One of `"page"`, `"pdf"`, or
-        /// `"youtube"`. Defaults to `"page"` for sources that predate this field.
+        /// Classified media type of the source. One of `"page"`, `"pdf"`,
+        /// `"youtube"`, `"text"`, `"word"` or `"slides"`. Defaults to `"page"` for sources that predate this field.
         #[serde(default = "default_media_type")]
         media_type: String,
         /// Human language detected from the page's extracted text at fetch

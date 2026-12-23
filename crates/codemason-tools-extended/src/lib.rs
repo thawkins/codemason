@@ -20,6 +20,7 @@ pub(crate) mod codeindex_utils;
 pub mod document_extract;
 pub mod http_request;
 pub mod masterfetch;
+pub mod office_text;
 pub mod pdf_common;
 pub mod pdf_read;
 pub mod pdf_write;

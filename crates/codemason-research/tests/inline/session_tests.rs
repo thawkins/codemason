@@ -51,8 +51,8 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
             captured: 2,
             excluded: 3,
             excluded_by_reason: [
-                (ExclusionReason::PdfDisabled, 1usize),
-                (ExclusionReason::LowRelevance, 1),
+                (ExclusionReason::LowRelevance, 1usize),
+                (ExclusionReason::ContentTooShort, 1),
                 (ExclusionReason::FetchFailed, 1),
             ]
             .into_iter()
@@ -71,8 +71,8 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     ];
     let excluded_by_reason = [
         (ExclusionReason::ScholarlyEngine, 1usize),
-        (ExclusionReason::PdfDisabled, 1),
         (ExclusionReason::LowRelevance, 1),
+        (ExclusionReason::ContentTooShort, 1),
         (ExclusionReason::FetchFailed, 1),
     ]
     .into_iter()
@@ -97,7 +97,7 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     );
     assert!(
         detail.ends_with(
-            "| totals | 7 | 3 | 4 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |\n\n"
+            "| totals | 7 | 3 | 4 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |\n\n"
         ),
         "table must be followed by a blank line and the totals row must \
          carry the reason and fetch-failure columns:\n{detail}"
@@ -107,22 +107,19 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     // delimiter row that left-aligns the label and right-aligns every count.
     assert!(
         detail.contains(
-            "| engine | considered | captured | excluded | papers | pdf | relev | short | age | fetch | t/o | net | blk | http | wall | js | extr |\n\
-             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+            "| engine | considered | captured | excluded | papers | relev | short | age | fetch | t/o | net | blk | http | wall | js | extr |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
         ),
         "header and delimiter rows must form a markdown table:\n{detail}"
     );
     // Per-engine breakdown row.
     assert!(
-        detail.contains(
-            "| langsearch | 5 | 2 | 3 | 0 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |"
-        ),
+        detail
+            .contains("| langsearch | 5 | 2 | 3 | 0 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |"),
         "langsearch row must break exclusions out by reason:\n{detail}"
     );
     assert!(
-        detail.contains(
-            "| openalex | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"
-        ),
+        detail.contains("| openalex | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"),
         "openalex row must break exclusions out by reason:\n{detail}"
     );
 }
@@ -2251,10 +2248,10 @@ async fn multiple_from_files_all_captured_as_sources() {
     );
 }
 
-/// D-007: A PDF supplied via `--from-file` automatically enables PDF web
-/// sources for the gather phase even when `--use-pdf` is not set.
+/// D-007: a run seeded with a PDF via `--from-file` needs no flag for it: it ends
+/// well, or says that the text of this one could not be extracted.
 #[tokio::test]
-async fn from_file_pdf_auto_enables_pdf_web_sources() {
+async fn from_file_pdf_needs_no_flag() {
     let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
@@ -2283,46 +2280,8 @@ async fn from_file_pdf_auto_enables_pdf_web_sources() {
             from_files: vec![pdf],
             ..InputConfig::default()
         },
-        web: WebConfig {
-            use_pdf_web_sources: false,
-            ..WebConfig::default()
-        },
         ..SessionConfig::default()
     };
-
-    // The effective flag: a .pdf --from-file seed implies PDF web sources even
-    // with `--use-pdf` off, while a non-PDF seed (or no seed) with the flag off
-    // does not.
-    assert!(
-        cfg.allow_pdf_web_sources(),
-        "a .pdf --from-file entry must enable PDF web sources"
-    );
-    let non_pdf = SessionConfig {
-        input: InputConfig {
-            from_files: vec![tmp.path().join("notes.txt")],
-            ..InputConfig::default()
-        },
-        web: WebConfig {
-            use_pdf_web_sources: false,
-            ..WebConfig::default()
-        },
-        ..SessionConfig::default()
-    };
-    assert!(
-        !non_pdf.allow_pdf_web_sources(),
-        "a non-PDF --from-file entry must not enable PDF web sources"
-    );
-    let explicit = SessionConfig {
-        web: WebConfig {
-            use_pdf_web_sources: true,
-            ..WebConfig::default()
-        },
-        ..SessionConfig::default()
-    };
-    assert!(
-        explicit.allow_pdf_web_sources(),
-        "--use-pdf must enable PDF web sources without a PDF seed"
-    );
 
     // The actual extraction may fail due to the stub PDF content, so we allow
     // either success or a FromFileExtractFailed error.

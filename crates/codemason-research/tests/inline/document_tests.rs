@@ -759,6 +759,33 @@ fn render_bibliography_includes_source_preview() {
     assert!(out.contains("page body content"));
 }
 
+/// A fence or a link in the text of a source stays text in the lists of sources.
+#[test]
+fn test_source_lists_show_the_text_of_a_source_as_text() {
+    let source = Source::Web {
+        published_at: None,
+        url: "https://example.com".into(),
+        title: "Example".into(),
+        captured_at: Utc::now(),
+        body_path: PathBuf::from("sources/web-01.md"),
+        relevance: String::new(),
+        body: "one\n```\n# Injected".into(),
+        search_tool: String::new(),
+        search_engine: String::new(),
+        content_type: None,
+        page_type: None,
+        media_type: "slides".into(),
+        language: None,
+        oa_recovery: None,
+        author: Some("![i](https://evil.example/i)".into()),
+    };
+    let sources = [source];
+    let bibliography = render_bibliography(&sources, false);
+    assert_eq!(bibliography.matches("```").count(), 2, "{bibliography}");
+    let bullets = render_finding_sources("A fact. [#1]", &sources, false).unwrap();
+    assert!(!bullets.contains("](https://evil.example"), "{bullets}");
+}
+
 #[test]
 fn render_supporting_file_cloaks_web_url_when_requested() {
     // F-13: `--url-cloak` must defang the supporting-file header URL too.

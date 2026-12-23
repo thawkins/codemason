@@ -43,8 +43,7 @@ impl ResearchSession {
         self.ensure_provider_available()?;
 
         let searches = Arc::new(SearchBudget::new(config.web.max_search_calls));
-        let pdf = config.allow_pdf_web_sources();
-        let web = apply_run_web_settings(web, config, state.age_window, pdf)
+        let web = apply_run_web_settings(web, config, state.age_window)
             .with_search_budget(searches.clone())
             .with_query_cache(Arc::new(SharedQueryCache::new()))
             .with_page_memo(Arc::new(PageMemo::default()));

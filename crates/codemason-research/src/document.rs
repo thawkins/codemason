@@ -32,10 +32,12 @@
 
 use crate::contradiction::ContradictionGraph;
 use crate::digest::{EvidenceDigest, TripleDraft};
-use crate::io::{ResearchIo, cloak_url, sanitize_inline};
+use crate::io::{ResearchIo, cloak_url};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
-use crate::recipe::markdown::{page_text, web_address};
+#[doc(hidden)]
+pub use crate::recipe::markdown::page_text;
+use crate::recipe::markdown::web_address;
 use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};
@@ -422,7 +424,7 @@ fn references_table(doc: &ResearchDocument) -> String {
         &doc.item.sources,
         Utc::now(),
         doc.item.url_cloak,
-        &sanitize_inline,
+        &|text| page_text(text, false),
         Some(&doc.support.site_types),
     )
 }
@@ -2203,9 +2205,9 @@ fn render_finding_sources(finding: &str, sources: &[Source], cloak_urls: bool) -
         if let Some(src) = sources.get(idx - 1) {
             any = true;
             let author = src.author().filter(|a| !a.is_empty());
-            let _ = write!(out, "- [{idx}] {}", src.title()); // INTENTIONAL: write to a String buffer is infallible
+            let _ = write!(out, "- [{idx}] {}", page_text(src.title(), false)); // INTENTIONAL: write to a String buffer is infallible
             if let Some(a) = author {
-                let _ = write!(out, " [{a}]"); // INTENTIONAL: write to a String buffer is infallible
+                let _ = write!(out, " [{}]", page_text(a, false)); // INTENTIONAL: write to a String buffer is infallible
             }
             // `--url-cloak`: defang web URLs so this bullet carries them as
             // plain text rather than a clickable link.
@@ -3073,7 +3075,7 @@ pub fn render_bibliography(sources: &[Source], cloak_urls: bool) -> String {
         } else {
             source.path_or_url().to_string()
         };
-        let title = source.title();
+        let title = page_text(source.title(), false);
         let captured = source.captured_at().to_rfc3339();
         let _ = write!(
             // INTENTIONAL: write to a String buffer is infallible
@@ -3098,6 +3100,7 @@ pub fn render_bibliography(sources: &[Source], cloak_urls: bool) -> String {
             } else {
                 body.to_string()
             };
+            let preview = neutralise_fenced_body(&preview);
             if !preview.is_empty() {
                 out.push_str("- **Preview:**\n\n  ```text\n  ");
                 out.push_str(&preview.replace('\n', "\n  "));

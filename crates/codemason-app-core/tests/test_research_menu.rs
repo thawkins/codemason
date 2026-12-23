@@ -64,7 +64,6 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--use-specs",
         "--use-low-relevance",
         "--papers",
-        "--use-pdf",
         "--oa-enable",
         "--summarization-model",
         "--research-model",
@@ -281,7 +280,6 @@ fn test_every_option_reaches_the_command_it_names() {
     create.set_on("--use-specs", true);
     create.set_on("--use-low-relevance", true);
     create.set_on("--papers", true);
-    create.set_on("--use-pdf", true);
     create.set_tri("--oa-enable", Some(false));
     create.set_on("--clarify", true);
     create.set_on("--evaluate", true);
@@ -362,7 +360,7 @@ fn test_every_option_reaches_the_command_it_names() {
     );
     // A switch is on, and the open-access choice is the answer that was picked
     // rather than the configuration's.
-    assert!(use_local && use_specs && use_low_relevance && papers && use_pdf);
+    assert!(use_local && use_specs && use_low_relevance && papers && !use_pdf);
     assert!(evaluate && url_cloak);
     assert_eq!(clarify, Some(true));
     assert_eq!(oa_recovery, Some(false));

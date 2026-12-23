@@ -461,13 +461,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         kind: Kind::Switch,
     },
     OptionSpec {
-        flag: "--use-pdf",
-        label: "Use PDFs",
-        hint: "Enable PDF extraction",
-        group: GROUP_SOURCES,
-        kind: Kind::Switch,
-    },
-    OptionSpec {
         flag: "--oa-enable",
         label: "Open-access recovery",
         hint: "Leave it to the configuration, or force it on or off for this run",
@@ -991,7 +984,8 @@ impl ResearchCreate {
             use_specs: self.is_on("--use-specs"),
             use_low_relevance: self.is_on("--use-low-relevance"),
             papers: self.is_on("--papers"),
-            use_pdf: self.is_on("--use-pdf"),
+            // PDFs are always read.
+            use_pdf: false,
             oa_recovery: self.tri("--oa-enable"),
             fetch_timeout_secs: self.number("--fetch-timeout-secs")?,
             web_phase_timeout_secs: self.number("--web-phase-timeout-secs")?,

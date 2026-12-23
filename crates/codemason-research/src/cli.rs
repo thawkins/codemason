@@ -134,10 +134,8 @@ pub enum ResearchCliCommand {
         /// the web-gathering phase. Scholarly engines are excluded by default;
         /// this flag opts back in so their hits are captured.
         papers: bool,
-        /// `--use-pdf` - allow PDF documents returned by web search or
-        /// `--from-url` to be captured as sources. By default PDF web sources
-        /// are skipped because they require extra extraction time and are often
-        /// paywalled or large.
+        /// `--use-pdf` - does nothing, and is accepted for commands written when
+        /// PDFs were read only with it.
         use_pdf: bool,
         /// `--oa-enable` / `--no-oa` - per-run open-access recovery override.
         /// `Some(true)` forces OA recovery on, `Some(false)` forces it off, and
@@ -1508,7 +1506,6 @@ Expert options:
   --use-specs                                        Include spec documents as sources
   --use-low-relevance                                Keep low-relevance web hits
   --papers                                           Include scholarly-paper engines (excluded by default)
-  --use-pdf                                          Enable PDF extraction
   --oa-enable                                        Force open-access recovery on
   --no-oa                                            Force open-access recovery off
   --url-cloak                                        Emit source URLs as defanged plain text
@@ -1663,7 +1660,6 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--use-specs",
     "--use-low-relevance",
     "--papers",
-    "--use-pdf",
     "--oa-enable",
     "--no-oa",
     "--clarify",

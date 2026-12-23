@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::super::MASTERFETCH_VERSION;
 use super::super::cache::{CacheKey, ContentCache};
 use super::super::envelope::build_envelope;
-use super::super::extractor::{ExtractOptions, OutputFormat, extract};
+use super::super::extractor::{ExtractOptions, OutputFormat, extract, is_html};
 use super::super::focus::focus_content;
 use super::super::http::send_page_with_way;
 use super::super::language::detect_language;
@@ -30,14 +30,21 @@ use super::super::pdf::{extract_pdf_text, extract_pdf_title};
 use super::super::robots::{DEFAULT_USER_AGENT, RobotsChecker};
 use super::super::security::validate_url;
 use super::super::site_rules::{PAGE_HEAD_BYTES, SiteVisit};
+use super::super::source_format::{
+    MARKDOWN_TYPE, PLAIN_TYPE, SourceFormat, detect, document_page_type, file_name, first_heading,
+    office_type,
+};
 use super::super::urlnorm::normalise_url;
 use super::super::youtube::{
     extract_transcript_from_watch_page, fallback_title_from_html, is_youtube_url,
 };
+use crate::masterfetch::PageMetadata;
+use crate::office_text::{OfficeError, OfficeKind, OfficeText, office_text};
 use crate::{Tool, ToolContext, ToolOutput};
 use codemason_types::strutil::truncate_bytes_no_ellipsis;
 
-/// Fetch any URL or PDF with automatic content extraction and envelope signals.
+/// Fetch any URL with automatic content extraction and envelope signals: a page, a
+/// PDF, a Word or PowerPoint file, or Markdown and other text.
 ///
 /// HTTP-first with graceful degradation: anti-bot-protected pages return honest
 /// `content_ok=false` with actionable `next_action` guidance. Supports bulk
@@ -77,7 +84,8 @@ impl Tool for MfFetchTool {
     }
 
     fn description(&self) -> &'static str {
-        "Fetch any URL or PDF with automatic content extraction. Required \
+        "Fetch any URL with automatic content extraction: web pages, PDF, Word \
+             (.docx) and PowerPoint (.pptx) files, Markdown and plain text. Required \
              parameter: 'url' (single) or 'urls' (array) - at least one URL must be \
              provided. Optional 'format' (markdown/html/text/raw, default markdown), \
              'css_selector' scope narrowing, 'focus' BM25 query, 'max_content_chars', \
@@ -333,12 +341,11 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     };
 
     let status = response.status().as_u16();
-    let content_type = response
+    let sent_type = response
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("text/html")
-        .to_string();
+        .map(str::to_string);
 
     // SEC-tools-extended-006 (SECTASKS T-033): bound the body *while* reading.
     // `response.text()`/`bytes()` buffered the whole (transparently
@@ -350,15 +357,11 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
             url,
             status,
             &format!(
-                "response declares {declared} bytes, over the {MAX_FETCH_BODY_BYTES} byte cap"
+                "too large to read: the response declares {declared} bytes, over the \
+                 {MAX_FETCH_BODY_BYTES} byte cap"
             ),
         );
     }
-
-    let is_pdf = content_type
-        .to_ascii_lowercase()
-        .contains("application/pdf")
-        || url.to_ascii_lowercase().ends_with(".pdf");
 
     let is_youtube = is_youtube_url(url);
 
@@ -369,23 +372,62 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
                 return fetch_error_output(url, status, &e);
             }
         };
-    let _ = is_youtube; // INTENTIONAL: parameter retained for API stability
 
-    if is_pdf {
-        return pdf_tool_output(url, status, &content_type, &body_bytes, params).await;
-    }
-
-    let body = String::from_utf8_lossy(&body_bytes).into_owned();
+    let mut addresses: Vec<&str> = way.last().map(String::as_str).into_iter().collect();
+    addresses.push(url);
+    let format = detect(sent_type.as_deref(), &addresses, &body_bytes);
+    let mut content_type = sent_type.unwrap_or_else(|| "text/html".to_string());
+    // A page or a text can do without its end, a file cannot.
+    let is_cut = body_bytes.len() > MAX_FETCH_BODY_BYTES;
+    let total_size_bytes = body_bytes.len();
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let (body, document_title) = match format {
+        SourceFormat::Pdf | SourceFormat::Office if is_cut => {
+            let reason = OfficeError::TooLarge.to_string();
+            return document_error_output(url, status, &content_type, &reason);
+        }
+        SourceFormat::Pdf => {
+            return pdf_tool_output(url, status, &content_type, &body_bytes, params).await;
+        }
+        SourceFormat::Office => match read_office(body_bytes).await {
+            Ok((kind, document)) => {
+                content_type = office_type(kind).to_string();
+                (document.markdown, document.title)
+            }
+            Err(reason) => return document_error_output(url, status, &content_type, &reason),
+        },
+        SourceFormat::Markdown | SourceFormat::Plain => {
+            if document_page_type(&content_type).is_none() {
+                let is_markdown = format == SourceFormat::Markdown;
+                let kind = if is_markdown {
+                    MARKDOWN_TYPE
+                } else {
+                    PLAIN_TYPE
+                };
+                content_type = kind.to_string();
+            }
+            let body = text(&body_bytes);
+            let title = first_heading(&body);
+            (body, title)
+        }
+        SourceFormat::Html => {
+            if !is_html(&content_type) {
+                content_type = "text/html".to_string();
+            }
+            (text(&body_bytes), None)
+        }
+        SourceFormat::Other => (text(&body_bytes), None),
+    };
+    // What a document has in it that looks like HTML says nothing about it.
+    let document = document_page_type(&content_type);
+    let html = if document.is_some() { "" } else { &body };
     if let Some(visit) = &visit {
         visit.keep_html(status, &content_type, &body);
     }
-    let is_youtube = is_youtube_url(url);
 
-    if is_youtube {
+    if is_youtube && document.is_none() {
         return youtube_tool_output(url, status, &content_type, &body).await;
     }
-
-    let total_size_bytes = body.len();
 
     // Build extraction options.
     // To support `offset`, extract enough content so we can slice from the
@@ -426,7 +468,14 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     };
 
     // FR-006: structured metadata.
-    let mut metadata = extract_metadata(&body);
+    let mut metadata = if document.is_some() {
+        PageMetadata {
+            title: document_title.or_else(|| addresses.iter().find_map(|at| file_name(at))),
+            ..PageMetadata::default()
+        }
+    } else {
+        extract_metadata(html)
+    };
     // Detect the human language of the extracted text so downstream consumers
     // (e.g. the research References Index) can report it. Best-effort: empty
     // or non-linguistic content leaves the field as `None`.
@@ -434,14 +483,14 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
 
     // FR-007: outgoing link classification.
     let links = if params.include_links {
-        classify_links(&body, url, &metadata)
+        classify_links(html, url, &metadata)
     } else {
         Default::default()
     };
 
     // FR-003 / FR-029 / FR-030: envelope signals.
     let content_ok = !display_content.trim().is_empty();
-    let mut envelope = build_envelope(&body, url, &metadata, content_ok, total_extracted_chars);
+    let mut envelope = build_envelope(html, url, &metadata, content_ok, total_extracted_chars);
     if envelope.summary.is_empty() {
         envelope.summary = extract_result
             .title
@@ -449,6 +498,8 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
             .or_else(|| metadata.title.clone())
             .unwrap_or_default();
     }
+
+    let page_type = document.map_or_else(|| envelope.page_type.to_string(), str::to_string);
 
     let duration_ms = start.elapsed().as_millis() as u64;
     let fetcher_used = "http";
@@ -493,8 +544,7 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     }
 
     let content = format!(
-        "mf_fetch: {url}\nStatus: {status}\nContent type: {content_type}\nPage type: {page_type}\nContent OK: {content_ok}\nFetcher: {fetcher_used}\n\n{display_content}",
-        page_type = envelope.page_type,
+        "mf_fetch: {url}\nStatus: {status}\nContent type: {content_type}\nPage type: {page_type}\nContent OK: {content_ok}\nFetcher: {fetcher_used}\n\n{display_content}"
     );
 
     let mut metadata_json = json!({
@@ -502,7 +552,7 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
         "final_url": normalised_url,
         "status": status,
         "content_ok": content_ok,
-        "page_type": envelope.page_type.to_string(),
+        "page_type": page_type,
         "source_type": envelope.source_type.to_string(),
         "is_official": envelope.is_official,
         "content_age_days": envelope.content_age_days,
@@ -522,6 +572,9 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
         "version": MASTERFETCH_VERSION,
     });
 
+    if document.is_some() {
+        metadata_json["content_type"] = json!(content_type);
+    }
     if let Some(obj) = metadata_json.as_object_mut()
         && params.include_links
     {
@@ -560,7 +613,13 @@ async fn pdf_tool_output(
     {
         Ok(Ok(text)) => text,
         Ok(Err(e)) => {
-            return pdf_error_output(url, status, &e.to_string());
+            let has_password = format!("{e:#}").contains("password");
+            let reason = if has_password {
+                OfficeError::Password.to_string()
+            } else {
+                e.to_string()
+            };
+            return pdf_error_output(url, status, &reason);
         }
         Err(e) => {
             return pdf_error_output(url, status, &format!("PDF extraction task panicked: {e}"));
@@ -625,13 +684,42 @@ async fn pdf_tool_output(
     }
 }
 
-/// Build a `ToolOutput` when PDF text extraction fails.
 /// Maximum bytes buffered from one `mf_fetch` response.
 ///
 /// SEC-tools-extended-006 (SECTASKS T-033): 16 MiB of decompressed content is
 /// far above any legitimate page or PDF and bounds the per-request footprint.
 const MAX_FETCH_BODY_BYTES: usize = crate::masterfetch::http::MAX_RESPONSE_BODY_BYTES;
 
+/// Read an Office file on a thread for blocking work. A caller that stops waiting
+/// leaves work behind, which the limits of [`crate::office_text`] bound.
+///
+/// # Errors
+/// The reason that the file gives no text, for the user.
+async fn read_office(bytes: Vec<u8>) -> Result<(OfficeKind, OfficeText), String> {
+    let read = move || codemason_types::panic_guard::run(|| office_text(&bytes));
+    match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(read)) => read.map_err(|e| e.to_string()),
+        // A panic in the reader of the package or of its XML.
+        Ok(Err(_)) | Err(_) => Err(OfficeError::Damaged.to_string()),
+    }
+}
+
+/// Build a `ToolOutput` for a file that cannot be read, with the `reason`.
+fn document_error_output(url: &str, status: u16, content_type: &str, reason: &str) -> ToolOutput {
+    let mut output = fetch_error_output(url, status, reason);
+    if let Some(metadata) = &mut output.metadata {
+        metadata["page_type"] = json!("document");
+        metadata["content_type"] = json!(content_type);
+        metadata["next_action"] = json!("try a different URL");
+        metadata["fetcher_used"] = json!("http");
+    }
+    output.content = format!(
+        "mf_fetch: {url}\nStatus: {status}\nContent type: {content_type}\nPage type: document\nContent OK: false\nFetcher: http\n\n[The file was not read: {reason}]"
+    );
+    output
+}
+
+/// Build a `ToolOutput` when PDF text extraction fails.
 fn pdf_error_output(url: &str, status: u16, error: &str) -> ToolOutput {
     ToolOutput {
         content: format!(
@@ -899,10 +987,9 @@ fn cached_output(
         .as_ref()
         .and_then(|m| m.title.as_deref())
         .filter(|t| !t.is_empty());
-    let restored_page_type = entry
-        .metadata
-        .as_ref()
-        .and_then(|m| m.og_type.as_deref())
+    let document = document_page_type(&entry.content_type);
+    let restored_page_type = document
+        .or_else(|| entry.metadata.as_ref()?.og_type.as_deref())
         .or_else(|| {
             // Best-guess page type from the stored content_type so PDF/YouTube
             // cache hits still report the right media kind.
@@ -950,6 +1037,9 @@ fn cached_output(
         "version": MASTERFETCH_VERSION,
     });
 
+    if document.is_some() {
+        metadata["content_type"] = json!(entry.content_type);
+    }
     if include_links && let Some(obj) = metadata.as_object_mut() {
         obj.insert("links".to_string(), json!({}));
     }

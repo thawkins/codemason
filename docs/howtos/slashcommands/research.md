@@ -112,7 +112,6 @@ step reports as a `title` `RunStep` event.
 | `--use-specs` | Include spec documents as sources. |
 | `--use-low-relevance` | Keep low-relevance hits. |
 | `--papers` | Include scholarly-paper engines (OpenAlex) in the search sweep. Excluded by default. |
-| `--use-pdf` | Enable PDF extraction. |
 | `--clarify` / `--no-clarify` | Force on or off the clarification stage. Off by default. |
 | `--evaluate` | Enable evaluation scoring of findings. |
 | `--url-cloak` | Emit web source URLs as defanged plain text (`hxxps://host[.]tld/...` in a code span) in the `Sources` bullets and `References Index` table. Off by default. |

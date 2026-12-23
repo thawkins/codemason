@@ -233,9 +233,8 @@ pub enum ResearchCommands {
         /// opts back in for academic topics.
         #[arg(long)]
         papers: bool,
-        /// Allow PDF documents from web search or --from-urls to be captured
-        /// as sources. By default PDF web sources are skipped.
-        #[arg(long, hide_short_help = true)]
+        /// Does nothing: PDFs are always read. Accepted for older commands.
+        #[arg(long, hide = true)]
         use_pdf: bool,
         /// Force open-access recovery on for this run. Overrides
         /// `research.open_access_recovery` in codemason.json.

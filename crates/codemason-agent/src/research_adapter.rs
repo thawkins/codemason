@@ -918,9 +918,38 @@ impl AgentWebFetchTool {
         // the `readability-rs` crate. Pages where readability failed - and the
         // fetch tool silently fell back to html2text / raw tag-stripping - are
         // rejected so fallback-extracted noise never enters the research
-        // corpus. PDFs and YouTube transcripts bypass readability entirely by
-        // design, so they are exempt from the check.
+        // corpus. PDFs, Office files, text and YouTube transcripts bypass
+        // readability entirely by design, so they are exempt from the check.
+        //
+        // A file whose first bytes the legacy tool gives as text is no text.
+        if !is_mf_fetch && body.starts_with("%PDF-") {
+            let why = "the file is a PDF, which the webfetch tool cannot read";
+            return Err(FetchFailure::new(FetchFailureKind::Extraction, why).into());
+        }
+        // `mf_fetch` names the type of a document only. All else counts as a page,
+        // also at an address that ends in `.pdf`.
+        let content_type = match page_type.as_deref() {
+            Some("pdf") if content_type.is_some() => Some("application/pdf".to_string()),
+            _ if is_mf_fetch || visit.html().is_some() => {
+                content_type.or_else(|| Some("text/html".to_string()))
+            }
+            _ => content_type,
+        };
         let media_kind = codemason_research::classify_web_source(&url, content_type.as_deref());
+        // The text of a file is all there is to it, so an error status is not
+        // seen from it as it is from the text of a page.
+        if let Some(status) = output
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("status"))
+            .and_then(serde_json::Value::as_u64)
+            && status >= 400
+            && media_kind != codemason_research::WebSourceKind::Page
+            && media_kind != codemason_research::WebSourceKind::YouTube
+        {
+            let why = format!("the site answered with HTTP status {status}");
+            return Err(FetchFailure::new(FetchFailureKind::HttpStatus, why).into());
+        }
         // The readability chain only runs for HTML bodies (`extract()` returns
         // non-HTML content types unchanged). For those, the body IS the
         // document content - e.g. `text/plain` served by
@@ -1025,7 +1054,11 @@ fn fetch_failure(page_type: Option<&str>, error: &str) -> FetchFailure {
                 FetchFailureKind::Timeout
             } else if m.contains("ssrf") || m.contains("robots.txt") {
                 FetchFailureKind::SecurityBlocked
-            } else if m.contains("extraction") || m.contains("content_ok") {
+            } else if m.contains("extraction")
+                || m.contains("content_ok")
+                || m.contains("too large to read")
+                || matches!(page_type, Some("pdf" | "document" | "text"))
+            {
                 FetchFailureKind::Extraction
             } else if let Some(status) = first_http_status(&m)
                 && status >= 400
