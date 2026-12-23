@@ -1405,6 +1405,33 @@ fn an_arrow_goes_to_the_next_card_and_selects_it() {
 }
 
 #[test]
+fn a_card_taken_with_the_mouse_gets_the_focus_of_another_card() {
+    for by in [vec2(30.0, 40.0), vec2(0.0, 0.0)] {
+        let mut rig = open_with(&cross());
+        rig.tab_to(Role::Button, &card_of("mid"));
+        let from = rig.card(&card_of("right")).center();
+        rig.drag(from, from + by);
+        // Longer than a click.
+        rig.harness.run_steps(90);
+        rig.harness.drop_at(from + by);
+        rig.harness.run_steps(3);
+        rig.assert_on_card("right", "the mouse");
+        rig.press(Key::Delete);
+        assert_eq!(rig.steps(), ["down", "left", "mid", "up"]);
+    }
+
+    // The list keeps the focus, as it shows the selected step itself.
+    let mut rig = open_with(&cross());
+    rig.tab_to(Role::ListBox, STEPS_LABEL);
+    let from = rig.card(&card_of("right")).center();
+    rig.drag(from, from + vec2(30.0, 40.0));
+    rig.harness.drop_at(from + vec2(30.0, 40.0));
+    rig.harness.run_steps(3);
+    assert_eq!(rig.selected(), &Selection::Step("right".to_string()));
+    assert!(rig.list_has_focus());
+}
+
+#[test]
 fn keys_right_after_the_focus_moved_act_on_the_new_card() {
     const NONE: Modifiers = Modifiers::NONE;
     let shift_tab = (Modifiers::SHIFT, Key::Tab);

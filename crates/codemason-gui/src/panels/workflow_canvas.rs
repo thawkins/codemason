@@ -504,6 +504,20 @@ impl Content<'_> {
             to_window,
         };
 
+        // The release selects the card. When another one has the keyboard, that
+        // goes along: the keys act on the selected step.
+        if canvas.exits.is_some()
+            && shown.event.is_some()
+            && let Some(Drag { held, widget, .. }) = &drag
+            && matches!(held, Held::Card { .. })
+        {
+            ui.memory_mut(|m| {
+                if self.last_focused.is_some() && m.focused() == self.last_focused {
+                    m.request_focus(*widget);
+                }
+            });
+        }
+
         routes.draw(ui, self.palette, canvas.selected_link, moved);
         self.show_cards(ui, moved, &mut shown);
         self.show_ports(ui, moved, &mut shown);
