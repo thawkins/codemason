@@ -152,6 +152,14 @@ fn open() -> Rig {
     open_with(&flow())
 }
 
+/// A runtime that reads and writes one file at a time, so that a test can hold
+/// this up.
+fn one_file_at_a_time() -> tokio::runtime::Runtime {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    let runtime = runtime.enable_all().max_blocking_threads(1).build();
+    runtime.expect("tokio runtime")
+}
+
 /// [`rig_beside`] with the workflow [`flow`] open.
 fn open_beside() -> Rig {
     open_in(
@@ -1715,12 +1723,7 @@ fn opening_does_not_take_the_keyboard_from_someone_who_went_on() {
         "focuses",
         "sidebar",
     ] {
-        // Files are read one at a time, so that the test can hold them up.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .max_blocking_threads(1)
-            .build();
-        let mut rig = rig_beside(runtime.expect("tokio runtime"));
+        let mut rig = rig_beside(one_file_at_a_time());
         rig.show_sessions();
         rig.harness
             .get_by_role_and_label(Role::Button, "Collapse all expanded blocks")
@@ -1792,7 +1795,7 @@ fn an_opened_editor_gets_the_keyboard_after_a_dialog_and_from_the_sidebar() {
 
 #[test]
 fn a_question_takes_the_keyboard_only_from_someone_who_asked() {
-    let mut rig = open_beside();
+    let mut rig = open_in(rig_beside(one_file_at_a_time()), &flow());
     rig.click(ADD_AGENT);
     rig.run_command("/quit");
     rig.harness.run_steps(3);
@@ -1825,10 +1828,14 @@ fn a_question_takes_the_keyboard_only_from_someone_who_asked() {
 
     // The save finds another text in the file after the person has gone on.
     rig.write("flow", "{}");
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    rig.runtime.spawn_blocking(move || wait.recv());
     rig.push(&[(CTRL, Key::S)]);
     rig.harness.step();
     let at = rig.node_rect(Role::Log, "Messages").center();
     rig.press_at(at);
+    assert!(rig.app().workflow_editor.question.is_none());
+    drop(go_on);
     rig.settle();
     assert!(rig.app().workflow_editor.question.is_some());
     let before = rig.app().session.input.clone();
