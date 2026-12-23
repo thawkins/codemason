@@ -1348,6 +1348,144 @@ async fn test_a_long_crawl_delay_leaves_out_the_metadata_request() {
     assert!(log.lock().unwrap().is_empty());
 }
 
+/// A site on localhost that asks for `delay` seconds between pages. `/page/..` is
+/// an article whose date is only in its text. The page requests are logged.
+async fn site_with_a_crawl_delay(delay: u32) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::http::StatusCode;
+    use axum::response::{Html, IntoResponse};
+    // SAFETY: the callers are `#[serial]`.
+    unsafe { std::env::set_var("CODEMASON_TOOLS_EXTENDED_TEST_NO_SSRF", "1") };
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = log.clone();
+    let router = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let path = uri.path().to_string();
+        if path.starts_with("/page/") {
+            requests.lock().unwrap().push(path.clone());
+        }
+        async move {
+            if path == "/robots.txt" {
+                format!("User-agent: *\nCrawl-delay: {delay}\n").into_response()
+            } else if path.starts_with("/page/") {
+                let words = "The text of the page, which has a number of words. ".repeat(20);
+                Html(format!(
+                    "<html><head><title>A page</title></head><body><article>\
+                     <time datetime=\"2020-03-04T00:00:00Z\">4 March</time>\
+                     <p>{words}</p></article></body></html>"
+                ))
+                .into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (base, log)
+}
+
+/// The adapter of a new run with the agent's own `mf_fetch`, whose cache is in
+/// `dir`.
+fn run_fetcher(dir: &tempfile::TempDir) -> AgentWebFetchTool {
+    let mut ctx = test_tool_context();
+    ctx.working_dir = dir.path().to_path_buf();
+    AgentWebFetchTool {
+        rules: Arc::new(SiteRules::new()),
+        tool: crate::tool::create_default_registry()
+            .get("mf_fetch")
+            .unwrap(),
+        ctx,
+        legacy_verifier: None,
+    }
+}
+
+/// Finds every address with every search.
+struct Finds(Vec<String>);
+
+#[async_trait::async_trait]
+impl WebSearchTool for Finds {
+    async fn search(&self, query: &str, max: usize) -> Result<Vec<WebSearchHit>> {
+        let hits = self.0.iter().take(max).map(|url| WebSearchHit {
+            url: url.clone(),
+            title: query.into(),
+            snippet: query.into(),
+            matched_query: query.into(),
+            search_tool: String::new(),
+            search_engine: String::new(),
+            author: None,
+        });
+        Ok(hits.collect())
+    }
+}
+
+/// Five pages without a date in their head, at 0, 10, 20, 30 and 40 seconds. A
+/// request for the date, in a turn of its own, would keep all of them past the
+/// deadline.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial]
+async fn test_pages_read_from_a_site_with_a_crawl_delay_are_captured() {
+    let (site, log) = site_with_a_crawl_delay(10).await;
+    let pages: Vec<_> = (1..=5).map(|n| format!("{site}/page/{n}")).collect();
+    let dir = target_temp::test_temp_dir().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let web = WebGatherer::new(Arc::new(Finds(pages)), Arc::new(run_fetcher(&dir)))
+        .with_keep_low_relevance(true)
+        .with_phase_deadline(Some(deadline));
+    let sources = web.gather("pages", 5).await.unwrap();
+    assert_eq!(log.lock().unwrap().len(), 5, "one request a page");
+    assert_eq!(sources.len(), 5, "every page read is captured");
+}
+
+/// The date in the page's text comes from the request that read the page. It is
+/// known in a later run too, which has the page from the cache.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial]
+async fn test_the_date_of_a_page_takes_no_second_request() {
+    for delay in [0, 10, 60] {
+        let (site, log) = site_with_a_crawl_delay(delay).await;
+        let dir = target_temp::test_temp_dir().unwrap();
+        for run in 1..=2 {
+            let page = run_fetcher(&dir).fetch(&format!("{site}/page/1")).await;
+            let date = page.unwrap().published_at.map(|date| date.to_rfc3339());
+            assert_eq!(
+                date.as_deref(),
+                Some("2020-03-04T00:00:00+00:00"),
+                "run {run}, delay {delay}"
+            );
+        }
+        assert_eq!(*log.lock().unwrap(), ["/page/1"], "delay {delay}");
+    }
+}
+
+/// `webfetch` does not say how it got the text, so the HTML is looked at again.
+/// That takes no second request either.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial]
+async fn test_a_page_of_the_legacy_tool_takes_no_second_request() {
+    let (site, log) = site_with_a_crawl_delay(10).await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let mut fetcher = run_fetcher(&dir);
+    fetcher.tool = crate::tool::create_default_registry()
+        .get("webfetch")
+        .unwrap();
+    let page = fetcher.fetch(&format!("{site}/page/1")).await.unwrap();
+    assert!(page.published_at.is_some());
+    assert_eq!(*log.lock().unwrap(), ["/page/1"]);
+}
+
+/// A tool that does not hand over the page's HTML: its site is not asked again
+/// when it has any `Crawl-delay`.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_a_short_crawl_delay_leaves_out_the_metadata_request() {
+    let (site, log) = site_with_a_private_page("").await;
+    let robots = format!("{site}/robots.txt");
+    let rules = site_rules(&[(&robots, "User-agent: *\nCrawl-delay: 1\n")]);
+    let page = undated_fetcher(rules).fetch(&format!("{site}/open")).await;
+    assert_eq!(page.unwrap().published_at, None);
+    assert!(log.lock().unwrap().is_empty());
+}
+
 /// A page the user named is exempt from `ai-use=n`, and one a search found is
 /// not.
 #[tokio::test]

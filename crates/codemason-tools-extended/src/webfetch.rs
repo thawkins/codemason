@@ -193,6 +193,9 @@ impl Tool for WebFetchTool {
             }
         }
         let body = String::from_utf8_lossy(&body_bytes).into_owned();
+        if let Some(visit) = crate::masterfetch::site_rules::SiteVisit::current() {
+            visit.keep_html(status, &content_type, &body);
+        }
         // Note: the body is deliberately NOT truncated to `max_length` here.
         // The M-015 streaming cap (`max_length` + 256 KiB headroom) bounds the
         // download, and giving readability/html2text the full headroom avoids

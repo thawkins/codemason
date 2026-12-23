@@ -865,6 +865,39 @@ async fn test_a_page_cached_by_an_earlier_run_is_held_to_new_rules() {
     assert_eq!(site.requests(), ["/page"]);
 }
 
+/// The rules of every address on the way to a cached page hold in a later run.
+#[tokio::test]
+async fn test_a_cached_redirect_is_held_to_the_rules_of_the_whole_way() {
+    let _env_lock = crate::global_env_lock();
+    let site = Site::start(vec![("/a", to("/b")), ("/b", to("/c")), ("/c", article())]).await;
+    let (_dir, ctx) = ctx();
+    let url = site.url("/a");
+    let robots = site.url("/robots.txt");
+    let read = async |text: &str| {
+        let visit = rules(&[(&robots, text)]).visit(false, FetchSlot::alone());
+        let output = visit.scope(mf_fetch(&url, &ctx)).await;
+        let refusal = visit.refusal().map(|refusal| refusal.to_string());
+        assert_eq!(error_of(&output).is_some(), refusal.is_some());
+        refusal
+    };
+    assert_eq!(read("").await, None);
+    let way = ["/a", "/b", "/c"];
+    assert_eq!(site.requests(), way);
+    // From the cache.
+    assert_eq!(read("").await, None);
+    assert_eq!(site.requests(), way);
+    let led = "it leads to another page: not allowed by the site's robots.txt";
+    for (closed, refusal) in [
+        ("/a", "not allowed by the site's robots.txt"),
+        ("/b", led),
+        ("/c", led),
+    ] {
+        let text = format!("User-agent: *\nDisallow: {closed}\n");
+        assert_eq!(read(&text).await.as_deref(), Some(refusal), "{closed}");
+    }
+    assert_eq!(site.requests(), way);
+}
+
 #[tokio::test]
 async fn test_mf_fetch_keeps_its_default() {
     let _env_lock = crate::global_env_lock();

@@ -101,6 +101,8 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 ctor = { workspace = true }
+# The paused clock, for tests that wait.
+tokio = { workspace = true, features = ["test-util"] }
 # The loopback escape hatch of the SSRF guard, for the tests that read pages from
 # a stub server. It also needs an environment variable, and no build of a binary
 # has it.

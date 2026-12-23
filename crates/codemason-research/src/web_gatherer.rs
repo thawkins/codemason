@@ -1330,6 +1330,9 @@ pub struct WebGatherer {
     query_cache: Option<Arc<SharedQueryCache>>,
     /// Optional shared page memo: a page it holds is not fetched again.
     page_memo: Option<Arc<PageMemo>>,
+    /// The pages read without a memo, for a site that refuses a second read.
+    /// Shared by all clones.
+    read_pages: Arc<PageMemo>,
     /// The pages of `--from-url`, by [`crate::source::canonical_url`].
     named_pages: Arc<HashSet<String>>,
     /// The pages that sites did not allow. Shared by all clones.
@@ -1410,6 +1413,7 @@ impl WebGatherer {
             page_memo: None,
             named_pages: Arc::default(),
             refused_pages: RefusedPages::default(),
+            read_pages: Arc::default(),
             provider_stats: None,
             volume_cap: None,
             age_window: None,
@@ -1805,6 +1809,13 @@ impl WebGatherer {
         self
     }
 
+    /// Start a run with this gatherer and its clones: forget the pages that the
+    /// last one read or was refused.
+    pub(crate) fn start_run(&self) {
+        self.refused_pages.reset(Vec::new());
+        self.read_pages.clear();
+    }
+
     /// The pages that this gatherer and its clones did not read because their
     /// sites do not allow it.
     #[must_use]
@@ -1845,7 +1856,20 @@ impl WebGatherer {
             Ok(page)
         };
         let Some(memo) = self.page_memo.as_deref() else {
-            return fetched.await;
+            let page = fetched.await;
+            return match page {
+                Ok(page) => {
+                    self.read_pages.keep(url, &page);
+                    self.refused_pages.remove(url);
+                    Ok(page)
+                }
+                // A site with a long `Crawl-delay` lets one page be read. Met
+                // again, that page was read and is not a refused one.
+                Err(error) if RefusalKind::of(&error).is_some() => {
+                    self.read_pages.get(url).ok_or(error)
+                }
+                Err(error) => Err(error),
+            };
         };
         let mut page = std::pin::pin!(memo.get_or_fetch(url, fetched));
         let page = match futures::poll!(page.as_mut()) {

@@ -1301,8 +1301,8 @@ page body (via readability extraction), falling back to the page title, then
 the URL.
 
 A seed page that its site's `robots.txt` or `agents.txt` does not allow is left
-out, as is one of a site where such a file could not be read, and the report says so. The run ends only when nothing else gives it a
-topic.
+out, as is one of a site where such a file could not be read, and the report
+says so. The run ends only when nothing else gives it a topic.
 
 ### 8.2 Seed from a local file
 

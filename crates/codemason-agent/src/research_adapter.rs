@@ -35,7 +35,7 @@ use codemason_research::{
 };
 use codemason_tools_extended::masterfetch::fetch_slots::FetchSlot;
 use codemason_tools_extended::masterfetch::security::validate_url;
-use codemason_tools_extended::masterfetch::site_rules::{MAX_CRAWL_DELAY, SiteRules, SiteVisit};
+use codemason_tools_extended::masterfetch::site_rules::{PAGE_HEAD_BYTES, SiteRules, SiteVisit};
 #[cfg(test)]
 use codemason_tools_extended::masterfetch::site_rules::{RuleReader, RuleText};
 
@@ -721,12 +721,6 @@ struct AgentWebFetchTool {
     legacy_verifier: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
-/// Maximum number of bytes of raw HTML to download when extracting page
-/// metadata. Author and publication-date metadata live in the page `<head>`,
-/// which is always near the start of the document, so a small cap is plenty
-/// and keeps the extra request cheap.
-const HEAD_METADATA_MAX_HTML_BYTES: usize = 64 * 1024;
-
 /// User-Agent used for the supplementary raw-HTML fetch performed to extract
 /// page metadata. Mirrors the one used by the `webfetch` tool.
 const HEAD_METADATA_USER_AGENT: &str = "codemason/0.1 (https://github.com/thawkins/codemason)";
@@ -814,6 +808,10 @@ impl AgentWebFetchTool {
         if validate_url(&url).is_ok() {
             visit.check(&url).await?;
         }
+        // Each request to a site with a `Crawl-delay` needs a turn of its own,
+        // behind those of all other pages. The page that was read would wait for
+        // it, and be lost when the run's web time ends first.
+        let may_ask_again = self.rules.delay(&url).await.is_none();
         let output = self.tool.execute(input, &self.ctx).await?;
 
         // `mf_fetch` returns a structured envelope. If the envelope is present,
@@ -957,16 +955,23 @@ impl AgentWebFetchTool {
             } else {
                 // The legacy `webfetch` tool does not report which extraction
                 // stage produced its output. Re-verify by re-running
-                // readability on the raw HTML: a second (cheap) fetch keeps
-                // the guarantee honest without trusting the tool implicitly.
+                // readability on the raw HTML, which keeps the guarantee
+                // honest without trusting the tool implicitly.
+                let verify = async {
+                    match visit.html() {
+                        Some(html) => readability_extract_ok(&html, &url),
+                        None if !may_ask_again => false,
+                        None => verify_readability_on_raw_html(&self.tool, &self.ctx, &url).await,
+                    }
+                };
                 #[cfg(test)]
                 if let Some(verifier) = self.legacy_verifier.as_ref() {
                     verifier()
                 } else {
-                    verify_readability_on_raw_html(&self.tool, &self.ctx, &url).await
+                    verify.await
                 }
                 #[cfg(not(test))]
-                verify_readability_on_raw_html(&self.tool, &self.ctx, &url).await
+                verify.await
             };
             if !readability_used {
                 return Err(FetchFailure::new(
@@ -981,17 +986,18 @@ impl AgentWebFetchTool {
             }
         }
 
-        // When the envelope carries no publication date, read the page's
-        // `<head>` once more for one: `extract_published_at` also finds dates
+        // When the envelope carries no publication date, look for one in the
+        // start of the page's HTML: `extract_published_at` also finds dates
         // in `<time>` elements and visible text, which the envelope's
         // metadata extraction does not. The author comes from the same bytes
-        // when it is still missing. A page whose envelope has a date is not
-        // downloaded a second time (R-14). Best-effort: any failure leaves the
-        // fields as `None`. A site that is read one page of only is not asked
-        // again.
-        let again = self.rules.delay(&url).await;
-        let may_ask_again = again.is_none_or(|delay| delay <= MAX_CRAWL_DELAY);
-        let page_meta = if envelope_published.is_none() && may_ask_again {
+        // when it is still missing. Best-effort: any failure leaves the
+        // fields as `None`. A tool that did not hand over the HTML costs one more
+        // request, which a site with a `Crawl-delay` is not sent.
+        let page_meta = if envelope_published.is_some() {
+            HeadMetadata::default()
+        } else if let Some(html) = visit.html() {
+            head_metadata(&html, author.is_none())
+        } else if may_ask_again {
             extract_head_metadata_for_url(&url, author.is_none())
                 .await
                 .unwrap_or_default()
@@ -1476,7 +1482,7 @@ struct HeadMetadata {
 /// This is the **URL-only fallback** for author provenance: when neither the
 /// search backend nor the `mf_fetch` metadata envelope reported an author, we
 /// still read the page's own HTML to look for standard author markup. Only
-/// the first [`HEAD_METADATA_MAX_HTML_BYTES`] bytes are read because the
+/// the first [`PAGE_HEAD_BYTES`] bytes are read because the
 /// metadata lives in the document `<head>`, which appears near the start of
 /// the response. The request goes through masterfetch's shared client, whose
 /// resolver and redirect policy apply the same SSRF guard as `mf_fetch`, after
@@ -1517,7 +1523,7 @@ async fn extract_head_metadata_for_url(url: &str, want_author: bool) -> Result<H
     // Read only the leading bytes: the <head> with the metadata is at the
     // top of the document, so the rest of the body is never downloaded.
     let mut head_bytes: Vec<u8> = Vec::new();
-    while head_bytes.len() < HEAD_METADATA_MAX_HTML_BYTES {
+    while head_bytes.len() < PAGE_HEAD_BYTES {
         let Some(chunk) = response
             .chunk()
             .await
@@ -1527,21 +1533,29 @@ async fn extract_head_metadata_for_url(url: &str, want_author: bool) -> Result<H
         };
         head_bytes.extend_from_slice(&chunk);
     }
-    head_bytes.truncate(HEAD_METADATA_MAX_HTML_BYTES);
-    let html = String::from_utf8_lossy(&head_bytes);
-    let published_at = codemason_research::extract_published_at(&html);
+    Ok(head_metadata(
+        &String::from_utf8_lossy(&head_bytes),
+        want_author,
+    ))
+}
+
+/// The metadata in the first [`PAGE_HEAD_BYTES`] of a page's HTML. See
+/// [`extract_head_metadata_for_url`] for `want_author`.
+fn head_metadata(html: &str, want_author: bool) -> HeadMetadata {
+    let end = codemason_types::strutil::floor_char_boundary(html, PAGE_HEAD_BYTES);
+    let html = &html[..end];
     let author = if want_author {
-        codemason_tools_extended::masterfetch::metadata::extract_metadata(&html)
+        codemason_tools_extended::masterfetch::metadata::extract_metadata(html)
             .author
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     } else {
         None
     };
-    Ok(HeadMetadata {
-        published_at,
+    HeadMetadata {
+        published_at: codemason_research::extract_published_at(html),
         author,
-    })
+    }
 }
 
 struct AgentLocalTool {

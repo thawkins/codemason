@@ -63,6 +63,13 @@ impl RefusedPages {
         }
     }
 
+    /// Take out the page at `url`, which was read after all: two passes asked for
+    /// it at once, and its site lets only one page be read.
+    pub(crate) fn remove(&self, url: &str) {
+        let url = canonical_url(url);
+        self.lock().retain(|page| canonical_url(&page.url) != url);
+    }
+
     /// The pages so far.
     #[must_use]
     pub fn list(&self) -> Vec<RefusedPage> {

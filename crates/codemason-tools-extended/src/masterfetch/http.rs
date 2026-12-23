@@ -173,8 +173,23 @@ pub async fn send_page(
     url: &str,
     prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, PageError> {
+    let (response, _) = send_page_with_way(url, prepare).await?;
+    Ok(response)
+}
+
+/// [`send_page`], with the addresses requested: `url` and, inside a
+/// [`SiteVisit`](super::site_rules::SiteVisit), those of the redirects.
+///
+/// # Errors
+/// As [`send_page`].
+pub(crate) async fn send_page_with_way(
+    url: &str,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(reqwest::Response, Vec<String>), PageError> {
+    let mut way = vec![url.to_string()];
     let Some(visit) = super::site_rules::SiteVisit::current() else {
-        return Ok(prepare(shared_client()?.get(url)).send().await?);
+        let response = prepare(shared_client()?.get(url)).send().await?;
+        return Ok((response, way));
     };
     let client = shared_unredirected_client()?;
     let mut url = url.to_string();
@@ -185,8 +200,11 @@ pub async fn send_page(
         visit.admit(&url, hop > 0).await?;
         let response = prepare(client.get(&url)).send().await?;
         match redirect_target(&response) {
-            Some(next) => url = next.into(),
-            None => return Ok(response),
+            Some(next) => {
+                url = next.into();
+                way.push(url.clone());
+            }
+            None => return Ok((response, way)),
         }
     }
     Err(PageError::Redirect("too many redirects"))

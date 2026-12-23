@@ -53,6 +53,10 @@ pub const RULE_FILE_TIMEOUT: Duration = Duration::from_secs(5);
 /// one page is read.
 pub const MAX_CRAWL_DELAY: Duration = Duration::from_secs(10);
 
+/// How much of a page's HTML [`SiteVisit::html`] has at least: enough for its
+/// `<head>`.
+pub const PAGE_HEAD_BYTES: usize = 64 * 1024;
+
 /// How many redirects of a rule file are followed (RFC 9309 S. 2.3.1.2).
 const MAX_RULE_REDIRECTS: usize = 5;
 
@@ -197,8 +201,12 @@ async fn fetch_rule_file(url: &Url) -> RuleText {
 /// Whether the answer is a web page. Many sites send one for any address.
 fn is_web_page(response: &reqwest::Response) -> bool {
     let kind = response.headers().get(reqwest::header::CONTENT_TYPE);
-    let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
-    let kind = kind.split(';').next().unwrap_or_default().trim();
+    is_html(kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default())
+}
+
+/// Whether a `Content-Type` is that of a web page.
+fn is_html(content_type: &str) -> bool {
+    let kind = content_type.split(';').next().unwrap_or_default().trim();
     ["text/html", "application/xhtml+xml"]
         .iter()
         .any(|page| kind.eq_ignore_ascii_case(page))
@@ -341,6 +349,7 @@ impl SiteRules {
             user_named,
             slot,
             refusal: Mutex::default(),
+            html: Mutex::default(),
         }))
     }
 
@@ -425,6 +434,8 @@ struct Visit {
     slot: FetchSlot,
     /// The first refusal.
     refusal: Mutex<Option<Refusal>>,
+    /// See [`SiteVisit::html`].
+    html: Mutex<Option<Arc<str>>>,
 }
 
 impl fmt::Debug for SiteVisit {
@@ -448,15 +459,40 @@ impl SiteVisit {
         VISIT.try_with(Clone::clone).ok()
     }
 
-    /// Whether the user named the page.
-    pub(crate) fn user_named(&self) -> bool {
-        self.0.user_named
-    }
-
     /// Why this visit was refused, if it was.
     #[must_use]
     pub fn refusal(&self) -> Option<Refusal> {
         *lock(&self.0.refusal)
+    }
+
+    /// The HTML that the page was read from, or its first [`PAGE_HEAD_BYTES`].
+    ///
+    /// It is there when a tool of this crate read an HTML page in this visit.
+    /// What else is wanted of the page, such as its date, then takes no second
+    /// request, which would need a turn of its own at a site with a
+    /// `Crawl-delay`.
+    #[must_use]
+    pub fn html(&self) -> Option<Arc<str>> {
+        lock(&self.0.html).clone()
+    }
+
+    /// Keep `html` for [`Self::html`], when the answer is an HTML page.
+    pub(crate) fn keep_html(&self, status: u16, content_type: &str, html: &str) {
+        if (200..300).contains(&status) && is_html(content_type) {
+            *lock(&self.0.html) = Some(Arc::from(html));
+        }
+    }
+
+    /// Whether the rules allow a page that was read earlier: the address asked
+    /// for and those of the redirects from there.
+    ///
+    /// # Errors
+    /// The [`Refusal`] when they do not allow one of them.
+    pub(crate) async fn check_way(&self, way: &[String]) -> Result<(), Refusal> {
+        for (hop, url) in way.iter().enumerate() {
+            self.check_hop(url, hop > 0).await?;
+        }
+        Ok(())
     }
 
     /// Whether the rules allow the page at `url`, without a request for it.

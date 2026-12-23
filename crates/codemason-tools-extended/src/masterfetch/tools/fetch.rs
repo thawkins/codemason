@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 use futures::StreamExt;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::MASTERFETCH_VERSION;
@@ -21,19 +22,20 @@ use super::super::cache::{CacheKey, ContentCache};
 use super::super::envelope::build_envelope;
 use super::super::extractor::{ExtractOptions, OutputFormat, extract};
 use super::super::focus::focus_content;
-use super::super::http::send_page;
+use super::super::http::send_page_with_way;
 use super::super::language::detect_language;
 use super::super::links::classify_links;
 use super::super::metadata::extract_metadata;
 use super::super::pdf::{extract_pdf_text, extract_pdf_title};
 use super::super::robots::{DEFAULT_USER_AGENT, RobotsChecker};
 use super::super::security::validate_url;
-use super::super::site_rules::SiteVisit;
+use super::super::site_rules::{PAGE_HEAD_BYTES, SiteVisit};
 use super::super::urlnorm::normalise_url;
 use super::super::youtube::{
     extract_transcript_from_watch_page, fallback_title_from_html, is_youtube_url,
 };
 use crate::{Tool, ToolContext, ToolOutput};
+use codemason_types::strutil::truncate_bytes_no_ellipsis;
 
 /// Fetch any URL or PDF with automatic content extraction and envelope signals.
 ///
@@ -291,20 +293,29 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     let normalised_url = normalise_url(url).unwrap_or_else(|_| url.to_string());
 
     // FR-018: content cache lookup.
-    // What was read without the rules, or as a page the user named, can have
-    // come by a redirect that the rules close.
-    let read_as = match visit.as_ref().map(SiteVisit::user_named) {
-        None => "",
-        Some(false) => "+site-rules",
-        Some(true) => "+site-rules-named",
-    };
+    // A page read under site rules has an entry of its own, a [`VisitedPage`].
+    let read_as = if visit.is_some() { "+site-rules" } else { "" };
     let cache_key = CacheKey::new(&normalised_url)
         .with_extraction_type(format!("{}{read_as}", params.format))
         .with_css_selector(params.css_selector.clone());
 
-    if params.cache_ttl != 0
-        && let Ok(Some(cached)) = check_cache(&cache, &cache_key).await
+    let mut cached = match params.cache_ttl {
+        0 => None,
+        _ => check_cache(&cache, &cache_key).await.unwrap_or_default(),
+    };
+    if let Some(visit) = &visit
+        && let Some(mut entry) = cached.take()
+        // INTENTIONAL: an entry that cannot be understood is none.
+        && let Ok(page) = serde_json::from_str::<VisitedPage>(&entry.content)
     {
+        if visit.check_way(&page.way).await.is_err() {
+            return robots_blocked_output(url);
+        }
+        visit.keep_html(entry.status_code, &entry.content_type, &page.head);
+        entry.content = page.text;
+        cached = Some(entry);
+    }
+    if let Some(cached) = cached {
         return cached_output(
             &cached,
             &normalised_url,
@@ -314,8 +325,8 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     }
 
     // FR-025: fetch via shared HTTP client.
-    let response = match send_page(url, |request| request).await {
-        Ok(r) => r,
+    let (response, way) = match send_page_with_way(url, |request| request).await {
+        Ok(sent) => sent,
         Err(e) => {
             return fetch_error_output(url, 0, &e.to_string());
         }
@@ -369,6 +380,10 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
 
     if is_youtube {
         return youtube_tool_output(url, status, &content_type, &body).await;
+    }
+
+    if let Some(visit) = &visit {
+        visit.keep_html(status, &content_type, &body);
     }
 
     let total_size_bytes = body.len();
@@ -446,7 +461,13 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     let content_type_for_cache = content_type.clone();
     let cache_ttl = params.cache_ttl;
     if content_ok && cache_ttl != 0 {
-        let cache_body = display_content.clone();
+        let cache_body = if visit.is_some() {
+            let head = truncate_bytes_no_ellipsis(&body, PAGE_HEAD_BYTES);
+            let text = display_content.clone();
+            json!(VisitedPage { way, head, text }).to_string()
+        } else {
+            display_content.clone()
+        };
         let extraction_method_for_cache = extraction_method.clone();
         let key = cache_key.clone();
         let cache_clone = cache.clone();
@@ -833,6 +854,18 @@ async fn open_cache(ctx: &ToolContext) -> Result<ContentCache> {
 fn in_memory_cache() -> Result<ContentCache> {
     ContentCache::open_in_memory()
         .map_err(|e| anyhow::anyhow!("opening in-memory content cache: {e}"))
+}
+
+/// The content of the cache entry of a page that was read under site rules.
+#[derive(Serialize, Deserialize)]
+struct VisitedPage {
+    /// The addresses requested, all of which the rules must allow when the entry
+    /// is used: they can differ from those the page was read under.
+    way: Vec<String>,
+    /// The start of the page's HTML, for [`SiteVisit::html`].
+    head: String,
+    /// The text of the page.
+    text: String,
 }
 
 /// Look up a cached entry in a blocking-safe way.

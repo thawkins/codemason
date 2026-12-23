@@ -1463,7 +1463,7 @@ impl ResearchSession {
         let now = self.run_start.unwrap_or_else(Utc::now);
         let mut state = Self::new_run_state(name, title, config, now);
         if let Some(web) = &self.web {
-            web.refused_pages().reset(Vec::new());
+            web.start_run();
         }
         if config.recipe.kind != ResearchKind::Report {
             return self

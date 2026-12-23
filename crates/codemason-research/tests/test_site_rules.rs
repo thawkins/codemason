@@ -11,11 +11,13 @@ use codemason_research::web_gatherer::GatherObserver;
 use codemason_research::{
     AskModel, FetchFailure, FetchFailureKind, GatherEvent, InputConfig, LocalConfig,
     NoopAnalysisEngine, PageMemo, PageRequest, RecipeEvent, RefusalKind, RefusedPage,
-    ResearchError, ResearchManager, ResearchRunRequest, ResearchSession, RunCancel, RunOutcome,
-    SessionConfig, SessionEvent, SessionObserver, WebConfig, WebFetchTool, WebFetchedPage,
-    WebGatherer, WebSearchHit, WebSearchTool, build_session_config,
+    ResearchError, ResearchManager, ResearchRunRequest, ResearchSession, ResearchStatus, RunCancel,
+    RunOutcome, SessionConfig, SessionEvent, SessionObserver, WebConfig, WebFetchTool,
+    WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool, build_session_config,
 };
+use codemason_tools_extended::masterfetch::site_rules::{RuleReader, RuleText, SiteRules};
 use serde_json::json;
+use tokio::sync::Notify;
 
 const ROBOTS: &str = "not allowed by the site's robots.txt";
 const UNREADABLE: &str = "the site's agents.txt could not be read";
@@ -34,6 +36,10 @@ struct Web {
     waits: Option<(&'static str, Duration)>,
     /// What every page takes.
     slow: Duration,
+    /// The rules that every page waits for.
+    rules: Option<Arc<SiteRules>>,
+    /// Told of the second page asked for.
+    second: Arc<Notify>,
     /// Each page asked for, and whether the user named it.
     fetched: Mutex<Vec<(String, bool)>>,
 }
@@ -90,6 +96,16 @@ impl WebFetchTool for Web {
         let url = request.url;
         let named = request.user_named;
         self.fetched.lock().unwrap().push((url.into(), named));
+        if self.fetches().len() == 2 {
+            self.second.notify_one();
+        }
+        if let Some(rules) = &self.rules {
+            let visit = rules.visit(named, request.slot.clone());
+            if let Err(refusal) = visit.admit(url, false).await {
+                let kind = FetchFailureKind::SiteRules;
+                return Err(FetchFailure::new(kind, refusal.to_string()).into());
+            }
+        }
         if self.closed.contains(&url) {
             return Err(FetchFailure::new(FetchFailureKind::SiteRules, ROBOTS).into());
         }
@@ -495,6 +511,155 @@ async fn test_a_resumed_run_still_lists_the_refused_pages() {
     assert_eq!(listed(&corpa).len(), 1, "{corpa}");
 }
 
+/// Every site asks for time between its pages, or never sends its rules.
+struct RuleFiles {
+    /// The seconds asked for.
+    delay: u32,
+    /// Told of the first file asked for, which is then never sent.
+    silent: Option<Arc<Notify>>,
+}
+
+#[async_trait]
+impl RuleReader for RuleFiles {
+    async fn read(&self, _url: &url::Url) -> RuleText {
+        if let Some(asked) = &self.silent {
+            asked.notify_one();
+            return std::future::pending().await;
+        }
+        RuleText::Text(format!("User-agent: *\nCrawl-delay: {}\n", self.delay))
+    }
+}
+
+/// Of a site with a long delay one page is read. The run meets that page again
+/// when it searches, and it is not one that was refused.
+#[tokio::test]
+async fn test_the_only_page_of_a_site_is_not_refused_when_met_again() {
+    let pages = ["https://a.example/read", "https://a.example/other"];
+    let reader = RuleFiles {
+        delay: 60,
+        silent: None,
+    };
+    let item = Item::new(Web {
+        rules: Some(Arc::new(SiteRules::with_reader(Arc::new(reader)))),
+        ..Web::new(&pages)
+    });
+    item.report(&config("AI models", &pages[..1]))
+        .await
+        .unwrap();
+    assert!(item.only("RESEARCH-").contains(pages[0]));
+    let corpa = item.only("CORPA-");
+    let rows = listed(&corpa);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("a.example/other"), "{rows:?}");
+    assert_eq!(item.events.tally("not allowed by the site"), Some(1));
+    assert!(!item.events.refused().contains(&pages[0].to_string()));
+}
+
+/// Two passes ask for the same page at once. One reads it, the other is refused.
+#[tokio::test]
+async fn test_a_page_read_by_one_of_two_passes_is_not_refused() {
+    let page = "https://a.example/read";
+    let reader = RuleFiles {
+        delay: 60,
+        silent: None,
+    };
+    let web = Arc::new(Web {
+        rules: Some(Arc::new(SiteRules::with_reader(Arc::new(reader)))),
+        slow: Duration::from_millis(20),
+        ..Web::default()
+    });
+    let gatherer = web.gatherer();
+    let (first, second) = tokio::join!(
+        gatherer.fetch_url_as_source(page),
+        gatherer.fetch_url_as_source(page)
+    );
+    assert!(
+        first.is_ok() != second.is_ok(),
+        "one page of the site is read"
+    );
+    assert_eq!(gatherer.refused_pages().list().len(), 0);
+}
+
+/// What one run read is not handed to the next one.
+#[tokio::test]
+async fn test_a_page_read_by_the_last_run_can_be_refused() {
+    let page = "https://a.example/read";
+    let reader = RuleFiles {
+        delay: 60,
+        silent: None,
+    };
+    // The stub keeps its rules, and so the site's one page, over both runs.
+    let item = Item::new(Web {
+        rules: Some(Arc::new(SiteRules::with_reader(Arc::new(reader)))),
+        ..Web::new(&[page])
+    });
+    let session = item.session();
+    let config = config("AI models", &[]);
+    let run = async || {
+        let events = item.events.clone();
+        session.run("models", "AI models", &config, events).await
+    };
+    run().await.unwrap();
+    assert_eq!(item.events.refused().len(), 0);
+    // INTENTIONAL: whether a run without a page fails is not the point here.
+    let _ = run().await;
+    assert!(item.events.refused().contains(&page.to_string()));
+}
+
+/// A run that is stopped while its pages wait, for the rules of their site or for
+/// their turn, ends then and there.
+#[tokio::test(start_paused = true)]
+async fn test_a_run_cancelled_while_its_pages_wait_ends_as_cancelled() {
+    let pages = ["https://a.example/1", "https://a.example/2"];
+    for silent in [true, false] {
+        for named in [true, false] {
+            let waiting = Arc::new(Notify::new());
+            let reader = RuleFiles {
+                delay: 10,
+                silent: silent.then(|| waiting.clone()),
+            };
+            let item = Item::new(Web {
+                rules: Some(Arc::new(SiteRules::with_reader(Arc::new(reader)))),
+                second: if silent {
+                    Arc::default()
+                } else {
+                    waiting.clone()
+                },
+                ..Web::new(if named { &[] } else { &pages })
+            });
+            let config = config("AI models", if named { &pages } else { &[] });
+            let stop = async {
+                waiting.notified().await;
+                item.cancel.cancel();
+                tokio::time::Instant::now()
+            };
+            let run = async {
+                let outcome = item.report(&config).await;
+                (outcome, tokio::time::Instant::now())
+            };
+            let both = async { tokio::join!(run, stop) };
+            let both = tokio::time::timeout(Duration::from_secs(3600), Box::pin(both)).await;
+            let ((outcome, ended), stopped) = both.expect("the run ends");
+            let case = format!("silent {silent}, named {named}");
+            assert!(
+                matches!(outcome, Err(ResearchError::Cancelled)),
+                "{case}: {outcome:?}"
+            );
+            // On the paused clock: it did not wait for the site.
+            let took = ended - stopped;
+            assert!(took < Duration::from_secs(5), "{case}: {took:?}");
+            let manager = ResearchManager::new(item.dir.path());
+            let left = manager.show("models").await;
+            if named {
+                // The pages the user named are read before there is an item.
+                assert!(left.is_err(), "{case}: {left:?}");
+            } else {
+                assert_eq!(left.unwrap().status, ResearchStatus::Draft, "{case}");
+            }
+        }
+    }
+}
+
 // --- a tracker -------------------------------------------------------------
 
 /// Finds an item in each line "X is out." of a page.
@@ -521,20 +686,70 @@ impl AskModel for Reader {
     }
 }
 
+/// Run the tracker `models` on a day of December.
+async fn track(item: &Item, date: u32) -> Result<RunOutcome, ResearchError> {
+    let line = "/research create models \"AI models\" --type track";
+    let mut req = ResearchRunRequest::from_invocation(line).unwrap();
+    req.invocation = Some(line.into());
+    let config = build_session_config(&req, None);
+    let session = item.session().with_run_start(day(date));
+    let session = session.with_recipe_model(Arc::new(Reader));
+    let events = item.events.clone();
+    session.run("models", "AI models", &config, events).await
+}
+
+/// The dated files of the item: its editions and their snapshots.
+fn editions(item: &Item) -> Vec<(String, String)> {
+    let files = std::fs::read_dir(item.dir.path().join("models")).unwrap();
+    let files = files
+        .map(|file| file.unwrap().path())
+        .filter(|path| path.is_file());
+    let files = files.map(|path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        (name, std::fs::read_to_string(path).unwrap())
+    });
+    let mut files: Vec<_> = files.filter(|(name, _)| name.contains("2026-12")).collect();
+    files.sort();
+    files
+}
+
+/// Every site closed its pages after the first edition. That says nothing of the
+/// items, so there is no edition of it.
+#[tokio::test]
+async fn test_a_tracker_whose_pages_are_all_refused_writes_no_edition() {
+    let x = ("https://x.example/".to_string(), "Model X is out.");
+    let open = || Web {
+        pages: vec![x.clone()],
+        ..Web::default()
+    };
+    let mut item = Item::new(open());
+    track(&item, 1).await.unwrap();
+    let first = editions(&item);
+    let is_snapshot = |(name, _): &&(String, String)| name.starts_with("SNAPSHOT-");
+    assert_eq!(first.iter().filter(is_snapshot).count(), 1, "{first:?}");
+
+    item.web = Arc::new(open().closing(&["https://x.example/"]));
+    let stopped = track(&item, 8).await;
+    let Err(ResearchError::Recipe(why)) = stopped else {
+        panic!("{stopped:?}");
+    };
+    assert_eq!(why, "no pages could be read");
+    assert_eq!(editions(&item), first);
+
+    // The next edition starts from the first one, with nothing removed.
+    item.web = Arc::new(open());
+    let outcome = track(&item, 15).await.unwrap();
+    let headline = outcome.headline.unwrap();
+    assert!(
+        headline.starts_with("0 added, 0 changed, 0 removed"),
+        "{headline}"
+    );
+}
+
 #[tokio::test]
 async fn test_a_refused_tracker_page_is_not_confirmed_never_removed() {
     let x = ("https://x.example/".to_string(), "Model X is out.");
     let y = ("https://y.example/".to_string(), "Model Y is out.");
-    let track = async |item: &Item, date: u32| {
-        let line = "/research create models \"AI models\" --type track";
-        let mut req = ResearchRunRequest::from_invocation(line).unwrap();
-        req.invocation = Some(line.into());
-        let config = build_session_config(&req, None);
-        let session = item.session().with_run_start(day(date));
-        let session = session.with_recipe_model(Arc::new(Reader));
-        let events = item.events.clone();
-        session.run("models", "AI models", &config, events).await
-    };
     // The site of Y closed its page meanwhile, or its rules cannot be read, and no
     // search finds the page.
     for (why, tally) in [
