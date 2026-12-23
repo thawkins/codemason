@@ -6,6 +6,12 @@
 //! again, so reading it does not move what someone looks at. Selecting a step
 //! whose card is out of view moves the view just enough to show it.
 //!
+//! With [`Canvas::exits`] a person also changes the graph: drags a card to
+//! another place, drags an exit of the selected step, which are ports below its
+//! card, to a card, and selects a link. The canvas changes nothing itself; it
+//! reports a [`CanvasEvent`], a drag once, when it is released. While a card is
+//! dragged only its own links follow it, as plain curves.
+//!
 //! How the links run is worked out once per graph ([`Routes`]) and kept in egui
 //! memory with the view. A link is a curve from the right edge of a card to the
 //! left edge of the next one. When another card is in its way it runs around
@@ -31,11 +37,15 @@ use std::sync::Arc;
 
 use codemason_app_core::workflow_pane::{Exit, Graph, GraphLink, Link};
 use egui::accesskit::Affine;
+use egui::emath::TSTransform;
 use egui::epaint::CubicBezierShape;
-use egui::{Color32, FontId, Id, Pos2, Rangef, Rect, Scene, Shape, Stroke, Vec2};
+use egui::{
+    Color32, CursorIcon, Event, FontId, Id, Key, PointerButton, Pos2, Rangef, Rect, Response,
+    Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2,
+};
 
 use super::keyboard_owner;
-use crate::material::step_card::{SIZE, StepCard, step_card};
+use crate::material::step_card::{SIZE, StepCard, exit_port, exit_port_size, step_card};
 use crate::material::text_galley;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
@@ -93,6 +103,24 @@ const LABEL_TRIES: i16 = 60;
 /// How far along its lane the label of a link can be.
 const LABEL_REACH: f32 = 200.0;
 
+/// Width of a link, of the selected link, and of the line from an exit that is
+/// dragged.
+const LINE: f32 = 1.5;
+const SELECTED_LINE: f32 = 3.0;
+
+/// How far from a link a click still selects it, in points of the screen.
+const REACH: f32 = 6.0;
+
+/// How much nearer one line must be than another, to not count as shared.
+const SAME_LINE: f32 = 0.1;
+
+/// Gap between a card and its exits, and between two exits.
+const PORT_GAP: f32 = 4.0;
+
+/// Width of the ring around the card that an exit would be dropped on, and its
+/// gap to the card.
+const RING: f32 = 3.0;
+
 /// What a canvas shows.
 #[derive(Debug)]
 pub struct Canvas<'a> {
@@ -112,7 +140,8 @@ pub struct Canvas<'a> {
     pub selected_link: Option<&'a Link>,
     /// Whether the person asked to see the whole graph.
     pub fit: bool,
-    /// The exits of the selected step; `None` is view-only.
+    /// The exits of the selected step; `None` is view-only. A canvas that can be
+    /// changed but has no step selected has no exits: `Some(&[])`.
     pub exits: Option<&'a [Exit]>,
 }
 
@@ -123,7 +152,7 @@ pub enum CanvasEvent {
     Select(String),
     /// Pressed this link.
     SelectLink(Link),
-    /// Pressed the background.
+    /// Pressed the background, or a repeat, which is no [`Link`].
     SelectNothing,
     /// Dragged a card to another place.
     Move {
@@ -154,11 +183,11 @@ enum Path {
     Lane(Vec<Pos2>),
 }
 
-/// A link with its label.
+/// How a link of the graph runs, with its label.
 #[derive(Debug, Clone)]
 struct Route {
     path: Path,
-    label: String,
+    link: GraphLink,
     /// Where the label is; `None` when a link with the same start has it.
     label_rect: Option<Rect>,
 }
@@ -189,6 +218,46 @@ struct View {
     fitted: bool,
     /// The selected step the view was last moved for.
     revealed: Option<String>,
+    /// The drag that is under way.
+    drag: Option<Drag>,
+}
+
+/// What a person holds with the pointer.
+#[derive(Debug, Clone)]
+enum Held {
+    /// The card of a step.
+    Card {
+        id: String,
+        /// Where on the card it is held, from its corner.
+        grab: Vec2,
+    },
+    /// An exit of a step.
+    Exit { from: String, on: Exit },
+}
+
+/// A drag of a card or an exit.
+#[derive(Debug, Clone)]
+struct Drag {
+    held: Held,
+    /// The egui id of the card or the port.
+    widget: Id,
+    /// Where it was pressed, in the window.
+    pressed: Pos2,
+    /// Where the pointer is, in the window.
+    at: Pos2,
+    /// Whether the pointer has moved too far for a click.
+    moved: bool,
+}
+
+/// How far a drag has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Progress {
+    /// It goes on.
+    Held,
+    /// It was released in this frame.
+    Released,
+    /// There is none, or it was abandoned.
+    None,
 }
 
 /// The egui memory slot of the card that has the keyboard in the pane `slot`.
@@ -231,13 +300,13 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         f32::from(radius::MD),
         background,
         Stroke::new(1.0, rgb(palette.m3.outline_variant)),
-        egui::StrokeKind::Inside,
+        StrokeKind::Inside,
     );
 
     let slot = Id::unique(("codemason_workflow_canvas", canvas.slot));
     let kept = ui
         .data(|d| d.get_temp::<View>(slot))
-        .filter(|view| view.shown == canvas.shown && view.routes.graph == *graph);
+        .filter(|view| view.shown == canvas.shown);
     let mut view = kept.unwrap_or_else(|| View {
         shown: canvas.shown.to_string(),
         routes: Arc::new(Routes::new(ui, graph)),
@@ -245,7 +314,13 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         outer,
         fitted: true,
         revealed: None,
+        drag: None,
     });
+    if view.routes.graph != *graph {
+        // The same workflow after an edit: everything else stays in its place.
+        view.routes = Arc::new(Routes::new(ui, graph));
+        view.fitted = false;
+    }
     let routes = Arc::clone(&view.routes);
     let whole = Rect::from_center_size(routes.bounds.center(), routes.bounds.size().max(outer));
     view.fitted |= canvas.fit;
@@ -257,69 +332,53 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         view.scene = Rect::from_center_size(view.scene.center(), size);
     }
     view.outer = outer;
+    let ports = ports_below(ui, canvas, &routes);
+    let content = Content {
+        palette,
+        canvas,
+        routes: &routes,
+        ports: &ports,
+        area,
+        slot,
+    };
     if view.revealed.as_deref() != selected {
         view.revealed = selected.map(str::to_string);
-        if let Some(card) = selected.and_then(|id| routes.cards.get(id)) {
-            view.reveal(*card);
+        if let Some((id, card)) = selected.and_then(|id| Some((id, routes.cards.get(id)?))) {
+            view.reveal(content.with_ports(id, *card));
         }
     }
 
     let fitting = (outer / whole.size()).min_elem();
     let zoom = Rangef::new(ZOOM.min.min(fitting), ZOOM.max);
     let before = view.scene;
-    let drawn = Scene::new()
-        .zoom_range(zoom)
-        .show(ui, &mut view.scene, |ui| {
-            for link in &routes.links {
-                link.draw(ui, palette);
-            }
-            // After every line, as links that share one would strike it through.
-            for link in &routes.links {
-                link.draw_label(ui, palette, background);
-            }
-            let to_window = ui.ctx().layer_transform_to_global(ui.layer_id());
-            let mut clicked = None;
-            let mut focused = None;
-            let mut keyboard = None;
-            for (id, card) in &canvas.cards {
-                let Some(rect) = routes.cards.get(*id) else {
-                    continue;
-                };
-                let response = ui
-                    .push_id(id, |ui| step_card(ui, palette, *rect, card))
-                    .inner;
-                if response.enabled() {
-                    keyboard_owner::register(ui.ctx(), response.id);
-                    if response.has_focus() {
-                        keyboard = Some(response.id);
-                    }
-                }
-                // egui leaves the zoom and pan of a scene out of what it tells
-                // assistive technology, which would look for the card elsewhere.
-                if let Some(at) = to_window {
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        let zoom = f64::from(at.scaling);
-                        node.set_transform(Affine::new([
-                            zoom,
-                            0.0,
-                            0.0,
-                            zoom,
-                            f64::from(at.translation.x),
-                            f64::from(at.translation.y),
-                        ]));
-                    });
-                }
-                if response.clicked() {
-                    clicked = Some(CanvasEvent::Select((*id).to_string()));
-                }
-                if response.gained_focus() {
-                    focused = Some(*rect);
-                }
-            }
-            (clicked, focused, keyboard)
-        });
+    let drag = view.drag.take();
+    // Ids that depend on nothing drawn before them: a card that is dragged or
+    // has the keyboard stays the same one when a step is added.
+    let own = UiBuilder::new().scope_id(slot);
+    let scene = Scene::new().zoom_range(zoom);
+    let drawn = ui
+        .scope_builder(own, |ui| {
+            scene.show(ui, &mut view.scene, |ui| content.show(ui, drag))
+        })
+        .inner;
     view.fitted &= view.scene == before;
-    let (clicked, focused, keyboard) = drawn.inner;
+    let Shown {
+        mut event,
+        focused,
+        keyboard,
+        drag,
+        to_window,
+    } = drawn.inner;
+    view.drag = drag;
+    if canvas.exits.is_some()
+        && event.is_none()
+        && drawn.response.clicked_by(PointerButton::Primary)
+        && let Some(at) = ui.input(|i| i.pointer.interact_pos())
+    {
+        let reach = REACH / to_window.scaling;
+        let link = routes.link_at(to_window.inverse() * at, reach, canvas.selected_link);
+        event = Some(link.map_or(CanvasEvent::SelectNothing, CanvasEvent::SelectLink));
+    }
     if let Some(card) = focused {
         ui.scroll_to_rect(area, None);
         if view.reveal(card) {
@@ -338,7 +397,356 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
             d.remove::<Id>(focused_slot(canvas.slot));
         }
     });
-    clicked
+    event
+}
+
+/// What is drawn in the scene of a canvas.
+struct Content<'a> {
+    palette: &'a Palette,
+    canvas: &'a Canvas<'a>,
+    routes: &'a Routes,
+    /// Where the exits of the selected step are, below the place of its card.
+    ports: &'a [(Exit, Rect)],
+    /// The canvas, in the window.
+    area: Rect,
+    /// The canvas's own id.
+    slot: Id,
+}
+
+/// What came of drawing a [`Content`].
+struct Shown {
+    event: Option<CanvasEvent>,
+    /// The card that was reached by keyboard in this frame.
+    focused: Option<Rect>,
+    /// The egui id of the card that has the keyboard.
+    keyboard: Option<Id>,
+    /// The drag that goes on or starts.
+    drag: Option<Drag>,
+    /// From the points of the graph to those of the window.
+    to_window: TSTransform,
+}
+
+impl Content<'_> {
+    /// Draw the links, the cards and the exits, and go on with `drag`.
+    fn show(&self, ui: &mut egui::Ui, mut drag: Option<Drag>) -> Shown {
+        let (canvas, routes) = (self.canvas, self.routes);
+        let to_window = ui
+            .ctx()
+            .layer_transform_to_global(ui.layer_id())
+            .unwrap_or_default();
+        let progress = (drag.as_mut()).map_or(Progress::None, |d| d.follow(ui, canvas, routes));
+        if progress == Progress::None {
+            drag = None;
+        }
+        let moved = drag.as_ref().and_then(|drag| drag.card(to_window));
+        let target = (drag.as_ref())
+            .filter(|drag| self.area.contains(drag.at))
+            .and_then(|drag| drag.target(canvas, routes, to_window));
+        let mut shown = Shown {
+            event: (drag.as_ref())
+                .filter(|_| progress == Progress::Released)
+                .and_then(|drag| drag.event(canvas, routes, moved, target)),
+            focused: None,
+            keyboard: None,
+            drag: None,
+            to_window,
+        };
+
+        routes.draw(ui, self.palette, canvas.selected_link, moved);
+        self.show_cards(ui, moved, &mut shown);
+        self.show_ports(ui, moved, &mut shown);
+        if shown.drag.is_some() {
+            // What follows the pointer is drawn from the next frame on.
+            ui.ctx().request_repaint();
+        }
+        if progress == Progress::Held
+            && let Some(drag) = &drag
+        {
+            drag.draw(ui, self.palette, self.ports, target, routes, to_window);
+            shown.drag = Some(drag.clone());
+        }
+        shown
+    }
+
+    /// Draw the cards, the one that is `moved` over the others.
+    fn show_cards(&self, ui: &mut egui::Ui, moved: Option<(&str, Rect)>, shown: &mut Shown) {
+        let is_moved = |id: &str| moved.is_some_and(|(step, _)| step == id);
+        let cards = self.canvas.cards.iter();
+        let still = cards.clone().filter(|(id, _)| !is_moved(id));
+        for (id, card) in still.chain(cards.filter(|(id, _)| is_moved(id))) {
+            let Some(place) = self.routes.cards.get(*id) else {
+                continue;
+            };
+            let rect = moved.filter(|_| is_moved(id)).map_or(*place, |(_, at)| at);
+            let own = UiBuilder::new().scope_id(self.slot.with(("card", *id)));
+            let mut response = ui
+                .scope_builder(own, |ui| step_card(ui, self.palette, rect, card))
+                .inner;
+            if self.canvas.exits.is_some() {
+                response = response.interact(Sense::DRAG);
+            }
+            if response.enabled() {
+                keyboard_owner::register(ui.ctx(), response.id);
+                if response.has_focus() {
+                    shown.keyboard = Some(response.id);
+                }
+            }
+            place_node(ui, &response, shown.to_window);
+            if response.clicked() {
+                shown.event = Some(CanvasEvent::Select((*id).to_string()));
+            }
+            if response.gained_focus() {
+                shown.focused = Some(self.with_ports(id, *place));
+            }
+            let grab = |pressed| Held::Card {
+                id: (*id).to_string(),
+                grab: shown.to_window.inverse() * pressed - rect.min,
+            };
+            if let Some(drag) = Drag::start(ui, &response, grab) {
+                shown.drag = Some(drag);
+            }
+        }
+    }
+
+    /// Draw the exits of the selected step below its card, also while that is
+    /// `moved`.
+    fn show_ports(&self, ui: &mut egui::Ui, moved: Option<(&str, Rect)>, shown: &mut Shown) {
+        let Some(from) = self.canvas.selected else {
+            return;
+        };
+        let shift = moved
+            .filter(|(step, _)| *step == from)
+            .and_then(|(_, at)| Some(at.min - self.routes.cards.get(from)?.min))
+            .unwrap_or_default();
+        for (exit, port) in self.ports {
+            let own = UiBuilder::new().scope_id(self.slot.with(("exit", exit.as_str())));
+            let port = port.translate(shift);
+            let response = ui
+                .scope_builder(own, |ui| exit_port(ui, self.palette, port, exit.as_str()))
+                .inner;
+            place_node(ui, &response, shown.to_window);
+            let held = |_| Held::Exit {
+                from: from.to_string(),
+                on: *exit,
+            };
+            if let Some(drag) = Drag::start(ui, &response, held) {
+                shown.drag = Some(drag);
+            }
+        }
+    }
+
+    /// The room of the `card` of the step `id` with its exits, which come into
+    /// view with it.
+    fn with_ports(&self, id: &str, card: Rect) -> Rect {
+        let own = self
+            .ports
+            .iter()
+            .filter(|_| self.canvas.selected == Some(id));
+        own.fold(card, |all, (_, port)| all.union(*port))
+    }
+}
+
+/// Tell assistive technology where a control of the scene is: egui leaves the
+/// zoom and pan out, and it would look for the control elsewhere.
+fn place_node(ui: &egui::Ui, response: &Response, to_window: TSTransform) {
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        let zoom = f64::from(to_window.scaling);
+        node.set_transform(Affine::new([
+            zoom,
+            0.0,
+            0.0,
+            zoom,
+            f64::from(to_window.translation.x),
+            f64::from(to_window.translation.y),
+        ]));
+    });
+}
+
+/// Where the exits of the selected step go: in a row below its card.
+fn ports_below(ui: &egui::Ui, canvas: &Canvas<'_>, routes: &Routes) -> Vec<(Exit, Rect)> {
+    let card = canvas.selected.and_then(|id| routes.cards.get(id));
+    let (Some(card), Some(exits)) = (card, canvas.exits) else {
+        return Vec::new();
+    };
+    let sizes: Vec<Vec2> = (exits.iter())
+        .map(|exit| exit_port_size(ui, exit.as_str()))
+        .collect();
+    let gaps = PORT_GAP * exits.len().saturating_sub(1) as f32;
+    let width = sizes.iter().map(|size| size.x).sum::<f32>() + gaps;
+    let mut corner = card.center_bottom() + Vec2::new(-width / 2.0, PORT_GAP);
+    let places = exits.iter().zip(sizes).map(|(exit, size)| {
+        let port = Rect::from_min_size(corner, size);
+        corner.x = port.right() + PORT_GAP;
+        (*exit, port)
+    });
+    places.collect()
+}
+
+impl Drag {
+    /// The drag that starts in this frame on `response`, if one does.
+    fn start(ui: &egui::Ui, response: &Response, held: impl FnOnce(Pos2) -> Held) -> Option<Self> {
+        if !response.drag_started_by(PointerButton::Primary) {
+            return None;
+        }
+        let pressed = ui.input(|i| i.pointer.press_origin())?;
+        Some(Self {
+            held: held(pressed),
+            widget: response.id,
+            pressed,
+            at: pressed,
+            moved: false,
+        })
+    }
+
+    /// Follow the pointer in this frame.
+    fn follow(&mut self, ui: &egui::Ui, canvas: &Canvas<'_>, routes: &Routes) -> Progress {
+        let is_there = match &self.held {
+            Held::Card { id, .. } => {
+                canvas.exits.is_some()
+                    && canvas.cards.iter().any(|(step, _)| step == id)
+                    && routes.cards.contains_key(id)
+            }
+            Held::Exit { from, on } => {
+                canvas.selected == Some(from.as_str())
+                    && canvas.exits.is_some_and(|exits| exits.contains(on))
+                    && routes.cards.contains_key(from)
+            }
+        };
+        if !is_there || !ui.is_enabled() || is_abandoned(ui) {
+            return Progress::None;
+        }
+        if let Some(at) = ui.input(|i| i.pointer.interact_pos()) {
+            self.at = at;
+            let click = ui.ctx().options(|o| o.input_options.max_click_dist);
+            self.moved |= at.distance(self.pressed) > click;
+        }
+        if ui.ctx().is_being_dragged(self.widget) {
+            return Progress::Held;
+        }
+        let released = ui.ctx().drag_stopped_id() == Some(self.widget)
+            && ui.input(|i| i.pointer.button_released(PointerButton::Primary));
+        if released {
+            Progress::Released
+        } else {
+            Progress::None
+        }
+    }
+
+    /// The step whose card is dragged, and where the card is now.
+    fn card(&self, to_window: TSTransform) -> Option<(&str, Rect)> {
+        match &self.held {
+            Held::Card { id, grab } if self.moved => {
+                let corner = to_window.inverse() * self.at - *grab;
+                Some((id, Rect::from_min_size(corner, SIZE)))
+            }
+            Held::Card { .. } | Held::Exit { .. } => None,
+        }
+    }
+
+    /// The step whose card is under the exit that is dragged.
+    fn target<'a>(
+        &self,
+        canvas: &Canvas<'a>,
+        routes: &Routes,
+        to_window: TSTransform,
+    ) -> Option<&'a str> {
+        match &self.held {
+            Held::Exit { .. } if self.moved => {
+                let at = to_window.inverse() * self.at;
+                let is_under = |id: &str| routes.cards.get(id).is_some_and(|c| c.contains(at));
+                let mut cards = canvas.cards.iter().rev().map(|(id, _)| *id);
+                cards.find(|id| is_under(id))
+            }
+            Held::Exit { .. } | Held::Card { .. } => None,
+        }
+    }
+
+    /// What its release does, with the card it `moved` or the step whose card is
+    /// its `target`.
+    fn event(
+        &self,
+        canvas: &Canvas<'_>,
+        routes: &Routes,
+        moved: Option<(&str, Rect)>,
+        target: Option<&str>,
+    ) -> Option<CanvasEvent> {
+        match &self.held {
+            Held::Card { id, .. } => {
+                let Some((_, rect)) = moved else {
+                    // egui takes a long press for a drag.
+                    return Some(CanvasEvent::Select(id.clone()));
+                };
+                let by = rect.min - routes.cards.get(id)?.min;
+                let from = canvas.graph.positions.get(id)?;
+                (by != Vec2::ZERO).then(|| CanvasEvent::Move {
+                    id: id.clone(),
+                    to: [from[0] + f64::from(by.x), from[1] + f64::from(by.y)],
+                })
+            }
+            Held::Exit { from, on } => target.map(|to| CanvasEvent::Connect {
+                from: from.clone(),
+                on: *on,
+                to: to.to_string(),
+            }),
+        }
+    }
+
+    /// Draw what shows that the drag is under way: for an exit the line to the
+    /// pointer and a ring around the card of `target`.
+    fn draw(
+        &self,
+        ui: &egui::Ui,
+        palette: &Palette,
+        ports: &[(Exit, Rect)],
+        target: Option<&str>,
+        routes: &Routes,
+        to_window: TSTransform,
+    ) {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        let Held::Exit { on, .. } = &self.held else {
+            return;
+        };
+        let Some((_, port)) = ports.iter().find(|(exit, _)| exit == on) else {
+            return;
+        };
+        let colour = rgb(palette.m3.primary);
+        if let Some(card) = target.and_then(|id| routes.cards.get(id)) {
+            ui.painter().rect_stroke(
+                card.expand(RING),
+                f32::from(radius::MD) + RING,
+                Stroke::new(RING, colour),
+                StrokeKind::Outside,
+            );
+        }
+        let (start, tip) = (port.center_bottom(), to_window.inverse() * self.at);
+        let line = Stroke::new(SELECTED_LINE, colour);
+        ui.painter().line_segment([start, tip], line);
+        draw_arrow(ui, tip, (start - tip).normalized(), line);
+    }
+}
+
+/// Whether a drag was given up in this frame, before a release: with Escape, or
+/// because the pointer or the window was lost.
+fn is_abandoned(ui: &egui::Ui) -> bool {
+    // From the raw events, as a key can already be consumed. A touch screen
+    // loses the pointer with every release.
+    let ends = |event: &Event| match event {
+        Event::PointerButton {
+            button: PointerButton::Primary,
+            pressed: false,
+            ..
+        } => Some(false),
+        Event::Key {
+            key: Key::Escape,
+            pressed: true,
+            ..
+        }
+        | Event::PointerGone
+        | Event::WindowFocused(false) => Some(true),
+        _ => None,
+    };
+    ui.input(|i| i.raw.events.iter().find_map(ends))
+        .unwrap_or(false)
 }
 
 impl View {
@@ -380,9 +788,7 @@ impl Routes {
         let ends = |link: &GraphLink| Some((*cards.get(&link.from)?, *cards.get(&link.to)?));
         let curve = |ports: &Ports, index: usize, (from, to): (Rect, Rect)| {
             let start = Pos2::new(from.right(), ports.leave[&index]);
-            let end = Pos2::new(to.left(), ports.arrive[&index]);
-            let bend = Vec2::new(((end.x - start.x).abs() / 2.0).max(MARGIN), 0.0);
-            [start, start + bend, end - bend, end]
+            curve_between(start, Pos2::new(to.left(), ports.arrive[&index]))
         };
         // The links that need a way around go to the top of a card's edge, where
         // they cross no other link of that card on their way up. That moves the
@@ -465,7 +871,7 @@ impl Routes {
             };
             links.push(Route {
                 path,
-                label: link.label.clone(),
+                link: link.clone(),
                 label_rect,
             });
         }
@@ -479,6 +885,108 @@ impl Routes {
             bounds: bounds.expand(MARGIN),
         }
     }
+
+    /// Draw the links, the `selected` one over the others. Those of the card
+    /// that is `moved` lead to its new place, without their labels.
+    fn draw(
+        &self,
+        ui: &egui::Ui,
+        palette: &Palette,
+        selected: Option<&Link>,
+        moved: Option<(&str, Rect)>,
+    ) {
+        let is_selected = |route: &Route| selected.is_some() && route.link().as_ref() == selected;
+        let following = |route: &Route| moved.and_then(|card| self.following(&route.link, card));
+        for on_top in [false, true] {
+            for route in self.links.iter().filter(|r| is_selected(r) == on_top) {
+                let path = following(route);
+                path.as_ref()
+                    .unwrap_or(&route.path)
+                    .draw(ui, palette, on_top);
+            }
+        }
+        // After every line, as links that share one would strike it through.
+        for route in &self.links {
+            if following(route).is_none() {
+                route.draw_label(ui, palette);
+            }
+        }
+    }
+
+    /// The plain curve of `link` while the card of one of its steps is `moved`;
+    /// `None` when it has no end there.
+    fn following(&self, link: &GraphLink, moved: (&str, Rect)) -> Option<Path> {
+        let (step, rect) = moved;
+        if link.from != step && link.to != step {
+            return None;
+        }
+        let place = |id: &String| {
+            if id == step {
+                Some(rect)
+            } else {
+                self.cards.get(id).copied()
+            }
+        };
+        let (from, to) = (place(&link.from)?, place(&link.to)?);
+        if link.repeat {
+            let (start, end) = (from.center_bottom(), to.center_bottom());
+            let drop = Vec2::new(0.0, 2.0 * LANE);
+            return Some(Path::Lane(sampled(&[start, start + drop, end + drop, end])));
+        }
+        let ends = curve_between(from.right_center(), to.left_center());
+        Some(Path::Curve(ends))
+    }
+
+    /// The link that a click at `at` means: the one whose label is there, else
+    /// the nearest within `reach`. Where links share a line, it is the one after
+    /// the `selected` one, so that each of them can be reached.
+    fn link_at(&self, at: Pos2, reach: f32, selected: Option<&Link>) -> Option<Link> {
+        let labelled = (self.links.iter())
+            .find(|route| route.label_rect.is_some_and(|label| label.contains(at)));
+        let found: Vec<Link> = if let Some(label) = labelled {
+            // Links that leave on one line have one label.
+            let shares = |route: &&Route| {
+                std::ptr::eq(*route, label)
+                    || (route.label_rect.is_none()
+                        && route.link.from == label.link.from
+                        && route.link.label == label.link.label)
+            };
+            self.links
+                .iter()
+                .filter(shares)
+                .filter_map(Route::link)
+                .collect()
+        } else {
+            let near: Vec<(f32, Link)> = (self.links.iter())
+                .filter_map(|route| Some((route.path.distance(at), route.link()?)))
+                .filter(|(away, _)| *away <= reach)
+                .collect();
+            let nearest = near
+                .iter()
+                .fold(f32::INFINITY, |least, (away, _)| least.min(*away));
+            let nearest = near
+                .into_iter()
+                .filter(|(away, _)| *away <= nearest + SAME_LINE);
+            nearest.map(|(_, link)| link).collect()
+        };
+        let after = (found.iter().position(|link| Some(link) == selected))
+            .map_or(0, |selected| (selected + 1) % found.len());
+        found.into_iter().nth(after)
+    }
+}
+
+/// The points of the curve from `start` on the right edge of a card to `end` on
+/// the left edge of another.
+fn curve_between(start: Pos2, end: Pos2) -> [Pos2; 4] {
+    let bend = Vec2::new(((end.x - start.x).abs() / 2.0).max(MARGIN), 0.0);
+    [start, start + bend, end - bend, end]
+}
+
+/// A curve as straight pieces.
+fn sampled(curve: &[Pos2; 4]) -> Vec<Pos2> {
+    let shape = bezier(curve);
+    let at = |n: u8| shape.sample(f32::from(n) / f32::from(PIECES));
+    (0..=PIECES).map(at).collect()
 }
 
 /// The height at which each link leaves and reaches its cards, by the link's
@@ -590,10 +1098,8 @@ fn crosses(curve: &[Pos2; 4], ends: (Rect, Rect), cards: &BTreeMap<String, Rect>
     if near.is_empty() {
         return false;
     }
-    let shape = bezier(curve);
-    let at = |n: u8| shape.sample(f32::from(n) / f32::from(PIECES));
-    (0..PIECES).any(|n| {
-        let piece = Rect::from_two_pos(at(n), at(n + 1));
+    sampled(curve).windows(2).any(|piece| {
+        let piece = Rect::from_two_pos(piece[0], piece[1]);
         near.iter().any(|card| card.intersects(piece))
     })
 }
@@ -1097,57 +1603,90 @@ impl Path {
             Self::Around(points) | Self::Lane(points) => points,
         }
     }
-}
 
-impl Route {
-    /// Draw the link without its label.
-    fn draw(&self, ui: &egui::Ui, palette: &Palette) {
-        let colour = rgb(palette.m3.outline);
+    /// How far `at` is from the line.
+    fn distance(&self, at: Pos2) -> f32 {
+        let pieces = match self {
+            Self::Curve(points) => &sampled(points),
+            Self::Around(points) | Self::Lane(points) => points,
+        };
+        let to_piece = |piece: &[Pos2]| {
+            let (start, along) = (piece[0], piece[1] - piece[0]);
+            let length = along.length_sq().max(f32::MIN_POSITIVE);
+            let part = ((at - start).dot(along) / length).clamp(0.0, 1.0);
+            at.distance(start + along * part)
+        };
+        let distances = pieces.windows(2).map(to_piece);
+        distances.fold(f32::INFINITY, f32::min)
+    }
+
+    /// Draw the line with its arrow. A selected one is wider, not only of
+    /// another colour.
+    fn draw(&self, ui: &egui::Ui, palette: &Palette, selected: bool) {
+        let line = if selected {
+            Stroke::new(SELECTED_LINE, rgb(palette.m3.primary))
+        } else {
+            Stroke::new(LINE, rgb(palette.m3.outline))
+        };
         let painter = ui.painter();
-        let (tip, back) = match &self.path {
-            Path::Curve(points) => {
+        let (tip, back) = match self {
+            Self::Curve(points) => {
                 painter.add(CubicBezierShape::from_points_stroke(
                     *points,
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(1.5, colour),
+                    line,
                 ));
                 (points[3], Vec2::new(-1.0, 0.0))
             }
-            Path::Around(points) => {
-                painter.add(Shape::line(points.clone(), Stroke::new(1.5, colour)));
+            Self::Around(points) => {
+                painter.add(Shape::line(points.clone(), line));
                 (points[points.len() - 1], Vec2::new(-1.0, 0.0))
             }
-            Path::Lane(points) => {
+            Self::Lane(points) => {
                 let length: f32 = points.windows(2).map(|leg| leg[0].distance(leg[1])).sum();
                 let dash = DASH.max(length / (2.0 * MAX_DASHES));
-                painter.extend(Shape::dashed_line(
-                    points,
-                    Stroke::new(1.5, colour),
-                    dash,
-                    dash,
-                ));
+                painter.extend(Shape::dashed_line(points, line, dash, dash));
                 (points[points.len() - 1], Vec2::new(0.0, 1.0))
             }
         };
-        let base = tip + back * ARROW.x;
-        let side = back.rot90() * ARROW.y;
-        painter.add(Shape::convex_polygon(
-            vec![tip, base + side, base - side],
-            colour,
-            Stroke::NONE,
-        ));
+        draw_arrow(ui, tip, back, line);
+    }
+}
+
+/// Draw the head of an arrow at `tip`, in the colour of `line` and larger for a
+/// wide one. `back` is the direction it comes from.
+fn draw_arrow(ui: &egui::Ui, tip: Pos2, back: Vec2, line: Stroke) {
+    let size = ARROW * (line.width / LINE).sqrt();
+    let base = tip + back * size.x;
+    let side = back.rot90() * size.y;
+    ui.painter().add(Shape::convex_polygon(
+        vec![tip, base + side, base - side],
+        line.color,
+        Stroke::NONE,
+    ));
+}
+
+impl Route {
+    /// The link of the workflow; `None` for a repeat, which is none.
+    fn link(&self) -> Option<Link> {
+        let on = Exit::parse(&self.link.label).filter(|_| !self.link.repeat)?;
+        Some(Link {
+            from: self.link.from.clone(),
+            on,
+            to: self.link.to.clone(),
+        })
     }
 
     /// Draw the link's label over the lines.
-    fn draw_label(&self, ui: &egui::Ui, palette: &Palette, background: Color32) {
+    fn draw_label(&self, ui: &egui::Ui, palette: &Palette) {
         let painter = ui.painter();
         if let Some(rect) = self.label_rect
             && ui.is_rect_visible(rect)
         {
             let ink = rgb(palette.m3.on_surface_variant);
-            let label = label_galley(ui, &self.label, ink);
-            painter.rect_filled(rect, 0.0, background);
+            let label = label_galley(ui, &self.link.label, ink);
+            painter.rect_filled(rect, 0.0, rgb(palette.m3.surface));
             painter.galley(rect.center() - label.size() / 2.0, label, ink);
         }
     }
