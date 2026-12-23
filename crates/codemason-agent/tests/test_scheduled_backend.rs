@@ -1,17 +1,18 @@
-//! Tests-only coverage for the automation helper functions
-//! (`codemason_agent::automation`): the per-session backend override ledger, the
+//! Tests-only coverage for the helper functions of scheduled jobs
+//! (`codemason_agent::scheduled`): the per-session backend override ledger, the
 //! backend-label resolution, prompt rendering, and schedule next-due computation.
 //!
-//! These exercise the pure functions only; the run/dispatch path is covered by
-//! `test_automation_service.rs`.
+//! These exercise the pure functions only; the run path is covered by
+//! `test_scheduled_engine.rs`.
 
 use std::sync::Arc;
 
 use chrono::{TimeZone, Utc};
-use codemason_agent::automation::{
-    apply_session_backend_override, backend_descriptor, clear_session_backend, compute_next_due,
-    register_session_backend, render_prompt, session_backend_override,
+use codemason_agent::scheduled::backend::{
+    apply_session_backend_override, backend_descriptor, clear_session_backend,
+    register_session_backend, session_backend_override,
 };
+use codemason_agent::scheduled::job::{compute_next_due, render_prompt};
 use codemason_config::{BackendConfig, Config, ExecutionBackend};
 
 fn descriptor(id: &str, kind: &str) -> BackendConfig {

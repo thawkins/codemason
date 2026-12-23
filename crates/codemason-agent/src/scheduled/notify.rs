@@ -1,10 +1,11 @@
-//! Third-party dispatch for automation runs (spec `openhands` T-016; FR-013).
+//! Notifications about scheduled runs (spec `openhands` T-016; FR-013).
 //!
-//! When an automation run reaches a terminal state, each configured dispatch
+//! When a run reaches a terminal state, each configured dispatch
 //! target is notified with a provider-shaped JSON payload. The supported kinds
 //! are `slack`, `github`, `linear`, `notion`, and `webhook` (a generic JSON
 //! POST). Payload construction is pure ([`payload_for`]) so it can be tested
-//! without a network; [`dispatch_all`] performs the HTTP POSTs.
+//! without a network; [`dispatch_all`] performs the HTTP POSTs and [`notify`]
+//! also logs the ones that failed.
 //!
 //! # Secret safety
 //!
@@ -15,7 +16,7 @@
 //! `token_env`) is reported as inert rather than failing the batch.
 
 use codemason_config::DispatchTarget;
-use codemason_types::{AutomationRun, RunOutcome};
+use codemason_types::{RunOutcome, ScheduledRun};
 use serde_json::{Value, json};
 
 /// The outcome of one dispatch attempt (FR-013).
@@ -73,17 +74,18 @@ pub fn resolve_token(target: &DispatchTarget) -> Option<String> {
 /// and the run's summary; an unknown kind falls back to the generic run JSON so
 /// the notification still carries the run detail.
 #[must_use]
-pub fn payload_for(target: &DispatchTarget, automation_id: &str, run: &AutomationRun) -> Value {
+pub fn payload_for(target: &DispatchTarget, run: &ScheduledRun) -> Value {
+    let job_id = &run.job_id;
     let outcome = run.outcome.map(RunOutcome::as_str).unwrap_or("running");
     let summary = format!(
-        "Automation `{automation_id}` run {run_id} ({trigger}) finished with outcome `{outcome}` \
+        "Automation `{job_id}` run {run_id} ({trigger}) finished with outcome `{outcome}` \
          on backend `{backend}`",
         run_id = run.id,
         trigger = run.trigger,
         backend = run.backend,
     );
     // Shared by the `github` and `linear` providers, which use the same title.
-    let title = format!("Automation `{automation_id}` run {outcome}");
+    let title = format!("Automation `{job_id}` run {outcome}");
     match target.kind_lower().as_str() {
         "slack" => json!({
             "channel": target.target,
@@ -107,14 +109,14 @@ pub fn payload_for(target: &DispatchTarget, automation_id: &str, run: &Automatio
         "notion" => json!({
             "parent": { "database_id": target.target },
             "properties": {
-                "Name": { "title": [{ "text": { "content": format!("Automation `{automation_id}`") } }] },
+                "Name": { "title": [{ "text": { "content": format!("Automation `{job_id}`") } }] },
                 "Outcome": { "rich_text": [{ "text": { "content": outcome } }] },
                 "Run": { "rich_text": [{ "text": { "content": run.id.clone() } }] },
             },
         }),
         // `webhook` and any unknown kind: send the generic run envelope.
         _ => json!({
-            "automation_id": automation_id,
+            "job_id": job_id,
             "run_id": run.id,
             "trigger": run.trigger.as_str(),
             "outcome": outcome,
@@ -143,11 +145,7 @@ pub fn endpoint_for(target: &DispatchTarget) -> Option<String> {
 /// failure does not abort the batch. Returns one outcome per target, in order. The
 /// POSTs run concurrently over one shared client, so a slow target does not delay
 /// the others and connection pooling is reused across the batch.
-pub async fn dispatch_all(
-    targets: &[DispatchTarget],
-    automation_id: &str,
-    run: &AutomationRun,
-) -> Vec<DispatchOutcome> {
+pub async fn dispatch_all(targets: &[DispatchTarget], run: &ScheduledRun) -> Vec<DispatchOutcome> {
     if targets.is_empty() {
         return Vec::new();
     }
@@ -170,17 +168,31 @@ pub async fn dispatch_all(
     futures::future::join_all(
         targets
             .iter()
-            .map(|target| dispatch_one(client.as_ref(), target, automation_id, run)),
+            .map(|target| dispatch_one(client.as_ref(), target, run)),
     )
     .await
+}
+
+/// Notifies every target about `run` and logs the ones that got nothing.
+pub async fn notify(targets: &[DispatchTarget], run: &ScheduledRun) {
+    for outcome in dispatch_all(targets, run).await {
+        match outcome {
+            DispatchOutcome::Delivered { .. } => {}
+            DispatchOutcome::Inert { kind, reason } => {
+                tracing::debug!(job = %run.job_id, %kind, %reason, "notification target is inert");
+            }
+            DispatchOutcome::Failed { kind, error } => {
+                tracing::warn!(job = %run.job_id, %kind, %error, "notification failed");
+            }
+        }
+    }
 }
 
 /// Dispatch the run to one target over the shared `client`.
 async fn dispatch_one(
     client: Option<&reqwest::Client>,
     target: &DispatchTarget,
-    automation_id: &str,
-    run: &AutomationRun,
+    run: &ScheduledRun,
 ) -> DispatchOutcome {
     let kind = target.kind_lower();
     let Some(url) = endpoint_for(target) else {
@@ -195,7 +207,7 @@ async fn dispatch_one(
             error: "could not build HTTP client".to_string(),
         };
     };
-    let payload = payload_for(target, automation_id, run);
+    let payload = payload_for(target, run);
     let mut request = client.post(&url).json(&payload);
     if let Some(token) = resolve_token(target) {
         request = request.bearer_auth(token);
@@ -208,7 +220,8 @@ async fn dispatch_one(
         },
         Err(e) => DispatchOutcome::Failed {
             kind,
-            error: format!("request failed: {e}"),
+            // The URL is left out: a chat webhook carries its secret in the path.
+            error: format!("request failed: {}", e.without_url()),
         },
     }
 }

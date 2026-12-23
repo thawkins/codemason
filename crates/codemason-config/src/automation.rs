@@ -21,6 +21,7 @@
 //!         "trigger": { "kind": "webhook" },        // or { "kind": "schedule", "schedule": "every 2m" }
 //!         "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET", // required to accept webhooks
 //!         "backend": "local",      // execution backend the run is confined to
+//!         "directory": "~/Projects/site", // folder the run works in; optional
 //!         "dispatch": [
 //!           { "kind": "slack", "channel": "alerts", "token_env": "SLACK_BOT_TOKEN" }
 //!         ]
@@ -144,6 +145,10 @@ pub struct AutomationDefinition {
     /// dispatch `token_env`, the value itself never appears in the config file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_secret_env: Option<String>,
+    /// The folder the job runs in: an absolute path, or one below the home
+    /// folder written `~/...`. Defaults to the folder of whoever starts the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<PathBuf>,
 }
 
 impl AutomationDefinition {

@@ -3041,7 +3041,7 @@ impl SessionProcessor {
     /// `cfg` with session `session_id`'s execution backend applied, for a
     /// whole turn: remote routing and every tool dispatch read the result.
     ///
-    /// An automation run's override (FR-033) wins, so its confinement
+    /// A scheduled run's override (FR-033) wins, so its confinement
     /// cannot be loosened by a project setting. Otherwise a session created
     /// in a project with its own backend (`sessions.execution_backend`) runs
     /// on that kind. With neither, `cfg` is returned as it is.
@@ -3050,8 +3050,8 @@ impl SessionProcessor {
         cfg: &Arc<codemason_config::Config>,
         session_id: &str,
     ) -> Arc<codemason_config::Config> {
-        if crate::automation::session_backend_override(session_id).is_some() {
-            return crate::automation::apply_session_backend_override(cfg, session_id);
+        if crate::scheduled::backend::session_backend_override(session_id).is_some() {
+            return crate::scheduled::backend::apply_session_backend_override(cfg, session_id);
         }
         let id = session_id.to_string();
         let stored = match self.storage_op(move |s| s.session_backend(&id)).await {

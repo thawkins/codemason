@@ -24,7 +24,7 @@ use codemason_agent::tool::ToolRegistry;
 use codemason_config::{
     AutomationConfig, AutomationDefinition, AutomationTriggerKind, Config, DispatchTarget,
 };
-use codemason_types::{AutomationRun, AutomationTrigger, RunOutcome};
+use codemason_types::{AutomationTrigger, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 /// A `SessionProcessor` over in-memory storage with no provider.
 fn test_processor() -> (Arc<SessionProcessor>, Arc<Storage>) {
@@ -57,6 +57,7 @@ fn definition(
         dispatch: Vec::new(),
         enabled: true,
         webhook_secret_env: None,
+        directory: None,
     }
 }
 
@@ -109,11 +110,13 @@ fn backend_descriptor_reuses_a_registered_entry() {
 // Third-party dispatch (FR-013)
 // ---------------------------------------------------------------------------
 
-fn finished_run() -> AutomationRun {
-    let mut run = AutomationRun::start(
+fn finished_run() -> ScheduledRun {
+    let mut run = ScheduledRun::start(
         "run-1".to_string(),
+        JobSource::Config,
         "on-issue".to_string(),
-        AutomationTrigger::Webhook,
+        "/project".to_string(),
+        RunTrigger::Webhook,
         "local".to_string(),
     );
     run.outcome = Some(RunOutcome::Success);
@@ -133,7 +136,6 @@ fn dispatch_payloads_are_provider_shaped() {
             token_env: None,
             target: Some("alerts".into()),
         },
-        "on-issue",
         &run,
     );
     assert_eq!(slack["channel"], "alerts");
@@ -147,7 +149,6 @@ fn dispatch_payloads_are_provider_shaped() {
             token_env: None,
             target: None,
         },
-        "on-issue",
         &run,
     );
     assert!(github["title"].as_str().unwrap().contains("on-issue"));
@@ -160,10 +161,9 @@ fn dispatch_payloads_are_provider_shaped() {
             token_env: None,
             target: None,
         },
-        "on-issue",
         &run,
     );
-    assert_eq!(generic["automation_id"], "on-issue");
+    assert_eq!(generic["job_id"], "on-issue");
     assert_eq!(generic["run_id"], "run-1");
     assert_eq!(generic["outcome"], "success");
     assert_eq!(generic["backend"], "local");

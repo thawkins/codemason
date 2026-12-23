@@ -53,6 +53,7 @@ pub use codemason_types::resource;
 pub mod loop_state;
 /// Input sanitization and secret redaction utilities.
 pub mod sanitize;
+pub mod scheduled;
 /// LLM security analyzer: allow/ask/deny verdict with a rationale (spec
 /// `openhands` FR-006, FR-016, FR-017).
 pub mod security;

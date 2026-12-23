@@ -7644,7 +7644,7 @@ executes outside the selected backend.
 
 ### 19F.4 Third-party dispatch (FR-013)
 
-`crates/codemason-agent/src/automation/dispatch.rs` builds a provider-shaped payload
+`crates/codemason-agent/src/scheduled/notify.rs` builds a provider-shaped payload
 (`payload_for`) for each `DispatchTarget` and POSTs it on run completion. The
 supported kinds are `slack`, `github`, `linear`, `notion`, and `webhook` (a
 generic JSON POST). A target names its credential's environment variable
@@ -8043,7 +8043,7 @@ path = "tests/all.rs"
 ```rust
 // crates/<crate>/tests/all.rs
 #[path = "test_agent_memory_deep.rs"] mod test_agent_memory_deep;
-#[path = "test_automation_dispatch.rs"] mod test_automation_dispatch;
+#[path = "test_automation_service.rs"] mod test_automation_service;
 // ... one `#[path]` line per former top-level test file
 ```
 

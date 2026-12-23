@@ -1,0 +1,113 @@
+//! The execution backend a run of a scheduled job is confined to (FR-033).
+//!
+//! The backend is installed as a per-session override, which the session
+//! processor reads for every step. So a container or remote run is routed there
+//! and a relay failure never silently re-runs it on the host (FR-031). The
+//! override has to stay until the run's agent has really ended.
+//! Depends on `codemason-config` and `parking_lot`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use codemason_config::{BackendConfig, Config, ExecutionBackendKind};
+use parking_lot::Mutex;
+
+/// Process-wide map of `session id -> selected execution backend` for
+/// scheduled runs (FR-033).
+///
+/// Held process-globally rather than on [`SessionProcessor`] so a backend
+/// override reaches the turn without threading a new field through every
+/// constructor site. Entries are inserted before a run's first turn and removed
+/// when the run completes, so the map stays bounded by the number of in-flight
+/// runs.
+static BACKEND_OVERRIDES: Mutex<Option<HashMap<String, BackendConfig>>> = Mutex::new(None);
+
+/// Install `descriptor` as the selected execution backend for `session_id`
+/// (FR-033).
+pub fn register_session_backend(session_id: &str, descriptor: BackendConfig) {
+    let mut guard = BACKEND_OVERRIDES.lock();
+    guard
+        .get_or_insert_with(HashMap::new)
+        .insert(session_id.to_string(), descriptor);
+}
+
+/// Remove a previously installed backend override for `session_id`.
+pub fn clear_session_backend(session_id: &str) {
+    let mut guard = BACKEND_OVERRIDES.lock();
+    if let Some(map) = guard.as_mut() {
+        map.remove(session_id);
+    }
+}
+
+/// The backend override installed for `session_id`, if any (FR-033).
+#[must_use]
+pub fn session_backend_override(session_id: &str) -> Option<BackendConfig> {
+    BACKEND_OVERRIDES
+        .lock()
+        .as_ref()
+        .and_then(|map| map.get(session_id).cloned())
+}
+
+/// Return `config` with the session's backend override applied (FR-033).
+///
+/// A run with no override returns the original `Arc` unchanged (the common
+/// path); a run with an override returns a modified clone that names the
+/// selected backend, so the per-turn backend resolution routes tools there.
+#[must_use]
+pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) -> Arc<Config> {
+    let Some(descriptor) = session_backend_override(session_id) else {
+        return Arc::clone(config);
+    };
+    let mut cfg = (**config).clone();
+    cfg.execution_backend = Some(codemason_config::ExecutionBackend::Config(descriptor));
+    Arc::new(cfg)
+}
+
+/// Resolve the descriptor for a backend label from the main config (FR-033).
+///
+/// A label that matches a registered `backends` entry by kind reuses that entry
+/// (so a `remote` run gets the URL/key and a container run gets its
+/// image/workspace). An unregistered label synthesises a descriptor that names
+/// only the kind, which a non-local run then fails to provision rather than
+/// falling back to the host (FR-031).
+#[must_use]
+pub fn backend_descriptor(config: &Config, label: &str) -> BackendConfig {
+    if let Some(kind) = ExecutionBackendKind::from_label(label) {
+        if let Some(entry) = config
+            .backends
+            .iter()
+            .find(|b| b.kind_parsed() == Some(kind))
+        {
+            return entry.clone();
+        }
+    }
+    BackendConfig {
+        id: label.to_string(),
+        kind: label.to_string(),
+        ..BackendConfig::default()
+    }
+}
+
+/// A session's backend override, removed when dropped.
+///
+/// A guard rather than a trailing call, so an aborted or panicked run cannot
+/// leak the override for the process lifetime.
+pub(crate) struct SessionBackendGuard {
+    session_id: String,
+}
+
+impl SessionBackendGuard {
+    /// Installs `descriptor` as the backend of `session_id`.
+    pub(crate) fn install(session_id: &str, descriptor: BackendConfig) -> Self {
+        register_session_backend(session_id, descriptor);
+        Self {
+            session_id: session_id.to_string(),
+        }
+    }
+}
+
+impl Drop for SessionBackendGuard {
+    fn drop(&mut self) {
+        clear_session_backend(&self.session_id);
+    }
+}

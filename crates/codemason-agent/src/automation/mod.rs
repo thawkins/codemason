@@ -21,10 +21,8 @@
 //!
 //! ## Secret safety
 //!
-//! Dispatch credentials are named, never stored; [`dispatch::resolve_token`]
+//! Dispatch credentials are named, never stored; [`resolve_token`]
 //! reads them from the environment at dispatch time (FR-035).
-
-pub mod dispatch;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -35,112 +33,24 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 
-use codemason_config::{
-    AutomationConfig, AutomationDefinition, AutomationTriggerKind, BackendConfig, Config,
-    ExecutionBackendKind,
-};
+use codemason_config::{AutomationConfig, AutomationDefinition, AutomationTriggerKind, Config};
 use codemason_types::cron::{CronSchedule, parse_schedule};
-use codemason_types::{AutomationRun, AutomationTrigger, RunOutcome};
+use codemason_types::{
+    AutomationRun, AutomationTrigger, JobSource, RunOutcome, RunTrigger, ScheduledRun,
+};
 
 use crate::agent::{AgentMode, resolve_agent_with_customs_and_model};
 use crate::session::processor::SessionProcessor;
 
-pub use dispatch::{DispatchOutcome, payload_for, resolve_token};
+use crate::scheduled::backend::SessionBackendGuard;
+use crate::scheduled::notify;
 
-/// Process-wide map of `session id -> selected execution backend` for
-/// automation runs (FR-033).
-///
-/// Held process-globally rather than on [`SessionProcessor`] so a backend
-/// override reaches the turn without threading a new field through every
-/// constructor site. Entries are inserted before a run's first turn and removed
-/// when the run completes, so the map stays bounded by the number of in-flight
-/// automations.
-static BACKEND_OVERRIDES: Mutex<Option<HashMap<String, BackendConfig>>> = Mutex::new(None);
-
-/// Install `descriptor` as the selected execution backend for `session_id`
-/// (FR-033).
-pub fn register_session_backend(session_id: &str, descriptor: BackendConfig) {
-    let mut guard = BACKEND_OVERRIDES.lock();
-    guard
-        .get_or_insert_with(HashMap::new)
-        .insert(session_id.to_string(), descriptor);
-}
-
-/// Remove a previously installed backend override for `session_id`.
-pub fn clear_session_backend(session_id: &str) {
-    let mut guard = BACKEND_OVERRIDES.lock();
-    if let Some(map) = guard.as_mut() {
-        map.remove(session_id);
-    }
-}
-
-/// The backend override installed for `session_id`, if any (FR-033).
-#[must_use]
-pub fn session_backend_override(session_id: &str) -> Option<BackendConfig> {
-    BACKEND_OVERRIDES
-        .lock()
-        .as_ref()
-        .and_then(|map| map.get(session_id).cloned())
-}
-
-/// Return `config` with the session's backend override applied (FR-033).
-///
-/// A run with no override returns the original `Arc` unchanged (the common
-/// path); a run with an override returns a modified clone that names the
-/// selected backend, so the per-turn backend resolution routes tools there.
-#[must_use]
-pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) -> Arc<Config> {
-    let Some(descriptor) = session_backend_override(session_id) else {
-        return Arc::clone(config);
-    };
-    let mut cfg = (**config).clone();
-    cfg.execution_backend = Some(codemason_config::ExecutionBackend::Config(descriptor));
-    Arc::new(cfg)
-}
-
-/// Resolve the descriptor for a backend label from the main config (FR-033).
-///
-/// A label that matches a registered `backends` entry by kind reuses that entry
-/// (so a `remote` run gets the URL/key and a container run gets its
-/// image/workspace). An unregistered label synthesises a descriptor that names
-/// only the kind, which a non-local run then fails to provision rather than
-/// falling back to the host (FR-031).
-#[must_use]
-pub fn backend_descriptor(config: &Config, label: &str) -> BackendConfig {
-    if let Some(kind) = ExecutionBackendKind::from_label(label) {
-        if let Some(entry) = config
-            .backends
-            .iter()
-            .find(|b| b.kind_parsed() == Some(kind))
-        {
-            return entry.clone();
-        }
-    }
-    BackendConfig {
-        id: label.to_string(),
-        kind: label.to_string(),
-        ..BackendConfig::default()
-    }
-}
-
-/// Render an automation prompt with the trigger payload substituted (FR-013).
-///
-/// `{{payload}}` is replaced with `payload`; other text is passed through. An
-/// empty payload leaves the template unchanged apart from removing the
-/// placeholder.
-#[must_use]
-pub fn render_prompt(template: &str, payload: &str) -> String {
-    template.replace("{{payload}}", payload)
-}
-
-/// Compute the next-due time for a schedule expression (FR-014).
-///
-/// Returns `None` for an unparseable expression. Used by the run-list surfaces
-/// (`/automation`, `codemason automation list`) to show a concrete `next_due`.
-#[must_use]
-pub fn compute_next_due(expr: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    parse_schedule(expr, now).ok().map(|parsed| parsed.next_due)
-}
+pub use crate::scheduled::backend::{
+    apply_session_backend_override, backend_descriptor, clear_session_backend,
+    register_session_backend, session_backend_override,
+};
+pub use crate::scheduled::job::{compute_next_due, render_prompt};
+pub use crate::scheduled::notify::{payload_for, resolve_token};
 
 /// How an [`AutomationService`] reports a run it could not enqueue.
 #[derive(Debug, thiserror::Error)]
@@ -291,18 +201,11 @@ impl AutomationService {
                 return;
             }
         };
-        register_session_backend(&child.id, descriptor);
-
-        // Hold the override only for the duration of the turn, so it is removed on
-        // every exit path (including a panic in `run_turn`) rather than leaking the
-        // session override for the process lifetime (FR-033).
-        let result = {
-            let _guard = SessionBackendGuard {
-                session_id: &child.id,
-            };
-            self.run_turn(&config, &def, &child.id, &prompt).await
-        };
-        clear_session_backend(&child.id);
+        // Held only for the duration of the turn, so it is removed on every exit
+        // path, including a panic in `run_turn` (FR-033).
+        let backend = SessionBackendGuard::install(&child.id, descriptor);
+        let result = self.run_turn(&config, &def, &child.id, &prompt).await;
+        drop(backend);
 
         // Clear the in-flight marker BEFORE the terminal record is written, so
         // a reader that observes a terminal outcome can never see the run still
@@ -395,25 +298,8 @@ impl AutomationService {
         terminal.output_ref = output_ref;
 
         if let Some(def) = self.config.get(&terminal.automation_id) {
-            for result in
-                dispatch::dispatch_all(&def.dispatch, &terminal.automation_id, &terminal).await
-            {
-                match result {
-                    DispatchOutcome::Delivered { .. } => {}
-                    DispatchOutcome::Inert { kind, reason } => tracing::debug!(
-                        automation = %terminal.automation_id,
-                        kind = %kind,
-                        reason = %reason,
-                        "automation dispatch target is inert"
-                    ),
-                    DispatchOutcome::Failed { kind, error } => tracing::warn!(
-                        automation = %terminal.automation_id,
-                        kind = %kind,
-                        error = %error,
-                        "automation dispatch failed"
-                    ),
-                }
-            }
+            let run = as_scheduled_run(&terminal, &self.working_dir);
+            notify::notify(&def.dispatch, &run).await;
         }
         let automation_id = terminal.automation_id.clone();
         let cap = self.config.run_history_cap;
@@ -570,16 +456,25 @@ impl Drop for AutomationSchedulerHandle {
     }
 }
 
-/// Removes a session's execution-backend override when dropped (FR-033).
-///
-/// A guard rather than a trailing call, so an aborted or panicked run turn cannot
-/// leak the override for the process lifetime.
-struct SessionBackendGuard<'a> {
-    session_id: &'a str,
-}
-
-impl Drop for SessionBackendGuard<'_> {
-    fn drop(&mut self) {
-        clear_session_backend(self.session_id);
+/// `run` as the record the notifications are built from.
+fn as_scheduled_run(run: &AutomationRun, directory: &std::path::Path) -> ScheduledRun {
+    ScheduledRun {
+        id: run.id.clone(),
+        source: JobSource::Config,
+        job_id: run.automation_id.clone(),
+        directory: directory.display().to_string(),
+        trigger: match run.trigger {
+            AutomationTrigger::Webhook => RunTrigger::Webhook,
+            AutomationTrigger::Schedule => RunTrigger::Schedule,
+            AutomationTrigger::Manual => RunTrigger::Manual,
+        },
+        started_at: run.started_at,
+        ended_at: run.ended_at,
+        outcome: run.outcome,
+        backend: run.backend.clone(),
+        output_ref: run.output_ref.clone(),
+        session_id: None,
+        detail: None,
+        suspended: false,
     }
 }

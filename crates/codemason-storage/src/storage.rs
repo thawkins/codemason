@@ -10225,6 +10225,9 @@ pub enum SessionKind {
     Skill,
     /// An automation run.
     Automation,
+    /// One run of a scheduled job from the config. Every run gets a new
+    /// session, so a list of top-level sessions leaves them out.
+    ScheduledRun,
     /// A run a cron schedule started. It has no parent session - the schedule
     /// is not a session - so it is a session of its own, which the user can
     /// open, and it is listed with the sessions a person works in.
@@ -10247,6 +10250,7 @@ impl SessionKind {
             Self::Teammate => "teammate",
             Self::Skill => "skill",
             Self::Automation => "automation",
+            Self::ScheduledRun => "scheduled_run",
             Self::Cron => "cron",
             Self::Workflow => "workflow",
         }
@@ -10260,6 +10264,7 @@ impl SessionKind {
             "teammate" => Self::Teammate,
             "skill" => Self::Skill,
             "automation" => Self::Automation,
+            "scheduled_run" => Self::ScheduledRun,
             "cron" => Self::Cron,
             "workflow" => Self::Workflow,
             _ => Self::Interactive,

@@ -98,12 +98,6 @@ mod test_approval_blocks_result;
 #[path = "test_ask_user_default.rs"]
 mod test_ask_user_default;
 
-#[path = "test_automation_dispatch.rs"]
-mod test_automation_dispatch;
-
-#[path = "test_automation_helpers.rs"]
-mod test_automation_helpers;
-
 #[path = "test_automation_runtime.rs"]
 mod test_automation_runtime;
 
@@ -526,6 +520,15 @@ mod test_run_cost_summary;
 
 #[path = "test_sandbox_secrets.rs"]
 mod test_sandbox_secrets;
+
+#[path = "test_scheduled_backend.rs"]
+mod test_scheduled_backend;
+
+#[path = "test_scheduled_engine.rs"]
+mod test_scheduled_engine;
+
+#[path = "test_scheduled_notify.rs"]
+mod test_scheduled_notify;
 
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;

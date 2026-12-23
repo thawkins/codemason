@@ -1,15 +1,15 @@
-//! Tests-only coverage for automation dispatch payloads and endpoint/token
-//! resolution (`codemason_agent::automation::dispatch`).
+//! Tests-only coverage for the notification payloads of scheduled runs and
+//! endpoint/token resolution (`codemason_agent::scheduled::notify`).
 //!
 //! Covers the linear/notion provider payloads, the endpoint inert-detection,
 //! and `dispatch_all`'s no-target and inert-target branches (no network is
 //! reached for an inert target).
 
-use codemason_agent::automation::dispatch::{
+use codemason_agent::scheduled::notify::{
     DispatchOutcome, dispatch_all, endpoint_for, payload_for,
 };
 use codemason_config::DispatchTarget;
-use codemason_types::{AutomationRun, AutomationTrigger, RunOutcome};
+use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 fn target(kind: &str) -> DispatchTarget {
     DispatchTarget {
@@ -20,11 +20,13 @@ fn target(kind: &str) -> DispatchTarget {
     }
 }
 
-fn finished_run() -> AutomationRun {
-    let mut run = AutomationRun::start(
+fn finished_run() -> ScheduledRun {
+    let mut run = ScheduledRun::start(
         "run-1".to_string(),
+        JobSource::Config,
         "auto-1".to_string(),
-        AutomationTrigger::Manual,
+        "/project".to_string(),
+        RunTrigger::Manual,
         "local".to_string(),
     );
     run.outcome = Some(RunOutcome::Success);
@@ -36,7 +38,7 @@ fn finished_run() -> AutomationRun {
 fn payload_for_linear_is_issue_shaped() {
     let mut t = target("linear");
     t.target = Some("TEAM-42".to_string());
-    let payload = payload_for(&t, "auto-1", &finished_run());
+    let payload = payload_for(&t, &finished_run());
     assert!(payload["title"].as_str().unwrap().contains("auto-1"));
     assert_eq!(payload["teamId"], "TEAM-42");
     assert!(payload["description"].as_str().unwrap().contains("run-1"));
@@ -46,7 +48,7 @@ fn payload_for_linear_is_issue_shaped() {
 fn payload_for_notion_is_database_shaped() {
     let mut t = target("notion");
     t.target = Some("db-abc".to_string());
-    let payload = payload_for(&t, "auto-1", &finished_run());
+    let payload = payload_for(&t, &finished_run());
     assert_eq!(payload["parent"]["database_id"], "db-abc");
     assert_eq!(
         payload["properties"]["Name"]["title"][0]["text"]["content"],
@@ -61,13 +63,16 @@ fn payload_for_notion_is_database_shaped() {
 #[test]
 fn payload_for_running_run_uses_running_outcome() {
     // A run with no terminal outcome reports `running`.
-    let run = AutomationRun::start(
+    let run = ScheduledRun::start(
         "run-2".to_string(),
+        JobSource::Config,
         "auto-2".to_string(),
-        AutomationTrigger::Webhook,
+        "/project".to_string(),
+        RunTrigger::Webhook,
         "local".to_string(),
     );
-    let payload = payload_for(&target("webhook"), "auto-2", &run);
+    let payload = payload_for(&target("webhook"), &run);
+    assert_eq!(payload["job_id"], "auto-2");
     assert_eq!(payload["outcome"], "running");
     assert_eq!(payload["trigger"], "webhook");
     assert!(payload["ended_at"].is_null());
@@ -93,17 +98,14 @@ fn dispatch_target_kind_lower_normalises() {
 
 #[tokio::test]
 async fn dispatch_all_with_no_targets_is_empty() {
-    let outcomes = dispatch_all(&[], "auto-1", &finished_run()).await;
-    assert_eq!(
-        outcomes,
-        [] as [codemason_agent::automation::DispatchOutcome; 0]
-    );
+    let outcomes = dispatch_all(&[], &finished_run()).await;
+    assert_eq!(outcomes, [] as [DispatchOutcome; 0]);
 }
 
 #[tokio::test]
 async fn dispatch_all_reports_a_target_with_no_url_as_inert() {
     // A target with no url is inert without any network call.
-    let outcomes = dispatch_all(&[target("webhook")], "auto-1", &finished_run()).await;
+    let outcomes = dispatch_all(&[target("webhook")], &finished_run()).await;
     assert_eq!(outcomes.len(), 1);
     match &outcomes[0] {
         DispatchOutcome::Inert { kind, reason } => {
@@ -113,4 +115,22 @@ async fn dispatch_all_reports_a_target_with_no_url_as_inert() {
         other => panic!("expected Inert, got {other:?}"),
     }
     assert!(!outcomes[0].is_delivered());
+}
+
+#[tokio::test]
+async fn a_failed_notification_does_not_name_the_url() {
+    // A chat webhook carries its secret in the path. Nothing listens here.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    drop(listener);
+    let mut t = target("slack");
+    t.url = Some(format!("http://{address}/services/secret-part"));
+
+    let outcomes = dispatch_all(&[t], &finished_run()).await;
+
+    let [DispatchOutcome::Failed { error, .. }] = outcomes.as_slice() else {
+        panic!("expected Failed, got {outcomes:?}");
+    };
+    assert!(error.starts_with("request failed"), "error: {error}");
+    assert!(!error.contains("secret-part"), "error: {error}");
 }
