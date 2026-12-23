@@ -194,6 +194,9 @@
   `gave_up_reason`.
 - Swarm: the end of a swarm no longer marks the open subtask of a failed
   teammate as completed, and its tally counts each subtask once.
+- The theme editor's GUI tests failed now and then on a busy machine, when a
+  background pass of the window fell due in the last redraw they allowed. They now
+  allow for it.
 
 ### Removed
 
