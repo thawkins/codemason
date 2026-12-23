@@ -1,20 +1,20 @@
-//! Adapter registering plugin-contributed slash commands with collision
-//! rejection (spec `plugins` T-012; FR-004, FR-024).
+//! Adapter registering plugin-contributed slash commands without shadowing
+//! existing ones (spec `plugins` T-012; FR-004, FR-024, FR-031).
 //!
 //! A plugin contributes a slash command by declaring it in its manifest
 //! (`commands[]`) or by calling
 //! `codemason.register_command({ name, description, usage?, handler? })` while
 //! its entry point executes. [`PluginCommandAdapter`] is the session-facing
-//! metadata carrier: it exposes the declared `name` (used verbatim as the
-//! slash trigger), `description`, and `usage` so the TUI command surface can
-//! list and dispatch the command.
+//! metadata carrier: it exposes the slash trigger, `description`, and `usage`
+//! so the TUI command surface can list and dispatch the command.
 //!
-//! ## Collision rejection (FR-024)
+//! ## Taken names (FR-024, FR-031)
 //!
-//! Command names register under their declared trigger; a collision with a
-//! built-in `SLASH_COMMANDS` entry, another plugin's command, or a second
-//! declaration of the same name by the same plugin is rejected with
-//! [`PluginError::NameCollision`]. Registration through
+//! A command registers under its declared name. When a built-in
+//! `SLASH_COMMANDS` entry or another plugin's command has that name, it
+//! registers under [`namespaced_command`] instead, so the rest of the plugin
+//! stays usable. A second declaration of the same name by the same plugin is
+//! rejected with [`PluginError::NameCollision`]. Registration through
 //! [`PluginManager::register_plugin_commands`] is all-or-nothing per plugin;
 //! the session records the failure as an `errored` state with cause
 //! `name-collision`.
@@ -45,6 +45,21 @@ use crate::tool_adapter::js_literal;
 /// handler invocation.
 const CMD_ARGS_GLOBAL: &str = "__codemason_plugin_cmd_args";
 
+/// The trigger of a plugin command whose own name is taken (FR-031).
+///
+/// # Arguments
+///
+/// * `plugin_id` - the plugin that contributes the command.
+/// * `name` - the command's own name.
+///
+/// # Returns
+///
+/// `plugin:<plugin_id>:<name>`, without a leading `/`.
+#[must_use]
+pub fn namespaced_command(plugin_id: &str, name: &str) -> String {
+    format!("plugin:{plugin_id}:{name}")
+}
+
 /// A plugin-contributed slash command bridged into the session command
 /// surface (FR-004). Metadata carrier only: registration-time listing,
 /// autocomplete, and usage help read name/description/usage from the
@@ -52,7 +67,8 @@ const CMD_ARGS_GLOBAL: &str = "__codemason_plugin_cmd_args";
 /// is routed through [`PluginManager::execute_command`].
 #[derive(Debug)]
 pub struct PluginCommandAdapter {
-    /// Slash trigger (the command's declared name, without a leading `/`).
+    /// Slash trigger, without a leading `/`: the command's declared name, or
+    /// [`namespaced_command`] when that name is taken.
     name: String,
     /// Owning plugin id.
     plugin_id: String,
@@ -121,8 +137,9 @@ impl PluginManager {
     /// Build adapters for every slash command a loaded plugin contributes
     /// and register them through `register` (the session passes a
     /// command-surface-shaped closure so this crate never imports the TUI
-    /// layer). Collision-free registration returns the registered names; the
-    /// first collision registers nothing and fails (all-or-nothing, FR-024).
+    /// layer). Returns the registered triggers; a name in `existing` registers
+    /// as [`namespaced_command`] (FR-031). A name the plugin declares twice
+    /// registers nothing and fails (all-or-nothing, FR-024).
     ///
     /// `existing` must contain the built-in trigger list plus other loaded
     /// plugins' command names (see
@@ -130,7 +147,8 @@ impl PluginManager {
     ///
     /// # Errors
     ///
-    /// Returns [`PluginError::NameCollision`] on the first clashing name.
+    /// Returns [`PluginError::NameCollision`] for a name declared twice, or when
+    /// the namespaced trigger is taken as well.
     pub fn register_plugin_commands(
         &self,
         plugin_id: &str,
@@ -152,10 +170,17 @@ impl PluginManager {
         let mut ours = BTreeSet::new();
         let mut adapters = Vec::with_capacity(loaded.commands.len());
         for def in &loaded.commands {
-            if existing.contains(&def.decl.name) || !ours.insert(def.decl.name.clone()) {
-                return Err(PluginError::NameCollision(def.decl.name.clone()));
+            let mut adapter = PluginCommandAdapter::new(plugin_id, def.clone());
+            if !ours.insert(adapter.name.clone()) {
+                return Err(PluginError::NameCollision(adapter.name));
             }
-            adapters.push(PluginCommandAdapter::new(plugin_id, def.clone()));
+            if existing.contains(&adapter.name) {
+                adapter.name = namespaced_command(plugin_id, &adapter.name);
+                if existing.contains(&adapter.name) {
+                    return Err(PluginError::NameCollision(adapter.name));
+                }
+            }
+            adapters.push(adapter);
         }
         let names: Vec<String> = adapters.iter().map(|a| a.name().to_string()).collect();
         for adapter in adapters {

@@ -295,8 +295,10 @@ during `/plugins list`, or during `/plugins add`; manifest parsing only.
 
 **FR-024** — The system shall not allow plugin JavaScript code to obtain the host API of
 another plugin, to contribute a tool whose name collides with a built-in tool or with a
-tool of another plugin, or to register a slash command whose name collides with an
-existing slash command; collisions shall be rejected and recorded.
+tool of another plugin, or to replace an existing slash command. A colliding tool, and a
+tool or command the plugin declares twice, shall be rejected and recorded; a command whose
+name is taken by something else registers under a namespaced trigger (FR-031) and the
+plugin loads.
 
 **FR-025** — The system shall not silently ignore a manifest containing capabilities the
 host API cannot satisfy; it shall record them as unsupported capabilities and report them

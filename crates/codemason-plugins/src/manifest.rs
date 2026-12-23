@@ -132,8 +132,8 @@ pub struct PluginToolDecl {
 /// A slash command contributed by a plugin (FR-004).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PluginCommandDecl {
-    /// Command name (without the leading `/`); must not collide with an
-    /// existing slash command (FR-024).
+    /// Command name (without the leading `/`); the trigger is namespaced when
+    /// an existing slash command has this name (FR-031).
     pub name: String,
     /// Human-readable description shown in autocomplete.
     pub description: String,

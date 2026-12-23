@@ -122,10 +122,10 @@ fn register_command_stashes_handler_and_declaration_together() {
     assert_eq!(result.expect("handler dispatched"), "added: buy milk");
 }
 
-// -- FR-024: collision rejection --------------------------------------------
+// -- FR-024, FR-031: taken names --------------------------------------------
 
 #[test]
-fn registration_rejects_collision_with_builtin_slash_command() {
+fn registration_namespaces_a_builtin_slash_command_name() {
     let tree = TempTree::new("cmd-collision-builtin");
     write_plugin(
         &tree,
@@ -138,17 +138,26 @@ fn registration_rejects_collision_with_builtin_slash_command() {
         LifecycleState::Loaded
     );
 
-    // Built-in `SLASH_COMMANDS` list includes `spec` (FR-024 collision
-    // surface: built-ins plus other plugins' commands).
+    // The built-in `SLASH_COMMANDS` list includes `spec`.
     let builtins: BTreeSet<String> = ["plugins".to_string(), "spec".to_string()]
         .into_iter()
         .collect();
 
-    let result = manager.register_plugin_commands("specs", &builtins, |_| {
+    let (names, adapters) = load_and_register(&manager, "specs", &builtins);
+    assert_eq!(names, ["plugin:specs:spec"]);
+    assert_eq!(adapters.len(), 1);
+    assert_eq!(adapters[0].name(), "plugin:specs:spec");
+    assert_eq!(adapters[0].description(), "plugin spec command");
+
+    // Only a taken namespaced trigger leaves the command without a name.
+    let both: BTreeSet<String> = ["spec".to_string(), "plugin:specs:spec".to_string()]
+        .into_iter()
+        .collect();
+    let result = manager.register_plugin_commands("specs", &both, |_| {
         panic!("nothing must be registered on collision")
     });
     assert!(
-        matches!(&result, Err(PluginError::NameCollision(name)) if name == "spec"),
+        matches!(&result, Err(PluginError::NameCollision(name)) if name == "plugin:specs:spec"),
         "collision reports the clashing trigger; got {result:?}"
     );
 }
@@ -178,7 +187,7 @@ fn registration_accepts_distinct_names_and_registers_all() {
 }
 
 #[test]
-fn registration_rejects_collision_with_other_plugin_same_name() {
+fn registration_namespaces_another_plugins_command_name() {
     let tree = TempTree::new("cmd-collision-plugin");
     write_plugin(
         &tree,
@@ -188,15 +197,10 @@ fn registration_rejects_collision_with_other_plugin_same_name() {
     let mut manager = tree.manager();
     manager.enable("late").expect("loads");
 
-    // Another plugin already holds the `ping` trigger (FR-024).
+    // Another plugin already holds the `ping` trigger.
     let existing: BTreeSet<String> = std::iter::once("ping".to_string()).collect();
-    let mut registered = 0usize;
-    let result = manager.register_plugin_commands("late", &existing, |_| registered += 1);
-    assert!(
-        matches!(&result, Err(PluginError::NameCollision(name)) if name == "ping"),
-        "cross-plugin collision rejected; got {result:?}"
-    );
-    assert_eq!(registered, 0, "all-or-nothing: nothing registered");
+    let (names, _) = load_and_register(&manager, "late", &existing);
+    assert_eq!(names, ["plugin:late:ping"]);
 }
 
 #[test]

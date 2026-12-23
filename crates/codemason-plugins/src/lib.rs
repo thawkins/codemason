@@ -70,7 +70,7 @@ pub use bridge::{
     scanned_plugin_skill_dirs, skills_of,
 };
 pub use command_adapter::{
-    PluginCommandAdapter, dispatch_command_sandbox, substitute_command_args,
+    PluginCommandAdapter, dispatch_command_sandbox, namespaced_command, substitute_command_args,
 };
 pub use commands::{
     MarketplaceArgError, MarketplaceCommand, StoreArgError, StoreCommand, StoreProbe,

@@ -827,7 +827,7 @@ async fn test_plugin_host_command_failures_unload_the_plugin() {
 
     assert_eq!(
         notices(&mut events),
-        ["Plugin command '/fail' failed too often, so its plugin was unloaded."]
+        ["Command 'fail' of plugin 'commander' failed too often, so the plugin was unloaded."]
     );
     assert_eq!(processor.running_plugin_commands(&project), []);
     let error = processor
