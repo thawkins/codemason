@@ -103,6 +103,9 @@ struct Sources {
 pub struct Shell {
     app: App,
     prompt: PromptInput,
+    /// What was typed in the same frame as a key of the tabs and waits for the
+    /// next one, see [`Self::split_at_tab_key`].
+    waiting_for_tab: Vec<egui::Event>,
     sources: Option<Sources>,
     keys: KeyRouter,
     messages: MessagesView,
@@ -197,6 +200,7 @@ impl Shell {
         Self {
             app,
             prompt: PromptInput::default(),
+            waiting_for_tab: Vec::new(),
             sources: None,
             keys: KeyRouter::new(default_keymap(craft_keymap::Platform::current())),
             messages: MessagesView::default(),
@@ -1595,6 +1599,8 @@ impl Shell {
         // A context-menu item chosen last frame acts on the prompt editor
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
+        // Before anything else looks at the keys.
+        self.split_at_tab_key(ui.ctx());
         // An Esc that ends a drag on a workflow canvas is that drag's: it must
         // not also stop the running turn or close something.
         crate::panels::workflow_canvas::take_escape(ui.ctx());
@@ -1740,6 +1746,64 @@ impl Shell {
         self.app.poll_timers();
         if let Some(due) = self.app.next_timer_due() {
             ctx.request_repaint_after(due);
+        }
+    }
+
+    /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,
+    /// `Alt+2`), that key alone, or what follows it, when the tab that the person
+    /// went to has the keyboard. What is left waits for the next frame.
+    fn split_at_tab_key(&mut self, ctx: &egui::Context) {
+        let mut kept = std::mem::take(&mut self.waiting_for_tab);
+        if !kept.is_empty()
+            && (self.prompt.has_deferred()
+                || crate::panels::workflow_editor::has_waiting_input(ctx))
+        {
+            // What came before the key is not done yet, nor is perhaps the key.
+            kept.extend(ctx.input_mut(crate::keys::take_keyboard_input));
+            self.waiting_for_tab = kept;
+            ctx.request_repaint();
+            return;
+        }
+        // egui moves the focus for a Tab when a frame begins.
+        let moves = kept.iter().rev().find_map(|event| match event {
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.shift_only() => Some(egui::FocusDirection::Previous),
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.is_none() => Some(egui::FocusDirection::Next),
+            _ => None,
+        });
+        if let Some(direction) = moves {
+            ctx.memory_mut(|m| m.move_focus(direction));
+        }
+        ctx.input_mut(|input| drop(input.events.splice(0..0, kept)));
+        // The keys go nowhere under a dialog.
+        if dialogs::active(&self.app).is_some()
+            || self.app.is_input_locked()
+            || dialogs::overlay_open(ctx)
+        {
+            return;
+        }
+        let focus = if ctx.text_edit_focused() {
+            Focus::Widget {
+                has_selection: false,
+            }
+        } else {
+            Focus::Elsewhere
+        };
+        self.waiting_for_tab = ctx.input_mut(|input| {
+            self.keys
+                .split_after(input, focus, &["view.transcript", "view.workflow"])
+        });
+        if !self.waiting_for_tab.is_empty() {
+            ctx.request_repaint();
         }
     }
 

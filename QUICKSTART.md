@@ -3214,7 +3214,8 @@ cdmn workflow resume <run>        # after a crash or Ctrl+C
 Both show the `Run` side of the Workflow tab, beside the Transcript tab. Starting a
 run does so too. `Alt+1` goes back to the transcript and `Alt+2` to the workflow
 (`Cmd+1` and `Cmd+2` on macOS). Opening a session goes back to the transcript too.
-When an approval waits, the tab says so. From top to bottom it has:
+When an approval waits that you do not see, the tab says so. From top to bottom it
+has:
 
 - **Workflow run:** choose one of the 20 newest runs, of any folder.
 - **Status and buttons:** `Fit` shows the whole graph, `Resume` continues an

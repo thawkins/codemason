@@ -7952,7 +7952,8 @@ so does a session that the app opens by itself.
 
 The transcript is in front at start, unless the saved layout has the workflow in
 front. The title of a tab says when something in it waits: `Workflow (approval
-waiting)`, `Transcript (answer needed)`. Without a run in progress, and until a
+waiting)`, unless the run that waits is on screen, and `Transcript (answer
+needed)`. Without a run in progress, and until a
 person opens one, the side says `No active workflow`; the run picker stays usable.
 
 From top to bottom:

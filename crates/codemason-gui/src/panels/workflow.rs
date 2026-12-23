@@ -1,11 +1,11 @@
 //! The `Run` side of the Workflow tab ([`super::workflow_tab`]): one workflow
 //! run, live.
 //!
-//! From top to bottom, below the tab's own header: the run picker with the run's status and what can be
-//! done with the run, the graph ([`workflow_canvas`]), the list of steps, and the details
-//! of the selected step with the decision an approval waits for. The list shows
-//! what the graph shows and is the way to a step by keyboard: it is one Tab
-//! stop, and the arrow keys move its selection.
+//! From top to bottom, below the tab's own header: the run picker with the run's
+//! status and what can be done with the run, the graph ([`workflow_canvas`]), the
+//! list of steps, and the details of the selected step with the decision an
+//! approval waits for. The list shows what the graph shows and is the way to a
+//! step by keyboard: it is one Tab stop, and the arrow keys move its selection.
 //!
 //! Everything drawn is what `App::refresh_workflow_pane` keeps in
 //! `App::workflow_pane`; a frame reads no storage and arranges no steps.

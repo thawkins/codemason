@@ -260,6 +260,23 @@ async fn the_title_says_that_an_answer_is_needed() {
     let id = f.start_and_park(&approvals(&["accept"])).await;
     f.frame(false);
     assert_eq!(f.app.workflow_tab_notice(), Some("approval waiting"));
+
+    // Not while it is on screen, and again for another run.
+    f.app.open_workflow_pane(Some(id.clone()));
+    f.frame(true);
+    f.finish_reads().await;
+    assert!(shown_run(&f.app).is_some());
+    assert_eq!(f.app.workflow_tab_notice(), None, "it is on screen");
+    f.frame(false);
+    assert_eq!(f.app.workflow_tab_notice(), Some("approval waiting"));
+    // An old one, so that the run below is the newest.
+    f.store_run("another", 1 - i64::MAX / 2);
+    f.app.open_workflow_pane(Some("another".to_string()));
+    f.frame(true);
+    f.finish_reads().await;
+    assert_eq!(shown_run(&f.app).map(|run| run.0), Some("another"));
+    assert_eq!(f.app.workflow_tab_notice(), Some("approval waiting"));
+    f.frame(false);
     f.run(&format!("/workflow approve {id}")).await;
     f.pump("the run ends", |app| {
         all_messages(app).contains("**completed**")

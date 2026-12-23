@@ -53,6 +53,17 @@ fn waiting_slot() -> Id {
     Id::unique("codemason_workflow_editor_waiting_input")
 }
 
+/// Whether input waits for the next [`take_pane_keys`].
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+#[must_use]
+pub fn has_waiting_input(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Waiting>(waiting_slot()))
+        .is_some()
+}
+
 /// The id of the step list, the home of an open workflow.
 pub(super) fn list_id() -> Id {
     Id::unique("codemason_workflow_editor_steps")

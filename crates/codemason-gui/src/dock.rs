@@ -131,11 +131,11 @@ impl PaneId {
     /// The transcript and the prompt are the window's canvas: they can
     /// neither move nor close. The transcript takes tabs, of which the workflow
     /// is one; the prompt takes none, so craft-ui draws it without a tab strip.
-    /// The workflow cannot be closed either, but moved. The Context, log, tasks, memory and Auto-fix panes
-    /// are fixed tabs beside the sessions sidebar ([`Self::LEFT_TABS`]): they
-    /// stay in
-    /// their group and cannot be closed, moved or floated, but they take tabs
-    /// and splits. Every other pane takes craft-ui's defaults.
+    /// The workflow cannot be closed either, but moved. The Context, log, tasks,
+    /// memory and Auto-fix panes are fixed tabs beside the sessions sidebar
+    /// ([`Self::LEFT_TABS`]): they stay in their group and cannot be closed,
+    /// moved or floated, but they take tabs and splits. Every other pane takes
+    /// craft-ui's defaults.
     ///
     /// # Returns
     ///
@@ -418,6 +418,7 @@ pub fn sync_visibility(
     wanted: impl Fn(PaneId) -> bool,
 ) -> Result<bool, DockError> {
     let mut changed = false;
+    let had_transcript = layout.contains(&PaneId::Messages);
     for pane in PaneId::ALL {
         let shown = layout.contains(&pane);
         if shown != wanted(pane) {
@@ -429,6 +430,12 @@ pub fn sync_visibility(
             }
             changed = true;
         }
+    }
+    // The workflow, which is added after it, would cover it.
+    if !had_transcript && layout.contains(&PaneId::Messages) {
+        layout.apply(Action::Activate {
+            panel: PaneId::Messages,
+        })?;
     }
     Ok(changed)
 }

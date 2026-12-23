@@ -63,6 +63,12 @@ struct Rig {
     _config: support::ScratchGlobalConfig,
 }
 
+/// What a person does at the keyboard.
+enum Input {
+    Press(Modifiers, Key),
+    Text(&'static str),
+}
+
 /// The workflow `flow`: `build`, which leads to the approval `accept`.
 fn flow() -> String {
     json!({
@@ -190,6 +196,36 @@ impl Rig {
     /// Goes to the workflow by keyboard.
     fn alt_2(&mut self) {
         self.press_with(Modifiers::ALT, Key::Num2);
+    }
+
+    /// Draws one frame that has all of these presses, as a slow one does.
+    fn in_one_frame(&mut self, input: &[Input]) {
+        let events = &mut self.harness.input_mut().events;
+        for input in input {
+            match input {
+                Input::Text(text) => events.push(Event::Text((*text).to_string())),
+                Input::Press(modifiers, key) => {
+                    for pressed in [true, false] {
+                        events.push(Event::Key {
+                            key: *key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: *modifiers,
+                        });
+                    }
+                }
+            }
+        }
+        self.harness.run_steps(8);
+    }
+
+    /// What the name field of the start screen holds.
+    fn new_name(&self) -> String {
+        let field = self
+            .harness
+            .get_by_role_and_label(Role::TextInput, NAME_LABEL);
+        field.accesskit_node().value().unwrap_or_default()
     }
 
     /// Stores and opens a session with this title.
@@ -638,6 +674,83 @@ fn the_keys_of_the_tabs_can_be_changed() {
     rig.press_with(Modifiers::ALT, Key::Num8);
     assert_eq!(rig.front(), PaneId::Messages);
     rig.assert_prompt_has_the_keyboard("the new key");
+}
+
+#[test]
+fn keys_after_a_tab_key_belong_to_that_tab() {
+    let to_transcript = || Input::Press(Modifiers::ALT, Key::Num1);
+    let to_workflow = || Input::Press(Modifiers::ALT, Key::Num2);
+    let enter = || Input::Press(Modifiers::NONE, Key::Enter);
+    let mut rig = rig();
+    rig.alt_2();
+    rig.settle();
+    rig.alt_1();
+
+    // Commands, so that nothing is sent anywhere if this fails. In the prompt,
+    // and with a press on the transcript before.
+    rig.type_text("/session list");
+    for what in ["the prompt", "the transcript"] {
+        if what == "the transcript" {
+            rig.alt_1();
+            let prompt = rig.harness.get_by_label(PROMPT_LABEL).rect();
+            rig.click_at(prompt.center_top() - egui::vec2(0.0, 80.0));
+            assert_eq!(rig.harness.ctx.memory(|m| m.focused()), None);
+        }
+        rig.in_one_frame(&[to_workflow(), enter(), enter()]);
+        assert_eq!(rig.front(), PaneId::Workflow, "{what}");
+        assert_eq!(rig.app().session.input, "/session list", "{what}");
+        assert_eq!(rig.app().session.messages.len(), 0, "{what}");
+    }
+
+    rig.in_one_frame(&[to_transcript(), Input::Text("x")]);
+    assert_eq!(rig.front(), PaneId::Messages);
+    assert_eq!(rig.app().session.input, "/session listx");
+
+    // Also what is typed before it, and there and back.
+    rig.in_one_frame(&[
+        Input::Text("y"),
+        to_workflow(),
+        Input::Text("abc"),
+        to_transcript(),
+        Input::Text("z"),
+        to_workflow(),
+        Input::Text("d"),
+        Input::Press(Modifiers::NONE, Key::Backspace),
+    ]);
+    assert_eq!(rig.front(), PaneId::Workflow);
+    assert_eq!(rig.app().session.input, "/session listxyz");
+    assert_eq!(rig.new_name(), "abc");
+
+    // The keys of the editor do not act after the person has left it.
+    rig.open_flow();
+    rig.click(Role::ListBoxOption, "build, command, ready");
+    rig.in_one_frame(&[
+        to_transcript(),
+        Input::Press(Modifiers::NONE, Key::Backspace),
+    ]);
+    assert!(!rig.app().workflow_editor.has_unsaved_changes());
+    assert_eq!(rig.app().session.input, "/session listxy");
+
+    // Those before it all act, over more than one frame, and nothing is lost.
+    rig.alt_2();
+    rig.click(Role::Button, ADD_AGENT);
+    rig.click(Role::Button, ADD_AGENT);
+    rig.tab_to(Role::ListBox, EDIT_STEPS_LABEL);
+    let steps = |rig: &Rig| {
+        let document = rig.app().workflow_editor.document.as_ref();
+        document.expect("open").text().matches("\"type\"").count()
+    };
+    let before = steps(&rig);
+    rig.in_one_frame(&[
+        Input::Press(Modifiers::NONE, Key::Delete),
+        Input::Press(Modifiers::NONE, Key::ArrowUp),
+        Input::Press(Modifiers::NONE, Key::ArrowDown),
+        Input::Press(Modifiers::NONE, Key::Delete),
+        to_transcript(),
+        Input::Text("z"),
+    ]);
+    assert_eq!(steps(&rig), before - 2);
+    assert_eq!(rig.app().session.input, "/session listxyz");
 }
 
 // --------------------------------------------------- sessions, and the transcript

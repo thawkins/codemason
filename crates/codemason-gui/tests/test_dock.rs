@@ -557,3 +557,58 @@ fn the_place_that_a_person_gave_the_workflow_is_kept() {
         }
     }
 }
+
+#[test]
+fn a_hidden_pane_that_was_moved_reopens_where_it_was() {
+    use craft_ui::docking::{Action, Placement, Zone};
+    let (panel, anchor) = (PaneId::Diff, PaneId::Messages);
+    let placement = Placement::Split(Zone::Bottom);
+    let mut layout = default_layout();
+    layout
+        .apply(Action::Move {
+            panel,
+            anchor,
+            placement,
+        })
+        .expect("move below the transcript");
+    let before = layout.location(&panel).expect("docked");
+    let mut hidden = HiddenPanes::new();
+    sync_visibility(&mut layout, &mut hidden, |pane| pane != panel).expect("hide");
+
+    // Also after a restart.
+    let path = scratch_dir("diff_reopens").join("gui-layout.json");
+    codemason_gui::dock::save_dock(&path, &layout, &hidden).expect("save");
+    let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+    assert!(!layout.contains(&panel));
+    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show");
+    assert_eq!(layout.location(&panel).expect("docked"), before);
+}
+
+#[test]
+fn a_layout_without_the_transcript_starts_with_it_in_front() {
+    let right = r#"{"Tabs":{"panels":["Diff"],"active":0}}"#;
+    let queue = r#"{"Tabs":{"panels":["Queue"],"active":0}}"#;
+    let workflow = r#"{"Tabs":{"panels":["Workflow"],"active":0}}"#;
+    for (name, chat, marker) in [
+        ("neither", queue, false),
+        ("neither_new", queue, true),
+        ("workflow", workflow, false),
+        ("workflow_new", workflow, true),
+    ] {
+        let layout = older_layout(chat, right);
+        let path = scratch_dir(&format!("no_transcript_{name}")).join("gui-layout.json");
+        let file = format!(r#"{{"layout":{layout},"hidden":{{}},"workflow_tab":{marker}}}"#);
+        std::fs::write(&path, file).expect("write layout");
+        let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+        assert!(
+            !layout.contains(&PaneId::Messages),
+            "{name}: the file was read"
+        );
+        sync_visibility(&mut layout, &mut hidden, |_| true).expect("show");
+        assert_eq!(
+            layout.panel_state(&PaneId::Messages),
+            PanelState::Front,
+            "{name}: {layout:?}"
+        );
+    }
+}

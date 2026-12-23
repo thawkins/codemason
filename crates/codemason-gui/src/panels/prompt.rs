@@ -343,6 +343,12 @@ pub struct PromptInput {
 }
 
 impl PromptInput {
+    /// Whether input of the last frame waits for the next
+    /// [`PromptInput::prepare`].
+    pub(crate) const fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
     /// Prepare this frame's input for the prompt and tell the router where
     /// the keyboard is (see the module docs, "Before routing").
     ///

@@ -83,9 +83,13 @@ impl App {
     #[must_use]
     pub fn workflow_tab_notice(&self) -> Option<&'static str> {
         let editor = &self.workflow_editor;
+        let pane = &self.workflow_pane;
+        let run = pane.run.as_ref().filter(|_| pane.shown);
+        let run_on_screen = run.map(|view| &view.report.run.run_session_id);
+        let is_unseen = |(run, _): &(String, String)| Some(run) != run_on_screen;
         if editor.question.is_some() && !editor.shown {
             Some("answer needed")
-        } else if !self.workflow_approvals.is_empty() {
+        } else if self.workflow_approvals.iter().any(is_unseen) {
             Some("approval waiting")
         } else if editor.error.is_some() && !editor.shown {
             Some("error")
