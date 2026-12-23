@@ -886,3 +886,92 @@ async fn test_checker_nonexistent_domain_allows_by_default() {
         "unreachable robots.txt should allow by default"
     );
 }
+
+// ---------------------------------------------------------------------------
+// RFC 9309 details
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_groups_for_the_same_agent_are_joined() {
+    let raw = "User-agent: bot\nDisallow: /a\n\nUser-agent: other\nDisallow: /\n\n\
+               User-agent: Bot\nDisallow: /b\n";
+    let rules = parse_robots_txt(raw);
+    assert!(!rules.is_allowed("bot", "/a"));
+    assert!(!rules.is_allowed("bot", "/b"));
+    assert!(rules.is_allowed("bot", "/c"));
+
+    let raw = "User-agent: *\nDisallow: /a\n\nUser-agent: other\nAllow: /\n\n\
+               User-agent: *\nDisallow: /b\n";
+    let rules = parse_robots_txt(raw);
+    assert!(!rules.is_allowed("bot", "/a"));
+    assert!(!rules.is_allowed("bot", "/b"));
+}
+
+#[test]
+fn test_a_version_after_the_product_token_is_ignored() {
+    let rules = parse_robots_txt("User-agent: Bot/2.1\nDisallow: /\n");
+    assert!(!rules.is_allowed("bot", "/a"));
+    assert!(!rules.is_allowed("bot/3.0 (extra)", "/a"));
+    assert!(rules.is_allowed("botany", "/a"));
+}
+
+#[test]
+fn test_percent_encoding_is_compared_in_one_form() {
+    let refuses = |pattern: &str, path: &str| {
+        let rules = parse_robots_txt(&format!("User-agent: *\nDisallow: {pattern}\n"));
+        !rules.is_allowed("bot", path)
+    };
+    assert!(refuses("/%7Ejoe", "/~joe/x"));
+    assert!(refuses("/~joe", "/%7ejoe/x"));
+    assert!(refuses("/caf\u{e9}", "/caf%C3%A9"));
+    assert!(refuses("/caf%c3%a9", "/caf%C3%A9"));
+    // An encoded slash is not a slash.
+    assert!(!refuses("/a%2Fb", "/a/b"));
+    assert!(refuses("/a%2fb", "/a%2Fb"));
+    // Encoded, the special characters stand for themselves.
+    assert!(refuses("/file-with-a-%2A.html", "/file-with-a-*.html"));
+    assert!(!refuses("/file-with-a-%2A.html", "/file-with-a-b.html"));
+    assert!(refuses("/price%24", "/price$/x"));
+    // A `$` that does not end the rule is a plain character.
+    assert!(refuses("/a$b", "/a$b/c"));
+}
+
+#[test]
+fn test_the_longest_rule_is_measured_in_the_compared_form() {
+    // Both rules are the same path, so `Allow` wins the tie.
+    let rules = parse_robots_txt("User-agent: *\nAllow: /~joe\nDisallow: /%7Ejoe\n");
+    assert!(rules.is_allowed("bot", "/~joe"));
+}
+
+#[test]
+fn test_robots_txt_itself_is_always_allowed() {
+    let rules = parse_robots_txt("User-agent: *\nDisallow: /\n");
+    assert!(rules.is_allowed("bot", "/robots.txt"));
+    assert!(!rules.is_allowed("bot", "/robots.txt.html"));
+}
+
+#[test]
+fn test_an_empty_query_is_part_of_the_path() {
+    let path = extract_path("https://example.com/list?").unwrap();
+    assert_eq!(path, "/list?");
+    let rules = parse_robots_txt("User-agent: *\nDisallow: /*?\n");
+    assert!(!rules.is_allowed("bot", &path));
+    assert!(rules.is_allowed("bot", "/list"));
+}
+
+#[test]
+fn test_a_byte_order_mark_and_bare_carriage_returns_are_read() {
+    let rules = parse_robots_txt("\u{feff}User-agent: other\rDisallow: /\r");
+    assert!(!rules.is_allowed("other", "/a"));
+    assert!(rules.is_allowed("bot", "/a"));
+}
+
+#[test]
+fn test_a_crawl_delay_that_is_no_length_of_time_is_ignored() {
+    for value in ["-1", "inf", "-inf", "NaN", "1e999", "soon"] {
+        let rules = parse_robots_txt(&format!("User-agent: *\nCrawl-delay: {value}\n"));
+        assert_eq!(rules.crawl_delay("bot"), None, "{value}");
+    }
+    let rules = parse_robots_txt("User-agent: bot\nCrawl-delay: 2.5\n");
+    assert_eq!(rules.crawl_delay("bot/1.0 (extra)"), Some(2.5));
+}
