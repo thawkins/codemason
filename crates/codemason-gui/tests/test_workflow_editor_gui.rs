@@ -1382,9 +1382,6 @@ fn an_arrow_goes_to_the_next_card_and_selects_it() {
     ];
     for (there, back, side) in sides {
         let mut rig = open_with(&cross());
-        for n in rig.harness.query_all_by_role(Role::Button) {
-            eprintln!("DBG {:?}", n.accesskit_node().label());
-        }
         rig.tab_to(Role::Button, &card_of("mid"));
         rig.assert_on_card("mid", "Tab");
         rig.press(there);
