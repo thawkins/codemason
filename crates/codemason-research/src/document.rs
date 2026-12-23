@@ -2681,8 +2681,8 @@ pub(crate) const SENTENCE_ABBREVIATIONS: &[&str] = &[
 /// Only the **Analysis:** label receives this treatment; other finding labels
 /// keep their original (single-paragraph) body. Sentences are split after a
 /// `.`, `!`, or `?` that is followed by whitespace and a capital letter or digit,
-/// skipping common abbreviations so mid-sentence periods do not create spurious
-/// breaks. Single-letter uppercase initials (e.g. "J. P. Morgan") are treated as
+/// skipping common abbreviations and the points of decimal numbers so mid-sentence
+/// periods do not create spurious breaks. Single-letter uppercase initials (e.g. "J. P. Morgan") are treated as
 /// part of the same sentence when the word after the period is another
 /// uppercase initial or capitalized name.
 fn split_analysis_sentences(body: &str) -> String {
@@ -2714,7 +2714,11 @@ fn split_analysis_sentences(body: &str) -> String {
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
-        if c == '.' || c == '!' || c == '?' {
+        // The point of a number such as 9.5, .5 or v2.1 ends nothing.
+        let in_number = c == '.'
+            && chars.get(i + 1).is_some_and(char::is_ascii_digit)
+            && (i == 0 || !chars[i - 1].is_alphabetic());
+        if !in_number && (c == '.' || c == '!' || c == '?') {
             // Look ahead past whitespace for the next non-space char.
             let mut j = i + 1;
             while j < chars.len() && chars[j].is_whitespace() {

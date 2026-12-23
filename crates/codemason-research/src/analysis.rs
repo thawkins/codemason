@@ -1402,7 +1402,12 @@ fn renumber_findings(findings: &[String]) -> Vec<String> {
         .enumerate()
         .map(|(i, finding)| {
             let replacement = format!("{}. ", i + 1);
-            if num_re.is_match(finding) {
+            // `3.5 million homes` starts with a decimal number, not with a label.
+            let is_numbered = num_re.find(finding).is_some_and(|number| {
+                number.as_str().ends_with(char::is_whitespace)
+                    || !finding[number.end()..].starts_with(|c: char| c.is_ascii_digit())
+            });
+            if is_numbered {
                 num_re.replace(finding, replacement.as_str()).to_string()
             } else if bold_num_re.is_match(finding) {
                 bold_num_re

@@ -324,3 +324,21 @@ fn extract_dependency_paragraph_stops_at_single_newline_label() {
     let deps = extract_dependency_paragraph(finding);
     assert_eq!(deps, "Builds on Finding 2.");
 }
+
+#[test]
+fn a_decimal_number_does_not_end_a_clause() {
+    for text in [
+        "This requires 3.5 million homes from Finding 1.",
+        "This depends on v2.1 in Finding 1.",
+    ] {
+        let at = text.find("Finding").unwrap();
+        assert_eq!(
+            classify_edge_strength(text, at),
+            EdgeStrength::Strong,
+            "{text}"
+        );
+    }
+    let text = "This requires v2. Finding 1 is near.";
+    let at = text.find("Finding").unwrap();
+    assert_eq!(classify_edge_strength(text, at), EdgeStrength::Default);
+}

@@ -91,6 +91,8 @@
 
 ### Fixed
 
+- Research: a decimal number such as 9.5 or v2.1 in a finding is no longer split
+  into two paragraphs, and a finding that starts with one keeps it.
 - `cd` and `export` in a `Bash` tool command now carry over to the session's next
   command, as documented. The command ran in a child shell, so both were lost
   when it ended. They also carry over from a `!command`, and when the command

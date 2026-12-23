@@ -1279,6 +1279,31 @@ fn split_analysis_sentences_keeps_initials_together() {
 }
 
 #[test]
+fn split_analysis_sentences_keeps_decimal_numbers_whole() {
+    for whole in [
+        "It scores 9.5/10 in our test.",
+        "3.5 million homes have one.",
+        "Use v2.1 or 2.1.3 of the tool.",
+        "The share is 3.5 [#1].",
+        "The share is 3.5[#1] now.",
+        "It costs .5 cents, or $1.25.",
+        "The share grew by 3.5",
+    ] {
+        assert_eq!(split_analysis_sentences(whole), whole);
+        let after = format!("Well. {whole}");
+        let expected = format!("Well.\n\n{whole}");
+        if !whole.contains(". ") {
+            assert_eq!(split_analysis_sentences(&after), expected);
+        }
+    }
+    // A number that ends a sentence, and a sentence that starts with one.
+    assert_eq!(
+        split_analysis_sentences("It grew by 3.5. 7 of 10 agree. It is v2. Next.Then more."),
+        "It grew by 3.5.\n\n7 of 10 agree.\n\nIt is v2.\n\nNext.\n\nThen more."
+    );
+}
+
+#[test]
 fn assemble_document_renders_citation_check_section() {
     use crate::cite_checker::CitationCheckResult;
     let mut doc = sample_doc(sample_item());

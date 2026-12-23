@@ -322,14 +322,17 @@ fn clause_around(paragraph: &str, match_start: usize) -> &str {
     if match_start >= bytes.len() {
         return paragraph;
     }
-    let start = bytes[..match_start]
-        .iter()
-        .rposition(|&b| matches!(b, b'.' | b'!' | b'?' | b'\n' | b'\r'))
-        .map_or(0, |pos| pos + 1);
-    let end = bytes[match_start..]
-        .iter()
-        .position(|&b| matches!(b, b'.' | b'!' | b'?' | b'\n' | b'\r'))
-        .map_or(paragraph.len(), |pos| match_start + pos);
+    let is_digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    let is_end = |at: &usize| match bytes[*at] {
+        // Not the point of a number such as 3.5 or v2.1.
+        b'.' => !(*at > 0 && is_digit(*at - 1) && is_digit(*at + 1)),
+        b'!' | b'?' | b'\n' | b'\r' => true,
+        _ => false,
+    };
+    let start = (0..match_start).rev().find(is_end).map_or(0, |pos| pos + 1);
+    let end = (match_start..bytes.len())
+        .find(is_end)
+        .unwrap_or(paragraph.len());
     &paragraph[start..end]
 }
 
