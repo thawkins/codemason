@@ -28,7 +28,7 @@ use codemason_app_core::workflow_pane::Link;
 use egui::{Id, Key, Response, ScrollArea, Sense, Vec2};
 
 use keyboard::{list_id, name_id, pane_id, takes_keyboard};
-pub(crate) use keyboard::{take_pane_keys, waits_for_keyboard};
+pub(crate) use keyboard::{request as request_keyboard, take_pane_keys, waits_for_keyboard};
 
 use super::item_card::empty_state;
 use super::workflow::{APART_HEIGHT, StepList};

@@ -842,6 +842,56 @@ fn cards_are_pressed_by_keyboard_and_stay_focused() {
 }
 
 #[test]
+fn an_arrow_stays_in_a_canvas_that_can_be_changed() {
+    let mut harness = show(editor(three()));
+    harness.get_by_label("ship, agent, ready").focus();
+    harness.run_steps(2);
+    events(&mut harness);
+    for (key, on, selects) in [
+        (Key::ArrowDown, "ship", None),
+        (Key::ArrowRight, "ship", None),
+        (Key::ArrowUp, "test", Some("test")),
+        (Key::ArrowUp, "test", None),
+        (Key::ArrowLeft, "build", Some("build")),
+        (Key::ArrowDown, "build", None),
+    ] {
+        harness.key_press(key);
+        harness.run_steps(3);
+        let label = format!("{on}, agent, ready");
+        let card = harness.get_by_label(&label);
+        assert!(card.is_focused(), "{key:?} leads to {on}");
+        let selected = selects.map(|id| CanvasEvent::Select(id.to_string()));
+        let selected: Vec<CanvasEvent> = selected.into_iter().collect();
+        assert_eq!(events(&mut harness), selected, "{key:?}");
+    }
+
+    // The card is selected as well when the focus was moved between two frames,
+    // which egui does not report as gained.
+    let ship = harness.get_by_label("ship, agent, ready");
+    ship.focus();
+    harness.step();
+    let ship = harness.ctx.memory(|m| m.focused()).expect("a focus");
+    harness.key_press(Key::ArrowUp);
+    harness.run_steps(3);
+    events(&mut harness);
+    harness.ctx.memory_mut(|m| m.request_focus(ship));
+    harness.run_steps(2);
+    let select = CanvasEvent::Select("ship".to_string());
+    assert_eq!(events(&mut harness), [select]);
+
+    // One that only shows a workflow leaves the arrows to egui.
+    let mut state = editor(three());
+    state.exits = None;
+    let mut harness = show(state);
+    harness.get_by_label("build, agent, ready").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::ArrowRight);
+    harness.run_steps(3);
+    assert!(harness.get_by_label("test, agent, ready").is_focused());
+    assert_eq!(events(&mut harness), []);
+}
+
+#[test]
 fn an_empty_canvas_takes_its_first_card() {
     let mut state = editor(graph(&[], &[]));
     state.selected = None;

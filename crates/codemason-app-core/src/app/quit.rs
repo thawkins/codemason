@@ -127,7 +127,7 @@ impl App {
         if self.quit_confirm_open {
             self.open_quit_confirmation();
         } else {
-            self.leave_workflow(Next::Quit);
+            self.ask_to_leave_workflow(Next::Quit);
         }
     }
 

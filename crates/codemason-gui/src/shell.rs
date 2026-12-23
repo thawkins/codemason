@@ -857,6 +857,9 @@ impl Shell {
                 Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
             }
         }
+        if std::mem::take(&mut self.app.workflow_editor.asked_for) {
+            crate::panels::workflow_editor::request_keyboard(ctx, &mut self.app);
+        }
         // A layout loaded with the sidebar hidden kept the fixed tabs where
         // they were; pin them as soon as the sidebar is back.
         match dock::pin_left_tabs(&mut self.layout, &mut self.hidden) {

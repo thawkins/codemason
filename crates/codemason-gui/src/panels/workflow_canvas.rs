@@ -15,6 +15,10 @@
 //! How the links run is worked out once per graph (`routes`) and kept in egui
 //! memory with the view.
 //!
+//! In a canvas that can be changed, a plain arrow key goes from the card with the
+//! keyboard to the nearest one in that direction, and never out of the canvas.
+//! There the card with the keyboard is selected, however it was reached.
+//!
 //! Dependencies: `egui`, `codemason-app-core` for the graph, and
 //! [`crate::material::step_card`].
 
@@ -24,8 +28,8 @@ use codemason_app_core::workflow_pane::{Exit, Graph, Link};
 use egui::accesskit::Affine;
 use egui::emath::TSTransform;
 use egui::{
-    CursorIcon, Event, Id, Key, LayerId, PointerButton, Pos2, Rangef, Rect, Response, Scene, Sense,
-    Shape, Stroke, StrokeKind, UiBuilder, Vec2,
+    CursorIcon, Event, FocusDirection, Id, Key, LayerId, PointerButton, Pos2, Rangef, Rect,
+    Response, Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2,
 };
 
 use super::keyboard_owner;
@@ -173,9 +177,24 @@ enum Progress {
     None,
 }
 
-/// The egui memory slot of the card that has the keyboard in the pane `slot`.
-fn focused_slot(slot: &'static str) -> Id {
-    Id::unique(("codemason_workflow_canvas_focused", slot))
+/// The cards of a canvas when it was last drawn.
+#[derive(Debug, Clone, Default)]
+struct Drawn {
+    /// The id of each step and the egui id of its card, if it could be used.
+    cards: Vec<(String, Id)>,
+    /// The card that had the keyboard.
+    focused: Option<Id>,
+}
+
+/// The egui memory slot of the [`Drawn`] cards of the pane `slot`.
+fn drawn_slot(slot: &'static str) -> Id {
+    Id::unique(("codemason_workflow_canvas_drawn", slot))
+}
+
+/// The [`Drawn`] cards of the pane `slot`.
+fn last_drawn(ctx: &egui::Context, slot: &'static str) -> Drawn {
+    ctx.data(|d| d.get_temp(drawn_slot(slot)))
+        .unwrap_or_default()
 }
 
 /// The card that had the keyboard when a canvas was last drawn.
@@ -189,7 +208,109 @@ fn focused_slot(slot: &'static str) -> Id {
 ///
 /// The egui id of the card, or `None` when no card had the keyboard.
 pub fn focused_card(ctx: &egui::Context, slot: &'static str) -> Option<Id> {
-    ctx.data(|d| d.get_temp(focused_slot(slot)))
+    last_drawn(ctx, slot).focused
+}
+
+/// Whether a widget is a card, and is known to be selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardFocus {
+    /// It is no card.
+    NoCard,
+    /// It has got the keyboard since the canvas was last drawn. A canvas that
+    /// can be changed reports it as selected when it is drawn next.
+    New,
+    /// It already had the keyboard then.
+    Known,
+}
+
+/// What the widget `focused`, which has the keyboard, is to a canvas.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `slot` - the canvas's [`Canvas::slot`].
+/// * `focused` - the egui id of the widget.
+pub(crate) fn card_focus(ctx: &egui::Context, slot: &'static str, focused: Id) -> CardFocus {
+    let drawn = last_drawn(ctx, slot);
+    if !drawn.cards.iter().any(|(_, card)| *card == focused) {
+        CardFocus::NoCard
+    } else if drawn.focused == Some(focused) {
+        CardFocus::Known
+    } else {
+        CardFocus::New
+    }
+}
+
+/// Move the keyboard from card to card with the plain arrow keys of this frame,
+/// before the cards are drawn. `drawn` are the cards of the last frame.
+fn follow_arrows(ui: &egui::Ui, routes: &Routes, drawn: &Drawn) {
+    let ctx = ui.ctx();
+    let Some(focused) = ctx.memory(|m| m.focused()).filter(|_| ui.is_enabled()) else {
+        return;
+    };
+    let Some((start, _)) = drawn.cards.iter().find(|(_, card)| *card == focused) else {
+        return;
+    };
+    let mut here = start;
+    // egui chose a direction from all keys when the frame began. An arrow would
+    // take the keyboard to any widget of the window.
+    let mut direction = FocusDirection::None;
+    ctx.input(|i| {
+        for event in &i.events {
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if *key == Key::Tab && modifiers.is_none() {
+                direction = FocusDirection::Next;
+            } else if *key == Key::Tab && modifiers.shift_only() {
+                direction = FocusDirection::Previous;
+            } else if let Some(to) = arrow(*key).filter(|_| modifiers.is_none())
+                // Tab leaves the card when that is drawn.
+                && direction == FocusDirection::None
+            {
+                here = nearest(here, to, routes, drawn).unwrap_or(here);
+            }
+        }
+    });
+    let to = drawn.cards.iter().find(|(step, _)| step == here);
+    ctx.memory_mut(|m| {
+        m.move_focus(direction);
+        if let Some((_, card)) = to.filter(|_| here != start) {
+            m.request_focus(*card);
+        }
+    });
+}
+
+/// The direction of an arrow key.
+const fn arrow(key: Key) -> Option<Vec2> {
+    match key {
+        Key::ArrowUp => Some(Vec2::UP),
+        Key::ArrowDown => Some(Vec2::DOWN),
+        Key::ArrowLeft => Some(Vec2::LEFT),
+        Key::ArrowRight => Some(Vec2::RIGHT),
+        _ => None,
+    }
+}
+
+/// The step whose card is nearest to that of `from` in the direction `to`, which
+/// takes in a quarter of all directions: every card is in one of the four.
+fn nearest<'a>(from: &str, to: Vec2, routes: &Routes, drawn: &'a Drawn) -> Option<&'a String> {
+    let from = routes.cards.get(from)?.center();
+    let offsets = drawn.cards.iter().filter_map(|(step, _)| {
+        let offset = routes.cards.get(step)?.center() - from;
+        let ahead = offset.dot(to);
+        let aside = offset.dot(to.rot90()).abs();
+        (ahead > 0.0 && ahead >= aside).then_some((step, offset.length()))
+    });
+    offsets
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(b.0)))
+        .map(|(step, _)| step)
 }
 
 /// Draw a workflow's graph, filling `ui`.
@@ -246,6 +367,10 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
     }
     view.outer = outer;
     let ports = ports_below(ui, canvas, &routes);
+    let last = last_drawn(ui.ctx(), canvas.slot);
+    if canvas.exits.is_some() {
+        follow_arrows(ui, &routes, &last);
+    }
     let content = Content {
         palette,
         canvas,
@@ -254,6 +379,7 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         area: area.intersect(ui.clip_rect()),
         layer: ui.layer_id(),
         slot,
+        last_focused: last.focused,
     };
     if canvas.reveal || view.revealed.as_deref() != selected {
         view.revealed = selected.map(str::to_string);
@@ -279,7 +405,7 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
     let Shown {
         mut event,
         focused,
-        keyboard,
+        cards,
         drag,
         pan,
         to_window,
@@ -314,11 +440,7 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
     }
     ui.data_mut(|d| {
         d.insert_temp(slot, view);
-        if let Some(card) = keyboard {
-            d.insert_temp(focused_slot(canvas.slot), card);
-        } else {
-            d.remove::<Id>(focused_slot(canvas.slot));
-        }
+        d.insert_temp(drawn_slot(canvas.slot), cards);
     });
     event
 }
@@ -337,6 +459,8 @@ struct Content<'a> {
     layer: LayerId,
     /// The canvas's own id.
     slot: Id,
+    /// The card that had the keyboard in the last frame.
+    last_focused: Option<Id>,
 }
 
 /// What came of drawing a [`Content`].
@@ -344,8 +468,7 @@ struct Shown {
     event: Option<CanvasEvent>,
     /// The card that was reached by keyboard in this frame.
     focused: Option<Rect>,
-    /// The egui id of the card that has the keyboard.
-    keyboard: Option<Id>,
+    cards: Drawn,
     /// The drag that goes on or starts.
     drag: Option<Drag>,
     /// How far the graph was panned by its cards and exits, in its own points.
@@ -375,7 +498,7 @@ impl Content<'_> {
                 .filter(|_| progress == Progress::Released)
                 .and_then(|drag| drag.event(canvas, routes, moved, target)),
             focused: None,
-            keyboard: None,
+            cards: Drawn::default(),
             drag: None,
             pan: Vec2::ZERO,
             to_window,
@@ -426,15 +549,22 @@ impl Content<'_> {
                 } else {
                     keyboard_owner::register(ui.ctx(), response.id);
                 }
+                shown.cards.cards.push(((*id).to_string(), response.id));
                 if response.has_focus() {
-                    shown.keyboard = Some(response.id);
+                    shown.cards.focused = Some(response.id);
                 }
             }
             place_node(ui, &response, shown.to_window);
             if response.clicked() {
                 shown.event = Some(CanvasEvent::Select((*id).to_string()));
             }
-            if response.gained_focus() {
+            let is_reached = if self.canvas.exits.is_some() {
+                // egui does not say so of every way to get the keyboard.
+                response.has_focus() && self.last_focused != Some(response.id)
+            } else {
+                response.gained_focus()
+            };
+            if is_reached {
                 shown.focused = Some(self.with_ports(id, *place));
                 // Keys act on the selected step, which must then be this one.
                 if self.canvas.exits.is_some() && shown.event.is_none() {

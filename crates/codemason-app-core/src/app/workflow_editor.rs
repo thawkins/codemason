@@ -58,6 +58,10 @@ pub struct WorkflowEditor {
     pub shown: bool,
     /// Set to bring the pane to the front; the frontend clears it.
     pub raise: bool,
+    /// Set as well when a person has just asked for what the pane shows, so that
+    /// it gets the keyboard; the frontend clears it. It is not set for what
+    /// comes up later, when they can be busy elsewhere.
+    pub asked_for: bool,
     /// The open workflow. Without one the pane is a start screen.
     pub document: Option<Document>,
     /// The workflows that the start screen offers.
@@ -303,6 +307,7 @@ impl App {
     /// the workflows found from the focused session's folder.
     pub fn open_workflow_editor(&mut self) {
         self.workflow_editor.show();
+        self.workflow_editor.asked_for = true;
         // Files can have come or gone since.
         self.workflow_editor.lookup_again = true;
         if self.workflow_editor.document.is_none() && !self.workflow_editor_busy() {
@@ -319,7 +324,7 @@ impl App {
     ///
     /// * `name` - its name, found as `/workflow run` finds it.
     pub fn edit_workflow(&mut self, name: String) {
-        self.leave_workflow(Next::Open(name));
+        self.ask_to_leave_workflow(Next::Open(name));
     }
 
     /// Start a new workflow in the editor, after asking about unsaved changes.
@@ -330,12 +335,12 @@ impl App {
     /// * `name` - its name; a name that is used where it would be saved is
     ///   refused in [`WorkflowEditor::error`].
     pub fn new_workflow(&mut self, name: String) {
-        self.leave_workflow(Next::New(name));
+        self.ask_to_leave_workflow(Next::New(name));
     }
 
     /// Close the workflow editor, after asking about unsaved changes.
     pub fn close_workflow_editor(&mut self) {
-        self.leave_workflow(Next::Close);
+        self.ask_to_leave_workflow(Next::Close);
     }
 
     /// Whether the open workflow cannot be changed now, because a question
@@ -519,9 +524,16 @@ impl App {
         }
     }
 
+    /// [`Self::leave_workflow`], because a person has just asked for `next`.
+    pub(super) fn ask_to_leave_workflow(&mut self, next: Next) {
+        self.leave_workflow(next);
+        // Not when the pane is closed, or has nothing to say.
+        self.workflow_editor.asked_for = self.workflow_editor.raise;
+    }
+
     /// Do `next`, which leaves the open document: at once, once a running save
     /// or start is done, or after asking about unsaved changes.
-    pub(super) fn leave_workflow(&mut self, next: Next) {
+    fn leave_workflow(&mut self, next: Next) {
         let editor = &mut self.workflow_editor;
         if editor.is_committed() {
             editor.show();
