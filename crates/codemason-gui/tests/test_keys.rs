@@ -1331,7 +1331,7 @@ fn test_split_after_finds_every_kind_of_key() {
         key: Some(key.to_string()),
         ..LeaderSettings::default()
     };
-    let to_tab = || [('w', "view.workflow".to_string())].into_iter().collect();
+    let to_tab = || std::iter::once(('w', "view.workflow".to_string())).collect();
     let plain = |key| vec![press(key, egui::Modifiers::NONE)];
 
     let of_the_keymap = |name: &str, keys: &str| {
