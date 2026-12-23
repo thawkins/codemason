@@ -122,7 +122,7 @@ pub use cancel::RunCancel;
 pub use cite_checker::{CitationCheckResult, check_citations};
 pub use clarify::needs_clarification;
 pub use cli::{
-    CliEventLine, ResearchCliCommand, quote_recorded_value, render_deck_event_json,
+    CliEventLine, ResearchCliCommand, TrackFrom, quote_recorded_value, render_deck_event_json,
     render_list_output, render_list_output_json, render_search_output, render_search_output_json,
     render_session_event_cli, render_session_event_human, render_session_event_json,
     render_show_output, render_show_output_json, session_event_json, show_source_rows,

@@ -226,20 +226,50 @@ pub fn load_cited_web_sources(
     research_root: &Path,
     name: &ResearchName,
 ) -> Result<Vec<WebSourceMeta>, ResearchIoError> {
+    Ok(cited_and_listed(research_root, name)?.0)
+}
+
+/// The web sources of [`load_cited_web_sources`] that the newest report lists.
+/// A file it does not list is left over from an earlier report. All of them
+/// when it has no numbered index to tell by.
+///
+/// # Errors
+///
+/// As [`load_web_source_metadata`].
+pub(crate) fn listed_web_sources(
+    research_root: &Path,
+    name: &ResearchName,
+) -> Result<Vec<WebSourceMeta>, ResearchIoError> {
+    let (mut metas, highest_listed) = cited_and_listed(research_root, name)?;
+    if let Some(highest) = highest_listed {
+        metas.retain(|meta| meta.index <= highest);
+    }
+    Ok(metas)
+}
+
+/// The sources as [`load_cited_web_sources`] numbers them, and the highest
+/// number in the report's index: a source above it is not listed there.
+fn cited_and_listed(
+    research_root: &Path,
+    name: &ResearchName,
+) -> Result<(Vec<WebSourceMeta>, Option<usize>), ResearchIoError> {
     let mut metas = load_web_source_metadata(research_root, name)?;
     let mut rows = report_index_rows(research_root, name);
-    let Some(mut highest) = rows.iter().map(|row| row.number).max() else {
-        return Ok(metas);
+    let highest_listed = rows.iter().map(|row| row.number).max();
+    let Some(mut highest) = highest_listed else {
+        return Ok((metas, None));
     };
     for meta in &mut metas {
-        let plain = crate::io::sanitize_inline(&meta.url);
+        // The file has the address defanged when the report has.
+        let url = crate::io::uncloak_url(&meta.url);
+        let plain = crate::io::sanitize_inline(&url);
         let written = [
             // What is left of an address that could not be made a link whole.
             crate::document::linkify_urls(&plain),
             plain,
-            crate::io::cloak_url(&meta.url),
+            crate::io::cloak_url(&url),
             // As a comparison's report writes it.
-            crate::recipe::markdown::web_address(&meta.url).unwrap_or_default(),
+            crate::recipe::markdown::web_address(&url).unwrap_or_default(),
         ];
         let listed = rows.iter().position(|row| {
             row.web && (written.contains(&row.address) || written.contains(&row.cell))
@@ -254,7 +284,7 @@ pub fn load_cited_web_sources(
         };
     }
     metas.sort_by_key(|m| m.index);
-    Ok(metas)
+    Ok((metas, highest_listed))
 }
 
 /// A numbered row of a report's References Index.

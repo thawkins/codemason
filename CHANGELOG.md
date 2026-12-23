@@ -34,6 +34,12 @@
   `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
   An item is only called removed when a page says so. `POST /research` refuses a
   `type` other than `report` for now instead of running a report.
+- Research: `/research update <name> --type track` (and
+  `cdmn research update ... --type track`) turns a finished report into a
+  tracker. The report's saved pages become its first edition, and the same run
+  writes a newsletter with what changed since. Every edition links to the
+  report. `--property` names what to watch and `--no-review` skips the review.
+  A run that is stopped or fails leaves the report as it was.
 - Research: schedules alert on what each type finds. A tracker's alert shows the
   counts of the new newsletter and opens it, and no `CHANGES-<date>.md` is
   written. A comparison's alert counts changed values, options added or removed

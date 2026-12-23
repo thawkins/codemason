@@ -146,6 +146,7 @@ pub fn compare(
         version: SNAPSHOT_VERSION,
         edition,
         topic: previous.topic.clone(),
+        started_from: previous.started_from.clone(),
         items,
     };
     (snapshot, changes)

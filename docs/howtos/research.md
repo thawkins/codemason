@@ -239,6 +239,39 @@ a same-day re-run still produces its own file. The original invocation is
 preserved on the replayed run. The same replay is available from the CLI
 (`codemason research update <name>`) and over HTTP (`PUT /research/{name}`).
 
+**Turning a report into a tracker:** `/research update <name> --type track`
+makes a finished report the first edition of a tracker on the same topic. Add
+`--property <text>` (repeatable) to say what to watch, and `--no-review` to
+skip the pause that reviews it.
+
+```text
+/research update rust-async --type track --property "stable release"
+```
+
+1. You agree what to watch, as on a tracker's first run.
+2. The items are read from the report's own pages in `sources/`. Nothing is
+   searched or fetched, and neither the depth's item limit nor `--age` applies.
+   `SNAPSHOT-<report date>.json` keeps them.
+3. The run searches as usual and writes a newsletter with what is different
+   from the report. It can list an item as Added because the saved texts did not
+   state it plainly, and says so.
+
+A report made with a model saves the model's summary of each page in `sources/`
+instead of the page's own words. The quotes of the first edition are then from
+those summaries.
+
+- The report stays beside the tracker's files, and every edition links to it.
+  When the report is of the same day, it is first copied to
+  `REPORT-<date>.md`, which is never taken as the current report. Its `CORPA`
+  companion and `sources/` are then replaced, as by any re-run.
+- The recorded command becomes a tracker's, so later updates and schedules run
+  the tracker. Options only a report takes, such as `--tier`, are dropped, and
+  the run's log names them.
+- Until the newsletter is written the item stays a report. A run that is
+  stopped or fails leaves the report and its command as they were.
+- A report without saved web page text, or whose pages name nothing to track, is
+  refused: start a tracker under a new name. No other type can be changed.
+
 **Which file does a read command open?** Every read surface resolves the report
 rather than assuming a name. `ResearchIo::resolve_research_md` checks the
 canonical creation-dated file first (one `stat`), then scans the item directory
@@ -1886,6 +1919,7 @@ codemason research list --all
 codemason research search "vector database"
 codemason research show rust-async
 codemason research update rust-async
+codemason research update rust-async --type track --property "stable release"
 codemason research delete rust-async --yes
 codemason research archive rust-async
 codemason research continue rust-async "Also cover tokio vs async-std"

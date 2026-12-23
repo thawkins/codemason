@@ -41,6 +41,7 @@ fn snapshot(text: &str) -> Snapshot {
         version: SNAPSHOT_VERSION,
         edition: edition(text),
         topic: format!("models as of {text}"),
+        started_from: None,
         items: Vec::new(),
     };
     let matched = Matched {

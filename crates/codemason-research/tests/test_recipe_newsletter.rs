@@ -206,11 +206,13 @@ fn test_item_text_with_markup_stays_plain() {
     let extras = Extras {
         notes: &notes,
         cloak: false,
+        origin: None,
     };
     let snapshot = Snapshot {
         version: SNAPSHOT_VERSION,
         edition: edition("2026-12-22"),
         topic: MARKUP.into(),
+        started_from: None,
         items: vec![marked],
     };
     for text in [
@@ -278,6 +280,7 @@ fn test_current_view_lists_live_items_then_ended_ones() {
         version: SNAPSHOT_VERSION,
         edition: edition("2026-12-22"),
         topic: TOPIC.into(),
+        started_from: None,
         items: vec![ended("Gone"), live],
     };
     let text = render_current(&snapshot, None, &Extras::default());
@@ -309,6 +312,7 @@ fn test_a_page_without_a_web_address_is_not_cited() {
         version: SNAPSHOT_VERSION,
         edition: edition("2026-12-22"),
         topic: TOPIC.into(),
+        started_from: None,
         items: vec![odd],
     };
     let text = render_current(&snapshot, None, &Extras::default());

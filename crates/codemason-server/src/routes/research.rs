@@ -1515,6 +1515,7 @@ impl CreateResearchRequest {
             // The body has no fields for the research types yet (Task 19).
             recipe: Default::default(),
             ignored_settings: Vec::new(),
+            dropped_options: Vec::new(),
         }
     }
 }

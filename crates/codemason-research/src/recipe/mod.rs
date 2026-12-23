@@ -37,7 +37,9 @@ pub use depth_plan::{
 };
 pub use events::{RecipeEvent, StageState};
 pub use evidence::Evidence;
-pub use kind::{RecipeOptions, ResearchKind, continue_refusal, recipe_options};
+pub use kind::{
+    RecipeOptions, ResearchKind, continue_refusal, recipe_options, type_change_refusal,
+};
 pub use model::{RecipeError, RecipeModel};
 pub use run::RecipeWork;
 pub use setup::{

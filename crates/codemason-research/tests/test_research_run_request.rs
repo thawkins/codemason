@@ -140,6 +140,7 @@ fn build_session_config_maps_all_explicit_fields() {
         invocation: Some("codemason research create --name full-test \"deep topic\"".to_string()),
         recipe: Default::default(),
         ignored_settings: Vec::new(),
+        dropped_options: Vec::new(),
     };
     let cfg = build_session_config(&req, None);
 

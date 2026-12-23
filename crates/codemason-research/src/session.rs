@@ -1284,8 +1284,21 @@ impl ResearchSession {
         }
     }
 
-    /// Say in the run's events and log which collection settings were dropped.
+    /// Say in the run's events and log which options of the report and which
+    /// collection settings were dropped.
     fn note_ignored_settings(&self, config: &SessionConfig, observer: &Arc<dyn SessionObserver>) {
+        if !config.dropped_options.is_empty() {
+            let flags = config.dropped_options.join(", ");
+            self.log_run_event(
+                "report_options_dropped",
+                serde_json::json!({ "flags": config.dropped_options }),
+            );
+            observer.on_event(SessionEvent::RunStep {
+                step: "report options".to_string(),
+                status: "dropped".to_string(),
+                detail: Some(format!("options only a report takes: {flags}")),
+            });
+        }
         if config.ignored_settings.is_empty() {
             return;
         }
@@ -1382,6 +1395,11 @@ impl ResearchSession {
         prior: Option<crate::status::ResearchStatus>,
         keep_counts: bool,
     ) {
+        // A run that turns a report into a tracker may still be putting its files
+        // back.
+        if let Ok(name) = ResearchName::try_new(name) {
+            drop(self.manager.item_write_lock(&name).lock().await);
+        }
         let status = prior
             .filter(|s| *s != crate::status::ResearchStatus::InProgress)
             .unwrap_or(crate::status::ResearchStatus::Draft);

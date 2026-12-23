@@ -12,6 +12,7 @@ use super::{
 use crate::item::truncate_title;
 use crate::recipe::RecipeError;
 use crate::recipe::run::{RecipeContext, run_recipe};
+use crate::recipe::track::ReportOnDisk;
 use crate::search_budget::{SearchBudget, SharedQueryCache};
 use crate::web_gatherer::PageMemo;
 
@@ -48,6 +49,8 @@ impl ResearchSession {
             .with_query_cache(Arc::new(SharedQueryCache::new()))
             .with_page_memo(Arc::new(PageMemo::default()));
 
+        // Before the item is opened, which gives it the type of this run.
+        let report = ReportOnDisk::find(&self.manager, &state.name, config.recipe.kind).await?;
         let (mut item, _, before) = self.open_research_item(name_str, config, &state).await?;
         Self::apply_item_topic_fallback(config, &mut state, &item);
         item.topic.clone_from(&state.topic);
@@ -60,12 +63,17 @@ impl ResearchSession {
         item.model.clone_from(&self.model);
         item.open_access_recovery = config.resilience.open_access_recovery;
         item.url_cloak = config.output.url_cloak;
+        if report.is_some() {
+            // A tracker has one form, whatever the report's was.
+            item.output_format = None;
+        }
 
         let gate = self.recipe_gate().filter(|_| !config.recipe.no_review);
         let ctx = RecipeContext {
             manager: &self.manager,
             config,
             item,
+            report,
             web,
             searches,
             model,

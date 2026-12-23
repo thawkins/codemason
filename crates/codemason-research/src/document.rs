@@ -2459,6 +2459,9 @@ pub fn truncate_body_to_bytes(body: &str, max_bytes: usize) -> String {
     out
 }
 
+/// What a web source's supporting file holds in place of a body it has not got.
+pub(crate) const NO_BODY: &str = "(no body captured for this source)";
+
 /// Build the on-disk content of a numbered supporting file for a captured
 /// `Source`. The format is intentionally simple: a YAML-ish header so the
 /// file is self-describing, followed by the fenced body.
@@ -2535,7 +2538,7 @@ pub fn render_supporting_file(source: &Source, cloak_urls: bool) -> Option<Strin
                     relevance.as_str()
                 },
                 body = if body.is_empty() {
-                    "(no body captured for this source)"
+                    NO_BODY
                 } else {
                     body.as_str()
                 },

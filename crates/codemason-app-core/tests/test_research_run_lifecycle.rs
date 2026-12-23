@@ -728,3 +728,64 @@ async fn test_compare_create_needs_a_model_and_continue_points_to_update() {
     let notice = failure_notice(&mut rx, "cars").await.expect("run fails");
     assert!(notice.contains("/research update cars"), "{notice}");
 }
+
+/// `--type track` is settled from the item on disk, and the other types are not
+/// taken.
+#[tokio::test]
+async fn test_update_with_type_track_turns_only_a_finished_report() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_with_session();
+    app.cwd_path = dir.path().to_path_buf();
+    app.session.agent_info.model = None;
+    let mut rx = app.event_bus.subscribe();
+    let root = dir.path().join("research");
+    let manager = codemason_research::ResearchManager::new(&root);
+    let item_of = |kind: &str, status: &str| {
+        format!(
+            "---\nname: cars\ntitle: \"Cars\"\ntopic: \"New cars\"\n{kind}status: {status}\n\
+             created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n\
+             invocation: \"/research create cars cars --tier full\"\n---\n\n# Cars\n"
+        )
+    };
+    manager
+        .create("cars", "Cars", "New cars")
+        .await
+        .expect("create");
+    for entry in std::fs::read_dir(root.join("cars")).expect("item dir") {
+        let path = entry.expect("entry").path();
+        if path.is_file() {
+            std::fs::remove_file(path).expect("remove");
+        }
+    }
+    let report = root.join("cars").join("RESEARCH-2026-12-01.md");
+
+    for (kind, status, line, expected) in [
+        ("", "draft", "--type track", "is not finished"),
+        (
+            "type: compare\n",
+            "complete",
+            "--type track",
+            "only a report",
+        ),
+        // It is taken on as a tracker, which needs a model.
+        (
+            "",
+            "complete",
+            "--type track --property price",
+            "needs a model",
+        ),
+    ] {
+        let text = item_of(kind, status);
+        std::fs::write(&report, &text).expect("write");
+        app.execute_slash_command(&format!("/research update cars {line}"))
+            .await;
+        let notice = failure_notice(&mut rx, "cars").await.expect("run fails");
+        assert!(notice.contains(expected), "{line}: {notice}");
+        assert_eq!(std::fs::read_to_string(&report).expect("read"), text);
+    }
+
+    let before = app.research_progress.len();
+    app.execute_slash_command("/research update cars --type compare")
+        .await;
+    assert_eq!(app.research_progress.len(), before, "no run was started");
+}

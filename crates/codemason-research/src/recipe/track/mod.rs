@@ -6,6 +6,7 @@
 //! - [`run`](mod@run) - joins them into a run. Its `setup` part agrees what to
 //!   watch, `search` plans the searches, `extract` reads the pages, `merge`
 //!   finds two titles of one item and `recheck` looks earlier items up again.
+//! - `baseline` - a finished report as the first edition.
 //! - [`words`] - the words at the top of a newsletter.
 //! - [`render`] - the newsletter and the current view.
 //!
@@ -63,6 +64,7 @@ use chrono::NaiveDate;
 
 use crate::recipe::evidence::Evidence;
 
+mod baseline;
 pub mod diff;
 mod extract;
 pub mod items;
@@ -75,17 +77,19 @@ mod setup;
 pub mod snapshot;
 pub mod words;
 
+pub(crate) use baseline::ReportOnDisk;
 pub use diff::{
     Change, Changes, DetailChange, Recheck, compare, items_to_recheck, take_back_changes,
 };
 pub use items::{Ending, Found, Matched, ReplacedValue, TrackItem, match_items};
+pub(crate) use render::without_origin_link;
 pub use render::{
-    Extras, UpdateCounts, counts_line, read_update_counts, render_current, render_update,
+    Extras, Origin, UpdateCounts, counts_line, read_update_counts, render_current, render_update,
 };
 pub use run::{ITEMS_FOUND, RECHECKED, TRACK_STAGES, track_stages};
 pub use snapshot::{
-    Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, newest_snapshot, newest_update,
-    next_edition, save_snapshot, saved_update, snapshot_path, update_path,
+    Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, StartedFrom, newest_snapshot,
+    newest_update, next_edition, save_snapshot, saved_update, snapshot_path, update_path,
 };
 pub use words::Newsletter;
 

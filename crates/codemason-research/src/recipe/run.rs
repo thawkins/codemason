@@ -20,6 +20,7 @@ use crate::recipe::events::{RecipeEvent, StageState};
 use crate::recipe::kind::ResearchKind;
 use crate::recipe::model::RecipeModel;
 use crate::recipe::setup::RecipeGate;
+use crate::recipe::track::ReportOnDisk;
 use crate::run_config::Depth;
 use crate::search_budget::SearchBudget;
 use crate::session::{
@@ -36,6 +37,8 @@ pub(crate) struct RecipeContext<'a> {
     /// The item, open and in progress. A recipe adds its sources and queries
     /// and writes it.
     pub(crate) item: ResearchItem,
+    /// The finished report that the run turns into a tracker, when it does.
+    pub(crate) report: Option<ReportOnDisk>,
     /// The gatherer with the run's settings, search limit, query cache and page
     /// memo. It has no vault, which would answer in place of the search, and no
     /// summarizer, which would leave no page text to quote.

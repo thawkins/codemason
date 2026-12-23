@@ -784,7 +784,8 @@ impl ResearchManager {
             ));
         }
         let assembled = assemble_document(doc);
-        self.write_files(&doc.item, &assembled).await?;
+        // Named for the day of the run, not for the day the item was created.
+        self.write_files(&doc.item, &assembled, Utc::now()).await?;
         Ok(assembled)
     }
 
@@ -793,7 +794,8 @@ impl ResearchManager {
     /// does: source `n` of the item is `sources/web-<n>.md`.
     ///
     /// # Arguments
-    /// * `item` - the item with the run's sources; its frontmatter is written.
+    /// * `item` - the item with the run's sources; its frontmatter is written, and
+    ///   its creation day names the two files.
     /// * `body` - the report from its first section on, without a title.
     /// * `corpa` - the sections of the companion before its sources table.
     ///
@@ -813,12 +815,18 @@ impl ResearchManager {
             ));
         }
         let assembled = assemble_recipe_document(item, body, corpa);
-        self.write_files(item, &assembled).await?;
+        self.write_files(item, &assembled, item.created_at).await?;
         Ok(assembled)
     }
 
-    /// Write `assembled` and the supporting files of `item`'s sources.
-    async fn write_files(&self, item: &ResearchItem, assembled: &AssembledDocument) -> Result<()> {
+    /// Write `assembled`, named for `day`, and the supporting files of `item`'s
+    /// sources.
+    async fn write_files(
+        &self,
+        item: &ResearchItem,
+        assembled: &AssembledDocument,
+        day: DateTime<Utc>,
+    ) -> Result<()> {
         let name = &item.name;
         // 1. Rewrite supporting files for every source that has a body.
         for (idx, source) in item.sources.iter().enumerate() {
@@ -839,7 +847,7 @@ impl ResearchManager {
 
         // 2. Write the report under this run's dated name, so an earlier
         //    run's `RESEARCH-<date>.md` survives.
-        let stamp = crate::io::dated_stamp(Utc::now());
+        let stamp = crate::io::dated_stamp(day);
         let path = ResearchIo::dated_research_md_path(&self.research_root, name, &stamp);
         ResearchIo::atomic_write(&path, &assembled.content).await?;
 
@@ -1502,7 +1510,7 @@ impl ResearchManager {
     /// `.index.json`, and rewrite both index files from the cache. No other
     /// item is read (R-18). Falls back to a full rebuild when the cache is
     /// missing or cannot be parsed.
-    async fn refresh_index_entry(&self, name: &ResearchName) -> Result<()> {
+    pub(crate) async fn refresh_index_entry(&self, name: &ResearchName) -> Result<()> {
         let index_lock = self.index_write_lock();
         let _index_guard = index_lock.lock().await;
         let _index_file_lock = self.lock_index_file().await?;
@@ -1735,7 +1743,7 @@ impl ResearchManager {
     /// sees a half-written item. Writers of one item take this lock, so the pair
     /// is always published as one step. Keyed by the item directory, so two
     /// managers over the same root serialise too.
-    fn item_write_lock(&self, name: &ResearchName) -> Arc<tokio::sync::Mutex<()>> {
+    pub(crate) fn item_write_lock(&self, name: &ResearchName) -> Arc<tokio::sync::Mutex<()>> {
         use std::collections::HashMap;
         use std::sync::{Mutex, OnceLock};
 

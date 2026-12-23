@@ -109,8 +109,21 @@ pub struct Snapshot {
     /// The tracker's topic.
     #[serde(default)]
     pub topic: String,
+    /// The report the tracker was started from, when it was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_from: Option<StartedFrom>,
     /// The items, live and ended, in the order they were first added.
     pub items: Vec<TrackItem>,
+}
+
+/// The report that became a tracker's first edition. The file can be edited by
+/// hand, so neither text is taken as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedFrom {
+    /// The report's day, as `YYYY-MM-DD`.
+    pub date: String,
+    /// The report's file name in the item's folder.
+    pub file: String,
 }
 
 /// Where the snapshot of item `name` for `edition` is.

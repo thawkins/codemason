@@ -142,7 +142,7 @@ fn from_invocation_rejects_create_without_name() {
 #[test]
 fn parse_update_takes_first_positional_name() {
     match ResearchCliCommand::parse("update my-research") {
-        ResearchCliCommand::Update { name } => assert_eq!(name, "my-research"),
+        ResearchCliCommand::Update { name, .. } => assert_eq!(name, "my-research"),
         other => panic!("expected Update, got {other:?}"),
     }
 }
@@ -152,7 +152,7 @@ fn parse_update_tolerates_extra_arguments() {
     // Recorded CLI/TUI/HTTP update invocations may carry stray arguments;
     // they are tolerated and ignored so replay stays simple.
     match ResearchCliCommand::parse("update my-research --flag value") {
-        ResearchCliCommand::Update { name } => assert_eq!(name, "my-research"),
+        ResearchCliCommand::Update { name, .. } => assert_eq!(name, "my-research"),
         other => panic!("expected Update, got {other:?}"),
     }
 }

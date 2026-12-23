@@ -12,6 +12,7 @@
 //! without pulling in heavy CLI machinery.
 
 use crate::deck::DeckElement;
+use crate::recipe::ResearchKind;
 use crate::run_config::{Depth, ResearchMode, Tier};
 
 /// What `/research collection` does (gap G6).
@@ -36,6 +37,15 @@ pub enum CollectionAction {
         /// The collection's name.
         name: String,
     },
+}
+
+/// What `update --type track` takes: how to turn a report into a tracker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackFrom {
+    /// `--property <text>` (repeatable): what to watch.
+    pub properties: Vec<String>,
+    /// `--no-review` - do not pause to review what to watch.
+    pub no_review: bool,
 }
 
 /// Parsed `codemason research` sub-command.
@@ -273,11 +283,14 @@ pub enum ResearchCliCommand {
         /// Optional follow-up message for the resumed session.
         message: Option<String>,
     },
-    /// `codemason research update <name>` - replay the invocation recorded in
-    /// the item's frontmatter and overwrite `RESEARCH.md`.
+    /// `codemason research update <name> [--type track [--property <text>]
+    /// [--no-review]]` - replay the invocation recorded in the item's
+    /// frontmatter and overwrite `RESEARCH.md`.
     Update {
         /// URL-safe research item name.
         name: String,
+        /// `--type track`: turn a finished report into a tracker.
+        track: Option<TrackFrom>,
     },
     /// `codemason research export <name> [--format pdf|docx|html|bib|ris]
     /// [--update]` - write the newest report, or a tracker's newest newsletter,
@@ -578,7 +591,7 @@ impl ResearchCliCommand {
             | Self::Unarchive { name }
             | Self::Cancel { name }
             | Self::Continue { name, .. }
-            | Self::Update { name }
+            | Self::Update { name, .. }
             | Self::Cluster { name, .. }
             | Self::Export { name, .. }
             | Self::Unschedule { name }
@@ -1204,11 +1217,40 @@ impl ResearchCliCommand {
         }
     }
 
-    /// Parse `update <name>`. Extra arguments are tolerated and ignored so
-    /// the recorded CLI/TUI/HTTP invocation forms replay unchanged.
+    /// Parse `update <name> [--type track [--property <text>] [--no-review]]`.
+    /// Other arguments are tolerated and ignored so the recorded CLI/TUI/HTTP
+    /// invocation forms replay unchanged.
     fn parse_update(rest: &[&str]) -> Self {
-        Self::Update {
-            name: Self::first_positional(rest, &[]).unwrap_or_default(),
+        let mut research_type: Option<&str> = None;
+        let mut from = TrackFrom::default();
+        let mut words = rest.iter().copied();
+        while let Some(word) = words.next() {
+            let (flag, inline) = match word.split_once('=') {
+                Some((flag, value)) if UPDATE_VALUE_FLAGS.contains(&flag) => (flag, Some(value)),
+                _ => (word, None),
+            };
+            if flag == "--no-review" {
+                from.no_review = true;
+            }
+            if !UPDATE_VALUE_FLAGS.contains(&flag) {
+                continue;
+            }
+            let value = inline.or_else(|| words.next().filter(|value| !value.starts_with("--")));
+            let Some(value) = value else {
+                return Self::Invalid(format!("`{flag}` requires a value"));
+            };
+            if flag == "--type" {
+                research_type = Some(value);
+            } else {
+                from.properties.push(value.to_string());
+            }
+        }
+        match track_from(research_type, from) {
+            Ok(track) => Self::Update {
+                name: Self::first_positional(rest, UPDATE_VALUE_FLAGS).unwrap_or_default(),
+                track,
+            },
+            Err(message) => Self::Invalid(message),
         }
     }
 
@@ -1391,7 +1433,9 @@ Commands:
   archive <name>                   Archive a research item
   unarchive <name>                 Return an archived item to the list
   continue <name> [--message ...]  Continue a run (resume: same), with a follow-up
-  update <name>                    Replay the recorded invocation for a run
+  update <name> [--type track [--property <text>] [--no-review]]
+                                   Replay the recorded invocation for a run; with
+                                   --type track turn a finished report into a tracker
   cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
   export <name> [--format <fmt>] [--update]
@@ -1497,6 +1541,41 @@ Deck flags (`deck <name>`, spec diffdeck):
 /// [`crate::ResearchRunRequest::from_invocation`], which maps it to
 /// `InvocationParseError::MissingName`.
 pub(crate) const CREATE_MISSING_NAME: &str = "`create` requires a research item name";
+
+/// The `update` flags that consume the following token as their value.
+const UPDATE_VALUE_FLAGS: &[&str] = &["--type", "--property"];
+
+/// What `update` was given to turn a report into a tracker, or `None` for an
+/// ordinary update.
+///
+/// # Arguments
+/// * `research_type` - the `--type` value.
+/// * `from` - the other options, which need `--type track`.
+///
+/// # Errors
+/// A message naming the type an item cannot be changed to, or the flag that
+/// does not fit.
+pub fn track_from(
+    research_type: Option<&str>,
+    from: TrackFrom,
+) -> Result<Option<TrackFrom>, String> {
+    let properties = from.properties;
+    // The same checks and the same cleaning as `create` has.
+    let options =
+        crate::recipe::recipe_options(research_type, &[], &properties, from.no_review, &[])?;
+    match (research_type, options.kind) {
+        (_, ResearchKind::Track) => Ok(Some(TrackFrom {
+            properties: options.properties,
+            no_review: options.no_review,
+        })),
+        (None, _) => Ok(None),
+        (Some(_), kind @ (ResearchKind::Report | ResearchKind::Compare)) => Err(format!(
+            "`update` cannot make a `{}` item: only `--type track` can be given, to turn a report \
+             into a tracker",
+            kind.as_str()
+        )),
+    }
+}
 
 /// The `deck` flags that consume the following token as their value.
 ///
@@ -1741,7 +1820,7 @@ pub fn run_target(input: &str) -> Option<(&'static str, String)> {
     let (verb, value_flags): (&'static str, &[&str]) = match *args.first()? {
         "create" => ("create", CREATE_VALUE_FLAGS),
         "continue" => ("continue", &["--message"]),
-        "update" => ("update", &[]),
+        "update" => ("update", UPDATE_VALUE_FLAGS),
         "cluster" => ("cluster", &[]),
         "deck" => ("deck", DECK_VALUE_FLAGS),
         _ => return None,

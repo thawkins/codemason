@@ -25,7 +25,7 @@ a background task while the status bar shows `[wait] research: <name>...`.
 /research archive <name>
 /research cancel <name>
 /research continue <name> [--message <text>]
-/research update <name>
+/research update <name> [--type track [--property <text>] [--no-review]]
 /research cluster <name> [--force]
 /research export <name> [--format pdf|docx|html|bib|ris] [--update]
 /research schedule <name> <daily|weekly|monthly|every <duration>> [--notify-always]
@@ -68,7 +68,7 @@ step reports as a `title` `RunStep` event.
 | `unarchive <name>` | Returns an archived project to the list. |
 | `cancel <name>` | Stops a run in progress. Its card ends as cancelled, and the project gets its earlier status back. The card's Stop button and the ribbon's Research > Stop do the same. |
 | `continue <name> [--message <text>]` | Continues an existing project with an optional steering message. A run stopped after gathering resumes from its checkpoint without fetching again. `resume` is another name for it. |
-| `update <name>` | Refreshes an existing project's findings. |
+| `update <name> [--type track]` | Refreshes an existing project's findings. `--type track` turns a finished report into a tracker, with the report as its first edition; `--property <text>` (repeatable) names what to watch and `--no-review` skips the review of it. See [research.md](../research.md). |
 | `cluster <name> [--force]` | Runs research clustering on the project; `--force` re-runs over existing clusters. |
 | `export <name> [--format <fmt>] [--update]` | Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>` as `pdf` (default), `docx`, `html`, `bib` (BibTeX) or `ris`. BibTeX and RIS list the sources the report cites. Also in the GUI: the viewer's **Export** button and the List row menu's **Export as** entries. `--update` exports a tracker's newest newsletter instead. |
 | `deck <name> [flags]` | Writes a Markdown diff deck comparing two of the item's dated reports (default: the two newest) to `DECK-<YYYY-MM-DD>.md` in the item directory. See the deck flag table below and [research.md](../research.md#412-research-deck-name---the-diff-deck) for the workflow. |

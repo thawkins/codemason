@@ -446,10 +446,20 @@ pub enum ResearchCommands {
         message: Vec<String>,
     },
     /// Replay the invocation recorded in a research item's frontmatter and
-    /// overwrite its RESEARCH.md (and associated files) with a fresh run
+    /// overwrite its RESEARCH.md (and associated files) with a fresh run.
+    /// `--type track` turns a finished report into a tracker
     Update {
         /// Research name
         name: String,
+        /// Turn a finished report into a tracker: only `track` can be given
+        #[arg(long = "type", value_name = "TYPE")]
+        research_type: Option<String>,
+        /// What to watch (repeatable; needs --type track)
+        #[arg(long = "property", value_name = "TEXT")]
+        properties: Vec<String>,
+        /// Do not pause to review what to watch (needs --type track)
+        #[arg(long)]
+        no_review: bool,
         /// Stream every session event as a `codemason-research: {json}` line on
         /// stdout, for a pipe. Without it, a readable line for each phase goes
         /// to stderr and stdout keeps only the run's summary.
@@ -895,7 +905,25 @@ fn research_cli_command(
                 Some(message.join(" "))
             },
         },
-        ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
+        ResearchCommands::Update {
+            name,
+            research_type,
+            properties,
+            no_review,
+            json: _,
+        } => {
+            let from = codemason_research::TrackFrom {
+                properties,
+                no_review,
+            };
+            match codemason_research::cli::track_from(research_type.as_deref(), from) {
+                Ok(track) => ResearchCliCommand::Update { name, track },
+                Err(message) => {
+                    cliprintln_err!("codemason-research: {message}");
+                    return Err(CliExit::usage().into());
+                }
+            }
+        }
         ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
         ResearchCommands::Export {
             name,
@@ -1185,6 +1213,7 @@ fn create_run_request(
         invocation,
         recipe,
         ignored_settings: Vec::new(),
+        dropped_options: Vec::new(),
     };
     Some(req)
 }
@@ -1669,10 +1698,10 @@ pub async fn handle_research_command_with_model(
                 }
             }
         }
-        ResearchCliCommand::Update { name } => {
+        ResearchCliCommand::Update { name, track } => {
             // Replay the invocation recorded in the item's frontmatter and
             // overwrite RESEARCH.md (and the associated supporting files) with
-            // a fresh run.
+            // a fresh run, or turn a report into a tracker.
             let item = match manager.show(&name).await {
                 Ok(item) => item,
                 Err(e) => {
@@ -1680,30 +1709,19 @@ pub async fn handle_research_command_with_model(
                     return Err(CliExit::failure().into());
                 }
             };
-            let Some(recorded) = item.invocation.clone() else {
-                cliprintln_err!(
-                    "codemason-research: research/{name} has no invocation recorded in its \
-                     frontmatter; only runs created with an invocation-aware front-end \
-                     can be replayed"
-                );
-                return Err(CliExit::failure().into());
-            };
-            let mut req = match codemason_research::ResearchRunRequest::from_invocation(&recorded) {
+            let mut req = match codemason_research::ResearchRunRequest::for_update(
+                manager.root(),
+                &item,
+                track.as_ref(),
+            ) {
                 Ok(req) => req,
                 Err(e) => {
-                    cliprintln_err!("codemason-research: cannot replay research/{name}: {e}");
+                    cliprintln_err!("codemason-research: {e}");
                     return Err(CliExit::failure().into());
                 }
             };
-            // The item name comes from the frontmatter, which is authoritative.
-            req.name = name.clone();
-            req.title = Some(item.title.clone());
-            codemason_research::collection::apply_current(
-                manager.root(),
-                item.collection.as_deref(),
-                &mut req,
-            );
-            cliprintln_err!("codemason-research: updating research/{name} - replaying: {recorded}");
+            let command = req.invocation.as_deref().unwrap_or_default();
+            cliprintln_err!("codemason-research: updating research/{name} - replaying: {command}");
             let config_arc = Some(Arc::clone(&startup_config));
             let config = codemason_research::build_session_config(&req, config_arc.as_deref());
             let tool_registry = Arc::new(codemason_agent::tool::create_default_registry());

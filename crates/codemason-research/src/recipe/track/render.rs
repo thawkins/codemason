@@ -19,6 +19,7 @@ use std::path::Path;
 
 use chrono::{Datelike, NaiveDate};
 
+use super::baseline::is_report_file;
 use super::{Change, Changes, Edition, Newsletter, Snapshot, TrackItem, parse_day};
 use crate::recipe::evidence::Evidence;
 use crate::recipe::markdown::{page_text, put, references_table, web_address};
@@ -32,6 +33,52 @@ pub struct Extras<'a> {
     pub notes: &'a [String],
     /// `--url-cloak`: show every address defanged and none as a link.
     pub cloak: bool,
+    /// The report the tracker was started from, when it was one.
+    pub origin: Option<&'a Origin>,
+}
+
+/// The report a tracker was started from, as its editions name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// The report's day, unless the snapshot was edited to hold none.
+    pub day: Option<NaiveDate>,
+    /// The report's file to link to, beside the edition. It must be a plain
+    /// name that needs no escaping. `None` gives the line without a link.
+    pub file: Option<String>,
+    /// The edition is compared with the report itself, not with a later one.
+    pub compared: bool,
+}
+
+/// The start of the line that names the report.
+const STARTED_FROM: &str = "Started from ";
+
+impl Origin {
+    /// `"Started from the standard report of 1 December 2026."`, with the report
+    /// as a link when there is a file.
+    fn line(&self) -> String {
+        let (article, report) = match self.day {
+            Some(day) => ("the", format!("standard report of {}", day_text(day))),
+            None => ("a", "standard report".to_string()),
+        };
+        match &self.file {
+            Some(file) => format!("{STARTED_FROM}{article} [{report}]({file})."),
+            None => format!("{STARTED_FROM}{article} {report}."),
+        }
+    }
+}
+
+/// `text`, an edition, with the line that names the report as plain text: an
+/// exported file is not beside the report.
+pub(crate) fn without_origin_link(text: &str) -> String {
+    let plain = |line: &str| {
+        let (article, rest) = line.strip_prefix(STARTED_FROM)?.split_once(" [")?;
+        let (report, file) = rest.strip_suffix(").")?.split_once("](")?;
+        is_report_file(file).then(|| format!("{STARTED_FROM}{article} {report}."))
+    };
+    match text.lines().find_map(|line| Some((line, plain(line)?))) {
+        Some((line, plain)) => text.replacen(line, &plain, 1),
+        None => text.to_string(),
+    }
 }
 
 /// The pages cited so far; `[#n]` is at `n - 1`.
@@ -219,13 +266,25 @@ pub fn render_update(
         format_args!("# {title}: {}\n\n", period(from, to)),
     );
     put(&mut out, format_args!("Topic: {}\n\n", cited.text(topic)));
+    if let Some(origin) = extras.origin {
+        put(&mut out, format_args!("{}\n\n", origin.line()));
+    }
     if let Some(window) = window {
         put(&mut out, format_args!("{}\n\n", window.describe()));
     }
 
     let quiet =
         changes.added.is_empty() && changes.changed.is_empty() && changes.removed.is_empty();
-    let summary = if quiet {
+    let report_day = extras.origin.filter(|origin| origin.compared);
+    let report_day = report_day.and_then(|origin| origin.day).map(day_text);
+    let summary = if let Some(day) = &report_day {
+        let since = if quiet {
+            "No changes since then"
+        } else {
+            "Since then"
+        };
+        format!("Compared with the report of {day}. {since}: {counts}.")
+    } else if quiet {
         format!("No changes since the edition of {from}: {counts}.")
     } else {
         format!("Since the edition of {from}: {counts}.")
@@ -272,7 +331,13 @@ pub fn render_update(
         n => put(&mut out, format_args!("{n} other items are unchanged.\n\n")),
     }
     let gap = window.and_then(|window| unsearched_days(from, to, window));
-    let notes = gap.into_iter().chain(extras.notes.iter().cloned());
+    let caution = report_day.map(|_| {
+        "An item can be listed as Added because the texts saved with the report, which can be \
+         summaries of its pages, did not state it plainly, not because it is new."
+            .to_string()
+    });
+    let notes = caution.into_iter().chain(gap);
+    let notes = notes.chain(extras.notes.iter().cloned());
     let notes: Vec<String> = notes.map(|note| cited.text(&note)).collect();
     if !notes.is_empty() {
         out.push_str("About this edition:\n\n");
@@ -312,6 +377,9 @@ fn current<'a>(
     let (ended, live): (Vec<&TrackItem>, Vec<&TrackItem>) =
         snapshot.items.iter().partition(|item| item.ended);
     let mut out = format!("## Topic\n\n{}\n\n", cited.text(&snapshot.topic));
+    if let Some(origin) = extras.origin {
+        put(&mut out, format_args!("{}\n\n", origin.line()));
+    }
     if let Some(window) = window {
         put(&mut out, format_args!("{}\n\n", window.describe()));
     }

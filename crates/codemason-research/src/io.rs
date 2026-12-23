@@ -15,6 +15,8 @@
 //! |   |-- RESEARCH-<ISO date>.md     (frontmatter + body, 8 sections)
 //! |   |-- CORPA-<ISO date>.md        (QA companion)
 //! |   |-- RESEARCH.md                (only when the dated name is not unique)
+//! |   |-- REPORT-<ISO date>.md       (copy of the report a tracker replaced on
+//! |   |                               its own day; never the current report)
 //! |   \-- sources/
 //! |       |-- web-NN.md
 //! |       |-- local-NN.md
@@ -716,6 +718,15 @@ pub fn cloak_url(value: &str) -> String {
         }
     }
     format!("`{cloaked}`")
+}
+
+/// The web address that [`cloak_url`] made `value` from; any other text as it is.
+pub(crate) fn uncloak_url(value: &str) -> String {
+    let inner = value.strip_prefix('`').and_then(|v| v.strip_suffix('`'));
+    match inner.and_then(|inner| inner.strip_prefix("hxxp")) {
+        Some(rest) => format!("http{}", rest.replace("[.]", ".").replace(r"\|", "|")),
+        None => value.to_string(),
+    }
 }
 
 /// `text` with each web address in it defanged as [`cloak_url`] does, from the

@@ -61,6 +61,9 @@ pub struct SessionConfig {
     pub recipe: RecipeOptions,
     /// Collection settings the run dropped, by flag name; noted in its log.
     pub ignored_settings: Vec<String>,
+    /// Options of a report that the tracker it becomes does not take, by flag
+    /// name; noted in the run's log.
+    pub dropped_options: Vec<String>,
 }
 
 /// Topic and seed inputs for a research session.

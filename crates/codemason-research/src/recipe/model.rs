@@ -73,6 +73,18 @@ pub enum RecipeError {
         /// The first day of the `--age` time span, when the run has one.
         since: Option<String>,
     },
+    /// The report to make a tracker from has no saved text of a web page.
+    #[error(
+        "this report has no saved web page text to start a tracker from. Start one under a new \
+         name: `/research create <name> <topic> --type track`"
+    )]
+    NoReportText,
+    /// The saved pages of the report to make a tracker from name nothing to track.
+    #[error(
+        "No item to track can be read from the pages of this report. Start a tracker under a new \
+         name: `/research create <name> <topic> --type track`"
+    )]
+    NoReportItems,
     /// Only one option is left to compare.
     #[error(
         "Only one option was found, {name}, and a comparison needs two. Name more in the topic."
@@ -128,6 +140,8 @@ impl From<RecipeError> for ResearchError {
             | RecipeError::NothingInWindow { .. }
             | RecipeError::NoOptions { .. }
             | RecipeError::NoItems { .. }
+            | RecipeError::NoReportText
+            | RecipeError::NoReportItems
             | RecipeError::OneOption { .. }
             | RecipeError::Snapshot { .. }
             | RecipeError::Plan { .. }

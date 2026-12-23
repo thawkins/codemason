@@ -35,7 +35,8 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::io::{ResearchIo, ResearchIoError};
 use crate::manager::{ResearchError, ResearchManager};
-use crate::recipe::track::{Edition, newest_update, saved_update};
+use crate::recipe::ResearchKind;
+use crate::recipe::track::{Edition, newest_update, saved_update, without_origin_link};
 use crate::research_name::ResearchName;
 
 /// The file formats a report can be exported to.
@@ -202,7 +203,10 @@ pub async fn export_item(
         ExportWhich::Update { edition } => (update_file(root, &name, edition.as_ref())?, "UPDATE"),
     };
     let content = ResearchIo::read_file(&path).await?;
-    let (_, body) = ResearchIo::split_frontmatter(&content);
+    let (_, mut body) = ResearchIo::split_frontmatter(&content);
+    if item.kind == ResearchKind::Track {
+        body = without_origin_link(&body);
+    }
     let title = match &which {
         ExportWhich::Report => item.title,
         // Its heading names the period, which the item's title does not.

@@ -174,6 +174,8 @@ mod test_recipe_setup;
 mod test_recipe_snapshot;
 #[path = "test_recipe_track_diff.rs"]
 mod test_recipe_track_diff;
+#[path = "test_recipe_track_from_report.rs"]
+mod test_recipe_track_from_report;
 #[path = "test_recipe_track_run.rs"]
 mod test_recipe_track_run;
 #[path = "test_reconcile.rs"]

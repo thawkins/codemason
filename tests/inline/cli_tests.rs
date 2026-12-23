@@ -933,3 +933,42 @@ fn research_export_takes_update() {
         }
     }
 }
+
+/// `research update --type track` takes what the slash command takes, and
+/// nothing else becomes a tracker.
+#[test]
+fn research_update_takes_type_track_and_its_options() {
+    let parse = |options: &[&str]| {
+        let line = ["research", "update", "cars"].into_iter();
+        let cli = TestCli::parse_from(line.chain(options.iter().copied()));
+        super::research_cli_command(cli.command)
+    };
+    let update = |track| codemason_research::ResearchCliCommand::Update {
+        name: "cars".to_string(),
+        track,
+    };
+    assert_eq!(parse(&[]).expect("plain"), update(None));
+    let from = codemason_research::TrackFrom {
+        properties: vec!["price".to_string(), "release date".to_string()],
+        no_review: true,
+    };
+    let options = [
+        "--type",
+        "track",
+        "--property",
+        "price",
+        "--property",
+        "release date",
+        "--no-review",
+    ];
+    assert_eq!(parse(&options).expect("track"), update(Some(from)));
+    for refused in [
+        &["--type", "compare"][..],
+        &["--type", "report"],
+        &["--type", "news"],
+        &["--property", "price"],
+        &["--no-review"],
+    ] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
+}

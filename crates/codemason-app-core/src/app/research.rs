@@ -886,6 +886,7 @@ impl App {
                     invocation: Some(recorded),
                     recipe,
                     ignored_settings: Vec::new(),
+                    dropped_options: Vec::new(),
                 };
                 if let Some(spec) = &collection_spec {
                     codemason_research::collection::apply_to_request(spec, &mut req);
@@ -1239,10 +1240,10 @@ impl App {
                     ctx.publish_outcome("Continued", &name, run_result);
                 });
             }
-            ResearchCliCommand::Update { name } => {
+            ResearchCliCommand::Update { name, track } => {
                 // Replay the invocation recorded in the item's frontmatter and
                 // overwrite RESEARCH.md (and its supporting files) with a
-                // fresh run. The lookup is async, so all item work happens in
+                // fresh run, or turn a report into a tracker. The lookup is async, so all item work happens in
                 // the spawned task - mirroring the `create` spawn pattern.
                 let Some(live) = self.claim_research_run("update", &name) else {
                     return;
@@ -1261,32 +1262,19 @@ impl App {
                             .show(&name)
                             .await
                             .map_err(|e| format!("research item `{name}` not found: {e}"))?;
-                        let recorded = item.invocation.clone().ok_or_else(|| {
-                            format!(
-                                "research/{name} has no invocation recorded in its \
-                                 frontmatter; only runs created with an invocation-aware \
-                                 front-end can be replayed"
-                            )
-                        })?;
+                        let req = codemason_research::ResearchRunRequest::for_update(
+                            ctx.manager.root(),
+                            &item,
+                            track.as_ref(),
+                        )?;
                         // Echo the replayed command line in the run's card so
                         // it shows what was executed.
+                        let command = req.invocation.as_deref().unwrap_or_default();
                         publish_run_step(
                             &ctx.event_bus,
                             &ctx.session_id,
                             &name,
-                            &format!("replaying `{recorded}`"),
-                        );
-                        let mut req =
-                            codemason_research::ResearchRunRequest::from_invocation(&recorded)
-                                .map_err(|e| format!("cannot replay research/{name}: {e}"))?;
-                        // The item name and title from the frontmatter are
-                        // authoritative for a replay.
-                        req.name = name.clone();
-                        req.title = Some(item.title.clone());
-                        codemason_research::collection::apply_current(
-                            ctx.manager.root(),
-                            item.collection.as_deref(),
-                            &mut req,
+                            &format!("replaying `{command}`"),
                         );
                         let config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
@@ -1755,6 +1743,7 @@ impl App {
         self.dispatch_research_command(
             codemason_research::cli::ResearchCliCommand::Update {
                 name: name.to_string(),
+                track: None,
             },
             invocation,
         );

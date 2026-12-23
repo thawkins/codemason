@@ -122,6 +122,23 @@ pub fn continue_refusal(kind: ResearchKind, name: &str) -> Option<String> {
     }
 }
 
+/// Why the finished item `name` of type `from` cannot become one of type `to`,
+/// or `None` when it can or already is one. Only a report can change, into a
+/// tracker.
+#[must_use]
+pub fn type_change_refusal(from: ResearchKind, to: ResearchKind, name: &str) -> Option<String> {
+    use ResearchKind::{Compare, Report, Track};
+    match (from, to) {
+        (Report, Report | Track) | (Compare, Compare) | (Track, Track) => None,
+        (Report, Compare) | (Compare, Report | Track) | (Track, Report | Compare) => Some(format!(
+            "research/{name} is a `{}` item and stays one: only a report can change its type, \
+             into a tracker. Start the `{}` item under a new name",
+            from.as_str(),
+            to.as_str()
+        )),
+    }
+}
+
 /// The type of a run and what the user fixed in advance.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RecipeOptions {

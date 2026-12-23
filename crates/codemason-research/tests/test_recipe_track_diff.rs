@@ -52,6 +52,7 @@ fn snapshot_of(items: Vec<TrackItem>) -> Snapshot {
         version: SNAPSHOT_VERSION,
         edition: edition(1),
         topic: "AI models".into(),
+        started_from: None,
         items,
     }
 }

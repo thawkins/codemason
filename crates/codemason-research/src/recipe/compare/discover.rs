@@ -374,6 +374,8 @@ fn why_nothing(error: &RecipeError) -> String {
             "the model could not list the options of any page".to_string()
         }
         RecipeError::NoPages
+        | RecipeError::NoReportText
+        | RecipeError::NoReportItems
         | RecipeError::NoItems { .. }
         | RecipeError::NoModel
         | RecipeError::NoWeb
