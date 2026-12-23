@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use futures::FutureExt;
 
 use super::{
@@ -21,6 +22,7 @@ impl ResearchSession {
     /// * `name_str` - the raw research name.
     /// * `config` - the run configuration, whose recipe is not a report.
     /// * `state` - supplies the name, title, topic and age window.
+    /// * `started` - when the run started.
     /// * `observer` - receives the progress.
     ///
     /// # Errors
@@ -32,6 +34,7 @@ impl ResearchSession {
         name_str: &str,
         config: &SessionConfig,
         mut state: RunState,
+        started: DateTime<Utc>,
         observer: Arc<dyn SessionObserver>,
     ) -> Result<RunOutcome> {
         let model = self.recipe_model(observer.clone())?;
@@ -68,6 +71,7 @@ impl ResearchSession {
             model,
             gate,
             observer: observer.clone(),
+            started,
         };
         // Boxed: the compiler cannot see through the recipe's nested streams
         // that the future of the whole session is `Send`.

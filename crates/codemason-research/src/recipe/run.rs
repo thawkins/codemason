@@ -10,6 +10,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
+
 use crate::document::AssembledDocument;
 use crate::io::ResearchIo;
 use crate::item::ResearchItem;
@@ -20,7 +22,9 @@ use crate::recipe::model::RecipeModel;
 use crate::recipe::setup::RecipeGate;
 use crate::run_config::Depth;
 use crate::search_budget::SearchBudget;
-use crate::session::{MediaCounts, RunOutcome, SessionConfig, SessionEvent, SessionObserver};
+use crate::session::{
+    MediaCounts, RunOutcome, SessionConfig, SessionEvent, SessionObserver, SessionPhase,
+};
 use crate::web_gatherer::WebGatherer;
 
 /// Everything a recipe run works with.
@@ -44,6 +48,8 @@ pub(crate) struct RecipeContext<'a> {
     pub(crate) gate: Option<Arc<dyn RecipeGate>>,
     /// Receives the progress.
     pub(crate) observer: Arc<dyn SessionObserver>,
+    /// When the run started, which `--age` counts back from too.
+    pub(crate) started: DateTime<Utc>,
 }
 
 /// What a recipe did, for [`RecipeContext::finish`].
@@ -60,6 +66,8 @@ pub(crate) struct RecipeDone {
     pub(crate) outside: usize,
     /// What the run found, in one sentence.
     pub(crate) headline: String,
+    /// The file to open first, by name; `None` for the report.
+    pub(crate) open: Option<String>,
 }
 
 /// How much work a comparison or tracker run did.
@@ -78,14 +86,15 @@ pub struct RecipeWork {
 /// # Errors
 /// [`ResearchError::Cancelled`] when the run is stopped,
 /// [`ResearchError::Recipe`] with the reason when it cannot finish,
-/// [`ResearchError::Io`] when a file cannot be read or written, and
-/// [`ResearchError::TypeNotAvailable`] for a type without a recipe.
+/// and [`ResearchError::Io`] when a file cannot be read or written. A report has
+/// no recipe: the session runs it, and it is refused here.
 pub(crate) async fn run_recipe(ctx: &RecipeContext<'_>) -> Result<RunOutcome, ResearchError> {
     match ctx.config.recipe.kind {
         ResearchKind::Compare => super::compare::run::run(ctx).await,
-        kind @ (ResearchKind::Report | ResearchKind::Track) => {
-            Err(ResearchError::TypeNotAvailable(kind))
-        }
+        ResearchKind::Track => super::track::run::run(ctx).await,
+        ResearchKind::Report => Err(ResearchError::Recipe(
+            "a report does not run as a recipe".to_string(),
+        )),
     }
 }
 
@@ -100,6 +109,11 @@ impl RecipeContext<'_> {
         self.config.analysis.depth.unwrap_or(Depth::Standard)
     }
 
+    /// The run enters `phase`.
+    pub(crate) fn phase(&self, phase: SessionPhase) {
+        self.observer.on_event(SessionEvent::Phase { phase });
+    }
+
     /// Mark the written item complete, and say what the run found.
     pub(crate) async fn finish(&self, done: RecipeDone) -> Result<RunOutcome, ResearchError> {
         let name = &self.item.name;
@@ -111,8 +125,13 @@ impl RecipeContext<'_> {
             youtube_count: media.youtube,
             excluded_count: done.excluded,
         });
-        let report = ResearchIo::find_research_md(self.root(), name).await?;
-        let file = report.file_name().map(|f| f.to_string_lossy().into_owned());
+        let file = match done.open {
+            Some(file) => Some(file),
+            None => {
+                let report = ResearchIo::find_research_md(self.root(), name).await?;
+                report.file_name().map(|f| f.to_string_lossy().into_owned())
+            }
+        };
         let card = Card::new(self.observer.clone());
         card.send(RecipeEvent::Result {
             headline: done.headline.clone(),

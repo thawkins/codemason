@@ -61,6 +61,7 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
     CreateResearchRequest {
         name: name.into(),
         topic: "Rust async".into(),
+        kind: None,
         title: None,
         sources_dir: None,
         template: None,

@@ -7,7 +7,7 @@ use codemason_research::cli::{ResearchCliCommand, recorded_slash_invocation};
 use codemason_research::collection::{Collection, CollectionDefaults, apply_to_request};
 use codemason_research::recipe::{ResearchKind, continue_refusal};
 use codemason_research::{
-    NoopAnalysisEngine, ResearchError, ResearchIo, ResearchItem, ResearchManager, ResearchName,
+    NoopAnalysisEngine, ResearchIo, ResearchItem, ResearchManager, ResearchName,
     ResearchRunRequest, ResearchSession, SessionConfig, SessionEvent, SessionObserver,
     build_session_config,
 };
@@ -273,13 +273,8 @@ async fn test_a_type_that_cannot_run_fails_before_any_item_is_made() {
             .await
             .unwrap_err();
 
-        // This session has no model, which a comparison cannot work without.
-        if kind == "compare" {
-            assert!(err.to_string().contains("needs a model"), "{err}");
-        } else {
-            assert!(matches!(err, ResearchError::TypeNotAvailable(_)), "{err}");
-            assert!(err.to_string().contains("not available yet"), "{err}");
-        }
+        // This session has no model, which neither type can work without.
+        assert!(err.to_string().contains("needs a model"), "{err}");
         assert!(!dir.join("suvs").exists(), "{kind} made an item folder");
         let events = events.0.lock().unwrap();
         assert!(

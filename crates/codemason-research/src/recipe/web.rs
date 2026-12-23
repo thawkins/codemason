@@ -1,9 +1,10 @@
-//! The web work of a whole comparison: its searches, its pages and its counts.
+//! The web work of a whole recipe run: its searches, its pages and its counts.
 //!
-//! Finding the options, reading about them and filling the gaps are separate
-//! gather passes. [`WebLog`] runs each one and adds it to the run's totals, so
-//! that the counts on the card go on from pass to pass and a page met twice
-//! counts once.
+//! A run makes several gather passes: to find the options of a comparison and
+//! to read about them, or to find a tracker's items and to look one up again.
+//! [`WebLog`] runs each one and adds it to the run's totals, so that the counts
+//! on the card go on from pass to pass and a page met twice counts once. What
+//! the totals hold also goes into the report's notes and its CORPA companion.
 //!
 //! Depends on [`crate::web_gatherer`] for the passes.
 
@@ -12,11 +13,34 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use super::discover::{OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ, page_label};
-use crate::recipe::events::RecipeEvent;
+use super::events::RecipeEvent;
+use super::evidence::site_of;
+use super::markdown::page_text;
+use super::run::{Card, RecipeContext};
 use crate::session::{SessionEvent, SessionObserver};
 use crate::source::{Source, canonical_url};
 use crate::web_gatherer::{FixedQueries, GatherEvent, GatherObserver, WebGatherer};
+
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages read.
+pub const PAGES_READ: &str = "pages read";
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages that could not be fetched.
+pub const PAGES_FAILED: &str = "failed";
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages left out by `--age`.
+pub const OUTSIDE_SPAN: &str = "outside the time span";
+
+/// How a page is called on the card and in notes: by its site.
+pub(super) fn page_label(url: &str) -> String {
+    Some(site_of(url))
+        .filter(|site| !site.is_empty())
+        .unwrap_or_else(|| "a page".to_string())
+}
+
+/// `parts` as one search. Names are cleaned for a table cell, and the escape
+/// of a pipe means nothing to a search engine.
+pub(super) fn query(parts: &[&str]) -> String {
+    let text = parts.join(" ").replace("\\|", " ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 /// A page that was found and not used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +78,62 @@ impl WebTotals {
     }
 }
 
+/// Sentences about the pages and searches the run went without.
+pub(super) fn limits_met(ctx: &RecipeContext<'_>, totals: &WebTotals) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(window) = ctx.web.age_window().filter(|_| !totals.outside.is_empty()) {
+        let left_out = match totals.outside.len() {
+            1 => "1 page was left out, because it was".to_string(),
+            pages => format!("{pages} pages were left out, because they were"),
+        };
+        notes.push(format!(
+            "{left_out} published before {} or without a date.",
+            window.cutoff_date()
+        ));
+    }
+    if totals.out_of_time {
+        notes.push(
+            "The time limit for the web was reached, so not every page was read. A longer \
+             `--web-time` or a deeper run reads more."
+                .to_string(),
+        );
+    }
+    if let Some(limit) = ctx.searches.limit().filter(|_| totals.out_of_searches) {
+        notes.push(format!(
+            "The limit of {limit} searches was reached, so not every search was made."
+        ));
+    }
+    notes
+}
+
+/// The run's searches and the pages it did not use, for the CORPA companion.
+pub(super) fn corpa_sections(totals: &WebTotals, searches: usize, cloak: bool) -> String {
+    let mut out = format!("## Search Log\n\nSearches made: {searches}.\n\n");
+    if totals.out_of_searches {
+        out.push_str("The search limit was reached, so not every search below was made.\n\n");
+    }
+    for query in &totals.searches {
+        out.push_str(&format!("- {}\n", page_text(query, cloak)));
+    }
+    if totals.searches.is_empty() {
+        out.push_str("_(none)_\n");
+    }
+    out.push_str("\n## Dropped Pages\n\n");
+    if totals.dropped.is_empty() {
+        out.push_str("_(none)_\n\n");
+        return out;
+    }
+    out.push_str("| Page | Why |\n|---|---|\n");
+    for page in &totals.dropped {
+        let address = page_text(&page.url, cloak);
+        // The error of a failed fetch can hold the address again.
+        let reason = page_text(&page.reason, cloak);
+        out.push_str(&format!("| {address} | {reason} |\n"));
+    }
+    out.push('\n');
+    out
+}
+
 /// What one pass gave.
 #[derive(Debug, Default)]
 pub(super) struct Pass {
@@ -67,7 +147,7 @@ pub(super) struct Pass {
     pub(super) failed: bool,
 }
 
-/// Runs the gather passes of one comparison and counts what they do.
+/// Runs the gather passes of one run and counts what they do.
 pub(super) struct WebLog {
     observer: Arc<dyn SessionObserver>,
     totals: Mutex<WebTotals>,
@@ -112,6 +192,20 @@ impl WebLog {
         per_query: usize,
         deadline: Option<Instant>,
     ) -> Pass {
+        self.pass_in(None, web, about, queries, per_query, deadline)
+            .await
+    }
+
+    /// [`Self::pass`], with its searches counted on the stage `stage`.
+    pub(super) async fn pass_in(
+        &self,
+        stage: Option<usize>,
+        web: &WebGatherer,
+        about: &str,
+        queries: &[String],
+        per_query: usize,
+        deadline: Option<Instant>,
+    ) -> Pass {
         if self.time_is_over(deadline) {
             return Pass::default();
         }
@@ -125,6 +219,7 @@ impl WebLog {
         }
         let progress = PassProgress {
             log: self,
+            stage: stage.map(|index| (index, queries.len())),
             searched: AtomicUsize::new(0),
             stopped: AtomicBool::new(false),
             failed: AtomicBool::new(false),
@@ -164,6 +259,26 @@ impl WebLog {
         }
     }
 
+    // The counts are sent under the lock, so that they arrive in order.
+
+    /// The page `url` was read.
+    pub(super) fn page_read(&self, url: &str) {
+        self.now(format!("reading {}", page_label(url)));
+        let mut totals = self.lock();
+        if totals.read.insert(canonical_url(url)) {
+            self.count(PAGES_READ, totals.read.len());
+        }
+    }
+
+    /// The page `url` could not be read because of `error`.
+    pub(super) fn page_failed(&self, url: String, error: String) {
+        let mut totals = self.lock();
+        if totals.failed.insert(canonical_url(&url)) {
+            self.count(PAGES_FAILED, totals.failed.len());
+        }
+        totals.drop_page(url, error);
+    }
+
     /// Show `text` as what the run is doing.
     pub(super) fn now(&self, text: impl Into<String>) {
         let (text, waiting) = (text.into(), false);
@@ -187,6 +302,8 @@ impl WebLog {
 /// Turns one pass's events into the run's counts and the "now" line.
 struct PassProgress<'a> {
     log: &'a WebLog,
+    /// The stage to count the searches on, and how many there are.
+    stage: Option<(usize, usize)>,
     /// Searches that ended.
     searched: AtomicUsize,
     /// A search failed or was not made.
@@ -196,27 +313,18 @@ struct PassProgress<'a> {
 }
 
 impl GatherObserver for PassProgress<'_> {
-    // The counts are sent under the lock, so that they arrive in order.
     fn on_event(&self, event: GatherEvent) {
         match event {
-            GatherEvent::SourceCaptured { url, .. } => {
-                self.log.now(format!("reading {}", page_label(&url)));
-                let mut totals = self.log.lock();
-                if totals.read.insert(canonical_url(&url)) {
-                    self.log.count(PAGES_READ, totals.read.len());
-                }
-            }
-            GatherEvent::FetchFailed { url, error } => {
-                let mut totals = self.log.lock();
-                if totals.failed.insert(canonical_url(&url)) {
-                    self.log.count(PAGES_FAILED, totals.failed.len());
-                }
-                totals.drop_page(url, error);
-            }
+            GatherEvent::SourceCaptured { url, .. } => self.log.page_read(&url),
+            GatherEvent::FetchFailed { url, error } => self.log.page_failed(url, error),
             GatherEvent::SourceExcluded { url, reason } => self.log.lock().drop_page(url, reason),
             GatherEvent::QuerySearched { query } => {
-                self.searched.fetch_add(1, Ordering::Relaxed);
-                self.log.lock().searches.push(query);
+                let mut totals = self.log.lock();
+                let done = self.searched.fetch_add(1, Ordering::Relaxed) + 1;
+                totals.searches.push(query);
+                if let Some((index, total)) = self.stage {
+                    Card::new(self.log.observer.clone()).count(index, done, total);
+                }
             }
             GatherEvent::SearchFailed { .. } => {
                 self.stopped.store(true, Ordering::Relaxed);

@@ -1120,6 +1120,10 @@ impl ResearchItemRow {
 struct CreateResearchRequest {
     name: String,
     topic: String,
+    /// The research type. Only `report` runs here so far: another one is
+    /// refused, because the body cannot carry its options yet.
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
     title: Option<String>,
     sources_dir: Option<String>,
     template: Option<String>,
@@ -1524,6 +1528,18 @@ async fn create_research(
     // config so rejected requests do not pay for config loading / cloning.
     if let Err(e) = codemason_research::ResearchName::try_new(&req.name) {
         return error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response();
+    }
+    // A comparison or tracker must never run as a report without a word.
+    if let Some(kind) = req.kind.as_deref()
+        && codemason_research::ResearchKind::parse(kind)
+            != Some(codemason_research::ResearchKind::Report)
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "only `\"type\": \"report\"` can be created over HTTP; use `cdmn research create \
+             <name> <topic> --type compare` or `--type track` for the other types",
+        )
+        .into_response();
     }
     if req.topic.trim().is_empty() && req.from_urls.is_empty() && req.from_files.is_empty() {
         return error_response(

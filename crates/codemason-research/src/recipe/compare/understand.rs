@@ -7,11 +7,11 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-use super::{REPLY_RULES, distinct_names, fenced, find_name, name_key, names_in};
+use super::{distinct_names, find_name, name_key, names_in};
 use crate::recipe::depth_plan::{MAX_ALTERNATIVES, stated_count};
-use crate::recipe::evidence::{clean_name, clean_value};
+use crate::recipe::evidence::{clean_name, clean_value, fenced};
 use crate::recipe::kind::RecipeOptions;
-use crate::recipe::model::{RecipeError, RecipeModel};
+use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel};
 use crate::recipe::setup::{Better, Property};
 
 /// How options are ranked when the prompt does not say.

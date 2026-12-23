@@ -262,3 +262,12 @@ pub fn fenced_page(source: &Source) -> Option<String> {
         crate::document::neutralise_fenced_body(&body)
     ))
 }
+
+/// `text` in a code fence it cannot break out of. Everything in a prompt that
+/// is not the prompt's own words goes through this, at the end of the prompt.
+pub(crate) fn fenced(text: &str) -> String {
+    format!(
+        "```text\n{}\n```",
+        crate::document::neutralise_fenced_body(text)
+    )
+}

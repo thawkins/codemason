@@ -65,9 +65,6 @@ pub enum ResearchError {
     /// A duplicate create attempt (FR-016).
     #[error("research item '{0}' already exists; use `/research open {0}` to view it")]
     AlreadyExists(String),
-    /// A run of a type whose pipeline is not built yet.
-    #[error("`--type {}` research is not available yet", .0.as_str())]
-    TypeNotAvailable(ResearchKind),
     /// A comparison or tracker run failed: the message of its
     /// [`RecipeError`](crate::recipe::RecipeError).
     #[error("{0}")]

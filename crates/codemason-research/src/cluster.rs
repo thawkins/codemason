@@ -239,7 +239,7 @@ pub fn load_cited_web_sources(
             plain,
             crate::io::cloak_url(&meta.url),
             // As a comparison's report writes it.
-            crate::recipe::compare::web_address(&meta.url).unwrap_or_default(),
+            crate::recipe::markdown::web_address(&meta.url).unwrap_or_default(),
         ];
         let listed = rows.iter().position(|row| {
             row.web && (written.contains(&row.address) || written.contains(&row.cell))

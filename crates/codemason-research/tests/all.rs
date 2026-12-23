@@ -158,6 +158,8 @@ mod test_recipe_discover;
 mod test_recipe_events;
 #[path = "test_recipe_model.rs"]
 mod test_recipe_model;
+#[path = "test_recipe_newsletter.rs"]
+mod test_recipe_newsletter;
 #[path = "test_recipe_report_depth.rs"]
 mod test_recipe_report_depth;
 #[path = "test_recipe_score.rs"]
@@ -168,6 +170,8 @@ mod test_recipe_setup;
 mod test_recipe_snapshot;
 #[path = "test_recipe_track_diff.rs"]
 mod test_recipe_track_diff;
+#[path = "test_recipe_track_run.rs"]
+mod test_recipe_track_run;
 #[path = "test_reconcile.rs"]
 mod test_reconcile;
 #[path = "test_research_ask.rs"]

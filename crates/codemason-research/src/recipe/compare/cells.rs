@@ -17,14 +17,14 @@ use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::discover::page_label;
-use super::{REPLY_RULES, fenced, name_key, named_in, names_in, without_names};
+use super::{name_key, named_in, names_in, without_names};
 use crate::extract::SOURCE_CHARS;
 use crate::recipe::evidence::{
-    Evidence, clean_name, clean_value, fenced_page, join_thousands, same_value,
+    Evidence, clean_name, clean_value, fenced, fenced_page, join_thousands, same_value,
 };
-use crate::recipe::model::{RecipeError, RecipeModel};
+use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::Property;
+use crate::recipe::web::page_label;
 use crate::source::Source;
 
 /// Replies that only say that a page has no value. "none" and "not available"
@@ -317,15 +317,6 @@ pub(super) fn is_named_on(page: &Source, alternative: &str) -> bool {
             .is_some_and(|body| names_in(&shown(body), alternative))
 }
 
-/// A number or a text holding one, as an index; `None` for anything else.
-pub(super) fn index(value: &Value) -> Option<usize> {
-    match value {
-        Value::Number(number) => usize::try_from(number.as_u64()?).ok(), // INTENTIONAL: unusable
-        Value::String(text) => text.trim().parse().ok(),                 // INTENTIONAL: unusable
-        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
-    }
-}
-
 /// The option a page is read for, and the others it is compared with.
 struct Names<'a> {
     own: &'a str,
@@ -413,12 +404,23 @@ fn checked(
     let numbers_quoted = numbers(&evidence.value)
         .iter()
         .all(|number| quoted.iter().any(|found| found.supports(number)));
-    let currencies_quoted = evidence
-        .value
-        .chars()
-        .filter(|&c| is_currency(c))
-        .all(|c| evidence.quote.contains(c));
-    (numbers_quoted && currencies_quoted).then_some(evidence)
+    (numbers_quoted && currencies_quoted(&evidence)).then_some(evidence)
+}
+
+/// Whether every currency sign of the value of `found` is in its quote.
+fn currencies_quoted(found: &Evidence) -> bool {
+    let mut signs = found.value.chars().filter(|&c| is_currency(c));
+    signs.all(|c| found.quote.contains(c))
+}
+
+/// Whether the quote of `found` supports its value as far as [`extract_page`]
+/// checks it without the names of options: it is in `page` without cutting a
+/// number there, and holds every number and currency sign of the value.
+pub(crate) fn quote_holds_value(page: &Source, found: &Evidence) -> bool {
+    let text = page.body().map(flat).unwrap_or_default().to_lowercase();
+    holds_whole(&text, &found.quote.to_lowercase())
+        && numbers_backed(&found.value, &[&found.quote], &[])
+        && currencies_quoted(found)
 }
 
 /// Whether `quote` is somewhere in `text` without cutting a number at either
@@ -515,7 +517,7 @@ const fn is_currency(c: char) -> bool {
 }
 
 /// Whether `value` is blank, a dash or the like, or says nothing was found.
-fn says_nothing(value: &str) -> bool {
+pub(crate) fn says_nothing(value: &str) -> bool {
     let value = value.trim().trim_end_matches(['.', '!']).to_lowercase();
     !value.chars().any(char::is_alphanumeric) || NOTHING_FOUND.contains(&value.as_str())
 }

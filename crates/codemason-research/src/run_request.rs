@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-use crate::recipe::{RecipeOptions, ResearchKind, compare_plan, report_plan};
+use crate::recipe::{RecipeOptions, ResearchKind, compare_plan, report_plan, track_plan};
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::session::{
     AnalysisConfig, InputConfig, LocalConfig, ModelConfig, OutputConfig, ResilienceConfig,
@@ -714,7 +714,8 @@ pub fn build_session_config(
 }
 
 /// Set a report's limits from the depth table ([`report_plan`]), and the web
-/// time of a comparison from its own ([`compare_plan`]).
+/// time of a comparison or a tracker from its own ([`compare_plan`],
+/// [`track_plan`]).
 ///
 /// Each number is the typed flag, else the `research.limits` value, else the
 /// table's. `config` already holds the first two, or today's default. Standard
@@ -726,15 +727,21 @@ fn apply_depth_plan(
     req: &ResearchRunRequest,
     limits: &codemason_config::ResearchLimitsConfig,
 ) {
-    if config.recipe.kind == ResearchKind::Compare {
-        // The other limits of a comparison are read from its table as it runs.
-        let plan = compare_plan(config.analysis.depth.unwrap_or(Depth::Standard));
+    let depth = config.analysis.depth.unwrap_or(Depth::Standard);
+    let recipe_web_secs = match config.recipe.kind {
+        ResearchKind::Report => None,
+        ResearchKind::Compare => Some(compare_plan(depth).web_secs),
+        ResearchKind::Track => Some(track_plan(depth).web_secs),
+    };
+    if let Some(web_secs) = recipe_web_secs {
+        // The other limits of a recipe are read from its table as it runs.
         config.web.web_phase_timeout_secs = req
             .web_phase_timeout_secs
             .or(limits.web_phase_timeout_secs)
-            .or(Some(plan.web_secs));
+            .or(Some(web_secs));
+        return;
     }
-    if config.recipe.kind != ResearchKind::Report || config.engine.mode != ResearchMode::Tiered {
+    if config.engine.mode != ResearchMode::Tiered {
         return;
     }
     let Some(depth) = config.analysis.depth else {

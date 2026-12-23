@@ -10,6 +10,8 @@
 //! - [`track`] - the tracker: its items, snapshots and differences.
 //! - [`run`] - what a run is given, and how it ends.
 //! - [`stages`] - closes the stages of a run that ended early.
+//! - `web` - the gather passes of a run, and what they add up to.
+//! - `markdown` - text of pages and models as plain text in a report.
 //! - [`setup`] - the saved `plan.json` and its review.
 //!
 //! Depends on [`crate::run_config`] for `Depth` and `Tier`, and on
@@ -20,12 +22,14 @@ pub mod depth_plan;
 pub mod events;
 pub mod evidence;
 pub mod kind;
+pub(crate) mod markdown;
 pub mod model;
 pub mod report;
 pub mod run;
 pub mod setup;
 pub mod stages;
 pub mod track;
+mod web;
 
 pub use depth_plan::{
     Bounds, ComparePlan, MAX_ALTERNATIVES, ReportPlan, TrackPlan, compare_plan, cost_line,

@@ -1421,12 +1421,11 @@ impl ResearchSession {
 
         Self::emit_setup_events(config, &observer);
         self.note_ignored_settings(config, &observer);
-        ensure_type_available(config.recipe.kind)?;
         let now = self.run_start.unwrap_or_else(Utc::now);
         let mut state = Self::new_run_state(name, title, config, now);
         if config.recipe.kind != ResearchKind::Report {
             return self
-                .run_recipe_type(name_str, config, state, observer)
+                .run_recipe_type(name_str, config, state, now, observer)
                 .await;
         }
         self.ensure_provider_available()?;
@@ -2185,17 +2184,6 @@ impl RunOutcome {
 }
 
 // -- Free helpers ---------------------------------------------------------
-
-/// Refuse a run of a type that has no pipeline, before it searches or makes
-/// an item, so that it cannot silently run as a report.
-///
-/// TODO(research-recipes Task 11): remove with the tracker pipeline.
-fn ensure_type_available(kind: ResearchKind) -> Result<()> {
-    match kind {
-        ResearchKind::Report | ResearchKind::Compare => Ok(()),
-        ResearchKind::Track => Err(ResearchError::TypeNotAvailable(kind)),
-    }
-}
 
 /// The window a resumed run states: its `--age` span counted back from when
 /// the checkpoint's run started. `None` when the checkpoint kept no start, as

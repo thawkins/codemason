@@ -17,11 +17,11 @@ use futures::{StreamExt, stream};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::cells::{index, numbers_backed};
+use super::cells::numbers_backed;
 use super::render::{TABLE_OPTIONS, citations, sentences};
-use super::{Cell, REPLY_RULES, fenced, name_key, name_spans, named_in, names_in};
-use crate::recipe::evidence::{Evidence, clean_name, clean_value};
-use crate::recipe::model::{RecipeError, RecipeModel};
+use super::{Cell, name_key, name_spans, named_in, names_in};
+use crate::recipe::evidence::{Evidence, clean_name, clean_value, fenced};
+use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::{Alternative, Better, Property, RecipePlan};
 
 /// The version written into [`Comparison::version`]. Raise it when an older

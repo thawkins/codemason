@@ -5,7 +5,7 @@
 //! slow model does not cost the last options their searches. The queries come
 //! from code, so an option is searched for by the name on the settled list.
 //!
-//! Depends on [`super::cells`] for the values and [`super::web`] for the
+//! Depends on [`super::cells`] for the values and `crate::recipe::web` for the
 //! passes.
 
 use std::collections::{BTreeSet, HashSet};
@@ -15,9 +15,7 @@ use std::time::Instant;
 use futures::{StreamExt, TryStreamExt, stream};
 
 use super::cells::{Cell, CellState, extract_page, is_named_on, settle};
-use super::discover::page_label;
 use super::run::{FILL_GAPS, RESEARCH};
-use super::web::{Pass, WebLog};
 use crate::extract::EXTRACT_CONCURRENCY;
 use crate::recipe::depth_plan::{ComparePlan, GAP_PAGES_PER_ALTERNATIVE};
 use crate::recipe::events::{RecipeEvent, StageState};
@@ -25,6 +23,7 @@ use crate::recipe::evidence::Evidence;
 use crate::recipe::model::RecipeError;
 use crate::recipe::run::{Card, RecipeContext};
 use crate::recipe::setup::{Property, RecipePlan};
+use crate::recipe::web::{Pass, WebLog, page_label, query};
 use crate::source::{Source, canonical_url};
 
 /// The [`RecipeEvent::Tally`] label of filled cells.
@@ -502,11 +501,4 @@ fn gap_query(
         Some(one) => query(&[name, &one.name, &one.look_for, &plan.item_kind]),
         None => all,
     }
-}
-
-/// `parts` as one search. Names are cleaned for a table cell, and the escape
-/// of a pipe means nothing to a search engine.
-fn query(parts: &[&str]) -> String {
-    let text = parts.join(" ").replace("\\|", " ");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

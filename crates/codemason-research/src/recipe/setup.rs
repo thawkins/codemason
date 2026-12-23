@@ -202,6 +202,26 @@ pub async fn load_plan(
         .map_err(|e| unusable(e.to_string()))
 }
 
+/// [`load_plan`] for a run of type `kind`.
+///
+/// # Errors
+/// Those of [`load_plan`], and [`RecipeError::Plan`] when the plan is for
+/// another type.
+pub(crate) async fn load_plan_for(
+    root: &Path,
+    name: &ResearchName,
+    kind: ResearchKind,
+) -> Result<Option<RecipePlan>, RecipeError> {
+    let plan = load_plan(root, name).await?;
+    if let Some(other) = plan.as_ref().map(|plan| plan.kind).filter(|k| *k != kind) {
+        return Err(RecipeError::Plan {
+            file: format!("{name}/{PLAN_FILE}"),
+            reason: format!("it is for a `{}` run", other.as_str()),
+        });
+    }
+    Ok(plan)
+}
+
 /// Save `plan` for item `name`, in its [`RecipePlan::normalised`] form,
 /// replacing any earlier one in one step.
 ///

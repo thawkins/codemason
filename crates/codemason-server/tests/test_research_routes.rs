@@ -384,6 +384,26 @@ async fn test_research_post_invalid_name() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
+/// Such a run would otherwise start as a report, which is not what was asked.
+#[tokio::test]
+async fn test_research_post_refuses_a_type_it_cannot_run() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let _guard = FS_LOCK.lock().await;
+    for kind in ["track", "compare", "versus"] {
+        let app = router(research_state("tok", &root));
+        let name = format!("typed-{kind}");
+        let body = serde_json::json!({"name": name, "topic": "AI models", "type": kind});
+        let resp = app
+            .oneshot(auth_post("tok", "/research", &body.to_string()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{kind}");
+        let text = body_string(resp).await;
+        assert!(text.contains("--type track"), "{text}");
+        assert!(!root.join("research").join(&name).exists());
+    }
+}
+
 /// `sources_dir` is read file by file by the local gatherer, so a directory
 /// outside the project root is refused at the boundary, like `from_files`
 /// (AUD-B-1).

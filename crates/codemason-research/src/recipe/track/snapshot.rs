@@ -124,6 +124,17 @@ pub fn snapshot_path(root: &Path, name: &ResearchName, edition: &Edition) -> Pat
     ResearchIo::item_dir(root, name).join(format!("SNAPSHOT-{edition}.json"))
 }
 
+/// Where the newsletter of item `name` for `edition` is.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+/// * `edition` - the edition.
+#[must_use]
+pub fn update_path(root: &Path, name: &ResearchName, edition: &Edition) -> PathBuf {
+    ResearchIo::item_dir(root, name).join(format!("UPDATE-{edition}.md"))
+}
+
 /// The part of the file that says which build can read the rest.
 #[derive(Deserialize)]
 struct Header {
@@ -276,21 +287,34 @@ pub async fn save_snapshot(
     let path = snapshot_path(root, name, edition);
     let text =
         serde_json::to_string_pretty(snapshot).map_err(|e| unusable(edition, e.to_string()))?;
+    save_new(&path, &text, "a snapshot").await?;
+    Ok(path)
+}
+
+/// Write the new file `path` in one step. `what` names its kind in the error.
+///
+/// # Errors
+/// [`RecipeError::Snapshot`] when the file exists already, which is left as it
+/// is; [`RecipeError::Io`] when it cannot be written.
+pub(super) async fn save_new(path: &Path, text: &str, what: &str) -> Result<(), RecipeError> {
     // Written in full under a name of its own first, so that a crash cannot
     // leave half a snapshot as the newest one.
     let staged = path.with_file_name(format!(".SNAPSHOT-{}.tmp", uuid::Uuid::new_v4()));
-    ResearchIo::atomic_write(&staged, &text)
+    ResearchIo::atomic_write(&staged, text)
         .await
         .map_err(ResearchError::from)?;
-    let placed = place_new(&staged, &path).await;
+    let placed = place_new(&staged, path).await;
     // INTENTIONAL: best-effort cleanup, and a moved file is gone already
     let _ = tokio::fs::remove_file(&staged).await;
     match placed {
-        Ok(()) => Ok(path),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(unusable(
-            edition,
-            "it exists already, and a snapshot is never overwritten".to_string(),
-        )),
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(RecipeError::Snapshot {
+            file: path.file_name().map_or_else(
+                || path.display().to_string(),
+                |file| file.to_string_lossy().into_owned(),
+            ),
+            reason: format!("it exists already, and {what} is never overwritten"),
+        }),
         Err(e) => Err(ResearchError::from(ResearchIoError::Io(e)).into()),
     }
 }

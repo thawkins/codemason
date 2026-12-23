@@ -14,22 +14,15 @@ use futures::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 
 use super::understand::{DEFAULT_RANKING, described};
-use super::web::WebLog;
-use super::{Brief, REPLY_RULES, fenced, name_key, names_in};
+use super::{Brief, name_key, names_in};
 use crate::recipe::depth_plan::{ComparePlan, MAX_ALTERNATIVES};
-use crate::recipe::evidence::{Evidence, VALUE_CHARS, clean_name, fenced_page, site_of};
-use crate::recipe::model::{RecipeError, RecipeModel};
+use crate::recipe::evidence::{Evidence, VALUE_CHARS, clean_name, fenced, fenced_page};
+use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel};
 use crate::recipe::setup::Alternative;
+use crate::recipe::web::{WebLog, page_label};
 use crate::session::SessionObserver;
 use crate::source::Source;
 use crate::web_gatherer::WebGatherer;
-
-/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages read.
-pub const PAGES_READ: &str = "pages read";
-/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages that could not be fetched.
-pub const PAGES_FAILED: &str = "failed";
-/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages left out by `--age`.
-pub const OUTSIDE_SPAN: &str = "outside the time span";
 
 /// Pages whose options are extracted at the same time.
 const PAGES_AT_ONCE: usize = 4;
@@ -232,7 +225,8 @@ pub fn apply_picks(
 ///
 /// Progress goes to `observer` as
 /// [`RecipeEvent::Now`](crate::recipe::RecipeEvent::Now) lines and the tallies
-/// [`PAGES_READ`], [`PAGES_FAILED`] and [`OUTSIDE_SPAN`], counted from 0. The
+/// [`PAGES_READ`](super::PAGES_READ), [`PAGES_FAILED`](super::PAGES_FAILED) and
+/// [`OUTSIDE_SPAN`](super::OUTSIDE_SPAN), counted from 0. The
 /// stage itself is the caller's to open and close.
 ///
 /// # Arguments
@@ -380,6 +374,7 @@ fn why_nothing(error: &RecipeError) -> String {
             "the model could not list the options of any page".to_string()
         }
         RecipeError::NoPages
+        | RecipeError::NoItems { .. }
         | RecipeError::NoModel
         | RecipeError::NoWeb
         | RecipeError::Cancelled
@@ -475,13 +470,6 @@ async fn read_pages(
         Some(_) | None => RecipeError::NoPages,
     };
     (Err(none), pass.outside)
-}
-
-/// How a page is called on the card and in notes: by its site.
-pub(super) fn page_label(url: &str) -> String {
-    Some(site_of(url))
-        .filter(|site| !site.is_empty())
-        .unwrap_or_else(|| "a page".to_string())
 }
 
 /// An option as the model reads it from a page.

@@ -3,8 +3,13 @@
 //! - [`items`] - what is tracked, and which found item is which earlier one.
 //! - [`snapshot`] - an edition's items, and `SNAPSHOT-<edition>.json`.
 //! - [`diff`] - what was added, changed, removed or not confirmed.
+//! - [`run`](mod@run) - joins them into a run. Its `setup` part agrees what to
+//!   watch, `search` plans the searches, `extract` reads the pages and `recheck`
+//!   looks earlier items up again.
+//! - [`words`] - what the model writes for a newsletter.
+//! - [`render`] - the newsletter and the current view.
 //!
-//! The rules here are code, not model calls. A model says which earlier item a
+//! The rules of the difference are code, not model calls. A model says which earlier item a
 //! page is about and whether the page says it ended; what follows from that is
 //! decided here.
 //!
@@ -58,17 +63,27 @@ use chrono::NaiveDate;
 use crate::recipe::evidence::Evidence;
 
 pub mod diff;
+mod extract;
 pub mod items;
+mod recheck;
+pub mod render;
+pub mod run;
+mod search;
+mod setup;
 pub mod snapshot;
+pub mod words;
 
 pub use diff::{
     Change, Changes, DetailChange, Recheck, compare, items_to_recheck, take_back_changes,
 };
 pub use items::{Ending, Found, Matched, ReplacedValue, TrackItem, match_items};
+pub use render::{Extras, counts_line, render_current, render_update};
+pub use run::{ITEMS_FOUND, RECHECKED, TRACK_STAGES, track_stages};
 pub use snapshot::{
     Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, newest_snapshot, next_edition,
-    save_snapshot, snapshot_path,
+    save_snapshot, snapshot_path, update_path,
 };
+pub use words::Newsletter;
 
 /// The day `text` states, or `None` when it is not a date.
 fn parse_day(text: &str) -> Option<NaiveDate> {

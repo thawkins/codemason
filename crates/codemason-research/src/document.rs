@@ -35,7 +35,7 @@ use crate::digest::{EvidenceDigest, TripleDraft};
 use crate::io::{ResearchIo, cloak_url};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
-use crate::recipe::compare::{page_text, web_address};
+use crate::recipe::markdown::{page_text, web_address};
 use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};

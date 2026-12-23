@@ -18,8 +18,7 @@ use super::render::{render_cloaked_report, render_report};
 use super::research::{Researched, Researcher};
 use super::score::{COMPARISON_VERSION, Comparison, Verdict, score_cells, standing, write_verdict};
 use super::understand::{Brief, propose_properties, understand};
-use super::web::{WebLog, WebTotals};
-use super::{Cell, name_key, page_text, resolve_conflicts};
+use super::{Cell, name_key, resolve_conflicts};
 use crate::extract::EXTRACT_CONCURRENCY;
 use crate::io::ResearchIo;
 use crate::item::ResearchItem;
@@ -30,9 +29,10 @@ use crate::recipe::kind::ResearchKind;
 use crate::recipe::model::RecipeError;
 use crate::recipe::run::{Card, RecipeContext, RecipeDone};
 use crate::recipe::setup::{
-    Alternative, PLAN_FILE, RecipePlan, ReviewDecision, load_plan, save_plan,
+    Alternative, PLAN_FILE, RecipePlan, ReviewDecision, load_plan_for, save_plan,
 };
-use crate::session::{RunOutcome, SessionEvent, SessionPhase, web_phase_deadline};
+use crate::recipe::web::{WebLog, WebTotals, corpa_sections, limits_met};
+use crate::session::{RunOutcome, SessionPhase, web_phase_deadline};
 use crate::source::Source;
 
 /// The stages of a comparison, in order.
@@ -78,21 +78,17 @@ pub(crate) async fn run(ctx: &RecipeContext<'_>) -> Result<RunOutcome, ResearchE
     let log = WebLog::new(ctx.observer.clone());
     let limits = compare_plan(ctx.depth());
 
-    phase(ctx, SessionPhase::Web);
+    ctx.phase(SessionPhase::Web);
     let listed = settle_list(ctx, &card, &log, &limits).await?;
     let researcher = Researcher::new(ctx, &log, &listed.plan, limits, listed.deadline);
     let researched = researcher.run(listed.pages.clone()).await?;
 
-    phase(ctx, SessionPhase::Synthesize);
+    ctx.phase(SessionPhase::Synthesize);
     let pages = researched.pages.clone();
     let comparison = score(ctx, &card, &log, listed, researched).await?;
 
-    phase(ctx, SessionPhase::Assemble);
+    ctx.phase(SessionPhase::Assemble);
     write(ctx, &card, &log.totals(), &comparison, &pages).await
-}
-
-fn phase(ctx: &RecipeContext<'_>, phase: SessionPhase) {
-    ctx.observer.on_event(SessionEvent::Phase { phase });
 }
 
 // -- The list -------------------------------------------------------------
@@ -105,14 +101,8 @@ async fn settle_list(
     limits: &ComparePlan,
 ) -> Result<Listed, RecipeError> {
     let name = &ctx.item.name;
-    if let Some(plan) = load_plan(ctx.root(), name).await? {
+    if let Some(plan) = load_plan_for(ctx.root(), name, ResearchKind::Compare).await? {
         let file = format!("{name}/{PLAN_FILE}");
-        if plan.kind != ResearchKind::Compare {
-            return Err(RecipeError::Plan {
-                file,
-                reason: format!("it is for a `{}` run", plan.kind.as_str()),
-            });
-        }
         let mut notes = Vec::new();
         let plan = usable(plan, &file, &mut notes)?;
         for stage in [UNDERSTAND, FIND_OPTIONS, YOUR_CHECK] {
@@ -342,34 +332,6 @@ async fn settle_conflicts(
     Ok(notes)
 }
 
-/// Sentences about the pages and searches the run went without.
-fn limits_met(ctx: &RecipeContext<'_>, totals: &WebTotals) -> Vec<String> {
-    let mut notes = Vec::new();
-    if let Some(window) = ctx.web.age_window().filter(|_| !totals.outside.is_empty()) {
-        let left_out = match totals.outside.len() {
-            1 => "1 page was left out, because it was".to_string(),
-            pages => format!("{pages} pages were left out, because they were"),
-        };
-        notes.push(format!(
-            "{left_out} published before {} or without a date.",
-            window.cutoff_date()
-        ));
-    }
-    if totals.out_of_time {
-        notes.push(
-            "The time limit for the web was reached, so not every page was read. A longer \
-             `--web-time` or a deeper run reads more."
-                .to_string(),
-        );
-    }
-    if let Some(limit) = ctx.searches.limit().filter(|_| totals.out_of_searches) {
-        notes.push(format!(
-            "The limit of {limit} searches was reached, so not every search was made."
-        ));
-    }
-    notes
-}
-
 // -- The files ------------------------------------------------------------
 
 /// Write the report, its companion and the comparison, and finish the run.
@@ -414,6 +376,7 @@ async fn write(
         excluded: totals.dropped.len(),
         outside: totals.outside.len(),
         headline: standing(comparison, &comparison.ranking()),
+        open: None,
     })
     .await
 }
@@ -440,32 +403,4 @@ fn written_item(
         }
     }
     item
-}
-
-/// The run's searches and the pages it did not use, for the CORPA companion.
-fn corpa_sections(totals: &WebTotals, searches: usize, cloak: bool) -> String {
-    let mut out = format!("## Search Log\n\nSearches made: {searches}.\n\n");
-    if totals.out_of_searches {
-        out.push_str("The search limit was reached, so not every search below was made.\n\n");
-    }
-    for query in &totals.searches {
-        out.push_str(&format!("- {}\n", page_text(query, cloak)));
-    }
-    if totals.searches.is_empty() {
-        out.push_str("_(none)_\n");
-    }
-    out.push_str("\n## Dropped Pages\n\n");
-    if totals.dropped.is_empty() {
-        out.push_str("_(none)_\n\n");
-        return out;
-    }
-    out.push_str("| Page | Why |\n|---|---|\n");
-    for page in &totals.dropped {
-        let address = page_text(&page.url, cloak);
-        // The error of a failed fetch can hold the address again.
-        let reason = page_text(&page.reason, cloak);
-        out.push_str(&format!("| {address} | {reason} |\n"));
-    }
-    out.push('\n');
-    out
 }

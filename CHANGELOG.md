@@ -26,6 +26,14 @@
   with quoted sources, scores each option and writes the report and
   `COMPARISON-<date>.json`. The settled list is kept in `plan.json`, so an
   update researches the same options again.
+- Research: `/research create <name> <topic> --type track` (and
+  `cdmn research create ... --type track`, and schedules) follows the items of a
+  topic, such as releases or prices. The first run agrees what to watch, keeps
+  it in `plan.json` and writes the current list. Every later run searches again,
+  looks up the items it did not find, and writes a newsletter,
+  `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
+  An item is only called removed when a page says so. `POST /research` refuses a
+  `type` other than `report` for now instead of running a report.
 
 ### Changed
 
