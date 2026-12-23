@@ -368,3 +368,58 @@ async fn test_plugin_hosts_commands_follow_the_session_directory() {
     app.switch_to_session(&in_root).expect("back to the first");
     assert!(listed(&app));
 }
+
+/// A plugin whose command has a built-in's name still loads: its tool works, the
+/// command runs under the namespaced trigger, and the built-in keeps its name.
+#[tokio::test]
+async fn test_plugin_hosts_command_named_like_a_builtin() {
+    let _env = crate::global_env_lock();
+    let (root, _config) = scratch("command-builtin-name");
+    install(
+        "greeter",
+        r#"[{ "name": "help", "description": "Plugin help" }]"#,
+        r#"codemason.register_tool({ name: "greet", description: "d", handler: function(){ return "hi"; } });
+codemason.register_command({ name: "help", description: "Plugin help", handler: function(a){ return "plugin help for " + a; } });"#,
+    );
+    let (mut app, a) = app_in(&root);
+    std::sync::Arc::get_mut(&mut app.session_processor)
+        .expect("the only handle")
+        .plugin_hosts = PluginHosts::new(
+        codemason_app_core::app::SLASH_COMMANDS
+            .iter()
+            .map(|c| c.trigger.to_string())
+            .collect(),
+    );
+    app.execute_slash_command("/plugins enable greeter").await;
+    let shown = transcript(&app);
+    assert!(shown.contains("1 tool(s) and 1 command(s)"), "{shown}");
+    app.session_processor.plugins_ready("s", &a).await;
+    assert!(offered(&app, &a), "the plugin's tool");
+
+    app.session.input = "/help".to_string();
+    app.session.input_cursor = 5;
+    app.update_slash_menu();
+    let menu = app.slash_menu.as_ref().expect("menu");
+    for trigger in ["help", "plugin:greeter:help"] {
+        assert!(
+            menu.matches.iter().any(|m| m.trigger == trigger),
+            "{trigger}"
+        );
+    }
+
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/plugin:greeter:help ada").await;
+    let report = next_report(&mut events).await;
+    app.handle_event(report).await;
+    let shown = transcript(&app);
+    assert!(
+        shown.contains("From: /plugin:greeter:help ada\n\nplugin help for ada\n"),
+        "{shown}"
+    );
+
+    app.execute_slash_command("/help").await;
+    assert!(
+        transcript(&app).contains("Plugin commands:"),
+        "the built-in ran"
+    );
+}

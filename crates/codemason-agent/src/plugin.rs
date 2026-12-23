@@ -127,7 +127,7 @@ pub fn plugin_commands_with_running(
     for (plugin_id, def) in found {
         let name = def.decl.name.clone();
         let trigger = if taken.contains(&name) {
-            format!("plugin:{plugin_id}:{name}")
+            codemason_plugins::namespaced_command(&plugin_id, &name)
         } else {
             name.clone()
         };

@@ -50,7 +50,7 @@ enum Request {
     Sync,
 }
 
-/// The names a host's plugins must not take, because something else has them.
+/// The names a host's plugins do not get, because something else has them.
 #[derive(Debug, Clone, Default)]
 struct ReservedNames {
     tools: BTreeSet<String>,
@@ -208,7 +208,8 @@ fn run_host(
                 if unloaded {
                     tracing::warn!(plugin_id, name, "plugin unloaded after repeated failures");
                     shared.published.lock().messages.push(format!(
-                        "Plugin command '/{name}' failed too often, so its plugin was unloaded."
+                        "Command '{name}' of plugin '{plugin_id}' failed too often, \
+                         so the plugin was unloaded."
                     ));
                 }
                 publish(&session, &surface, shared);
@@ -321,10 +322,7 @@ impl PluginSurface for HostSurface {
     }
 
     fn register_command(&mut self, adapter: Arc<PluginCommandAdapter>) {
-        // A prompt command runs without the host, so its name is not taken here.
-        if adapter.prompt().is_none() {
-            self.commands.insert(adapter.name().to_string());
-        }
+        self.commands.insert(adapter.name().to_string());
     }
 
     fn deregister_tool(&mut self, registry_name: &str) {
@@ -424,7 +422,7 @@ impl std::fmt::Debug for Layered {
 #[derive(Debug, Default)]
 pub struct PluginHosts {
     projects: Mutex<HashMap<PathBuf, ProjectPlugins>>,
-    /// The slash commands a plugin may not take; `None` runs no plugins.
+    /// The slash commands a plugin does not replace; `None` runs no plugins.
     reserved_commands: Option<BTreeSet<String>>,
 }
 
@@ -433,8 +431,8 @@ impl PluginHosts {
     ///
     /// # Arguments
     ///
-    /// * `reserved_commands` - the built-in slash command names; a plugin that
-    ///   claims one of them is refused (FR-024).
+    /// * `reserved_commands` - the built-in slash command names; a plugin
+    ///   command with one of them gets a namespaced trigger (FR-031).
     #[must_use]
     pub fn new(reserved_commands: BTreeSet<String>) -> Self {
         Self {

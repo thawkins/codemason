@@ -41,6 +41,9 @@
   and its result appears in the session that ran it, without starting an agent
   turn. Commands that a plugin registers only while its code runs, with no entry
   in its manifest, now appear in the `/` menu and in `/help` as well.
+- A plugin whose command has the name of a built-in or of another plugin's
+  command loads. It used to be refused whole, tools included; now only that
+  command gets the longer name `/plugin:<id>:<name>`.
 
 ### Changed
 
