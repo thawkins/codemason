@@ -2044,6 +2044,7 @@ pub fn render_document_for(
     }
     let doc = ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: crate::SupportInputs::default(),
         item,

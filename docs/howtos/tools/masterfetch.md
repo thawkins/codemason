@@ -29,6 +29,10 @@ site allows crawling; do not hammer the same domain with repeated calls.
 `/research` runs always keep to `robots.txt` and `agents.txt`, whatever this is
 set to.
 
+`mf_fetch` does not run the scripts of a page: one that is built by JavaScript has the
+`page_type` `js_shell`. A `/research` run opens such a page in an installed browser; see
+"Pages built by JavaScript" in `docs/howtos/research.md`.
+
 ---
 
 ## mf_fetch

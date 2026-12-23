@@ -110,6 +110,7 @@ fn sample_doc_with_concepts(concepts: Option<&str>) -> ResearchDocument {
     item.set_queries(vec!["q1".to_string()]);
     ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

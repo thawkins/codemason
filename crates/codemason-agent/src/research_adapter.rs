@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -24,7 +25,7 @@ use crate::{
     event::EventBus,
     provider::ProviderRegistry,
     storage::Storage,
-    tool::{Tool as AgentTool, ToolContext as AgentToolContext, ToolRegistry},
+    tool::{Tool as AgentTool, ToolContext as AgentToolContext, ToolOutput, ToolRegistry},
 };
 use codemason_research::{
     AnalysisEngine, Critic, FetchFailure, FetchFailureKind, GrepMatch, HeuristicPlanner,
@@ -33,11 +34,16 @@ use codemason_research::{
     ResearchManager, ResearchSession, SimpleCritic, WebFetchTool, WebFetchedPage, WebGatherer,
     WebSearchHit, WebSearchTool,
 };
+#[cfg(test)]
+use codemason_tools_extended::masterfetch::browser::RenderedPage;
+use codemason_tools_extended::masterfetch::browser::{BrowserError, PageBrowser, PageRenderer};
+use codemason_tools_extended::masterfetch::envelope::is_bot_check;
 use codemason_tools_extended::masterfetch::fetch_slots::FetchSlot;
 use codemason_tools_extended::masterfetch::security::validate_url;
 use codemason_tools_extended::masterfetch::site_rules::{PAGE_HEAD_BYTES, SiteRules, SiteVisit};
 #[cfg(test)]
 use codemason_tools_extended::masterfetch::site_rules::{RuleReader, RuleText};
+use codemason_tools_extended::masterfetch::tools::fetch::rendered_page_output;
 
 /// The model behind `/research ask`, `POST /research/{name}/ask` and the
 /// comparison and tracker runs: one [`crate::send_one_shot`] completion per
@@ -473,6 +479,7 @@ fn build_web_gatherer(
                 tool: fetch,
                 ctx,
                 rules: Arc::new(SiteRules::new()),
+                browser: RunBrowser::installed(),
                 #[cfg(test)]
                 legacy_verifier: None,
             }),
@@ -707,11 +714,103 @@ fn parse_mf_search_metadata(metadata: &serde_json::Value, tool_name: &str) -> Ve
         .collect()
 }
 
+/// The browser that a run opens pages built by JavaScript in, if there is one.
+struct RunBrowser {
+    renderer: Option<Arc<dyn PageRenderer>>,
+    /// The run met such a page without a browser.
+    missed: AtomicBool,
+}
+
+impl RunBrowser {
+    /// The browser installed on this computer. It starts with the first page.
+    fn installed() -> Self {
+        Self::with(PageBrowser::find().map(|browser| Arc::new(browser) as Arc<dyn PageRenderer>))
+    }
+
+    fn with(renderer: Option<Arc<dyn PageRenderer>>) -> Self {
+        Self {
+            renderer,
+            missed: AtomicBool::new(false),
+        }
+    }
+
+    /// Open the page at `url`, which came back as an empty shell, and read it as
+    /// `mf_fetch` reads a page.
+    async fn open(&self, url: &str, visit: &SiteVisit) -> Result<ToolOutput, FetchFailure> {
+        let Some(renderer) = &self.renderer else {
+            self.missed.store(true, Ordering::Relaxed);
+            let why = "the page is built by JavaScript, and there is no browser to open it in";
+            return Err(FetchFailure::new(FetchFailureKind::JsShell, why));
+        };
+        // Other pages go on while this one waits for the browser.
+        let page = visit.without_place(renderer.render(url, visit)).await;
+        let page = page.map_err(|error| browser_failure(&error))?;
+        let output = rendered_page_output(&page);
+        let metadata = output.metadata.as_ref();
+        let length = metadata.and_then(|m| m["total_extracted_chars"].as_u64());
+        let length = usize::try_from(length.unwrap_or(0)).unwrap_or(usize::MAX);
+        if is_bot_check(&page.html, length) {
+            return Err(bot_check());
+        }
+        let (kind, why) = match metadata.and_then(|m| m["page_type"].as_str()) {
+            Some("auth_wall") => (FetchFailureKind::AuthWall, "the page requires a login"),
+            Some("paywall") => (FetchFailureKind::AuthWall, "the page is behind a paywall"),
+            Some("js_shell") => (
+                FetchFailureKind::JsShell,
+                "the page has no text in the browser either",
+            ),
+            _ => {
+                return Ok(ToolOutput {
+                    content: output.content,
+                    metadata: output.metadata,
+                });
+            }
+        };
+        Err(FetchFailure::new(kind, why))
+    }
+}
+
+/// The failure of a page that asks whether its reader is a person.
+fn bot_check() -> FetchFailure {
+    let why = "the site asks whether the reader is a person";
+    FetchFailure::new(FetchFailureKind::AuthWall, why)
+}
+
+/// The failure of a page that the browser did not read. That of a page which the
+/// rules of its site close is made from its visit, by [`refusal_of`].
+fn browser_failure(error: &BrowserError) -> FetchFailure {
+    let kind = match error {
+        BrowserError::CannotStart(_) | BrowserError::PagesUsed(_) | BrowserError::Broken => {
+            FetchFailureKind::JsShell
+        }
+        BrowserError::OutOfTime(_) => FetchFailureKind::Timeout,
+        BrowserError::Refused(_) => FetchFailureKind::SiteRules,
+        BrowserError::Status(_) => FetchFailureKind::HttpStatus,
+        BrowserError::NoPage(_) => FetchFailureKind::Extraction,
+    };
+    let why = format!("the page is built by JavaScript: {error}");
+    FetchFailure::new(kind, why)
+}
+
+/// Whether the output of `mf_fetch` is an empty page that its scripts would fill,
+/// and not the page of an error.
+fn is_empty_shell(output: &ToolOutput) -> bool {
+    let Some(metadata) = output.metadata.as_ref() else {
+        return false;
+    };
+    let status = metadata["status"].as_u64().unwrap_or(200);
+    metadata["page_type"].as_str() == Some("js_shell")
+        && status < 400
+        && metadata["error"].as_str().is_none_or(str::is_empty)
+}
+
 struct AgentWebFetchTool {
     tool: Arc<dyn AgentTool>,
     ctx: AgentToolContext,
     /// The rules of the sites this run reads: one for the whole run.
     rules: Arc<SiteRules>,
+    /// For pages built by JavaScript.
+    browser: RunBrowser,
     /// Test-only override for the readability check on the legacy `webfetch`
     /// path (which does not report which extraction stage produced its
     /// output). `Some(f)` replaces the check with `f()`, so a test can drive
@@ -755,6 +854,29 @@ impl WebFetchTool for AgentWebFetchTool {
             page.body = Arc::from(truncated);
         }
         Ok(page)
+    }
+
+    fn start_run(&self) {
+        self.browser.missed.store(false, Ordering::Relaxed);
+    }
+
+    fn end_run(&self) {
+        if let Some(renderer) = &self.browser.renderer {
+            renderer.end();
+        }
+    }
+
+    fn run_notes(&self) -> Vec<String> {
+        if !self.browser.missed.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let why = if cfg!(windows) {
+            "CodeMason cannot open them in a browser on Windows."
+        } else {
+            "no browser was found to open them in. Install Google Chrome, Chromium or \
+             Microsoft Edge to have such pages read."
+        };
+        vec![format!("Pages built by JavaScript were not read: {why}")]
     }
 }
 
@@ -802,7 +924,14 @@ impl AgentWebFetchTool {
         if validate_url(&url).is_ok() {
             visit.check(&url).await?;
         }
-        let output = self.tool.execute(input, &self.ctx).await?;
+        let mut output = self.tool.execute(input, &self.ctx).await?;
+        if is_mf_fetch && is_empty_shell(&output) {
+            // The shell has almost no text, so its length says nothing.
+            if visit.html().is_some_and(|html| is_bot_check(&html, 0)) {
+                return Err(bot_check().into());
+            }
+            output = self.browser.open(&url, visit).await?;
+        }
 
         // `mf_fetch` returns a structured envelope. If the envelope is present,
         // use its metadata and content; otherwise treat the legacy `webfetch`

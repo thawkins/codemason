@@ -1016,6 +1016,19 @@ pub trait WebFetchTool: Send + Sync {
     async fn fetch_page(&self, request: PageRequest<'_>) -> anyhow::Result<WebFetchedPage> {
         self.fetch_with_limit(request.url, request.max_bytes).await
     }
+
+    /// A run starts: forget what [`Self::run_notes`] has of the last one.
+    fn start_run(&self) {}
+
+    /// The run is over, was cancelled or failed: end what was started for it,
+    /// such as a browser. It may block for a moment.
+    fn end_run(&self) {}
+
+    /// What a reader of the report must know of how the run's pages were read,
+    /// one or two sentences each.
+    fn run_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Errors emitted by [`WebGatherer`].
@@ -1328,6 +1341,8 @@ pub struct WebGatherer {
     named_pages: Arc<HashSet<String>>,
     /// The pages that sites did not allow. Shared by all clones.
     refused_pages: RefusedPages,
+    /// The notes of the run that this one resumes. Shared by all clones.
+    resumed_notes: Arc<Mutex<Vec<String>>>,
     /// Optional run-scoped per-provider search-request counter. When
     /// configured, each logical search call is recorded and an end-of-pass
     /// [`GatherEvent::ProviderCallsSummary`] is emitted.
@@ -1402,6 +1417,7 @@ impl WebGatherer {
             page_memo: None,
             named_pages: Arc::default(),
             refused_pages: RefusedPages::default(),
+            resumed_notes: Arc::default(),
             read_pages: Arc::default(),
             provider_stats: None,
             volume_cap: None,
@@ -1789,6 +1805,30 @@ impl WebGatherer {
     pub(crate) fn start_run(&self) {
         self.refused_pages.reset(Vec::new());
         self.read_pages.clear();
+        lock_unpoisoned(&self.resumed_notes).clear();
+        self.fetch.start_run();
+    }
+
+    /// End what the fetch tool started for the run.
+    pub(crate) fn end_run(&self) {
+        self.fetch.end_run();
+    }
+
+    /// Add the notes of a run that this one resumes.
+    pub(crate) fn resume_notes(&self, notes: Vec<String>) {
+        *lock_unpoisoned(&self.resumed_notes) = notes;
+    }
+
+    /// Sentences on how the run's pages were read, for its notes, each once.
+    #[must_use]
+    pub fn run_notes(&self) -> Vec<String> {
+        let mut notes = lock_unpoisoned(&self.resumed_notes).clone();
+        for note in self.fetch.run_notes() {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        notes
     }
 
     /// The pages that this gatherer and its clones did not read because their

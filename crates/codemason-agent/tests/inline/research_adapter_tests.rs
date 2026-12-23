@@ -181,6 +181,7 @@ fn test_agent_web_fetch_tool_uses_mf_fetch_youtube_title() {
                 permission_checker: None,
                 canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
             },
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher
@@ -246,6 +247,7 @@ fn test_agent_web_fetch_tool_youtube_error_output_fails_fetch() {
             rules: no_site_rules(),
             tool: Arc::new(FakeYoutubeErrorTool),
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher
@@ -306,6 +308,7 @@ fn test_agent_web_fetch_tool_content_not_ok_fails_fetch() {
             rules: no_site_rules(),
             tool: Arc::new(FakeNotOkTool),
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher
@@ -365,6 +368,7 @@ fn test_agent_web_fetch_tool_content_not_ok_takes_priority_over_readability() {
             rules: no_site_rules(),
             tool: Arc::new(FakeFailedHtmlTool),
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher
@@ -537,6 +541,7 @@ fn test_mf_fetch_readability_method_accepted() {
             rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher.fetch("https://example.com/article").await
@@ -559,6 +564,7 @@ fn test_mf_fetch_html2text_fallback_rejected() {
             rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher.fetch("https://example.com/article").await
@@ -627,6 +633,7 @@ fn test_mf_fetch_missing_extraction_method_rejected() {
             rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher.fetch("https://example.com/article").await
@@ -651,6 +658,7 @@ fn test_mf_fetch_pdf_bypasses_readability_check() {
             rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher.fetch("https://example.com/paper.pdf").await
@@ -677,6 +685,7 @@ fn test_mf_fetch_non_html_content_type_bypasses_readability_check() {
             rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher
@@ -741,6 +750,7 @@ fn test_github_blob_fetch_uses_rewritten_raw_url() {
             rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: None,
         };
         fetcher
@@ -766,6 +776,7 @@ fn test_legacy_webfetch_fallback_verified_rejected() {
             rules: no_site_rules(),
             tool: Arc::new(FakeLegacyWebfetch),
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: Some(Box::new(|| false)),
         };
         fetcher.fetch("https://example.com/article").await
@@ -784,6 +795,7 @@ fn test_legacy_webfetch_fallback_verified_accepted() {
             rules: no_site_rules(),
             tool: Arc::new(FakeLegacyWebfetch),
             ctx: test_tool_context(),
+            browser: RunBrowser::with(None),
             legacy_verifier: Some(Box::new(|| true)),
         };
         fetcher.fetch("https://example.com/article").await
@@ -1177,6 +1189,7 @@ async fn test_research_adapter_fetch_skips_head_fetch_when_envelope_has_date() {
             published_time: Some("2024-05-06T00:00:00Z"),
         }),
         ctx: test_tool_context(),
+        browser: RunBrowser::with(None),
         legacy_verifier: None,
     };
     let page = fetcher.fetch(&url).await.expect("fetch succeeds");
@@ -1234,6 +1247,7 @@ fn undated_fetcher(rules: Arc<SiteRules>) -> AgentWebFetchTool {
             published_time: None,
         }),
         ctx: test_tool_context(),
+        browser: RunBrowser::with(None),
         legacy_verifier: None,
     }
 }
@@ -1295,6 +1309,7 @@ async fn test_the_registry_tool_keeps_to_the_rules_of_a_run() {
             .get("mf_fetch")
             .unwrap(),
         ctx,
+        browser: RunBrowser::with(None),
         legacy_verifier: None,
     };
     let error = fetcher.fetch(&format!("{site}/a")).await.unwrap_err();
@@ -1355,6 +1370,7 @@ fn run_fetcher(dir: &tempfile::TempDir) -> AgentWebFetchTool {
             .get("mf_fetch")
             .unwrap(),
         ctx,
+        browser: RunBrowser::with(None),
         legacy_verifier: None,
     }
 }
@@ -1900,4 +1916,296 @@ async fn test_the_legacy_tool_takes_no_pdf() {
     assert!(error.unwrap_err().to_string().contains("cannot read"));
     let page = fetcher.fetch(&format!("{site}/page.pdf")).await.unwrap();
     assert_eq!(page.content_type.as_deref(), Some("text/html"));
+}
+
+// -- Pages built by JavaScript --------------------------------------------
+
+/// Gives a page without a browser, and counts what it is asked for.
+struct FakeRenderer {
+    answer: std::result::Result<String, BrowserError>,
+    opened: std::sync::Mutex<Vec<String>>,
+    ended: AtomicBool,
+}
+
+impl FakeRenderer {
+    fn new(answer: std::result::Result<String, BrowserError>) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            opened: std::sync::Mutex::default(),
+            ended: AtomicBool::new(false),
+        })
+    }
+
+    fn opened(&self) -> usize {
+        self.opened.lock().unwrap().len()
+    }
+}
+
+#[async_trait::async_trait]
+impl PageRenderer for FakeRenderer {
+    async fn render(
+        &self,
+        url: &str,
+        _visit: &SiteVisit,
+    ) -> std::result::Result<RenderedPage, BrowserError> {
+        self.opened.lock().unwrap().push(url.to_string());
+        self.answer.clone().map(|html| RenderedPage {
+            url: format!("{url}#final"),
+            status: 200,
+            html,
+        })
+    }
+
+    fn end(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A site on localhost with this page at every address but the rule files.
+async fn site_with(status: u16, page: String) -> String {
+    use axum::response::{Html, IntoResponse};
+    // SAFETY: the callers are `#[serial]`.
+    unsafe { std::env::set_var("CODEMASON_TOOLS_EXTENDED_TEST_NO_SSRF", "1") };
+    let status = axum::http::StatusCode::from_u16(status).unwrap();
+    let router = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let page = page.clone();
+        async move {
+            if ["/robots.txt", "/agents.txt"].contains(&uri.path()) {
+                axum::http::StatusCode::NOT_FOUND.into_response()
+            } else {
+                (status, Html(page)).into_response()
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    base
+}
+
+/// The adapter over the real `mf_fetch`, as a run has it.
+fn fetcher_with(renderer: Option<Arc<dyn PageRenderer>>) -> (AgentWebFetchTool, tempfile::TempDir) {
+    let dir = target_temp::test_temp_dir().unwrap();
+    let mut ctx = test_tool_context();
+    ctx.working_dir = dir.path().to_path_buf();
+    let fetcher = AgentWebFetchTool {
+        rules: no_site_rules(),
+        tool: crate::tool::create_default_registry()
+            .get("mf_fetch")
+            .unwrap(),
+        ctx,
+        browser: RunBrowser::with(renderer),
+        legacy_verifier: None,
+    };
+    (fetcher, dir)
+}
+
+/// A page of `text` and as much script as a large application has.
+fn scripted(text: &str) -> String {
+    let script = "x".repeat(12_000);
+    format!("<html><body><div id=root></div>{text}<script>/*{script}*/</script></body></html>")
+}
+
+const SHELL: &str = "<p>Loading</p>\
+    <noscript>You need to enable JavaScript to run this app.</noscript>";
+
+fn finished_page() -> String {
+    let words = "The text that the script wrote, with a number of words. ".repeat(20);
+    format!(
+        "<html><head><title>The app</title></head><body>{SHELL}<article>\
+         <time datetime=\"2020-03-04T00:00:00Z\">4 March</time><p>{words}</p>\
+         <script>alert('not text')</script></article></body></html>"
+    )
+}
+
+fn kind_of(error: &anyhow::Error) -> FetchFailureKind {
+    error.downcast_ref::<FetchFailure>().unwrap().kind
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn test_only_an_empty_shell_is_opened() {
+    let renderer = FakeRenderer::new(Ok(finished_page()));
+    let (fetcher, _dir) = fetcher_with(Some(renderer.clone()));
+    let site = site_with(200, scripted(SHELL)).await;
+    let url = format!("{site}/app");
+    // Twice: the shell must not come from the cache as something else.
+    for opened in 1..=2 {
+        let page = fetcher.fetch(&url).await.unwrap();
+        assert_eq!(page.url, url);
+        assert_eq!(page.title, "The app");
+        assert!(page.body.contains("The text that the script wrote"));
+        assert!(!page.body.contains("not text"));
+        let day = page.published_at.map(|at| at.date_naive().to_string());
+        assert_eq!(day.as_deref(), Some("2020-03-04"));
+        assert_eq!(renderer.opened(), opened);
+    }
+
+    let plain = site_with(200, finished_page()).await;
+    fetcher.fetch(&format!("{plain}/page")).await.unwrap();
+    assert_eq!(renderer.opened(), 2, "a page with text was opened");
+    let error_page = site_with(503, scripted(SHELL)).await;
+    assert!(fetcher.fetch(&format!("{error_page}/x")).await.is_err());
+    assert_eq!(renderer.opened(), 2, "an error page was opened");
+    assert_eq!(fetcher.run_notes(), Vec::<String>::new());
+    fetcher.end_run();
+    assert!(renderer.ended.load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn test_login_and_paywall_pages_are_not_opened() {
+    let renderer = FakeRenderer::new(Ok(finished_page()));
+    let (fetcher, _dir) = fetcher_with(Some(renderer.clone()));
+    let bot_check = format!("{SHELL}<script>window._cf_chl_opt = {{}}</script>");
+    for text in [
+        "Please sign in to continue",
+        "Subscribe to read",
+        &bot_check,
+    ] {
+        let site = site_with(200, scripted(&format!("{text}{SHELL}"))).await;
+        assert!(fetcher.fetch(&format!("{site}/x")).await.is_err(), "{text}");
+        assert_eq!(renderer.opened(), 0, "{text}");
+    }
+
+    // What turns out to be one in the browser is skipped as that.
+    let site = site_with(200, scripted(SHELL)).await;
+    for (text, kind) in [
+        (
+            "<p>Please sign in to continue</p>",
+            FetchFailureKind::AuthWall,
+        ),
+        ("<p>Subscribe to read</p>", FetchFailureKind::AuthWall),
+        ("<p>Verify you are human</p>", FetchFailureKind::AuthWall),
+        (SHELL, FetchFailureKind::JsShell),
+    ] {
+        let renderer = FakeRenderer::new(Ok(scripted(text)));
+        let (fetcher, _dir) = fetcher_with(Some(renderer.clone()));
+        let error = fetcher.fetch(&format!("{site}/x")).await.unwrap_err();
+        assert_eq!(kind_of(&error), kind, "{text}: {error}");
+        assert_eq!(renderer.opened(), 1);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn test_without_a_browser_one_note_is_given() {
+    let (fetcher, _dir) = fetcher_with(None);
+    let site = site_with(200, scripted(SHELL)).await;
+    assert_eq!(fetcher.run_notes(), Vec::<String>::new());
+    for page in ["a", "b"] {
+        let error = fetcher.fetch(&format!("{site}/{page}")).await.unwrap_err();
+        assert_eq!(kind_of(&error), FetchFailureKind::JsShell);
+    }
+    let notes = fetcher.run_notes();
+    assert_eq!(notes.len(), 1);
+    for name in ["Chrome", "Chromium", "Edge"] {
+        assert!(cfg!(windows) || notes[0].contains(name), "{notes:?}");
+    }
+    fetcher.start_run();
+    assert_eq!(fetcher.run_notes(), Vec::<String>::new());
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn test_the_reason_of_the_browser_is_given() {
+    let site = site_with(200, scripted(SHELL)).await;
+    for (error, kind) in [
+        (
+            BrowserError::CannotStart("no sandbox"),
+            FetchFailureKind::JsShell,
+        ),
+        (BrowserError::PagesUsed(10), FetchFailureKind::JsShell),
+        (BrowserError::OutOfTime(20), FetchFailureKind::Timeout),
+        (BrowserError::Status(404), FetchFailureKind::HttpStatus),
+    ] {
+        let (fetcher, _dir) = fetcher_with(Some(FakeRenderer::new(Err(error.clone()))));
+        let failure = fetcher.fetch(&format!("{site}/x")).await.unwrap_err();
+        assert_eq!(kind_of(&failure), kind);
+        assert!(failure.to_string().contains(&error.to_string()));
+    }
+}
+
+/// The way of a page through the installed browser, with its own scripts.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn real_browser_a_shell_becomes_a_source() {
+    let Some(browser) = PageBrowser::find() else {
+        eprintln!("SKIPPED, nothing was tested: no browser is installed");
+        return;
+    };
+    let words = "The text that the script wrote, with a number of words. ".repeat(20);
+    let page = scripted(&format!(
+        "{SHELL}<script>document.title = 'The app'; root.innerHTML = \
+         `<article><p>{words}</p></article>`</script>"
+    ));
+    let site = site_with(200, page).await;
+    let (fetcher, _dir) = fetcher_with(Some(Arc::new(browser)));
+    let page = match fetcher.fetch(&format!("{site}/app")).await {
+        Err(error) if error.to_string().contains("start") => {
+            eprintln!("SKIPPED, nothing was tested: {error}");
+            return;
+        }
+        page => page.unwrap(),
+    };
+    assert_eq!(page.title, "The app");
+    assert!(page.body.contains("The text that the script wrote"));
+    fetcher.end_run();
+}
+
+/// A page that waits for the browser gives its place to other pages, and its time
+/// stands still.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_a_page_in_the_browser_holds_no_place() {
+    use codemason_tools_extended::masterfetch::fetch_slots::FetchSlots;
+
+    /// Opens a page only when it is told to.
+    struct Waits(tokio::sync::Notify);
+
+    #[async_trait::async_trait]
+    impl PageRenderer for Waits {
+        async fn render(
+            &self,
+            url: &str,
+            _visit: &SiteVisit,
+        ) -> std::result::Result<RenderedPage, BrowserError> {
+            self.0.notified().await;
+            Ok(RenderedPage {
+                url: url.to_string(),
+                status: 200,
+                html: finished_page(),
+            })
+        }
+
+        fn end(&self) {}
+    }
+
+    let renderer = Arc::new(Waits(tokio::sync::Notify::new()));
+    let (fetcher, _dir) = fetcher_with(Some(renderer.clone()));
+    let shell = format!("{}/x", site_with(200, scripted(SHELL)).await);
+    let plain = format!("{}/x", site_with(200, finished_page()).await);
+    // One place for both.
+    let slots = FetchSlots::new(1);
+    let read = async |url: &str| {
+        let slot = slots.slot();
+        slot.enter().await;
+        let request = PageRequest {
+            url,
+            max_bytes: usize::MAX,
+            user_named: false,
+            slot: slot.clone(),
+        };
+        let page = fetcher.fetch_page(request).await;
+        slot.leave();
+        page.unwrap()
+    };
+    let other = async {
+        // Asks for the place second, and gets it while the first page waits.
+        tokio::task::yield_now().await;
+        read(&plain).await;
+        renderer.0.notify_one();
+    };
+    let (page, ()) = tokio::join!(read(&shell), other);
+    assert!(page.body.contains("The text that the script wrote"));
 }

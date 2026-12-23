@@ -79,6 +79,14 @@
   notes. A file in the old `.doc` or `.ppt` format, with a password, damaged, too large
   or without text is skipped with that reason. Hidden text and hidden slides are left
   out. `mf_fetch` reads these files too.
+- Research reads pages that are built by JavaScript, in all three types. A page that
+  comes back as an empty shell is opened in Google Chrome, Chromium or Microsoft Edge,
+  if one is installed, with a new profile that is deleted after the run. The browser
+  has no access to the network: codemason makes each request in its place, after the
+  address checks and the site's rules. Up to 10 pages a run, one at a time, 20 seconds
+  each. Pages with a login, a paywall or a check for robots are not opened. Without a
+  browser, and on Windows, such pages are skipped as before, and the report's notes say
+  so once. `mf_fetch` works as before when the agent calls it.
 
 ### Changed
 

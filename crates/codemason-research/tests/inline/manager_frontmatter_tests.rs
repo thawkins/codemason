@@ -37,6 +37,7 @@ async fn complete_gathering_preserves_sources_count_and_queries() {
     item.set_queries(vec!["Rust async".into(), "Tokio runtime".into()]);
     let doc = ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: crate::SupportInputs::default(),
         item,

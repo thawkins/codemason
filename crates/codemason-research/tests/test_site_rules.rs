@@ -40,6 +40,8 @@ struct Web {
     rules: Option<Arc<SiteRules>>,
     /// Told of the second page asked for.
     second: Arc<Notify>,
+    /// What the fetch tool notes about the run.
+    note: Option<&'static str>,
     /// Each page asked for, and whether the user named it.
     fetched: Mutex<Vec<(String, bool)>>,
 }
@@ -90,6 +92,10 @@ impl WebFetchTool for Web {
 
     async fn fetch_with_limit(&self, url: &str, _max: usize) -> anyhow::Result<WebFetchedPage> {
         self.fetch(url).await
+    }
+
+    fn run_notes(&self) -> Vec<String> {
+        self.note.iter().map(ToString::to_string).collect()
     }
 
     async fn fetch_page(&self, request: PageRequest<'_>) -> anyhow::Result<WebFetchedPage> {
@@ -488,8 +494,9 @@ impl SessionObserver for CancelAtAnalysis {
 }
 
 #[tokio::test]
-async fn test_a_resumed_run_still_lists_the_refused_pages() {
-    let web = Web::new(&["https://a.example/", "https://b.example/"]);
+async fn test_a_resumed_run_still_lists_the_refused_pages_and_notes() {
+    let mut web = Web::new(&["https://a.example/", "https://b.example/"]);
+    web.note = Some("There was no browser.");
     let mut item = Item::new(web.closing(&["https://a.example/"]));
     let mut config = config("AI models", &[]);
     let observer = Arc::new(CancelAtAnalysis(item.cancel.clone()));
@@ -509,6 +516,8 @@ async fn test_a_resumed_run_still_lists_the_refused_pages() {
     item.report(&config).await.unwrap();
     let corpa = item.only("CORPA-");
     assert_eq!(listed(&corpa).len(), 1, "{corpa}");
+    let report = item.only("RESEARCH-");
+    assert_eq!(report.matches("There was no browser.").count(), 1);
 }
 
 /// Every site asks for time between its pages, or never sends its rules.

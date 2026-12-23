@@ -949,6 +949,7 @@ impl ResearchSession {
             // Set by the caller, once the findings are final.
             support: SupportInputs::default(),
             refused_pages: Vec::new(),
+            web_notes: Vec::new(),
         }
     }
 

@@ -28,6 +28,7 @@ fn doc_with_template(template_body: Option<&str>) -> ResearchDocument {
         .to_string();
     ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

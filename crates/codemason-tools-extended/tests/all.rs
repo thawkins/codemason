@@ -121,6 +121,8 @@ mod test_masterfetch_language;
 
 #[path = "test_mf_aux.rs"]
 mod test_mf_aux;
+#[path = "test_mf_browser.rs"]
+mod test_mf_browser;
 
 #[path = "test_mf_cache.rs"]
 mod test_mf_cache;

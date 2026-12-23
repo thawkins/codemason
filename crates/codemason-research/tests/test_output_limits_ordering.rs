@@ -46,6 +46,7 @@ fn sample_doc(findings: Vec<String>, concepts: Option<String>) -> ResearchDocume
     item.set_queries(vec!["q1".to_string()]);
     ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

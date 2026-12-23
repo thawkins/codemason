@@ -541,6 +541,52 @@ impl SiteVisit {
         Ok(())
     }
 
+    /// Wait until a page of this visit may be requested once more, in a browser.
+    ///
+    /// Unlike [`Self::admit`], it refuses a site with a `Crawl-delay` above
+    /// [`MAX_CRAWL_DELAY`], where the first request was the one page. It leaves
+    /// the visit's [`FetchSlot`] alone, so call it from
+    /// [`Self::without_place`].
+    ///
+    /// # Arguments
+    /// As [`Self::admit`].
+    ///
+    /// # Errors
+    /// The [`Refusal`] when the rules do not allow the request.
+    pub(crate) async fn admit_again(&self, url: &str, redirected: bool) -> Result<(), Refusal> {
+        self.check_hop(url, redirected).await?;
+        let rules = &self.0.rules;
+        let Some(delay) = rules.delay(url).await else {
+            return Ok(());
+        };
+        if delay > MAX_CRAWL_DELAY {
+            return Err(self.refused(Cause::Delay, redirected));
+        }
+        let Some((site, _)) = rules.site(url) else {
+            return Err(self.refused(Cause::Unavailable(RuleFile::Robots), redirected));
+        };
+        while let Some(wait) = site.take_turn(delay) {
+            tokio::time::sleep(wait).await;
+        }
+        Ok(())
+    }
+
+    /// Whether the rules allow a request that a page makes by itself. A `false`
+    /// does not refuse the visit.
+    pub(crate) async fn allows(&self, url: &str) -> bool {
+        let visit = &*self.0;
+        visit.rules.check(url, visit.user_named).await == Verdict::Allowed
+    }
+
+    /// Run `work`, which has a time limit of its own, while other pages have the
+    /// place of this one.
+    pub async fn without_place<T>(&self, work: impl Future<Output = T>) -> T {
+        self.0.slot.leave();
+        let done = work.await;
+        self.0.slot.enter().await;
+        done
+    }
+
     async fn check_hop(&self, url: &str, redirected: bool) -> Result<(), Refusal> {
         let visit = &*self.0;
         let verdict = visit.rules.check(url, visit.user_named);

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::MASTERFETCH_VERSION;
+use super::super::browser::RenderedPage;
 use super::super::cache::{CacheKey, ContentCache};
 use super::super::envelope::build_envelope;
 use super::super::extractor::{ExtractOptions, OutputFormat, extract, is_html};
@@ -38,7 +39,7 @@ use super::super::urlnorm::normalise_url;
 use super::super::youtube::{
     extract_transcript_from_watch_page, fallback_title_from_html, is_youtube_url,
 };
-use crate::masterfetch::PageMetadata;
+use crate::masterfetch::{PageMetadata, PageType};
 use crate::office_text::{OfficeError, OfficeKind, OfficeText, office_text};
 use crate::{Tool, ToolContext, ToolOutput};
 use codemason_types::strutil::truncate_bytes_no_ellipsis;
@@ -75,6 +76,22 @@ struct FetchParams {
     include_links: bool,
     respect_robots: bool,
     cache_ttl: u64,
+}
+
+impl FetchParams {
+    /// The settings of a call, with the defaults for what it leaves out.
+    fn from_input(input: &Value) -> Self {
+        Self {
+            format: OutputFormat::parse_format(input["format"].as_str().unwrap_or("markdown")),
+            css_selector: input["css_selector"].as_str().map(String::from),
+            focus_query: input["focus"].as_str().map(String::from),
+            max_content_chars: input["max_content_chars"].as_u64().unwrap_or(40_000) as usize,
+            offset: input["offset"].as_u64().unwrap_or(0) as usize,
+            include_links: input["include_links"].as_bool().unwrap_or(false),
+            respect_robots: input["respect_robots"].as_bool().unwrap_or(false),
+            cache_ttl: input["cache_ttl"].as_u64().unwrap_or(3600),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -187,16 +204,7 @@ impl Tool for MfFetchTool {
             );
         }
 
-        let params = FetchParams {
-            format: OutputFormat::parse_format(input["format"].as_str().unwrap_or("markdown")),
-            css_selector: input["css_selector"].as_str().map(String::from),
-            focus_query: input["focus"].as_str().map(String::from),
-            max_content_chars: input["max_content_chars"].as_u64().unwrap_or(40_000) as usize,
-            offset: input["offset"].as_u64().unwrap_or(0) as usize,
-            include_links: input["include_links"].as_bool().unwrap_or(false),
-            respect_robots: input["respect_robots"].as_bool().unwrap_or(false),
-            cache_ttl: input["cache_ttl"].as_u64().unwrap_or(3600),
-        };
+        let params = FetchParams::from_input(&input);
 
         let cache = match open_cache(ctx).await {
             Ok(cache) => cache,
@@ -421,9 +429,7 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
         }
         SourceFormat::Other => (text(&body_bytes), None),
     };
-    // What a document has in it that looks like HTML says nothing about it.
     let document = document_page_type(&content_type);
-    let html = if document.is_some() { "" } else { &body };
     if let Some(visit) = &visit {
         visit.keep_html(status, &content_type, &body);
     }
@@ -432,99 +438,43 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
         return youtube_tool_output(url, status, &content_type, &body).await;
     }
 
-    // Build extraction options.
-    // To support `offset`, extract enough content so we can slice from the
-    // offset without re-fetching. We clamp to a sensible upper bound.
-    let extract_max = (params.offset + params.max_content_chars).clamp(500, 2_000_000);
-    let extract_opts = ExtractOptions {
-        format: params.format,
-        css_selector: params.css_selector.clone(),
-        max_content_chars: extract_max,
+    let answer = ReadAnswer {
+        url,
+        final_url: &normalised_url,
+        addresses: &addresses,
+        status,
+        content_type: &content_type,
+        body: &body,
+        document_title,
+        size: total_size_bytes,
+        fetcher: "http",
+        start,
     };
-
-    let extract_result = match extract(&body, url, &content_type, &extract_opts) {
-        Ok(r) => r,
-        Err(e) => {
-            return selector_error_output(url, &e.to_string());
-        }
+    let (output, read) = match answer.output(params) {
+        Ok(read) => read,
+        Err(output) => return output,
     };
-
-    // FR-004: optional focus filtering (post-extraction).
-    let focused = if let Some(ref query) = params.focus_query {
-        focus_content(&extract_result.content, query)
-    } else {
-        extract_result.content.clone()
-    };
-
-    // Apply offset + max_content_chars for pagination.
-    let total_extracted_chars = focused.chars().count();
-    let display_content: String = focused
-        .chars()
-        .skip(params.offset)
-        .take(params.max_content_chars)
-        .collect();
-    let is_truncated = total_extracted_chars > params.offset + params.max_content_chars;
-    let next_offset = if is_truncated {
-        params.offset + params.max_content_chars
-    } else {
-        0
-    };
-
-    // FR-006: structured metadata.
-    let mut metadata = if document.is_some() {
-        PageMetadata {
-            title: document_title.or_else(|| addresses.iter().find_map(|at| file_name(at))),
-            ..PageMetadata::default()
-        }
-    } else {
-        extract_metadata(html)
-    };
-    // Detect the human language of the extracted text so downstream consumers
-    // (e.g. the research References Index) can report it. Best-effort: empty
-    // or non-linguistic content leaves the field as `None`.
-    metadata.detected_language = detect_language(&display_content);
-
-    // FR-007: outgoing link classification.
-    let links = if params.include_links {
-        classify_links(html, url, &metadata)
-    } else {
-        Default::default()
-    };
-
-    // FR-003 / FR-029 / FR-030: envelope signals.
-    let content_ok = !display_content.trim().is_empty();
-    let mut envelope = build_envelope(html, url, &metadata, content_ok, total_extracted_chars);
-    if envelope.summary.is_empty() {
-        envelope.summary = extract_result
-            .title
-            .clone()
-            .or_else(|| metadata.title.clone())
-            .unwrap_or_default();
-    }
-
-    let page_type = document.map_or_else(|| envelope.page_type.to_string(), str::to_string);
-
-    let duration_ms = start.elapsed().as_millis() as u64;
-    let fetcher_used = "http";
-    let extraction_method = extract_result.method.to_string();
 
     // FR-018: cache successful content, including structured page metadata
     // so cache hits can restore author/title/date for research outputs.
 
+    // A research run opens a page that its scripts build in a browser. From the
+    // cache it would not see that the page is one.
+    let is_shell = visit.is_some() && read.page_type == PageType::JsShell.to_string();
     let content_type_for_cache = content_type.clone();
     let cache_ttl = params.cache_ttl;
-    if content_ok && cache_ttl != 0 {
+    if read.content_ok && !is_shell && cache_ttl != 0 {
         let cache_body = if visit.is_some() {
             let head = truncate_bytes_no_ellipsis(&body, PAGE_HEAD_BYTES);
-            let text = display_content.clone();
+            let text = read.text.clone();
             json!(VisitedPage { way, head, text }).to_string()
         } else {
-            display_content.clone()
+            read.text.clone()
         };
-        let extraction_method_for_cache = extraction_method.clone();
+        let extraction_method_for_cache = read.extraction_method.clone();
         let key = cache_key.clone();
         let cache_clone = cache.clone();
-        let cache_metadata = metadata.clone();
+        let cache_metadata = read.metadata.clone();
         let cache_join = tokio::task::spawn_blocking(move || {
             let method = Some(extraction_method_for_cache.as_str());
             if let Err(e) = cache_clone.set_cached_with_metadata(
@@ -546,42 +496,171 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
         }
     }
 
-    let content = format!(
-        "mf_fetch: {url}\nStatus: {status}\nContent type: {content_type}\nPage type: {page_type}\nContent OK: {content_ok}\nFetcher: {fetcher_used}\n\n{display_content}"
-    );
+    output
+}
 
-    let mut metadata_json = json!({
-        "url": url,
-        "final_url": normalised_url,
-        "status": status,
-        "content_ok": content_ok,
-        "page_type": page_type,
-        "source_type": envelope.source_type.to_string(),
-        "is_official": envelope.is_official,
-        "content_age_days": envelope.content_age_days,
-        "is_stale": envelope.is_stale,
-        "next_action": envelope.next_action,
-        "summary": envelope.summary,
-        "fetcher_used": fetcher_used,
-        "extraction_method": extraction_method,
-        "is_truncated": is_truncated,
-        "next_offset": next_offset,
-        "total_size_bytes": total_size_bytes,
-        "total_extracted_chars": total_extracted_chars,
-        "duration_ms": duration_ms,
-        "cached": false,
-        "detected_language": metadata.detected_language,
-        "metadata": metadata,
-        "version": MASTERFETCH_VERSION,
-    });
+/// The answer of a site, a page or the text of a document, ready to be read.
+struct ReadAnswer<'a> {
+    /// The address asked for.
+    url: &'a str,
+    /// The address to report as the final one.
+    final_url: &'a str,
+    /// Addresses that can name a document without a title.
+    addresses: &'a [&'a str],
+    status: u16,
+    content_type: &'a str,
+    body: &'a str,
+    /// The title in a document, which is no HTML.
+    document_title: Option<String>,
+    /// The bytes of the answer.
+    size: usize,
+    /// What fetched it.
+    fetcher: &'static str,
+    start: Instant,
+}
 
-    if document.is_some() {
-        metadata_json["content_type"] = json!(content_type);
-    }
-    if let Some(obj) = metadata_json.as_object_mut()
-        && params.include_links
-    {
-        obj.insert(
+/// What [`ReadAnswer::output`] took from an answer.
+struct ReadText {
+    text: String,
+    metadata: PageMetadata,
+    page_type: String,
+    content_ok: bool,
+    extraction_method: String,
+}
+
+impl ReadAnswer<'_> {
+    /// Extract the text and the envelope signals.
+    ///
+    /// # Errors
+    /// The output that says why there is no text.
+    fn output(self, params: &FetchParams) -> Result<(ToolOutput, ReadText), ToolOutput> {
+        let Self {
+            url,
+            final_url,
+            addresses,
+            status,
+            content_type,
+            body,
+            document_title,
+            size: total_size_bytes,
+            fetcher: fetcher_used,
+            start,
+        } = self;
+        // What a document has in it that looks like HTML says nothing about it.
+        let document = document_page_type(content_type);
+        let html = if document.is_some() { "" } else { body };
+
+        // Build extraction options.
+        // To support `offset`, extract enough content so we can slice from the
+        // offset without re-fetching. We clamp to a sensible upper bound.
+        let extract_max = (params.offset + params.max_content_chars).clamp(500, 2_000_000);
+        let extract_opts = ExtractOptions {
+            format: params.format,
+            css_selector: params.css_selector.clone(),
+            max_content_chars: extract_max,
+        };
+
+        let extract_result = match extract(body, url, content_type, &extract_opts) {
+            Ok(r) => r,
+            Err(e) => {
+                return Err(selector_error_output(url, &e.to_string()));
+            }
+        };
+
+        // FR-004: optional focus filtering (post-extraction).
+        let focused = if let Some(ref query) = params.focus_query {
+            focus_content(&extract_result.content, query)
+        } else {
+            extract_result.content.clone()
+        };
+
+        // Apply offset + max_content_chars for pagination.
+        let total_extracted_chars = focused.chars().count();
+        let display_content: String = focused
+            .chars()
+            .skip(params.offset)
+            .take(params.max_content_chars)
+            .collect();
+        let is_truncated = total_extracted_chars > params.offset + params.max_content_chars;
+        let next_offset = if is_truncated {
+            params.offset + params.max_content_chars
+        } else {
+            0
+        };
+
+        // FR-006: structured metadata.
+        let mut metadata = if document.is_some() {
+            PageMetadata {
+                title: document_title.or_else(|| addresses.iter().find_map(|at| file_name(at))),
+                ..PageMetadata::default()
+            }
+        } else {
+            extract_metadata(html)
+        };
+        // Detect the human language of the extracted text so downstream consumers
+        // (e.g. the research References Index) can report it. Best-effort: empty
+        // or non-linguistic content leaves the field as `None`.
+        metadata.detected_language = detect_language(&display_content);
+
+        // FR-007: outgoing link classification.
+        let links = if params.include_links {
+            classify_links(html, url, &metadata)
+        } else {
+            Default::default()
+        };
+
+        // FR-003 / FR-029 / FR-030: envelope signals.
+        let content_ok = !display_content.trim().is_empty();
+        let mut envelope = build_envelope(html, url, &metadata, content_ok, total_extracted_chars);
+        if envelope.summary.is_empty() {
+            envelope.summary = extract_result
+                .title
+                .clone()
+                .or_else(|| metadata.title.clone())
+                .unwrap_or_default();
+        }
+
+        let page_type = document.map_or_else(|| envelope.page_type.to_string(), str::to_string);
+
+        let duration_ms = start.elapsed().as_millis() as u64;
+        let extraction_method = extract_result.method.to_string();
+
+        let content = format!(
+            "mf_fetch: {url}\nStatus: {status}\nContent type: {content_type}\nPage type: {page_type}\nContent OK: {content_ok}\nFetcher: {fetcher_used}\n\n{display_content}"
+        );
+
+        let mut metadata_json = json!({
+            "url": url,
+            "final_url": final_url,
+            "status": status,
+            "content_ok": content_ok,
+            "page_type": page_type,
+            "source_type": envelope.source_type.to_string(),
+            "is_official": envelope.is_official,
+            "content_age_days": envelope.content_age_days,
+            "is_stale": envelope.is_stale,
+            "next_action": envelope.next_action,
+            "summary": envelope.summary,
+            "fetcher_used": fetcher_used,
+            "extraction_method": extraction_method,
+            "is_truncated": is_truncated,
+            "next_offset": next_offset,
+            "total_size_bytes": total_size_bytes,
+            "total_extracted_chars": total_extracted_chars,
+            "duration_ms": duration_ms,
+            "cached": false,
+            "detected_language": metadata.detected_language,
+            "metadata": metadata,
+            "version": MASTERFETCH_VERSION,
+        });
+
+        if document.is_some() {
+            metadata_json["content_type"] = json!(content_type);
+        }
+        if let Some(obj) = metadata_json.as_object_mut()
+            && params.include_links
+        {
+            obj.insert(
             "links".to_string(),
             json!({
                 "citations": links.citations.iter().map(|l| json!({"href": l.href, "text": l.text, "rel": l.rel})).collect::<Vec<_>>(),
@@ -590,11 +669,51 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
                 "primary_source": links.primary_source,
             }),
         );
-    }
+        }
 
-    ToolOutput {
-        content,
-        metadata: Some(metadata_json),
+        let output = ToolOutput {
+            content,
+            metadata: Some(metadata_json),
+        };
+        let read = ReadText {
+            text: display_content,
+            metadata,
+            page_type,
+            content_ok,
+            extraction_method,
+        };
+        Ok((output, read))
+    }
+}
+
+/// Read a page that a browser rendered, as `mf_fetch` with the default settings
+/// reads one that it fetched. Nothing is cached.
+///
+/// Inside a [`SiteVisit`] the page's HTML is kept for [`SiteVisit::html`].
+///
+/// # Arguments
+/// * `page` - the page. Its final address is the one that the output names.
+#[must_use]
+pub fn rendered_page_output(page: &RenderedPage) -> ToolOutput {
+    const HTML: &str = "text/html";
+    if let Some(visit) = SiteVisit::current() {
+        visit.keep_html(page.status, HTML, &page.html);
+    }
+    let answer = ReadAnswer {
+        url: &page.url,
+        final_url: &page.url,
+        addresses: &[],
+        status: page.status,
+        content_type: HTML,
+        body: &page.html,
+        document_title: None,
+        size: page.html.len(),
+        fetcher: "browser",
+        start: Instant::now(),
+    };
+    match answer.output(&FetchParams::from_input(&Value::Null)) {
+        Ok((output, _)) => output,
+        Err(output) => output,
     }
 }
 

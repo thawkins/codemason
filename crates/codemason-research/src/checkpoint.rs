@@ -52,6 +52,9 @@ pub struct GatherCheckpoint {
     /// The pages that their sites did not allow.
     #[serde(default)]
     pub refused_pages: Vec<RefusedPage>,
+    /// Sentences on how the run's pages were read.
+    #[serde(default)]
+    pub web_notes: Vec<String>,
     /// PDF sources counted by the gather.
     pub pdf_count: usize,
     /// YouTube sources counted by the gather.
@@ -87,6 +90,7 @@ impl GatherCheckpoint {
             outside_window: 0,
             window_now: None,
             refused_pages: Vec::new(),
+            web_notes: Vec::new(),
             pdf_count: 0,
             youtube_count: 0,
             supervisor: None,

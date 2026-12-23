@@ -46,6 +46,7 @@ fn doc_with(sources: Vec<Source>, findings: Vec<String>, cloak: bool) -> Researc
     item.url_cloak = cloak;
     ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

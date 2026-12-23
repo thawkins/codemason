@@ -143,6 +143,7 @@ pub(super) fn limits_met(ctx: &RecipeContext<'_>, totals: &WebTotals) -> Vec<Str
             "The limit of {limit} searches was reached, so not every search was made."
         ));
     }
+    notes.extend(ctx.web.run_notes());
     notes
 }
 

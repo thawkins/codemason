@@ -91,6 +91,7 @@ async fn write_document_persists_supports_files_and_index() {
     });
     let doc = codemason_research::ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

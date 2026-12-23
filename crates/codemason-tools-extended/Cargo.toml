@@ -41,6 +41,8 @@ printpdf = { workspace = true }
 pdf-extract = { workspace = true }
 lopdf = { workspace = true }
 url = { workspace = true }
+# The debugging protocol of a browser carries bodies in base64 (browser.rs).
+base64 = { workspace = true }
 rusqlite = { workspace = true }
 lingua = { workspace = true }
 # PERF-080: FxHash for short non-adversarial map keys (URLs, engine names).

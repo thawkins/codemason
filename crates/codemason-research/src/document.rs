@@ -93,6 +93,8 @@ pub struct ResearchDocument {
     /// The pages that were not read because of the rules of their sites. All are
     /// listed in the companion, and those the user named in the notes too.
     pub refused_pages: Vec<RefusedPage>,
+    /// Sentences on how the run's pages were read, for the notes.
+    pub web_notes: Vec<String>,
     /// The item this document belongs to.
     pub item: ResearchItem,
     /// Rendered under `## Executive Summary` in the report layout. In the
@@ -1085,7 +1087,14 @@ fn run_notes(doc: &ResearchDocument) -> Vec<String> {
             page.reason
         )
     });
-    doc.support.note.iter().cloned().chain(named).collect()
+    let web = doc.web_notes.iter().cloned();
+    doc.support
+        .note
+        .iter()
+        .cloned()
+        .chain(named)
+        .chain(web)
+        .collect()
 }
 
 fn render_citation_check(result: &crate::cite_checker::CitationCheckResult) -> String {
@@ -2120,6 +2129,7 @@ fn placeholder_document(
     }
     ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: SupportInputs::default(),
         item: placeholder,

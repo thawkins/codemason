@@ -990,6 +990,7 @@ impl ResearchSession {
 
         let mut doc = ResearchDocument {
             refused_pages: self.refused_pages(),
+            web_notes: self.web_notes(),
             item: item_with_sources,
             summary: analysis.summary,
             findings: analysis.findings,
@@ -1235,6 +1236,17 @@ pub(crate) fn web_phase_deadline(config: &SessionConfig) -> Option<Instant> {
         .map(|secs| Instant::now() + std::time::Duration::from_secs(secs))
 }
 
+/// Ends what the gatherer of a run started, when it is dropped.
+struct EndOfRun<'a>(Option<&'a WebGatherer>);
+
+impl Drop for EndOfRun<'_> {
+    fn drop(&mut self) {
+        if let Some(web) = self.0 {
+            web.end_run();
+        }
+    }
+}
+
 /// Forwards session events until its run is cancelled, then drops them
 /// (R-20): a blocking analysis task outlives the dropped pipeline and would
 /// otherwise keep updating a cancelled run's card, or a newer run's under the
@@ -1367,6 +1379,8 @@ impl ResearchSession {
             .await
             .ok()
             .map(|item| item.status);
+        // Ends the run's browser however the run ends, also when it is dropped.
+        let end = EndOfRun(self.web.as_ref());
         // Outside the cancel gate below, so the stage a cancel stopped can
         // still be reported as failed.
         let stages = StageWatch::new(config.recipe.kind, observer);
@@ -1388,6 +1402,7 @@ impl ResearchSession {
                 }
             }
         };
+        drop(end);
         let failure = outcome.as_ref().err().map(ToString::to_string);
         stages.end(failure.as_deref());
         // A cancelled run, one paused on a clarifying question and a recipe that
@@ -1609,6 +1624,7 @@ impl ResearchSession {
             .is_some()
             .then(|| config.analysis.contradiction.clone().unwrap_or_default());
         doc.refused_pages = self.refused_pages();
+        doc.web_notes = self.web_notes();
         doc.support = self
             .support_inputs(&observer, &state.sources, &doc.findings, contradictions)
             .await?;
@@ -1670,6 +1686,7 @@ impl ResearchSession {
         state.excluded_count = checkpoint.excluded_count;
         state.outside_window = checkpoint.outside_window;
         state.age_window = resumed_window(config, checkpoint.window_now);
+        self.resume_web_notes(checkpoint.web_notes);
         self.resume_refused_pages(checkpoint.refused_pages, observer);
         state.pdf_count = checkpoint.pdf_count;
         state.youtube_count = checkpoint.youtube_count;
@@ -1680,6 +1697,19 @@ impl ResearchSession {
     fn refused_pages(&self) -> Vec<RefusedPage> {
         let web = self.web.as_ref();
         web.map_or_else(Vec::new, |web| web.refused_pages().list())
+    }
+
+    /// Sentences on how the run's pages were read.
+    fn web_notes(&self) -> Vec<String> {
+        let web = self.web.as_ref();
+        web.map_or_else(Vec::new, WebGatherer::run_notes)
+    }
+
+    /// Add the notes from before the run stopped.
+    fn resume_web_notes(&self, notes: Vec<String>) {
+        if let Some(web) = &self.web {
+            web.resume_notes(notes);
+        }
     }
 
     /// Add the pages that were refused before the run stopped to those of its
@@ -1705,6 +1735,7 @@ impl ResearchSession {
             outside_window: state.outside_window,
             window_now: state.age_window.map(|window| window.now),
             refused_pages: self.refused_pages(),
+            web_notes: self.web_notes(),
             pdf_count: state.pdf_count,
             youtube_count: state.youtube_count,
             ..crate::checkpoint::GatherCheckpoint::new(&state.topic, state.sources.clone())

@@ -15,8 +15,8 @@ use codemason_research::recipe::evidence::Evidence;
 use codemason_research::source_vault::{NewVaultSource, SourceVault};
 use codemason_research::{
     AskModel, NoopAnalysisEngine, ResearchCliCommand, ResearchManager, ResearchRunRequest,
-    ResearchSession, SessionEvent, SessionObserver, Source, WebFetchTool, WebFetchedPage,
-    WebGatherer, WebSearchHit, WebSearchTool, WebSourceKind, build_session_config,
+    ResearchSession, RunCancel, SessionEvent, SessionObserver, Source, WebFetchTool,
+    WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool, WebSourceKind, build_session_config,
     classify_web_source,
 };
 use codemason_tools_extended::office_text::{docx_text, pptx_text};
@@ -37,6 +37,12 @@ const SLIDES: &str = "application/vnd.openxmlformats-officedocument.presentation
 struct Web {
     pages: Vec<WebFetchedPage>,
     searches: Mutex<usize>,
+    /// What the fetch tool has to say about the run.
+    note: Option<&'static str>,
+    /// How often a run was started and ended.
+    runs: Mutex<(usize, usize)>,
+    /// Cancelled by the first fetch, which then never ends.
+    cancels: Option<RunCancel>,
 }
 
 fn page(url: &str, kind: &str, title: &str, text: &str) -> WebFetchedPage {
@@ -78,7 +84,23 @@ impl WebFetchTool for Web {
     }
 
     async fn fetch_with_limit(&self, url: &str, _max: usize) -> anyhow::Result<WebFetchedPage> {
+        if let Some(cancel) = &self.cancels {
+            cancel.cancel();
+            std::future::pending::<()>().await;
+        }
         self.fetch(url).await
+    }
+
+    fn start_run(&self) {
+        self.runs.lock().unwrap().0 += 1;
+    }
+
+    fn end_run(&self) {
+        self.runs.lock().unwrap().1 += 1;
+    }
+
+    fn run_notes(&self) -> Vec<String> {
+        self.note.iter().map(ToString::to_string).collect()
     }
 }
 
@@ -136,6 +158,15 @@ impl SessionObserver for Events {
 /// Run `/research create cars` of this type over `pages`, and give the report,
 /// the companion.
 async fn run(kind: &str, pages: &[WebFetchedPage]) -> (String, String) {
+    let web = Web {
+        pages: pages.to_vec(),
+        ..Web::default()
+    };
+    run_over(kind, Arc::new(web)).await.unwrap()
+}
+
+/// [`run`] over `web`, or `None` when the run was cancelled.
+async fn run_over(kind: &str, web: Arc<Web>) -> Option<(String, String)> {
     let dir = crate::test_temp_dir().unwrap();
     let topic = "compare the price of the Ford Puma and the Kia Niro";
     let review = if kind == "report" { "" } else { "--no-review" };
@@ -146,16 +177,18 @@ async fn run(kind: &str, pages: &[WebFetchedPage]) -> (String, String) {
     config.local.disable_local = true;
     config.local.disable_specs = true;
     config.clarify = false;
-    let web = Arc::new(Web {
-        pages: pages.to_vec(),
-        ..Web::default()
-    });
+    let cancel = web.cancels.clone().unwrap_or_default();
     let gatherer = WebGatherer::new(web.clone(), web).with_keep_low_relevance(true);
     let manager = ResearchManager::new(dir.path());
     let session = ResearchSession::new(manager, Some(gatherer), None, Arc::new(NoopAnalysisEngine))
-        .with_recipe_model(Arc::new(Model));
+        .with_recipe_model(Arc::new(Model))
+        .with_cancel(cancel.clone());
     let events = Arc::new(Events::default());
     let outcome = session.run("cars", "Small cars", &config, events).await;
+    if cancel.is_cancelled() {
+        assert!(outcome.is_err());
+        return None;
+    }
     outcome.unwrap_or_else(|error| panic!("{kind}: {error}"));
     let files = std::fs::read_dir(dir.path().join("cars")).unwrap();
     let files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
@@ -175,7 +208,7 @@ async fn run(kind: &str, pages: &[WebFetchedPage]) -> (String, String) {
         let file = file.unwrap_or_else(|| panic!("{kind}: {files:?}"));
         std::fs::read_to_string(file).unwrap()
     };
-    (read(false), read(true))
+    Some((read(false), read(true)))
 }
 
 fn media(sources: &[Source], url: &str) -> Option<String> {
@@ -758,4 +791,43 @@ async fn test_cached_document_keeps_its_kind() {
         );
     }
     assert_eq!(gathered.pdf_count, 1);
+}
+
+// --- pages built by JavaScript ---------------------------------------------
+
+/// What the fetch tool notes, such as a missing browser, is in the report once.
+#[tokio::test]
+async fn test_a_note_of_the_fetch_tool_is_in_the_report_once() {
+    let note = "Pages built by JavaScript were not read: no browser was found.";
+    let text = "The Ford Puma price is 100.\nThe Kia Niro price is 200.\nFord Puma is out.";
+    for kind in TYPES {
+        for noted in [false, true] {
+            let web = Arc::new(Web {
+                pages: vec![
+                    page("https://a.example/x", "text/html", "Small cars price", text),
+                    page("https://b.example/x", "text/html", "Small cars price", text),
+                ],
+                note: noted.then_some(note),
+                ..Web::default()
+            });
+            let (report, _) = run_over(kind, web.clone()).await.unwrap();
+            let count = report.matches(note).count();
+            assert_eq!(count, usize::from(noted), "{kind}: {report}");
+            assert_eq!(*web.runs.lock().unwrap(), (1, 1), "{kind}");
+        }
+    }
+}
+
+/// A cancelled run ends what the fetch tool started for it.
+#[tokio::test]
+async fn test_a_cancelled_run_is_ended() {
+    for kind in TYPES {
+        let web = Arc::new(Web {
+            pages: vec![page("https://a.example/x", "text/html", "Cars", "text")],
+            cancels: Some(RunCancel::new()),
+            ..Web::default()
+        });
+        assert!(run_over(kind, web.clone()).await.is_none(), "{kind}");
+        assert_eq!(*web.runs.lock().unwrap(), (1, 1), "{kind}");
+    }
 }

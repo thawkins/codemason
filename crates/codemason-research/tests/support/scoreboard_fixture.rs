@@ -34,6 +34,7 @@ pub fn sample_item() -> ResearchItem {
 pub fn empty_doc(item: ResearchItem, output_format: OutputFormat) -> ResearchDocument {
     ResearchDocument {
         refused_pages: Vec::new(),
+        web_notes: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

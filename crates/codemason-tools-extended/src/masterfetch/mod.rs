@@ -29,6 +29,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod browser;
 pub mod cache;
 mod content_usage;
 pub mod crawl;
