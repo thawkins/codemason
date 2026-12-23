@@ -25,7 +25,7 @@
 //! dialog draws at once in its loading state and fills when the scan lands.
 //!
 //! [`CREATE_OPTIONS`] is the one place the option list lives: it is what a
-//! dialog can draw (grouped by [`OptionSpec::group`]) and what
+//! dialog can draw and what
 //! [`ResearchCreate::to_command`] reads, so a flag cannot be offered in a
 //! dialog and then dropped on the way to the backend. The research type and its
 //! names are fields of their own, because which of them a command may carry
