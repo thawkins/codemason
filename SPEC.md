@@ -3020,7 +3020,9 @@ Each turn resolves the session's backend once
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
 project's own configuration. `/backend <kind>` on such a session switches that session
-only and leaves the global backend as it is. The same settings are
+only and leaves the global backend as it is. Only the kind is stored, so such a
+session cannot choose between `backends` entries of one kind; the reply warns
+when the entry it will use is not the one picked. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
 each with an optional `--project <id>`.
 
@@ -7431,8 +7433,11 @@ interactive switcher panel that renders the active backend and a health row for
 every registered backend, and the status bar shows `Backend:<name>` in cyan whenever the active backend is not
 `local`, naming the backend the focused session runs on. Moving the
 cursor and pressing `Enter` switches the active backend (persisting
-`execution_backend`), after which its health is re-reported. `/backend <kind|id>`
-switches directly; `/backend help` renders the usage table. A container backend is
+`execution_backend`), after which its health is re-reported. The saved value is
+the kind label when that resolves to the chosen entry, else the entry's id; an
+entry no value resolves to is refused. Only the entry in use is marked active
+(`BackendRegistry::selected`). `/backend <kind|id>`
+switches directly, and a kind keeps the active entry when it is of that kind; `/backend help` renders the usage table. A container backend is
 offered only when its runtime resolves on `PATH` (FR-026), and the actual tool
 dispatch still resolves the backend from the live config, so the panel is a view
 over the registry rather than a second source of truth.

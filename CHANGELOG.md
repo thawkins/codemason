@@ -92,6 +92,11 @@
   its tools on the host instead of in a sandbox. An id now selects that entry. A
   value that matches nothing fails the run before any tool runs, and the run's
   output file says why.
+- `/backend` can switch between two `backends` entries of the same kind. Picking
+  the second one used to select the first, or report that it was already active,
+  and the panel marked both as active. The entry's id is now saved when the kind
+  alone would select another entry. A session of a project with its own backend
+  still stores only the kind; the reply now warns when that uses another entry.
 - `execution_backend` accepts the id of a `backends` entry, as the docs said.
   Such a config used to run tools on the host instead of in that sandbox, with
   no warning. A value that matches nothing still runs them on the host, but now

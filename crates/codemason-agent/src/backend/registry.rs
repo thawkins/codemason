@@ -485,6 +485,25 @@ impl BackendRegistry {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
+    /// The entry `config` runs tools on, or `None` when it is not registered.
+    ///
+    /// Several entries can share a kind, so this follows the descriptor the
+    /// turn resolves ([`Config::effective_backend_config`]). Every `local`
+    /// descriptor is the host, so `local` is always the built-in entry.
+    #[must_use]
+    pub fn selected(&self, config: &Config) -> Option<&BackendRegistryEntry> {
+        let kind = config.effective_execution_backend();
+        if kind.is_local() {
+            return self.get(ExecutionBackendKind::Local.as_str());
+        }
+        match config.effective_backend_config() {
+            Some(descriptor) => self
+                .get(&stable_id(descriptor, kind))
+                .filter(|entry| entry.kind == kind),
+            None => self.entries.iter().find(|entry| entry.kind == kind),
+        }
+    }
+
     /// Look up a mutable entry by id.
     #[must_use]
     pub fn get_mut(&mut self, id: &str) -> Option<&mut BackendRegistryEntry> {
