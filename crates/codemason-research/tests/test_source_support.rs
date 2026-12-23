@@ -651,7 +651,8 @@ fn test_a_findings_own_words_stay_whole() {
 fn test_made_up_scores_are_judged_by_the_sentence() {
     const GOES: [bool; 2] = [true, true];
     const STAYS: [bool; 2] = [false, false];
-    // Without a score, only a bold label that opens the line goes.
+    // Without a score or a colon, a bare bold label goes only at the start of a
+    // line.
     const GOES_AT_THE_START: [bool; 2] = [true, false];
     let cases = [
         // A score and no citation.
@@ -692,18 +693,23 @@ fn test_made_up_scores_are_judged_by_the_sentence() {
         ("Source support: 7/10 farms closed [#1].", STAYS),
         // No score.
         ("**Source support** 9 sites agree.", GOES_AT_THE_START),
+        ("**Source support (high)** 9 sites agree.", GOES),
+        ("**Source support rating** - 9 sites agree.", GOES),
+        ("**Source support (high):** 9 sites agree [#1].", GOES),
+        ("**Source support** - 9 sites agree [#1].", GOES),
+        ("**Source support**: 9 sites agree [#1].", GOES),
         (
-            "**Source support (high)** 9 sites agree.",
-            GOES_AT_THE_START,
+            "**Source support score (high)** \u{2013} 9 sites [#1].",
+            GOES,
         ),
-        (
-            "**Source support rating** - 9 sites agree.",
-            GOES_AT_THE_START,
-        ),
-        ("**Source support (high):** 9 sites agree [#1].", STAYS),
-        ("**Source support** - 9 sites agree [#1].", STAYS),
-        ("**Source support**: 9 sites agree [#1].", STAYS),
         ("**Source support** (SS) pays farmers [#1].", STAYS),
+        ("The EU's **source support (SS)** pays farmers [#1].", STAYS),
+        ("**Source support (SS)** pays farmers [#1].", STAYS),
+        ("The **source support level** rose [#1].", STAYS),
+        (
+            "Farmers get **source support** - a grant - each year [#1].",
+            STAYS,
+        ),
         ("The plan (**source support**) is new [#1].", STAYS),
         (
             "The EU's **source support scheme** pays farmers [#1].",
@@ -764,6 +770,16 @@ fn test_made_up_scores_are_judged_by_the_sentence() {
             "Farmers gain [#1].",
         ),
         ("Farmers gain\nSource support: strong, 9/10", "Farmers gain"),
+        (
+            "Well. **Source support:**\nFarmers gain [#1].",
+            "Well. Farmers gain [#1].",
+        ),
+        // Only the part from the label on goes.
+        ("Farmers gain **Source support (high)**", "Farmers gain"),
+        (
+            "Farmers gain **source support (high)** at 9 sites. Good.",
+            "Farmers gain Good.",
+        ),
         // The value of a label can stand under it.
         ("**Source support:**\n10/10", ""),
         ("**Source support (high):**\n9 sites agree.", ""),
