@@ -606,7 +606,7 @@ Added on 2026-12-23 at the user's request. Spec section 8.6.
 
 **Interfaces:**
 - Consumes: Tasks 9 to 12
-- Produces: `Update { name, track: Option<TrackFrom> }` with `struct TrackFrom { properties: Vec<String>, no_review: bool }`; `ResearchRunRequest::into_tracker(self, from: &TrackFrom) -> (Self, Vec<String>)`, the second value naming the dropped options
+- Produces: `Update { name, track: Option<TrackFrom> }` with `struct TrackFrom { properties: Vec<String>, no_review: bool }`; `ResearchRunRequest::into_tracker(self, from: &TrackFrom) -> (Self, Vec<String>)`, the second value naming the dropped options; `Snapshot.started_from: Option<StartedFrom>` with `struct StartedFrom { date: String, file: String }`, `#[serde(default)]`, copied into each later snapshot
 
 - [ ] **Step 1: Write the failing tests** (stub web, scripted model):
 
@@ -621,6 +621,9 @@ Added on 2026-12-23 at the user's request. Spec section 8.6.
   - `test_a_report_without_page_text_is_refused_before_any_ask`
   - `test_other_type_changes_are_refused`; `test_type_track_on_a_tracker_is_an_update`
   - `test_the_first_newsletter_names_the_report`
+  - `test_every_edition_links_the_original_report` - three runs; newsletter and current view; also after a same-day run, where the link is the `REPORT-` copy
+  - `test_a_missing_original_is_named_without_a_link`; `test_an_export_names_the_original_without_a_link`
+  - `test_a_tracker_started_as_one_has_no_such_line`
 
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Implement.** Write the baseline snapshot in the write stage, before the newsletter, so that a stop writes nothing. After a crash between the two, the next conversion finds the snapshot and goes on from it.

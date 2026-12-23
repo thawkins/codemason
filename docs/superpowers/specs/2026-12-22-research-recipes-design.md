@@ -364,6 +364,12 @@ Rules:
 - The report is kept. A run on a later day writes a new `RESEARCH-<date>.md` beside it. A
   run on the same day first copies the report to `REPORT-<date>.md`, which is never
   overwritten and never taken for the item's current report.
+- Every newsletter and every current view of such a tracker refers to the original report,
+  under the topic: "Started from the standard report of 1 December 2026", linked to its
+  file (`RESEARCH-<date>.md`, or `REPORT-<date>.md` after a same-day run). Each snapshot
+  carries the report's date and file name, so later editions keep the reference. If the
+  file is gone the line stays, without a link. An exported document has the line without a
+  link, because the file is not beside it.
 - Until the first newsletter is written the item stays a Report. A stopped or failed run
   leaves its type, its report and its recorded command as they were.
 - After it, `/research update <name>` and schedules run the tracker.
