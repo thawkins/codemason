@@ -17,6 +17,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::workflow_editor::{Document, Selection};
 use codemason_gui::Shell;
+use codemason_gui::bridge::spawn_event_bridge;
 use codemason_gui::dialogs;
 use codemason_gui::dialogs::workflow_editor as question;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
@@ -62,12 +63,28 @@ pub struct Rig {
     runtime: tokio::runtime::Runtime,
     pub(crate) harness: Harness<'static, Shell>,
     dir: tempfile::TempDir,
+    /// What the window reads the agent's events from.
+    events: tokio::sync::mpsc::UnboundedSender<codemason_agent::event::Event>,
     _config: support::ScratchGlobalConfig,
 }
 
 /// A window with nothing open, over a project with the workflow [`flow`].
 fn rig() -> Rig {
     rig_on(tokio::runtime::Runtime::new().expect("tokio runtime"))
+}
+
+/// [`rig`] with the events of a run led to the window, as in the real app: it
+/// then asks for permission for a command, and tells how the run goes on.
+pub fn rig_with_events() -> Rig {
+    let rig = rig();
+    let app = rig.app();
+    let inside = rig.runtime.enter();
+    let bus = app.event_bus.subscribe();
+    let (ctx, lag) = (rig.harness.ctx.clone(), Arc::clone(&app.tui_event_lag));
+    // It ends with the runtime.
+    drop(spawn_event_bridge(bus, ctx, rig.events.clone(), lag));
+    drop(inside);
+    rig
 }
 
 /// [`rig`] with a runtime of the test's own.
@@ -104,7 +121,7 @@ fn rig_in(runtime: tokio::runtime::Runtime, layout: &Layout<PaneId>) -> Rig {
         app.sidebar.visible = false;
         app
     };
-    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let layout_file = dir.path().join("gui-layout.json");
     save_dock(&layout_file, layout, &HiddenPanes::new()).expect("save layout");
@@ -122,6 +139,7 @@ fn rig_in(runtime: tokio::runtime::Runtime, layout: &Layout<PaneId>) -> Rig {
         runtime,
         harness,
         dir,
+        events: events_tx,
         _config: config,
     };
     rig.write("flow", &flow().to_string());
