@@ -121,6 +121,8 @@ fn comparison(scores: Vec<Vec<Option<u8>>>) -> Comparison {
         excluded: Vec::new(),
         notes: Vec::new(),
         window: None,
+        site_types: std::collections::BTreeMap::new(),
+        copies: Vec::new(),
     }
 }
 

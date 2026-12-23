@@ -507,6 +507,26 @@ async fn test_a_report_becomes_the_first_edition() {
 }
 
 #[tokio::test]
+async fn test_the_first_newsletter_of_a_report_shows_support() {
+    let mut pages = two_pages();
+    pages[0].0 = "x.gov";
+    let mut item = Item::report(&pages);
+    pages[0].1 = "Model X is out.\nModel X price is $30.\nModel Z is out.".into();
+    item.on(8, pages).convert().await.expect("a tracker");
+    let line = "\n  - **Source support: 5/10.** 1 independent site: 1 government.";
+    let update = item.read("UPDATE-2026-12-08.md");
+    assert!(under(&update, "Added").contains(line), "{update}");
+    assert!(under(&update, "Changed").contains(line), "{update}");
+    let (_, report) = item.current().await;
+    assert!(
+        report.contains("1 independent site: 1 unknown."),
+        "{report}"
+    );
+    assert_eq!(item.model.asks("Sort each website").len(), 1);
+    assert!(item.snapshot("2026-12-01").site_types.is_empty());
+}
+
+#[tokio::test]
 async fn test_the_baseline_searches_and_fetches_nothing() {
     let mut item = Item::report(&two_pages());
     item.on(8, later()).convert().await.unwrap();

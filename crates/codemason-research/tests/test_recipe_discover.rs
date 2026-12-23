@@ -881,6 +881,8 @@ async fn ask_for_verdict(model: &RecipeModel) {
         excluded: Vec::new(),
         notes: Vec::new(),
         window: None,
+        site_types: std::collections::BTreeMap::new(),
+        copies: Vec::new(),
     };
     let (scores, _) = score_cells(
         model,

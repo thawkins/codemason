@@ -65,6 +65,8 @@ fn comparison(properties: &[&str], rows: &[Row<'_>]) -> Comparison {
         excluded: Vec::new(),
         notes: Vec::new(),
         window: None,
+        site_types: std::collections::BTreeMap::new(),
+        copies: Vec::new(),
     }
 }
 

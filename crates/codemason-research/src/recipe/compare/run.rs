@@ -7,7 +7,7 @@
 //! Depends on [`crate::recipe::run`] for what a run is given, and on the other
 //! modules of [`crate::recipe::compare`] for the work of each stage.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
 use futures::{StreamExt, stream};
@@ -16,7 +16,9 @@ use super::discover::{discover_in, needs_search, within_limits};
 use super::files::{comparison_path, save_comparison};
 use super::render::{render_cloaked_report, render_report};
 use super::research::{Researched, Researcher};
-use super::score::{COMPARISON_VERSION, Comparison, Verdict, score_cells, standing, write_verdict};
+use super::score::{
+    COMPARISON_VERSION, Comparison, Verdict, copies, score_cells, standing, write_verdict,
+};
 use super::understand::{Brief, propose_properties, understand};
 use super::{Cell, name_key, resolve_conflicts};
 use crate::extract::EXTRACT_CONCURRENCY;
@@ -34,6 +36,7 @@ use crate::recipe::setup::{
 use crate::recipe::web::{WebLog, WebTotals, corpa_sections, limits_met};
 use crate::session::{RunOutcome, SessionPhase, web_phase_deadline};
 use crate::source::Source;
+use crate::support::{SitePage, site_types, text_prints};
 
 /// The stages of a comparison, in order.
 pub const COMPARE_STAGES: &[&str] = &[
@@ -292,12 +295,43 @@ async fn score(
         excluded,
         notes,
         window: ctx.web.age_window().map(|window| window.describe()),
+        site_types: BTreeMap::new(),
+        copies: Vec::new(),
     };
     let (verdict, dropped) = write_verdict(&ctx.model, &comparison).await?;
     comparison.verdict = verdict;
     comparison.notes.extend(dropped);
+    sort_sites(ctx, &mut comparison, &researched.pages).await?;
     card.done(SCORE);
     Ok(comparison)
+}
+
+/// Learn what source support needs beyond the cells: the types of the sites, and
+/// which of the pages carry one text.
+///
+/// # Errors
+/// [`RecipeError::Cancelled`] when the run is stopped. A failed ask is a note.
+async fn sort_sites(
+    ctx: &RecipeContext<'_>,
+    comparison: &mut Comparison,
+    pages: &[Source],
+) -> Result<(), RecipeError> {
+    let filled = comparison.cells.iter().flatten();
+    let cited = SitePage::of_evidence(filled.map(|cell| cell.values.iter().collect()));
+    let (types, note) = site_types(Some(&ctx.model), &cited).await;
+    ctx.model.unless_cancelled(async {}).await?;
+    comparison.site_types = types;
+    comparison.notes.extend(note);
+
+    let behind: HashSet<&String> = comparison.sources().iter().map(|page| &page.url).collect();
+    let texts = pages
+        .iter()
+        .map(|page| (page.path_or_url().to_string(), page.body()))
+        .filter(|(url, _)| behind.contains(url))
+        .map(|(url, body)| (url, body.unwrap_or_default().to_string()));
+    let prints = text_prints(texts.collect()).await;
+    comparison.copies = copies(&comparison.cells, &prints);
+    Ok(())
 }
 
 /// Let the model choose among the values that disagree. Where it cannot, the
@@ -352,7 +386,7 @@ async fn write(
     let corpa = corpa_sections(totals, ctx.searches.used(), item.url_cloak);
     let document = ctx
         .manager
-        .write_recipe_document(&item, &body, &corpa)
+        .write_recipe_document(&item, &body, &corpa, &comparison.site_types)
         .await?;
     // The same date as the report's, also when the day has just changed.
     let report = ResearchIo::find_research_md(ctx.root(), &item.name).await?;

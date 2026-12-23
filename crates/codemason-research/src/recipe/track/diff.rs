@@ -148,6 +148,7 @@ pub fn compare(
         topic: previous.topic.clone(),
         started_from: previous.started_from.clone(),
         items,
+        site_types: previous.site_types.clone(),
     };
     (snapshot, changes)
 }

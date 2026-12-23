@@ -168,6 +168,7 @@ const ITEMS: &str = "List the items of the tracker";
 const ONE_ITEM: &str = "for the one earlier item";
 const SAME: &str = "an earlier and a new value";
 const PICKS: &str = "entries that matter most";
+const SITES: &str = "Sort each website";
 const MERGES: &str = "name the same thing";
 
 /// Reads the pages as a careful model would. An item is a line "X is out.", its
@@ -222,6 +223,8 @@ impl Model {
                 .collect()
         } else if prompt.contains(ITEMS) || prompt.contains(ONE_ITEM) {
             self.items(prompt)
+        } else if prompt.contains(SITES) {
+            json!([])
         } else {
             panic!("an unscripted ask: {prompt}")
         }

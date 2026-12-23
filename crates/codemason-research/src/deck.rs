@@ -2154,11 +2154,24 @@ fn bullet_url(text: &str) -> Option<String> {
 const NO_HEADLINE_AVAILABLE: &str = "(no headline available)";
 
 /// Collect one item per `| [#N] | ... |` table row (References Index).
+///
+/// The header row says where the address and the title are, because the table of
+/// a comparison or tracker has fewer columns than that of a report. Without a
+/// header they are where a report has them.
 fn extract_references(body: &[&str]) -> Vec<DeckItem> {
     let mut items = Vec::new();
+    let (mut url_at, mut title_at) = (4, 5);
     for line in body {
         let trimmed = line.trim();
-        if !trimmed.starts_with('|') || is_table_rule(trimmed) || is_table_header(trimmed) {
+        if !trimmed.starts_with('|') || is_table_rule(trimmed) {
+            continue;
+        }
+        if is_table_header(trimmed) {
+            let cells = table_cells(trimmed);
+            let column = |name: &str| cells.iter().position(|c| c.eq_ignore_ascii_case(name));
+            if let (Some(url), Some(title)) = (column("Path/URL"), column("Title")) {
+                (url_at, title_at) = (url, title);
+            }
             continue;
         }
         // A row without a `[#N]` opening cell is not a reference entry.
@@ -2171,8 +2184,8 @@ fn extract_references(body: &[&str]) -> Vec<DeckItem> {
         // source sets (FR-004 `ADDED`), and it is the reference's identity
         // (FR-009), so a source that keeps its address matches across runs even
         // when its `[#N]` citation was renumbered.
-        let url = cells.get(4).copied().unwrap_or("");
-        let title = cells.get(5).copied().unwrap_or("");
+        let url = cells.get(url_at).copied().unwrap_or("");
+        let title = cells.get(title_at).copied().unwrap_or("");
         let text = if title.is_empty() || title == "-" {
             url.to_string()
         } else {

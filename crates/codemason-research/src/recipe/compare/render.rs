@@ -10,11 +10,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::score::{Comparison, Ranked, is_tie, leaders, standing};
+use super::score::{Comparison, Ranked, cell_support, is_tie, leaders, option_support, standing};
 use super::{Cell, CellState, name_key};
 use crate::recipe::evidence::{Evidence, clean_text};
 use crate::recipe::markdown::{escaped, plain, put, references_table};
 use crate::recipe::setup::Alternative;
+use crate::support::support_text;
 
 /// The most options in one table, so that it fits a page when exported.
 pub(super) const TABLE_OPTIONS: usize = 5;
@@ -142,8 +143,9 @@ impl Report<'_> {
     }
 
     fn ranking(&self) -> String {
-        let mut out =
-            String::from("| Rank | Alternative | Score | Coverage |\n|---|---|---|---|\n");
+        let mut out = String::from(
+            "| Rank | Alternative | Score | Coverage | Source support |\n|---|---|---|---|---|\n",
+        );
         for (at, option) in self.ranked.iter().enumerate() {
             let tied = |other: &&Ranked| is_tie(option, other);
             let ahead = self.ranked[..at].iter().filter(tied).count();
@@ -159,10 +161,12 @@ impl Report<'_> {
             } else {
                 ", too little found to recommend"
             };
+            let support = option_support(self.comparison, option.alternative);
+            let support = support.map_or_else(|| "-".to_string(), |mean| format!("{mean:.1}/10"));
             put(
                 &mut out,
                 format_args!(
-                    "| {rank} | {} | {} | {}{remark} |\n",
+                    "| {rank} | {} | {} | {}{remark} | {support} |\n",
                     plain(self.comparison.name(option.alternative)),
                     option.score_text(),
                     option.coverage_text(),
@@ -172,7 +176,10 @@ impl Report<'_> {
         out.push_str(
             "\nThe score is the average of the scores per property, from 0 to 10, counted by \
              importance. Coverage is how much of the total importance has a score. An option \
-             below 50% is not recommended.",
+             below 50% is not recommended.\n\nSource support is the average over the values \
+             found for an option, rounded to the nearest tenth. It says how well web pages back \
+             these values, not whether they are true or good, and it does not change the \
+             ranking.",
         );
         out
     }
@@ -274,12 +281,39 @@ impl Report<'_> {
                     put(&mut out, format_args!("{label}:\n\n{}\n", items.concat()));
                 }
             }
+            let values = self.supported_values(at);
+            if !values.is_empty() {
+                put(&mut out, format_args!("Values found:\n\n{values}\n"));
+            }
             let gaps = self.gaps(at);
             if gaps.is_empty() {
                 out.push_str("Every property was found.\n\n");
             } else {
                 put(&mut out, format_args!("Not found: {gaps}\n\n"));
             }
+        }
+        out
+    }
+
+    /// A list of the values an option has, each with its sources and how well
+    /// they back it.
+    fn supported_values(&self, option: usize) -> String {
+        let mut out = String::new();
+        for (at, property) in self.comparison.plan.properties.iter().enumerate() {
+            let cell = self.comparison.cell(option, at);
+            let groups = cell.map(Cell::shown_groups).unwrap_or_default();
+            let (Some(value), Some(shown)) = (cell.and_then(Cell::shown), groups.first()) else {
+                continue;
+            };
+            let (name, value) = (plain(&property.name), plain(&value.value));
+            put(
+                &mut out,
+                format_args!("- {name}: {value} {}", self.numbers_of(shown)),
+            );
+            if let Some(support) = cell_support(self.comparison, option, at) {
+                put(&mut out, format_args!(" - {}", support_text(&support)));
+            }
+            out.push('\n');
         }
         out
     }
@@ -402,7 +436,7 @@ impl Report<'_> {
         if self.sources.is_empty() {
             return "No page backs a value of this comparison.".to_string();
         }
-        references_table(&self.sources, self.cloak)
+        references_table(&self.sources, self.cloak, &self.comparison.site_types)
     }
 
     /// Text of the model with its citations as `[#n]`, without the sentences

@@ -183,6 +183,7 @@ const PROPOSE: &str = "properties that matter most";
 const READ: &str = "Read the page at the end for the option";
 const SETTLE: &str = "values disagree";
 const SCORE: &str = "Score each numbered option";
+const SITES: &str = "Sort each website";
 const CONCLUDE: &str = "Write the conclusion";
 
 impl Model {
@@ -248,7 +249,7 @@ impl Model {
                 .collect()
         } else if prompt.contains(CONCLUDE) {
             json!({"reasons": [], "best_for": [], "options": []})
-        } else if prompt.contains(SETTLE) {
+        } else if prompt.contains(SETTLE) || prompt.contains(SITES) {
             json!([])
         } else {
             panic!("an unscripted ask: {prompt}")

@@ -40,11 +40,12 @@ use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};
 use crate::status::ResearchStatus;
-use crate::support::{ReportSupport, SupportInputs, without_support_lines};
+use crate::support::{ReportSupport, SiteType, SupportInputs, without_support_lines};
 use crate::synthesis::SynthesisAudit;
 use chrono::{Datelike, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Maximum number of bytes allowed in a single untrusted source excerpt.
@@ -385,8 +386,14 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
 /// * `item` - the item with the run's sources.
 /// * `body` - the report from its first section on.
 /// * `corpa` - the companion's own sections.
+/// * `site_types` - the types of the sites, for the sources table.
 #[must_use]
-pub fn assemble_recipe_document(item: &ResearchItem, body: &str, corpa: &str) -> AssembledDocument {
+pub fn assemble_recipe_document(
+    item: &ResearchItem,
+    body: &str,
+    corpa: &str,
+    site_types: &BTreeMap<String, SiteType>,
+) -> AssembledDocument {
     let title = strip_control_chars(&item.title);
     let body = linkify_urls(&format!("# Title: {title}\n\n{body}"));
     let cloak = item.url_cloak;
@@ -400,7 +407,8 @@ pub fn assemble_recipe_document(item: &ResearchItem, body: &str, corpa: &str) ->
         }
     }
     let text = |text: &str| page_text(text, cloak);
-    let references = ResearchIo::references_index_table(&sources, Utc::now(), cloak, &text, None);
+    let references =
+        ResearchIo::references_index_table(&sources, Utc::now(), cloak, &text, Some(site_types));
     finish_document(item, &title, body, corpa, &references)
 }
 

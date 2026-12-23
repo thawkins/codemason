@@ -9,9 +9,13 @@
 //! Scores and cells go together by position: `scores[a][p]` is the score of
 //! `cells[a][p]`, for option `a` of the plan and its property `p`.
 //!
-//! Depends on [`crate::recipe::model`] for the asks.
+//! Source support ([`cell_support`], [`option_support`]) says how well pages back
+//! the values. It is shown beside them and changes no score and no place.
+//!
+//! Depends on [`crate::recipe::model`] for the asks and [`crate::support`] for
+//! source support.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -19,10 +23,13 @@ use serde_json::Value;
 
 use super::cells::numbers_backed;
 use super::render::{TABLE_OPTIONS, citations, sentences};
-use super::{Cell, name_key, name_spans, named_in, names_in};
+use super::{Cell, CellState, name_key, name_spans, named_in, names_in};
 use crate::recipe::evidence::{Evidence, clean_name, clean_value, fenced};
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::{Alternative, Better, Property, RecipePlan};
+use crate::support::{
+    SiteType, Support, SupportPage, TextPrint, is_web_page, lenient_site_types, support, type_of,
+};
 
 /// The version written into [`Comparison::version`]. Raise it when an older
 /// build would misread the file.
@@ -114,6 +121,16 @@ pub struct Comparison {
     /// The line about the run's `--age` time span, as the report prints it.
     #[serde(default)]
     pub window: Option<String>,
+    /// The type of each site behind the table, as [`cell_support`] uses it. A
+    /// site that is missing, as in a file from before there were any, has the
+    /// type of its rule, or is unknown.
+    #[serde(default, deserialize_with = "lenient_site_types")]
+    pub site_types: BTreeMap<String, SiteType>,
+    /// The pages of the table that carry nearly the same text, by URL. Those of
+    /// one group count once in [`cell_support`]. They are kept here because a
+    /// later reader of the file has no longer the texts.
+    #[serde(default)]
+    pub copies: Vec<BTreeSet<String>>,
 }
 
 /// Read the scores of a file that may have been edited by hand: a number
@@ -174,6 +191,104 @@ impl Comparison {
         let option = self.plan.alternatives.get(alternative);
         option.map_or("", |option| &option.name)
     }
+}
+
+/// How well the pages back the value that a cell shows, or `None` for an empty
+/// cell and one outside the table.
+///
+/// The pages are those that give the shown value. One that gives another value
+/// makes the cell a conflict, which lowers the score. A maker's own page counts
+/// more for a number, which is a property with a better direction, than for one
+/// that is judged. The score has no part in the ranking.
+///
+/// # Arguments
+/// * `comparison` - the comparison, with its site types and copies.
+/// * `option` - the option, as an index into the plan's alternatives.
+/// * `property` - the property, as an index into the plan's properties.
+#[must_use]
+pub fn cell_support(comparison: &Comparison, option: usize, property: usize) -> Option<Support> {
+    let makers_facts = match comparison.plan.properties.get(property)?.better {
+        Better::Higher | Better::Lower => true,
+        Better::Judgement => false,
+    };
+    let cell = comparison.cell(option, property)?;
+    let shown = cell.shown_groups().into_iter().next()?;
+    let shown: Vec<&Evidence> = shown.into_iter().filter(|page| is_web_page(page)).collect();
+    // The texts are gone, so each group of copies has a text of its own here.
+    let print = |url: &String| {
+        let group = comparison
+            .copies
+            .iter()
+            .position(|group| group.contains(url));
+        group.map_or_else(TextPrint::default, |at| TextPrint::of(&at.to_string()))
+    };
+    let prints: Vec<TextPrint> = shown.iter().map(|page| print(&page.url)).collect();
+    let pages: Vec<SupportPage<'_>> = shown
+        .iter()
+        .zip(&prints)
+        .map(|(page, text)| SupportPage {
+            site: &page.site,
+            site_type: type_of(&comparison.site_types, &page.site),
+            text,
+        })
+        .collect();
+    support(
+        &pages,
+        makers_facts,
+        Some(cell.state == CellState::Conflict),
+    )
+}
+
+/// The average of [`cell_support`] over the filled cells of an option, rounded
+/// to the nearest tenth with a half up; `None` when no cell is filled.
+///
+/// # Arguments
+/// * `comparison` - the comparison.
+/// * `option` - the option, as an index into the plan's alternatives.
+#[must_use]
+pub fn option_support(comparison: &Comparison, option: usize) -> Option<f64> {
+    let properties = 0..comparison.plan.properties.len();
+    let scores: Vec<u32> = properties
+        .filter_map(|property| cell_support(comparison, option, property))
+        .map(|support| u32::from(support.score))
+        .collect();
+    let tenths = f64::from(scores.iter().sum::<u32>() * 10) / scores.len() as f64;
+    (!scores.is_empty()).then(|| tenths.round() / 10.0)
+}
+
+/// The groups for [`Comparison::copies`]: the pages that give a value for the
+/// same cell and carry nearly the same text.
+///
+/// # Arguments
+/// * `cells` - the cells of the comparison.
+/// * `prints` - the print of each page by its URL.
+pub(super) fn copies(
+    cells: &[Vec<Cell>],
+    prints: &BTreeMap<String, TextPrint>,
+) -> Vec<BTreeSet<String>> {
+    let mut groups: Vec<BTreeSet<String>> = Vec::new();
+    for cell in cells.iter().flatten() {
+        let urls: BTreeSet<&String> = cell.values.iter().map(|page| &page.url).collect();
+        let pairs = urls.iter().enumerate();
+        let pairs = pairs.flat_map(|(at, a)| urls.iter().skip(at + 1).map(move |b| (*a, *b)));
+        for (a, b) in pairs {
+            let (Some(one), Some(other)) = (prints.get(a), prints.get(b)) else {
+                continue;
+            };
+            if one.is_copy_of(other) {
+                let mut joined = BTreeSet::from([a.clone(), b.clone()]);
+                groups.retain(|group| {
+                    let same = group.contains(a) || group.contains(b);
+                    if same {
+                        joined.extend(group.iter().cloned());
+                    }
+                    !same
+                });
+                groups.push(joined);
+            }
+        }
+    }
+    groups
 }
 
 /// What the model concludes from the ranking.

@@ -26,7 +26,7 @@ use super::recheck::{Rechecker, WebClock};
 use super::render::{current_sources, items};
 use super::search::plan_queries;
 use super::setup::{agree_plan, saved_plan};
-use super::snapshot::{StartedFrom, save_new, save_snapshot_then};
+use super::snapshot::{StartedFrom, cited_texts, save_new, save_snapshot_then, sort_sites};
 use super::words::{first_facts, pick_facts, same_meaning};
 use super::{
     Changes, Edition, Extras, Matched, Newsletter, Recheck, SNAPSHOT_VERSION, Snapshot, compare,
@@ -262,6 +262,7 @@ impl<'a> Tracker<'a> {
             topic: String::new(),
             started_from: None,
             items: Vec::new(),
+            site_types: BTreeMap::new(),
         });
         // The new files are about the topic of this run.
         previous.topic.clone_from(&ctx.item.topic);
@@ -512,7 +513,7 @@ impl<'a> Tracker<'a> {
         &self,
         mut snapshot: Snapshot,
         changes: &Changes,
-        learned: Learned,
+        mut learned: Learned,
     ) -> Result<RunOutcome, ResearchError> {
         let ctx = self.ctx;
         self.card.start(self.stages.write);
@@ -521,10 +522,13 @@ impl<'a> Tracker<'a> {
         } else {
             self.words(changes).await?
         };
+        let unsorted = sort_sites(&ctx.model, &mut snapshot, changes).await?;
+        learned.notes.extend(unsorted);
         let totals = self.log.totals();
         let notes = self.all_notes(&learned, &totals);
         let window = ctx.web.age_window();
         let pages = learned.pages.iter().chain(&self.from_report.pages);
+        let texts = cited_texts(&snapshot, pages.clone()).await;
         let item = written_item(ctx, &totals, &snapshot, pages);
 
         // A report that this run writes over is copied first, and the editions
@@ -551,6 +555,8 @@ impl<'a> Tracker<'a> {
             notes: &notes,
             cloak: item.url_cloak,
             origin: origin.as_ref(),
+            site_types: Some(&snapshot.site_types),
+            texts: Some(&texts),
         };
         let body = render_current(&snapshot, window.as_ref(), &extras);
         let mut corpa = corpa_sections(&totals, ctx.searches.used(), item.url_cloak);
@@ -666,7 +672,12 @@ impl EditionFiles {
         }
         let document = self
             .manager
-            .write_recipe_document(&self.item, &self.body, &self.corpa)
+            .write_recipe_document(
+                &self.item,
+                &self.body,
+                &self.corpa,
+                &self.snapshot.site_types,
+            )
             .await?;
         self.model.unless_cancelled(async {}).await?;
         // The newsletter stays from the moment the snapshot is there, which is one

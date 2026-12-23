@@ -25,14 +25,15 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 use rustc_hash::{FxHashSet, FxHasher};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::contradiction::{ContradictionConfig, ContradictionEdge, opposing_claims};
 use crate::document::SENTENCE_ABBREVIATIONS;
 use crate::domain_filter::host_matches;
 use crate::polarity::cited_indices;
-use crate::recipe::evidence::{clean_value, fenced, site_of};
+use crate::recipe::evidence::{Evidence, clean_value, fenced, site_of};
+use crate::recipe::markdown::web_address;
 use crate::recipe::model::{REPLY_RULES, RecipeModel, index};
 use crate::source::Source;
 use crate::verify::KeywordVerifier;
@@ -248,6 +249,18 @@ pub fn type_of(types: &BTreeMap<String, SiteType>, site: &str) -> SiteType {
         .unwrap_or_default()
 }
 
+/// Read the site types of a file that may have been edited by hand: anything
+/// but a known word is an unknown type.
+pub(crate) fn lenient_site_types<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, SiteType>, D::Error> {
+    let types = Option::<BTreeMap<String, Value>>::deserialize(deserializer)?;
+    let types = types.unwrap_or_default().into_iter();
+    Ok(types
+        .map(|(site, word)| (site, SiteType::from_word(&word)))
+        .collect())
+}
+
 /// A page as [`site_types`] needs it: nothing of its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SitePage {
@@ -279,6 +292,37 @@ impl SitePage {
             })
             .collect()
     }
+
+    /// The pages that `statements` rest on, each of which is a list of evidence.
+    /// A statement cites a page once, however much it takes from it.
+    pub(crate) fn of_evidence<'a>(
+        statements: impl IntoIterator<Item = Vec<&'a Evidence>>,
+    ) -> Vec<Self> {
+        let mut pages: Vec<Self> = Vec::new();
+        let mut places: HashMap<&str, usize> = HashMap::new();
+        for statement in statements {
+            let mut seen = HashSet::new();
+            let web = statement.into_iter().filter(|page| is_web_page(page));
+            for page in web.filter(|page| seen.insert(page.url.as_str())) {
+                let at = *places.entry(&page.url).or_insert_with(|| {
+                    pages.push(Self {
+                        site: page.site.clone(),
+                        title: page.title.clone(),
+                        cited: 0,
+                    });
+                    pages.len() - 1
+                });
+                pages[at].cited += 1;
+            }
+        }
+        pages
+    }
+}
+
+/// Whether `page` can back a value: a file edited by hand can name something
+/// that is no web page.
+pub(crate) fn is_web_page(page: &Evidence) -> bool {
+    web_address(&page.url).is_some()
 }
 
 /// The most titles of one site that the model is shown.
@@ -312,6 +356,20 @@ pub async fn site_types(
     model: Option<&RecipeModel>,
     pages: &[SitePage],
 ) -> (BTreeMap<String, SiteType>, Option<String>) {
+    let (mut types, note) = settled_site_types(model, pages).await;
+    for page in pages.iter().filter(|page| !page.site.is_empty()) {
+        types.entry(page.site.clone()).or_default();
+    }
+    (types, note)
+}
+
+/// [`site_types`] without the sites that got no answer, because the ask failed
+/// or left them out. A site that is unknown in the result is one that the model
+/// was asked about and could not tell.
+pub(crate) async fn settled_site_types(
+    model: Option<&RecipeModel>,
+    pages: &[SitePage],
+) -> (BTreeMap<String, SiteType>, Option<String>) {
     let mut types = BTreeMap::new();
     let mut open: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
     for page in pages.iter().filter(|page| !page.site.is_empty()) {
@@ -319,7 +377,6 @@ pub async fn site_types(
             types.insert(page.site.clone(), kind);
             continue;
         }
-        types.insert(page.site.clone(), SiteType::Unknown);
         let (cited, titles) = open.entry(&page.site).or_default();
         *cited += page.cited;
         let title = clean_value(&page.title);
@@ -457,6 +514,22 @@ impl TextPrint {
     }
 }
 
+/// The print of each of `texts`, by the same key. It is made on another thread,
+/// because the texts of a run are long.
+pub(crate) async fn text_prints(texts: BTreeMap<String, String>) -> BTreeMap<String, TextPrint> {
+    let prints = move || {
+        let texts = texts.into_iter();
+        texts
+            .map(|(key, text)| (key, TextPrint::of(&text)))
+            .collect()
+    };
+    let prints = tokio::task::spawn_blocking(prints).await;
+    prints.unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "research: copies of one text are not told apart");
+        BTreeMap::new()
+    })
+}
+
 /// A page that covers the statement. A page that does not is left out.
 #[derive(Debug, Clone, Copy)]
 pub struct SupportPage<'a> {
@@ -549,6 +622,19 @@ pub fn support(
 /// The line a report shows for `support`, without a line break.
 #[must_use]
 pub fn support_line(support: &Support) -> String {
+    let (score, backing) = in_words(support);
+    format!("**{score}** {backing}")
+}
+
+/// [`support_line`] as plain text, for a place inside a line.
+#[must_use]
+pub fn support_text(support: &Support) -> String {
+    let (score, backing) = in_words(support);
+    format!("{score} {backing}")
+}
+
+/// The score of `support`, and what it comes from.
+fn in_words(support: &Support) -> (String, String) {
     let total: usize = support.sites.values().sum();
     let kinds: Vec<String> = support
         .sites
@@ -560,11 +646,13 @@ pub fn support_line(support: &Support) -> String {
         Some(false) => " No conflicting source found.",
         None => "",
     };
-    format!(
-        "**Source support: {}/10.** {total} independent {}: {}.{conflict}",
-        support.score,
-        if total == 1 { "site" } else { "sites" },
-        kinds.join(", "),
+    (
+        format!("Source support: {}/10.", support.score),
+        format!(
+            "{total} independent {}: {}.{conflict}",
+            if total == 1 { "site" } else { "sites" },
+            kinds.join(", "),
+        ),
     )
 }
 

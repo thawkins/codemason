@@ -242,7 +242,7 @@ pub use supervisor::{
 };
 pub use support::{
     SitePage, SiteType, Support, SupportInputs, SupportPage, TextPrint, site_type_by_rule,
-    site_types, support, support_line,
+    site_types, support, support_line, support_text,
 };
 pub use synthesis::{CriticReport, SynthesisAudit, build_synthesis_audit};
 pub use tier_router::{TierRouter, TierRouterObserver, TierRouterToSessionObserver};

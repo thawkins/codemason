@@ -519,6 +519,25 @@ fails or leaves sites out, those sites count as unknown and the report says so,
 under Data Quality & Consistency or, in formats without that section, above the
 findings.
 
+Comparisons and trackers (`--type compare` and `--type track`) score the same
+way, with these differences:
+
+- **Comparison.** Under Alternatives, every value has a score for the pages that
+  give it, and a value on which sources disagree loses 2. The Ranking table
+  shows each option's average over the values found, rounded to the nearest
+  tenth. A missing value is left out of it. The score never changes the ranking.
+- **Tracker.** Every item in the newsletter and in the current list has a line.
+  It counts the pages that report the item or one of its details or, for an
+  ended item, the page that says it ended. It says nothing about conflicts,
+  because a tracker goes by the date of a page instead. A site keeps its type
+  from edition to edition. To change one, edit `site_types` in the newest
+  `SNAPSHOT-<edition>.json`. Sites that were left without a type are sorted in
+  the next run.
+- A company's own page counts more for a number, such as a price, and for what a
+  tracker follows than for a value that is judged.
+- When sites could not be sorted, a comparison says so under How the list was
+  chosen, and a tracker under Notes and at the end of the newsletter.
+
 **Cloaking source URLs.** Pass `--url-cloak` to write the report's source
 URLs as defanged plain text instead of clickable links. The transformation
 rewrites the scheme (`https://` -> `hxxps://`, `http://` -> `hxxp://`),
@@ -571,7 +590,8 @@ in the GUI a snackbar with **View changes**. With `--notify-always` the
 summary and alert come after every run.
 
 For a comparison (`--type compare`), changed values, options added or removed
-and a changed ranking order count as changes; a changed score alone does not.
+and a changed ranking order count as changes; a changed score or source support
+alone does not.
 For a tracker (`--type track`), the alert shows the counts of the new
 newsletter and opens `UPDATE-<edition>.md`, and no `CHANGES-<date>.md` is
 written. You are warned when a tracker's `--age` is shorter than the time

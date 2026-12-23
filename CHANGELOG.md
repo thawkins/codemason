@@ -54,6 +54,12 @@
   independent sites behind it by type. Code computes the score. The model only
   sorts the sites that no rule covers, in one request per run, from their names
   and page titles. The References Index lists the type of each site.
+- Research: comparisons and trackers show "Source support" too. A comparison
+  has a score for each value and the average for each option, which never
+  changes the ranking. A tracker has one for each item, in the newsletter and in
+  the current list, and keeps the type of each site between editions. A new
+  score alone is no change and no alert. `COMPARISON-<date>.json` and
+  `SNAPSHOT-<edition>.json` store the site types.
 
 ### Changed
 

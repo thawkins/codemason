@@ -172,6 +172,8 @@ mod test_recipe_score;
 mod test_recipe_setup;
 #[path = "test_recipe_snapshot.rs"]
 mod test_recipe_snapshot;
+#[path = "test_recipe_support.rs"]
+mod test_recipe_support;
 #[path = "test_recipe_track_diff.rs"]
 mod test_recipe_track_diff;
 #[path = "test_recipe_track_from_report.rs"]

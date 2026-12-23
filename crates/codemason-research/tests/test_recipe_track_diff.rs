@@ -54,6 +54,7 @@ fn snapshot_of(items: Vec<TrackItem>) -> Snapshot {
         topic: "AI models".into(),
         started_from: None,
         items,
+        site_types: std::collections::BTreeMap::new(),
     }
 }
 

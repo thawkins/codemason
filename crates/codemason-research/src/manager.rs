@@ -31,9 +31,10 @@ use crate::research_name::{ResearchName, ResearchNameError};
 use crate::source::Source;
 use crate::state::{ResearchState, SubQuestionStatus};
 use crate::status::ResearchStatus;
+use crate::support::SiteType;
 use chrono::{DateTime, Utc};
 use codemason_types::strutil::truncate_bytes;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 // PERF-080: FxHash for the short non-adversarial item-path/key sets.
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -803,6 +804,7 @@ impl ResearchManager {
     ///   its creation day names the two files.
     /// * `body` - the report from its first section on, without a title.
     /// * `corpa` - the sections of the companion before its sources table.
+    /// * `site_types` - the types of the sites, for that table.
     ///
     /// # Errors
     /// [`ResearchError::NotFound`] when there is no such item, and
@@ -812,6 +814,7 @@ impl ResearchManager {
         item: &ResearchItem,
         body: &str,
         corpa: &str,
+        site_types: &BTreeMap<String, SiteType>,
     ) -> Result<AssembledDocument> {
         if !ResearchIo::item_exists(&self.research_root, &item.name).await {
             return Err(ResearchError::NotFound(
@@ -819,7 +822,7 @@ impl ResearchManager {
                 self.suggest_closest(item.name.as_str()).await,
             ));
         }
-        let assembled = assemble_recipe_document(item, body, corpa);
+        let assembled = assemble_recipe_document(item, body, corpa, site_types);
         self.write_files(item, &assembled, item.created_at).await?;
         Ok(assembled)
     }

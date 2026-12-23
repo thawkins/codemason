@@ -43,6 +43,7 @@ fn snapshot(text: &str) -> Snapshot {
         topic: format!("models as of {text}"),
         started_from: None,
         items: Vec::new(),
+        site_types: std::collections::BTreeMap::new(),
     };
     let matched = Matched {
         known: Vec::new(),

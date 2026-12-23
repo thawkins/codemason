@@ -7,10 +7,12 @@
 //! Depends on [`crate::recipe::evidence`] for the cleaning and [`crate::io`]
 //! for defanging addresses.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::io::{cloak_addresses, cloak_url};
 use crate::recipe::evidence::{Evidence, clean_text};
+use crate::support::{SiteType, type_of};
 
 /// Add formatted text to `out`.
 pub(super) fn put(out: &mut String, text: std::fmt::Arguments<'_>) {
@@ -118,9 +120,15 @@ pub fn web_address(url: &str) -> Option<String> {
 /// # Arguments
 /// * `sources` - the pages, one for each URL.
 /// * `cloak` - show the addresses defanged, and none as a link.
-pub(super) fn references_table(sources: &[&Evidence], cloak: bool) -> String {
-    let mut out =
-        String::from("| # | Type | Path/URL | Title | Published |\n|---|---|---|---|---|\n");
+/// * `site_types` - the types of the sites, for the last column.
+pub(super) fn references_table(
+    sources: &[&Evidence],
+    cloak: bool,
+    site_types: &BTreeMap<String, SiteType>,
+) -> String {
+    let mut out = String::from(
+        "| # | Type | Path/URL | Title | Published | Site type |\n|---|---|---|---|---|---|\n",
+    );
     for (at, source) in sources.iter().enumerate() {
         let (kind, address) = match web_address(&source.url) {
             Some(address) if cloak => ("web", cloak_url(&address)),
@@ -133,10 +141,15 @@ pub(super) fn references_table(sources: &[&Evidence], cloak: bool) -> String {
             None => ("other", or_dash(plain(&source.url))),
         };
         let published = source.published.as_deref().map(plain).unwrap_or_default();
+        let site_type = if kind == "web" {
+            type_of(site_types, &source.site).label()
+        } else {
+            "-"
+        };
         put(
             &mut out,
             format_args!(
-                "| {} | {kind} | {address} | {} | {} |\n",
+                "| {} | {kind} | {address} | {} | {} | {site_type} |\n",
                 at + 1,
                 or_dash(plain(&source.title)),
                 or_dash(published),

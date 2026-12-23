@@ -13,6 +13,7 @@
 //!
 //! Depends on [`super::diff`] and [`super::snapshot`] for what is written.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -20,11 +21,12 @@ use std::path::Path;
 use chrono::{Datelike, NaiveDate};
 
 use super::baseline::is_report_file;
-use super::{Change, Changes, Edition, Newsletter, Snapshot, TrackItem, parse_day};
+use super::{Change, Changes, Edition, Newsletter, Snapshot, TrackItem, item_support, parse_day};
 use crate::recipe::evidence::Evidence;
 use crate::recipe::markdown::{page_text, put, references_table, web_address};
 use crate::source::canonical_url;
 use crate::source_age::AgeWindow;
+use crate::support::{SiteType, TextPrint, support_line};
 
 /// What a report says beside its lists, and how.
 #[derive(Debug, Clone, Copy, Default)]
@@ -35,6 +37,28 @@ pub struct Extras<'a> {
     pub cloak: bool,
     /// The report the tracker was started from, when it was one.
     pub origin: Option<&'a Origin>,
+    /// The site types of the edition, for [`render_update`]. The current view
+    /// takes those of its snapshot.
+    pub site_types: Option<&'a BTreeMap<String, SiteType>>,
+    /// The wording of the pages that the run read, by [`canonical_url`], to tell
+    /// copies of one text. A page that is not here is no copy of another.
+    pub texts: Option<&'a BTreeMap<String, TextPrint>>,
+}
+
+/// For an edition whose site types are not given.
+static NO_TYPES: BTreeMap<String, SiteType> = BTreeMap::new();
+
+impl Extras<'_> {
+    /// The line about how well the pages back `item`, when one does.
+    fn support_of(
+        &self,
+        item: &TrackItem,
+        site_types: &BTreeMap<String, SiteType>,
+    ) -> Option<String> {
+        let no_texts = BTreeMap::new();
+        let texts = self.texts.unwrap_or(&no_texts);
+        item_support(item, site_types, texts).map(|support| support_line(&support))
+    }
 }
 
 /// The report a tracker was started from, as its editions name it.
@@ -135,11 +159,11 @@ impl<'a> Cited<'a> {
             .collect()
     }
 
-    fn table(&self) -> String {
+    fn table(&self, site_types: &BTreeMap<String, SiteType>) -> String {
         if self.sources.is_empty() {
             return "No page is cited.\n".to_string();
         }
-        references_table(&self.sources, self.cloak)
+        references_table(&self.sources, self.cloak, site_types)
     }
 }
 
@@ -260,6 +284,12 @@ pub fn render_update(
     extras: &Extras<'_>,
 ) -> String {
     let mut cited = Cited::new(extras.cloak);
+    let site_types = extras.site_types.unwrap_or(&NO_TYPES);
+    // Below the item in its list.
+    let support = |item: &TrackItem| {
+        let line = extras.support_of(item, site_types);
+        line.map_or_else(String::new, |line| format!("\n  - {line}"))
+    };
     let counts = counts_line(changes);
     let mut out = format!("---\nedition: {to}\nprevious: {from}\ncounts: {counts}\n---\n\n");
     let title = cited.text(&words.title);
@@ -298,7 +328,7 @@ pub fn render_update(
 
     let since = parse_day(&from.date);
     let added = changes.added.iter();
-    let added = added.map(|item| added_line(&mut cited, item, since));
+    let added = added.map(|item| added_line(&mut cited, item, since) + &support(item));
     section(&mut out, "Added", added.collect());
     if changes.left_out > 0 {
         put(
@@ -316,11 +346,12 @@ pub fn render_update(
         );
     }
     let changed = changes.changed.iter();
-    let changed = changed.map(|change| changed_line(&mut cited, change));
+    let changed = changed.map(|change| changed_line(&mut cited, change) + &support(&change.item));
     section(&mut out, "Changed", changed.collect());
     let removed = changes.removed.iter().map(|(item, reason)| {
         let (title, how) = (cited.text(&item.title), cited.text(&reason.value));
-        format!("**{title}**: {how}, {}", cited.quote(reason))
+        let quote = cited.quote(reason);
+        format!("**{title}**: {how}, {quote}{}", support(item))
     });
     section(&mut out, "Removed", removed.collect());
     let unconfirmed = changes.unconfirmed.iter();
@@ -350,7 +381,10 @@ pub fn render_update(
         out.push_str("About this edition:\n\n");
         push_list(&mut out, &notes);
     }
-    put(&mut out, format_args!("## References\n\n{}", cited.table()));
+    put(
+        &mut out,
+        format_args!("## References\n\n{}", cited.table(site_types)),
+    );
     out
 }
 
@@ -404,6 +438,9 @@ fn current<'a>(
             &mut out,
             format_args!("### {}\n\n", cited.text(&item.title)),
         );
+        if let Some(line) = extras.support_of(item, &snapshot.site_types) {
+            put(&mut out, format_args!("{line}\n\n"));
+        }
         let mut lines = cited.details(item);
         lines.push(dates_line(item));
         lines.extend(item.evidence.iter().map(|page| page_line(&mut cited, page)));
@@ -417,6 +454,9 @@ fn current<'a>(
             &mut out,
             format_args!("### {}\n\n", cited.text(&item.title)),
         );
+        if let Some(line) = extras.support_of(item, &snapshot.site_types) {
+            put(&mut out, format_args!("{line}\n\n"));
+        }
         let mut lines = Vec::new();
         if let Some(ending) = &item.ending {
             let how = cited.text(&ending.evidence.value);
@@ -437,7 +477,10 @@ fn current<'a>(
     }
     put(
         &mut out,
-        format_args!("## References Index\n\n{}", cited.table()),
+        format_args!(
+            "## References Index\n\n{}",
+            cited.table(&snapshot.site_types)
+        ),
     );
     (out, cited.sources)
 }
