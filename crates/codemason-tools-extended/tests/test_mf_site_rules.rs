@@ -787,6 +787,7 @@ async fn test_an_html_page_is_not_a_rule_file() {
     for kind in [
         "text/html",
         "Text/HTML; charset=utf-8",
+        "text/html, text/html; charset=utf-8",
         "application/xhtml+xml",
     ] {
         let site = Site::start(vec![

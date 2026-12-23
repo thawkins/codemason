@@ -206,10 +206,13 @@ fn is_web_page(response: &reqwest::Response) -> bool {
 
 /// Whether a `Content-Type` is that of a web page.
 fn is_html(content_type: &str) -> bool {
-    let kind = content_type.split(';').next().unwrap_or_default().trim();
-    ["text/html", "application/xhtml+xml"]
-        .iter()
-        .any(|page| kind.eq_ignore_ascii_case(page))
+    // Some servers send the header twice, which gives a list.
+    let mut kinds = content_type.split([';', ',']).map(str::trim);
+    kinds.any(|kind| {
+        ["text/html", "application/xhtml+xml"]
+            .iter()
+            .any(|page| kind.eq_ignore_ascii_case(page))
+    })
 }
 
 /// The first [`MAX_SMALL_BODY_BYTES`](super::http::MAX_SMALL_BODY_BYTES) of the

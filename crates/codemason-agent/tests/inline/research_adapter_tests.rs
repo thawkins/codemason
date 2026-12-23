@@ -11,6 +11,8 @@
 #[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
 #[path = "../target_temp.rs"]
 mod target_temp;
+#[path = "../text_pdf.rs"]
+mod text_pdf;
 
 use super::*;
 use crate::tool::ToolOutput;
@@ -1190,28 +1192,6 @@ async fn test_research_adapter_fetch_skips_head_fetch_when_envelope_has_date() {
     );
 }
 
-/// R-14: the supplementary head fetch passes the SSRF guard first, so a
-/// loopback URL is never requested by it, even when the envelope has no date.
-#[tokio::test]
-async fn test_research_adapter_head_fetch_refuses_loopback() {
-    let (url, hits) = counting_html_server().await;
-    let fetcher = AgentWebFetchTool {
-        rules: no_site_rules(),
-        tool: Arc::new(EnvelopeMfFetch {
-            published_time: None,
-        }),
-        ctx: test_tool_context(),
-        legacy_verifier: None,
-    };
-    let page = fetcher.fetch(&url).await.expect("fetch succeeds");
-    assert_eq!(page.published_at, None);
-    assert_eq!(
-        hits.load(std::sync::atomic::Ordering::SeqCst),
-        0,
-        "the head fetch must not reach a loopback address"
-    );
-}
-
 // -- Site rules -----------------------------------------------------------
 
 /// A site on localhost: `/a` redirects to `/private`, every other address is a
@@ -1263,30 +1243,18 @@ fn is_site_rules(error: &anyhow::Error) -> bool {
     failure.is_some_and(|failure| failure.kind == FetchFailureKind::SiteRules)
 }
 
-/// The request for a page's date keeps to the rules as the page does.
+/// The adapter checks the page before the tool runs, whatever the tool does.
 #[tokio::test]
 #[serial_test::serial]
-async fn test_metadata_and_open_access_requests_are_checked_too() {
+async fn test_a_refused_page_does_not_reach_the_tool() {
     let (site, log) = site_with_a_private_page("User-agent: *\nDisallow: /private\n").await;
     let fetcher = undated_fetcher(Arc::new(SiteRules::new()));
     let requests = || log.lock().unwrap().clone();
 
-    // The page is refused, so its metadata is not asked for either.
     let error = fetcher.fetch(&format!("{site}/private")).await.unwrap_err();
     assert!(is_site_rules(&error), "{error:?}");
     assert_eq!(error.to_string(), "not allowed by the site's robots.txt");
     assert!(!requests().contains(&"/private".to_string()));
-
-    // The metadata request is sent, and its redirect is not followed. The page
-    // that was read stays.
-    let page = fetcher.fetch(&format!("{site}/a")).await.unwrap();
-    assert_eq!(page.published_at, None);
-    assert!(requests().contains(&"/a".to_string()));
-    assert!(!requests().contains(&"/private".to_string()));
-
-    // An allowed one is made.
-    let page = fetcher.fetch(&format!("{site}/open")).await.unwrap();
-    assert!(page.published_at.is_some());
 }
 
 /// A site whose rules cannot be read is skipped, and told apart from one that
@@ -1336,20 +1304,9 @@ async fn test_the_registry_tool_keeps_to_the_rules_of_a_run() {
     assert!(!requests.contains(&"/private".to_string()), "{requests:?}");
 }
 
-/// A site that is read one page of only is not asked again for the date.
-#[tokio::test]
-#[serial_test::serial]
-async fn test_a_long_crawl_delay_leaves_out_the_metadata_request() {
-    let (site, log) = site_with_a_private_page("").await;
-    let robots = format!("{site}/robots.txt");
-    let rules = site_rules(&[(&robots, "User-agent: *\nCrawl-delay: 60\n")]);
-    let page = undated_fetcher(rules).fetch(&format!("{site}/open")).await;
-    assert_eq!(page.unwrap().published_at, None);
-    assert!(log.lock().unwrap().is_empty());
-}
-
 /// A site on localhost that asks for `delay` seconds between pages. `/page/..` is
-/// an article whose date is only in its text. The page requests are logged.
+/// an article whose date is only in its text, and `/page/paper.pdf` a PDF. The
+/// page requests are logged.
 async fn site_with_a_crawl_delay(delay: u32) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     use axum::http::StatusCode;
     use axum::response::{Html, IntoResponse};
@@ -1365,6 +1322,9 @@ async fn site_with_a_crawl_delay(delay: u32) -> (String, Arc<std::sync::Mutex<Ve
         async move {
             if path == "/robots.txt" {
                 format!("User-agent: *\nCrawl-delay: {delay}\n").into_response()
+            } else if path == "/page/paper.pdf" {
+                let pdf = text_pdf::text_pdf(&["The text of the paper, line by line."; 20]);
+                ([("content-type", "application/pdf")], pdf).into_response()
             } else if path.starts_with("/page/") {
                 let words = "The text of the page, which has a number of words. ".repeat(20);
                 Html(format!(
@@ -1436,6 +1396,32 @@ async fn test_pages_read_from_a_site_with_a_crawl_delay_are_captured() {
     assert_eq!(sources.len(), 5, "every page read is captured");
 }
 
+/// A link of a site without a delay leads to a PDF on a site with one. A PDF has
+/// no date to ask for, and the request would wait for a turn past the deadline.
+#[tokio::test(start_paused = true)]
+#[serial_test::serial]
+async fn test_a_pdf_behind_a_redirect_takes_no_second_request() {
+    let (publisher, log) = site_with_a_crawl_delay(10).await;
+    let target = format!("{publisher}/page/paper.pdf");
+    let router = axum::Router::new().route(
+        "/paper",
+        axum::routing::get(move || async move { axum::response::Redirect::temporary(&target) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let link = format!("http://{}/paper", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let dir = target_temp::test_temp_dir().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    let web = WebGatherer::new(Arc::new(Finds(vec![link])), Arc::new(run_fetcher(&dir)))
+        .with_keep_low_relevance(true)
+        .with_allow_pdf_web_sources(true)
+        .with_phase_deadline(Some(deadline));
+    let sources = web.gather("paper", 5).await.unwrap();
+    assert_eq!(sources.len(), 1, "the PDF read is captured");
+    assert_eq!(*log.lock().unwrap(), ["/page/paper.pdf"]);
+}
+
 /// The date in the page's text comes from the request that read the page. It is
 /// known in a later run too, which has the page from the cache.
 #[tokio::test(start_paused = true)]
@@ -1473,17 +1459,16 @@ async fn test_a_page_of_the_legacy_tool_takes_no_second_request() {
     assert_eq!(*log.lock().unwrap(), ["/page/1"]);
 }
 
-/// A tool that does not hand over the page's HTML: its site is not asked again
-/// when it has any `Crawl-delay`.
+/// A tool that does not hand over the page's HTML: the adapter makes no request
+/// of its own for the date.
 #[tokio::test]
 #[serial_test::serial]
-async fn test_a_short_crawl_delay_leaves_out_the_metadata_request() {
+async fn test_a_page_without_its_html_is_not_asked_for_again() {
     let (site, log) = site_with_a_private_page("").await;
-    let robots = format!("{site}/robots.txt");
-    let rules = site_rules(&[(&robots, "User-agent: *\nCrawl-delay: 1\n")]);
-    let page = undated_fetcher(rules).fetch(&format!("{site}/open")).await;
-    assert_eq!(page.unwrap().published_at, None);
-    assert!(log.lock().unwrap().is_empty());
+    let fetcher = undated_fetcher(no_site_rules());
+    let page = fetcher.fetch(&format!("{site}/open")).await.unwrap();
+    assert_eq!(page.published_at, None);
+    assert_eq!(log.lock().unwrap().len(), 0);
 }
 
 /// A page the user named is exempt from `ai-use=n`, and one a search found is

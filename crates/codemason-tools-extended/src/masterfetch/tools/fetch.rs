@@ -376,14 +376,13 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
     }
 
     let body = String::from_utf8_lossy(&body_bytes).into_owned();
+    if let Some(visit) = &visit {
+        visit.keep_html(status, &content_type, &body);
+    }
     let is_youtube = is_youtube_url(url);
 
     if is_youtube {
         return youtube_tool_output(url, status, &content_type, &body).await;
-    }
-
-    if let Some(visit) = &visit {
-        visit.keep_html(status, &content_type, &body);
     }
 
     let total_size_bytes = body.len();

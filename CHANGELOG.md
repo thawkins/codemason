@@ -63,7 +63,7 @@
   `SNAPSHOT-<edition>.json` store the site types and which pages carry the same
   text, so an edition that does not read a page again gives the same score.
 - Research: every run keeps to the rules of the sites it reads. Before it requests a
-  page, follows a redirect, asks for a page's date or reads an open-access copy, it reads
+  page, follows a redirect or reads an open-access copy, it reads
   the site's `robots.txt` and `agents.txt`, once a run, and leaves out what they do not
   allow. `Content-Usage: ai-use=n` closes a page too, unless `--from-url` names it.
   A `Crawl-delay` of up to 10 seconds is kept, and a longer one means one page of that
