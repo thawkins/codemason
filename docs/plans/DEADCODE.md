@@ -137,11 +137,10 @@ Progress:
   `resolve_acp_agent` (superseded by `acp_agent_for`, which never falls back
   to `default_agent`), both `stores_mut`, `invalidate_compiled_caches` and
   `global_instructions_dir`. Kept `is_denied`, `is_inject_and_run`.
-  Owner decisions open:
-  - `has_unknown_execution_backend`: meant to let a caller warn about a
-    mistyped `execution_backend`; nothing shows that warning. Wire it up or
-    delete it.
   Resolved, wired:
+  - `has_unknown_execution_backend`: a mistyped `execution_backend` is
+    reported at startup and in the `/backend` panel, and the id of a
+    `backends` entry is accepted as the docs said.
   - `automation_enabled`: automation is on when an `automation` block is
     present and does not set `enabled: false`. The app and `cdmn serve` now
     ask this function before starting the scheduler, so no block means no

@@ -1583,11 +1583,16 @@ event stream into the local GUI (FR-021).
 }
 ```
 
-The `execution_backend` key accepts either a bare label (`local`, `docker`,
-`podman`, `remote`) or an inline descriptor object (`{ "id", "kind", "image",
-"workspace" }`). An object that names a registered `id` (with no `kind`)
-resolves its kind from the matching `backends` entry. An absent or unknown value
-resolves safely to `local`.
+The `execution_backend` key accepts a bare kind label (`local`, `docker`,
+`podman`, `remote`), the `id` of a `backends` entry, or an inline descriptor
+object (`{ "id", "kind", "image", "workspace" }`). A kind label selects the first
+`backends` entry of that kind; an id, as a string or as an object with no `kind`,
+selects that entry. Case is ignored, and a kind label wins over an entry with the
+same id.
+
+An absent value means `local`. So does a value that matches nothing, such as a
+typo, which means **tools run on the host**: codemason warns about it in the log
+and the status bar at startup, and in the `/backend` panel.
 
 #### `BackendConfig` schema
 

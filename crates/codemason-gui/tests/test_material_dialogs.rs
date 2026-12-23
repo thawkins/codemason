@@ -336,6 +336,7 @@ fn open_backend_panel(app: &mut App) -> String {
             connection: "local-connection".to_string(),
         }],
         cursor: 0,
+        warning: None,
     });
     backend_title("local")
 }

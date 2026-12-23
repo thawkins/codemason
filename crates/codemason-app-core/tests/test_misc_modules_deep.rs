@@ -705,6 +705,7 @@ fn backend_panel_state_navigation_and_accessors() {
             backend_row("remote", "remote", false, true),
         ],
         cursor: 0,
+        warning: None,
     };
     assert_eq!(state.len(), 3);
     assert!(!state.is_empty());
@@ -730,6 +731,7 @@ fn backend_panel_state_handles_an_empty_row_list() {
     let state = BackendPanelState {
         rows: Vec::new(),
         cursor: 0,
+        warning: None,
     };
     assert_eq!(state.len(), 0);
     assert!(state.is_empty());

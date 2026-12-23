@@ -211,9 +211,9 @@ pub fn resolve_backend_with_secrets(
   wired to the encrypted credential store.
 - `remote` -> a `RemoteBackend`.
 - An absent or unknown `execution_backend` key resolves to **`local`**
-  (`Config::effective_execution_backend`, FR-019); a typo is flagged by
-  `Config::has_unknown_execution_backend` rather than mis-resolving onto a more
-  capable backend.
+  (`Config::effective_execution_backend`, FR-019). A value that is neither a kind
+  nor the id of a `backends` entry is reported at startup and in the `/backend`
+  panel (`Config::unknown_execution_backend_warning`).
 
 Resolved backends are cached per `(kind, descriptor, working dir, credential set)`
 so a session reuses one instance.
@@ -533,8 +533,8 @@ with `Up`/`Down` and press `Enter` on `sandbox` - or select it in one step:
 /backend sandbox
 ```
 
-Either way, codemason persists `execution_backend: "sandbox"` to the config file and
-the status bar now shows `Backend:podman`. The change applies to the **next** turn.
+Either way, codemason persists the kind, `execution_backend: "podman"`, to the config
+file and the status bar now shows `Backend:podman`. The change applies to the **next** turn.
 
 ### Step 6 - Run a turn and observe the sandbox
 
