@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use codemason_agent::workflow::{Scope, WorkflowFile};
-use codemason_app_core::workflow_editor::{Document, Selection, StepKind};
+use codemason_app_core::workflow_editor::{
+    Document, Field, Owner, Selection, StepKind, Unfinished,
+};
 use codemason_workflow::{
     COLUMN, Edit, EditError, Exit, Issue, Link, ROW, Role, Severity, Step, Workflow, new_text,
 };
@@ -63,6 +65,30 @@ fn rename(from: &str, to: &str) -> Edit {
 
 fn step(id: &str) -> Selection {
     Selection::Step(id.to_string())
+}
+
+/// A field in the settings of step `id`.
+fn of_step(id: &str, name: &str) -> Field {
+    Field {
+        owner: Owner::Step(id.to_string()),
+        name: name.to_string(),
+    }
+}
+
+/// A field in the settings of the workflow.
+fn of_workflow(name: &str) -> Field {
+    Field {
+        owner: Owner::Workflow,
+        name: name.to_string(),
+    }
+}
+
+/// `text`, typed where a number belongs.
+fn not_a_number(text: &str) -> Unfinished {
+    Unfinished {
+        text: text.to_string(),
+        why: format!("`{text}` is not a number"),
+    }
 }
 
 fn link(from: &str, to: &str) -> Link {
@@ -131,7 +157,9 @@ fn undo_keeps_the_latest_200_steps() {
 fn typing_in_one_field_is_one_step() {
     let mut document = open(PLAIN);
     for text in ["h", "hi", "hi!"] {
-        document.edit(&describe(text), Some("description")).unwrap();
+        document
+            .edit(&describe(text), Some(&of_workflow("description")))
+            .unwrap();
     }
     assert!(document.undo());
     assert_eq!(document.text(), PLAIN);
@@ -143,30 +171,43 @@ fn typing_in_one_field_is_one_step() {
 #[test]
 fn another_field_starts_a_new_step() {
     let mut document = open(PLAIN);
-    document.edit(&describe("d"), Some("description")).unwrap();
-    document.edit(&set_run("a", "x"), Some("run")).unwrap();
-    // The same name in the settings of another step is another field.
-    document.select(step("b"));
-    document.edit(&set_run("b", "y"), Some("run")).unwrap();
+    document
+        .edit(&describe("d"), Some(&of_workflow("description")))
+        .unwrap();
+    document
+        .edit(&set_run("a", "x"), Some(&of_step("a", "run")))
+        .unwrap();
+    // The same name in the settings of another step is another field, also when
+    // the selection does not change in between.
+    document
+        .edit(&set_run("b", "y"), Some(&of_step("b", "run")))
+        .unwrap();
     document.end_typing();
-    document.edit(&set_run("b", "z"), Some("run")).unwrap();
+    document
+        .edit(&set_run("b", "z"), Some(&of_step("b", "run")))
+        .unwrap();
     // Neither an edit without a field nor an undo is part of the typing.
     document
         .edit(&Edit::DeleteLink(link("a", "b")), None)
         .unwrap();
-    document.edit(&set_run("b", "zz"), Some("run")).unwrap();
+    document
+        .edit(&set_run("b", "zz"), Some(&of_step("b", "run")))
+        .unwrap();
     let undone = std::iter::from_fn(|| document.undo().then_some(())).count();
     assert_eq!(undone, 6);
 
     document.redo();
-    document.edit(&describe("e"), Some("description")).unwrap();
+    document
+        .edit(&describe("e"), Some(&of_workflow("description")))
+        .unwrap();
     assert!(document.undo());
     assert_eq!(document.workflow().description, "d");
 }
 
 #[test]
 fn undo_and_redo_end_typing() {
-    let field = Some("description");
+    let description = of_workflow("description");
+    let field = Some(&description);
     let mut document = open(PLAIN);
     document.edit(&describe("one"), field).unwrap();
     document.undo();
@@ -182,12 +223,18 @@ fn undo_and_redo_end_typing() {
 #[test]
 fn typing_that_ends_where_it_began_leaves_no_step() {
     let mut document = open(PLAIN);
-    document.edit(&set_run("a", "makes"), Some("run")).unwrap();
-    document.edit(&set_run("a", "make"), Some("run")).unwrap();
+    document
+        .edit(&set_run("a", "makes"), Some(&of_step("a", "run")))
+        .unwrap();
+    document
+        .edit(&set_run("a", "make"), Some(&of_step("a", "run")))
+        .unwrap();
     assert_eq!(document.text(), PLAIN);
     assert!(!document.undo());
     // Typing on is a step again.
-    document.edit(&set_run("a", "maker"), Some("run")).unwrap();
+    document
+        .edit(&set_run("a", "maker"), Some(&of_step("a", "run")))
+        .unwrap();
     assert!(document.undo());
     assert_eq!(document.text(), PLAIN);
 }
@@ -210,14 +257,14 @@ fn edit_after_undo_clears_redo() {
 fn undo_goes_back_past_a_save() {
     let mut document = open(PLAIN);
     document
-        .edit(&describe("one"), Some("description"))
+        .edit(&describe("one"), Some(&of_workflow("description")))
         .unwrap();
     let saved = document.text().to_string();
     document.mark_saved(saved.clone());
     assert!(!document.is_unsaved());
     // Typing on in the same field: the saved text stays within reach.
     document
-        .edit(&describe("one two"), Some("description"))
+        .edit(&describe("one two"), Some(&of_workflow("description")))
         .unwrap();
     assert!(document.is_unsaved());
     assert!(document.undo());
@@ -244,7 +291,9 @@ fn what_was_typed_during_a_save_is_unsaved() {
     document.edit(&describe("one"), None).unwrap();
     let saving = document.text().to_string();
     document.edit(&describe("two"), None).unwrap();
-    document.mark_saved(saving);
+    assert_eq!(document.saved_text(), Some(PLAIN));
+    document.mark_saved(saving.clone());
+    assert_eq!(document.saved_text(), Some(saving.as_str()));
     assert_eq!(document.workflow().description, "two");
     assert!(document.is_unsaved());
     document.undo();
@@ -259,18 +308,20 @@ fn a_new_document_is_unsaved_until_its_first_save() {
     assert_eq!(document.file(), &file());
     assert_eq!(document.selection(), &Selection::Workflow);
     assert!(document.is_unsaved());
+    assert_eq!(document.saved_text(), None);
     document.mark_saved(document.text().to_string());
     assert!(!document.is_unsaved());
+    assert_eq!(document.saved_text(), Some(document.text()));
 }
 
 #[test]
 fn replacing_the_text_is_one_step() {
     let mut document = open(PLAIN);
     document
-        .edit(&describe("mine"), Some("description"))
+        .edit(&describe("mine"), Some(&of_workflow("description")))
         .unwrap();
     let mine = document.text().to_string();
-    document.set_unfinished("minutes", Some("not a number".to_string()));
+    document.set_unfinished(&of_workflow("minutes"), Some(not_a_number("x")));
     document.select(step("a"));
 
     assert!(
@@ -301,9 +352,10 @@ fn refused_edit_changes_nothing() {
     document.edit(&describe("d"), None).unwrap();
     document.undo();
     document.select(step("a"));
-    document.set_unfinished("timeout", Some("not a number".to_string()));
+    let timeout = of_step("a", "timeout");
+    document.set_unfinished(&timeout, Some(not_a_number("12x")));
 
-    let refused = document.edit(&rename("a", "b"), Some("id"));
+    let refused = document.edit(&rename("a", "b"), Some(&of_step("a", "id")));
     assert!(matches!(refused, Err(EditError::Taken(id)) if id == "b"));
     assert!(document.move_step("ghost", [0.0, 0.0]).is_err());
     assert!(document.move_step("a", [f64::NAN, 0.0]).is_err());
@@ -311,7 +363,10 @@ fn refused_edit_changes_nothing() {
     assert_eq!(document.text(), PLAIN);
     assert_consistent(&document);
     assert_eq!(document.selection(), &step("a"));
-    assert_eq!(document.unfinished(), Some(("timeout", "not a number")));
+    assert_eq!(
+        document.unfinished(),
+        Some((&timeout, &not_a_number("12x")))
+    );
     assert!(document.redo(), "a refused edit does not clear redo");
 }
 
@@ -493,28 +548,36 @@ fn nothing_that_does_not_exist_is_selected() {
 fn unfinished_field_blocks_save_and_run_by_name() {
     let mut document = open(PLAIN);
     assert_eq!(document.can_run(), Ok(()));
-    document.set_unfinished("timeout", Some("`12x` is not a number".to_string()));
+    let timeout = of_step("a", "timeout");
+    document.set_unfinished(&timeout, Some(not_a_number("12x")));
     // The App refuses a save while this names a field.
     assert_eq!(
         document.unfinished(),
-        Some(("timeout", "`12x` is not a number"))
+        Some((&timeout, &not_a_number("12x")))
     );
     assert!(document.is_unsaved(), "it would be lost without a question");
-    let why = document.can_run().unwrap_err();
-    assert!(why.contains("timeout"), "{why}");
-    assert!(why.contains("`12x` is not a number"), "{why}");
+    assert_eq!(
+        document.can_run().unwrap_err(),
+        "Step `a`: finish `timeout` first: `12x` is not a number"
+    );
 
-    document.set_unfinished("timeout", None);
+    document.set_unfinished(&timeout, None);
     assert_eq!(document.unfinished(), None);
     assert!(!document.is_unsaved());
     assert_eq!(document.can_run(), Ok(()));
+
+    document.set_unfinished(&of_workflow("minutes"), Some(not_a_number("9y")));
+    assert_eq!(
+        document.can_run().unwrap_err(),
+        "Finish `minutes` first: `9y` is not a number"
+    );
 }
 
 #[test]
 fn undo_and_redo_drop_unfinished_fields() {
     let mut document = open(PLAIN);
-    let unfinished = Some("not a number".to_string());
-    document.set_unfinished("timeout", unfinished.clone());
+    let timeout = of_step("a", "timeout");
+    document.set_unfinished(&timeout, Some(not_a_number("12x")));
     assert!(!document.undo());
     assert!(document.unfinished().is_some(), "the text did not change");
 
@@ -525,26 +588,84 @@ fn undo_and_redo_drop_unfinished_fields() {
     );
     document.undo();
     assert_eq!(document.unfinished(), None);
-    document.set_unfinished("timeout", unfinished);
+    document.set_unfinished(&timeout, Some(not_a_number("12x")));
     document.redo();
     assert_eq!(document.unfinished(), None);
 }
 
-#[test]
-fn unfinished_field_goes_with_its_step() {
+/// `timeout` unfinished on both steps, and on the workflow.
+fn unfinished_everywhere() -> (Document, [Field; 3]) {
     let mut document = open(PLAIN);
-    document.select(step("a"));
-    document.set_unfinished("timeout", Some("not a number".to_string()));
+    let fields = [
+        of_workflow("timeout"),
+        of_step("a", "timeout"),
+        of_step("b", "timeout"),
+    ];
+    // What is selected does not matter: a field can report after that changed.
     document.select(step("b"));
-    document.set_unfinished("timeout", Some("still not a number".to_string()));
-    document.edit(&rename("a", "first"), None).unwrap();
+    for (field, text) in fields.iter().zip(["7z", "12x", "9y"]) {
+        document.set_unfinished(field, Some(not_a_number(text)));
+    }
+    (document, fields)
+}
+
+#[test]
+fn the_same_field_can_be_unfinished_on_two_steps() {
+    // Correcting one leaves the others, with the text as typed.
+    let (mut document, [whole, a, b]) = unfinished_everywhere();
+    document.set_unfinished(&b, None);
+    assert_eq!(document.unfinished_in(&b), None);
+    assert_eq!(document.unfinished_in(&a), Some(&not_a_number("12x")));
+    assert_eq!(document.unfinished_in(&whole), Some(&not_a_number("7z")));
+    document.set_unfinished(&whole, None);
+    assert_eq!(document.unfinished(), Some((&a, &not_a_number("12x"))));
+
+    // Deleting one drops only its own.
+    let (mut document, [whole, a, b]) = unfinished_everywhere();
+    document.set_unfinished(&whole, None);
+    document.edit(&delete("a"), None).unwrap();
+    assert_eq!(document.unfinished_in(&a), None);
+    assert_eq!(document.unfinished(), Some((&b, &not_a_number("9y"))));
+    // The field of the deleted step reports once more as it goes.
+    document.set_unfinished(&a, Some(not_a_number("12x")));
+    assert_eq!(document.unfinished_in(&a), None);
     document.edit(&delete("b"), None).unwrap();
-    assert_eq!(
-        document.unfinished(),
-        Some(("timeout", "still not a number"))
-    );
-    document.edit(&delete("first"), None).unwrap();
     assert_eq!(document.unfinished(), None);
+
+    // Renaming one moves only its own.
+    let (mut document, [whole, a, b]) = unfinished_everywhere();
+    document.edit(&rename("a", "first"), None).unwrap();
+    assert_eq!(document.unfinished_in(&a), None);
+    let first = of_step("first", "timeout");
+    assert_eq!(document.unfinished_in(&first), Some(&not_a_number("12x")));
+    assert_eq!(document.unfinished_in(&b), Some(&not_a_number("9y")));
+    assert_eq!(document.unfinished_in(&whole), Some(&not_a_number("7z")));
+}
+
+#[test]
+fn typing_a_step_id_is_one_step() {
+    let mut document = open(PLAIN);
+    for (from, to) in [("a", "ab"), ("ab", "abc")] {
+        let field = of_step(from, "id");
+        document.edit(&rename(from, to), Some(&field)).unwrap();
+    }
+    assert!(document.workflow().steps.contains_key("abc"));
+    assert!(document.undo());
+    assert_eq!(document.text(), PLAIN);
+    assert!(!document.undo());
+}
+
+#[test]
+fn coming_back_to_a_field_starts_a_new_step() {
+    let mut document = open(PLAIN);
+    let run = of_step("a", "run");
+    document.select(step("a"));
+    document.edit(&set_run("a", "x"), Some(&run)).unwrap();
+    document.select(step("b"));
+    document.select(step("a"));
+    document.edit(&set_run("a", "xy"), Some(&run)).unwrap();
+    assert!(document.undo());
+    assert_eq!(document.workflow().steps["a"], command("x"));
 }
 
 #[test]

@@ -68,14 +68,51 @@ pub enum StepKind {
     Approval,
 }
 
-/// A field that holds something the file cannot store.
-#[derive(Debug)]
-struct Unfinished {
-    /// What was selected when it was typed. The field goes when that goes, or
-    /// a field that is no longer shown would block saving for good.
-    owner: Selection,
-    /// What is wrong with it.
-    why: String,
+/// Whose settings a field belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owner {
+    /// The workflow as a whole.
+    Workflow,
+    /// The step with this id.
+    Step(String),
+}
+
+impl Owner {
+    /// Whether `workflow` has this owner.
+    fn exists_in(&self, workflow: &Workflow) -> bool {
+        match self {
+            Self::Workflow => true,
+            Self::Step(id) => workflow.steps.contains_key(id),
+        }
+    }
+}
+
+/// A text field in the settings.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Field {
+    /// Whose settings it is in.
+    pub owner: Owner,
+    /// Its name, as shown to a person and unique for its owner.
+    pub name: String,
+}
+
+impl Field {
+    /// Stay the same field when step `from` becomes `to`.
+    fn rename_step(&mut self, from: &str, to: &str) {
+        match &mut self.owner {
+            Owner::Step(id) if id == from => *id = to.to_string(),
+            Owner::Step(_) | Owner::Workflow => {}
+        }
+    }
+}
+
+/// What a field holds that the file cannot store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    /// The text as typed.
+    pub text: String,
+    /// Why it cannot be stored, for a person.
+    pub why: String,
 }
 
 /// One workflow open in the editor.
@@ -96,9 +133,9 @@ pub struct Document {
     /// Texts to go forward to, the nearest last.
     redo: Vec<String>,
     /// The field whose presses still belong to the latest undo step.
-    typing: Option<String>,
+    typing: Option<Field>,
     selection: Selection,
-    unfinished: BTreeMap<String, Unfinished>,
+    unfinished: BTreeMap<Field, Unfinished>,
 }
 
 impl Document {
@@ -206,8 +243,8 @@ impl Document {
 
     /// Select something, or the workflow when it does not exist.
     ///
-    /// Selecting something else ends typing: a field of the same name there is
-    /// another field.
+    /// Selecting something else ends typing, so that coming back to a field
+    /// starts a new undo step.
     pub fn select(&mut self, selection: Selection) {
         if selection != self.selection {
             self.end_typing();
@@ -230,9 +267,9 @@ impl Document {
     ///
     /// [`EditError`] when the edit is refused; nothing has changed then. Show
     /// it with [`Self::explain`].
-    pub fn edit(&mut self, edit: &Edit, field: Option<&str>) -> Result<(), EditError> {
+    pub fn edit(&mut self, edit: &Edit, field: Option<&Field>) -> Result<(), EditError> {
         let Edited { text, workflow } = apply(&self.text, edit)?;
-        let same_field = field.is_some() && self.typing.as_deref() == field;
+        let same_field = field.is_some() && self.typing.as_ref() == field;
         if !same_field {
             self.end_typing();
         }
@@ -243,7 +280,7 @@ impl Document {
             self.push_undo();
         }
         self.redo.clear();
-        self.typing = field.map(str::to_string);
+        self.typing = field.cloned();
         // Typed back to where it began: undoing that would do nothing visible.
         if self.undo.last() == Some(&text) {
             self.undo.pop();
@@ -251,10 +288,17 @@ impl Document {
         }
 
         if let Edit::RenameStep { from, to } = edit {
-            let owners = self.unfinished.values_mut().map(|field| &mut field.owner);
-            for selection in owners.chain([&mut self.selection]) {
-                selection.rename_step(from, to);
+            self.selection.rename_step(from, to);
+            if let Some(field) = &mut self.typing {
+                field.rename_step(from, to);
             }
+            let unfinished = std::mem::take(&mut self.unfinished).into_iter();
+            self.unfinished = unfinished
+                .map(|(mut field, what)| {
+                    field.rename_step(from, to);
+                    (field, what)
+                })
+                .collect();
         }
         self.show(text, workflow);
         Ok(())
@@ -291,11 +335,13 @@ impl Document {
     /// Drops unfinished fields, which belonged to the text before.
     pub fn undo(&mut self) -> bool {
         self.end_typing();
-        let Some(text) = self.undo.pop() else {
+        let Some((text, workflow)) = latest(&self.undo) else {
             return false;
         };
+        self.undo.pop();
         self.redo.push(self.text.clone());
-        self.restore(text)
+        self.restore(text, workflow);
+        true
     }
 
     /// Go forward one step that was undone; false when there is none.
@@ -303,11 +349,20 @@ impl Document {
     /// Drops unfinished fields, which belonged to the text before.
     pub fn redo(&mut self) -> bool {
         self.end_typing();
-        let Some(text) = self.redo.pop() else {
+        let Some((text, workflow)) = latest(&self.redo) else {
             return false;
         };
+        self.redo.pop();
         self.push_undo();
-        self.restore(text)
+        self.restore(text, workflow);
+        true
+    }
+
+    /// The text that the file was last known to hold, or `None` for a new
+    /// workflow that was never saved.
+    #[must_use]
+    pub fn saved_text(&self) -> Option<&str> {
+        self.saved.as_deref()
     }
 
     /// Whether closing would lose something: the text differs from the saved
@@ -421,32 +476,35 @@ impl Document {
     /// Record that a field holds something that cannot be stored, or no longer.
     ///
     /// Such a field blocks saving and running, so that what it holds is not
-    /// dropped unseen. It belongs to what is selected at the first call, and is
-    /// dropped when that is deleted.
+    /// dropped unseen. It follows its step when that is renamed, and is dropped
+    /// when that is deleted. A field of a step that does not exist is ignored.
     ///
     /// # Arguments
     ///
-    /// * `field` - its name, as shown to a person and unique in the document.
-    /// * `why` - what is wrong with it, or `None` when it is fine.
-    pub fn set_unfinished(&mut self, field: &str, why: Option<String>) {
-        let Some(why) = why else {
-            self.unfinished.remove(field);
-            return;
-        };
-        let owner = match self.unfinished.remove(field) {
-            Some(before) => before.owner,
-            None => self.selection.clone(),
-        };
-        self.unfinished
-            .insert(field.to_string(), Unfinished { owner, why });
+    /// * `field` - the field, whatever is selected.
+    /// * `unfinished` - what it holds, or `None` when it is fine.
+    pub fn set_unfinished(&mut self, field: &Field, unfinished: Option<Unfinished>) {
+        match unfinished {
+            Some(what) if field.owner.exists_in(&self.workflow) => {
+                self.unfinished.insert(field.clone(), what);
+            }
+            Some(_) | None => {
+                self.unfinished.remove(field);
+            }
+        }
     }
 
-    /// A field that cannot be stored yet, and why. Nothing may be saved while
-    /// there is one.
+    /// What `field` holds that cannot be stored, to show it again.
     #[must_use]
-    pub fn unfinished(&self) -> Option<(&str, &str)> {
-        let (field, unfinished) = self.unfinished.first_key_value()?;
-        Some((field, &unfinished.why))
+    pub fn unfinished_in(&self, field: &Field) -> Option<&Unfinished> {
+        self.unfinished.get(field)
+    }
+
+    /// A field that cannot be stored yet, and what it holds. Nothing may be
+    /// saved while there is one.
+    #[must_use]
+    pub fn unfinished(&self) -> Option<(&Field, &Unfinished)> {
+        self.unfinished.first_key_value()
     }
 
     /// Whether the document is ready to run.
@@ -455,8 +513,11 @@ impl Document {
     ///
     /// Why not, for a person: an unfinished field, an error or unsaved changes.
     pub fn can_run(&self) -> Result<(), String> {
-        if let Some((field, why)) = self.unfinished() {
-            return Err(format!("Finish `{field}` first: {why}"));
+        if let Some((Field { owner, name }, Unfinished { why, .. })) = self.unfinished() {
+            return Err(match owner {
+                Owner::Workflow => format!("Finish `{name}` first: {why}"),
+                Owner::Step(id) => format!("Step `{id}`: finish `{name}` first: {why}"),
+            });
         }
         let mut issues = self.issues.iter();
         if let Some(issue) = issues.find(|issue| issue.severity == Severity::Error) {
@@ -478,14 +539,10 @@ impl Document {
         self.undo.push(self.text.clone());
     }
 
-    /// Show a text from undo or redo. Each was shown before, so it parses.
-    fn restore(&mut self, text: String) -> bool {
-        let Ok(workflow) = Workflow::parse(&text) else {
-            return false;
-        };
+    /// Show a text from undo or redo.
+    fn restore(&mut self, text: String, workflow: Workflow) {
         self.unfinished.clear();
         self.show(text, workflow);
-        true
     }
 
     /// Make `text`, which holds `workflow`, the present text.
@@ -506,7 +563,7 @@ impl Document {
             self.selection = Selection::Workflow;
         }
         self.unfinished
-            .retain(|_, field| field.owner.exists_in(&self.workflow));
+            .retain(|field, _| field.owner.exists_in(&self.workflow));
     }
 
     /// A free id for a new step, that nothing left from a deleted step names:
@@ -533,6 +590,15 @@ impl Document {
         }
         [x, y]
     }
+}
+
+/// The last of `texts` and what it holds. Each was shown before, so it parses.
+fn latest(texts: &[String]) -> Option<(String, Workflow)> {
+    let text = texts.last()?;
+    let Ok(workflow) = Workflow::parse(text) else {
+        return None;
+    };
+    Some((text.clone(), workflow))
 }
 
 /// The checks before a run, without I/O.
