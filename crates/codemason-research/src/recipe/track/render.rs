@@ -40,7 +40,7 @@ pub struct Extras<'a> {
     /// The site types of the edition, for [`render_update`]. The current view
     /// takes those of its snapshot.
     pub site_types: Option<&'a BTreeMap<String, SiteType>>,
-    /// The wording of the pages that the run read, by [`canonical_url`], to tell
+    /// The wording of the pages that the run read, by canonical URL, to tell
     /// copies of one text. A page that is not here is no copy of another.
     pub texts: Option<&'a BTreeMap<String, TextPrint>>,
 }

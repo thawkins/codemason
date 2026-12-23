@@ -12,8 +12,8 @@
 //! Source support ([`cell_support`], [`option_support`]) says how well pages back
 //! the values. It is shown beside them and changes no score and no place.
 //!
-//! Depends on [`crate::recipe::model`] for the asks and [`crate::support`] for
-//! source support.
+//! Depends on [`crate::recipe::model`] for the asks and
+//! [`crate::support`](mod@crate::support) for source support.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 

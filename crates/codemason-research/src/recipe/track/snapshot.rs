@@ -3,8 +3,8 @@
 //! A snapshot holds every item with its own quotes and links, so a later run
 //! that rewrites `sources/` changes nothing in it. It is never overwritten.
 //!
-//! Depends on [`crate::io`] for the item's folder and [`crate::support`] for how
-//! well its pages back an item.
+//! Depends on [`crate::io`] for the item's folder and
+//! [`crate::support`](mod@crate::support) for how well its pages back an item.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -142,7 +142,7 @@ pub struct Snapshot {
 /// # Arguments
 /// * `item` - the item.
 /// * `site_types` - the types of the sites, as in [`Snapshot::site_types`].
-/// * `texts` - the wording of the pages at hand, by [`canonical_url`]. A page
+/// * `texts` - the wording of the pages at hand, by canonical URL. A page
 ///   that is not there is no copy of another.
 #[must_use]
 pub fn item_support(
