@@ -116,6 +116,33 @@ pub fn references(template: &str) -> Result<Vec<Reference>, TemplateError> {
     scan(template).collect()
 }
 
+/// `template` with every reference `from` replaced by `to`.
+///
+/// All other text stays as it is, bad placeholders included.
+pub fn rename_references(template: &str, from: &Reference, to: &Reference) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    // Finds the same placeholders as `segments`, which does not keep bad ones.
+    while let Some((text, after)) = rest.split_once("{{")
+        && let Some((name, tail)) = after.split_once("}}")
+    {
+        out.push_str(text);
+        out.push_str("{{");
+        if parse_reference(name).as_ref() == Some(from) {
+            match to {
+                Reference::Input(input) => out.push_str(&format!("inputs.{input}")),
+                Reference::StepOutput(step) => out.push_str(&format!("steps.{step}.output")),
+            }
+        } else {
+            out.push_str(name);
+        }
+        out.push_str("}}");
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Fill `template` from `inputs` and `outputs` (step outputs by step id).
 ///
 /// Inserted text is never expanded again. A step output is cut at 32 KB and
