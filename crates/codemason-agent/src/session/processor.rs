@@ -2690,6 +2690,70 @@ impl SessionProcessor {
         lease
     }
 
+    /// Whether `working_dir`'s project runs any plugin JavaScript. Opens the
+    /// project's host when needed, without waiting for the plugins to load.
+    #[must_use]
+    pub fn has_plugin_host(&self, working_dir: &std::path::Path) -> bool {
+        let _lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts.has_host(working_dir)
+    }
+
+    /// The slash commands the plugins of `working_dir`'s project handle in
+    /// JavaScript, each with its plugin's id (spec `plugins` FR-031). Empty until
+    /// the plugins have loaded.
+    #[must_use]
+    pub fn running_plugin_commands(
+        &self,
+        working_dir: &std::path::Path,
+    ) -> Vec<(String, codemason_plugins::PluginCommandDef)> {
+        self.plugin_hosts.commands(working_dir)
+    }
+
+    /// Runs a plugin's JavaScript slash command and waits for its text, loading
+    /// the project's plugins first when needed (spec `plugins` FR-031). The time
+    /// limit is `plugins.max_execution_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session that is shown what the plugin reports.
+    /// * `working_dir` - that session's working directory.
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `name` - the command's own name, without a namespace.
+    /// * `args` - the text typed after the command.
+    ///
+    /// # Returns
+    ///
+    /// The text the command returned, which may be empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the plugin is not loaded or the command fails.
+    pub async fn run_plugin_command(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        plugin_id: &str,
+        name: &str,
+        args: &str,
+    ) -> anyhow::Result<String> {
+        // Not `plugins_ready`: a turn of this session may be running, and it
+        // keeps the tool definitions it started with.
+        let _lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts
+            .loaded(working_dir, session_id, &self.event_bus)
+            .await;
+        self.plugin_hosts
+            .run_command(
+                working_dir,
+                plugin_id,
+                name,
+                args,
+                session_id,
+                &self.event_bus,
+            )
+            .await
+    }
+
     /// Makes every open project adopt a change to the installed or enabled
     /// plugins (spec `plugins` FR-011, FR-012). Returns at once; the next turn
     /// waits for the change.

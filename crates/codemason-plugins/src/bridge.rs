@@ -50,6 +50,15 @@ fn enabled_manifests(dirs: &StoreDirs) -> Vec<ParsedManifest> {
         .collect()
 }
 
+/// The ids of the enabled plugins in the stores described by `dirs`.
+#[must_use]
+pub fn enabled_plugin_ids(dirs: &StoreDirs) -> std::collections::BTreeSet<String> {
+    enabled_manifests(dirs)
+        .into_iter()
+        .map(|parsed| parsed.descriptor.id)
+        .collect()
+}
+
 /// Resolve the skill directories contributed by the enabled plugins in the
 /// stores described by `dirs` (FR-029 skills bridge).
 ///

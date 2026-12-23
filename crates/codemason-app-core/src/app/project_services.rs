@@ -162,6 +162,7 @@ impl App {
         let old_root = root_of(old_directory);
         let new_root = root_of(&self.cwd_path);
         if old_root == new_root {
+            self.follow_plugin_directory();
             return;
         }
         let parked = ProjectServices {
@@ -182,7 +183,7 @@ impl App {
         self.spec_manager = Some(Arc::new(codemason_specs::SpecManager::new(
             self.cwd_path.join("specs"),
         )));
-        self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
+        self.resolve_plugin_commands();
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         for diagnostic in self.reload_custom_agents() {
             self.push_log_no_agent(LogLevel::Warn, format!("[agents] {diagnostic}"));

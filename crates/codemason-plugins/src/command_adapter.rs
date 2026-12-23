@@ -179,39 +179,73 @@ impl PluginManager {
         registry_name: &str,
         args: &str,
     ) -> (Result<String, PluginError>, bool) {
-        let Some((plugin_id, command_name)) = self.find_command(registry_name) else {
-            return (
+        match self.find_command(registry_name) {
+            Some((plugin_id, command_name)) => {
+                self.execute_plugin_command(&plugin_id, &command_name, args)
+            }
+            None => (
                 Err(PluginError::UnknownPlugin(registry_name.to_string())),
                 false,
-            );
+            ),
+        }
+    }
+
+    /// Invoke `command_name` of the plugin `plugin_id`; see
+    /// [`PluginManager::execute_command`]. A command surface that registered the
+    /// command under a namespaced trigger (FR-031) knows it by these two names.
+    ///
+    /// # Arguments
+    ///
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `command_name` - the command's own name.
+    /// * `args` - the text typed after the trigger.
+    ///
+    /// # Returns
+    ///
+    /// The command's text, and whether this call tripped the auto-unload
+    /// threshold. A plugin that is not loaded, or has no such command, is an
+    /// error that does not count as a failure of the plugin.
+    pub fn execute_plugin_command(
+        &mut self,
+        plugin_id: &str,
+        command_name: &str,
+        args: &str,
+    ) -> (Result<String, PluginError>, bool) {
+        let refused = |detail: String| {
+            let plugin = plugin_id.to_string();
+            (Err(PluginError::Script { plugin, detail }), false)
+        };
+        let Some(loaded) = self.get(plugin_id) else {
+            return refused(format!("plugin '{plugin_id}' is not loaded"));
+        };
+        if loaded.state != LifecycleState::Loaded {
+            let cause = loaded.error.as_deref().unwrap_or("unknown cause");
+            return refused(format!("plugin '{plugin_id}' is not loaded: {cause}"));
+        }
+        let Some(def) = loaded
+            .commands
+            .iter()
+            .find(|def| def.decl.name == command_name)
+        else {
+            return refused(format!(
+                "plugin '{plugin_id}' has no command '{command_name}'"
+            ));
         };
 
         // A prompt command has no JavaScript handler: its body is the rendered
         // result. Returning the body here keeps the TUI dispatch uniform - the
         // session decides whether to show it or inject it into the agent (FR-031).
-        if let Some(body) = self.prompt_for(registry_name) {
-            return (
-                Ok(substitute_command_args(
-                    &body,
-                    args,
-                    &plugin_id,
-                    &command_name,
-                )),
-                false,
-            );
+        if let Some(body) = def.prompt() {
+            let text = substitute_command_args(body, args, plugin_id, command_name);
+            return (Ok(text), false);
         }
 
-        let context_result = self
-            .get(&plugin_id)
-            .and_then(|loaded| loaded.context())
-            .ok_or_else(|| PluginError::Script {
-                plugin: plugin_id.clone(),
-                detail: format!("plugin '{plugin_id}' is not loaded"),
-            });
-        let outcome = context_result
-            .and_then(|context| dispatch_command_sandbox(context, &plugin_id, &command_name, args));
+        let Some(context) = loaded.context() else {
+            return refused(format!("plugin '{plugin_id}' has no JavaScript to run"));
+        };
+        let outcome = dispatch_command_sandbox(context, plugin_id, command_name, args);
 
-        let unloaded = self.record_tool_outcome(&plugin_id, outcome.is_ok());
+        let unloaded = self.record_tool_outcome(plugin_id, outcome.is_ok());
         (outcome, unloaded)
     }
 

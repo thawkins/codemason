@@ -535,6 +535,82 @@ fn session_execute_tool_deregisters_an_auto_unloaded_plugin() {
     assert!(surface.tools.contains("plugin_broken_boom"));
 }
 
+/// A command is called on the plugin that owns it, even when another plugin has
+/// one of the same name, and repeated failures unload the plugin.
+#[test]
+fn session_execute_command_calls_the_named_plugin() {
+    let tree = TempTree::new("command-owner");
+    write_plugin(
+        &tree,
+        "alpha",
+        r#"codemason.register_command({ name: "go", description: "d", handler: function(a){ return "alpha " + a; } });"#,
+    );
+    write_plugin(
+        &tree,
+        "beta",
+        r#"
+codemason.register_command({ name: "stop", description: "d", handler: function(){ throw new Error("boom"); } });
+codemason.register_tool({ name: "t", description: "d", handler: function(){ return "t"; } });"#,
+    );
+    set_ledger_enabled(&tree, "alpha", true);
+    set_ledger_enabled(&tree, "beta", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    let text = session
+        .execute_command("alpha", "go", "x y", &mut surface)
+        .0
+        .expect("alpha's command");
+    assert_eq!(text, "alpha x y");
+    let wrong_owner = session
+        .execute_command("beta", "go", "", &mut surface)
+        .0
+        .expect_err("beta has no such command");
+    assert!(
+        wrong_owner.to_string().contains("no command 'go'"),
+        "{wrong_owner}"
+    );
+
+    let mut unloaded = false;
+    for _ in 0..codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        assert!(!unloaded, "unloaded too early");
+        let (result, now) = session.execute_command("beta", "stop", "", &mut surface);
+        assert!(result.expect_err("throws").to_string().contains("boom"));
+        unloaded = now;
+    }
+    assert!(unloaded);
+    assert!(surface.tools.is_empty(), "the plugin's tools go too");
+    let gone = session
+        .execute_command("beta", "stop", "", &mut surface)
+        .0
+        .expect_err("unloaded");
+    assert!(gone.to_string().contains("auto-unload"), "{gone}");
+}
+
+/// Calling a declared command of a plugin without JavaScript is refused, and not
+/// held against the plugin.
+#[test]
+fn session_execute_command_without_javascript_is_no_failure() {
+    let tree = TempTree::new("command-no-js");
+    let dir = tree.store().join("inert");
+    std::fs::create_dir_all(&dir).expect("plugin dir");
+    std::fs::write(
+        dir.join("codex-plugin.json"),
+        r#"{ "id": "inert", "name": "inert", "version": "1.0.0", "commands": [{ "name": "x", "description": "d" }] }"#,
+    )
+    .expect("manifest");
+    set_ledger_enabled(&tree, "inert", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    for _ in 0..=codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        let (result, unloaded) = session.execute_command("inert", "x", "", &mut surface);
+        let error = result.expect_err("nothing to run").to_string();
+        assert!(error.contains("no JavaScript to run"), "{error}");
+        assert!(!unloaded);
+    }
+}
+
 /// Draining a plugin's output returns each entry once.
 #[test]
 fn host_calls_are_drained_once() {

@@ -35,8 +35,12 @@
   and stay in the project the plugin belongs to.
   Adding, removing, enabling or disabling a plugin applies to every open
   project without a restart. A plugin that comes with a cloned repository still
-  does nothing until you enable it. Slash commands that a plugin defines in
-  JavaScript cannot be run from a session yet.
+  does nothing until you enable it.
+- Slash commands that a plugin defines in JavaScript run in the app. They used
+  to print that they need the plugin host. The command runs in the background
+  and its result appears in the session that ran it, without starting an agent
+  turn. Commands that a plugin registers only while its code runs, with no entry
+  in its manifest, now appear in the `/` menu and in `/help` as well.
 
 ### Changed
 

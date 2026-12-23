@@ -419,9 +419,40 @@ impl crate::app::App {
     /// The plugin JavaScript running in every open project follows the change as
     /// well (FR-011, FR-012).
     pub fn refresh_plugin_command_surface(&mut self) {
-        self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
+        self.resolve_plugin_commands();
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         self.cached_skill_registry = None;
         self.session_processor.sync_plugin_hosts();
+    }
+
+    /// Runs and lists the plugins of `cwd_path` after it changed. Plugin stores go
+    /// by directory, so two directories of one repository can differ.
+    pub(crate) fn follow_plugin_directory(&mut self) {
+        self.session_processor.open_plugin_host(&self.cwd_path);
+        self.resolve_plugin_commands();
+    }
+
+    /// Re-reads the focused project's plugin commands from the installed plugins
+    /// and from the ones that are running.
+    pub(crate) fn resolve_plugin_commands(&mut self) {
+        self.running_plugin_commands = self
+            .session_processor
+            .running_plugin_commands(&self.cwd_path);
+        self.plugin_commands = crate::app::state::plugin_commands_with_running(
+            &self.cwd_path,
+            &self.running_plugin_commands,
+        );
+    }
+
+    /// Adopts commands that plugins registered, or withdrew, since the last look
+    /// (spec `plugins` FR-031). Plugins load in the background, so a command that
+    /// exists only in a plugin's JavaScript turns up after the project opened.
+    pub(crate) fn adopt_running_plugin_commands(&mut self) {
+        let running = self
+            .session_processor
+            .running_plugin_commands(&self.cwd_path);
+        if running != self.running_plugin_commands {
+            self.resolve_plugin_commands();
+        }
     }
 }

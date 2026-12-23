@@ -766,3 +766,150 @@ async fn test_plugin_host_reinstall_updates_the_lazy_definition() {
         held.parameters
     );
 }
+
+const COMMANDER: &str = r#"
+let runs = 0;
+codemason.register_command({ name: "count", description: "Counts", handler: function(a){ runs += 1; codemason.message.info("counting"); return a + " #" + runs; } });
+codemason.register_command({ name: "fail", description: "Fails", handler: function(){ throw new Error("no luck"); } });
+"#;
+
+/// A command runs in its project's host and keeps the plugin's state; what the
+/// handler says goes to the session that ran it.
+#[tokio::test]
+async fn test_plugin_host_runs_a_command() {
+    let env = Env::new("command");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "commander", COMMANDER);
+    env.set_enabled("commander", &dir, true);
+    let processor = processor(None, PluginsConfig::default());
+    let mut events = processor.event_bus.subscribe();
+
+    // Not opened before: the command itself starts the host and waits for it.
+    for expected in ["ada #1", "ada #2"] {
+        let text = processor
+            .run_plugin_command("s1", &project, "commander", "count", "ada")
+            .await
+            .expect("command");
+        assert_eq!(text, expected);
+    }
+    assert_eq!(
+        notices(&mut events),
+        ["[commander] counting", "[commander] counting"]
+    );
+
+    let names: Vec<String> = processor
+        .running_plugin_commands(&project)
+        .into_iter()
+        .map(|(id, def)| format!("{id}:{}", def.decl.name))
+        .collect();
+    assert_eq!(names, ["commander:count", "commander:fail"]);
+    let other = env.project("b");
+    assert_eq!(processor.running_plugin_commands(&other), []);
+}
+
+/// Failing commands unload their plugin like failing tools, and say so once.
+#[tokio::test]
+async fn test_plugin_host_command_failures_unload_the_plugin() {
+    let env = Env::new("command-fails");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "commander", COMMANDER);
+    env.set_enabled("commander", &dir, true);
+    let processor = processor(None, PluginsConfig::default());
+    let mut events = processor.event_bus.subscribe();
+
+    for _ in 0..codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        let error = processor
+            .run_plugin_command("s1", &project, "commander", "fail", "")
+            .await
+            .expect_err("handler throws");
+        assert!(error.to_string().contains("no luck"), "{error}");
+    }
+
+    assert_eq!(
+        notices(&mut events),
+        ["Plugin command '/fail' failed too often, so its plugin was unloaded."]
+    );
+    assert_eq!(processor.running_plugin_commands(&project), []);
+    let error = processor
+        .run_plugin_command("s1", &project, "commander", "count", "")
+        .await
+        .expect_err("unloaded");
+    assert!(error.to_string().contains("auto-unload"), "{error}");
+}
+
+/// A command past the time limit fails, and the next one works.
+#[tokio::test]
+async fn test_plugin_host_command_obeys_the_time_limit() {
+    let env = Env::new("command-slow");
+    let project = env.project("a");
+    let dir = write_plugin(
+        &project_store(&project),
+        "slow",
+        r#"codemason.register_command({ name: "go", description: "d", handler: function(a){ while (a === "spin") {} return "ok"; } });"#,
+    );
+    env.set_enabled("slow", &dir, true);
+    let processor = processor(
+        None,
+        PluginsConfig {
+            max_execution_ms: 200,
+            ..PluginsConfig::default()
+        },
+    );
+
+    let run = |args: &'static str| processor.run_plugin_command("s1", &project, "slow", "go", args);
+    run("spin").await.expect_err("over the limit");
+    assert_eq!(run("").await.expect("next command"), "ok");
+}
+
+/// A plugin that only has prompt commands does not keep a JavaScript plugin with
+/// a command of the same name from loading.
+#[tokio::test]
+async fn test_plugin_host_prompt_command_does_not_block_a_plugin() {
+    let env = Env::new("command-prompt-name");
+    let project = env.project("a");
+    let store = project_store(&project);
+    let prompts = store.join("alpha");
+    std::fs::create_dir_all(prompts.join("commands")).expect("commands dir");
+    std::fs::create_dir_all(prompts.join(".claude-plugin")).expect("manifest dir");
+    std::fs::write(
+        prompts.join(".claude-plugin/plugin.json"),
+        r#"{ "name": "alpha", "version": "1.0.0" }"#,
+    )
+    .expect("manifest");
+    std::fs::write(prompts.join("commands/count.md"), "Count.").expect("prompt");
+    let commander = write_plugin(&store, "commander", COMMANDER);
+    env.set_enabled("alpha", &prompts, true);
+    env.set_enabled("commander", &commander, true);
+    let processor = processor(None, PluginsConfig::default());
+
+    let text = processor
+        .run_plugin_command("s1", &project, "commander", "count", "ada")
+        .await
+        .expect("command");
+    assert_eq!(text, "ada #1");
+}
+
+/// A disabled plugin's commands leave the list at once, also while its host is
+/// still running them.
+#[tokio::test]
+async fn test_plugin_host_disabled_commands_are_not_listed() {
+    let env = Env::new("command-disabled");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "commander", COMMANDER);
+    env.set_enabled("commander", &dir, true);
+    let processor = processor(None, PluginsConfig::default());
+    processor.plugins_ready("s1", &project).await;
+    let running = processor.running_plugin_commands(&project);
+    let listed = || {
+        codemason_agent::plugin::plugin_commands_with_running(
+            &project,
+            &Default::default(),
+            &running,
+        )
+        .len()
+    };
+    assert_eq!(listed(), 2);
+
+    env.set_enabled("commander", &dir, false);
+    assert_eq!(listed(), 0);
+}

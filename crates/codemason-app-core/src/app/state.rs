@@ -1001,6 +1001,16 @@ fn builtin_and_skill_triggers(working_dir: &std::path::Path) -> BTreeSet<String>
 pub fn plugin_commands_for_surface(
     working_dir: &std::path::Path,
 ) -> Vec<codemason_agent::plugin::PluginCommand> {
+    plugin_commands_with_running(working_dir, &[])
+}
+
+/// [`plugin_commands_for_surface`] plus the commands the `running` plugins
+/// registered in JavaScript.
+#[must_use]
+pub fn plugin_commands_with_running(
+    working_dir: &std::path::Path,
+    running: &[RunningPluginCommand],
+) -> Vec<codemason_agent::plugin::PluginCommand> {
     let mut existing = builtin_and_skill_triggers(working_dir);
     existing.extend(
         codemason_agent::user_command::load_user_commands(working_dir, &existing)
@@ -1008,8 +1018,11 @@ pub fn plugin_commands_for_surface(
             .into_iter()
             .map(|c| c.name),
     );
-    codemason_agent::plugin::plugin_commands(working_dir, &existing)
+    codemason_agent::plugin::plugin_commands_with_running(working_dir, &existing, running)
 }
+
+/// A slash command a running plugin handles in JavaScript, with the plugin's id.
+pub type RunningPluginCommand = (String, codemason_plugins::PluginCommandDef);
 
 /// Resolve the user-defined slash commands (`commands/*.md`) for the current
 /// session. A file whose name is already a built-in command or a
@@ -4000,10 +4013,12 @@ pub struct App {
     /// for every character. The working directory and skill directories do
     /// not change at runtime.
     pub cached_skill_registry: Option<codemason_agent::skill::SkillRegistry>,
-    /// Slash commands contributed by enabled plugins (FR-031), resolved once at
-    /// startup. Prompt commands carry their body; inline commands (`prompt: None`)
-    /// require the live plugin sandbox and are listed but not dispatchable here.
+    /// Slash commands contributed by enabled plugins (FR-031). Prompt commands
+    /// carry their body; inline commands (`prompt: None`) run in the project's
+    /// plugin host.
     pub plugin_commands: Vec<codemason_agent::plugin::PluginCommand>,
+    /// The running plugins' commands `plugin_commands` was resolved with.
+    pub(crate) running_plugin_commands: Vec<RunningPluginCommand>,
     /// Slash commands defined by `commands/*.md` files in the user-global
     /// config directory and the project's `.codemason/` directory.
     pub user_commands: Vec<codemason_agent::user_command::UserCommand>,
