@@ -23,7 +23,9 @@ byte-identical.
 - Several open workflows at once, and recovering unsaved changes after a crash.
 - New step types, and any change to the file format.
 
-It must never lose a person's text: not in the file, not on disk, not in the editor.
+It must never lose a person's text without asking. The one exception is the app ending
+in a way that cannot ask: a crash, Ctrl+C or a stop signal in the terminal, or the
+system logging out. Unsaved changes are lost then.
 
 ## Approaches
 
@@ -33,7 +35,7 @@ comes first. The other choices are proposals that this document asks to approve.
 | Question | Choice | Not chosen |
 | --- | --- | --- |
 | How a file is changed | Find the edited value in the text and replace only that part, with a small scanner in `codemason-workflow` | Write the whole file again: reorders steps and adds `limits`. Keep the key order with a `serde_json` feature: still loses the formatting, and changes every crate. A JSON-editing crate: a new dependency for a few operations |
-| Where it lives | Its own tab in the centre, beside the chat, because it needs width. It can be moved like any pane | Inside the Workflow pane: a run could not be watched while editing |
+| Where it lives | Its own pane in the centre, to the right of the chat, with both visible. It can be moved, widened or floated | A tab over the chat: hides the chat, and the chat pane would have to start accepting tabs, which changes it for everyone. Inside the Workflow pane: a run could not be watched while editing |
 | How it is drawn | The live view's `Scene`, cards and link routing, shared by both | A second canvas |
 
 ## Behaviour
@@ -63,7 +65,9 @@ made in the focused session's folder. A new workflow starts without steps.
 
 - Add a step from the palette. It gets a free id such as `agent-1`. An agent step
   takes the first role; when there is none, a role `worker` with agent `general` is
-  added in the same edit.
+  added in the same edit. A check starts as an agent check, with a role in the same
+  way. Changing a check between agent and command removes the prompt or the command
+  of the other form, as one undo step.
 - Drag a card to move it. Drag from a named exit to a card to link them. Delete
   removes the selected step or link.
 - Renaming a step also changes links, `repeat.from`, `layout` and
@@ -85,28 +89,33 @@ go back past a save.
 panel links and unlinks with an exit and a target, and keys move the selected card.
 A key typed in the editor never reaches the chat's prompt.
 
-**Problems.** The same `validate` as `run`, plus the check that each role's agent
-exists, after every edit. A problem is shown by icon and text on its step, in full in
+**Problems.** The same checks as `run`, after every edit: `validate`, that each role's
+agent exists, and that `name` equals the file name. A wrong `name`, usual after copying
+a file by hand, comes with a button that sets it to the file name. A problem is shown by icon and text on its step, in full in
 the settings, and in the count at the top. A workflow with errors can be saved, but
 not run. Warnings do not block a run.
 
 **Saving**
 
 - The file is replaced in one operation and keeps its access permissions, line
-  endings and byte-order mark. A symbolic link stays a link; its target is changed.
+  endings and byte-order mark. A symbolic link stays a link and its
+  target is changed, but only when the target is inside the same workflows folder. Any
+  other link is refused, because a repository could use one to redirect a write.
+- A read-only file is not replaced. The save is refused and says why.
 - If the file on disk is no longer the one that was opened, or was deleted, nothing
   is written. The editor shows the difference and offers `Overwrite`,
   `Load from disk` and `Cancel`.
 - A failed save keeps the changes and says why.
-- Closing the tab, opening another workflow and quitting the app ask first when there
+- Closing the pane, opening another workflow and quitting the app ask first when there
   are unsaved changes: `Save`, `Discard`, `Cancel`.
 
 **Running**
 
 - `Run` is available when everything is saved, there are no errors, and the focused
   session's folder finds this same file under this name.
-- It first shows the agents, commands and warnings, as `/workflow run` does, and a
-  field for each input. Pressing `Start` there is the consent.
+- A dialog first lists the agents, commands and warnings, with a field for each input.
+  Nothing starts until `Start` is pressed there; that is the consent. (`/workflow run`
+  lists the same things, but only once it has started.)
 - What starts is exactly the text on screen. If the file changed on disk, it does
   not start, and the save question above is shown.
 - The run opens in the Workflow pane.
@@ -120,7 +129,7 @@ File text is drawn literally, as in the live view: no Markdown, links or images.
 | `codemason-workflow` | `edit`: pure operations from a text to a new text. No I/O |
 | `codemason-agent` | Finding a file to edit, reading it with its path, creating and saving it with the conflict check |
 | `codemason-app-core` | The open document: text, saved text, undo, selection, problems, and `/workflow edit` and `new` |
-| `codemason-gui` | The editor tab, its dialogs, and the canvas shared with the live view |
+| `codemason-gui` | The editor pane, its dialogs, and the canvas shared with the live view |
 
 **Safety net for edits.** Each operation also makes its change on the parsed
 `Workflow`. The new text must parse to exactly that value; if not, the edit is
@@ -146,7 +155,8 @@ Each is its own commit, with a test that fails without the fix.
   only its part. Random edits on random files always satisfy the safety net.
 - **References:** renaming updates every one, and leaves similar text alone.
 - **Undo:** any sequence of edits, undone, gives back the exact text.
-- **Saving:** a changed, deleted, read-only and linked file; permissions are kept.
+- **Saving:** a file that changed, was deleted, is read-only, or is a link inside or
+  outside the folder; permissions are kept.
 - **Running:** refused for unsaved changes, errors, another folder and a file changed
   on disk.
 - **Pane, with `egui_kittest`:** build a workflow by keyboard only, from `new` to
