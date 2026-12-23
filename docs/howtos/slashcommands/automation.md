@@ -88,7 +88,9 @@ A job with one time (`at ...`) runs once overall, with or without `directory`.
 ## When a job runs
 
 - **Once per due time.** The next time is stored in the database. If several apps
-  and servers are open, one of them starts the job.
+  and servers are open, one of them starts the job. The exception is a repeating job
+  without `directory`: it runs once in each folder an app or server was started in.
+  Set `directory` to have it run once.
 - **After a restart** the stored time still counts. A time that passed while
   nothing was open is made up for by one run at the next start. A repeating job
   then goes on with its interval, however many times it missed.

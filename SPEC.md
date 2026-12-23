@@ -7647,7 +7647,9 @@ added again with the same text does not run.
 **The claim** is one write transaction (`Storage::claim_scheduled_timer`). It checks
 that the timer still has the due time and text the engine read, looks for a live run
 of the job in the same folder, records the run and moves the timer on. If the check
-fails, another process has the job. A due time therefore starts at most once.
+fails, another process has the job. A due time of a timer therefore starts at most
+once. A repeating job without `directory` has a timer for each launch folder (19F.3),
+so it runs once in each.
 
 | Start | While a scheduled or manual run is live | While a webhook run is live |
 | ----- | --------------------------------------- | --------------------------- |
@@ -7688,8 +7690,9 @@ folder that does not exist ends the run as `error`.
 **Agent.** Each run gets a new session of kind `scheduled_run`, which the session
 lists leave out. `AgentManager::spawn_in_session` starts the agent with the config of
 the job's folder, or that of the process when the folder has no
-`.codemason/codemason.json`. An unknown agent ends the run as `error`. The time limit of background agents (`experimental.background_agent_timeout`) applies,
-their number limit does not.
+`.codemason/codemason.json`. An unknown agent ends the run as `error`. The time
+limit of background agents (`experimental.background_agent_timeout`) applies, their
+number limit does not.
 
 **Backend (FR-033).** The selected descriptor is a per-session override
 (`scheduled/backend.rs`, `register_session_backend`), installed before the agent

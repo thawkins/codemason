@@ -55,13 +55,19 @@
   history of automations and the sessions of those runs, archived ones included, are
   removed and cannot be brought back. All other sessions stay, and so do the
   automations in your config.
-  One with a single past time (`at ...`) that is still in your config runs once
-  more, because nothing remembers that it ran; remove it before you upgrade.
+  - Close every older app and server before the first start. An older one that is
+    still open can no longer record automation runs, and an older version that opens
+    the database again creates the old table again.
+  - Remove a one-time automation (`at ...`) that has already run before you upgrade,
+    because nothing remembers that it ran. One with a past date runs at the first
+    start, and `at 5pm` runs at the next 5pm.
 - Automations run on a new engine that the app, `cdmn serve` and the shell share. A
   due time is stored in the database and starts one run, even with several windows
-  and servers open. A time that passed while nothing was open is made up for by one
-  run at the next start. A run whose app or server was closed is listed as an error
-  with the reason `interrupted`.
+  and servers open. The exception is a repeating automation without `directory`: it
+  runs once in each folder an app or server was started in. Set `directory` to have
+  it run once. A time that passed while nothing was open is made up for by one run at
+  the next start. A run whose app or server was closed is listed as an error with the
+  reason `interrupted`.
 - `cdmn automation run <id>` runs the job, prints the reply and exits with 0, or 1
   when the run failed. It used to record a failure and start nothing. An unknown id
   now exits with 2.

@@ -980,8 +980,9 @@ per-project state lives in `.codemason/`. Start with
 - **Automations** — jobs that run an agent on a schedule, for a webhook or by
   hand (spec `openhands` FR-013, FR-014, FR-018, FR-033). Each due time starts
   one run, however many windows and servers are open, and survives a restart. A
-  job runs in its own folder (`directory`) with that folder's config, and only in
-  its configured execution backend. A public webhook ingress
+  repeating job without `directory` runs once in each folder an app or server was
+  started in; set `directory` to have it run once, in that folder and with its
+  config. A run uses only the job's configured execution backend. A public webhook ingress
   (`POST /auto/<id>`) starts a run with the request body as context. Every run is
   kept with its trigger, times, outcome, reason, backend and output, and can
   notify Slack/GitHub/Linear/Notion/a generic webhook. Managed through

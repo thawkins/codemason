@@ -3082,8 +3082,11 @@ Good to know:
 
 - `directory` is the folder the job works in. Without it, that is the folder the app
   or server was started in.
-- Each due time starts one run, even with several windows and servers open. A time
-  you missed because nothing was open is made up for by one run at the next start.
+- Each due time starts one run, even with several windows and servers open. The
+  exception is a repeating job without `directory`: it runs once in each folder an
+  app or server was started in. Set `directory` to have it run once.
+- A time you missed because nothing was open is made up for by one run at the next
+  start.
 - A scheduled run is skipped while the previous one is still going.
 - The app applies a config change by itself. Restart `cdmn serve` after changing a
   job, or it may keep running the old version.

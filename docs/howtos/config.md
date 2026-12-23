@@ -1821,6 +1821,8 @@ channel, repository, or database id). A target with no `url` is inert.
 
 What to expect from a job:
 
+- A repeating job without `directory` runs once in each folder an app or server was
+  started in. Set `directory` to have it run once.
 - Its next time is stored in the database and survives a restart. A time that
   passed while nothing was open is made up for by one run at the next start.
 - A run obeys the time limit of background agents

@@ -4,6 +4,8 @@
 //! The engine's loop looks for due jobs at every tick. When a job is due is
 //! stored in the database, where several engines can share it: each due time is
 //! claimed there, so one engine starts it, and it survives a restart.
+//! A repeating job without a folder of its own has a timer, and so a run, for
+//! each folder an engine was launched in.
 //!
 //! Engines may work with different configs, since a server keeps the one it was
 //! started with. An engine therefore writes a timer only when the job's schedule
