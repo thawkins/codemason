@@ -50,6 +50,7 @@ pub fn validate(workflow: &Workflow) -> Vec<Issue> {
     check_names(workflow, &mut issues);
     check_limits_and_timeouts(workflow, &mut issues);
     check_steps(workflow, &mut issues);
+    check_empty_text(workflow, &mut issues);
     check_links(workflow, &mut issues);
     check_templates(workflow, &mut issues);
     match find_cycle(workflow) {
@@ -170,6 +171,28 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A blank prompt, command or message is a warning, so existing files still run.
+fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
+    for (id, step) in &wf.steps {
+        let (field, text) = match step {
+            Step::Agent { prompt, .. } => ("prompt", Some(prompt)),
+            Step::Command { run, .. } => ("run", Some(run)),
+            Step::Approval { message } => ("message", Some(message)),
+            Step::Check { prompt, run, .. } => match run {
+                Some(run) => ("run", Some(run)),
+                None => ("prompt", prompt.as_ref()),
+            },
+        };
+        if text.is_some_and(|text| text.trim().is_empty()) {
+            issues.push(Issue {
+                step: Some(id.clone()),
+                severity: Severity::Warning,
+                message: format!("{field} is empty"),
+            });
         }
     }
 }

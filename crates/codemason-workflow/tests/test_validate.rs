@@ -398,3 +398,44 @@ fn link_from_unknown_step_is_reported_on_its_target() {
         assert_eq!(found[0].step.as_deref(), step, "{i:?}");
     }
 }
+
+#[test]
+fn empty_text_is_a_warning() {
+    // One step each, so no other warning can appear. `\\n\\t` is JSON escaping.
+    for text in ["", "  \\n\\t "] {
+        for (step, message) in [
+            (
+                format!(r#"{{"type":"agent","role":"r","prompt":"{text}"}}"#),
+                "prompt is empty",
+            ),
+            (
+                format!(r#"{{"type":"command","run":"{text}"}}"#),
+                "run is empty",
+            ),
+            (
+                format!(r#"{{"type":"check","role":"r","prompt":"{text}"}}"#),
+                "prompt is empty",
+            ),
+            (
+                format!(r#"{{"type":"check","run":"{text}"}}"#),
+                "run is empty",
+            ),
+            (
+                format!(r#"{{"type":"approval","message":"{text}"}}"#),
+                "message is empty",
+            ),
+        ] {
+            let i = run(&format!(r#""s":{step}"#), "");
+            let expected = Issue {
+                step: Some("s".into()),
+                severity: Severity::Warning,
+                message: message.into(),
+            };
+            assert_eq!(i, [expected], "{step}");
+        }
+    }
+    // A role check without a prompt is already an error.
+    let i = run(r#""s":{"type":"check","role":"r"}"#, "");
+    assert_eq!(i.len(), 1, "{i:?}");
+    assert_eq!(i[0].severity, Severity::Error, "{i:?}");
+}
