@@ -1,7 +1,7 @@
 # Scheduled Jobs - Design
 
 Date: 2026-12-23
-Status: draft, waiting for approval.
+Status: approved by the user on 2026-12-23.
 
 Decided by the user on 2026-12-23:
 
@@ -325,7 +325,7 @@ The third adds one command page, `docs/howtos/slashcommands/scheduled.md`.
 - Existing tests of behaviour this design keeps are ported with their assertions. The
   ones dropped are named in the pull request.
 
-## My calls, not yet confirmed by you
+## My calls, approved with the design
 
 1. A manual run is refused while a scheduled or manual run of that job is live.
 2. A config job missed while everything was closed runs once at the next start.
