@@ -100,6 +100,45 @@ pub fn chip(
     )
 }
 
+/// Draw an assist chip that fits `max_width`, cutting its label with an
+/// ellipsis when the label would make it wider. The accessible name stays the
+/// whole label.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `label` - the chip's text, also its accessible name.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response.
+pub fn chip_capped(ui: &mut egui::Ui, palette: &Palette, label: &str, max_width: f32) -> Response {
+    draw(
+        ui,
+        palette,
+        ChipKind::Assist,
+        None,
+        label,
+        HEIGHT,
+        PADDING,
+        Sense::click(),
+        Some(max_width),
+        None,
+    )
+}
+
+/// The width [`chip_capped`] gives `label`, in points, for a row that has to
+/// know whether the chip still fits.
+#[must_use]
+pub(crate) fn capped_width(ui: &egui::Ui, label: &str, max_width: f32) -> f32 {
+    // Measuring only: no pixel is painted, so no colour is needed.
+    let colour = egui::Color32::TRANSPARENT;
+    let text = text_galley(ui, label, label_large(ui.ctx()), colour);
+    (PADDING + text.size().x + PADDING).min(max_width)
+}
+
 /// Draw a dense chip: [`chip`] at [`DENSE_HEIGHT`] with tighter padding.
 ///
 /// A dense chip is click-only: it never takes the keyboard focus, because

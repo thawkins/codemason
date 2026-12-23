@@ -19,7 +19,7 @@
 
 use egui::{Id, Key, Layout, Vec2};
 
-use super::chip::{ChipKind, chip};
+use super::chip::{capped_width, chip_capped};
 use super::icon_button::{IconButtonKind, icon_button_inline};
 use super::text_field::outlined_text_field_with_id;
 use crate::icons::Icon;
@@ -65,6 +65,24 @@ fn commit(values: &mut Vec<String>, text: &str) -> bool {
     added
 }
 
+/// The egui memory slot of what is being typed into the chip input `id`.
+fn draft_id(id: Id) -> Id {
+    id.with("draft")
+}
+
+/// Forget what was being typed into the chip input `id`, for a form that opens
+/// again.
+pub fn clear_draft(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<String>(draft_id(id)));
+}
+
+/// Add what is being typed into the chip input `id` to `values`, for a form
+/// that is accepted while the field still holds the keyboard.
+pub fn commit_draft(ctx: &egui::Context, id: Id, values: &mut Vec<String>) {
+    let draft = ctx.data_mut(|d| d.remove_temp::<String>(draft_id(id)));
+    commit(values, &draft.unwrap_or_default());
+}
+
 /// Draw a chip input: the values as removable chips over a text field that
 /// adds more (see the module docs).
 ///
@@ -88,33 +106,68 @@ pub fn chip_input(
     values: &mut Vec<String>,
     supporting: Option<&str>,
 ) -> bool {
+    chip_input_checked(ui, palette, id, label, values, supporting, false)
+}
+
+/// [`chip_input`] whose field can be in the error state, for values that are
+/// refused together, such as too many of them.
+///
+/// The arguments and the returned value are those of [`chip_input`], with:
+///
+/// * `error` - whether the field is in the error state; `supporting` then says
+///   why.
+pub fn chip_input_checked(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    values: &mut Vec<String>,
+    supporting: Option<&str>,
+    error: bool,
+) -> bool {
     let mut changed = false;
     if !values.is_empty() {
         let mut remove = None;
+        // A chip and its remove button never pass the edge of the row.
+        let widest = ui.available_width() - ROW_BUTTON_WIDTH;
         ui.horizontal_wrapped(|ui| {
             for (index, value) in values.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    chip(ui, palette, ChipKind::Assist, None, value);
-                    let name = remove_label(value);
-                    let kind = IconButtonKind::Standard;
-                    if icon_button_inline(ui, palette, kind, Icon::Cross, &name, None).clicked() {
-                        remove = Some(index);
-                    }
-                });
+                // A nested row does not wrap by itself: its width is known only
+                // once it is drawn.
+                let needed = capped_width(ui, value, widest) + ROW_BUTTON_WIDTH;
+                if index > 0 && ui.available_size_before_wrap().x < needed {
+                    ui.end_row();
+                }
+                // One height for all, or each is centred lower than the last.
+                let size = Vec2::new(needed, super::chip::HEIGHT);
+                ui.allocate_ui_with_layout(
+                    size,
+                    Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        chip_capped(ui, palette, value, widest);
+                        let name = remove_label(value);
+                        let kind = IconButtonKind::Standard;
+                        if icon_button_inline(ui, palette, kind, Icon::Cross, &name, None).clicked()
+                        {
+                            remove = Some(index);
+                        }
+                    },
+                );
             }
         });
         if let Some(index) = remove {
             values.remove(index);
             changed = true;
         }
-        ui.add_space(space::XS);
+        // The field's label sits on its border, so it needs room above it.
+        ui.add_space(space::SM);
     }
-    let draft_id = id.with("draft");
+    let draft_id = draft_id(id);
     let mut draft: String = ui.data_mut(|d| d.get_temp(draft_id)).unwrap_or_default();
     let was_empty = draft.is_empty();
     let response =
-        outlined_text_field_with_id(ui, palette, id, label, &mut draft, supporting, false);
+        outlined_text_field_with_id(ui, palette, id, label, &mut draft, supporting, error);
     let enter = ui.input(|i| i.key_pressed(Key::Enter));
     if response.lost_focus() {
         // Enter, Tab or a click elsewhere: what was typed becomes chips, so a

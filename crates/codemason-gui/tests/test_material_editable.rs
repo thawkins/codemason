@@ -51,6 +51,38 @@ fn test_material_chip_input_commits_on_comma_and_enter() {
     assert_eq!(harness.state().len(), 2);
 }
 
+/// Chips go on to the next row at the end of one, and a name longer than a row
+/// is cut, so neither pushes the field or what is around it wider.
+#[test]
+fn test_material_chip_input_wraps_and_caps_its_chips() {
+    let mut values: Vec<String> = (1..=14).map(|n| format!("Kettle {n}")).collect();
+    values.push("a very long name ".repeat(20).trim().to_string());
+    let mut harness = chip_harness(values.clone());
+    harness.set_size(egui::vec2(420.0, 600.0));
+    harness.run();
+    let field = harness
+        .get_by_role_and_label(Role::TextInput, "Tags")
+        .rect();
+    let mut rows = Vec::new();
+    // The harness draws in 420 points with a margin of 8.
+    for value in &values {
+        let chip = harness.get_by_label(value).rect();
+        let remove = harness.get_by_label(&remove_label(value)).rect();
+        assert!(chip.left() >= 7.5, "{value}: {chip:?}");
+        assert!(remove.right() <= 412.5, "{value}: {remove:?}");
+        assert!(chip.right() <= remove.left() + 0.5, "{value}");
+        rows.push(chip.top());
+    }
+    rows.dedup();
+    assert!(rows.len() > 3 && rows.is_sorted(), "{rows:?}");
+    // Chips of one row are level, so a row's place occurs once.
+    assert!(
+        rows.windows(2).all(|pair| pair[1] - pair[0] > 30.0),
+        "{rows:?}"
+    );
+    assert!(field.right() <= 412.5, "{field:?}");
+}
+
 #[test]
 fn test_material_chip_input_removes_by_button_and_backspace() {
     let mut harness = chip_harness(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
