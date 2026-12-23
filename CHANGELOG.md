@@ -36,8 +36,9 @@
   `type` other than `report` for now instead of running a report.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
-  tracker. The report's saved pages become its first edition, and the same run
-  writes a newsletter with what changed since. Every edition links to the
+  tracker. The report's own pages become its first edition, read in full while
+  the project's source vault has them and else from the texts saved with the
+  report. The same run writes a newsletter with what changed since. Every edition links to the
   report. `--property` names what to watch and `--no-review` skips the review.
   A run that is stopped or fails leaves the report as it was.
 - Research: schedules alert on what each type finds. A tracker's alert shows the

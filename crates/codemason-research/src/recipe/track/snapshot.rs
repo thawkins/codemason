@@ -124,6 +124,10 @@ pub struct StartedFrom {
     pub date: String,
     /// The report's file name in the item's folder.
     pub file: String,
+    /// At least one of its pages was read from the text in `sources/`, which
+    /// can be a model's summary, and not in full.
+    #[serde(default)]
+    pub saved_texts: bool,
 }
 
 /// Where the snapshot of item `name` for `edition` is.

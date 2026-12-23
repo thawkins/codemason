@@ -249,16 +249,18 @@ skip the pause that reviews it.
 ```
 
 1. You agree what to watch, as on a tracker's first run.
-2. The items are read from the report's own pages in `sources/`. Nothing is
-   searched or fetched, and neither the depth's item limit nor `--age` applies.
+2. The items are read from the report's own pages. Nothing is searched or
+   fetched, and neither the depth's item limit nor `--age` applies.
    `SNAPSHOT-<report date>.json` keeps them.
 3. The run searches as usual and writes a newsletter with what is different
-   from the report. It can list an item as Added because the saved texts did not
-   state it plainly, and says so.
+   from the report. It can list an item as Added because the report's pages did
+   not state it plainly, and says so.
 
-A report made with a model saves the model's summary of each page in `sources/`
-instead of the page's own words. The quotes of the first edition are then from
-those summaries.
+The full page texts come from the project's source vault, which keeps a page
+for 30 days. When the vault no longer has a page, or has only another capture
+of it, the text in `sources/` is read. For a report made with a model that text
+is a summary, so the first newsletter then says that some quotes can be a
+summary's words. Convert a report soon to have its pages read in full.
 
 - The report stays beside the tracker's files, and every edition links to it.
   When the report is of the same day, it is first copied to
@@ -269,7 +271,7 @@ those summaries.
   the run's log names them.
 - Until the newsletter is written the item stays a report. A run that is
   stopped or fails leaves the report and its command as they were.
-- A report without saved web page text, or whose pages name nothing to track, is
+- A report without any web page text, or whose pages name nothing to track, is
   refused: start a tracker under a new name. No other type can be changed.
 
 **Which file does a read command open?** Every read surface resolves the report

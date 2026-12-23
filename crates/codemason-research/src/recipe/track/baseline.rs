@@ -1,15 +1,19 @@
 //! A finished report as the first edition of a tracker.
 //!
-//! The items are read from the texts of the report's own web pages in
-//! `sources/`. A report made with a model has its summaries there in place of
-//! the pages' own words, and the files do not say which they hold. Nothing is searched or fetched, and the snapshot has the day of
-//! the report. The run then goes on as a second edition does.
+//! The items are read from the full texts of the report's own web pages, which
+//! the project's source vault keeps for some time. Where it has not got the
+//! capture that the report was made from, the text in `sources/` is read. That
+//! one is a model's summary of the page when the report was made with a model,
+//! and the file does not say so. Nothing is searched or fetched, and the
+//! snapshot has the day of the report. The run then goes on as a second edition
+//! does.
 //!
 //! The item stays a report until that edition is finished. [`Before`] holds
 //! every file the run writes over, so that one that fails or is stopped while
 //! writing puts them back.
 //!
-//! Depends on [`crate::cluster`] for which saved pages are the report's.
+//! Depends on [`crate::cluster`] for which saved pages are the report's, and on
+//! [`crate::source_vault`] for their full texts.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +35,9 @@ use crate::recipe::kind::{ResearchKind, type_change_refusal};
 use crate::recipe::markdown::web_address;
 use crate::recipe::model::RecipeError;
 use crate::research_name::ResearchName;
+use crate::session::{open_project_vault, project_root_for};
 use crate::source::Source;
+use crate::source_vault::SourceVault;
 use crate::status::ResearchStatus;
 
 /// The finished report that a run turns into a tracker.
@@ -94,10 +100,14 @@ impl ReportOnDisk {
     }
 
     /// What the snapshots say of it.
-    pub(super) fn started_from(&self) -> StartedFrom {
+    ///
+    /// # Arguments
+    /// * `saved_texts` - see [`StartedFrom::saved_texts`].
+    pub(super) fn started_from(&self, saved_texts: bool) -> StartedFrom {
         StartedFrom {
             date: self.date.clone(),
             file: self.file.clone(),
+            saved_texts,
         }
     }
 
@@ -110,58 +120,105 @@ impl ReportOnDisk {
     }
 }
 
-/// The report's own web pages, from the texts saved in `sources/`, in the order
-/// of its references. A page without a saved text is left out.
+/// The report's own web pages.
+#[derive(Default)]
+pub(super) struct ReportPages {
+    /// The pages with a text, in the order of the report's references.
+    pub(super) pages: Vec<Source>,
+    /// At least one has the text saved in `sources/`, which can be a summary.
+    pub(super) saved_texts: bool,
+}
+
+/// The report's own web pages, with the texts that the source vault or
+/// `sources/` has of them. A page without a file or a text is left out.
+///
+/// A vault that cannot be read is logged, and the texts in `sources/` are used.
 ///
 /// # Errors
-/// [`RecipeError::NoReportText`] when none is left, and [`RecipeError::Io`]
+/// [`RecipeError::NoReportText`] when no page is left, and [`RecipeError::Io`]
 /// when the folder cannot be read.
-pub(super) async fn saved_pages(
+pub(super) async fn report_pages(
     root: &Path,
     name: &ResearchName,
-) -> Result<Vec<Source>, RecipeError> {
+) -> Result<ReportPages, RecipeError> {
+    let vault = open_project_vault(project_root_for(root)).await;
     let (root, name) = (root.to_path_buf(), name.clone());
-    let read = move || -> Result<Vec<Source>, ResearchIoError> {
+    let read = move || -> Result<ReportPages, ResearchIoError> {
         let folder = ResearchIo::sources_dir(&root, &name);
+        let mut found = ReportPages::default();
         if !folder.is_dir() {
-            return Ok(Vec::new());
+            return Ok(found);
         }
-        let mut pages = Vec::new();
         for listed in listed_web_sources(&root, &name)? {
-            pages.extend(saved_page(&std::fs::read_to_string(
-                folder.join(listed.file),
-            )?));
+            let file = std::fs::read_to_string(folder.join(listed.file))?;
+            let Some((mut page, captured)) = saved_page(&file) else {
+                continue;
+            };
+            let full = vault
+                .as_deref()
+                .and_then(|vault| full_text(vault, page.path_or_url(), captured?));
+            let in_full = full.is_some();
+            if let (Source::Web { body, .. }, Some(full)) = (&mut page, full) {
+                *body = full;
+            }
+            if page.body().is_some_and(|body| !body.is_empty()) {
+                found.saved_texts |= !in_full;
+                found.pages.push(page);
+            }
         }
-        Ok(pages)
+        Ok(found)
     };
-    let pages = tokio::task::spawn_blocking(read).await;
-    let pages = pages.unwrap_or_else(|e| Err(ResearchIoError::Io(std::io::Error::other(e))));
-    let pages = pages.map_err(ResearchError::from)?;
-    if pages.is_empty() {
+    let found = tokio::task::spawn_blocking(read).await;
+    let found = found.unwrap_or_else(|e| Err(ResearchIoError::Io(std::io::Error::other(e))));
+    let found = found.map_err(ResearchError::from)?;
+    if found.pages.is_empty() {
         return Err(RecipeError::NoReportText);
     }
-    Ok(pages)
+    if found.saved_texts {
+        tracing::warn!("research: not every page of the report is in the source vault");
+    }
+    Ok(found)
+}
+
+/// The text that `vault` has of the page `url` as captured at `captured`, or
+/// `None` when it has no text or only another capture's.
+///
+/// The two times must be the same, without a tolerance. The gatherer reads the
+/// clock once for a capture and gives that time to the source and to the vault,
+/// for a searched page and for a `--from-url` one, and a page it takes from the
+/// vault keeps the vault's time. Both are written with all their digits. So any
+/// difference means another fetch of the page. A later one can hold news from
+/// after the report, which would then not be reported as added. An earlier one,
+/// which the vault keeps for a day when the page is fetched again, is not what
+/// the report was made from either.
+fn full_text(vault: &SourceVault, url: &str, captured: DateTime<Utc>) -> Option<String> {
+    let kept = vault.find_by_url(url).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "research: a page cannot be looked up in the source vault");
+        None
+    })?;
+    let text = kept.body_text.trim();
+    (kept.fetch_timestamp == captured && !text.is_empty()).then(|| text.to_string())
 }
 
 /// The page in the text of a `sources/web-<n>.md`, as
 /// [`render_supporting_file`](crate::document::render_supporting_file) writes
-/// it, or `None` when it has no address or no text.
-fn saved_page(file: &str) -> Option<Source> {
+/// it, and when it was captured, if that can be read. `None` when it is no such
+/// file or has no web address. The page's body is empty when it has no text.
+fn saved_page(file: &str) -> Option<(Source, Option<DateTime<Utc>>)> {
     let (header, body) = file.split_once("\n```text\n")?;
     let body = body.trim_end().strip_suffix("```")?.trim();
-    if body.is_empty() || body == NO_BODY {
-        return None;
-    }
+    let body = if body == NO_BODY { "" } else { body };
     // The first line of a kind counts: a page's title comes after the address,
     // and could hold a line that looks like one.
     let value = |key: &str| header.lines().find_map(|line| line.strip_prefix(key));
     let day = |key: &str| -> Option<DateTime<Utc>> { value(key)?.trim().parse().ok() };
+    let captured = day("- Captured (UTC): ");
     let url = uncloak_url(value("- URL: ")?.trim());
     web_address(&url)?;
-    Some(Source::Web {
+    let page = Source::Web {
         url,
         title: value("- Title: ").unwrap_or_default().trim().to_string(),
-        captured_at: day("- Captured (UTC): ").unwrap_or_else(Utc::now),
+        captured_at: captured.unwrap_or_else(Utc::now),
         published_at: day("- Published (UTC): "),
         body_path: PathBuf::from("sources/web-01.md"),
         body: body.to_string(),
@@ -174,7 +231,8 @@ fn saved_page(file: &str) -> Option<Source> {
         language: None,
         author: None,
         oa_recovery: None,
-    })
+    };
+    Some((page, captured))
 }
 
 /// How the editions name the report of `from`.
@@ -197,6 +255,7 @@ pub(super) fn origin(
     Origin {
         day: parse_day(&from.date),
         file: there.then(|| from.file.clone()),
+        saved_texts: from.saved_texts,
         compared: previous.run == 1 && previous.date == from.date,
     }
 }

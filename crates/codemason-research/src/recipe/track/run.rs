@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use chrono::{DateTime, NaiveTime, Utc};
 
-use super::baseline::{Before, keep_copy, origin, saved_pages};
+use super::baseline::{Before, ReportPages, keep_copy, origin, report_pages};
 use super::extract::{Reader, Reading, Unquoted, reading_notes, unquoted_section};
 use super::merge::{Merge, merge_titles, merges_section, new_titles, other_wordings};
 use super::recheck::{Rechecker, WebClock};
@@ -153,7 +153,7 @@ struct Tracker<'a> {
     first: bool,
     /// The report's pages, when this run reads the last snapshot from them.
     /// That snapshot is then not saved yet.
-    report_pages: Vec<Source>,
+    from_report: ReportPages,
 }
 
 /// What a run learns on its way, for its files.
@@ -233,9 +233,9 @@ impl<'a> Tracker<'a> {
             saved = None;
         }
         let mut date = dated_stamp(ctx.started);
-        let mut report_pages = Vec::new();
+        let mut from_report = ReportPages::default();
         if report.is_some() {
-            report_pages = saved_pages(ctx.root(), name).await?;
+            from_report = report_pages(ctx.root(), name).await?;
         }
         if let Some(report) = &ctx.report {
             // Also when the clock went back since the report.
@@ -275,7 +275,7 @@ impl<'a> Tracker<'a> {
             previous,
             edition,
             first: new && report.is_none(),
-            report_pages,
+            from_report,
         })
     }
 
@@ -294,7 +294,9 @@ impl<'a> Tracker<'a> {
             return Ok(());
         };
         self.card.start(stage);
-        let matched = self.find_items(&self.report_pages, stage, learned).await?;
+        let matched = self
+            .find_items(&self.from_report.pages, stage, learned)
+            .await?;
         if new_titles(&matched).is_empty() {
             // Agreed for a tracker that this item cannot become.
             let plan = ResearchIo::item_dir(ctx.root(), &ctx.item.name).join(PLAN_FILE);
@@ -304,7 +306,7 @@ impl<'a> Tracker<'a> {
             return Err(RecipeError::NoReportItems);
         }
         self.previous.edition = report.edition();
-        self.previous.started_from = Some(report.started_from());
+        self.previous.started_from = Some(report.started_from(self.from_report.saved_texts));
         let no_checks = BTreeMap::new();
         let edition = report.edition();
         let (first, _) = compare(&self.previous, matched, no_checks, usize::MAX, edition);
@@ -522,7 +524,7 @@ impl<'a> Tracker<'a> {
         let totals = self.log.totals();
         let notes = self.all_notes(&learned, &totals);
         let window = ctx.web.age_window();
-        let pages = learned.pages.iter().chain(&self.report_pages);
+        let pages = learned.pages.iter().chain(&self.from_report.pages);
         let item = written_item(ctx, &totals, &snapshot, pages);
 
         // A report that this run writes over is copied first, and the editions
@@ -577,7 +579,7 @@ impl<'a> Tracker<'a> {
             None => files.write().await?,
             Some(report) => {
                 let conversion = Conversion {
-                    first: (!self.report_pages.is_empty()).then_some(previous),
+                    first: (!self.from_report.pages.is_empty()).then_some(previous),
                     copy: copy.map(|copy| (report.file.clone(), copy)),
                 };
                 conversion.write(files).await?

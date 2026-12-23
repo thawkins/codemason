@@ -45,6 +45,8 @@ pub struct Origin {
     /// The report's file to link to, beside the edition. It must be a plain
     /// name that needs no escaping. `None` gives the line without a link.
     pub file: Option<String>,
+    /// Some of the report's pages were read from texts that can be summaries.
+    pub saved_texts: bool,
     /// The edition is compared with the report itself, not with a later one.
     pub compared: bool,
 }
@@ -275,8 +277,8 @@ pub fn render_update(
 
     let quiet =
         changes.added.is_empty() && changes.changed.is_empty() && changes.removed.is_empty();
-    let report_day = extras.origin.filter(|origin| origin.compared);
-    let report_day = report_day.and_then(|origin| origin.day).map(day_text);
+    let compared = extras.origin.filter(|origin| origin.compared);
+    let report_day = compared.and_then(|origin| origin.day).map(day_text);
     let summary = if let Some(day) = &report_day {
         let since = if quiet {
             "No changes since then"
@@ -331,12 +333,17 @@ pub fn render_update(
         n => put(&mut out, format_args!("{n} other items are unchanged.\n\n")),
     }
     let gap = window.and_then(|window| unsearched_days(from, to, window));
-    let caution = report_day.map(|_| {
-        "An item can be listed as Added because the texts saved with the report, which can be \
-         summaries of its pages, did not state it plainly, not because it is new."
+    let plainly = compared.map(|_| {
+        "An item can be listed as Added because the report's pages did not state it plainly, not \
+         because it is new."
             .to_string()
     });
-    let notes = caution.into_iter().chain(gap);
+    let summary = compared.filter(|origin| origin.saved_texts).map(|_| {
+        "Some of the report's pages were no longer kept in full, so the texts saved with the \
+         report were read. A quote from these can be a summary's words, not the page's."
+            .to_string()
+    });
+    let notes = plainly.into_iter().chain(summary).chain(gap);
     let notes = notes.chain(extras.notes.iter().cloned());
     let notes: Vec<String> = notes.map(|note| cited.text(&note)).collect();
     if !notes.is_empty() {

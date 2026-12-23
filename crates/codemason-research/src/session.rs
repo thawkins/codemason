@@ -2237,7 +2237,7 @@ fn researcher_web_settings(
 /// Opening is a SQLite open, a migration and a prune of old files, all
 /// blocking I/O, so it runs on the blocking pool rather than the async
 /// worker (R-19).
-async fn open_project_vault(project_root: &std::path::Path) -> Option<Arc<SourceVault>> {
+pub(crate) async fn open_project_vault(project_root: &std::path::Path) -> Option<Arc<SourceVault>> {
     let project_root = project_root.to_path_buf();
     let opened = tokio::task::spawn_blocking(move || SourceVault::open_project(&project_root))
         .await
@@ -2393,7 +2393,7 @@ fn select_top_relevance_sources(sources: &[Source], cap: usize) -> Vec<Source> {
 }
 
 /// Compute the project root from the `research/` root (its parent).
-fn project_root_for(research_root: &Path) -> &Path {
+pub(crate) fn project_root_for(research_root: &Path) -> &Path {
     research_root.parent().unwrap_or(research_root)
 }
 
