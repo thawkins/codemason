@@ -1757,8 +1757,8 @@ JSON object (FR-011). Both paths preserve the permission checks (FR-038).
 ### 7.39 `automation`
 
 Automation service configuration (spec `openhands` FR-013, FR-014, FR-018,
-FR-033). Absent by default; the service is inert unless a present block sets
-`enabled: true`.
+FR-033). Absent by default, which leaves the service inert; a present block is
+on unless it sets `enabled: false`.
 
 ```jsonc
 {
@@ -1792,7 +1792,7 @@ FR-033). Absent by default; the service is inert unless a present block sets
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `true` (only when the block is present) | Master switch. An **absent** block leaves the service inert; `Config::automation_enabled` reads presence. |
+| `enabled` | `bool` | `true` (only when the block is present) | Master switch. An **absent** block leaves the service inert and starts no scheduler. |
 | `run_history_cap` | `usize` | `500` | Run-history records retained per automation; older records are pruned. |
 | `scheduler_tick_secs` | `u64` | `30` | Scheduler tick interval in seconds. |
 | `output_dir` | `Option<PathBuf>` | `None` | Override for the run-output directory (default `<working_dir>/log/automation/`). |

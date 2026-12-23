@@ -7590,8 +7590,9 @@ cron schedule grammar rather than replacing either (assumption A6).
 
 An automation is declared under the `automation` block in `codemason.json`
 (`crates/codemason-config/src/automation.rs`, `AutomationConfig`). The service is
-inert unless the block sets `enabled: true` (`Config::automation_enabled`), so a
-project that never opted in starts no scheduler and accepts no webhook. Each
+inert when the block is absent or sets `enabled: false`; a block that omits
+`enabled` is on (`Config::automation_enabled`). A user who never added the block
+starts no scheduler and accepts no webhook. Each
 `AutomationDefinition` carries an id, an agent, a prompt template (with
 `{{payload}}` substituted at run time), a trigger, a backend, and optional
 dispatch targets:

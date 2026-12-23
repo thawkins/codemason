@@ -29,7 +29,7 @@ an environment variable to a URL of its choosing.
 ```jsonc
 {
   "automation": {
-    "enabled": true,           // master switch; absence leaves the service inert
+    "enabled": true,           // master switch, on when omitted; no block leaves the service inert
     "run_history_cap": 500,    // run records retained per automation
     "scheduler_tick_secs": 30, // scheduler tick interval
     "automations": [
@@ -54,9 +54,9 @@ an environment variable to a URL of its choosing.
 }
 ```
 
-The service is inert unless `automation.enabled` is explicitly `true` on a
-present `automation` block, so a project that never opted in starts no scheduler
-and accepts no webhook.
+The service is on when the `automation` block is present, unless it sets
+`enabled: false`. Without the block it is inert: no scheduler starts and no
+webhook is accepted.
 
 Dispatch targets name the environment variable their credential is read from
 (`token_env`); the value is never stored in the config (FR-035). Supported kinds

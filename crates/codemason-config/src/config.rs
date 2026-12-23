@@ -3052,9 +3052,10 @@ impl Config {
     /// Whether the automation service is enabled (spec `openhands` FR-013,
     /// FR-014, FR-033).
     ///
-    /// `true` only when an explicit `automation` block sets `enabled: true`.
-    /// An absent block leaves the service switched off, so a project that never
-    /// opted in runs no scheduler and accepts no webhooks.
+    /// `true` when an `automation` block is present and does not set
+    /// `enabled: false`; a block that omits `enabled` is on. An absent block
+    /// leaves the service switched off, so a user who never opted in runs no
+    /// scheduler and accepts no webhooks.
     #[must_use]
     pub fn automation_enabled(&self) -> bool {
         self.automation

@@ -2490,9 +2490,11 @@ async fn serve(
     // takes ownership of it.
     let automation_config = {
         let guard = config.read().await;
-        guard.automation_config()
+        guard
+            .automation_enabled()
+            .then(|| guard.automation_config())
     };
-    let _automation_scheduler = if automation_config.is_enabled() {
+    let _automation_scheduler = if let Some(automation_config) = automation_config {
         let service = Arc::new(codemason_agent::automation::AutomationService::new(
             Arc::clone(&session_processor),
             automation_config,

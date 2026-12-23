@@ -88,6 +88,11 @@
 
 ### Fixed
 
+- No automation scheduler runs when the config has no `automation` block. The app
+  and `cdmn serve` used to start one that checked an empty list every 30
+  seconds. The docs now agree on the switch: a block that is present is on
+  unless it sets `enabled: false`; several pages wrongly said it needed
+  `enabled: true`.
 - An automation scheduled once (`at <time>`) started again on every scheduler
   tick after its time had passed, 30 seconds apart by default, and again after
   each restart. It now runs once.

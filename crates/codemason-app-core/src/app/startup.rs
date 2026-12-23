@@ -331,14 +331,11 @@ impl super::App {
             Arc::clone(&self.session_processor),
         ));
 
-        let automation_config = self
-            .session_processor
-            .load_config_cached()
-            .automation_config();
-        self.automation_scheduler = if automation_config.is_enabled() {
+        let config = self.session_processor.load_config_cached();
+        self.automation_scheduler = if config.automation_enabled() {
             let service = Arc::new(codemason_agent::automation::AutomationService::new(
                 Arc::clone(&self.session_processor),
-                automation_config,
+                config.automation_config(),
                 cwd,
             ));
             Some(service.spawn_scheduler())

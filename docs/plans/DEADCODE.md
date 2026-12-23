@@ -141,12 +141,11 @@ Progress:
   - `has_unknown_execution_backend`: meant to let a caller warn about a
     mistyped `execution_backend`; nothing shows that warning. Wire it up or
     delete it.
-  - `automation_enabled`: SPEC.md and `docs/howtos/config.md` say automation
-    is off unless an `automation` block sets `enabled: true`, and this
-    function implements that. Production ignores it: `automation_config()`
-    defaults the switch to on (`automation.rs`). Harmless today (no block
-    means no automations), but spec and code disagree; decide which is right
-    before deleting the function.
+  Resolved, wired:
+  - `automation_enabled`: automation is on when an `automation` block is
+    present and does not set `enabled: false`. The app and `cdmn serve` now
+    ask this function before starting the scheduler, so no block means no
+    scheduler, and the docs say the same.
 - `codemason-storage`: done. Removed `ActivityLog::next_seq`,
   `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
   use `read_run`/`last_seq`), and the background-task writers

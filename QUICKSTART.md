@@ -3075,8 +3075,8 @@ set `automation`):
 }
 ```
 
-The service starts only when `automation.enabled` is `true`; an absent block
-leaves it inert.
+The service is on when the block is present, unless it sets `enabled: false`; an
+absent block leaves it inert.
 
 ### GUI and CLI
 
