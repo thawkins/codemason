@@ -75,9 +75,9 @@ pub struct WorkflowEditor {
     next: Option<Next>,
     /// Save once the task is done, because that was asked meanwhile.
     save_again: bool,
-    /// The file is known not to hold what was last saved or opened, so the
-    /// document can be the only copy.
-    differs: bool,
+    /// The file is not known to hold what was last saved or opened: it was found
+    /// different, or a save failed. The document can be the only copy.
+    maybe_only_copy: bool,
     /// What the person agreed to lose by quitting.
     discarded: Option<(String, BTreeMap<Field, Unfinished>)>,
     /// Which file a run would use, as last looked up.
@@ -227,13 +227,13 @@ impl Failure {
 
 impl WorkflowEditor {
     /// Whether leaving the document would lose something, so that the person is
-    /// asked first: there are unsaved changes, or the file was found to be
-    /// deleted or changed, which can make this the only copy.
+    /// asked first: there are unsaved changes, or the file was found deleted or
+    /// changed or a save failed, so that this can be the only copy.
     #[must_use]
     pub fn has_unsaved_changes(&self) -> bool {
         self.document
             .as_ref()
-            .is_some_and(|document| self.differs || document.is_unsaved())
+            .is_some_and(|document| self.maybe_only_copy || document.is_unsaved())
     }
 
     /// Whether quitting has to wait or to ask, also after the confirmation:
@@ -279,7 +279,7 @@ impl WorkflowEditor {
             Failure::Refused(why) => self.refuse(why),
             Failure::Changed { on_disk, diff } => {
                 self.show();
-                self.differs = true;
+                self.maybe_only_copy = true;
                 // `Overwrite` saves the present text.
                 self.save_again = false;
                 self.question = Some(Question::Changed { on_disk, diff });
@@ -595,7 +595,7 @@ impl App {
             return Err(WorkflowError::Parse { path, source }.to_string());
         }
         document.mark_saved(text.to_string());
-        self.workflow_editor.differs = false;
+        self.workflow_editor.maybe_only_copy = false;
         // Nothing was saved, so what was to follow a save does not.
         self.workflow_editor.next = None;
         Ok(())
@@ -687,6 +687,7 @@ impl App {
                 Err(e) => {
                     tracing::error!(error = %e, "a task of the workflow editor died");
                     self.workflow_editor.save_again = false;
+                    self.workflow_editor.maybe_only_copy |= work.kind == WorkKind::Save;
                     let why = "The work stopped unexpectedly. The file may have changed.";
                     self.workflow_editor.refuse(why.to_string());
                 }
@@ -734,10 +735,12 @@ impl App {
             Done::Saved { text, result } => {
                 if let Err(failure) = result {
                     editor.save_again = false;
+                    // Whatever the reason, the file can hold anything now.
+                    editor.maybe_only_copy = true;
                     editor.fail(failure);
                     return;
                 }
-                editor.differs = false;
+                editor.maybe_only_copy = false;
                 if let Some(document) = editor.document.as_mut() {
                     document.mark_saved(text);
                 }
@@ -752,7 +755,7 @@ impl App {
             } => {
                 // The file holds what was loaded, which was the saved text.
                 if result.is_ok() {
-                    editor.differs = false;
+                    editor.maybe_only_copy = false;
                 }
                 let is_current = editor.document.as_ref().is_some_and(|d| d.text() == text);
                 let in_the_way = if folder != self.branch_directory() {

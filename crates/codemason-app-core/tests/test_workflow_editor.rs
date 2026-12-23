@@ -831,6 +831,46 @@ async fn failed_overwrite_still_asks_before_closing() {
 }
 
 #[tokio::test]
+async fn failed_save_without_edits_asks_before_closing() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let text = f.document().text().to_string();
+    f.block_saving();
+    f.app.save_workflow();
+    f.finish().await;
+    assert!(f.error().contains("not a regular file"), "{}", f.error());
+    f.app.close_workflow_editor();
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
+    f.answer(Answer::Cancel);
+
+    // Once a save succeeds there is nothing to ask.
+    std::fs::remove_dir(f.path("flow")).expect("remove");
+    f.write("flow", &text);
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!(f.error(), "");
+    f.app.close_workflow_editor();
+    assert_eq!(f.name(), None);
+}
+
+/// Such a save never starts, but the field itself counts as unsaved.
+#[tokio::test]
+async fn save_refused_for_an_unfinished_field_asks_before_closing() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let unfinished = Unfinished {
+        text: "12x".to_string(),
+        why: "not a number".to_string(),
+    };
+    f.document()
+        .set_unfinished(&timeout_field(), Some(unfinished));
+    f.app.save_workflow();
+    assert!(f.error().contains("Timeout"), "{}", f.error());
+    f.app.close_workflow_editor();
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
+}
+
+#[tokio::test]
 async fn file_that_is_as_expected_again_is_not_asked_about() {
     let mut f = Fixture::new();
     f.open_flow().await;
