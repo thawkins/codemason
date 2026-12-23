@@ -84,7 +84,7 @@ pub enum WorkflowError {
     /// The id given matches more than one run.
     #[error("`{0}` matches more than one run; give more of the id")]
     AmbiguousRun(String),
-    /// The request cannot be done in the run's current state.
+    /// The request cannot be done in the current state of the run or file.
     #[error("{0}")]
     Refused(String),
     /// An unexpected failure, such as storage.
@@ -105,7 +105,7 @@ fn format_issues(issues: &[Issue]) -> String {
 }
 
 /// The nearest ancestor's `.codemason/workflows` folder, if any.
-fn project_dir(working_dir: &Path) -> Option<PathBuf> {
+pub(super) fn project_dir(working_dir: &Path) -> Option<PathBuf> {
     working_dir
         .ancestors()
         .map(|a| a.join(".codemason").join("workflows"))
@@ -208,28 +208,22 @@ fn read_description(path: &Path) -> Result<String, String> {
         .to_owned())
 }
 
-/// Load, parse and check the workflow called `name`.
-///
-/// The project file is used when it exists, otherwise the user's. The name is
-/// checked before any path is built from it.
+/// Find the file of the workflow called `name`: the project's when it exists,
+/// otherwise the user's. The name is checked before any path is built from it.
 ///
 /// # Errors
 ///
-/// [`WorkflowError::InvalidName`], [`WorkflowError::NotFound`],
-/// [`WorkflowError::Io`], [`WorkflowError::Parse`], or
-/// [`WorkflowError::Invalid`] when validation finds errors, the file stem
-/// differs from `name`, or a role names an agent that does not exist.
-pub fn load_workflow(
+/// [`WorkflowError::InvalidName`], [`WorkflowError::NotFound`], or
+/// [`WorkflowError::Io`] when what has that name is not a regular file.
+pub(super) fn find_workflow(
     name: &str,
     working_dir: &Path,
-    config: &Config,
-) -> Result<LoadedWorkflow, WorkflowError> {
+) -> Result<(Scope, PathBuf), WorkflowError> {
     if !is_valid_id(name) {
         return Err(WorkflowError::InvalidName(name.to_owned()));
     }
     let file = format!("{name}.json");
-    let mut found = None;
-    for (_, dir) in search_dirs(working_dir) {
+    for (scope, dir) in search_dirs(working_dir) {
         let candidate = dir.join(&file);
         if !candidate.exists() {
             continue;
@@ -242,42 +236,51 @@ pub fn load_workflow(
                 source: std::io::Error::other("not a regular file"),
             });
         }
-        found = Some(candidate);
-        break;
+        return Ok((scope, candidate));
     }
-    let path = found.ok_or_else(|| WorkflowError::NotFound(name.to_owned()))?;
+    Err(WorkflowError::NotFound(name.to_owned()))
+}
+
+/// Load, parse and check the workflow called `name`.
+///
+/// The project file is used when it exists, otherwise the user's. The name is
+/// checked before any path is built from it.
+///
+/// # Errors
+///
+/// [`WorkflowError::InvalidName`], [`WorkflowError::NotFound`],
+/// [`WorkflowError::Io`], [`WorkflowError::Parse`], or
+/// [`WorkflowError::Invalid`] when [`check`] finds errors.
+pub fn load_workflow(
+    name: &str,
+    working_dir: &Path,
+    config: &Config,
+) -> Result<LoadedWorkflow, WorkflowError> {
+    let (_, path) = find_workflow(name, working_dir)?;
     let source = std::fs::read_to_string(&path).map_err(|source| WorkflowError::Io {
         path: path.clone(),
         source,
     })?;
+    parse_and_check(name, &path, source, working_dir, config)
+}
+
+/// Parse and check `source`, the text of the file `path` of the workflow `name`.
+pub(super) fn parse_and_check(
+    name: &str,
+    path: &Path,
+    source: String,
+    working_dir: &Path,
+    config: &Config,
+) -> Result<LoadedWorkflow, WorkflowError> {
     let workflow = Workflow::parse(&source).map_err(|source| WorkflowError::Parse {
-        path: path.clone(),
+        path: path.to_path_buf(),
         source,
     })?;
-
-    let mut issues = validate(&workflow);
-    if workflow.name != name {
-        issues.push(Issue {
-            step: None,
-            severity: Severity::Error,
-            message: format!(
-                "file name `{name}.json` does not match the workflow name `{}`",
-                workflow.name
-            ),
-        });
-    }
-    for (role, def) in &workflow.roles {
-        if !crate::agent::agent_exists(&def.agent, config, working_dir) {
-            issues.push(Issue {
-                step: None,
-                severity: Severity::Error,
-                message: format!("role `{role}` uses unknown agent `{}`", def.agent),
-            });
-        }
-    }
-    let (errors, warnings): (Vec<Issue>, Vec<Issue>) = issues
-        .into_iter()
-        .partition(|i| i.severity == Severity::Error);
+    let (errors, warnings): (Vec<Issue>, Vec<Issue>) = check(&workflow, name, |agent| {
+        crate::agent::agent_exists(agent, config, working_dir)
+    })
+    .into_iter()
+    .partition(|i| i.severity == Severity::Error);
     if !errors.is_empty() {
         return Err(WorkflowError::Invalid(errors));
     }
@@ -286,4 +289,40 @@ pub fn load_workflow(
         source,
         warnings,
     })
+}
+
+/// The checks of [`load_workflow`] on a parsed workflow, without I/O.
+///
+/// # Arguments
+///
+/// * `workflow` - the workflow to check.
+/// * `file_name` - the name of its file without `.json`.
+/// * `is_agent` - whether an agent of this name exists.
+///
+/// # Returns
+///
+/// What [`validate`] finds, then an error when the workflow is not named like
+/// its file, and one for each role whose agent does not exist.
+pub fn check(workflow: &Workflow, file_name: &str, is_agent: impl Fn(&str) -> bool) -> Vec<Issue> {
+    let mut issues = validate(workflow);
+    if workflow.name != file_name {
+        issues.push(Issue {
+            step: None,
+            severity: Severity::Error,
+            message: format!(
+                "file name `{file_name}.json` does not match the workflow name `{}`",
+                workflow.name
+            ),
+        });
+    }
+    for (role, def) in &workflow.roles {
+        if !is_agent(&def.agent) {
+            issues.push(Issue {
+                step: None,
+                severity: Severity::Error,
+                message: format!("role `{role}` uses unknown agent `{}`", def.agent),
+            });
+        }
+    }
+    issues
 }

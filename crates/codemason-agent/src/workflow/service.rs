@@ -5,7 +5,7 @@
 //! is read from storage, so a service sees the runs of all processes and
 //! several services can work side by side.
 //!
-//! Dependencies: [`super::discovery`] (files), `super::runner` (advancing a
+//! Dependencies: [`super::discovery`] and [`super::files`] (files), `super::runner` (advancing a
 //! run), `super::progress` (rebuilding a run from its records),
 //! `codemason-storage` (run records), `codemason-workflow` (inputs).
 
@@ -24,6 +24,7 @@ use tokio::task::JoinHandle;
 use super::discovery::{
     LoadedWorkflow, WorkflowError, WorkflowInfo, list_workflows, load_workflow,
 };
+use super::files::{self, WorkflowFile};
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
@@ -207,6 +208,69 @@ impl WorkflowService {
             &self.working_dir,
             &self.processor.load_config_cached(),
         )
+    }
+
+    /// Find the workflow called `name` as [`Self::load`] does, and read it.
+    ///
+    /// # Returns
+    ///
+    /// The file and its exact text, which need not be a valid workflow.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::InvalidName`], [`WorkflowError::NotFound`] or
+    /// [`WorkflowError::Io`].
+    pub fn open_file(&self, name: &str) -> Result<(WorkflowFile, String), WorkflowError> {
+        files::open(name, &self.working_dir)
+    }
+
+    /// Where a new workflow called `name` is to be saved: in the nearest
+    /// project's `.codemason/workflows`, or in that folder under this
+    /// service's folder. Writes nothing; [`files::save_file`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::InvalidName`], or [`WorkflowError::Refused`] when the
+    /// name is used there. A user file of that name is no obstacle.
+    pub fn new_file(&self, name: &str) -> Result<WorkflowFile, WorkflowError> {
+        files::new(name, &self.working_dir)
+    }
+
+    /// Load and check `text` for a run, provided that it is what
+    /// [`Self::load`] would run under this name.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Refused`] when the name now leads to another file or
+    /// to none, or when the file does not hold exactly `text`. Otherwise as
+    /// [`load_workflow`].
+    pub fn load_file(
+        &self,
+        file: &WorkflowFile,
+        text: &str,
+    ) -> Result<LoadedWorkflow, WorkflowError> {
+        files::load(
+            file,
+            text,
+            &self.working_dir,
+            &self.processor.load_config_cached(),
+        )
+    }
+
+    /// The names a role can use as its agent, sorted: built-in, configured and
+    /// custom. A custom agent named like a built-in one is `custom:<name>`.
+    ///
+    /// [`crate::agent::agent_exists`] accepts each of them. It also accepts
+    /// `custom:<name>` for every other custom agent, which is not listed twice.
+    pub fn agent_names(&self) -> Vec<String> {
+        let config = self.processor.load_config_cached();
+        let (agents, _) = crate::agent::load_all_agents(&self.working_dir);
+        let names: std::collections::BTreeSet<String> = agents
+            .iter()
+            .map(|agent| agent.name.clone())
+            .chain(config.agent.keys().cloned())
+            .collect();
+        names.into_iter().collect()
     }
 
     /// Start a run.
