@@ -2,14 +2,14 @@
 //! the workflow itself.
 //!
 //! The fields show the document and keep nothing of their own: what a person
-//! does is asked for as a [`Command`]. Text is stored at every press. What the
+//! does is asked for as a `Command`. Text is stored at every press. What the
 //! file cannot hold, such as `12x` for a number, stays in its field with the
 //! reason below it. A name is used on Enter or on leaving its field, because
 //! other parts of the file refer to it.
 //!
 //! Everything here can be reached and used by keyboard. The controls keep their
 //! ids while other parts come and go, and when a step, an input or a role gets
-//! another name, so that the focus stays where it is ([`ids`]).
+//! another name, so that the focus stays where it is (`ids`).
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the document, and
 //! [`crate::material`].

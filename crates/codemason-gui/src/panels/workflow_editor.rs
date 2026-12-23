@@ -8,7 +8,7 @@
 //! and scroll. Without a document the pane is a start screen.
 //!
 //! The pane draws `App::workflow_editor` and changes nothing while it draws:
-//! what a person asks for is collected as [`Command`]s and done afterwards. A
+//! what a person asks for is collected as `Command`s and done afterwards. A
 //! frame reads no file. While a question is open nothing in the pane can be used.
 //!
 //! Only a person's press gives a command. No tool, event or timer may.

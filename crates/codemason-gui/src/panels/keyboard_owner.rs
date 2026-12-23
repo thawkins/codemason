@@ -20,7 +20,7 @@
 //! the rest of the panels.
 //!
 //! What is typed from such a control still goes to the prompt. A pane that is
-//! worked in for longer, as the workflow editor, calls [`register_all_keys`]
+//! worked in for longer, as the workflow editor, calls `register_all_keys`
 //! instead: then nothing that is typed or pasted reaches the prompt.
 
 use egui::{Id, IdSet};

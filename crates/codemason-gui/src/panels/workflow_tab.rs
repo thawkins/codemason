@@ -2,12 +2,12 @@
 //! the workflow editor ([`super::workflow_editor`]) or a run
 //! ([`super::workflow`]).
 //!
-//! Both sides begin with the same [`header`]: what is open, the switch between
+//! Both sides begin with the same `header`: what is open, the switch between
 //! the sides, and the button that closes the open file. It does not scroll away,
 //! so the way to the other side is always in sight. Each side keeps its state
 //! while the other one is shown.
 //!
-//! Who has the keyboard is decided in [`keyboard`], for both sides.
+//! Who has the keyboard is decided in `keyboard`, for both sides.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for what is shown, and
 //! [`crate::material`].

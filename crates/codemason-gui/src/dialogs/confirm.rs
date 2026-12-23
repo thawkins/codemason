@@ -403,7 +403,7 @@ pub fn quit_confirm_body(open: usize, running: usize) -> String {
 /// `CancelQuitApp`) rather than deciding anything here.
 ///
 /// A click counts only when all of it was made with the dialog on the screen:
-/// `Quit` can lie where the button of another question was ([`answer_guard`]).
+/// `Quit` can lie where the button of another question was (`answer_guard`).
 ///
 /// # Arguments
 ///

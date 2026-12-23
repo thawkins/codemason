@@ -16,7 +16,7 @@
 //! One press never answers two questions: a question takes no answer in the
 //! frame in which it comes up, a key that is held down does not count again
 //! ([`drop_held_keys`]), and neither does the second click of a double click
-//! ([`answer_guard`]).
+//! (`answer_guard`).
 //!
 //! What comes from a file is drawn literally and in full: no Markdown, no links,
 //! no images, and characters that could hide something are written out.

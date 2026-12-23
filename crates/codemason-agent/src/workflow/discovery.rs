@@ -301,7 +301,7 @@ pub(super) fn parse_and_check(
 ///
 /// # Returns
 ///
-/// What [`validate`] finds, then an error when the workflow is not named like
+/// What [`validate()`] finds, then an error when the workflow is not named like
 /// its file, and one for each role whose agent does not exist.
 pub fn check(workflow: &Workflow, file_name: &str, is_agent: impl Fn(&str) -> bool) -> Vec<Issue> {
     let mut issues = validate(workflow);
