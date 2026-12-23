@@ -30,6 +30,10 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Starts the built binary without the variables of the developer's shell.
+#[path = "common/bare_cdmn.rs"]
+mod bare_cdmn;
+
 #[path = "test_cli_config_flag.rs"]
 mod test_cli_config_flag;
 

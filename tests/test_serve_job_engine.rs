@@ -9,7 +9,7 @@
 
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use codemason_agent::storage::{RunOwner, Storage};
@@ -86,25 +86,17 @@ impl Fixture {
     }
 
     /// Starts `cdmn serve --addr <addr>`; its stderr goes to a file.
-    fn serve(&self, addr: &str) -> Child {
+    fn serve(&self, addr: &str) -> Server {
         let root = self.root.path();
-        Command::new(env!("CARGO_BIN_EXE_cdmn"))
+        let child = crate::bare_cdmn::bare_cdmn(root)
             .args(["serve", "--addr", addr, "--config"])
             .arg(root.join("trusted.json"))
-            .current_dir(root)
-            .env("HOME", root.join("home"))
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_DATA_HOME", root.join("data"))
-            .env_remove("CODEMASON_TOKEN")
-            .env_remove("CODEMASON_CONFIG")
-            .env_remove("CODEMASON_CONFIG_CONTENT")
-            // Nothing listens there, so a job that starts reaches no model.
-            .env("OLLAMA_HOST", "http://127.0.0.1:1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(root.join("stderr.txt")).expect("stderr file"))
             .spawn()
-            .expect("spawn cdmn serve")
+            .expect("spawn cdmn serve");
+        Server(child)
     }
 
     fn stderr(&self) -> String {
@@ -126,17 +118,25 @@ impl Fixture {
     }
 }
 
-/// Waits until `child` has ended by itself; kills it after [`PATIENCE`].
-fn wait(mut child: Child) -> Option<ExitStatus> {
+/// A running server, killed when the test is done with it or panics.
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Waits until `server` has ended by itself; kills it after [`PATIENCE`].
+fn wait(mut server: Server) -> Option<ExitStatus> {
     let deadline = Instant::now() + PATIENCE;
     while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().expect("try_wait") {
+        if let Some(status) = server.0.try_wait().expect("try_wait") {
             return Some(status);
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     None
 }
 
@@ -165,13 +165,41 @@ fn a_taken_port_uses_up_no_due_job() {
 fn a_server_with_its_port_starts_a_due_job() {
     let fixture = Fixture::new();
     fixture.abandon_a_run();
-    let mut child = fixture.serve("127.0.0.1:0");
+    let server = fixture.serve("127.0.0.1:0");
     let deadline = Instant::now() + PATIENCE;
     while fixture.job() != (1, true) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(server);
     assert_eq!(fixture.job(), (1, true), "stderr: {}", fixture.stderr());
     assert!(fixture.engine_ticked(), "the abandoned run must be closed");
+}
+
+/// The job's agent must not find a provider key or address of the person who
+/// runs the tests. Only the names are read; a failure shows no value.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_server_inherits_no_other_variable() {
+    let fixture = Fixture::new();
+    let server = fixture.serve("127.0.0.1:0");
+    let path = format!("/proc/{}/environ", server.0.id());
+    let deadline = Instant::now() + PATIENCE;
+    let mut names: Vec<String> = Vec::new();
+    // The file is empty until the new program has been loaded.
+    while names.is_empty() && Instant::now() < deadline {
+        names = std::fs::read(&path)
+            .expect("environ")
+            .split(|byte| *byte == 0)
+            .filter_map(|entry| entry.split(|byte| *byte == b'=').next())
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect();
+    }
+    assert!(names.iter().any(|name| name == "HOME"), "{names:?}");
+    for name in &names {
+        assert!(
+            crate::bare_cdmn::ALLOWED.contains(&name.as_str()),
+            "the server inherited `{name}`"
+        );
+    }
 }

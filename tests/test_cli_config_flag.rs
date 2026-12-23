@@ -10,7 +10,7 @@
 //! working directory, so no process-global state is mutated here.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// A per-test scratch root under `target/temp/`, removed on drop.
 fn scratch() -> tempfile::TempDir {
@@ -23,26 +23,17 @@ fn scratch() -> tempfile::TempDir {
 }
 
 /// Write `json` as the `--config` file and run `codemason --config <file> <args>`
-/// from `root` with an isolated home and config directory.
+/// from `root` with an isolated profile and environment.
 fn codemason_with_config(root: &Path, json: &str, args: &[&str]) -> Output {
     let config_file = root.join("custom.json");
     std::fs::write(&config_file, json).expect("config file");
-    let xdg = root.join("xdg");
-    let home = root.join("home");
-    std::fs::create_dir_all(&xdg).expect("xdg dir");
-    std::fs::create_dir_all(&home).expect("home dir");
-    Command::new(env!("CARGO_BIN_EXE_cdmn"))
+    for dir in ["home", "config"] {
+        std::fs::create_dir_all(root.join(dir)).expect("profile dir");
+    }
+    crate::bare_cdmn::bare_cdmn(root)
         .arg("--config")
         .arg(&config_file)
         .args(args)
-        .current_dir(root)
-        .env("XDG_CONFIG_HOME", &xdg)
-        .env("XDG_DATA_HOME", root.join("data"))
-        .env("HOME", &home)
-        .env_remove("CODEMASON_CONFIG")
-        .env_remove("CODEMASON_CONFIG_CONTENT")
-        // Nothing listens there, so the default provider is not usable.
-        .env("OLLAMA_HOST", "http://127.0.0.1:1")
         .output()
         .expect("spawn codemason")
 }
@@ -113,9 +104,8 @@ fn test_cli_config_flag_automation_run_of_an_unknown_id_is_a_usage_error() {
 #[test]
 fn test_cli_config_flag_automation_run_reports_why_it_failed() {
     let dir = scratch();
-    // The agent is pinned to the provider that is not usable, whatever keys
-    // the environment has.
-    let user_config = dir.path().join("xdg/codemason");
+    // The agent is pinned to a provider that is not usable.
+    let user_config = dir.path().join("config/codemason");
     std::fs::create_dir_all(&user_config).expect("user config dir");
     std::fs::write(
         user_config.join("codemason.json"),
