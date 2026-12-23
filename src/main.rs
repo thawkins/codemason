@@ -895,6 +895,9 @@ fn load_and_apply_config(cli: &Cli, startup: &mut StartupTimings) -> Result<Conf
         config_paths = ?config.config_paths,
         "Configuration loaded successfully"
     );
+    if let Some(warning) = config.unknown_execution_backend_warning() {
+        tracing::warn!("{warning}");
+    }
     Ok(config)
 }
 

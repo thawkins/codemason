@@ -1752,9 +1752,9 @@ impl BackendConfig {
 /// { "execution_backend": { "id": "box", "kind": "docker", "image": "...", "workspace": "." } }
 /// ```
 ///
-/// An object entry with an `id` but no `kind` is treated as a selection of a
-/// backend already declared in `backends`; the kind is then resolved from that
-/// entry (T-004) or left unparsed for the caller to report.
+/// A string that is no kind label, or an object with an `id` but no `kind`,
+/// selects the backend declared with that id in `backends`;
+/// [`Config::effective_backend_config`] resolves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ExecutionBackend {
@@ -2949,15 +2949,23 @@ impl Config {
     ///
     /// Resolves the configured [`Config::execution_backend`] value and falls
     /// back to [`ExecutionBackendKind::Local`] when the key is absent or names
-    /// an unknown kind, so an unconfigured or mistyped session always executes
-    /// on the host under the existing security layers rather than failing to
-    /// resolve a backend.
+    /// neither a kind nor the id of a `backends` entry, so an unconfigured or
+    /// mistyped session always executes on the host under the existing security
+    /// layers rather than failing to resolve a backend. The mistyped case is
+    /// reported by [`Config::unknown_execution_backend_warning`].
     #[must_use]
     pub fn effective_execution_backend(&self) -> ExecutionBackendKind {
-        self.execution_backend
-            .as_ref()
-            .and_then(ExecutionBackend::kind)
+        self.resolved_backend_kind()
             .unwrap_or(ExecutionBackendKind::Local)
+    }
+
+    /// The kind [`Config::execution_backend`] resolves to, directly or through
+    /// the `backends` entry it names; `None` when absent or unusable.
+    fn resolved_backend_kind(&self) -> Option<ExecutionBackendKind> {
+        self.execution_backend
+            .as_ref()?
+            .kind()
+            .or_else(|| self.effective_backend_config()?.kind_parsed())
     }
 
     /// This config with the execution backend switched to `kind`, as a
@@ -2977,14 +2985,31 @@ impl Config {
     /// Whether [`Config::execution_backend`] was set to a value that does not
     /// resolve to a known kind.
     ///
-    /// `true` signals a configuration mistake (a typo or a descriptor whose
-    /// `kind` is missing) that the caller should surface; the effective
-    /// backend still resolves safely to `local` (FR-019).
+    /// `true` signals a configuration mistake (a typo, or an id with no usable
+    /// `backends` entry) that the caller should surface with
+    /// [`Config::unknown_execution_backend_warning`]; the effective backend
+    /// still resolves to `local` (FR-019).
     #[must_use]
     pub fn has_unknown_execution_backend(&self) -> bool {
-        self.execution_backend
-            .as_ref()
-            .is_some_and(|value| value.kind().is_none())
+        self.execution_backend.is_some() && self.resolved_backend_kind().is_none()
+    }
+
+    /// A one-line warning for an `execution_backend` that names no usable
+    /// backend, or `None` when the value resolves or is absent.
+    #[must_use]
+    pub fn unknown_execution_backend_warning(&self) -> Option<String> {
+        if !self.has_unknown_execution_backend() {
+            return None;
+        }
+        let value = self.execution_backend.as_ref()?;
+        let name = match (value.label().trim(), value.id()) {
+            ("", Some(id)) => id,
+            (label, _) => label,
+        };
+        Some(format!(
+            "execution_backend `{name}` is not local, docker, podman, remote or the id of a \
+             usable `backends` entry; tools run on the host"
+        ))
     }
 
     /// The configured backend entry, if any (spec `openhands` T-002; FR-001,
@@ -2992,26 +3017,43 @@ impl Config {
     ///
     /// Handles both config spellings: an inline descriptor
     /// ([`ExecutionBackend::Config`]) is returned as-is, while a bare
-    /// `execution_backend: "podman"` label - or an object that names a registered
-    /// entry by `id` with no `kind` - resolves against [`Config::backends`]. The
+    /// `execution_backend: "podman"` label resolves to the first entry of that
+    /// kind in [`Config::backends`]. A string that is no kind label, or an object
+    /// with an `id` and no `kind`, resolves to the entry with that id. The
     /// container backend reads this for the image and workspace it needs to
     /// provision a sandbox (T-002); the backend registry (T-004) reads the same
     /// entries for health and selection.
     ///
     /// Returns `None` when nothing is configured (or a label names an unknown kind
-    /// or an unregistered id), so the caller falls back to the
+    /// and no registered id), so the caller falls back to the
     /// [`local`](ExecutionBackendKind::Local) default (FR-019).
     #[must_use]
     pub fn effective_backend_config(&self) -> Option<&BackendConfig> {
         match self.execution_backend.as_ref()? {
-            ExecutionBackend::Config(descriptor) => Some(descriptor),
-            ExecutionBackend::Kind(label) => {
-                let kind = ExecutionBackendKind::from_label(label)?;
-                self.backends
-                    .iter()
-                    .find(|entry| entry.kind_parsed() == Some(kind))
+            ExecutionBackend::Config(descriptor) if descriptor.kind.trim().is_empty() => {
+                self.backend_by_id(&descriptor.id).or(Some(descriptor))
             }
+            ExecutionBackend::Config(descriptor) => Some(descriptor),
+            ExecutionBackend::Kind(label) => match ExecutionBackendKind::from_label(label) {
+                Some(kind) => self
+                    .backends
+                    .iter()
+                    .find(|entry| entry.kind_parsed() == Some(kind)),
+                None => self.backend_by_id(label),
+            },
         }
+    }
+
+    /// The `backends` entry with `id`, ignoring case and surrounding spaces as
+    /// kind labels and `/backend <id>` do. A blank id matches nothing.
+    fn backend_by_id(&self, id: &str) -> Option<&BackendConfig> {
+        let id = id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        self.backends
+            .iter()
+            .find(|entry| entry.id.trim().eq_ignore_ascii_case(id))
     }
 
     /// Whether the ACP server endpoint is enabled (spec `openhands` FR-022,

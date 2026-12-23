@@ -407,3 +407,36 @@ fn backend_switch_retry_leaves_an_unrelated_status_alone() {
         "a switch that saves clears only its own warning"
     );
 }
+
+// ---------------------------------------------------------------------------
+// An `execution_backend` that names no usable backend
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn panel_warns_about_an_unknown_execution_backend() {
+    let (_guard, _env, _temp) = enter_project(r#"{"execution_backend": "dockerr"}"#);
+    let mut app = support::make_app();
+
+    app.execute_slash_command("/backend").await;
+
+    let panel = app.backend_panel.as_ref().expect("panel must open");
+    let warning = panel.warning.as_deref().expect("the typo is reported");
+    assert!(warning.contains("`dockerr`"), "{warning}");
+}
+
+#[tokio::test]
+async fn selecting_local_replaces_an_unknown_execution_backend() {
+    let (_guard, _env, _temp) = enter_project(r#"{"execution_backend": "dockerr"}"#);
+    let mut app = support::make_app();
+    app.status = "[warn] execution_backend `dockerr` is not usable".to_string();
+
+    // `local` is already in effect, but only as the fallback for the typo.
+    app.execute_slash_command("/backend local").await;
+
+    let saved: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(".config/codemason/codemason.json").expect("read"),
+    )
+    .expect("parse config");
+    assert_eq!(saved["execution_backend"], "local");
+    assert_eq!(app.status, "ready", "the resolved warning is cleared");
+}

@@ -7282,7 +7282,8 @@ trait.
 ### 19D.1 Kinds and defaults
 
 `ExecutionBackendKind` covers `local`, `docker`, `podman`, and `remote`. With no
-`execution_backend` key configured (or an unknown value) the effective kind
+`execution_backend` key configured (or a value that is neither a kind nor the id
+of a `backends` entry, which is warned about, see 19D.6) the effective kind
 resolves to `local`, the host adapter that runs the tool exactly as before
 (FR-019). `local` is a thin pass-through, so selecting it is behaviour-preserving.
 
@@ -7472,7 +7473,11 @@ so the user sees the reasoning.
 
 ### 19D.6 Configuration
 
-The `execution_backend` key accepts a bare label or an inline descriptor, and the
+The `execution_backend` key accepts a bare kind label, the id of a `backends`
+entry (a string, or an object with no `kind`) or an inline descriptor. A value
+that names none of these resolves to `local` and is reported by
+`Config::unknown_execution_backend_warning`: a log warning at startup in every
+mode, a `[warn]` status line in the app and a banner in the `/backend` panel. The
 `backends` array declares the registry entries the switcher (T-005) and the
 container backend read. See §5.2 / `docs/howtos/config.md` §7.36.
 
