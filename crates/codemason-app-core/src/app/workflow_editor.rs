@@ -29,8 +29,27 @@ use super::App;
 use super::workflow_pane::{blocking, continued};
 use crate::app::state::LogLevel;
 use crate::diff_view::{FileDiff, file_diff};
-use crate::workflow_editor::Document;
+use crate::workflow_editor::{Document, Field, Unfinished};
 use crate::workflow_pane::ActionResult;
+
+/// Why Run is refused while the document is saved.
+const SAVING: &str = "The workflow is being saved";
+
+/// Why Run is refused while a run is started.
+const STARTING: &str = "A run is being started";
+
+/// Why a run does not start after the focus went to another folder.
+const OTHER_FOLDER: &str =
+    "Another folder has the focus now, so nothing was started. Press Run again.";
+
+/// Why a run does not start after the text was changed.
+const EDITED: &str = "The workflow has changed, so nothing was started. Press Run again.";
+
+/// What a save says when it takes the place of preparing a run.
+const STOPPED_BY_SAVE: &str = "Saving stopped the start of the run. Press Run again.";
+
+/// What is said when quitting stops a workflow from being opened or run.
+const STOPPED_BY_QUIT: &str = "Asking to quit stopped this. Open or run the workflow again.";
 
 /// The state of the workflow editor.
 #[derive(Debug, Default)]
@@ -54,8 +73,17 @@ pub struct WorkflowEditor {
     work: Option<Work>,
     /// What to do once the document is saved.
     next: Option<Next>,
+    /// Save once the task is done, because that was asked meanwhile.
+    save_again: bool,
+    /// The file is known not to hold what was last saved or opened, so the
+    /// document can be the only copy.
+    differs: bool,
+    /// What the person agreed to lose by quitting.
+    discarded: Option<(String, BTreeMap<Field, Unfinished>)>,
     /// Which file a run would use, as last looked up.
     lookup: Option<Lookup>,
+    /// Look that up again. The last answer counts until then.
+    lookup_again: bool,
     /// The folder that [`Question::Start`] was asked for.
     start_folder: PathBuf,
     /// The sessions of runs that ended while a run was being started.
@@ -122,7 +150,9 @@ pub enum Answer {
 enum WorkKind {
     /// Look up which file a run would use. Not asked for by the person.
     Lookup,
-    /// Read files.
+    /// List the workflows for the start screen.
+    List,
+    /// Open a workflow, or load it for a run.
     Read,
     /// Save the document.
     Save,
@@ -196,6 +226,23 @@ impl Failure {
 }
 
 impl WorkflowEditor {
+    /// Whether leaving the document would lose something, so that the person is
+    /// asked first: there are unsaved changes, or the file was found to be
+    /// deleted or changed, which can make this the only copy.
+    #[must_use]
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|document| self.differs || document.is_unsaved())
+    }
+
+    /// Whether quitting has to wait or to ask, also after the confirmation:
+    /// not when the person chose `Discard` and changed nothing since.
+    pub(super) fn must_ask_to_quit(&self) -> bool {
+        let contents = self.document.as_ref().map(Document::contents);
+        self.is_committed() || (self.has_unsaved_changes() && self.discarded != contents)
+    }
+
     /// Bring the pane to the front, open or not.
     const fn show(&mut self) {
         self.shown = true;
@@ -212,20 +259,29 @@ impl WorkflowEditor {
         matches!(self.working(), Some(WorkKind::Save | WorkKind::Start))
     }
 
-    /// Show why something did not happen, which also ends what was to follow.
-    fn refuse(&mut self, why: String) {
+    /// Show why something did not happen.
+    fn complain(&mut self, why: String) {
         self.show();
         self.error = Some(why);
+    }
+
+    /// Show why something did not happen, which also ends what was to follow.
+    fn refuse(&mut self, why: String) {
+        self.complain(why);
         self.next = None;
     }
 
     /// Show a failure, or ask about it. What was to follow a save follows
-    /// `Overwrite` too.
+    /// `Overwrite` too. What was to follow a start does not: the caller has
+    /// dropped it, because the person has to see that nothing runs.
     fn fail(&mut self, failure: Failure) {
         match failure {
             Failure::Refused(why) => self.refuse(why),
             Failure::Changed { on_disk, diff } => {
                 self.show();
+                self.differs = true;
+                // `Overwrite` saves the present text.
+                self.save_again = false;
                 self.question = Some(Question::Changed { on_disk, diff });
             }
         }
@@ -246,7 +302,7 @@ impl App {
     pub fn open_workflow_editor(&mut self) {
         self.workflow_editor.show();
         // Files can have come or gone since.
-        self.workflow_editor.lookup = None;
+        self.workflow_editor.lookup_again = true;
         if self.workflow_editor.document.is_none() && !self.workflow_editor_busy() {
             self.workflow_editor.error = None;
             self.list_editable_workflows();
@@ -284,11 +340,26 @@ impl App {
     ///
     /// Refused in [`WorkflowEditor::error`] while a field is unfinished. When
     /// the file has changed, asks [`Question::Changed`] and writes nothing.
-    /// Ignored while a question is open or a save already runs.
+    /// While a save or a start runs, it is done right after that, with the text
+    /// of then. Ignored while a question is open.
     pub fn save_workflow(&mut self) {
-        if self.workflow_editor.question.is_some() {
+        if self.workflow_editor.question.is_some() || self.workflow_editor.document.is_none() {
             return;
         }
+        if self.workflow_editor.is_committed() {
+            self.workflow_editor.save_again = true;
+            return;
+        }
+        self.workflow_editor.error = None;
+        // It takes the place of the task that loads the workflow for a run.
+        if self.workflow_editor.working() == Some(WorkKind::Read) {
+            self.workflow_editor.error = Some(STOPPED_BY_SAVE.to_string());
+        }
+        self.save_over_known_text();
+    }
+
+    /// Save over the text that the file was last known to hold.
+    fn save_over_known_text(&mut self) {
         let saved = self.workflow_editor.document.as_ref();
         let expected = match saved.and_then(Document::saved_text) {
             Some(text) => Expected::Text(text.to_string()),
@@ -308,7 +379,8 @@ impl App {
             return;
         }
         if let Err(why) = self.edited_workflow_can_run() {
-            self.workflow_editor.refuse(why);
+            // What waits for a save still does.
+            self.workflow_editor.complain(why);
             return;
         }
         let Some(document) = self.workflow_editor.document.as_ref() else {
@@ -337,9 +409,9 @@ impl App {
         let editor = &self.workflow_editor;
         let document = editor.document.as_ref().ok_or("No workflow is open")?;
         match editor.working() {
-            Some(WorkKind::Save) => return Err("The workflow is being saved".to_string()),
-            Some(WorkKind::Start) => return Err("A run is being started".to_string()),
-            Some(WorkKind::Lookup | WorkKind::Read) | None => {}
+            Some(WorkKind::Save) => return Err(SAVING.to_string()),
+            Some(WorkKind::Start) => return Err(STARTING.to_string()),
+            Some(WorkKind::Lookup | WorkKind::List | WorkKind::Read) | None => {}
         }
         document.can_run()?;
         match &editor.lookup {
@@ -353,7 +425,7 @@ impl App {
     #[must_use]
     pub fn workflow_editor_busy(&self) -> bool {
         match self.workflow_editor.working() {
-            Some(WorkKind::Read | WorkKind::Save | WorkKind::Start) => true,
+            Some(WorkKind::List | WorkKind::Read | WorkKind::Save | WorkKind::Start) => true,
             Some(WorkKind::Lookup) | None => false,
         }
     }
@@ -378,7 +450,11 @@ impl App {
                     self.workflow_editor.next = Some(next);
                 }
             }
-            (Question::Unsaved(next), Answer::Discard) => self.go_on_from_workflow(next),
+            (Question::Unsaved(next), Answer::Discard) => {
+                let editor = &mut self.workflow_editor;
+                editor.discarded = editor.document.as_ref().map(Document::contents);
+                self.go_on_from_workflow(next);
+            }
             (Question::Changed { on_disk, .. }, Answer::Overwrite) => {
                 self.start_save(on_disk.map_or(Expected::Absent, Expected::Text));
             }
@@ -417,7 +493,10 @@ impl App {
             return;
         }
         editor.next = None;
-        if editor.document.as_ref().is_some_and(Document::is_unsaved) {
+        editor.discarded = None;
+        if editor.has_unsaved_changes() {
+            // One question at a time.
+            self.quit_confirm_open = false;
             editor.show();
             // What is read for this document would ask something else.
             editor.work = None;
@@ -431,7 +510,7 @@ impl App {
     fn go_on_from_workflow(&mut self, next: Next) {
         let (name, is_new) = match next {
             // The app can go on after all, so the document stays.
-            Next::Quit => return self.open_quit_confirmation(),
+            Next::Quit => return self.go_on_to_quit(),
             Next::Close => {
                 *self.workflow_editor = WorkflowEditor::default();
                 return;
@@ -448,10 +527,25 @@ impl App {
         });
     }
 
+    /// Ask the quit confirmation, and nothing else: what could ask something of
+    /// its own is dropped.
+    fn go_on_to_quit(&mut self) {
+        let editor = &mut self.workflow_editor;
+        editor.question = None;
+        if editor.working() == Some(WorkKind::Read) {
+            editor.work = None;
+            editor.error = Some(STOPPED_BY_QUIT.to_string());
+            if editor.document.is_none() {
+                self.list_editable_workflows();
+            }
+        }
+        self.open_quit_confirmation();
+    }
+
     /// Read which workflows the start screen offers.
     fn list_editable_workflows(&mut self) {
         let service = Arc::new(self.workflow_service());
-        self.start_workflow_work(WorkKind::Read, async move {
+        self.start_workflow_work(WorkKind::List, async move {
             match blocking(&service, WorkflowService::list).await {
                 Ok((found, unreadable)) => Done::Listed(found, unreadable),
                 Err(e) => Done::Listed(Vec::new(), vec![e.to_string()]),
@@ -474,7 +568,6 @@ impl App {
         // So that undo can stop at the text that is saved.
         document.end_typing();
         let (file, text) = (document.file().clone(), document.text().to_string());
-        self.workflow_editor.error = None;
         let service = Arc::new(self.workflow_service());
         self.start_workflow_work(WorkKind::Save, async move {
             let to_save = text.clone();
@@ -502,6 +595,7 @@ impl App {
             return Err(WorkflowError::Parse { path, source }.to_string());
         }
         document.mark_saved(text.to_string());
+        self.workflow_editor.differs = false;
         // Nothing was saved, so what was to follow a save does not.
         self.workflow_editor.next = None;
         Ok(())
@@ -510,8 +604,7 @@ impl App {
     /// Start the run that the person agreed to.
     fn start_edited_workflow(&mut self, loaded: LoadedWorkflow, inputs: BTreeMap<String, String>) {
         if self.workflow_editor.start_folder != self.branch_directory() {
-            let why = "Another folder has the focus now, so nothing was started. Press Run again.";
-            self.workflow_editor.refuse(why.to_string());
+            self.workflow_editor.refuse(OTHER_FOLDER.to_string());
             return;
         }
         if let Err(why) = self.edited_workflow_can_run() {
@@ -522,8 +615,7 @@ impl App {
             return;
         };
         if document.text() != loaded.source {
-            let why = "The workflow has changed, so nothing was started. Press Run again.";
-            self.workflow_editor.refuse(why.to_string());
+            self.workflow_editor.refuse(EDITED.to_string());
             return;
         }
         let given = given_inputs(&loaded.workflow, &inputs);
@@ -533,6 +625,13 @@ impl App {
             return;
         }
         let file = document.file().clone();
+        // The permission prompts of the steps need a session to be shown in.
+        // A typed command has one; a press need not.
+        if !self.ensure_session() {
+            let why = "No session could be created to show the run in, so nothing was started.";
+            self.workflow_editor.refuse(why.to_string());
+            return;
+        }
         let starter = self.session.session_id.clone();
         let service = Arc::new(self.workflow_service());
         self.workflow_editor.ended_runs.clear();
@@ -560,16 +659,17 @@ impl App {
     }
 
     /// Whether to look up which file a run would use: it is not known for the
-    /// focused session's folder, and nothing else runs.
+    /// focused session's folder or can have changed, and nothing else runs.
     fn workflow_lookup_due(&self) -> bool {
         let editor = &self.workflow_editor;
         let on_disk = editor.document.as_ref().and_then(Document::saved_text);
         on_disk.is_some()
             && editor.work.is_none()
-            && editor
-                .lookup
-                .as_ref()
-                .is_none_or(|lookup| lookup.folder != self.branch_directory())
+            && (editor.lookup_again
+                || editor
+                    .lookup
+                    .as_ref()
+                    .is_none_or(|lookup| lookup.folder != self.branch_directory()))
     }
 
     /// Whether the housekeeping pass has something to do for the editor.
@@ -586,9 +686,14 @@ impl App {
                 Ok(done) => self.adopt_workflow_work(done),
                 Err(e) => {
                     tracing::error!(error = %e, "a task of the workflow editor died");
+                    self.workflow_editor.save_again = false;
                     let why = "The work stopped unexpectedly. The file may have changed.";
                     self.workflow_editor.refuse(why.to_string());
                 }
+            }
+            // A question that came up meanwhile stops the quit.
+            if self.workflow_editor.question.is_some() && self.quit_confirm_open {
+                self.quit_confirm_cancel();
             }
         }
         if !self.workflow_lookup_due() || tokio::runtime::Handle::try_current().is_err() {
@@ -610,8 +715,13 @@ impl App {
     /// opening another drops a task that reads, and waits for any other.
     fn adopt_workflow_work(&mut self, done: Done) {
         let editor = &mut self.workflow_editor;
+        // Why Run was refused meanwhile; that is over.
+        editor.error.take_if(|why| why == SAVING || why == STARTING);
         match done {
-            Done::LookedUp(lookup) => editor.lookup = Some(lookup),
+            Done::LookedUp(lookup) => {
+                editor.lookup = Some(lookup);
+                editor.lookup_again = false;
+            }
             Done::Listed(found, unreadable) => {
                 editor.found = found;
                 editor.unreadable = unreadable;
@@ -623,14 +733,16 @@ impl App {
             }
             Done::Saved { text, result } => {
                 if let Err(failure) = result {
+                    editor.save_again = false;
                     editor.fail(failure);
                     return;
                 }
+                editor.differs = false;
                 if let Some(document) = editor.document.as_mut() {
                     document.mark_saved(text);
                 }
                 // A new file can be found only now.
-                editor.lookup = None;
+                editor.lookup_again = true;
                 self.after_workflow_work();
             }
             Done::Loaded {
@@ -638,12 +750,25 @@ impl App {
                 text,
                 result,
             } => {
-                // Edited, or another folder focused, while the file was read.
+                // The file holds what was loaded, which was the saved text.
+                if result.is_ok() {
+                    editor.differs = false;
+                }
                 let is_current = editor.document.as_ref().is_some_and(|d| d.text() == text);
-                if !is_current || self.edited_workflow_can_run().is_err() {
+                let in_the_way = if folder != self.branch_directory() {
+                    Err(OTHER_FOLDER.to_string())
+                } else if let Err(why) = self.edited_workflow_can_run() {
+                    Err(why)
+                } else if !is_current {
+                    Err(EDITED.to_string())
+                } else {
+                    Ok(())
+                };
+                let editor = &mut self.workflow_editor;
+                if let Err(why) = in_the_way {
+                    editor.refuse(why);
                     return;
                 }
-                let editor = &mut self.workflow_editor;
                 match result {
                     Ok(loaded) => {
                         let defaults = loaded.workflow.inputs.iter().filter_map(|(name, input)| {
@@ -660,7 +785,11 @@ impl App {
             Done::Started { viewer, result } => {
                 let (run_id, result) = match result {
                     Ok(started) => started,
-                    Err(failure) => return editor.fail(failure),
+                    Err(failure) => {
+                        editor.next = None;
+                        editor.fail(failure);
+                        return self.after_workflow_work();
+                    }
                 };
                 match result {
                     ActionResult::Continued(_, run)
@@ -681,9 +810,14 @@ impl App {
         }
     }
 
-    /// Do what waited for a save or a start. Asks again when the person has
-    /// typed since.
+    /// Do what waited for a save or a start: first another save, then what
+    /// leaves the document. Asks again when the person has typed since.
     fn after_workflow_work(&mut self) {
+        if std::mem::take(&mut self.workflow_editor.save_again) {
+            self.save_over_known_text();
+            // `next` waits for it, or was dropped when it was refused.
+            return;
+        }
         if let Some(next) = self.workflow_editor.next.take() {
             self.leave_workflow(next);
         }

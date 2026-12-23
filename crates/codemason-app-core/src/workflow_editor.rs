@@ -372,6 +372,11 @@ impl Document {
         self.saved.as_ref() != Some(&self.text) || !self.unfinished.is_empty()
     }
 
+    /// What closing would lose, to tell later whether more was typed.
+    pub(crate) fn contents(&self) -> (String, BTreeMap<Field, Unfinished>) {
+        (self.text.clone(), self.unfinished.clone())
+    }
+
     /// Record that the file holds `text`.
     ///
     /// That can be an older text than the present one, because a person can

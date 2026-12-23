@@ -778,6 +778,322 @@ async fn run_is_unavailable_from_another_folder() {
     assert_eq!(f.app.edited_workflow_can_run(), Ok(()));
 }
 
+/// The file is gone or different, so the text on screen is the only copy.
+#[tokio::test]
+async fn text_that_is_no_longer_on_disk_is_not_lost_unasked() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let text = f.document().text().to_string();
+    std::fs::remove_file(f.path("flow")).expect("remove");
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), None);
+    assert!(!f.document().is_unsaved());
+    assert!(f.app.workflow_editor.has_unsaved_changes(), "for the mark");
+
+    // Straight from the open question.
+    f.app.close_workflow_editor();
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
+    f.answer(Answer::Cancel);
+    for next in [Next::Close, Next::Quit, Next::New("fresh".to_string())] {
+        match &next {
+            Next::Close => f.app.close_workflow_editor(),
+            Next::Quit => f.app.request_quit(),
+            Next::New(name) | Next::Open(name) => f.app.new_workflow(name.clone()),
+        }
+        assert_eq!(f.asks_to_leave_for(), Some(&next));
+        assert!(!f.app.quit_confirm_open);
+        f.answer(Answer::Cancel);
+    }
+
+    // `Save` is a way out, and then nothing is left to ask.
+    f.app.close_workflow_editor();
+    f.answer(Answer::Save);
+    f.finish().await;
+    f.answer(Answer::Overwrite);
+    f.finish().await;
+    assert_eq!(f.on_disk("flow"), text);
+    assert_eq!(f.name(), None);
+}
+
+#[tokio::test]
+async fn failed_overwrite_still_asks_before_closing() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    std::fs::write(f.path("flow"), b"\xff").expect("write");
+    f.app.save_workflow();
+    f.finish().await;
+    f.answer(Answer::Overwrite);
+    f.finish().await;
+    assert!(f.error().contains("not valid UTF-8"), "{}", f.error());
+    f.app.close_workflow_editor();
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
+}
+
+#[tokio::test]
+async fn file_that_is_as_expected_again_is_not_asked_about() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let text = f.document().text().to_string();
+    let theirs = approvals(&["accept", "release"]).to_string();
+
+    // Found changed by Run, then restored: it can run again.
+    f.write("flow", &theirs);
+    f.app.run_edited_workflow();
+    f.finish().await;
+    f.answer(Answer::Cancel);
+    f.write("flow", &text);
+    f.app.run_edited_workflow();
+    f.finish().await;
+    assert!(matches!(f.question(), Some(Question::Start { .. })));
+    f.answer(Answer::Cancel);
+    f.app.request_quit();
+    assert!(f.app.quit_confirm_open);
+    f.app.quit_confirm_cancel();
+
+    f.write("flow", &theirs);
+    f.app.save_workflow();
+    f.finish().await;
+    f.answer(Answer::LoadFromDisk);
+    f.app.close_workflow_editor();
+    assert_eq!(f.name(), None);
+}
+
+#[tokio::test]
+async fn save_during_a_save_is_done_after_it() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("first");
+    f.app.save_workflow();
+    f.describe("second");
+    let second = f.document().text().to_string();
+    f.app.save_workflow();
+    f.app.close_workflow_editor();
+    f.finish().await;
+    assert_eq!(f.on_disk("flow"), second);
+    assert_eq!(f.name(), None, "then it closes, with nothing to ask");
+
+    // It says why when it cannot be done then.
+    f.app.edit_workflow("flow".to_string());
+    f.finish().await;
+    f.app.save_workflow();
+    f.app.save_workflow();
+    let unfinished = Unfinished {
+        text: "12x".to_string(),
+        why: "not a number".to_string(),
+    };
+    f.document()
+        .set_unfinished(&timeout_field(), Some(unfinished));
+    f.finish().await;
+    assert!(f.error().contains("Timeout"), "{}", f.error());
+}
+
+#[tokio::test]
+async fn save_during_a_start_is_done_after_it() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.run_edited_workflow();
+    f.finish().await;
+    f.answer(Answer::Start);
+    f.describe("mine");
+    let mine = f.document().text().to_string();
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!(f.run_count(), 1);
+    assert_eq!(f.on_disk("flow"), mine);
+    assert!(!f.document().is_unsaved());
+}
+
+#[tokio::test]
+async fn run_during_a_save_keeps_what_waits() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("mine");
+    f.app.save_workflow();
+    f.app.request_quit();
+    f.app.run_edited_workflow();
+    assert!(f.error().contains("being saved"), "{}", f.error());
+    f.finish().await;
+    assert!(f.app.quit_confirm_open);
+    assert_eq!(f.error(), "", "that is over");
+}
+
+#[tokio::test]
+async fn run_survives_showing_the_editor_again() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.run_edited_workflow();
+    f.app.open_workflow_editor();
+    f.finish().await;
+    assert!(matches!(f.question(), Some(Question::Start { .. })));
+    f.app.open_workflow_editor();
+    f.answer(Answer::Start);
+    f.finish().await;
+    assert_eq!(f.error(), "");
+    assert_eq!(f.run_count(), 1);
+}
+
+#[tokio::test]
+async fn dropped_run_says_why() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.run_edited_workflow();
+    f.describe("mine");
+    f.finish().await;
+    assert_eq!(f.error(), "Save the changes first");
+    f.app.save_workflow();
+    f.finish().await;
+
+    f.app.run_edited_workflow();
+    f.app.save_workflow();
+    f.finish().await;
+    assert!(f.question().is_none());
+    assert!(f.error().contains("Press Run again"), "{}", f.error());
+
+    f.app.run_edited_workflow();
+    let other = f.temp.path().join("other");
+    std::fs::create_dir_all(&other).expect("folder");
+    f.app.session.directory = other;
+    f.finish().await;
+    assert!(f.question().is_none());
+    assert!(f.error().contains("Another folder"), "{}", f.error());
+}
+
+#[tokio::test]
+async fn run_without_a_session_makes_one() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.session.session_id = None;
+    f.app.run_edited_workflow();
+    f.finish().await;
+    f.answer(Answer::Start);
+    f.finish().await;
+    let id = f.newest_run();
+    let run = f.app.storage.workflow_run(&id).expect("read").expect("run");
+    let session = f.app.session.session_id.clone();
+    assert!(session.is_some());
+    assert_eq!(run.starter_session_id, session);
+    let link = f.app.workflow_runs.get(&run.run_session_id);
+    assert_eq!(link.map(|link| link.viewer.clone()), session);
+}
+
+#[tokio::test]
+async fn run_is_refused_when_no_session_can_be_made() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.session.session_id = None;
+    f.app.run_edited_workflow();
+    f.finish().await;
+    let refuse = "CREATE TRIGGER no_sessions BEFORE INSERT ON sessions \
+                  BEGIN SELECT RAISE(ABORT, 'full'); END;";
+    let storage = Arc::clone(f.app.session_processor.session_manager.storage());
+    let connection = storage.conn_lock_for_test().expect("connection");
+    connection.execute_batch(refuse).expect("trigger");
+    drop(connection);
+    f.answer(Answer::Start);
+    assert!(f.error().contains("No session"), "{}", f.error());
+    assert!(!f.app.workflow_editor_busy());
+    assert_eq!(f.run_count(), 0);
+}
+
+#[tokio::test]
+async fn failed_start_drops_what_waits() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let text = f.document().text().to_string();
+    for refused in [true, false] {
+        f.app.run_edited_workflow();
+        f.finish().await;
+        f.answer(Answer::Start);
+        // The start reads the file only once this test waits.
+        if refused {
+            f.block_saving();
+        } else {
+            f.write("flow", "theirs");
+        }
+        f.app.request_quit();
+        f.finish().await;
+        assert!(!f.app.quit_confirm_open);
+        assert_eq!(f.run_count(), 0);
+        if refused {
+            assert!(f.error().contains("not a regular file"), "{}", f.error());
+            std::fs::remove_dir(f.path("flow")).expect("remove");
+            f.write("flow", &text);
+        } else {
+            assert_eq!(changed_text(f.question()), Some("theirs"));
+        }
+    }
+    f.answer(Answer::Overwrite);
+    f.finish().await;
+    assert_eq!(f.on_disk("flow"), text);
+    assert!(!f.app.quit_confirm_open, "quitting was given up");
+}
+
+#[tokio::test]
+async fn quit_confirmation_asks_again_about_newer_changes() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.request_quit();
+    f.describe("mine");
+    f.app.quit_confirm_accept();
+    assert!(f.app.is_running);
+    assert!(!f.app.quit_confirm_open);
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Quit));
+
+    // `Discard` counts for what was there then, unfinished fields included.
+    f.answer(Answer::Discard);
+    let unfinished = Unfinished {
+        text: "12x".to_string(),
+        why: "not a number".to_string(),
+    };
+    f.document()
+        .set_unfinished(&timeout_field(), Some(unfinished));
+    f.app.quit_confirm_accept();
+    assert!(f.app.is_running);
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Quit));
+
+    f.answer(Answer::Discard);
+    f.app.quit_confirm_accept();
+    assert!(!f.app.is_running);
+}
+
+#[tokio::test]
+async fn no_editor_question_opens_under_the_quit_question() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.app.run_edited_workflow();
+    f.app.request_quit();
+    f.finish().await;
+    assert!(f.app.quit_confirm_open);
+    assert!(f.question().is_none());
+    assert!(f.error().contains("quit"), "{}", f.error());
+    f.app.quit_confirm_cancel();
+
+    f.app.run_edited_workflow();
+    f.finish().await;
+    assert!(matches!(f.question(), Some(Question::Start { .. })));
+    f.app.request_quit();
+    assert!(f.app.quit_confirm_open);
+    assert!(f.question().is_none());
+
+    // A question that comes up all the same stops the quit.
+    f.write("flow", "theirs");
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), Some("theirs"));
+    assert!(!f.app.quit_confirm_open);
+
+    // A workflow that was being opened: the start screen is there instead.
+    f.app.close_workflow_editor();
+    f.answer(Answer::Discard);
+    f.write("flow", &approvals(&["accept"]).to_string());
+    f.app.edit_workflow("flow".to_string());
+    f.app.request_quit();
+    f.finish().await;
+    assert_eq!(f.name(), None);
+    assert_eq!(f.app.workflow_editor.found.len(), 1);
+}
+
 #[tokio::test]
 async fn session_switch_and_close_keep_the_document() {
     let mut f = Fixture::new();

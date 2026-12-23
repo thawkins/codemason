@@ -145,8 +145,8 @@ impl App {
     pub fn quit_confirm_accept(&mut self) {
         self.quit_confirm_open = false;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
-        if self.workflow_editor.is_committed() {
-            // Started since the question came up; asks again once it is done.
+        if self.workflow_editor.must_ask_to_quit() {
+            // A save, a start or an edit has come since the last question.
             self.request_quit();
             return;
         }
