@@ -117,7 +117,7 @@ pub struct Graph {
 
 impl Graph {
     /// The graph of `workflow`. Slow for a file with very many steps.
-    fn new(workflow: &Workflow) -> Self {
+    pub(crate) fn new(workflow: &Workflow) -> Self {
         let links = workflow.links.iter().map(|link| GraphLink {
             from: link.from.clone(),
             to: link.to.clone(),
