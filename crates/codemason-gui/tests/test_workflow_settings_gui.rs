@@ -13,7 +13,7 @@ use codemason_gui::panels::workflow_editor::settings::{
     LINK_EXIT, LINK_TARGET, MESSAGE, MINUTES, PARALLEL, PROMPT, REMOVE_LINK, REPEAT, REPEAT_FROM,
     ROLE, TIMEOUT, USE_FILE_NAME,
 };
-use codemason_gui::panels::workflow_editor::{REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL};
+use codemason_gui::panels::workflow_editor::{REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO};
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -576,6 +576,93 @@ fn redo_waits_until_a_typed_name_is_used() {
 }
 
 #[test]
+fn undo_takes_back_only_the_name_in_its_field() {
+    for (typed, refused) in [("comp", false), ("Not good", true)] {
+        for by_mouse in [false, true] {
+            let what = format!("{typed}, by mouse: {by_mouse}");
+            let mut rig = open_with(&every_type());
+            rig.select_step("build");
+            rig.fill(COMMAND, "false");
+            rig.fill("Id", typed);
+            if refused {
+                rig.press(Key::Enter);
+                assert!(rig.is_disabled(SAVE), "{what}");
+            }
+            let undo = |rig: &mut Rig| {
+                if by_mouse {
+                    rig.mouse_on(Role::Button, UNDO);
+                } else {
+                    rig.undo();
+                }
+            };
+            undo(&mut rig);
+            assert_eq!(rig.text_in("Id"), "build", "{what}");
+            assert_eq!(rig.text_in(COMMAND), "false", "{what}");
+            undo(&mut rig);
+            assert_eq!(rig.text_in(COMMAND), "true", "{what}");
+            assert_eq!(rig.steps().len(), 4);
+        }
+    }
+}
+
+#[test]
+fn a_rename_that_saving_refuses_is_explained_until_it_is_repaired() {
+    let mut rig = open_listed_twice();
+    let why = "The file lists the position of `make` twice. `Arrange` repairs it.";
+    rig.select_step("make");
+    rig.fill("Id", "write");
+    rig.press_with(CTRL, Key::S);
+    rig.settle();
+    assert!(rig.is_shown(why));
+    rig.click("Arrange");
+    assert!(!rig.is_shown(why));
+}
+
+/// A typed name outlives a question, however the question was opened.
+#[test]
+fn a_typed_name_is_not_lost_with_a_question() {
+    for (what, mouse) in [("Close", true), ("by itself", false)] {
+        let mut rig = open_with(&every_type());
+        rig.select(Selection::Workflow);
+        rig.fill("Name of role coder", "writer");
+        if mouse {
+            rig.mouse_on(Role::Button, "Close");
+        } else {
+            rig.act(|app| app.close_workflow_editor());
+            rig.harness.run_steps(3);
+        }
+        assert!(rig.app().workflow_editor.question.is_some(), "{what}");
+        rig.act(|app| app.answer_workflow_question(Answer::Cancel));
+        rig.harness.run_steps(3);
+        let roles: Vec<_> = rig.document().workflow().roles.keys().collect();
+        assert_eq!(roles, ["tester", "writer"], "{what}");
+    }
+}
+
+/// A screen reader can move the focus in the frame in which something is typed.
+#[test]
+fn typing_another_name_at_once_does_not_lose_the_first() {
+    for (typed, is_good) in [("writer", true), ("Not good", false)] {
+        let mut rig = open_with(&every_type());
+        rig.select(Selection::Workflow);
+        rig.fill("Name of role coder", typed);
+        rig.harness.get_by_label("Name of role tester").focus();
+        let input = rig.harness.input_mut();
+        input.events.push(egui::Event::Text("s".to_string()));
+        rig.harness.run_steps(3);
+        let roles: Vec<_> = rig.document().workflow().roles.keys().collect();
+        assert_eq!(roles.len(), 2);
+        assert!(!roles.contains(&&"tester".to_string()), "typed: {roles:?}");
+        if is_good {
+            assert!(roles.contains(&&"writer".to_string()), "{roles:?}");
+        } else {
+            assert_eq!(rig.text_in("Name of role coder"), typed);
+            assert!(rig.says("must be lowercase letters, digits, - or _"));
+        }
+    }
+}
+
+#[test]
 fn saving_from_the_id_field_uses_the_id() {
     let mut rig = open_with(&every_type());
     rig.select_step("make");
@@ -604,6 +691,9 @@ fn roles_and_inputs_are_renamed_with_their_references() {
     rig.press(Key::Enter);
     assert!(rig.says("`tester` is already used"));
     assert_eq!(rig.stored("/steps/make/role"), "writer");
+    rig.undo();
+    assert_eq!(rig.text_in("Name of role writer"), "writer");
+    assert_eq!(rig.stored("/steps/make/prompt"), "Do {{inputs.aim}}");
     rig.undo();
     assert_eq!(rig.stored("/steps/make/prompt"), "Do {{inputs.goal}}");
 }
@@ -987,8 +1077,8 @@ fn problems_are_shown_whole() {
     }
 }
 
-#[test]
-fn a_step_listed_twice_in_the_layout_is_explained() {
+/// [`every_type`] with two positions for `make`, which no value can hold.
+fn open_listed_twice() -> Rig {
     let text = every_type().to_string();
     let twice = r#""layout":{"make":[0,0],"make":[9,9]},"version":1"#;
     let text = text.replace(r#""version":1"#, twice);
@@ -997,6 +1087,12 @@ fn a_step_listed_twice_in_the_layout_is_explained() {
     rig.act(|app| app.close_workflow_editor());
     rig.act(|app| app.edit_workflow("flow".to_string()));
     rig.settle();
+    rig
+}
+
+#[test]
+fn a_step_listed_twice_in_the_layout_is_explained() {
+    let mut rig = open_listed_twice();
     rig.select_step("make");
     let why = "The file lists the position of `make` twice. `Arrange` repairs it.";
     rig.fill("Id", "write");

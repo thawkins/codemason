@@ -547,37 +547,57 @@ impl Document {
 
     /// Whether there is a step to go back.
     #[must_use]
-    pub const fn can_undo(&self) -> bool {
-        !self.undo.is_empty() || self.naming.is_some()
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.naming.is_some() || self.refused_name().is_some()
     }
 
     /// Whether there is an undone step to go forward. Not while a name is typed
     /// or was refused: that is a new change, which redo would drop.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty() && self.naming.is_none() && !self.has_refused_name()
+        !self.redo.is_empty() && self.naming.is_none() && self.refused_name().is_none()
     }
 
-    /// Whether a name that cannot be used is still in its field.
-    fn has_refused_name(&self) -> bool {
+    /// The field that still has a name that cannot be used. Of several, one that
+    /// the settings show now.
+    fn refused_name(&self) -> Option<&Field> {
+        let shown = match &self.selection {
+            Selection::Workflow => Some(Owner::Workflow),
+            Selection::Step(id) => Some(Owner::Step(id.clone())),
+            Selection::Link(_) => None,
+        };
+        let mut refused = self.unfinished.keys().filter(|field| self.is_name(field));
+        let first = refused.clone().next();
+        refused
+            .find(|field| Some(&field.owner) == shown.as_ref())
+            .or(first)
+    }
+
+    /// Whether `field` is one that a name is typed in.
+    fn is_name(&self, field: &Field) -> bool {
         let Workflow { inputs, roles, .. } = &self.workflow;
-        self.unfinished.keys().any(|field| match &field.owner {
+        match &field.owner {
             Owner::Step(id) => *field == Named::Step(id.clone()).field(),
             Owner::Workflow => {
                 let mut inputs = inputs.keys().map(|name| Named::Input(name.clone()));
                 let mut roles = roles.keys().map(|name| Named::Role(name.clone()));
                 inputs.any(|it| it.field() == *field) || roles.any(|it| it.field() == *field)
             }
-        })
+        }
     }
 
-    /// Go back one step; false when there is none. A name that is being typed is
-    /// the latest step.
+    /// Go back one step; false when there is none. A name that is being typed, or
+    /// was refused and is still in its field, is a step of its own.
     ///
-    /// Drops unfinished fields, which belonged to the text before.
+    /// Going back in the text drops unfinished fields, which belonged to the text
+    /// before.
     pub fn undo(&mut self) -> bool {
         self.end_typing();
         if self.naming.take().is_some() {
+            return true;
+        }
+        if let Some(field) = self.refused_name().cloned() {
+            self.unfinished.remove(&field);
             return true;
         }
         let Some((text, workflow)) = latest(&self.undo) else {

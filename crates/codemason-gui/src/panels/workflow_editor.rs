@@ -378,8 +378,15 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
         }
         Command::TypeName(named, text) => {
             app.change_workflow(|document| {
+                // Its field was left in this same frame.
+                let is_other = document.typed_name().is_some_and(|(it, _)| *it != named);
+                let used = if is_other {
+                    document.finish_name().map(|_| ())
+                } else {
+                    Ok(())
+                };
                 document.type_name(named, text);
-                Ok(())
+                used
             });
         }
         // The name itself is used after every other command.

@@ -380,7 +380,8 @@ impl App {
 
     /// Save the open workflow, with the name that is being typed.
     ///
-    /// Refused in [`WorkflowEditor::error`] while a field is unfinished. When
+    /// Refused in [`WorkflowEditor::error`] while a field is unfinished, and in
+    /// [`WorkflowEditor::refused`] when the file cannot take that name. When
     /// the file has changed, asks [`Question::Changed`] and writes nothing.
     /// While a save or a start runs, it is done right after that, with the text
     /// of then. Ignored while a question is open.
@@ -404,7 +405,8 @@ impl App {
     }
 
     /// Use the name that is being typed, because a person has just asked to save.
-    /// False when that was refused, which is shown then.
+    /// False when the file cannot take it: that is shown until the next change, and
+    /// the name stays typed.
     ///
     /// A save that starts later, after another one, must not do this: what was
     /// typed meanwhile can be half a name.
@@ -412,12 +414,20 @@ impl App {
         let Some(document) = self.workflow_editor.document.as_mut() else {
             return false;
         };
-        if let Err(e) = document.finish_name() {
-            let why = document.explain(&e);
-            self.workflow_editor.refuse(why);
-            return false;
+        let typed = document.typed_name();
+        let typed = typed.map(|(named, text)| (named.clone(), text.to_string()));
+        let Err(e) = document.finish_name() else {
+            self.workflow_editor.refused = None;
+            return true;
+        };
+        if let Some((named, text)) = typed {
+            document.type_name(named, text);
         }
-        true
+        let why = document.explain(&e);
+        self.workflow_editor.error = None;
+        self.workflow_editor.refused = Some(why);
+        self.workflow_editor.next = None;
+        false
     }
 
     /// Save over the text that the file was last known to hold.

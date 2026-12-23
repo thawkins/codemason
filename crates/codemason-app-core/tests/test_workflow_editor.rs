@@ -539,6 +539,32 @@ async fn saving_uses_the_name_that_is_being_typed() {
     assert_eq!(f.asks_to_leave_for(), Some(&Next::Quit));
 }
 
+/// The reason is the file, not the name, so it is gone once that is repaired.
+#[tokio::test]
+async fn a_rename_that_saving_refuses_is_explained_until_it_is_repaired() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let twice = r#""layout":{"accept":[0,0],"accept":[9,9]},"version":1"#;
+    let text = f.on_disk("flow").replace(r#""version":1"#, twice);
+    assert!(text.contains("layout"), "{text}");
+    f.document().replace_text(text.clone()).expect("a workflow");
+    let accept = Named::Step("accept".to_string());
+    f.document().type_name(accept.clone(), "agree".to_string());
+    f.app.save_workflow();
+    assert!(!f.app.workflow_editor_busy());
+    let why = "The file lists the position of `accept` twice. `Arrange` repairs it.";
+    assert_eq!(f.app.workflow_editor.refused.as_deref(), Some(why));
+    assert_eq!(f.error(), "");
+    assert_eq!(f.document().typed_name(), Some((&accept, "agree")));
+
+    assert!(f.app.change_workflow(|d| d.edit(&Edit::Arrange, None)));
+    assert_eq!(f.app.workflow_editor.refused, None);
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!((f.error(), &f.app.workflow_editor.refused), ("", &None));
+    assert!(f.on_disk("flow").contains("agree"));
+}
+
 #[tokio::test]
 async fn a_save_that_waits_uses_only_the_name_of_when_it_was_asked_for() {
     let mut f = Fixture::new();

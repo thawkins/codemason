@@ -873,6 +873,42 @@ fn deleting_a_role_or_an_input_drops_its_unfinished_name() {
     }
 }
 
+/// One press undoes one thing that a person did.
+#[test]
+fn undo_drops_a_refused_name_before_it_goes_back_a_step() {
+    let make = Named::Step("make".to_string());
+    let coder = Named::Role("coder".to_string());
+    let mut document = open(NAMES);
+    let refuse = |document: &mut Document, named: &Named| {
+        document.type_name(named.clone(), "No good".to_string());
+        assert_eq!(document.finish_name().unwrap(), None);
+    };
+    refuse(&mut document, &make);
+    assert!(document.can_undo(), "there is no step, but the name");
+    assert!(document.undo());
+    assert_eq!(document.unfinished(), None);
+    assert!(!document.can_undo());
+
+    document.edit(&describe("d"), None).unwrap();
+    let minutes = of_workflow("Minutes");
+    document.set_unfinished(&minutes, Some(not_a_number("9y")));
+    refuse(&mut document, &make);
+    refuse(&mut document, &coder);
+    document.select(step("make"));
+    document.type_name(coder.clone(), "cod".to_string());
+    refuse(&mut document, &coder);
+    // The one in sight first, and nothing but the name.
+    assert!(document.undo());
+    assert_eq!(document.unfinished_in(&make.field()), None);
+    assert!(document.unfinished_in(&coder.field()).is_some());
+    assert!(document.undo());
+    assert_eq!(document.unfinished_in(&coder.field()), None);
+    assert!(document.unfinished_in(&minutes).is_some());
+    assert_eq!(document.workflow().description, "d");
+    assert!(document.undo());
+    assert_eq!(document.text(), NAMES);
+}
+
 #[test]
 fn a_rename_refused_for_the_file_gives_the_old_name_back() {
     let twice = PLAIN.replace(
