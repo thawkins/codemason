@@ -81,11 +81,13 @@ pub enum PaneId {
     Diff,
     /// A workflow run, opened with `/workflow view`.
     Workflow,
+    /// The workflow editor, opened with `/workflow edit` and `/workflow new`.
+    WorkflowEditor,
 }
 
 impl PaneId {
     /// Every pane, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Messages,
         Self::Prompt,
         Self::Sessions,
@@ -97,6 +99,7 @@ impl PaneId {
         Self::Queue,
         Self::Diff,
         Self::Workflow,
+        Self::WorkflowEditor,
     ];
 
     /// The pane's name, and the accessible label of its panel.
@@ -123,6 +126,7 @@ impl PaneId {
             Self::Queue => "Queue",
             Self::Diff => "Diff",
             Self::Workflow => "Workflow",
+            Self::WorkflowEditor => "Editor",
         }
     }
 
@@ -153,7 +157,9 @@ impl PaneId {
                 accepts_tabs: true,
                 accepts_splits: true,
             },
-            Self::Sessions | Self::Queue | Self::Diff | Self::Workflow => Permissions::default(),
+            Self::Sessions | Self::Queue | Self::Diff | Self::Workflow | Self::WorkflowEditor => {
+                Permissions::default()
+            }
         }
     }
 
@@ -219,6 +225,7 @@ pub fn pane_wanted(app: &App, pane: PaneId) -> bool {
         PaneId::Queue => false,
         PaneId::Diff => app.diff_pane.shown,
         PaneId::Workflow => app.workflow_pane.shown,
+        PaneId::WorkflowEditor => app.workflow_editor.shown,
     }
 }
 
@@ -264,7 +271,8 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
         | PaneId::Sessions
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => false,
+        | PaneId::Workflow
+        | PaneId::WorkflowEditor => false,
     }
 }
 
@@ -280,7 +288,8 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
 /// caller sends through `App::handle_key` exactly as the keyboard shortcut
 /// does: this function returns it. The Diff pane (whose own `Close diff`
 /// button hides it as well) and the Workflow pane have no toggle chord, so
-/// their flags hide them here. The pinned Context tab cannot be closed, so it is left
+/// their flags hide them here. The workflow editor asks about unsaved changes
+/// first, so it can stay open. The pinned Context tab cannot be closed, so it is left
 /// alone.
 ///
 /// # Arguments
@@ -309,6 +318,10 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
         }
         PaneId::Workflow => {
             app.workflow_pane.shown = false;
+            return None;
+        }
+        PaneId::WorkflowEditor => {
+            app.close_workflow_editor();
             return None;
         }
         PaneId::Log | PaneId::Tasks | PaneId::Memory | PaneId::Autofix => panel_command(pane)?,
@@ -340,7 +353,8 @@ pub const fn panel_command(pane: PaneId) -> Option<&'static str> {
         | PaneId::Sessions
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => None,
+        | PaneId::Workflow
+        | PaneId::WorkflowEditor => None,
     }
 }
 
@@ -368,7 +382,8 @@ pub fn pane_takes_keys(app: &App, pane: PaneId) -> bool {
         | PaneId::Autofix
         | PaneId::Queue
         | PaneId::Diff
-        | PaneId::Workflow => false,
+        | PaneId::Workflow
+        | PaneId::WorkflowEditor => false,
     }
 }
 
@@ -455,7 +470,8 @@ fn split(
 /// The sessions sidebar and the six fixed tabs beside it
 /// ([`PaneId::LEFT_TABS`]) form the left column, sized wide enough for seven
 /// tabs at craft-ui's minimum width; the transcript sits above the prompt in
-/// the centre; the queue, diff and workflow panes share the right column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
+/// the centre, with the workflow editor right of it, so that a person can chat
+/// while they edit; the queue, diff and workflow panes share the right column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
 /// the App does not want, keeping their place.
 ///
 /// # Returns
@@ -465,10 +481,17 @@ pub fn default_layout() -> Layout<PaneId> {
     let mut left_tabs = vec![PaneId::Sessions];
     left_tabs.extend(PaneId::LEFT_TABS);
     let left = tabs(left_tabs);
+    // The editor needs more room than the transcript.
+    let chat = split(
+        SplitAxis::Horizontal,
+        SplitSize::Ratio(0.4),
+        tabs(vec![PaneId::Messages]),
+        tabs(vec![PaneId::WorkflowEditor]),
+    );
     let centre = split(
         SplitAxis::Vertical,
         SplitSize::FixedSecond(120.0),
-        tabs(vec![PaneId::Messages]),
+        chat,
         tabs(vec![PaneId::Prompt]),
     );
     let right = tabs(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow]);

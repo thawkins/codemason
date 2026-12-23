@@ -447,13 +447,14 @@ impl PromptInput {
             || crate::panels::plan_widget::holds_keyboard(ctx)
             || crate::panels::keyboard_owner::holds_keyboard(ctx);
         // Typing takes the focus only from nobody: never from another widget
-        // or from under a modal.
+        // or from under a modal, nor from a pane that keeps what is typed.
         // A focused button or slider keeps its own navigation keys (a slider
         // steps with the arrows); typing still moves to the prompt.
         let navigation = focused_id.is_none();
         if !focused
             && !other_focused
             && !modal_open
+            && !crate::panels::keyboard_owner::holds_all_keys(ctx)
             && ctx.input(|i| types_into_prompt(&i.events, navigation, widget_owns_keys))
         {
             ctx.memory_mut(|m| m.request_focus(id));

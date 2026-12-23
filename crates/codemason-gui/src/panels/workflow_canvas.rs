@@ -82,6 +82,9 @@ pub struct Canvas<'a> {
     pub selected_link: Option<&'a Link>,
     /// Whether the person asked to see the whole graph.
     pub fit: bool,
+    /// Whether to bring the selected card into view although it was selected
+    /// before, because a key has moved it.
+    pub reveal: bool,
     /// The exits of the selected step; `None` is view-only. A canvas that can be
     /// changed but has no step selected has no exits: `Some(&[])`.
     pub exits: Option<&'a [Exit]>,
@@ -252,7 +255,7 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         layer: ui.layer_id(),
         slot,
     };
-    if view.revealed.as_deref() != selected {
+    if canvas.reveal || view.revealed.as_deref() != selected {
         view.revealed = selected.map(str::to_string);
         if let Some((id, card)) = selected.and_then(|id| Some((id, routes.cards.get(id)?))) {
             view.reveal(content.with_ports(id, *card));
@@ -266,7 +269,8 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
     // Ids that depend on nothing drawn before them: a card that is dragged or
     // has the keyboard stays the same one when a step is added.
     let own = UiBuilder::new().scope_id(slot);
-    let scene = Scene::new().zoom_range(zoom);
+    // Only its cards take the keyboard: the background does nothing with it.
+    let scene = (Scene::new().zoom_range(zoom)).sense(Sense::CLICK | Sense::DRAG);
     let drawn = ui
         .scope_builder(own, |ui| {
             scene.show(ui, &mut view.scene, |ui| content.show(ui, drag))
@@ -417,7 +421,11 @@ impl Content<'_> {
                 response = response.interact(Sense::DRAG);
             }
             if response.enabled() {
-                keyboard_owner::register(ui.ctx(), response.id);
+                if self.canvas.exits.is_some() {
+                    keyboard_owner::register_all_keys(ui.ctx(), response.id);
+                } else {
+                    keyboard_owner::register(ui.ctx(), response.id);
+                }
                 if response.has_focus() {
                     shown.keyboard = Some(response.id);
                 }

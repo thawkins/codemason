@@ -34,6 +34,7 @@ struct State {
     selected: Option<String>,
     selected_link: Option<Link>,
     fit: bool,
+    reveal: bool,
     exits: Option<Vec<Exit>>,
     /// How many panes there are, beside each other.
     panes: usize,
@@ -93,6 +94,7 @@ fn editor(graph: Graph) -> State {
         selected: Some("build".to_string()),
         selected_link: None,
         fit: false,
+        reveal: false,
         exits: Some(vec![Exit::Done, Exit::Failed]),
         panes: 1,
         cover: None,
@@ -121,6 +123,7 @@ fn draw(ui: &mut egui::Ui, state: &mut State, slot: &'static str, pane: Rect) {
         selected: state.selected.as_deref(),
         selected_link: state.selected_link.as_ref(),
         fit: state.fit,
+        reveal: state.reveal,
         exits: state.exits.as_deref(),
     };
     let event = ui
@@ -1024,4 +1027,18 @@ fn a_held_escape_is_not_ignored_after_the_window_was_left() {
     harness.event(escape(true));
     harness.run_steps(3);
     assert!(stopped.load(Ordering::Relaxed), "it is a fresh press");
+}
+
+#[test]
+fn tab_stops_only_at_the_cards() {
+    let mut harness = show(editor(three()));
+    for _ in 0..8 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+        let mut buttons = harness.get_all_by_role(Role::Button);
+        assert!(
+            buttons.any(|node| node.is_focused()),
+            "a card has the focus"
+        );
+    }
 }

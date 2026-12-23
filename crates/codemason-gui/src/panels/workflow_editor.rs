@@ -1,0 +1,750 @@
+//! The Editor pane ([`crate::dock::PaneId::WorkflowEditor`]): change a workflow
+//! file without writing JSON.
+//!
+//! From top to bottom: the workflow's name with what is to know about it, the
+//! buttons for the whole document, and then the palette that adds steps, the
+//! list of steps, the graph ([`super::workflow_canvas`]) and the settings of what is
+//! selected. In a wide pane these four are side by side; else they are stacked
+//! and scroll. Without a document the pane is a start screen.
+//!
+//! The pane draws `App::workflow_editor` and changes nothing while it draws:
+//! what a person asks for is collected as [`Command`]s and done afterwards. A
+//! frame reads no file. While a question is open nothing in the pane can be used.
+//!
+//! Only a person's press gives a command. No tool, event or timer may.
+//!
+//! Names and messages come from a file and are drawn literally: no Markdown, no
+//! links, no images.
+//!
+//! Dependencies: `egui`, `codemason-app-core` for the document, and
+//! [`crate::material`].
+
+mod keyboard;
+
+use codemason_agent::workflow::Scope;
+use codemason_app_core::app::App;
+use codemason_app_core::workflow_editor::{Document, Edit, Issue, Selection, Severity, StepKind};
+use codemason_app_core::workflow_pane::Link;
+use egui::{Id, Key, Response, ScrollArea, Sense, Vec2};
+
+pub(crate) use keyboard::take_pane_keys;
+use keyboard::{list_id, name_id, pane_id, takes_keyboard};
+
+use super::item_card::empty_state;
+use super::workflow::StepList;
+use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use crate::icons::{Icon, icon_label};
+use crate::material::button::{ButtonKind, HEIGHT, button};
+use crate::material::feedback::error_banner;
+use crate::material::icon_button::{IconButtonKind, icon_button};
+use crate::material::list::list_item;
+use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone};
+use crate::material::strip::{Weight, line, paragraph};
+use crate::material::text_field::outlined_text_field_with_id;
+use crate::metrics::{space, text_size};
+use crate::palette::{Palette, rgb};
+
+/// The name under which the graph keeps its view.
+const CANVAS: &str = "editor";
+
+/// The button that takes the last change back. The window's toolbar has an
+/// `Undo` of its own, for the prompt.
+pub const UNDO: &str = "Undo edit";
+
+/// The button that makes an undone change again.
+pub const REDO: &str = "Redo edit";
+
+/// The button that has the steps arranged automatically.
+pub const ARRANGE: &str = "Arrange";
+
+/// The button that shows the whole graph.
+pub const FIT: &str = "Fit";
+
+/// The button that saves the workflow.
+pub const SAVE: &str = "Save";
+
+/// The button that asks whether to run the workflow.
+pub const RUN: &str = "Run";
+
+/// The button that adds an agent step.
+pub const ADD_AGENT: &str = "Add agent";
+
+/// The button that adds a command step.
+pub const ADD_COMMAND: &str = "Add command";
+
+/// The button that adds a check step.
+pub const ADD_CHECK: &str = "Add check";
+
+/// The button that adds an approval step.
+pub const ADD_APPROVAL: &str = "Add approval";
+
+/// Accessible name of the list of steps.
+pub const STEPS_LABEL: &str = "Steps to edit";
+
+/// Heading of the settings of what is selected.
+pub const SETTINGS_LABEL: &str = "Settings";
+
+/// Shown while there are unsaved changes.
+pub const UNSAVED: &str = "Unsaved changes";
+
+/// Shown while the checks find nothing.
+pub const NO_PROBLEMS: &str = "No problems";
+
+/// Shown while the workflow has no steps.
+pub const NO_STEPS: &str = "No steps yet. Add the first one above.";
+
+/// Label of the field with the name of a new workflow.
+pub const NAME_LABEL: &str = "Name of a new workflow";
+
+/// The button that makes a new workflow.
+pub const CREATE: &str = "Create";
+
+/// Shown while files are read.
+pub const READING: &str = "Reading...";
+
+/// Shown while the workflow or quitting waits for an answer.
+pub const ANSWER_NEEDED: &str = "An answer is needed before you can go on here.";
+
+/// The least width of the pane, in points, at which its regions are side by side.
+const WIDE: f32 = 760.0;
+
+/// The width of the palette and the step list, and of the settings, beside the
+/// graph.
+const LIST_WIDTH: f32 = 200.0;
+const SETTINGS_WIDTH: f32 = 240.0;
+
+/// The least height of the regions that are side by side.
+const MIN_HEIGHT: f32 = 320.0;
+
+/// The most rows of the step list on screen at once, when it is stacked.
+const LIST_ROWS: usize = 6;
+
+/// The height of the graph for its width, when it is stacked, and its bounds.
+const GRAPH_ASPECT: f32 = 0.75;
+const GRAPH_HEIGHT: egui::Rangef = egui::Rangef {
+    min: 200.0,
+    max: 420.0,
+};
+
+/// The most characters of an error on screen.
+const ERROR_CHARS: usize = 600;
+
+/// What a person asked for in one frame, done after the pane is drawn.
+#[derive(Debug, Clone, PartialEq)]
+enum Command {
+    Undo,
+    Redo,
+    Arrange,
+    Fit,
+    Save,
+    Run,
+    Add(StepKind),
+    /// Delete the selected step or link.
+    Delete,
+    /// Move the selected card by this much.
+    Nudge([f64; 2]),
+    Select(Selection),
+    /// Select a step and put its card there.
+    Move(String, [f64; 2]),
+    Connect(Link),
+    /// Open the workflow of this name.
+    Open(String),
+    /// Make a workflow of this name.
+    New(String),
+}
+
+/// What the graph does once, in the next frame.
+#[derive(Debug, Clone, Copy, Default)]
+struct View {
+    /// Show all of it.
+    fit: bool,
+    /// Bring the selected card into view.
+    reveal: bool,
+}
+
+impl View {
+    /// The egui memory slot of the request.
+    fn slot() -> Id {
+        Id::unique("codemason_workflow_editor_view")
+    }
+}
+
+/// Draw the Editor pane, filling `ui`, and do what was asked for in it.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's ui.
+/// * `app` - the App whose `workflow_editor` is shown.
+/// * `palette` - the colours.
+pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    let home = keyboard::home(app);
+    if home == pane_id() {
+        // Nothing else can have the keyboard, and it must not go to the prompt.
+        let pane = ui.interact(ui.max_rect(), pane_id(), Sense::click());
+        takes_keyboard(ui, &pane);
+    }
+    let mut commands = Vec::new();
+    ScrollArea::vertical()
+        .id_salt("workflow_editor_pane")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::same(space::SM as i8))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+                    pane_body(ui, app, palette, &mut commands);
+                });
+        });
+    keyboard::keep(ui, app, home);
+
+    let mut done = keyboard::pressed_commands(ui.ctx());
+    done.append(&mut commands);
+    if done.is_empty() || app.workflow_editor_blocked() {
+        return;
+    }
+    let mut view = View::default();
+    for command in done {
+        perform(app, command, &mut view);
+    }
+    ui.data_mut(|d| d.insert_temp(View::slot(), view));
+    // Parts of the window that show what has changed are already drawn.
+    ui.ctx().request_repaint();
+}
+
+/// Do what was asked for.
+fn perform(app: &mut App, command: Command, view: &mut View) {
+    match command {
+        Command::Undo | Command::Redo => {
+            app.change_workflow(|document| {
+                if command == Command::Undo {
+                    document.undo();
+                } else {
+                    document.redo();
+                }
+                Ok(())
+            });
+            view.reveal = true;
+        }
+        Command::Arrange => {
+            view.fit |= app.change_workflow(|document| document.edit(&Edit::Arrange, None));
+        }
+        Command::Fit => view.fit = true,
+        Command::Save => app.save_workflow(),
+        Command::Run => app.run_edited_workflow(),
+        Command::Add(kind) => {
+            app.change_workflow(|document| document.add_step(kind));
+        }
+        Command::Delete => {
+            app.change_workflow(|document| {
+                let delete = match document.selection() {
+                    Selection::Workflow => return Ok(()),
+                    Selection::Step(id) => Edit::DeleteStep { id: id.clone() },
+                    Selection::Link(link) => Edit::DeleteLink(link.clone()),
+                };
+                document.edit(&delete, None)
+            });
+        }
+        Command::Nudge(by) => {
+            view.reveal |= app.change_workflow(|document| {
+                let Selection::Step(id) = document.selection().clone() else {
+                    return Ok(());
+                };
+                let Some([x, y]) = document.graph().positions.get(&id).copied() else {
+                    return Ok(());
+                };
+                document.move_step(&id, [x + by[0], y + by[1]])
+            });
+        }
+        Command::Select(selection) => {
+            app.change_workflow(|document| {
+                document.select(selection);
+                Ok(())
+            });
+        }
+        Command::Move(id, to) => {
+            app.change_workflow(|document| {
+                document.move_step(&id, to)?;
+                document.select(Selection::Step(id));
+                Ok(())
+            });
+        }
+        Command::Connect(link) => {
+            app.change_workflow(|document| document.edit(&Edit::AddLink(link), None));
+        }
+        Command::Open(name) => app.edit_workflow(name),
+        Command::New(name) => app.new_workflow(name),
+    }
+}
+
+/// The pane from top to bottom.
+fn pane_body(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
+    let editor = &app.workflow_editor;
+    let blocked = app.workflow_editor_blocked();
+    if blocked {
+        icon_line(ui, palette, Icon::Info, ANSWER_NEEDED, Weight::Strong);
+    }
+    for error in [&editor.error, &editor.refused].into_iter().flatten() {
+        banner(ui, palette, error);
+    }
+    ui.add_enabled_ui(!blocked, |ui| {
+        if let Some(document) = &editor.document {
+            ui.data_mut(|d| d.remove::<String>(name_id()));
+            // What is scrolled or focused belongs to one file.
+            ui.push_id(&document.file().path, |ui| {
+                header(ui, app, document, palette, commands);
+                regions(ui, document, palette, commands);
+            });
+        } else if app.workflow_editor_busy() {
+            paragraph(
+                ui,
+                READING,
+                text_size::BODY,
+                rgb(palette.m3.on_surface_variant),
+            );
+        } else {
+            start_screen(ui, app, palette, commands);
+        }
+    });
+}
+
+/// `text` in the pane's banner, whole on hover when it is cut.
+fn banner(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    let mut shown: String = text.chars().take(ERROR_CHARS).collect();
+    let is_cut = shown.len() < text.len();
+    if is_cut {
+        shown.push_str("...");
+    }
+    let response = error_banner(ui, palette, &shown, |_| ()).response;
+    if is_cut {
+        response.on_hover_text(text);
+    }
+}
+
+/// `text` on one line after `icon`.
+fn icon_line(ui: &mut egui::Ui, palette: &Palette, icon: Icon, text: &str, weight: Weight) {
+    let colour = rgb(palette.m3.on_surface);
+    ui.horizontal(|ui| {
+        ui.label(icon_label(ui.ctx(), icon, text_size::LARGE, colour));
+        line(ui, palette, text, text_size::BODY, colour, weight);
+    });
+}
+
+/// A button of the pane.
+fn pane_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: ButtonKind,
+    icon: Option<Icon>,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    // Not in a ui of its own, which would not wrap to the next row.
+    let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+        button(ui, palette, kind, icon, label)
+    });
+    takes_keyboard(ui, &response);
+    response
+}
+
+// ------------------------------------------------------------ the start screen
+
+/// A new workflow, or one of those that were found.
+fn start_screen(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
+    let supporting = rgb(palette.m3.on_surface_variant);
+    let mut name: String = ui.data(|d| d.get_temp(name_id())).unwrap_or_default();
+    // The label sits on the field's top edge.
+    ui.add_space(space::XS);
+    let field =
+        outlined_text_field_with_id(ui, palette, name_id(), NAME_LABEL, &mut name, None, false);
+    takes_keyboard(ui, &field);
+    let trimmed = name.trim();
+    let create = pane_button(
+        ui,
+        palette,
+        ButtonKind::Filled,
+        None,
+        CREATE,
+        !trimmed.is_empty(),
+    );
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if (create.clicked() || entered) && !trimmed.is_empty() {
+        commands.push(Command::New(trimmed.to_string()));
+    }
+    ui.data_mut(|d| d.insert_temp(name_id(), name));
+
+    let editor = &app.workflow_editor;
+    if editor.found.is_empty() {
+        empty_state(
+            ui,
+            palette,
+            "No workflows here yet",
+            "A workflow runs agents, commands, checks and approvals in the order that you give them.",
+        );
+    } else {
+        paragraph(ui, "Open a workflow", text_size::BODY, supporting);
+        for workflow in &editor.found {
+            let about = Some(workflow.description.as_str()).filter(|text| !text.is_empty());
+            let whose = match workflow.scope {
+                Scope::Project => "this project",
+                Scope::User => "all projects",
+            };
+            let row = ui
+                .push_id(&workflow.name, |ui| {
+                    list_item(ui, palette, &workflow.name, about, Some(whose), false)
+                })
+                .inner;
+            takes_keyboard(ui, &row);
+            if row.clicked() {
+                commands.push(Command::Open(workflow.name.clone()));
+            }
+        }
+    }
+    for unreadable in &editor.unreadable {
+        banner(ui, palette, unreadable);
+    }
+}
+
+// ------------------------------------------------------------- the open document
+
+/// How many problems there are, in words. `None` without any.
+fn count<'a>(issues: impl Iterator<Item = &'a Issue>) -> Option<(Severity, String)> {
+    let (mut errors, mut warnings) = (0, 0);
+    for issue in issues {
+        match issue.severity {
+            Severity::Error => errors += 1,
+            Severity::Warning => warnings += 1,
+        }
+    }
+    let some = |count: usize, what: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {what}")),
+        _ => Some(format!("{count} {what}s")),
+    };
+    let severity = if errors > 0 {
+        Severity::Error
+    } else {
+        Severity::Warning
+    };
+    let parts: Vec<String> = [some(errors, "error"), some(warnings, "warning")]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!parts.is_empty()).then(|| (severity, parts.join(", ")))
+}
+
+/// The icon of a problem.
+const fn severity_icon(severity: Severity) -> Icon {
+    match severity {
+        Severity::Error => Icon::Cross,
+        Severity::Warning => Icon::Warning,
+    }
+}
+
+/// What is open and how it stands, and the buttons for all of it.
+fn header(
+    ui: &mut egui::Ui,
+    app: &App,
+    document: &Document,
+    palette: &Palette,
+    commands: &mut Vec<Command>,
+) {
+    let ink = rgb(palette.m3.on_surface);
+    line(
+        ui,
+        palette,
+        &document.file().name,
+        text_size::LARGE,
+        ink,
+        Weight::Strong,
+    );
+    let facts = |ui: &mut egui::Ui| {
+        let (icon, text) = count(document.issues().iter()).map_or_else(
+            || (Icon::Check, NO_PROBLEMS.to_string()),
+            |(severity, text)| (severity_icon(severity), text),
+        );
+        icon_line(ui, palette, icon, &text, Weight::Regular);
+        if app.workflow_editor.has_unsaved_changes() {
+            icon_line(ui, palette, Icon::Edit, UNSAVED, Weight::Regular);
+        }
+    };
+    if ui.available_width() < WIDE {
+        facts(ui);
+    } else {
+        ui.horizontal(facts);
+    }
+
+    let can_save = document.can_save();
+    let can_run = app.edited_workflow_can_run();
+    ui.horizontal_wrapped(|ui| {
+        ui.set_row_height(HEIGHT);
+        for (icon, label, enabled, command) in [
+            (Icon::Undo, UNDO, document.can_undo(), Command::Undo),
+            (Icon::Redo, REDO, document.can_redo(), Command::Redo),
+        ] {
+            let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+                icon_button(ui, palette, IconButtonKind::Standard, icon, label, None)
+            });
+            takes_keyboard(ui, &response);
+            if response.clicked() {
+                commands.push(command);
+            }
+        }
+        let text = ButtonKind::Text;
+        for (kind, label, enabled, command) in [
+            (text, ARRANGE, true, Command::Arrange),
+            (text, FIT, true, Command::Fit),
+            (ButtonKind::Tonal, SAVE, can_save.is_ok(), Command::Save),
+            (ButtonKind::Filled, RUN, can_run.is_ok(), Command::Run),
+        ] {
+            if pane_button(ui, palette, kind, None, label, enabled).clicked() {
+                commands.push(command);
+            }
+        }
+    });
+    // A tooltip would need a mouse.
+    let reason = match (&can_save, &can_run) {
+        (Err(why), _) => Some(format!("{SAVE} and {RUN} are not available: {why}")),
+        (Ok(()), Err(why)) => Some(format!("{RUN} is not available: {why}")),
+        (Ok(()), Ok(())) => None,
+    };
+    if let Some(reason) = reason {
+        let supporting = rgb(palette.m3.on_surface_variant);
+        paragraph(ui, &reason, text_size::SMALL, supporting);
+    }
+}
+
+/// The palette, the step list, the graph and the settings.
+fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: &mut Vec<Command>) {
+    let states = states(document);
+    let steps = document.workflow().steps.len();
+    if ui.available_width() < WIDE {
+        ui.horizontal_wrapped(|ui| add_buttons(ui, palette, commands));
+        let rows = (steps + 1).min(LIST_ROWS);
+        step_list(
+            ui,
+            document,
+            &states,
+            palette,
+            ROW_HEIGHT * rows as f32,
+            commands,
+        );
+        let width = ui.available_width();
+        let size = Vec2::new(width, GRAPH_HEIGHT.clamp(width * GRAPH_ASPECT));
+        graph(ui, document, &states, palette, size, commands);
+        settings(ui, document, palette);
+        return;
+    }
+    let bottom = ui.clip_rect().bottom() - space::SM;
+    let height = (bottom - ui.cursor().top()).max(MIN_HEIGHT);
+    let column = egui::Layout::top_down(egui::Align::Min);
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(Vec2::new(LIST_WIDTH, height), column, |ui| {
+            ui.set_width(LIST_WIDTH);
+            let top = ui.cursor().top();
+            add_buttons(ui, palette, commands);
+            let left = height - (ui.cursor().top() - top);
+            step_list(
+                ui,
+                document,
+                &states,
+                palette,
+                left.max(ROW_HEIGHT),
+                commands,
+            );
+        });
+        let width = ui.available_width() - SETTINGS_WIDTH - space::SM;
+        graph(
+            ui,
+            document,
+            &states,
+            palette,
+            Vec2::new(width, height),
+            commands,
+        );
+        ui.allocate_ui_with_layout(Vec2::new(SETTINGS_WIDTH, height), column, |ui| {
+            ui.set_width(SETTINGS_WIDTH);
+            settings(ui, document, palette);
+        });
+    });
+}
+
+/// The buttons that add a step.
+fn add_buttons(ui: &mut egui::Ui, palette: &Palette, commands: &mut Vec<Command>) {
+    for (icon, label, kind) in [
+        (Icon::Agent, ADD_AGENT, StepKind::Agent),
+        (Icon::Command, ADD_COMMAND, StepKind::Command),
+        (Icon::Search, ADD_CHECK, StepKind::Check),
+        (Icon::Tasks, ADD_APPROVAL, StepKind::Approval),
+    ] {
+        let kind_of = ButtonKind::Outlined;
+        if pane_button(ui, palette, kind_of, Some(icon), label, true).clicked() {
+            commands.push(Command::Add(kind));
+        }
+    }
+}
+
+/// How something stands: its worst problem, and all of them counted.
+type State = (Option<Severity>, String);
+
+/// The state of the workflow itself, and then of each step in their order.
+fn states(document: &Document) -> Vec<State> {
+    let of = |owner: Option<&str>| {
+        let own = document.issues().iter();
+        match count(own.filter(|issue| issue.step.as_deref() == owner)) {
+            Some((severity, text)) => (Some(severity), text),
+            None => (None, "ready".to_string()),
+        }
+    };
+    let steps = document.workflow().steps.keys();
+    std::iter::once(None)
+        .chain(steps.map(|id| Some(id.as_str())))
+        .map(of)
+        .collect()
+}
+
+/// `title` as the graph and the list show it.
+fn card_of<'a>(title: &'a str, kind: &'a str, state: &'a State, selected: bool) -> StepCard<'a> {
+    let (icon, tone) = match state.0 {
+        Some(Severity::Error) => (severity_icon(Severity::Error), StepTone::Bad),
+        Some(Severity::Warning) => (severity_icon(Severity::Warning), StepTone::Idle),
+        None => (Icon::Check, StepTone::Idle),
+    };
+    StepCard {
+        title,
+        kind,
+        state: &state.1,
+        icon,
+        tone,
+        selected,
+    }
+}
+
+/// The workflow itself and every step as a row.
+fn step_list(
+    ui: &mut egui::Ui,
+    document: &Document,
+    states: &[State],
+    palette: &Palette,
+    height: f32,
+    commands: &mut Vec<Command>,
+) {
+    let steps = &document.workflow().steps;
+    if steps.is_empty() {
+        let supporting = rgb(palette.m3.on_surface_variant);
+        paragraph(ui, NO_STEPS, text_size::BODY, supporting);
+    }
+    let at = match document.selection() {
+        Selection::Workflow => Some(0),
+        Selection::Step(id) => steps.keys().position(|step| step == id).map(|at| at + 1),
+        Selection::Link(_) => None,
+    };
+    let itself = (document.file().name.as_str(), "workflow");
+    let titles = std::iter::once(itself).chain(steps.iter().map(|(id, s)| (id.as_str(), s.kind())));
+    let shown = document.file().path.display().to_string();
+    let list = StepList {
+        id: list_id(),
+        label: STEPS_LABEL,
+        shown: &shown,
+        rows: titles
+            .zip(states)
+            .enumerate()
+            .map(|(row, ((title, kind), state))| card_of(title, kind, state, at == Some(row)))
+            .collect(),
+        at,
+        height,
+    };
+    let (response, to) = list.show(ui, palette);
+    takes_keyboard(ui, &response);
+    if let Some(to) = to {
+        let step = to.checked_sub(1).and_then(|step| steps.keys().nth(step));
+        let selection = step.map_or(Selection::Workflow, |id| Selection::Step(id.clone()));
+        commands.push(Command::Select(selection));
+    }
+}
+
+/// The graph, which can be changed with the mouse.
+fn graph(
+    ui: &mut egui::Ui,
+    document: &Document,
+    states: &[State],
+    palette: &Palette,
+    size: Vec2,
+    commands: &mut Vec<Command>,
+) {
+    let view: View = ui
+        .data_mut(|d| d.remove_temp(View::slot()))
+        .unwrap_or_default();
+    let steps = &document.workflow().steps;
+    let (selected, selected_link) = match document.selection() {
+        Selection::Workflow => (None, None),
+        Selection::Step(id) => (Some(id.as_str()), None),
+        Selection::Link(link) => (None, Some(link)),
+    };
+    let exits = selected
+        .and_then(|id| steps.get(id))
+        .map_or(&[][..], |step| step.exits());
+    let shown = document.file().path.display().to_string();
+    let cards = steps.iter().zip(states.iter().skip(1));
+    let canvas_shown = Canvas {
+        slot: CANVAS,
+        shown: &shown,
+        graph: document.graph(),
+        cards: cards
+            .map(|((id, step), state)| {
+                let id = id.as_str();
+                (id, card_of(id, step.kind(), state, selected == Some(id)))
+            })
+            .collect(),
+        selected,
+        selected_link,
+        fit: view.fit,
+        reveal: view.reveal,
+        exits: Some(exits),
+    };
+    let event = ui
+        .allocate_ui(size, |ui| {
+            ui.set_min_size(size);
+            canvas(ui, palette, &canvas_shown)
+        })
+        .inner;
+    commands.extend(event.map(|event| match event {
+        CanvasEvent::Select(id) => Command::Select(Selection::Step(id)),
+        CanvasEvent::SelectLink(link) => Command::Select(Selection::Link(link)),
+        CanvasEvent::SelectNothing => Command::Select(Selection::Workflow),
+        CanvasEvent::Move { id, to } => Command::Move(id, to),
+        CanvasEvent::Connect { from, on, to } => Command::Connect(Link { from, on, to }),
+    }));
+}
+
+/// The settings of what is selected.
+fn settings(ui: &mut egui::Ui, document: &Document, palette: &Palette) {
+    let m3 = &palette.m3;
+    let ink = rgb(m3.on_surface);
+    line(
+        ui,
+        palette,
+        SETTINGS_LABEL,
+        text_size::BODY,
+        ink,
+        Weight::Strong,
+    );
+    let selected = match document.selection() {
+        Selection::Workflow => "The workflow is selected".to_string(),
+        Selection::Step(id) => format!("Step {id}"),
+        Selection::Link(link) => format!(
+            "Link from {}, {}, to {}",
+            link.from,
+            link.on.as_str(),
+            link.to
+        ),
+    };
+    let supporting = rgb(m3.on_surface_variant);
+    line(
+        ui,
+        palette,
+        &selected,
+        text_size::BODY,
+        supporting,
+        Weight::Regular,
+    );
+}

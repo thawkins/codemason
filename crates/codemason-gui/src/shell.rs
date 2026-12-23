@@ -840,14 +840,21 @@ impl Shell {
             Err(err) => tracing::warn!(%err, "dock visibility sync failed"),
         }
         // Asked for again while another tab of its group covers it.
-        if std::mem::take(&mut self.app.workflow_pane.raise) {
-            match dock::bring_to_front(&mut self.layout, PaneId::Workflow) {
+        let raised = [
+            (&mut self.app.workflow_pane.raise, PaneId::Workflow),
+            (&mut self.app.workflow_editor.raise, PaneId::WorkflowEditor),
+        ];
+        for (raise, pane) in raised {
+            if !std::mem::take(raise) {
+                continue;
+            }
+            match dock::bring_to_front(&mut self.layout, pane) {
                 Ok(true) => {
                     self.layout_dirty = true;
                     ctx.request_repaint();
                 }
                 Ok(false) => {}
-                Err(err) => tracing::debug!(%err, "workflow pane not brought to front"),
+                Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
             }
         }
         // A layout loaded with the sidebar hidden kept the fixed tabs where
@@ -1302,6 +1309,9 @@ impl Shell {
                     PaneId::Workflow => {
                         crate::panels::workflow::workflow_ui(ui, app, palette);
                     }
+                    PaneId::WorkflowEditor => {
+                        crate::panels::workflow_editor::workflow_editor_ui(ui, app, palette);
+                    }
                 }
             });
         let output = DockArea::new(egui::Id::unique("codemason_dock")).show_customized(
@@ -1531,6 +1541,9 @@ impl Shell {
         // The Diff pane's own keys, while it holds the keyboard focus, before
         // the prompt or the App can take them.
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
+        // The workflow editor's keys, while it has the keyboard, before a text
+        // field, the prompt or the App can take them.
+        crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's

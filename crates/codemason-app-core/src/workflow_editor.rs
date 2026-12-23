@@ -12,9 +12,10 @@ use std::collections::BTreeMap;
 
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
 use codemason_workflow::{
-    COLUMN, Edit, EditError, Edited, Issue, Limits, Link, ParseError, ROW, Role, Severity,
-    SpliceError, Step, Workflow, apply, free_id, new_text,
+    COLUMN, Edited, Limits, Link, ParseError, ROW, Role, SpliceError, Step, Workflow, apply,
+    free_id, new_text,
 };
+pub use codemason_workflow::{Edit, EditError, Issue, Severity};
 
 use crate::workflow_pane::Graph;
 
@@ -328,6 +329,18 @@ impl Document {
     /// Make the next edit a new undo step, whatever field it comes from.
     pub fn end_typing(&mut self) {
         self.typing = None;
+    }
+
+    /// Whether there is a step to go back.
+    #[must_use]
+    pub const fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether there is an undone step to go forward.
+    #[must_use]
+    pub const fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
     }
 
     /// Go back one step; false when there is none.

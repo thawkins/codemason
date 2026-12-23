@@ -415,6 +415,8 @@ mod test_websearch_dialog_gui;
 mod test_websearch_test_dialog_gui;
 #[path = "test_workflow_canvas.rs"]
 mod test_workflow_canvas;
+#[path = "test_workflow_editor_gui.rs"]
+mod test_workflow_editor_gui;
 #[path = "test_workflow_panel_gui.rs"]
 mod test_workflow_panel_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]

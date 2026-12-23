@@ -239,6 +239,7 @@ fn pane_body(
                 selected,
                 selected_link: None,
                 fit,
+                reveal: false,
                 exits: None,
             };
             let event = ui
@@ -582,47 +583,87 @@ fn step_list(
         return;
     }
 
-    let height = ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32;
-    let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), height));
-    let list = ui.interact(rect, list_id(), Sense::click());
-    list.widget_info(|| WidgetInfo::labeled(Role::ListBox, true, STEPS_LABEL));
-    takes_keyboard(ui, &list);
     let at = run
         .steps
         .iter()
         .position(|s| Some(s.id.as_str()) == selected);
-    if let Some(to) = list_key(ui, &list, at, run.steps.len()) {
+    let rows = run.steps.iter().enumerate();
+    let list = StepList {
+        id: list_id(),
+        label: STEPS_LABEL,
+        shown: &run.report.run.id,
+        rows: rows
+            .map(|(index, step)| card_of(step, at == Some(index)))
+            .collect(),
+        at,
+        height: ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32,
+    };
+    let (response, to) = list.show(ui, palette);
+    takes_keyboard(ui, &response);
+    if let Some(to) = to {
         *request = Some(Request::SelectStep(run.steps[to].id.clone()));
     }
+}
 
-    // The row of a newly selected step scrolls into view, once, so that a
-    // person can still scroll away from it.
-    let slot = list_id().with("in_view");
-    let current = selected.map(|step| (run.report.run.id.clone(), step.to_string()));
-    let moved = ui.data(|d| d.get_temp::<Option<(String, String)>>(slot)) != Some(current.clone());
-    let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    ScrollArea::vertical()
-        .id_salt("workflow_steps")
-        .auto_shrink(false)
-        .show(&mut rows, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (index, step) in run.steps.iter().enumerate() {
-                let row = ui
-                    .push_id(&step.id, |ui| {
-                        step_row(ui, palette, &card_of(step, at == Some(index)))
-                    })
-                    .inner;
-                if row.clicked() {
-                    list.request_focus();
-                    *request = Some(Request::SelectStep(step.id.clone()));
+/// A list box of steps: one Tab stop, in which the arrow keys move the
+/// selection. The workflow editor draws its list with it as well.
+pub(super) struct StepList<'a> {
+    /// The egui id of the list, which takes the keyboard for all its rows.
+    pub id: Id,
+    /// Its accessible name.
+    pub label: &'a str,
+    /// What it is a list of: a run id or a file path.
+    pub shown: &'a str,
+    pub rows: Vec<StepCard<'a>>,
+    /// The selected row.
+    pub at: Option<usize>,
+    /// Its height in points; more rows scroll.
+    pub height: f32,
+}
+
+impl StepList<'_> {
+    /// Draw the list over the available width.
+    ///
+    /// Returns its response and the row that the person selected. The caller
+    /// registers the list with [`keyboard_owner`].
+    pub(super) fn show(&self, ui: &mut egui::Ui, palette: &Palette) -> (Response, Option<usize>) {
+        let size = Vec2::new(ui.available_width(), self.height);
+        let (_, rect) = ui.allocate_space(size);
+        let list = ui.interact(rect, self.id, Sense::click());
+        list.widget_info(|| WidgetInfo::labeled(Role::ListBox, ui.is_enabled(), self.label));
+        let mut to = list_key(ui, &list, self.at, self.rows.len());
+
+        // The row of a newly selected step scrolls into view, once, so that a
+        // person can still scroll away from it.
+        let slot = self.id.with("in_view");
+        let title = self
+            .at
+            .and_then(|at| self.rows.get(at))
+            .map(|row| row.title);
+        let current = title.map(|title| (self.shown.to_string(), title.to_string()));
+        let moved =
+            ui.data(|d| d.get_temp::<Option<(String, String)>>(slot)) != Some(current.clone());
+        let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        ScrollArea::vertical()
+            .id_salt(self.id.with("rows"))
+            .auto_shrink(false)
+            .show(&mut rows, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (index, card) in self.rows.iter().enumerate() {
+                    let row = ui.push_id(index, |ui| step_row(ui, palette, card)).inner;
+                    if row.clicked() {
+                        list.request_focus();
+                        to = Some(index);
+                    }
+                    if moved && self.at == Some(index) {
+                        row.scroll_to_me(None);
+                    }
                 }
-                if moved && at == Some(index) {
-                    row.scroll_to_me(None);
-                }
-            }
-        });
-    ui.data_mut(|d| d.insert_temp(slot, current));
-    paint_focus_ring(ui, &list, egui::CornerRadius::same(radius::XS), palette);
+            });
+        ui.data_mut(|d| d.insert_temp(slot, current));
+        paint_focus_ring(ui, &list, egui::CornerRadius::same(radius::XS), palette);
+        (list, to)
+    }
 }
 
 /// The row that a key press moves the selection to, while the list has the

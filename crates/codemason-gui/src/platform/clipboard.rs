@@ -123,7 +123,11 @@ pub fn attach_pasted_images(ctx: &egui::Context, app: &mut App) -> usize {
     // window's overlays (`Ctrl+V` while the Memory editor or the Cron dialog is
     // up belongs to that dialog, not to the transcript behind it): either way a
     // pasted picture must not be staged as the next message's attachment.
-    if dialogs::locks_prompt(app) || dialogs::overlay_open(ctx) {
+    // The same goes for a pane that keeps everything that is pasted into it.
+    if dialogs::locks_prompt(app)
+        || dialogs::overlay_open(ctx)
+        || crate::panels::keyboard_owner::holds_all_keys(ctx)
+    {
         return 0;
     }
     let images = ctx.input_mut(|input| {

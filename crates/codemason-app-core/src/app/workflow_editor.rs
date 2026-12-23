@@ -22,7 +22,7 @@ use codemason_agent::workflow::{
     Expected, LoadedWorkflow, PromptMode, Saved, WorkflowError, WorkflowFile, WorkflowInfo,
     WorkflowService, read_file, save_file,
 };
-use codemason_workflow::{Workflow, resolve_inputs};
+use codemason_workflow::{EditError, Workflow, resolve_inputs};
 use tokio::task::JoinHandle;
 
 use super::App;
@@ -69,6 +69,8 @@ pub struct WorkflowEditor {
     pub question: Option<Question>,
     /// Why the last request failed, for a person.
     pub error: Option<String>,
+    /// Why the last change of the document was refused, for a person.
+    pub refused: Option<String>,
     /// The task that runs, or whose result is not adopted yet.
     work: Option<Work>,
     /// What to do once the document is saved.
@@ -334,6 +336,40 @@ impl App {
     /// Close the workflow editor, after asking about unsaved changes.
     pub fn close_workflow_editor(&mut self) {
         self.leave_workflow(Next::Close);
+    }
+
+    /// Whether the open workflow cannot be changed now, because a question
+    /// about it or about quitting has to be answered first.
+    #[must_use]
+    pub const fn workflow_editor_blocked(&self) -> bool {
+        self.workflow_editor.question.is_some() || self.quit_confirm_open
+    }
+
+    /// Change the open workflow. Why a change is refused is shown in
+    /// [`WorkflowEditor::refused`] until the next one is made.
+    ///
+    /// Does nothing while [`Self::workflow_editor_blocked`].
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - makes the change, or selects something.
+    ///
+    /// # Returns
+    ///
+    /// Whether it was made.
+    pub fn change_workflow(
+        &mut self,
+        change: impl FnOnce(&mut Document) -> Result<(), EditError>,
+    ) -> bool {
+        if self.workflow_editor_blocked() {
+            return false;
+        }
+        let editor = &mut self.workflow_editor;
+        let Some(document) = editor.document.as_mut() else {
+            return false;
+        };
+        editor.refused = change(document).err().map(|e| document.explain(&e));
+        editor.refused.is_none()
     }
 
     /// Save the open workflow.

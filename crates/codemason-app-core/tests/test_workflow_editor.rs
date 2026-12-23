@@ -18,7 +18,7 @@ use codemason_app_core::app::slash_runs_mid_turn;
 use codemason_app_core::app::workflow_editor::{Answer, Next, Question};
 use codemason_app_core::diff_view::DiffLineKind;
 use codemason_app_core::shortcuts::action;
-use codemason_app_core::workflow_editor::{Document, Field, Owner, Unfinished};
+use codemason_app_core::workflow_editor::{Document, Field, Owner, StepKind, Unfinished};
 use codemason_workflow::Edit;
 use serde_json::{Value, json};
 
@@ -1192,4 +1192,40 @@ fn no_agent_tool_names_the_editor() {
         assert!(!text.contains("workflow editor"), "{}", tool.name);
         assert!(!tool.name.to_lowercase().contains("workflow"));
     }
+}
+
+#[tokio::test]
+async fn refused_change_is_explained_until_the_next_one() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let gone = Edit::DeleteStep {
+        id: "gone".to_string(),
+    };
+    assert!(!f.app.change_workflow(|d| d.edit(&gone, None)));
+    let why = f.app.workflow_editor.refused.clone().expect("a reason");
+    assert!(why.contains("`gone`"), "{why}");
+    assert_eq!(f.error(), "", "no request has failed");
+
+    assert!(f.app.change_workflow(|d| d.add_step(StepKind::Command)));
+    assert_eq!(f.app.workflow_editor.refused, None);
+    assert!(f.document().can_undo() && !f.document().can_redo());
+    f.document().undo();
+    assert!(!f.document().can_undo() && f.document().can_redo());
+}
+
+#[tokio::test]
+async fn nothing_changes_while_a_question_is_open() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("changed");
+    let before = f.document().text().to_string();
+    f.app.close_workflow_editor();
+    assert!(f.question().is_some());
+    assert!(!f.app.change_workflow(|d| d.add_step(StepKind::Command)));
+    f.answer(Answer::Cancel);
+    f.app.quit_confirm_open = true;
+    assert!(!f.app.change_workflow(|d| d.add_step(StepKind::Command)));
+    f.app.quit_confirm_open = false;
+    assert_eq!(f.document().text(), before);
+    assert!(f.app.change_workflow(|d| d.add_step(StepKind::Command)));
 }

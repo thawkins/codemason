@@ -14,6 +14,8 @@
 //! - [`workflow`] is a workflow run as a graph ([`crate::dock::PaneId::Workflow`]).
 //! - [`workflow_canvas`] is the graph of steps and links that a workflow pane
 //!   draws.
+//! - [`workflow_editor`] is the visual editor of a workflow file
+//!   ([`crate::dock::PaneId::WorkflowEditor`]).
 //! - `research` is the research and deck progress views, drawn above
 //!   the transcript while a `/research` run is going.
 //! - [`question_widget`] is the inline question widget a pending question is
@@ -49,3 +51,4 @@ pub mod status_bar;
 pub mod tasks;
 pub mod workflow;
 pub mod workflow_canvas;
+pub mod workflow_editor;
