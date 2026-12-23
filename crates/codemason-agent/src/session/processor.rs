@@ -3120,31 +3120,40 @@ impl SessionProcessor {
     /// A scheduled run's override (FR-033) wins, so its confinement
     /// cannot be loosened by a project setting. Otherwise a session created
     /// in a project with its own backend (`sessions.execution_backend`) runs
-    /// on that kind. With neither, `cfg` is returned as it is.
+    /// on that kind or `backends` entry. With neither, `cfg` is returned as it
+    /// is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session's stored entry is not in `backends`
+    /// any more. The global backend may be the host, so it must not stand in.
     pub(crate) async fn session_config_for(
         &self,
         cfg: &Arc<codemason_config::Config>,
         session_id: &str,
-    ) -> Arc<codemason_config::Config> {
+    ) -> Result<Arc<codemason_config::Config>> {
         if crate::scheduled::backend::session_backend_override(session_id).is_some() {
-            return crate::scheduled::backend::apply_session_backend_override(cfg, session_id);
+            return Ok(crate::scheduled::backend::apply_session_backend_override(
+                cfg, session_id,
+            ));
         }
         let id = session_id.to_string();
         let stored = match self.storage_op(move |s| s.session_backend(&id)).await {
-            Ok(label) => label
-                .as_deref()
-                .and_then(codemason_config::ExecutionBackendKind::from_label),
+            Ok(label) => label,
             Err(e) => {
                 tracing::warn!(error = %e, "session backend not read; using the global one");
                 None
             }
         };
-        match stored {
-            Some(kind) if kind != cfg.effective_execution_backend() => {
-                Arc::new(cfg.with_backend_kind(kind))
-            }
-            Some(_) | None => Arc::clone(cfg),
-        }
+        let Some(label) = stored else {
+            return Ok(Arc::clone(cfg));
+        };
+        cfg.with_backend(&label).map(Arc::new).ok_or_else(|| {
+            anyhow::anyhow!(
+                "this session runs tools on the backend `{label}`, which is not a usable \
+                 `backends` entry any more; restore the entry or choose another with /backend"
+            )
+        })
     }
 
     /// Run a blocking storage operation on a dedicated thread to avoid
@@ -3253,7 +3262,24 @@ impl SessionProcessor {
         // and mirror its event stream into the local bus. The turn's tools run on
         // the remote host; a relay failure surfaces in the TUI and never re-runs
         // the turn locally (FR-031, FR-034).
-        if let Some(descriptor) = self.remote_backend_for_active(session_id).await {
+        let remote = match self.remote_backend_for_active(session_id).await {
+            Ok(remote) => remote,
+            Err(e) => {
+                self.event_bus.publish(Event::AgentError {
+                    session_id: session_id.to_string(),
+                    error: e.to_string(),
+                });
+                self.event_bus.publish(Event::MessageEnd {
+                    session_id: session_id.to_string(),
+                    message_id: user_msg.id.clone(),
+                    reason: FinishReason::Stop,
+                });
+                self.terminate_loop_on_fatal_error(session_id, &e, None)
+                    .await;
+                return Err(e);
+            }
+        };
+        if let Some(descriptor) = remote {
             return self
                 .process_remote_turn(session_id, &descriptor, &user_msg, cancel_flag, &run_id)
                 .await;

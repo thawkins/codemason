@@ -121,6 +121,28 @@ fn test_research_subconfig_is_default_aliases() {
 }
 
 #[test]
+fn test_with_backend_resolves_a_kind_or_an_id_and_nothing_else() {
+    let cfg = parse(
+        r#"{ "backends": [
+            { "id": "box", "kind": "podman", "image": "img:1" },
+            { "id": "sandbox", "kind": "podman", "image": "img:2" },
+            { "id": "broken", "kind": "podmann" }
+        ] }"#,
+    );
+    let entry = |label: &str| {
+        let switched = cfg.with_backend(label)?;
+        switched.effective_backend_config().map(|b| b.id.clone())
+    };
+    assert_eq!(entry("podman").as_deref(), Some("box"));
+    assert_eq!(entry("Sandbox").as_deref(), Some("sandbox"));
+
+    // `None`, not a config that would run tools on the host.
+    for label in ["gone", "broken", ""] {
+        assert!(cfg.with_backend(label).is_none(), "{label:?}");
+    }
+}
+
+#[test]
 fn test_with_backend_kind_switches_kind_and_keeps_an_inline_descriptor() {
     use codemason_config::ExecutionBackendKind;
 

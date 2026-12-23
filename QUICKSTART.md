@@ -1667,6 +1667,7 @@ checkout.
 /project model current                # ...or use this session's model
 /project describe Online store         # shown after the name in the sidebar
 /project backend podman               # new sessions here run tools in podman
+/project backend sandbox              # ...or in one `backends` entry, by its id
 /project backend global               # ...back to the global backend
 /project refresh                      # re-read the remote, refresh request counts
 /project prune                        # remove clean worktrees of archived sessions

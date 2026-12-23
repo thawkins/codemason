@@ -150,8 +150,13 @@
 - `/backend` can switch between two `backends` entries of the same kind. Picking
   the second one used to select the first, or report that it was already active,
   and the panel marked both as active. The entry's id is now saved when the kind
-  alone would select another entry. A session of a project with its own backend
-  still stores only the kind; the reply now warns when that uses another entry.
+  alone would select another entry.
+- A project, and a session of a project with its own backend, can use one of
+  several `backends` entries of the same kind. They stored only the kind, so they
+  always got the first entry or the global one. Choose an entry in the project's
+  Properties, with `/project backend <id>` or with `/backend` in the session.
+  Stored kinds keep working. When a stored entry is removed from the config the
+  session's turns fail with a message instead of running on the global backend.
 - `execution_backend` accepts the id of a `backends` entry, as the docs said.
   Such a config used to run tools on the host instead of in that sandbox, with
   no warning. A value that matches nothing still runs them on the host, but now

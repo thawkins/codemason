@@ -676,18 +676,28 @@ fn refresh_storage_if_dirty(app: &mut App) {
         }
         Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix bindings not read"),
     }
+    let config = codemason_agent::Config::load_for(&app.cwd_path)
+        .inspect_err(|e| {
+            tracing::warn!(error = %e, "session sidebar: config not read for the backend");
+        })
+        .ok();
+    if let Some(config) = &config {
+        app.sidebar.default_backend = config.effective_execution_backend();
+    }
     match app.storage.session_backends() {
         Ok(backends) => {
+            // `backends` is a user-global setting, so one config names the
+            // entries of every session.
+            let kind_of = |label: &str| {
+                ExecutionBackendKind::from_label(label)
+                    .or_else(|| config.as_ref()?.backend_entry(label)?.kind_parsed())
+            };
             app.sidebar.backends = backends
                 .into_iter()
-                .filter_map(|(id, kind)| ExecutionBackendKind::from_label(&kind).map(|k| (id, k)))
+                .filter_map(|(id, label)| kind_of(&label).map(|kind| (id, kind)))
                 .collect();
         }
         Err(e) => tracing::warn!(error = %e, "session sidebar: session backends not read"),
-    }
-    match codemason_agent::Config::load_for(&app.cwd_path) {
-        Ok(config) => app.sidebar.default_backend = config.effective_execution_backend(),
-        Err(e) => tracing::warn!(error = %e, "session sidebar: config not read for the backend"),
     }
     match (
         app.storage.list_sessions_grouped(),

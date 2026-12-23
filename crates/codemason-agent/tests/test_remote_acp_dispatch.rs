@@ -827,6 +827,60 @@ async fn remote_turn_uses_the_session_stored_backend() {
 }
 
 #[tokio::test]
+async fn remote_turn_uses_the_entry_the_session_stores() {
+    // Two entries share the kind; the session names the second one. The first
+    // is unreachable, so relaying to it would fail the turn.
+    let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
+    let mut config = local_config_with_remote("http://127.0.0.1:1");
+    config
+        .backends
+        .extend(local_config_with_remote(&url).backends);
+    let entry = config.backends[1].id.clone();
+    let processor = make_processor(config);
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    processor
+        .session_manager
+        .storage()
+        .set_session_backend(&session_id, Some(&entry))
+        .expect("store backend");
+    let agent = AgentInfo::new("general", "General");
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let result = processor
+        .process_message(&session_id, "go", &agent, cancel)
+        .await;
+    assert!(result.is_ok(), "the stored entry relays: {result:?}");
+    assert_eq!(assistant_text(&processor, &session_id), "Hello world");
+    handle.abort();
+}
+
+#[tokio::test]
+async fn a_turn_fails_when_the_stored_entry_is_gone() {
+    // Running it on the global backend could run its tools on the host.
+    let processor = make_processor(CodemasonConfig::default());
+    let mut rx = processor.event_bus.subscribe();
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    processor
+        .session_manager
+        .storage()
+        .set_session_backend(&session_id, Some("sandbox"))
+        .expect("store backend");
+    let agent = AgentInfo::new("general", "General");
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let error = processor
+        .process_message(&session_id, "go", &agent, cancel)
+        .await
+        .expect_err("the backend cannot be resolved");
+    assert!(error.to_string().contains("`sandbox`"), "{error}");
+    let events = drain(&mut rx);
+    assert!(events.iter().any(|e| matches!(e, Event::AgentError { .. })));
+    assert!(events.iter().any(|e| matches!(e, Event::MessageEnd { .. })));
+}
+
+#[tokio::test]
 async fn no_relay_when_the_session_stored_backend_is_local() {
     // A session pinned to `local` runs locally even though the global
     // backend is `remote`: local preparation fails for want of a model.

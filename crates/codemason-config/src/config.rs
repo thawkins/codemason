@@ -2982,6 +2982,23 @@ impl Config {
         config
     }
 
+    /// This config with the execution backend switched to the one a project or
+    /// session stores: a kind label ([`Config::with_backend_kind`]) or the id
+    /// of a `backends` entry.
+    ///
+    /// Returns `None` when `label` is neither. The caller must not carry on
+    /// with this config then: its own backend may be the host.
+    #[must_use]
+    pub fn with_backend(&self, label: &str) -> Option<Self> {
+        if let Some(kind) = ExecutionBackendKind::from_label(label) {
+            return Some(self.with_backend_kind(kind));
+        }
+        self.backend_by_id(label)?.kind_parsed()?;
+        let mut config = self.clone();
+        config.execution_backend = Some(ExecutionBackend::Kind(label.to_string()));
+        Some(config)
+    }
+
     /// Whether [`Config::execution_backend`] was set to a value that does not
     /// resolve to a known kind.
     ///

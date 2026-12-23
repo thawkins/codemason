@@ -2968,7 +2968,7 @@ saves all three and `Esc` discards.
 | Field | Stored | Unset |
 |-------|--------|-------|
 | Description | `projects.description` (schema 13), up to 80 characters; shown dim after the name on the heading, `codemason (AI coding agent)`, and shortened first when the sidebar is narrow | No parentheses |
-| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker` or `remote`. `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key | The global `execution_backend` |
+| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker`, `remote` or the id of a `backends` entry (listed as `podman: sandbox` when a kind has several). `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key. A stored entry that is not configured any more stays chosen, greyed out, so saving another field keeps it | The global `execution_backend` |
 | Model | `projects.provider_id` / `model_id`: any model of a configured provider | The global model (`selected_model`) |
 
 **Bound dialog fields.** The Properties description, the **New session** name and
@@ -3015,14 +3015,14 @@ when it is created (a sub-agent session copies its parent's, a fork its
 source's), so changing the project's backend affects new sessions only.
 Each turn resolves the session's backend once
 (`SessionProcessor::session_config_for`): an automation's override
-(FR-033) wins, then the stored kind with the configured descriptor for it
-(`Config::with_backend_kind`), then the global one. Remote routing and
+(FR-033) wins, then the stored kind or `backends` entry
+(`Config::with_backend`), then the global one. A stored entry that is not in
+`backends` any more fails the turn: the global backend may be the host. Remote routing and
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
-project's own configuration. `/backend <kind>` on such a session switches that session
-only and leaves the global backend as it is. Only the kind is stored, so such a
-session cannot choose between `backends` entries of one kind; the reply warns
-when the entry it will use is not the one picked. The same settings are
+project's own configuration. `/backend <kind|id>` on such a session switches that session
+only and leaves the global backend as it is. It stores the id of the entry
+picked, so a later global switch does not move the session. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
 each with an optional `--project <id>`.
 

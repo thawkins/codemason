@@ -357,10 +357,11 @@ pub struct SessionView {
     /// Whether the configured provider/model is reachable.
     /// `0` = not yet checked, `1` = available, `2` = unavailable.
     pub provider_health: Arc<AtomicU8>,
-    /// The active execution backend kind for this session (spec `openhands`
-    /// FR-008, FR-019). Seeded from the loaded config at startup and updated by
-    /// a `/backend` switch. The actual dispatch still resolves the backend from
-    /// the per-turn config, so this is the surfaced label the TUI shows.
+    /// The active execution backend for this session (spec `openhands`
+    /// FR-008, FR-019): a kind, or the entry id the session itself stores.
+    /// Seeded from the loaded config at startup and updated by a `/backend`
+    /// switch. The actual dispatch still resolves the backend from the
+    /// per-turn config, so this is the surfaced label the TUI shows.
     pub active_backend: String,
     // ---- S7: team and swarm ----
     /// The currently active team config, if the lead is managing a team.

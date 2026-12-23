@@ -455,7 +455,7 @@ impl SessionProcessor {
         // winning. A session with neither keeps the shared `Arc` unchanged
         // so the common path stays allocation-free.
         let session_config: Arc<codemason_config::Config> =
-            self.session_config_for(&cfg, session_id).await;
+            self.session_config_for(&cfg, session_id).await?;
         // FR-033: configured hooks run first, then hooks contributed by enabled
         // plugins, so a user's own hooks always precede a plugin's at the same
         // trigger.
