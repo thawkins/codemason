@@ -507,18 +507,28 @@ impl Document {
         self.unfinished.first_key_value()
     }
 
-    /// Whether the document is ready to run.
+    /// Whether the document can be saved. One with errors can.
     ///
     /// # Errors
     ///
-    /// Why not, for a person: an unfinished field, an error or unsaved changes.
-    pub fn can_run(&self) -> Result<(), String> {
+    /// Why not, for a person: a field is unfinished.
+    pub fn can_save(&self) -> Result<(), String> {
         if let Some((Field { owner, name }, Unfinished { why, .. })) = self.unfinished() {
             return Err(match owner {
                 Owner::Workflow => format!("Finish `{name}` first: {why}"),
                 Owner::Step(id) => format!("Step `{id}`: finish `{name}` first: {why}"),
             });
         }
+        Ok(())
+    }
+
+    /// Whether the document is ready to run.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person: an unfinished field, an error or unsaved changes.
+    pub fn can_run(&self) -> Result<(), String> {
+        self.can_save()?;
         let mut issues = self.issues.iter();
         if let Some(issue) = issues.find(|issue| issue.severity == Severity::Error) {
             let what = issue.step.as_ref().map(|step| format!("`{step}`"));

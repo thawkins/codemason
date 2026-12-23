@@ -863,6 +863,8 @@ mod test_ui_command_toggle_parity;
 mod test_workflow_command;
 #[path = "test_workflow_document.rs"]
 mod test_workflow_document;
+#[path = "test_workflow_editor.rs"]
+mod test_workflow_editor;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
 #[path = "test_wrap_it.rs"]

@@ -44,6 +44,9 @@ const HELP: &str = "## /workflow - multi-agent workflows\n\n\
      | `/workflow show <name>` | Show the steps, agents, commands and approvals |\n\
      | `/workflow validate <name>` | Show errors and warnings |\n\
      | `/workflow run <name> [key=value ...]` | Start a run |\n\
+     | `/workflow edit [name]` | Change a workflow in the workflow editor, or choose one there |\n\
+     | `/workflow new <name>` | Make a workflow in the workflow editor. Nothing is written until \
+     you save it |\n\
      | `/workflow runs` | List recent runs |\n\
      | `/workflow status [run]` | Show a run, by default the latest one of this folder |\n\
      | `/workflow view [run]` | Watch a run in the workflow pane, by default the latest one of \
@@ -54,7 +57,7 @@ const HELP: &str = "## /workflow - multi-agent workflows\n\n\
      | `/workflow resume <run>` | Continue an interrupted run |\n\
      | `/workflow help` | Show this help |\n\n\
      The start of a run's id is enough. The step is needed only when several wait.\n\n\
-     `cancel` and `view` work at once, even while an agent answers. The other commands wait for \
+     `cancel`, `view`, `edit` and `new` work at once, even while an agent answers. The other commands wait for \
      the end of the turn.";
 
 fn usage(form: &str) -> Reply {
@@ -80,6 +83,8 @@ impl App {
             "show" => self.workflow_show(rest),
             "validate" => self.workflow_validate(rest),
             "run" => self.workflow_run(rest).await,
+            "edit" => Ok(self.workflow_edit(rest)),
+            "new" => Ok(self.workflow_new(rest)),
             "runs" => self.workflow_runs_list().await,
             "status" => self.workflow_status(rest).await,
             "view" => self.workflow_view(rest).await,
@@ -164,6 +169,30 @@ impl App {
         ));
         self.follow_workflow_run(service, handle).await;
         Ok((text, "workflow: started"))
+    }
+
+    /// Open the workflow editor, which itself says what is wrong with a file.
+    fn workflow_edit(&mut self, name: &str) -> Reply {
+        let text = if name.is_empty() {
+            self.open_workflow_editor();
+            "See the workflow editor.".to_string()
+        } else {
+            self.edit_workflow(name.to_string());
+            format!("See {} in the workflow editor.", render::code(name))
+        };
+        (text, "workflow: edit")
+    }
+
+    fn workflow_new(&mut self, name: &str) -> Reply {
+        if name.is_empty() {
+            return usage("new <name>");
+        }
+        self.new_workflow(name.to_string());
+        let text = format!(
+            "See {} in the workflow editor. Nothing is written until you save it.",
+            render::code(name)
+        );
+        (text, "workflow: new")
     }
 
     async fn workflow_runs_list(&self) -> Result<Reply, WorkflowError> {
@@ -508,6 +537,7 @@ impl App {
                 // An interrupted run can go on.
                 if status != DisplayStatus::Interrupted.as_str() {
                     self.workflow_pane.note_run_end(run_session);
+                    self.workflow_editor.note_run_end(run_session);
                 }
                 self.forget_workflow_run(run_session);
             }

@@ -19,7 +19,7 @@ use codemason_agent::storage::Storage;
 use codemason_agent::tool::create_default_registry;
 use codemason_agent::workflow::{
     Expected, Saved, Scope, WorkflowError, WorkflowFile, WorkflowService, check, load_workflow,
-    save_file,
+    read_file, save_file,
 };
 use codemason_workflow::{Severity, Workflow};
 
@@ -609,6 +609,37 @@ fn load_file_refuses_other_text_and_a_shadowed_file() {
     std::fs::remove_file(&project).expect("remove");
     std::fs::remove_file(&user).expect("remove");
     assert_refused(w.service.load_file(&file, &source), &user, "not found");
+}
+
+#[test]
+fn finds_file_ignores_the_text_but_not_the_path() {
+    let w = World::new();
+    let user = write(&w.user_dir(), "demo.json", "{ broken");
+    let (file, _) = w.service.open_file("demo").expect("opens");
+    w.service.finds_file(&file).expect("this same file");
+
+    let project = write(&w.dir(), "demo.json", "{ broken");
+    assert_refused(w.service.finds_file(&file), &project, "instead of");
+
+    std::fs::remove_file(&project).expect("remove");
+    std::fs::remove_file(&user).expect("remove");
+    assert_refused(w.service.finds_file(&file), &user, "not found");
+}
+
+#[test]
+fn read_file_gives_what_is_there_now() {
+    let w = World::new();
+    let path = write(&w.dir(), "demo.json", "one");
+    let (file, _) = w.service.open_file("demo").expect("opens");
+    std::fs::write(&path, b"two \xff").expect("write");
+    let text = read_file(&file).expect("reads");
+    assert_eq!(text.as_deref(), Some("two \u{fffd}"));
+
+    std::fs::remove_file(&path).expect("remove");
+    assert_eq!(read_file(&file).expect("reads"), None);
+
+    std::fs::create_dir(&path).expect("folder");
+    assert_refused(read_file(&file), &path, "not a regular file");
 }
 
 #[test]

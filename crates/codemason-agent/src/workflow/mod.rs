@@ -18,7 +18,7 @@ pub mod steps;
 pub use discovery::{
     LoadedWorkflow, Scope, WorkflowError, WorkflowInfo, check, list_workflows, load_workflow,
 };
-pub use files::{Expected, Saved, WorkflowFile, save_file};
+pub use files::{Expected, Saved, WorkflowFile, read_file, save_file};
 pub use runner::{RunEnd, Timing};
 pub use service::{
     Decided, DisplayStatus, RunHandle, RunHead, RunReport, WaitingApproval, WorkflowService,

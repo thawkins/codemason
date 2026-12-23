@@ -1405,7 +1405,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "workflow",
-        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
     },
 ];
 /// A single entry in the slash-command autocomplete menu.
@@ -4221,6 +4221,9 @@ pub struct App {
     /// The workflow pane, kept current by [`App::refresh_workflow_pane`].
     /// Boxed, because futures that hold an `App` by value are large already.
     pub workflow_pane: Box<crate::workflow_pane::WorkflowPane>,
+    /// The workflow editor, kept current by the housekeeping pass. Boxed for
+    /// the same reason.
+    pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring

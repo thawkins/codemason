@@ -258,6 +258,17 @@ impl WorkflowService {
         )
     }
 
+    /// Check that a run started here under the name of `file` would use this
+    /// same file, whatever it holds.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Refused`] when the name leads to another file or to
+    /// none. Otherwise as [`Self::open_file`].
+    pub fn finds_file(&self, file: &WorkflowFile) -> Result<(), WorkflowError> {
+        files::find_same(file, &self.working_dir).map(|_| ())
+    }
+
     /// The names a role can use as its agent, sorted: built-in, configured and
     /// custom. A custom agent named like a built-in one is `custom:<name>`.
     ///

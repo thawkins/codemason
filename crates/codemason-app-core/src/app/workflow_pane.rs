@@ -325,7 +325,7 @@ async fn cancel(
 
 /// What is needed to follow the run of `handle`. Read here, so that the app
 /// need not wait for storage.
-async fn continued(service: &WorkflowService, handle: RunHandle) -> ActionResult {
+pub(super) async fn continued(service: &WorkflowService, handle: RunHandle) -> ActionResult {
     match service.status(Some(&handle.run_id)).await {
         Ok(report) => ActionResult::Continued(handle, Box::new(report.run)),
         Err(e) => {
@@ -396,7 +396,7 @@ async fn read_run(
 }
 
 /// Run `work`, which resolves paths or arranges a graph, where it may block.
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     service: &Arc<WorkflowService>,
     work: impl FnOnce(&WorkflowService) -> T + Send + 'static,
 ) -> Result<T, WorkflowError> {

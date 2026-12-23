@@ -4773,7 +4773,8 @@ impl App {
             "status" => Some("[clear]".to_string()),
             "drift" => Some("[on|off|label <value>|export <path>|help]".to_string()),
             "workflow" => Some(
-                "[list|show <name>|validate <name>|run <name> [key=value ...]|runs|status [run]|view [run]|\
+                "[list|show <name>|validate <name>|run <name> [key=value ...]|\
+                 edit [name]|new <name>|runs|status [run]|view [run]|\
                  approve <run> [step] [note]|reject <run> [step] [note]|cancel <run>|resume <run>|help]"
                     .to_string(),
             ),
@@ -6622,6 +6623,10 @@ impl App {
             }
             "picker.session" => {
                 self.open_palette_scoped(PaletteScope::Session);
+                true
+            }
+            "workflow.edit" => {
+                self.open_workflow_editor();
                 true
             }
             "workflow.view" => {

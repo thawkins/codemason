@@ -98,6 +98,16 @@ pub(super) fn load(
     working_dir: &Path,
     config: &Config,
 ) -> Result<LoadedWorkflow, WorkflowError> {
+    let path = find_same(file, working_dir)?;
+    let on_disk = std::fs::read(&path).map_err(|e| cannot_read(&path, e))?;
+    if on_disk != text.as_bytes() {
+        return Err(refused(&path, "has changed on disk"));
+    }
+    parse_and_check(&file.name, &path, text.to_owned(), working_dir, config)
+}
+
+/// See [`super::WorkflowService::finds_file`]. Gives the path found.
+pub(super) fn find_same(file: &WorkflowFile, working_dir: &Path) -> Result<PathBuf, WorkflowError> {
     let path = match find_workflow(&file.name, working_dir) {
         Ok((_, path)) => path,
         Err(WorkflowError::NotFound(_)) => {
@@ -114,11 +124,30 @@ pub(super) fn load(
             file.path.display()
         )));
     }
-    let on_disk = std::fs::read(&path).map_err(|e| cannot_read(&path, e))?;
-    if on_disk != text.as_bytes() {
-        return Err(refused(&path, "has changed on disk"));
+    Ok(path)
+}
+
+/// What `file` holds now.
+///
+/// # Returns
+///
+/// Its text, or `None` when there is no file, as in [`Saved::Changed`].
+///
+/// # Errors
+///
+/// [`WorkflowError::Refused`] when it is not a regular file, or
+/// [`WorkflowError::Io`] when it cannot be read.
+pub fn read_file(file: &WorkflowFile) -> Result<Option<String>, WorkflowError> {
+    let path = &file.path;
+    match path.metadata() {
+        // Before any read: reading a pipe would wait for ever.
+        Ok(found) if !found.is_file() => return Err(refused(path, "is not a regular file")),
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(cannot_read(path, e)),
     }
-    parse_and_check(&file.name, &path, text.to_owned(), working_dir, config)
+    let bytes = std::fs::read(path).map_err(|e| cannot_read(path, e))?;
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// Whether both paths lead to one file, however they are spelled.

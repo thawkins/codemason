@@ -112,6 +112,7 @@ pub fn add_to_history_for_tests(app: &mut App, text: &str) {
 /// end or leave the turn, and `/drift off` stops drift checks in it (spec
 /// `driftwatch` FR-022). `/workflow cancel` stops a run whose steps change
 /// files meanwhile, and `/workflow view` is for watching a run meanwhile.
+/// `/workflow edit` and `/workflow new` only open a pane.
 /// Queueing these behind the turn would defeat them; every other command, the
 /// other `/drift` and `/workflow` forms included, queues for the next turn
 /// boundary.
@@ -127,7 +128,7 @@ pub fn slash_runs_mid_turn(line: &str) -> bool {
             .next()
             .is_some_and(|sub| sub.eq_ignore_ascii_case("off")),
         "workflow" => words.next().is_some_and(|sub| {
-            ["cancel", "view"]
+            ["cancel", "view", "edit", "new"]
                 .iter()
                 .any(|s| sub.eq_ignore_ascii_case(s))
         }),
@@ -163,6 +164,7 @@ mod swarm_team_test;
 pub mod toolchain;
 pub mod undo;
 mod windows;
+pub mod workflow_editor;
 mod workflow_pane;
 
 /// Test hook: drive one pass of the shared sub-agent launch poll
