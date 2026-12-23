@@ -8,7 +8,7 @@ mod processor_fixture;
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -24,16 +24,20 @@ use codemason_agent::tool;
 use codemason_config::{Capabilities, Config, Cost};
 use futures::stream;
 
-struct ScriptedProvider;
+/// The models of the requests the runs sent, in order.
+type SentModels = Arc<Mutex<Vec<String>>>;
 
-struct ScriptedClient;
+struct ScriptedProvider(SentModels);
+
+struct ScriptedClient(SentModels);
 
 #[async_trait::async_trait]
 impl LlmClient for ScriptedClient {
     async fn chat(
         &self,
-        _request: ChatRequest,
+        request: ChatRequest,
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        self.0.lock().expect("sent models").push(request.model);
         let events: [StreamEvent; 2] = [
             StreamEvent::TextDelta {
                 text: "job done".to_string(),
@@ -90,14 +94,15 @@ impl Provider for ScriptedProvider {
         _base_url: Option<&str>,
         _options: &HashMap<String, serde_json::Value>,
     ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient))
+        Ok(Box::new(ScriptedClient(Arc::clone(&self.0))))
     }
 }
 
 /// A manager over a processor whose pinned config does not know `folder-agent`.
-fn manager() -> (Arc<AgentManager>, Arc<SessionProcessor>) {
+fn manager() -> (Arc<AgentManager>, Arc<SessionProcessor>, SentModels) {
     let mut registry = ProviderRegistry::new();
-    registry.register(Box::new(ScriptedProvider));
+    let sent = SentModels::default();
+    registry.register(Box::new(ScriptedProvider(Arc::clone(&sent))));
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let event_bus = Arc::new(EventBus::new(64));
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
@@ -111,7 +116,7 @@ fn manager() -> (Arc<AgentManager>, Arc<SessionProcessor>) {
         Some(config),
     ));
     let manager = Arc::new(AgentManager::new(event_bus, Arc::clone(&processor), 4, 300));
-    (manager, processor)
+    (manager, processor, sent)
 }
 
 /// A folder whose own config defines `folder-agent`.
@@ -149,8 +154,11 @@ fn session_in(processor: &SessionProcessor, folder: &Path) -> String {
 }
 
 #[tokio::test]
+// The lock keeps the cwd and global config stable for the whole run.
+#[allow(clippy::await_holding_lock)]
 async fn a_job_uses_the_agent_and_model_of_its_folder() {
-    let (manager, processor) = manager();
+    let _env = crate::global_env_lock();
+    let (manager, processor, sent) = manager();
     let folder = job_folder();
     let session_id = session_in(&processor, folder.path());
     let mut reservation = manager.reserve_session(&session_id).expect("reserve");
@@ -172,11 +180,16 @@ async fn a_job_uses_the_agent_and_model_of_its_folder() {
         wait_ended(&manager, &entry.id).await.status,
         TaskStatus::Completed
     );
+    // The run resolves the agent again, apart from `entry.model`.
+    assert_eq!(*sent.lock().expect("sent models"), ["folder-model"]);
 }
 
 #[tokio::test]
+// The lock keeps the cwd and global config stable for the whole run.
+#[allow(clippy::await_holding_lock)]
 async fn other_sub_agents_keep_the_process_config() {
-    let (manager, processor) = manager();
+    let _env = crate::global_env_lock();
+    let (manager, processor, sent) = manager();
     let folder = job_folder();
     let parent = session_in(&processor, folder.path());
 
@@ -194,4 +207,5 @@ async fn other_sub_agents_keep_the_process_config() {
 
     assert_eq!(entry.model.as_deref(), Some("ollama/process-model"));
     wait_ended(&manager, &entry.id).await;
+    assert_eq!(*sent.lock().expect("sent models"), ["process-model"]);
 }
