@@ -1425,6 +1425,7 @@ dependencies = [
  "codemason-tools-extended",
  "codemason-tools-vcs",
  "codemason-types",
+ "codemason-workflow",
  "criterion",
  "ctor",
  "dirs",

@@ -31,6 +31,13 @@ use futures::stream;
 pub enum ScriptedReply {
     /// A named tool call followed by `Finish { ToolUse }`.
     ToolCallNamed { name: &'static str, args: String },
+    /// Text and then a named tool call in one reply, ending with
+    /// `Finish { ToolUse }`.
+    TextThenToolCall {
+        text: &'static str,
+        name: &'static str,
+        args: String,
+    },
     /// Text-only response ending with `Finish { Stop }`.
     TextOnly(&'static str),
     /// A reply the provider cut with `Finish { Length }` before sending any
@@ -75,6 +82,30 @@ struct ScriptedClient {
     notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     chat_delay: Option<Duration>,
     gate: Option<Arc<tokio::sync::Semaphore>>,
+}
+
+/// The stream of one named tool call, up to its `Finish { ToolUse }`.
+fn tool_call_events(name: &str, args: String) -> Vec<StreamEvent> {
+    vec![
+        StreamEvent::ToolCallStart {
+            id: "call_1".to_string(),
+            name: name.to_string(),
+        },
+        StreamEvent::ToolCallDelta {
+            id: "call_1".to_string(),
+            args_json: args,
+        },
+        StreamEvent::ToolCallEnd {
+            id: "call_1".to_string(),
+        },
+        StreamEvent::Usage {
+            input_tokens: 10,
+            output_tokens: 5,
+        },
+        StreamEvent::Finish {
+            reason: LlmFinishReason::ToolUse,
+        },
+    ]
 }
 
 #[async_trait::async_trait]
@@ -122,26 +153,14 @@ impl LlmClient for ScriptedClient {
                     reason: LlmFinishReason::Stop,
                 },
             ],
-            ScriptedReply::ToolCallNamed { name, args } => vec![
-                StreamEvent::ToolCallStart {
-                    id: "call_1".to_string(),
-                    name: name.to_string(),
-                },
-                StreamEvent::ToolCallDelta {
-                    id: "call_1".to_string(),
-                    args_json: args,
-                },
-                StreamEvent::ToolCallEnd {
-                    id: "call_1".to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::ToolUse,
-                },
-            ],
+            ScriptedReply::ToolCallNamed { name, args } => tool_call_events(name, args),
+            ScriptedReply::TextThenToolCall { text, name, args } => {
+                let mut events = vec![StreamEvent::TextDelta {
+                    text: text.to_string(),
+                }];
+                events.extend(tool_call_events(name, args));
+                events
+            }
             ScriptedReply::EmptyTruncated => vec![StreamEvent::Finish {
                 reason: LlmFinishReason::Length,
             }],

@@ -648,6 +648,7 @@ impl Shell {
                 files::run_trusted(&mut self.app, intent, &folder);
             }
             dialogs::reviews::show(ui.ctx(), &mut self.app, &palette);
+            dialogs::workflow_cancel::show(ui.ctx(), &mut self.app, &palette);
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
             {
@@ -837,6 +838,17 @@ impl Shell {
             }
             Ok(false) => {}
             Err(err) => tracing::warn!(%err, "dock visibility sync failed"),
+        }
+        // Asked for again while another tab of its group covers it.
+        if std::mem::take(&mut self.app.workflow_pane.raise) {
+            match dock::bring_to_front(&mut self.layout, PaneId::Workflow) {
+                Ok(true) => {
+                    self.layout_dirty = true;
+                    ctx.request_repaint();
+                }
+                Ok(false) => {}
+                Err(err) => tracing::debug!(%err, "workflow pane not brought to front"),
+            }
         }
         // A layout loaded with the sidebar hidden kept the fixed tabs where
         // they were; pin them as soon as the sidebar is back.
@@ -1287,6 +1299,9 @@ impl Shell {
                     PaneId::Autofix => autofix_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
+                    PaneId::Workflow => {
+                        crate::panels::workflow::workflow_ui(ui, app, palette);
+                    }
                 }
             });
         let output = DockArea::new(egui::Id::unique("codemason_dock")).show_customized(

@@ -1,0 +1,519 @@
+//! What the workflow pane shows: one workflow run as a graph, a list of steps
+//! and the details of one step.
+//!
+//! Everything a frontend draws is computed here, in [`RunView::new`], so that
+//! it can happen off the draw thread. `App::refresh_workflow_pane` reads the
+//! run and keeps the [`WorkflowPane`] current. What a person can do with the
+//! run is a [`WorkflowPaneAction`], which `App::request_workflow_action` does.
+//!
+//! Dependencies: `codemason-agent` (run reports), `codemason-storage` (step
+//! records), `codemason-workflow` (the file format and step positions).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use codemason_agent::workflow::{DisplayStatus, RunHandle, RunHead, RunReport, WorkflowError};
+use codemason_storage::{WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
+use codemason_types::strutil::floor_char_boundary;
+pub use codemason_workflow::Exit;
+use codemason_workflow::{Step, Workflow, layout};
+use tokio::task::JoinHandle;
+
+/// How often a shown pane reads its run again. A run that another process
+/// advances sends no events.
+pub(crate) const WORKFLOW_PANE_REFRESH: Duration = Duration::from_secs(3);
+
+/// The most bytes of a step's output that are shown.
+const SHOWN_TEXT: usize = 32 * 1024;
+
+/// Where a step of a run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    /// It has no attempt yet.
+    NotStarted,
+    /// Its runner is running it.
+    Running,
+    /// An approval that waits for a decision.
+    Waiting,
+    /// Its runner disappeared while running it.
+    Interrupted,
+    /// The run ended before it finished.
+    Cancelled,
+    /// It finished with this exit.
+    Finished(Exit),
+}
+
+impl StepState {
+    /// The text shown for the state; for a finished step, the exit's name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotStarted => "not started",
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Interrupted => "interrupted",
+            Self::Cancelled => "cancelled",
+            Self::Finished(exit) => exit.as_str(),
+        }
+    }
+
+    /// The state that `attempt` gives its step in a run that stands at `run`.
+    fn of(attempt: &WorkflowStepRow, run: DisplayStatus) -> Self {
+        match attempt.status {
+            // Stored as running until someone resumes or cancels the run.
+            WorkflowStepStatus::Running if run == DisplayStatus::Interrupted => Self::Interrupted,
+            WorkflowStepStatus::Running => Self::Running,
+            WorkflowStepStatus::Waiting => Self::Waiting,
+            WorkflowStepStatus::Interrupted => Self::Interrupted,
+            WorkflowStepStatus::Cancelled => Self::Cancelled,
+            // An exit this build does not know must not look like a success.
+            WorkflowStepStatus::Finished => Self::Finished(
+                attempt
+                    .exit
+                    .as_deref()
+                    .and_then(Exit::parse)
+                    .unwrap_or(Exit::Failed),
+            ),
+        }
+    }
+}
+
+/// One step of a shown run.
+#[derive(Debug, Clone)]
+pub struct StepView {
+    /// Step id in the workflow.
+    pub id: String,
+    /// The step's type; `None` when the stored file cannot be parsed.
+    pub kind: Option<&'static str>,
+    /// Where the latest attempt stands.
+    pub state: StepState,
+    /// Every attempt, oldest first.
+    pub attempts: Vec<WorkflowStepRow>,
+}
+
+/// A link drawn between two steps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphLink {
+    /// Id of the step it leaves.
+    pub from: String,
+    /// Id of the step it leads to.
+    pub to: String,
+    /// The exit that takes it and, for a repeat, the most attempts.
+    pub label: String,
+    /// Whether it leads back to a step that runs again.
+    pub repeat: bool,
+}
+
+/// How a workflow is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Graph {
+    /// Position of every step by id, in points.
+    pub positions: BTreeMap<String, [f64; 2]>,
+    /// The links between the steps.
+    pub links: Vec<GraphLink>,
+}
+
+impl Graph {
+    /// The graph of `workflow`. Slow for a file with very many steps.
+    fn new(workflow: &Workflow) -> Self {
+        let links = workflow.links.iter().map(|link| GraphLink {
+            from: link.from.clone(),
+            to: link.to.clone(),
+            label: link.on.as_str().to_string(),
+            repeat: false,
+        });
+        let repeats = workflow.steps.iter().filter_map(|(id, step)| match step {
+            Step::Check {
+                repeat: Some(repeat),
+                ..
+            } => Some(GraphLink {
+                from: id.clone(),
+                to: repeat.from.clone(),
+                label: format!(
+                    "{}, max {}",
+                    Exit::Contradicted.as_str(),
+                    repeat.max_attempts
+                ),
+                repeat: true,
+            }),
+            Step::Check { repeat: None, .. }
+            | Step::Agent { .. }
+            | Step::Command { .. }
+            | Step::Approval { .. } => None,
+        });
+        Self {
+            positions: layout(workflow),
+            links: links.chain(repeats).collect(),
+        }
+    }
+}
+
+/// What a person can do with the shown run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowPaneAction {
+    /// Approve a waiting step.
+    Approve {
+        /// Id of the step.
+        step: String,
+        /// The attempt whose question was shown. Refused when another one waits.
+        attempt: u32,
+        /// What later steps read as its output; can be empty.
+        note: String,
+    },
+    /// Reject a waiting step.
+    Reject {
+        /// Id of the step.
+        step: String,
+        /// The attempt whose question was shown. Refused when another one waits.
+        attempt: u32,
+        /// What later steps read as its output; can be empty.
+        note: String,
+    },
+    /// Stop the run.
+    Cancel,
+    /// Continue an interrupted run. Its unfinished steps run again.
+    Resume,
+}
+
+/// A run, ready to be drawn.
+#[derive(Debug, Clone)]
+pub struct RunView {
+    /// The run as stored.
+    pub report: RunReport,
+    /// Whether the run belongs to the folder of the focused session. Any other
+    /// run can only be looked at.
+    pub own_folder: bool,
+    /// Every step in run order. When the stored file cannot be parsed, only
+    /// the steps that have started, in the order they did.
+    pub steps: Vec<StepView>,
+    /// The drawing, or why the stored file cannot be drawn.
+    pub graph: Result<Graph, String>,
+}
+
+impl RunView {
+    /// Build the view of a run.
+    ///
+    /// Parses the stored workflow and arranges its steps, so it does not
+    /// belong on a draw thread.
+    ///
+    /// # Arguments
+    ///
+    /// * `report` - the run and its attempts.
+    /// * `own_folder` - see [`Self::own_folder`].
+    #[must_use]
+    pub fn new(report: RunReport, own_folder: bool) -> Self {
+        let workflow = Workflow::parse(&report.run.source);
+        let mut steps: Vec<StepView> = match &workflow {
+            Ok(workflow) => workflow
+                .step_order()
+                .into_iter()
+                .map(|id| StepView::not_started(id, workflow.steps.get(id).map(Step::kind)))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        for attempt in &report.steps {
+            let known = steps.iter().position(|step| step.id == attempt.step);
+            let at = known.unwrap_or_else(|| {
+                steps.push(StepView::not_started(&attempt.step, None));
+                steps.len() - 1
+            });
+            steps[at].attempts.push(attempt.clone());
+        }
+        for step in &mut steps {
+            step.attempts.sort_by_key(|attempt| attempt.attempt);
+            if let Some(latest) = step.attempts.last() {
+                step.state = StepState::of(latest, report.status);
+            }
+        }
+        Self {
+            report,
+            own_folder,
+            steps,
+            graph: workflow
+                .map(|workflow| Graph::new(&workflow))
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Whether `action` can be done with the run as it was read. A run of
+    /// another folder can only be looked at.
+    #[must_use]
+    pub fn allows(&self, action: &WorkflowPaneAction) -> bool {
+        let status = self.report.status;
+        let unfinished = match status {
+            DisplayStatus::Running | DisplayStatus::Waiting | DisplayStatus::Interrupted => true,
+            DisplayStatus::Completed | DisplayStatus::Failed | DisplayStatus::Cancelled => false,
+        };
+        let possible = match action {
+            WorkflowPaneAction::Approve { step, .. } | WorkflowPaneAction::Reject { step, .. } => {
+                self.steps
+                    .iter()
+                    .any(|shown| shown.id == *step && shown.state == StepState::Waiting)
+            }
+            WorkflowPaneAction::Cancel => true,
+            WorkflowPaneAction::Resume => status == DisplayStatus::Interrupted,
+        };
+        self.own_folder && unfinished && possible
+    }
+
+    /// The step to show first: the first that waits, else the first that
+    /// runs, else the first.
+    fn step_to_select(&self) -> Option<&StepView> {
+        let first = |state| self.steps.iter().find(move |step| step.state == state);
+        first(StepState::Waiting)
+            .or_else(|| first(StepState::Running))
+            .or_else(|| self.steps.first())
+    }
+}
+
+impl StepView {
+    fn not_started(id: &str, kind: Option<&'static str>) -> Self {
+        Self {
+            id: id.to_string(),
+            kind,
+            state: StepState::NotStarted,
+            attempts: Vec::new(),
+        }
+    }
+}
+
+/// The part of `text` that is shown: at most 32 KB (32768 bytes), cut at a
+/// character.
+///
+/// # Returns
+///
+/// The part, and whether anything was cut off.
+#[must_use]
+pub fn shown_text(text: &str) -> (&str, bool) {
+    let shown = &text[..floor_char_boundary(text, SHOWN_TEXT)];
+    (shown, shown.len() < text.len())
+}
+
+/// A finished read of the pane.
+#[derive(Debug)]
+pub(crate) struct PaneRead {
+    /// The run that was asked for; `None` for the newest of `folder`.
+    pub(crate) asked: Option<String>,
+    /// The folder of the session that was focused.
+    pub(crate) folder: PathBuf,
+    /// The newest runs, or why they could not be read.
+    pub(crate) runs: Result<Vec<RunHead>, String>,
+    /// The run, `None` when `folder` has none, or why it could not be read.
+    pub(crate) run: Result<Option<RunView>, String>,
+}
+
+/// What the app has to do once an action has succeeded.
+#[derive(Debug)]
+pub(crate) enum ActionResult {
+    /// Nothing: the run's events tell the rest.
+    Done,
+    /// This process advances the run now, so the run must be followed.
+    Continued(RunHandle, Box<WorkflowRunRow>),
+    /// Nobody advances the run any more, and no event has to tell so.
+    Stopped,
+}
+
+/// An action that runs, or whose result is not adopted yet.
+#[derive(Debug)]
+pub(crate) struct RunningAction {
+    /// Id of the run it was requested for.
+    pub(crate) run_id: String,
+    /// The session of that run.
+    pub(crate) run_session: String,
+    /// The session that was focused.
+    pub(crate) viewer: String,
+    /// Whether it can make this process continue the run.
+    pub(crate) continues: bool,
+    /// Whether the run was seen to end since.
+    pub(crate) run_ended: bool,
+    /// The note of a decision.
+    pub(crate) note: Option<String>,
+    /// Does it. Gives a line about what was done.
+    pub(crate) task: JoinHandle<Result<(String, ActionResult), WorkflowError>>,
+}
+
+/// An action that has ended, while what is shown can be older than its end.
+#[derive(Debug)]
+pub(crate) struct EndedAction {
+    /// Id of the run it was done on.
+    pub(crate) run_id: String,
+    /// Whether a read has started since. There is one read at a time, so the
+    /// next one to land is that read or a later one.
+    pub(crate) read_since: bool,
+}
+
+/// The state of the workflow pane.
+#[derive(Debug, Default)]
+pub struct WorkflowPane {
+    /// Whether the pane is on screen. A hidden pane reads nothing.
+    pub shown: bool,
+    /// Set when someone asks for the pane, which can be shown behind another
+    /// one. The frontend brings it to the front and clears this.
+    pub raise: bool,
+    /// The 20 newest runs of every folder, newest first.
+    pub runs: Vec<RunHead>,
+    /// The run to show. `None` until the first read has picked the newest run
+    /// of the focused session's folder.
+    pub selected_run: Option<String>,
+    /// The selected run as last read.
+    pub run: Option<RunView>,
+    /// Id of the selected step. Private, so that every change of it goes
+    /// through [`Self::select_step`].
+    selected_step: Option<String>,
+    /// The note typed for a decision about the selected step.
+    pub note: String,
+    /// Why the last read failed. The next successful read clears it.
+    pub error: Option<String>,
+    /// Why the last read could not refresh [`Self::runs`]. The run itself can
+    /// have been read all the same. The next read of the list clears it.
+    pub list_error: Option<String>,
+    /// Why the last action failed. Kept through reads, until the next action
+    /// or until another run is selected.
+    pub action_error: Option<String>,
+    /// When the last read started. Public so that a test can move it back
+    /// instead of waiting for the next read.
+    #[doc(hidden)]
+    pub read_at: Option<Instant>,
+    /// The folder the last read was made for.
+    pub(crate) read_folder: PathBuf,
+    /// Something changed since the last read started.
+    pub(crate) read_again: bool,
+    /// Where a read leaves its result. The read holds a clone until then.
+    pub(crate) slot: Arc<Mutex<Option<PaneRead>>>,
+    /// The action in flight. There is one at a time.
+    pub(crate) action: Option<RunningAction>,
+    /// The last action, until a read that started after it has succeeded.
+    pub(crate) ended_action: Option<EndedAction>,
+}
+
+impl WorkflowPane {
+    /// Id of the selected step.
+    #[must_use]
+    pub fn selected_step(&self) -> Option<&str> {
+        self.selected_step.as_deref()
+    }
+
+    /// Select a step. The note belongs to the step it was typed for, so
+    /// selecting another one clears it.
+    ///
+    /// # Arguments
+    ///
+    /// * `step` - the step's id; `None` for no step.
+    pub fn select_step(&mut self, step: Option<String>) {
+        if self.selected_step == step {
+            return;
+        }
+        if self.selected_step.is_some() {
+            self.note.clear();
+        }
+        self.selected_step = step;
+    }
+
+    /// Whether a read is on its way or waits to be adopted by
+    /// `App::refresh_workflow_pane`.
+    #[must_use]
+    pub fn is_reading(&self) -> bool {
+        Arc::strong_count(&self.slot) > 1
+            || self
+                .slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+    }
+
+    /// Kill the action in flight, as a panic would, for a test.
+    #[doc(hidden)]
+    pub fn fail_action(&self) {
+        if let Some(action) = &self.action {
+            action.task.abort();
+        }
+    }
+
+    /// Whether the shown run was read before the last action on it ended.
+    pub(crate) fn is_outdated(&self) -> bool {
+        self.ended_action
+            .as_ref()
+            .zip(self.run.as_ref())
+            .is_some_and(|(ended, view)| ended.run_id == view.report.run.id)
+    }
+
+    /// The session that shows the run in `run_session` while an action may be
+    /// continuing it. The run can report and ask before its handle is adopted.
+    pub(crate) fn continuing_viewer(&self, run_session: &str) -> Option<&str> {
+        self.action
+            .as_ref()
+            .filter(|action| action.continues && action.run_session == run_session)
+            .map(|action| action.viewer.as_str())
+    }
+
+    /// Remember that the run in `run_session` has ended, so that a handle of
+    /// it that is adopted later is not followed.
+    pub(crate) fn note_run_end(&mut self, run_session: &str) {
+        if let Some(action) = &mut self.action
+            && action.run_session == run_session
+        {
+            action.run_ended = true;
+        }
+    }
+
+    /// When a shown pane reads next, with a session of `folder` focused;
+    /// `None` while it is hidden.
+    pub(crate) fn next_read(&self, folder: &Path) -> Option<Instant> {
+        if !self.shown {
+            return None;
+        }
+        Some(match self.read_at {
+            Some(at) if !self.read_again && self.read_folder == folder => {
+                at + WORKFLOW_PANE_REFRESH
+            }
+            Some(_) | None => Instant::now(),
+        })
+    }
+
+    /// Forget the shown run and select `run` instead.
+    pub(crate) fn select(&mut self, run: Option<String>) {
+        self.selected_run = run;
+        self.run = None;
+        self.selected_step = None;
+        self.note.clear();
+        self.error = None;
+        self.action_error = None;
+        self.read_again = true;
+    }
+
+    /// Show what `read` found, unless something else was selected since it
+    /// started or a session of another `folder` is focused now.
+    pub(crate) fn adopt(&mut self, read: PaneRead, folder: &Path) {
+        if read.asked != self.selected_run || read.folder != folder {
+            self.read_again = true;
+            return;
+        }
+        self.list_error = match read.runs {
+            Ok(runs) => {
+                self.runs = runs;
+                None
+            }
+            Err(e) => Some(e),
+        };
+        let run = match read.run {
+            Ok(run) => run,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        self.error = None;
+        self.ended_action.take_if(|ended| ended.read_since);
+        if let Some(run) = &run {
+            // The full id: what was asked for can be only its start.
+            self.selected_run = Some(run.report.run.id.clone());
+            let selected = self.selected_step.as_deref();
+            if !run.steps.iter().any(|step| Some(&*step.id) == selected) {
+                self.select_step(run.step_to_select().map(|step| step.id.clone()));
+            }
+        }
+        self.run = run;
+    }
+}

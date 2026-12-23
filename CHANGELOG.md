@@ -20,6 +20,13 @@
   Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
+- Workflow pane: watch a workflow run as a graph while it happens. Open it with
+  `/workflow view [run]` (also while the model is answering) or `Show Workflow
+  Run` in the command palette. It shows each step's state, question, reason,
+  output and earlier attempts, opens a step's session, and has buttons to
+  approve, reject, resume and cancel; cancel asks first. It also follows a run
+  started with `cdmn workflow` in a shell. A run of another folder can only be
+  viewed. Every step can also be reached by keyboard from the step list.
 - Plugin tools work in chat sessions. The JavaScript of enabled plugins used to
   run only inside `/plugins` commands, so the agent never saw the tools. Each
   open project now runs its plugins in a host of its own, in the app,
@@ -33,6 +40,11 @@
 
 ### Changed
 
+- Workflows: a check by an agent reads its verdict only from the agent's final
+  text: its completion summary or, without one, what it wrote after its last
+  tool call. A sentence before a tool call used to spoil a correct verdict after
+  it. A `confirmed` written only before a tool call no longer counts; without a
+  verdict in the final text the check is `uncertain`.
 - Team tools (#70): `team_approve_plan`, `team_submit_plan`,
   `team_shutdown_ack`, `team_shutdown_teammate` (disk-only path),
   `team_message`, `team_broadcast`, `team_cleanup`, `team_assign_task` and
@@ -67,6 +79,16 @@
 
 ### Fixed
 
+- After you answered a permission question of a workflow step or a background
+  sub-agent in an idle session, the status line stayed at `processing`, even once
+  the work had ended. It now returns to `ready`.
+- `Enter` on a focused divider between two panes sent the prompt's draft. It now
+  does nothing; the arrow keys still move the divider.
+- A sub-agent whose caller was stopped or crashed, such as the agent of a
+  cancelled workflow step, stayed listed as running until the app was closed. It
+  is now listed as cancelled or failed.
+- Choosing an option in a menu field by key left the menu open. It now closes and
+  the field has the keyboard again.
 - On a busy Windows machine, a command that timed out or was cancelled could
   leave the programs it had started running. The shell was killed after three
   seconds even when `taskkill` was still working, and without the shell

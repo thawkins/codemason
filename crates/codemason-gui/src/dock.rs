@@ -79,11 +79,13 @@ pub enum PaneId {
     Queue,
     /// The diff of an edit, opened from the transcript.
     Diff,
+    /// A workflow run, opened with `/workflow view`.
+    Workflow,
 }
 
 impl PaneId {
     /// Every pane, in declaration order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Messages,
         Self::Prompt,
         Self::Sessions,
@@ -94,6 +96,7 @@ impl PaneId {
         Self::Autofix,
         Self::Queue,
         Self::Diff,
+        Self::Workflow,
     ];
 
     /// The pane's name, and the accessible label of its panel.
@@ -119,6 +122,7 @@ impl PaneId {
             Self::Autofix => "Auto-fix",
             Self::Queue => "Queue",
             Self::Diff => "Diff",
+            Self::Workflow => "Workflow",
         }
     }
 
@@ -149,7 +153,7 @@ impl PaneId {
                 accepts_tabs: true,
                 accepts_splits: true,
             },
-            Self::Sessions | Self::Queue | Self::Diff => Permissions::default(),
+            Self::Sessions | Self::Queue | Self::Diff | Self::Workflow => Permissions::default(),
         }
     }
 
@@ -214,6 +218,7 @@ pub fn pane_wanted(app: &App, pane: PaneId) -> bool {
         PaneId::Sessions => app.sidebar.visible,
         PaneId::Queue => false,
         PaneId::Diff => app.diff_pane.shown,
+        PaneId::Workflow => app.workflow_pane.shown,
     }
 }
 
@@ -254,9 +259,12 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
         PaneId::Log => app.show_log,
         PaneId::Tasks => app.show_tasks_panel,
         PaneId::Memory => app.show_memory,
-        PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue | PaneId::Diff => {
-            false
-        }
+        PaneId::Messages
+        | PaneId::Prompt
+        | PaneId::Sessions
+        | PaneId::Queue
+        | PaneId::Diff
+        | PaneId::Workflow => false,
     }
 }
 
@@ -270,9 +278,9 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
 /// (`sessions_sidebar_state::hide`). The log,
 /// tasks and memory panels are hidden by their toggle chord, which the
 /// caller sends through `App::handle_key` exactly as the keyboard shortcut
-/// does: this function returns it. The Diff pane has no toggle chord (the
-/// pane's own `Close diff` button hides it as well), so it is hidden by its
-/// flag here. The pinned Context tab cannot be closed, so it is left
+/// does: this function returns it. The Diff pane (whose own `Close diff`
+/// button hides it as well) and the Workflow pane have no toggle chord, so
+/// their flags hide them here. The pinned Context tab cannot be closed, so it is left
 /// alone.
 ///
 /// # Arguments
@@ -299,6 +307,10 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
             app.diff_pane.shown = false;
             return None;
         }
+        PaneId::Workflow => {
+            app.workflow_pane.shown = false;
+            return None;
+        }
         PaneId::Log | PaneId::Tasks | PaneId::Memory | PaneId::Autofix => panel_command(pane)?,
     };
     crate::keys::command_key_input(&craft_keymap::CommandRef::new(command))
@@ -323,7 +335,12 @@ pub const fn panel_command(pane: PaneId) -> Option<&'static str> {
         PaneId::Log => Some("panel.log"),
         PaneId::Tasks => Some("panel.tasks"),
         PaneId::Memory => Some("panel.memory"),
-        PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue | PaneId::Diff => None,
+        PaneId::Messages
+        | PaneId::Prompt
+        | PaneId::Sessions
+        | PaneId::Queue
+        | PaneId::Diff
+        | PaneId::Workflow => None,
     }
 }
 
@@ -350,7 +367,8 @@ pub fn pane_takes_keys(app: &App, pane: PaneId) -> bool {
         | PaneId::Context
         | PaneId::Autofix
         | PaneId::Queue
-        | PaneId::Diff => false,
+        | PaneId::Diff
+        | PaneId::Workflow => false,
     }
 }
 
@@ -437,7 +455,7 @@ fn split(
 /// The sessions sidebar and the six fixed tabs beside it
 /// ([`PaneId::LEFT_TABS`]) form the left column, sized wide enough for seven
 /// tabs at craft-ui's minimum width; the transcript sits above the prompt in
-/// the centre; the queue and diff panes share the right column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
+/// the centre; the queue, diff and workflow panes share the right column. Every [`PaneId`] is placed; [`sync_visibility`] then hides the ones
 /// the App does not want, keeping their place.
 ///
 /// # Returns
@@ -453,7 +471,7 @@ pub fn default_layout() -> Layout<PaneId> {
         tabs(vec![PaneId::Messages]),
         tabs(vec![PaneId::Prompt]),
     );
-    let right = tabs(vec![PaneId::Queue, PaneId::Diff]);
+    let right = tabs(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow]);
     let main = split(SplitAxis::Horizontal, SplitSize::Ratio(0.75), centre, right);
     Layout {
         root: Some(split(

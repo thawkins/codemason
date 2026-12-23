@@ -200,7 +200,7 @@ fn test_dock_log_and_tasks_leave_the_right_column() {
     let root = layout.root.as_ref().expect("root");
     assert_eq!(
         group_of(root, PaneId::Queue),
-        Some(vec![PaneId::Queue, PaneId::Diff])
+        Some(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow])
     );
     for pane in [PaneId::Log, PaneId::Tasks] {
         assert_eq!(
@@ -277,7 +277,7 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
     );
     assert_eq!(
         group_of(root, PaneId::Queue),
-        Some(vec![PaneId::Queue, PaneId::Diff]),
+        Some(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow]),
         "the right column keeps only its own panes"
     );
     assert_eq!(
@@ -338,7 +338,7 @@ fn test_dock_layout_saved_with_removed_panes_still_loads() {
     // agents and Teams panes in the right column (Teams in front) and
     // hidden.
     let current = serde_json::to_string(&default_layout()).expect("encode layout");
-    let right = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
+    let right = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":0}}"#;
     assert!(current.contains(right), "right column: {current}");
     let old = current.replace(
         right,
@@ -353,4 +353,78 @@ fn test_dock_layout_saved_with_removed_panes_still_loads() {
         Some(vec![PaneId::Queue, PaneId::Diff])
     );
     assert_eq!(layout.panel_state(&PaneId::Diff), PanelState::Front);
+}
+
+/// A layout file from before the Workflow pane existed: the default layout
+/// without it, with the queue hidden.
+fn layout_without_workflow(name: &str) -> PathBuf {
+    let path = scratch_dir(name).join("gui-layout.json");
+    let current = serde_json::to_string(&default_layout()).expect("encode layout");
+    let right = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":0}}"#;
+    assert!(current.contains(right), "right column: {current}");
+    let old = current.replace(right, r#"{"Tabs":{"panels":["Diff"],"active":0}}"#);
+    let hidden = r#"{"Queue":{"floating":null,"anchor":"Diff",
+        "placement":{"Tab":{"before":"Diff"}},"size":null,"stack":null}}"#;
+    std::fs::write(&path, format!(r#"{{"layout":{old},"hidden":{hidden}}}"#))
+        .expect("write layout");
+    path
+}
+
+#[test]
+fn workflow_pane_opens_beside_diff() {
+    let mut layout = default_layout();
+    let mut hidden = HiddenPanes::new();
+    // As at startup: neither the queue nor a run is shown.
+    let start = |pane| !matches!(pane, PaneId::Queue | PaneId::Workflow);
+    sync_visibility(&mut layout, &mut hidden, start).expect("hide");
+    assert!(!layout.contains(&PaneId::Workflow));
+
+    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Queue).expect("open");
+    let root = layout.root.as_ref().expect("root");
+    assert_eq!(
+        group_of(root, PaneId::Diff),
+        Some(vec![PaneId::Diff, PaneId::Workflow])
+    );
+    assert_eq!(layout.panel_state(&PaneId::Workflow), PanelState::Front);
+    let permissions = PaneId::Workflow.permissions();
+    assert!(permissions.closable && permissions.movable && permissions.floatable);
+}
+
+#[test]
+fn workflow_pane_reopens_where_it_was() {
+    let mut layout = default_layout();
+    layout
+        .apply(craft_ui::docking::Action::Move {
+            panel: PaneId::Workflow,
+            anchor: PaneId::Messages,
+            placement: craft_ui::docking::Placement::Split(craft_ui::docking::Zone::Bottom),
+        })
+        .expect("move below the transcript");
+    let before = layout.location(&PaneId::Workflow).expect("docked");
+    let mut hidden = HiddenPanes::new();
+    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Workflow).expect("hide");
+
+    // Also after a restart.
+    let path = scratch_dir("workflow_reopens").join("gui-layout.json");
+    codemason_gui::dock::save_dock(&path, &layout, &hidden).expect("save");
+    let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show");
+    assert_eq!(layout.location(&PaneId::Workflow).expect("docked"), before);
+}
+
+#[test]
+fn older_layout_without_the_workflow_pane_loads() {
+    let (mut layout, mut hidden) =
+        codemason_gui::dock::load_dock(&layout_without_workflow("before_workflow"));
+    assert!(!layout.contains(&PaneId::Workflow));
+    assert!(
+        hidden.contains_key(&PaneId::Queue),
+        "the file was read, not replaced by the default"
+    );
+    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Queue).expect("open");
+    let root = layout.root.as_ref().expect("root");
+    assert_eq!(
+        group_of(root, PaneId::Diff),
+        Some(vec![PaneId::Diff, PaneId::Workflow])
+    );
 }

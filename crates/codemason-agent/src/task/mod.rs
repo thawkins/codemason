@@ -538,6 +538,9 @@ pub struct TaskResult {
     pub entry: TaskEntry,
     /// Full response text from the sub-agent.
     pub response: String,
+    /// What the sub-agent said last: its completion summary, or else only the
+    /// text after its last tool call. Empty when there is neither.
+    pub final_text: String,
 }
 
 /// Manages sub-agent task lifecycle, tracking, and background execution.
@@ -771,6 +774,96 @@ impl Drop for SessionReservation {
     }
 }
 
+/// Settles the task of a foreground sub-agent whose caller never gets to do it:
+/// the future of [`AgentManager::spawn_sync_with_allowed_tools`] was dropped or
+/// panicked. Without this the task would read as running for the rest of the
+/// process.
+///
+/// The agent's turn is part of that future, and its tool calls are aborted with
+/// it, so nothing of the agent itself runs on. The cancel flag is set for work
+/// that only looks at the flag.
+struct ForegroundGuard<'a> {
+    manager: &'a AgentManager,
+    parent_session_id: &'a str,
+    task_id: &'a str,
+    child_session_id: &'a str,
+    start: Instant,
+    /// Whether the task still has to be settled here.
+    armed: bool,
+}
+
+impl ForegroundGuard<'_> {
+    /// Leave the task alone: its caller has settled it and reports its end.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ForegroundGuard<'_> {
+    /// Must neither block nor panic: it can run while the thread unwinds.
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let manager = self.manager;
+        if let Some((_, flag)) = manager.cancel_flags.remove(self.task_id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let panicked = std::thread::panicking();
+        let status = if panicked {
+            TaskStatus::Failed
+        } else {
+            TaskStatus::Cancelled
+        };
+        // A task that a forced kill already ended keeps that end, which was
+        // published then. An entry that is gone was not reported by anyone.
+        let mut already_ended = false;
+        if let Some(mut entry) = manager.tasks.get_mut(self.task_id) {
+            already_ended = entry.status.is_terminal();
+            if !already_ended {
+                entry.status = status.clone();
+                entry.completed_at = Some(Utc::now());
+                if panicked {
+                    entry.error = Some(Arc::from(AGENT_PANICKED));
+                }
+            }
+            // No caller is left to report to; the next drain reaps the entry.
+            entry.reported = true;
+        }
+        manager
+            .has_pending_background
+            .store(true, Ordering::Relaxed);
+        manager.suspend_flags.remove(self.child_session_id);
+        manager.inboxes.remove(self.child_session_id);
+        if already_ended {
+            return;
+        }
+        let session_id = self.parent_session_id.to_string();
+        let task_id = self.task_id.to_string();
+        manager.event_bus.publish(if panicked {
+            Event::SubagentComplete {
+                session_id,
+                task_id,
+                child_session_id: self.child_session_id.to_string(),
+                summary: format!("Error: {AGENT_PANICKED}"),
+                success: false,
+                duration_ms: self.start.elapsed().as_millis() as u64,
+                finish_reason: "error".to_string(),
+                status: status.as_str().to_string(),
+                output_file: None,
+            }
+        } else {
+            Event::SubagentCancelled {
+                session_id,
+                task_id,
+            }
+        });
+    }
+}
+
+/// The error of a foreground sub-agent that ended in a panic.
+const AGENT_PANICKED: &str = "the sub-agent stopped because of an internal error (panic)";
+
 impl AgentManager {
     /// Creates a new task manager.
     pub fn new(
@@ -842,6 +935,9 @@ impl AgentManager {
     /// [`Event::SubagentStart`]: two spawns of one parent can publish events
     /// that differ only in their ids, and an error carries no entry.
     ///
+    /// Dropping the future stops the agent and records it as cancelled; a panic
+    /// in it records the agent as failed.
+    ///
     /// Used by the pull-request review to keep its request small enough for
     /// models with a limited context window: the reviewing agent still runs as
     /// the built-in `general` agent, but only the review-relevant tool surface
@@ -884,6 +980,15 @@ impl AgentManager {
             model,
         );
         self.tasks.insert(task_id.clone(), entry);
+        // Declared before the run, so that a drop stops the agent first.
+        let mut guard = ForegroundGuard {
+            manager: self,
+            parent_session_id,
+            task_id: &task_id,
+            child_session_id: &child_sid,
+            start,
+            armed: true,
+        };
         // P-11: a spawn_sync task is never injected by `drain_completed` (it
         // is not background - its result is returned inline). It is marked
         // `reported` when it finishes and the pending flag is armed then, so
@@ -947,7 +1052,9 @@ impl AgentManager {
 
         // Update task entry and publish completion
         match result {
-            Ok(response) => {
+            Ok(message) => {
+                let response = subagent_deliverable_text(&message);
+                let final_text = subagent_final_text(&message);
                 let summary = truncate_str(&response, 2000).into_owned();
                 // The loop returns `Ok` for a cancelled turn too; the recorded
                 // terminal reason is what tells a cancel from a real finish.
@@ -972,6 +1079,7 @@ impl AgentManager {
                     entry.reported = true;
                     entry.value().clone()
                 };
+                guard.disarm();
                 self.has_pending_background.store(true, Ordering::Relaxed);
                 self.cancel_flags.remove(&task_id);
                 self.suspend_flags.remove(&child_sid);
@@ -1001,6 +1109,7 @@ impl AgentManager {
                 Ok(TaskResult {
                     entry: snapshot,
                     response,
+                    final_text,
                 })
             }
             Err(e) => {
@@ -1022,6 +1131,7 @@ impl AgentManager {
                         entry.reported = true;
                     }
                 }
+                guard.disarm();
                 self.has_pending_background.store(true, Ordering::Relaxed);
                 self.cancel_flags.remove(&task_id);
                 self.suspend_flags.remove(&child_sid);
@@ -1029,7 +1139,7 @@ impl AgentManager {
                 self.event_bus.publish(Event::SubagentComplete {
                     session_id: parent_session_id.to_string(),
                     task_id: task_id.clone(),
-                    child_session_id: child_sid,
+                    child_session_id: child_sid.clone(),
                     summary: format!("Error: {error_msg}"),
                     success: false,
                     duration_ms,
@@ -2418,7 +2528,7 @@ impl AgentManager {
         cancel_flag: Arc<AtomicBool>,
         working_dir: &std::path::Path,
         allowed_tools: Option<&[&str]>,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Message> {
         let config = self.processor.load_config_cached();
         let agent = crate::agent::resolve_agent_with_customs_and_model(
             agent_name,
@@ -2434,12 +2544,9 @@ impl AgentManager {
 
         apply_model_override(&mut agent, model_override, &self.processor, "sub-agent");
 
-        let response_msg = self
-            .processor
+        self.processor
             .process_message(child_session_id, task_prompt, &agent, cancel_flag)
-            .await?;
-
-        Ok(subagent_deliverable_text(&response_msg))
+            .await
     }
 
     /// Test-only helper: open an inbox for `child_session_id` as a running
@@ -2477,7 +2584,38 @@ impl AgentManager {
 /// ordinary assistant text for agents that answered directly without calling
 /// the completion tool.
 fn subagent_deliverable_text(message: &Message) -> String {
-    let summary = message.parts.iter().rev().find_map(|part| match part {
+    completion_summary(message).map_or_else(|| message.text_content(), str::to_string)
+}
+
+/// What a sub-agent said last: its completion summary, or else only the text
+/// after its last tool call.
+///
+/// The message holds every step of the run in order, and each step's text
+/// comes before its tool calls. Text before the last call was therefore written
+/// without that call's result.
+fn subagent_final_text(message: &Message) -> String {
+    if let Some(summary) = completion_summary(message) {
+        return summary.to_string();
+    }
+    let after_last_call = message
+        .parts
+        .iter()
+        .rposition(|part| matches!(part, MessagePart::ToolCall { .. }))
+        .map_or(0, |last_call| last_call + 1);
+    message.parts[after_last_call..]
+        .iter()
+        .filter_map(|part| match part {
+            MessagePart::Text { text } => Some(text.as_str()),
+            MessagePart::ToolCall { .. }
+            | MessagePart::Reasoning { .. }
+            | MessagePart::Image(_) => None,
+        })
+        .collect()
+}
+
+/// The non-empty summary of a completed `agent_complete` call.
+fn completion_summary(message: &Message) -> Option<&str> {
+    message.parts.iter().rev().find_map(|part| match part {
         MessagePart::ToolCall { tool, state, .. }
             if tool == "agent_complete" && state.status == ToolCallStatus::Completed =>
         {
@@ -2489,8 +2627,7 @@ fn subagent_deliverable_text(message: &Message) -> String {
                 .filter(|summary| !summary.is_empty())
         }
         _ => None,
-    });
-    summary.map_or_else(|| message.text_content(), str::to_string)
+    })
 }
 
 /// Parse a `provider/model` or `provider:model` string into a [`ModelRef`].

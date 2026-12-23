@@ -9,7 +9,7 @@ use std::sync::Barrier;
 
 use codemason_storage::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, SCHEMA_VERSION, SessionKind, Storage,
-    WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
 
 const START: i64 = 1_000;
@@ -257,7 +257,7 @@ fn claim_returns_the_last_finish_order_of_its_run() {
 
     assert_eq!(claimed.unwrap(), Some(2));
     storage
-        .decide_workflow_step("r", "accept", "approved", "", START)
+        .decide_workflow_step("r", "accept", None, "approved", "", START)
         .unwrap();
     let news = storage.finished_workflow_steps("r", 2).unwrap();
     assert_eq!(news.len(), 1);
@@ -374,7 +374,7 @@ fn a_step_with_a_waiting_attempt_cannot_start_again() {
     assert_eq!(stored(&storage), before);
     // Once decided, a later round may ask again.
     storage
-        .decide_workflow_step("r", "accept", "rejected", "", 1_500)
+        .decide_workflow_step("r", "accept", None, "rejected", "", 1_500)
         .unwrap();
     assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 2);
 }
@@ -411,7 +411,7 @@ fn decision_before_parking_blocks_the_park() {
     start(&storage, "accept", WorkflowStepStatus::Waiting);
     assert_eq!(
         storage
-            .decide_workflow_step("r", "accept", "approved", "ok", 1_500)
+            .decide_workflow_step("r", "accept", None, "approved", "ok", 1_500)
             .unwrap(),
         DecideOutcome::Recorded
     );
@@ -442,7 +442,7 @@ fn decision_after_parking_is_claimable_once() {
     assert_eq!(run(&storage).owner, None);
     assert_eq!(
         storage
-            .decide_workflow_step("r", "accept", "approved", "", 1_500)
+            .decide_workflow_step("r", "accept", None, "approved", "", 1_500)
             .unwrap(),
         DecideOutcome::Recorded
     );
@@ -492,7 +492,7 @@ fn decision_and_finish_at_once_get_distinct_finish_orders() {
                 barrier.wait();
                 assert_eq!(
                     person
-                        .decide_workflow_step("r", "accept", "approved", "", 1_500)
+                        .decide_workflow_step("r", "accept", None, "approved", "", 1_500)
                         .unwrap(),
                     DecideOutcome::Recorded
                 );
@@ -510,13 +510,34 @@ fn decision_and_finish_at_once_get_distinct_finish_orders() {
 }
 
 #[test]
+fn decision_on_an_attempt_reaches_only_that_one() {
+    let storage = live_run();
+    let decide = |attempt, exit| {
+        storage
+            .decide_workflow_step("r", "accept", attempt, exit, "", 1_500)
+            .unwrap()
+    };
+    assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 1);
+    assert_eq!(decide(Some(1), "rejected"), DecideOutcome::Recorded);
+    assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 2);
+
+    let before = stored(&storage);
+    for other in [1, 3] {
+        assert_eq!(decide(Some(other), "approved"), DecideOutcome::NotWaiting);
+        assert_eq!(stored(&storage), before);
+    }
+    // Without an attempt, the one that waits.
+    assert_eq!(decide(None, "approved"), DecideOutcome::Recorded);
+}
+
+#[test]
 fn second_decision_is_not_waiting() {
     let storage = live_run();
     start(&storage, "accept", WorkflowStepStatus::Waiting);
     start(&storage, "build", WorkflowStepStatus::Running);
     let decide = |step, exit, note| {
         storage
-            .decide_workflow_step("r", step, exit, note, 1_500)
+            .decide_workflow_step("r", step, None, exit, note, 1_500)
             .unwrap()
     };
     assert_eq!(
@@ -574,7 +595,7 @@ fn ending_a_run_cancels_leftover_steps_and_is_final() {
     let before = stored(&storage);
     assert_eq!(
         storage
-            .decide_workflow_step("r", "accept", "approved", "", 6_000)
+            .decide_workflow_step("r", "accept", None, "approved", "", 6_000)
             .unwrap(),
         DecideOutcome::RunEnded
     );
@@ -645,7 +666,7 @@ fn cancel_live_parked_and_ended_runs() {
 #[test]
 fn decide_and_cancel_report_a_missing_run() {
     let storage = live_run();
-    let decided = storage.decide_workflow_step("ghost", "accept", "approved", "", START);
+    let decided = storage.decide_workflow_step("ghost", "accept", None, "approved", "", START);
     assert!(decided.unwrap_err().to_string().contains("ghost"));
     let cancelled = storage.request_workflow_cancel("ghost", START, 0);
     assert!(cancelled.unwrap_err().to_string().contains("ghost"));
@@ -663,6 +684,61 @@ fn runs_are_listed_newest_first() {
     };
     assert_eq!(ids(10), ["new", "mid", "old"]);
     assert_eq!(ids(2), ["new", "mid"]);
+}
+
+#[test]
+fn run_heads_filter_by_folder_and_count() {
+    let storage = Storage::open_in_memory().unwrap();
+    for (id, folder, started) in [("a1", "a", 1), ("b1", "b", 2), ("a2", "a", 3)] {
+        let run = NewWorkflowRun {
+            working_dir: folder.into(),
+            ..new_run(id)
+        };
+        storage.insert_workflow_run(&run, "o", started).unwrap();
+    }
+    let ids = |folder, limit| {
+        storage
+            .workflow_run_heads(folder, limit)
+            .unwrap()
+            .into_iter()
+            .map(|head| head.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(Some("a"), 1), ["a2"]);
+    assert_eq!(ids(Some("a"), 5), ["a2", "a1"]);
+    assert_eq!(ids(None, 2), ["a2", "b1"]);
+
+    // Only an approval that still waits counts.
+    for (run, status) in [
+        ("a1", WorkflowStepStatus::Waiting),
+        ("b1", WorkflowStepStatus::Running),
+        ("a2", WorkflowStepStatus::Waiting),
+    ] {
+        storage
+            .start_workflow_step(run, "o", "ask", status, false, START)
+            .unwrap()
+            .unwrap();
+    }
+    storage
+        .decide_workflow_step("a2", "ask", None, "approved", "", START)
+        .unwrap();
+
+    let heads = storage.workflow_run_heads(None, 3).unwrap();
+    let waiting: Vec<_> = heads.iter().map(|head| head.has_waiting_step).collect();
+    assert_eq!(waiting, [false, false, true]);
+    assert_eq!(
+        heads[2],
+        WorkflowRunHead {
+            id: "a1".into(),
+            name: "release".into(),
+            working_dir: "a".into(),
+            status: WorkflowRunStatus::Running,
+            owner: Some("o".into()),
+            heartbeat_ms: 1,
+            started_ms: 1,
+            has_waiting_step: true,
+        }
+    );
 }
 
 #[test]

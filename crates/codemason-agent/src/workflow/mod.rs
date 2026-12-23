@@ -19,7 +19,8 @@ pub use discovery::{
 };
 pub use runner::{RunEnd, Timing};
 pub use service::{
-    Decided, DisplayStatus, RunHandle, RunReport, WaitingApproval, WorkflowService, split_note,
+    Decided, DisplayStatus, RunHandle, RunHead, RunReport, WaitingApproval, WorkflowService,
+    split_note,
 };
 pub use steps::{PromptMode, StepResult, parse_verdict};
 // Frontends split typed inputs with it before `WorkflowService::start`.

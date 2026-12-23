@@ -3521,7 +3521,7 @@ reason it failed (FR-014).
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/automation [list]\|runs <id>\|run <id>\|help` | Manage the automation service (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
-| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|help` | Saved multi-agent workflows: start, approve, cancel and resume runs. `/workflow cancel` also runs while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
+| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|help` | Saved multi-agent workflows: start, watch, approve, cancel and resume runs. `/workflow cancel` and `/workflow view` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
@@ -7732,8 +7732,10 @@ A workflow is one JSON file that describes a multi-agent process: steps, the
 links between them, checks, limited retries and human approval. It is run from
 the app (`/workflow`) or from a shell (`cdmn workflow`) with no window needed.
 Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
-`docs/plans/VISUALWORKFLOW.md`. This is phase 1: the file, the runner and the
-commands. The visual editor is a later phase.
+`docs/plans/VISUALWORKFLOW.md`. Built so far: the file, the runner and the
+commands (phase 1), and a live view of a run in the app (phase 2, 19H.7; design:
+`docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`). The visual
+editor is a later phase.
 
 ### 19H.1 Files and format
 
@@ -7784,7 +7786,8 @@ file stem must equal `name`. A project file hides a user file of the same name.
   (4 steps at once).
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
-- `layout` (optional): ignored by the runner.
+- `layout` (optional): `[x, y]` by step id, where the live view draws a step.
+  Steps without one are arranged. The runner ignores it.
 - Unknown fields are errors, so a typo cannot change behaviour. A file with a
   byte-order mark loads. A step id written twice is an error.
 
@@ -7792,7 +7795,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | --- | --- |
 | `agent` | `done`: the agent completed. `failed`: error, timeout, a reply cut off by the provider, or the agent was cancelled on its own |
 | `command` | `done`: exit code 0. `failed`: any other code, timeout, refused or could not start |
-| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. A reply that does not parse, or an agent that errors, is `uncertain` |
+| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. Only the agent's completion summary is read or, without one, the text after its last tool call. A reply that does not parse, or an agent that errors, is `uncertain` |
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
 | `approval` | `approved`, `rejected` |
 
@@ -7853,6 +7856,7 @@ because all steps share one working folder.
 | `reject <run> [step] [note]` | Rejects |
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
+| `view [run]` | Shows a run in the Workflow pane (19H.7), by default the latest one of this folder. In the app only |
 
 A run can be named by a unique prefix of its id. Put `--` before a note that
 starts with `-`.
@@ -7920,6 +7924,44 @@ an interrupted run only stores the decision until `resume`.
 running commands. Dropping a command ends its whole process tree, with one
 limit on Windows: programs that Git for Windows started through `exec` (such as
 `sleep` or a nested `bash`) can keep running after the step is stopped.
+
+### 19H.7 Live view
+
+The Workflow pane shows one run while it happens. It never changes a workflow
+file and starts no run. `/workflow view [run]` or `Show Workflow Run` in the
+command palette opens it; starting a run does not.
+
+From top to bottom:
+
+- **Run picker:** the 20 newest runs of all folders, plus the shown run if it is
+  older.
+- **Status and buttons:** `Fit` shows the whole graph; `Resume` and `Cancel run`
+  are there only when the run allows them.
+- **Graph:** a card per step with its name, type and state (icon and words, not
+  only colour), and the links with their exits. A repeat link is dashed. It can
+  be panned and zoomed. New states do not move the view.
+- **Step list:** the same steps. It is one Tab stop; the arrow keys, Home and
+  End move the selection.
+- **Details of the selected step:** `Open session`, question, reason, output
+  (the first 32 KB; the step's session has the rest) and earlier attempts, each
+  with its own session. A waiting approval has an optional note, `Approve` and
+  `Reject`.
+
+The graph is drawn from the copy of the workflow stored with the run. If that
+copy cannot be read, the pane shows the list of the steps that have started,
+without a graph.
+
+The buttons use the same service calls and rules as the commands, with three
+differences: `Cancel run` asks first; a run of another folder can only be
+viewed, so it cannot be cancelled there either (`/workflow cancel` can); and a
+decision counts only for the attempt on screen, so it is refused when the step
+has been asked again since. A decision on an interrupted run is stored, and the
+run goes on only after `Resume`. Only a click or key press of a person decides;
+no tool can.
+
+The pane follows the events of runs in this process. While it is visible it also
+reads the stored run every 3 seconds, which is how it follows a run that
+`cdmn workflow` advances in another process.
 
 ---
 

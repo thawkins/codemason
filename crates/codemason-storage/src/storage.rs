@@ -805,8 +805,8 @@ macro_rules! lock_conn_read {
 mod project_store;
 mod workflow_runs;
 pub use workflow_runs::{
-    CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus,
-    WorkflowStepRow, WorkflowStepStatus,
+    CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunHead, WorkflowRunRow,
+    WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
 
 /// The full schema: every table and index, all `IF NOT EXISTS`, applied in

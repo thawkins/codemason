@@ -3202,6 +3202,35 @@ cdmn workflow cancel <run>
 cdmn workflow resume <run>        # after a crash or Ctrl+C
 ```
 
+**6. Watch a run in the app:**
+
+```
+/workflow view                    # the latest run of this folder
+/workflow view <run>              # one run; both work while the model is answering
+```
+
+`Show Workflow Run` in the command palette does the same as the first one.
+Starting a run does not open the pane. From top to bottom it has:
+
+- **Workflow run:** choose one of the 20 newest runs, of any folder.
+- **Status and buttons:** `Fit` shows the whole graph, `Resume` continues an
+  interrupted run, and `Cancel run` stops the run. It asks first, because a
+  cancelled run cannot be resumed.
+- **Graph:** one card per step with its state, and the links between them. Pan and
+  zoom it; click a card to select the step.
+- **Step list:** the same steps. Press Tab to reach it and use the arrow keys.
+- **Details of the selected step:** its question, reason, output and earlier
+  attempts. `Open session` shows what the step did. When an approval waits,
+  type a note if you want one and choose `Approve` or `Reject`.
+
+The pane also follows a run started with `cdmn workflow` in a shell; it reads it
+again every 3 seconds. Two limits:
+
+- If the run is interrupted, your decision is kept, but the run goes on only after
+  `Resume`.
+- A run of another folder can only be viewed. The pane names the folder; open a
+  session there to approve, resume or cancel it in the pane.
+
 Read this before you start:
 
 - **Agent steps can edit files and run commands without asking.** They follow

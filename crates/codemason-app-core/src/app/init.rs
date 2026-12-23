@@ -248,6 +248,7 @@ impl App {
             autofix_panel: crate::autofix_panel::AutofixPanelView::default(),
             autofix_panel_read: std::sync::Arc::new(std::sync::Mutex::new(None)),
             autofix_panel_read_at: None,
+            workflow_pane: Box::default(),
             log_entries: Vec::new(),
             log_line_cache: Vec::new(),
             log_seq: 0,
