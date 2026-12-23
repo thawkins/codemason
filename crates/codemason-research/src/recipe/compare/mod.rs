@@ -235,7 +235,8 @@ fn key_chars(text: &str) -> impl Iterator<Item = KeyChar> + '_ {
 
 /// The first of each name in `names`, cleaned, in order. Names are the same
 /// when their [`name_key`] is.
-fn distinct_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+#[must_use]
+pub fn distinct_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     names
         .into_iter()

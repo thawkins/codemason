@@ -21,9 +21,6 @@ use crate::palette::{Palette, rgb};
 /// Size of a radio button's circle, in points.
 pub const BUTTON: f32 = 20.0;
 
-/// Size of the dot inside a selected circle, in points.
-const DOT: f32 = 10.0;
-
 /// Width of the circle's stroke, in points.
 const STROKE: f32 = 2.0;
 
@@ -32,6 +29,28 @@ const GAP: f32 = 12.0;
 
 /// Height of one radio row, in points.
 pub const HEIGHT: f32 = 40.0;
+
+/// Paint a radio circle: a ring, with a dot of half its size while it is on.
+///
+/// # Arguments
+///
+/// * `painter` - where to paint.
+/// * `centre` - the circle's centre.
+/// * `size` - its diameter, in points.
+/// * `selected` - whether it is on.
+/// * `colour` - the colour of the ring and the dot.
+pub(crate) fn paint_circle(
+    painter: &egui::Painter,
+    centre: egui::Pos2,
+    size: f32,
+    selected: bool,
+    colour: egui::Color32,
+) {
+    painter.circle_stroke(centre, size / 2.0, Stroke::new(STROKE, colour));
+    if selected {
+        painter.circle_filled(centre, size / 4.0, colour);
+    }
+}
 
 /// Draw a radio button with its label to the right.
 ///
@@ -60,14 +79,8 @@ pub fn radio(ui: &mut egui::Ui, palette: &Palette, selected: bool, label: &str) 
         .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, label));
     paint_state_layer(ui, &response, CornerRadius::same(radius::SM), on_surface);
     let centre = egui::pos2(rect.left() + BUTTON / 2.0, rect.center().y);
-    if selected {
-        ui.painter()
-            .circle_stroke(centre, BUTTON / 2.0, Stroke::new(STROKE, primary));
-        ui.painter().circle_filled(centre, DOT / 2.0, primary);
-    } else {
-        ui.painter()
-            .circle_stroke(centre, BUTTON / 2.0, Stroke::new(STROKE, outline));
-    }
+    let colour = if selected { primary } else { outline };
+    paint_circle(ui.painter(), centre, BUTTON, selected, colour);
     let text_pos = egui::pos2(
         rect.left() + BUTTON + GAP,
         rect.center().y - text.size().y / 2.0,

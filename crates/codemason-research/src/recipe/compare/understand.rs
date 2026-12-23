@@ -183,7 +183,7 @@ fn named_options(
 
 /// The parts of `topic` between commas and joining words such as "and" and
 /// "vs", as words with their place in it. Articles are left out.
-fn items(topic: &str) -> Vec<Vec<(usize, &str)>> {
+pub(in crate::recipe) fn items(topic: &str) -> Vec<Vec<(usize, &str)>> {
     const JOINING: &[&str] = &["and", "or", "v", "vs", "versus", "with", "against", "to"];
     const ARTICLES: &[&str] = &["a", "an", "the"];
     const MARKS: &[char] = &[',', ';', '/', '&'];

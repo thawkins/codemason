@@ -216,20 +216,25 @@ If the first argument after `/research create` is not a recognised
 subcommand, the parser treats the whole line as `<name> <topic>`; this lets
 you type quickly when the name is valid.
 
-**The GUI dialog.** The ribbon's **Research > Create** dialog offers the same
-options without a typed line: Name and Topic, then one tab per option group
-(Run, Sources, Models, Limits, Options) with a field for every flag above. Its
-four closed-set options - Depth, Tier, Mode and Format - are dropdowns over
-exactly the values the command accepts, so a pick cannot be a typo. Each menu
-opens on the value the run uses when the flag is left out (`standard`, `full`,
-`tiered`, `report`); a field left on that value writes nothing, so the option is
-left out and the configured default applies exactly as it does to a typed line,
-while picking another value writes it, and picking the run's own value again
-takes the pick back. Format follows Mode, because `--mode competitive` produces
-a `comparison-table` unless a format is named: the Format menu opens on that
-table, and a pick of `report` there is written as `--format report` rather than
-discarded, since that is the only way to ask a competitive run for a report. Any
-other blank field is the option left out too.
+**The GUI dialog.** The ribbon's **Research > Create** dialog starts a run
+without a typed line:
+
+1. Choose the type: **Report** (what is known about a topic), **Comparison**
+   (which option to choose) or **Tracker** (what changed since the last run).
+2. Type the topic. When its words look like another type, a line under it offers
+   to switch; nothing switches by itself.
+3. Pick the depth. The line under it says how many searches and pages the run
+   can use and when its web search stops, with your configured limits.
+4. Under **Published**, limit how old pages may be if you want to (`--age`). The
+   line under it shows the date that gives.
+5. Under **Options**, name the alternatives and properties of a comparison (up
+   to 12 alternatives), or the details a tracker records (up to 5), or let a
+   report search this project's files too. The name follows the topic until you
+   type your own.
+
+**Start research** or Ctrl+Enter starts the run. The other flags above are not in
+the dialog: type them, or set them in `codemason.json`, which also applies to runs
+started here.
 
 **Re-running a research item:** `/research update <name>` replays the item's
 recorded invocation line and re-runs the full pipeline, writing a **new dated
@@ -641,8 +646,7 @@ In the GUI, the research viewer has three tabs:
 
 ### 4.6D Reviewing the plan (`--review-plan`)
 
-With `--review-plan` (the Create dialog's **Review the plan before
-searching**), a run builds its search queries and stops before searching. The
+With `--review-plan`, a run builds its search queries and stops before searching. The
 **Review the research plan** dialog shows them one per line: edit, add or
 remove lines, then press **Start research** to search exactly those queries,
 or **Cancel run** to stop the run. From the prompt:
@@ -686,8 +690,8 @@ and shows **Edit collection**; **+ New collection** opens the same editor
 (name, instructions, pinned sources as a list - each row has a remove
 button and the last field pins another - and the four defaults). Tags show as
 filter chips beside **Show archived**, and the row menu has **Move to
-collection...**. The Create dialog's Run group has **Collection** and
-**Tags**; a tag becomes a chip on Enter or a comma.
+collection...**. A new run
+takes `--collection` and `--tag`.
 
 Over HTTP, `GET /research/_collections` lists collections,
 `PUT /research/_collections/<name>` saves one (pinned files must be inside

@@ -162,6 +162,8 @@ mod test_material_card;
 mod test_material_checkbox;
 #[path = "test_material_chip.rs"]
 mod test_material_chip;
+#[path = "test_material_choice_card.rs"]
+mod test_material_choice_card;
 #[path = "test_material_dialog.rs"]
 mod test_material_dialog;
 #[path = "test_material_dialogs.rs"]

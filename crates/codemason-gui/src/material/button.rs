@@ -43,6 +43,15 @@ pub enum ButtonKind {
     Text,
 }
 
+/// The width [`button`] gives `label` when it has no icon, in points, for a row
+/// that lays something out beside its buttons.
+#[must_use]
+pub(crate) fn width(ui: &egui::Ui, label: &str) -> f32 {
+    // Measuring only: no pixel is painted, so no colour is needed.
+    let text = text_galley(ui, label, label_large(ui.ctx()), egui::Color32::TRANSPARENT);
+    PADDING + text.size().x + PADDING
+}
+
 /// Draw a button.
 ///
 /// # Arguments

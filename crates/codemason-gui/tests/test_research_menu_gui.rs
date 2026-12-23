@@ -1,10 +1,8 @@
 //! Tests for the Research menu: the ribbon's Research tab after Spec and
 //! before Help, its two entries (Create, List), and the dialog Create opens.
 //!
-//! Create's dialog is the `/research create` option list: the two positionals
-//! (Name, Topic) and one Material tab per option group, each holding that
-//! group's fields, so every flag the command takes is offered somewhere in the
-//! dialog. Ok hands the values to `App::research_create_from_menu`, which
+//! Create's dialog is one short screen; `test_research_create_dialog.rs` tests
+//! its fields, and this file what it does in the window. Start hands the values to `App::research_create_from_menu`, which
 //! starts the run. List reports the research items in the message window.
 //!
 //! Research items are written into a `target/temp` scratch tree (never the
@@ -14,11 +12,10 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::research_create::{
-    ADVANCED_LABEL, CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
-    is_open as create_open,
+    CANCEL_CREATE, CUSTOM_SPAN_LABEL, NAME_LABEL, OK_CREATE, OPTIONS_LABEL, PUBLISHED_LABEL,
+    RESEARCH_CREATE_TITLE, TOPIC_LABEL, is_open as create_open,
 };
 use codemason_gui::dialogs::research_list as list_dialog;
 use codemason_gui::dialogs::research_list::{
@@ -144,12 +141,6 @@ fn wait_for_rows(harness: &mut Harness<'static, Shell>) {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     panic!("the research list scan did not land within 3s");
-}
-
-/// Show the dialog's option-group tab labelled `group`.
-fn open_tab(harness: &mut Harness<'static, Shell>, group: &str) {
-    harness.get_by_label(group).click();
-    harness.run();
 }
 
 /// Every label on the ribbon's Research tab, in order.
@@ -323,11 +314,10 @@ fn test_research_tab_entries_are_the_research_menus_own_actions() {
     assert_eq!(tab.groups[0].label, "Research");
 }
 
-/// R-36: the dialog opens on the topic (the name is suggested from it), with
-/// the other options behind Advanced. (Before R-36 it opened on the name; the
-/// plan changed that, so this test replaced the one pinning it.)
+/// R-36: the dialog opens on the topic (the name is suggested from it). The
+/// fields run from the type down to the name, which is one of the Options.
 #[test]
-fn test_research_create_opens_with_topic_then_name_and_advanced() {
+fn test_research_create_opens_with_topic_then_name_under_options() {
     let scratch = Scratch::new("create-opens");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
@@ -339,52 +329,14 @@ fn test_research_create_opens_with_topic_then_name_and_advanced() {
             .is_some()
     );
     assert!(harness.get_by_label(TOPIC_LABEL).is_focused());
-    assert!(
-        harness.query_all_by_label(NAME_LABEL).next().is_some(),
-        "the name is offered"
-    );
-    assert!(
-        harness.query_all_by_label(ADVANCED_LABEL).next().is_some(),
-        "the other options are behind Advanced"
-    );
-}
-
-/// Open the Create dialog's Advanced section.
-fn open_advanced(harness: &mut Harness<'static, Shell>) {
-    harness.get_by_label(ADVANCED_LABEL).click();
-    harness.run();
-}
-
-#[test]
-fn test_research_create_offers_every_create_option_on_its_group_tab() {
-    let scratch = Scratch::new("create-options");
-    let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "Create");
-    open_advanced(&mut harness);
-    // Every option `/research create` documents is reachable: the first
-    // screen or the tab of its group holds its field. The loop covers the option list, so an option
-    // added there without a dialog change is caught here.
-    for group in GROUPS {
-        open_tab(&mut harness, group);
-        for spec in CREATE_OPTIONS.iter().filter(|spec| spec.group == *group) {
-            if spec.flag == "--oa-enable" {
-                // The open-access option is a three-way choice, so its own
-                // label is a heading over the segments rather than a field.
-                assert!(
-                    harness.query_all_by_label(spec.label).next().is_some(),
-                    "{} is missing",
-                    spec.label
-                );
-                continue;
-            }
-            assert!(
-                harness.query_all_by_label(spec.label).next().is_some(),
-                "{} ({}) is missing from the {group} tab",
-                spec.label,
-                spec.flag
-            );
-        }
-    }
+    let tops = ["Comparison", TOPIC_LABEL, "Deep", PUBLISHED_LABEL].map(|label| {
+        let field = harness.get_by_label(label);
+        field.rect().top()
+    });
+    let options = harness.get_by_label(OPTIONS_LABEL).rect().top();
+    let name = harness.get_by_label(NAME_LABEL).rect().top();
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(tops[3] < options && options < name, "{options} {name}");
 }
 
 #[test]
@@ -415,6 +367,20 @@ fn test_research_create_ok_stays_disabled_until_the_name_is_a_research_name() {
     );
 }
 
+/// Choose a custom time span and type `span` into its field.
+fn type_custom_span(harness: &mut Harness<'static, Shell>, span: &str) {
+    harness
+        .get_by_role_and_label(Role::ComboBox, PUBLISHED_LABEL)
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "Custom")
+        .click();
+    harness.run();
+    harness.get_by_label(CUSTOM_SPAN_LABEL).type_text(span);
+    harness.run();
+}
+
 #[test]
 fn test_research_create_marks_an_option_the_command_would_refuse() {
     let scratch = Scratch::new("create-option-error");
@@ -424,38 +390,37 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
     harness.run();
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
-    open_advanced(&mut harness);
-    // `--iterations` takes an integer, so the command refuses "3x" and the
-    // dialog says so before anything is started.
-    // The body scrolls under a fixed footer (R-43): bring the field into
-    // view first, as a reader scrolls to it.
-    harness.get_by_label("Iterations").scroll_to_me();
+    harness.get_by_label(TOPIC_LABEL).click();
     harness.run();
-    harness.get_by_label("Iterations").click();
+    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
     harness.run();
-    harness.get_by_label("Iterations").type_text("3x");
-    harness.run();
+    let start_is_disabled = |harness: &Harness<'static, Shell>| {
+        let start = harness.get_by_label(OK_CREATE);
+        start.accesskit_node().is_disabled()
+    };
+    assert!(!start_is_disabled(&harness), "the form is complete");
+    // `--age` takes a span, so the command refuses "3x" and the dialog says so
+    // before anything is started.
+    type_custom_span(&mut harness, "3x");
     assert!(
-        harness
-            .get_by_label(OK_CREATE)
-            .accesskit_node()
-            .is_disabled(),
+        start_is_disabled(&harness),
         "an unusable option keeps Start disabled"
     );
-    // The message names the option and why it is refused, as a typed command's
-    // refusal does.
+    // The message says why it is refused, as a typed command's refusal does.
     assert!(
         harness
-            .query_all_by_label("invalid value for `--iterations 3x`: expected an integer")
+            .query_all_by_label(
+                "unknown unit `x`: expected `d` (days), `m` (months), or `y` (years)"
+            )
             .next()
             .is_some(),
-        "the dialog names the option it refuses"
+        "the dialog says why the value is refused"
     );
 }
 
 /// R-43: the Create dialog's footer is fixed under a body that scrolls, so at
-/// the smallest window the shell runs in, with every option group's tabs
-/// open, Start and Cancel are on screen inside the dialog.
+/// the smallest window the shell runs in, with the Options open, Start and
+/// Cancel are on screen inside the dialog.
 #[test]
 fn test_research_create_actions_stay_in_view_at_the_smallest_window() {
     let scratch = Scratch::new("create-smallest");
@@ -463,7 +428,6 @@ fn test_research_create_actions_stay_in_view_at_the_smallest_window() {
     harness.set_size(egui::vec2(640.0, 480.0));
     harness.run();
     open_entry(&mut harness, "Create");
-    open_advanced(&mut harness);
     let dialog = harness
         .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_CREATE_TITLE)
         .rect();
@@ -483,15 +447,7 @@ fn test_research_create_long_option_error_keeps_the_actions_in_view() {
     let scratch = Scratch::new("create-long-error");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
-    open_advanced(&mut harness);
-    harness.get_by_label("Iterations").scroll_to_me();
-    harness.run();
-    harness.get_by_label("Iterations").click();
-    harness.run();
-    harness
-        .get_by_label("Iterations")
-        .type_text(&"3x ".repeat(2000));
-    harness.run();
+    type_custom_span(&mut harness, &"3x ".repeat(2000));
     // Typed in the default window, then shown in the smallest one.
     harness.set_size(egui::vec2(640.0, 480.0));
     harness.run();
@@ -518,13 +474,9 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
         .get_by_label(TOPIC_LABEL)
         .type_text("Rust async patterns --not-a-flag");
     harness.run();
-    harness.get_by_label("Depth").click();
-    harness.run();
-    // An enumerated option is a dropdown: the value is picked out of the menu
-    // rather than typed, so a value the command would refuse cannot be entered.
-    harness
-        .get_by_role_and_label(Role::MenuItem, "deep")
-        .click();
+    // The depth is picked rather than typed, so a value the command would
+    // refuse cannot be entered.
+    harness.get_by_label("Deep").click();
     harness.run();
     harness.get_by_label(OK_CREATE).click();
     harness.run();
@@ -548,190 +500,6 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
     );
     // Nothing was typed into the prompt: the click is not a command line.
     assert!(app.session.input.is_empty(), "{:?}", app.session.input);
-}
-
-#[test]
-fn test_research_create_enumerated_options_open_on_the_value_the_run_uses() {
-    let scratch = Scratch::new("create-choice");
-    let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "Create");
-    harness.get_by_label(NAME_LABEL).type_text("rust-async");
-    harness.run();
-    // A create needs a topic; the run is refused without one.
-    harness.get_by_label(TOPIC_LABEL).click();
-    harness.run();
-    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
-    harness.run();
-    // A closed set of values is a dropdown rather than a field to spell a value
-    // into, and each one opens on the value `/research create` uses when the flag
-    // is not given, so the field says what the run will do rather than naming
-    // nothing. `Choice::default_value_in` is that value, and the app-core tests
-    // `test_a_choice_opens_on_the_value_the_run_uses_without_the_flag` and
-    // `test_a_format_choice_opens_on_the_value_the_selected_mode_runs` prove it is
-    // the fallback the backend applies.
-    for (label, expected) in [
-        ("Depth", "standard"),
-        ("Tier", "full"),
-        ("Mode", "tiered"),
-        ("Format", "report"),
-    ] {
-        assert_eq!(
-            harness
-                .get_by_role_and_label(Role::ComboBox, label)
-                .accesskit_node()
-                .value(),
-            Some(expected.to_string()),
-            "{label} opens on the value the run uses when the flag is omitted"
-        );
-    }
-    let tier = harness.get_by_role_and_label(Role::ComboBox, "Tier");
-    tier.click();
-    harness.run();
-    // The menu holds exactly the values the command accepts.
-    for option in ["light", "full", "dissertation"] {
-        harness.get_by_role_and_label(Role::MenuItem, option);
-    }
-    harness
-        .get_by_role_and_label(Role::MenuItem, "dissertation")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .get_by_role_and_label(Role::ComboBox, "Tier")
-            .accesskit_node()
-            .value(),
-        Some("dissertation".to_string()),
-        "the menu's pick is the field's value"
-    );
-    // Picking the value the run already uses takes the pick back, so a choice is
-    // never stuck.
-    harness
-        .get_by_role_and_label(Role::ComboBox, "Tier")
-        .click();
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::MenuItem, "full")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .get_by_role_and_label(Role::ComboBox, "Tier")
-            .accesskit_node()
-            .value(),
-        Some("full".to_string()),
-        "the run's own value leaves the option out again"
-    );
-    harness.get_by_label("Depth").click();
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::MenuItem, "deep")
-        .click();
-    harness.run();
-    harness.get_by_label(OK_CREATE).click();
-    harness.run();
-    assert!(!create_open(&harness.ctx));
-    let text = transcript_text(harness.state().app());
-    assert!(
-        !text.contains("--tier"),
-        "an option left on the value the run uses is left out of the command: {text}"
-    );
-    assert!(
-        text.contains("--depth deep"),
-        "a value the reader picked is written: {text}"
-    );
-}
-
-#[test]
-fn test_research_create_competitive_mode_shows_the_format_the_run_will_produce() {
-    let scratch = Scratch::new("create-competitive-format");
-    let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "Create");
-    harness.get_by_label(NAME_LABEL).type_text("rust-async");
-    harness.run();
-    // A create needs a topic; the run is refused without one.
-    harness.get_by_label(TOPIC_LABEL).click();
-    harness.run();
-    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
-    harness.run();
-    // A competitive run produces a comparison table unless a format is named, so
-    // that is the format the field opens on: the mode's own default, not a fixed
-    // `report` the run would not produce.
-    harness
-        .get_by_role_and_label(Role::ComboBox, "Mode")
-        .click();
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::MenuItem, "competitive")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .get_by_role_and_label(Role::ComboBox, "Format")
-            .accesskit_node()
-            .value(),
-        Some("comparison-table".to_string()),
-        "the format field follows the mode it is under"
-    );
-    harness.get_by_label(OK_CREATE).click();
-    harness.run();
-    let text = transcript_text(harness.state().app());
-    assert!(
-        text.contains("--mode competitive"),
-        "the mode the reader picked is written: {text}"
-    );
-    // Left on the value the mode produces, the format is the flag left out.
-    assert!(
-        !text.contains("--format"),
-        "the format the mode implies is left out of the command: {text}"
-    );
-}
-
-#[test]
-fn test_research_create_competitive_mode_keeps_an_explicit_report() {
-    let scratch = Scratch::new("create-competitive-report");
-    let (_runtime, mut harness) = rig(scratch.dir.dir());
-    open_entry(&mut harness, "Create");
-    harness.get_by_label(NAME_LABEL).type_text("rust-async");
-    harness.run();
-    // A create needs a topic; the run is refused without one.
-    harness.get_by_label(TOPIC_LABEL).click();
-    harness.run();
-    harness.get_by_label(TOPIC_LABEL).type_text("Rust async");
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::ComboBox, "Mode")
-        .click();
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::MenuItem, "competitive")
-        .click();
-    harness.run();
-    // Under competitive mode `report` is a format to ask for, not the flag left
-    // out: omitting `--format` there means the comparison table, so a pick of
-    // `report` has to be written or the reader cannot get the report they chose.
-    harness
-        .get_by_role_and_label(Role::ComboBox, "Format")
-        .click();
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::MenuItem, "report")
-        .click();
-    harness.run();
-    assert_eq!(
-        harness
-            .get_by_role_and_label(Role::ComboBox, "Format")
-            .accesskit_node()
-            .value(),
-        Some("report".to_string()),
-        "the field shows the format the reader picked"
-    );
-    harness.get_by_label(OK_CREATE).click();
-    harness.run();
-    let text = transcript_text(harness.state().app());
-    assert!(
-        text.contains("--format report"),
-        "an explicit report survives the mode's implied format: {text}"
-    );
 }
 
 #[test]

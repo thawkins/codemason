@@ -2351,7 +2351,7 @@ a site covers its subdomains), `--exclude-site <SITES>` to drop sites, and
 /research create llm-evals "LLM evaluation methods" --exclude-site medium.com
 ```
 
-In the GUI the same options are on the Create dialog's Advanced > Sources tab.
+The Create dialog does not show these options; type them in the prompt.
 
 Export a report as PDF, Word, HTML or citations (written to
 `research/<name>/export/`):

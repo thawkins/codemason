@@ -11,6 +11,8 @@
 //! - [`icon_button`]: standard, filled and toggle icon buttons;
 //! - [`segmented`]: segmented buttons;
 //! - [`radio`]: radio buttons and the group that selects one of them;
+//! - [`choice_card`]: a radio button that says what it stands for, and a row
+//!   of them;
 //! - [`select`]: the exposed dropdown menu, one value out of a fixed list;
 //! - [`table`]: a data table with sortable headings and rows of one height;
 //! - [`tabs`]: primary tabs;
@@ -39,6 +41,7 @@ pub mod button;
 pub mod card;
 pub mod checkbox;
 pub mod chip;
+pub mod choice_card;
 pub mod dialog;
 pub mod editable;
 pub mod feedback;

@@ -34,6 +34,13 @@
   `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
   An item is only called removed when a page says so. `POST /research` refuses a
   `type` other than `report` for now instead of running a report.
+- Research: **Research > Create** is one short screen: the type (Report,
+  Comparison or Tracker), the topic, the depth with what the run can cost, how
+  old pages may be, and a few options such as the alternatives to compare. A
+  topic that reads like a comparison or a tracker gets a hint; the type changes
+  only when you change it. The tabs are gone; every other option of
+  `/research create` still works when typed, and settings in `codemason.json`
+  still apply.
 - Research: a comparison or tracker started in the app waits up to 5 minutes for its
   list to be checked before it searches, and then goes on with its own list. The
   status line says so. `--no-review` starts at once, and `/research cancel <name>` or
@@ -131,6 +138,10 @@
 
 ### Fixed
 
+- An `--age` value that ends in an accented letter, an emoji or another wide
+  character is refused with a message instead of crashing the app.
+- Chips under a field go on to the next row at the end of one, stand level, and
+  are cut when they are longer than a row, instead of widening the dialog.
 - Research: a page served as HTML at an address ending in `.pdf` is read as the page it
   is, and a page whose type is written unusually, such as `text/html charset=utf-8`,
   keeps its date.

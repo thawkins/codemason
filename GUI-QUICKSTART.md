@@ -726,9 +726,10 @@ codemason will:
 MODIFIED) in a preformatted block so the columns are not distorted by
 markdown rendering; `/research search` prints a bullet list of matches.
 
-**Research > Create** opens on the topic and suggests a name from it; Depth,
-Tier, Mode and Format are on the first screen and every other option is under
-**Advanced**. **Ctrl+Enter** or **Start research** starts the run.
+**Research > Create** is one short screen: choose Report, Comparison or
+Tracker, type the topic, and pick the depth. The line under the depth says what
+the run can cost. **Published** limits how old pages may be. **Ctrl+Enter** or
+**Start research** starts the run.
 
 While a run works, its card shows a progress line and the status bar shows
 `Research: <phase> - N running` (click it to go to the card). A finished card
@@ -785,15 +786,14 @@ fetch failure are still listed - the card is the summary, the log is the
 detail. `/research deck` draws the same card over its fixed stage list, so one
 run is one shape whichever command started it.
 
-The **Create research** dialog (ribbon **Research > Create**) offers every
-`/research create` option, and its four closed-set options - Depth, Tier, Mode
-and Format - are dropdowns over exactly the values the command accepts, so a
-pick cannot be a typo. Each opens on the value the run uses when you leave it
-alone (`standard`, `full`, `tiered`, `report`), which means a field you do not
-touch writes nothing and the run's configured default applies, exactly as if you
-had typed no flag. Format follows Mode: a competitive mode produces a
-`comparison-table` unless a format is named, so that is what the Format menu
-opens on, and picking `report` there is written rather than discarded.
+The **Create research** dialog (ribbon **Research > Create**) sends the same
+command you could type. Its **Options** depend on the type: the alternatives and
+properties of a comparison, the details a tracker records, or this project's
+files for a report, and always the item's name, which follows the topic until
+you type your own. When the words of the topic look like another type, a line
+under it offers to switch; nothing switches by itself. Every other option of
+`/research create`, such as `--site`, `--tag` or `--review-plan`, is typed in
+the prompt, and what `codemason.json` sets applies either way.
 
 > Note: web research uses keyless search by default; a `TAVILY_API_KEY` or
 > `LANGSEARCH_API_KEY` can be configured in `codemason.json` for higher-quality

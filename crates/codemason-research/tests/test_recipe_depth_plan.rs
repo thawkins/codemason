@@ -1,9 +1,40 @@
 //! Tests for the research types and the table of depth limits.
 
+use codemason_config::Config;
 use codemason_research::{
-    Bounds, Depth, MAX_ALTERNATIVES, RecipeOptions, ResearchKind, Tier, compare_plan, cost_line,
-    report_plan, stated_count, track_plan,
+    Bounds, Depth, MAX_ALTERNATIVES, RecipeOptions, ResearchKind, ResearchRunRequest, Tier,
+    build_session_config, compare_plan, cost_line as run_cost_line, report_plan, stated_count,
+    track_plan,
 };
+
+/// The request of a `kind` run at `depth` on `topic`, naming `alternatives`.
+fn request(
+    kind: ResearchKind,
+    depth: Depth,
+    topic: &str,
+    alternatives: &[&str],
+) -> ResearchRunRequest {
+    ResearchRunRequest {
+        topic: topic.to_string(),
+        depth: Some(depth.as_str().to_string()),
+        recipe: RecipeOptions {
+            kind,
+            alternatives: alternatives.iter().map(ToString::to_string).collect(),
+            ..RecipeOptions::default()
+        },
+        ..ResearchRunRequest::default()
+    }
+}
+
+/// What the run of [`request`] says it can cost under `config`.
+fn configured(request: &ResearchRunRequest, config: &Config) -> String {
+    run_cost_line(&build_session_config(request, Some(config)))
+}
+
+/// What a run says it can cost under the default configuration.
+fn cost_line(kind: ResearchKind, depth: Depth, topic: &str) -> String {
+    configured(&request(kind, depth, topic, &[]), &Config::default())
+}
 
 #[test]
 fn test_compare_bounds_match_the_spec() {
@@ -159,6 +190,113 @@ fn test_cost_line_for_report_and_track() {
     assert_eq!(
         cost_line(ResearchKind::Track, Depth::Shallow, "SUV news"),
         "Up to 5 searches and 25 pages. Web search stops at 1.5 min."
+    );
+}
+
+/// Options named by hand are all compared, so they count when they are more
+/// than the topic or the depth says; the same name twice is one option.
+#[test]
+fn test_cost_line_counts_the_named_alternatives() {
+    let names = ["Ford Puma", "Nissan Juke", "Kia Stonic", "Seat Arona"];
+    let line = |topic: &str, names: &[&str]| {
+        let request = request(ResearchKind::Compare, Depth::Shallow, topic, names);
+        configured(&request, &Config::default())
+    };
+    // 4 alternatives: 2 + 8 searches and 6 + 16 pages.
+    let four = "Up to 10 searches and 22 pages. Web search stops at 2 min.";
+    let three = "Up to 8 searches and 18 pages. Web search stops at 2 min.";
+    assert_eq!(line("small SUVs", &names), four);
+    assert_eq!(line("top 3 small SUVs", &names), four);
+    assert_eq!(line("small SUVs", &names[..2]), three);
+    let twice = ["Ford Puma", "ford puma", "Nissan Juke", "Kia Stonic"];
+    assert_eq!(line("small SUVs", &twice), three);
+    // More than the topic asks for never lowers the number it asks for.
+    assert_eq!(
+        line("top 5 small SUVs", &names),
+        "Up to 12 searches and 26 pages. Web search stops at 2 min."
+    );
+}
+
+/// The run finds options in the words of the topic, which only the model reads
+/// for certain. The line counts what can be one, so that it is not too low.
+#[test]
+fn test_cost_line_counts_a_list_and_a_plain_number_in_the_topic() {
+    let line = |topic: &str| cost_line(ResearchKind::Compare, Depth::Shallow, topic);
+    let four = "Up to 10 searches and 22 pages. Web search stops at 2 min.";
+    let three = "Up to 8 searches and 18 pages. Web search stops at 2 min.";
+    assert_eq!(
+        line("Ford Puma, Nissan Juke, Kia Stonic and Seat Arona"),
+        four
+    );
+    assert_eq!(line("compare 4 small SUVs"), four);
+    assert_eq!(line("compare four small SUVs"), four);
+    assert_eq!(line("the four best small SUVs"), four);
+    // Fewer than the depth holds is only a guess, so it lowers nothing.
+    assert_eq!(line("compare 2 wheel drives"), three);
+    assert_eq!(line("Pixel 9 vs iPhone 16"), three);
+    let both = request(
+        ResearchKind::Compare,
+        Depth::Shallow,
+        "Ford Puma vs Nissan Juke",
+        &["Ford Puma", "Kia Stonic", "Seat Arona"],
+    );
+    assert_eq!(
+        configured(&both, &Config::default()),
+        four,
+        "Puma counts once"
+    );
+}
+
+/// The line uses the limits the run uses: those of the configuration.
+#[test]
+fn test_cost_line_uses_the_configured_limits() {
+    let mut config = Config::default();
+    config.research.limits.web_phase_timeout_secs = Some(420);
+    let compare = request(ResearchKind::Compare, Depth::Standard, "small SUVs", &[]);
+    assert_eq!(
+        configured(&compare, &config),
+        "Up to 23 searches and 52 pages. Web search stops at 7 min."
+    );
+    config.research.limits.web_phase_timeout_secs = Some(100);
+    config.research.limits.max_search_calls = Some(4);
+    assert_eq!(
+        configured(&compare, &config),
+        "Up to 4 searches and 16 pages. Web search stops at 100 s."
+    );
+    // 4 searches with 3 pages each, and the 20 pages of the re-checks.
+    let track = request(ResearchKind::Track, Depth::Standard, "SUV news", &[]);
+    assert_eq!(
+        configured(&track, &config),
+        "Up to 4 searches and 32 pages. Web search stops at 100 s."
+    );
+
+    let mut config = Config::default();
+    config.research.max_queries = 40;
+    let report = |depth| request(ResearchKind::Report, depth, "SUVs", &[]);
+    assert_eq!(
+        configured(&report(Depth::Standard), &config),
+        "Up to 40 searches; reads every relevant page. Web search stops at 3 min."
+    );
+    config.research.max_queries = 3;
+    assert_eq!(
+        configured(&report(Depth::Shallow), &config),
+        "Up to 3 searches and 9 pages. Web search stops at 1 min."
+    );
+    config.research.max_queries = 0;
+    config.research.limits.web_phase_timeout_secs = Some(0);
+    assert_eq!(
+        configured(&report(Depth::Standard), &config),
+        "No limit on searches; reads every relevant page. Web search has no time limit."
+    );
+    config.research.limits.max_search_calls = Some(1);
+    assert_eq!(
+        configured(&report(Depth::Standard), &config),
+        "Up to 1 search; reads every relevant page. Web search has no time limit."
+    );
+    assert_eq!(
+        configured(&report(Depth::Deep), &config),
+        "Rounds of follow-up searches, up to 1 in all; reads every relevant page. \
+         Web search has no time limit."
     );
 }
 

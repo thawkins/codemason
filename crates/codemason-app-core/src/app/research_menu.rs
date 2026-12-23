@@ -2,8 +2,8 @@
 //! values a frontend's Create dialog hands over, and the items its List dialog
 //! shows.
 //!
-//! Neither entry travels as command text: the frontend asks for
-//! [`CREATE_OPTIONS`] to draw a field per option and calls
+//! Neither entry travels as command text: the frontend fills a
+//! [`ResearchCreate`] and calls
 //! [`App::research_create_from_menu`](crate::app::App::research_create_from_menu)
 //! with the answer, and it reads [`research_index`] to draw the List dialog and
 //! acts on a row through
@@ -25,9 +25,11 @@
 //! dialog draws at once in its loading state and fills when the scan lands.
 //!
 //! [`CREATE_OPTIONS`] is the one place the option list lives: it is what a
-//! dialog draws (one field per entry, grouped by [`OptionSpec::group`]) and
-//! what [`ResearchCreate::to_command`] reads, so a flag cannot be offered in
-//! the dialog and then dropped on the way to the backend. An option's value is
+//! dialog can draw (grouped by [`OptionSpec::group`]) and what
+//! [`ResearchCreate::to_command`] reads, so a flag cannot be offered in a
+//! dialog and then dropped on the way to the backend. The research type and its
+//! names are fields of their own, because which of them a command may carry
+//! depends on the type. An option's value is
 //! a string in [`ResearchCreate`]'s value map: empty means "not given", so the
 //! run's configured default applies exactly as it does when the flag is
 //! omitted - which is the difference between a dialog and a form that silently
@@ -40,19 +42,28 @@
 //!
 //! Dependencies: `codemason-research` (the command the dialog builds, the
 //! name rule, the `--age` span parser, the report's frontmatter and the report
-//! file naming).
+//! file naming, and what a run costs), `codemason-config` (the limits a run
+//! takes from the configuration), `chrono` (the time span's date).
 
 /// The research export formats, re-exported for the GUI's Export menus.
 pub use codemason_research::ExportFormat;
+/// The research types, re-exported for the GUI's Create screen.
+pub use codemason_research::ResearchKind;
 /// The viewer of a report shows headings as plain text with it.
 pub use codemason_research::document::without_escapes;
 
 use std::collections::BTreeMap;
 
+use chrono::{DateTime, Datelike, Utc};
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
+use codemason_research::recipe::compare::distinct_names;
+use codemason_research::recipe::track::MAX_DETAILS;
 use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
-use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName};
+use codemason_research::{
+    AgeSpan, MAX_ALTERNATIVES, RecipeOptions, ResearchIo, ResearchItem, ResearchName,
+    ResearchRunRequest, build_session_config,
+};
 
 /// How an option's value is written, which is also how it is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -670,8 +681,8 @@ pub fn valid_research_name(name: &str) -> bool {
     ResearchName::try_new(name.trim()).is_ok()
 }
 
-/// The options the Create dialog shows on its first screen, beside Topic and
-/// Name (R-36); every other option is under its Advanced section.
+/// The closed-set options that shape a run most (R-36), which a form can leave
+/// out of [`ResearchCreate::group_status`] when it shows them elsewhere.
 pub const PRIMARY_OPTIONS: &[&str] = &["--depth", "--tier", "--mode", "--format"];
 
 /// A research name suggested from `topic` (R-36): its words, lowercase, joined
@@ -714,12 +725,115 @@ pub fn suggest_research_name(topic: &str) -> String {
 /// option can be set to, and the value each option takes when left blank.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CreateContext {
-    /// The configured models, as `provider:model`, in the order the model
-    /// picker lists them.
-    pub models: Vec<String>,
-    /// The effective value of an option left blank, keyed by its flag, for the
-    /// options the configuration sets.
-    pub defaults: BTreeMap<&'static str, String>,
+    /// The `research` section of the loaded configuration, which sets what the
+    /// screen does not ask for.
+    pub research: codemason_config::ResearchConfig,
+}
+
+impl CreateContext {
+    /// What the run that `create` starts can cost, in one line.
+    ///
+    /// The line is made from the settings the run itself resolves, so it
+    /// follows the configured limits. An `--age` that is not a span yet does
+    /// not matter here.
+    ///
+    /// # Arguments
+    ///
+    /// * `create` - the values typed so far.
+    #[must_use]
+    pub fn cost_line(&self, create: &ResearchCreate) -> String {
+        let text = |flag| optional(create.text(flag).trim());
+        let request = ResearchRunRequest {
+            topic: create.topic.trim().to_string(),
+            depth: text("--depth"),
+            use_local: create.sends_project_files(),
+            recipe: RecipeOptions {
+                kind: create.kind,
+                alternatives: create.sent_alternatives().to_vec(),
+                properties: create.sent_properties().to_vec(),
+                ..RecipeOptions::default()
+            },
+            ..ResearchRunRequest::default()
+        };
+        let mut config = codemason_config::Config::default();
+        config.research = self.research.clone();
+        codemason_research::cost_line(&build_session_config(&request, Some(&config)))
+    }
+}
+
+/// The line under the time span: the date the run counts back to.
+///
+/// # Arguments
+///
+/// * `span` - the `--age` value as typed.
+/// * `now` - when the run would start.
+///
+/// # Errors
+///
+/// The span parser's own message for a value that names no span.
+pub fn cutoff_line(span: &str, now: DateTime<Utc>) -> Result<String, String> {
+    let span = AgeSpan::parse(span).map_err(|error| error.to_string())?;
+    let oldest = span.oldest_allowed(now);
+    // A span longer than the calendar reaches back before the year 1.
+    let reach = if oldest.year() < 1 {
+        "Pages of any age".to_string()
+    } else {
+        format!("Since {}", oldest.format("%-d %B %Y"))
+    };
+    Ok(format!("{reach}. Pages without a date are left out."))
+}
+
+/// The research type the words of `topic` hint at, if any.
+///
+/// A short list of plain phrases, matched as whole words, so "best" is not
+/// found in "asbestos". It is a hint for a person who can ignore it, so it
+/// stays silent where the words have a common other meaning ("best
+/// practices", "race track").
+///
+/// # Arguments
+///
+/// * `topic` - the topic as typed so far.
+///
+/// # Returns
+///
+/// [`ResearchKind::Compare`], [`ResearchKind::Track`], or `None` when the words
+/// hint at neither.
+#[must_use]
+pub fn suggest_kind(topic: &str) -> Option<ResearchKind> {
+    let topic = topic.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = topic
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let word = |at: usize| words.get(at).copied().unwrap_or("");
+    // What the topic asks for first says more than a word further on.
+    match (word(0), word(1), word(2)) {
+        ("compare" | "comparison", ..) => return Some(ResearchKind::Compare),
+        ("track" | "tracking" | "monitor", ..)
+        | ("what's" | "whats", "new" | "changed", _)
+        | ("what", "is", "new")
+        | ("what", "has", "changed")
+        | ("changes" | "updates", "to" | "in", _) => return Some(ResearchKind::Track),
+        _ => {}
+    }
+    let compares = (0..words.len()).any(|at| match word(at) {
+        "comparison" | "versus" => true,
+        "vs" => at > 0 && at + 1 < words.len(),
+        "alternatives" => word(at + 1) == "to",
+        "best" => !matches!(word(at + 1), "" | "practice" | "practices" | "way" | "ways"),
+        "top" => word(at + 1).parse::<u16>().is_ok_and(|count| count > 0),
+        _ => false,
+    });
+    if compares {
+        return Some(ResearchKind::Compare);
+    }
+    let tracks = (0..words.len()).any(|at| match word(at) {
+        "keep" => word(at + 1) == "track" && word(at + 2) == "of",
+        "what's" | "whats" => word(at + 1) == "new",
+        _ => false,
+    });
+    tracks.then_some(ResearchKind::Track)
 }
 
 /// The effective blank-field values the research configuration sets (R-36).
@@ -828,6 +942,13 @@ pub struct ResearchCreate {
     pub name: String,
     /// The topic, which a run seeded only from URLs or files leaves empty.
     pub topic: String,
+    /// The research type (`--type`).
+    pub kind: ResearchKind,
+    /// The options to compare (`--alternative`), which only a comparison sends.
+    pub alternatives: Vec<String>,
+    /// What to compare on or to record (`--property`), which a report does not
+    /// send.
+    pub properties: Vec<String>,
     /// One value per option, keyed by [`OptionSpec::flag`]. An absent or empty
     /// value is the option left out, so the configured default applies.
     values: BTreeMap<&'static str, String>,
@@ -924,6 +1045,56 @@ impl ResearchCreate {
         })
     }
 
+    /// The alternatives the command carries: none unless a comparison is made,
+    /// whatever the form still holds.
+    fn sent_alternatives(&self) -> &[String] {
+        match self.kind {
+            ResearchKind::Compare => &self.alternatives,
+            ResearchKind::Report | ResearchKind::Track => &[],
+        }
+    }
+
+    /// The properties the command carries: a report takes none.
+    fn sent_properties(&self) -> &[String] {
+        match self.kind {
+            ResearchKind::Compare | ResearchKind::Track => &self.properties,
+            ResearchKind::Report => &[],
+        }
+    }
+
+    /// Whether the command carries `--use-local`: only a report searches the
+    /// project's files.
+    fn sends_project_files(&self) -> bool {
+        self.kind == ResearchKind::Report && self.is_on("--use-local")
+    }
+
+    /// Why the alternatives cannot all be compared, or `None` when they can.
+    ///
+    /// The run would leave out the ones past its limit, so a form says so
+    /// before the start. Alternatives that are not sent are never a problem.
+    #[must_use]
+    pub fn alternatives_problem(&self) -> Option<String> {
+        let over = excess(self.sent_alternatives(), MAX_ALTERNATIVES)?;
+        Some(format!(
+            "A comparison holds up to {MAX_ALTERNATIVES} alternatives. Remove {over}."
+        ))
+    }
+
+    /// Why the details cannot all be recorded, or `None` when they can.
+    ///
+    /// Only a tracker has a limit: a comparison keeps every property it is
+    /// given.
+    #[must_use]
+    pub fn properties_problem(&self) -> Option<String> {
+        if self.kind != ResearchKind::Track {
+            return None;
+        }
+        let over = excess(&self.properties, MAX_DETAILS)?;
+        Some(format!(
+            "A tracker records up to {MAX_DETAILS} details. Remove {over}."
+        ))
+    }
+
     /// How a group's options stand (R-37): whether any holds a value the
     /// command would refuse, and how many hold a value at all (a blank option
     /// is its default, so a value is a change from it).
@@ -983,7 +1154,7 @@ impl ResearchCreate {
             template: optional(&flag("--template")),
             fetch_concurrency: self.number("--fetch-concurrency")?,
             local_concurrency: self.number("--local-concurrently")?,
-            use_local: self.is_on("--use-local"),
+            use_local: self.sends_project_files(),
             use_specs: self.is_on("--use-specs"),
             use_low_relevance: self.is_on("--use-low-relevance"),
             papers: self.is_on("--papers"),
@@ -1014,10 +1185,9 @@ impl ResearchCreate {
                 self.lines("--exclude-site"),
                 self.is_on("--prefer-sites"),
             ),
-            // The dialog does not offer the research types yet (Task 14).
-            research_type: None,
-            alternatives: Vec::new(),
-            properties: Vec::new(),
+            research_type: self.type_value().map(str::to_string),
+            alternatives: self.sent_alternatives().to_vec(),
+            properties: self.sent_properties().to_vec(),
             no_review: false,
         })
     }
@@ -1039,10 +1209,15 @@ impl ResearchCreate {
         if !topic.is_empty() {
             push_value(&mut out, &quote(topic));
         }
+        if let Some(kind) = self.type_value() {
+            push_value(&mut out, "--type");
+            push_value(&mut out, kind);
+        }
         for spec in CREATE_OPTIONS {
             match spec.kind {
                 Kind::Switch => {
-                    if self.is_on(spec.flag) {
+                    let hidden = spec.flag == "--use-local" && !self.sends_project_files();
+                    if self.is_on(spec.flag) && !hidden {
                         out.push(' ');
                         out.push_str(spec.flag);
                     }
@@ -1067,7 +1242,25 @@ impl ResearchCreate {
                 }
             }
         }
+        for (flag, values) in [
+            ("--alternative", self.sent_alternatives()),
+            ("--property", self.sent_properties()),
+        ] {
+            for value in values {
+                push_value(&mut out, flag);
+                push_value(&mut out, &quote(value));
+            }
+        }
         out
+    }
+
+    /// The `--type` value, or `None` for a report, which is what a command
+    /// without the flag makes.
+    fn type_value(&self) -> Option<&'static str> {
+        match self.kind {
+            ResearchKind::Report => None,
+            ResearchKind::Compare | ResearchKind::Track => Some(self.kind.as_str()),
+        }
     }
 
     /// The values of a [`Kind::Lines`] option: one per line, or several in one
@@ -1168,6 +1361,13 @@ impl ResearchCreate {
             .map(Some)
             .map_err(|error| format!("invalid value for `--age {raw}`: {error}"))
     }
+}
+
+/// How many of `names` are past `limit`, counted as a run counts them, or
+/// `None` when they fit.
+fn excess(names: &[String], limit: usize) -> Option<usize> {
+    let count = distinct_names(names).len();
+    count.checked_sub(limit).filter(|over| *over > 0)
 }
 
 /// How a switch's "on" answer is stored, so one map holds every option.

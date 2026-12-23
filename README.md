@@ -475,27 +475,12 @@ per-project state lives in `.codemason/`. Start with
   spec already implemented or verified is listed but cannot be chosen, because
   `/spec impl` refuses it). The **Research** tab after it, the last one before
   **Help**, carries **Create** (a dialog of the `/research create` options:
-  Topic first, with the Name suggested from it, then Depth, Tier, Mode and
-  Format with a hint per value, and under Advanced one Material tab per option
-  group - Run, Sources, Models, Limits, Options - each saying when it has an
-  error or how many fields it changes, holding a field for every flag the
-  command takes (model options are dropdowns over the configured models, and
-  only Ctrl+Enter or Start begins a run),
-  over the option list itself rather than a copy of it, so a value the command
-  would refuse is marked where it was typed and Start research waits for a
-  valid research name and every field on every tab to be usable; the four
-  options with a closed set of values (Depth, Tier, Mode, Format) are dropdowns
-  over exactly those values, opened on the value the run uses when the flag is
-  not given - `standard`, `full`, `tiered`, `report`, except that a competitive
-  mode produces a `comparison-table` unless a format is named, so the Format
-  dropdown follows the Mode it is under - so the field says what will happen
-  rather than naming nothing, and a field left on it writes nothing, leaving the
-  option out exactly as a typed command does, while picking another value writes
-  it and picking the run's own value again takes the pick back (a format the
-  mode's default makes a real choice, `report` under a competitive mode, is
-  written rather than left out, because omitting it there produces the
-  comparison table); any other blank field is the option left out too, so the
-  run's configured default applies exactly as it does to a typed command) and
+  the type as three cards - Report, Comparison, Tracker - then the topic, the
+  depth with a line on what the run can cost, how old pages may be with the
+  date that gives, and a few options that depend on the type, such as the
+  alternatives to compare; a topic that reads like another type gets a hint
+  with a button, never a switch; the other options are typed, and only
+  Ctrl+Enter or Start research begins a run) and
   **List** (this project's
   research items as a large Material dialog: a searchable, sortable table of
   every item's name, title with its topic, status and the day it was last
