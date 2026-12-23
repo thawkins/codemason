@@ -79,11 +79,13 @@ pub use diff::{
     Change, Changes, DetailChange, Recheck, compare, items_to_recheck, take_back_changes,
 };
 pub use items::{Ending, Found, Matched, ReplacedValue, TrackItem, match_items};
-pub use render::{Extras, counts_line, render_current, render_update};
+pub use render::{
+    Extras, UpdateCounts, counts_line, read_update_counts, render_current, render_update,
+};
 pub use run::{ITEMS_FOUND, RECHECKED, TRACK_STAGES, track_stages};
 pub use snapshot::{
-    Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, newest_snapshot, next_edition,
-    save_snapshot, snapshot_path, update_path,
+    Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, newest_snapshot, newest_update,
+    next_edition, save_snapshot, saved_update, snapshot_path, update_path,
 };
 pub use words::Newsletter;
 

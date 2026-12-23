@@ -1911,6 +1911,40 @@ fn test_research_list_schedule_form_creates_a_schedule() {
     );
 }
 
+/// The schedule form warns while the chosen schedule leaves days that a
+/// tracker's time span does not reach, and can be confirmed all the same.
+#[test]
+fn test_research_schedule_form_warns_about_unsearched_days() {
+    use codemason_gui::dialogs::research_list::SCHEDULE_LABEL;
+    const WARNING: &str = "`--age 7d` is shorter than the 30 days between runs";
+    let scratch = Scratch::new("list-schedule-span");
+    let line = "/research create topic-a releases --type track --age 7d";
+    item_with(&scratch, "topic-a", "complete", Some(line));
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run();
+    harness.get_by_label_contains("written to UPDATE-<edition>.md");
+    assert!(harness.query_by_label_contains(WARNING).is_none());
+    harness.get_by_label("Monthly").click();
+    harness.run();
+    harness.get_by_label_contains(WARNING);
+    harness.get_by_label("Weekly").click();
+    harness.run();
+    assert!(harness.query_by_label_contains(WARNING).is_none());
+    harness.get_by_label("Monthly").click();
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let row = &harness.state().app().storage;
+    let row = row.get_cron_event("research-topic-a").expect("read");
+    assert_eq!(row.expect("stored").schedule_raw, "every 30d");
+}
+
 /// Gap G3: a scheduled update's change alert is a snackbar whose View changes
 /// action opens the change summary and dismisses the alert.
 #[test]
@@ -1925,6 +1959,7 @@ fn test_research_alert_snackbar_opens_the_changes() {
         name: "topic-a".to_string(),
         changed: 2,
         changes_path: Some(changes),
+        summary: None,
     });
     harness.run();
     harness.get_by_label("Scheduled update of topic-a: 2 items changed");

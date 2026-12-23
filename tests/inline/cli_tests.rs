@@ -918,3 +918,18 @@ fn research_type_flags_reach_the_command_and_replay() {
     assert_eq!(typed.properties, ["boot space"]);
     assert!(typed.no_review);
 }
+
+#[test]
+fn research_export_takes_update() {
+    use codemason_research::cli::ResearchCliCommand;
+    for (args, wanted) in [
+        (&["research", "export", "models"][..], false),
+        (&["research", "export", "models", "--update"][..], true),
+    ] {
+        let cli = TestCli::parse_from(args);
+        match super::research_cli_command(cli.command).expect("maps") {
+            ResearchCliCommand::Export { update, .. } => assert_eq!(update, wanted),
+            other => panic!("expected Export, got {other:?}"),
+        }
+    }
+}

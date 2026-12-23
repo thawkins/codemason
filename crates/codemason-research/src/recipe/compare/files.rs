@@ -5,12 +5,13 @@
 //!
 //! Depends on [`crate::io`] for the item's folder and atomic writes.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use super::score::{COMPARISON_VERSION, Comparison};
-use crate::io::ResearchIo;
+use crate::io::{ResearchIo, ResearchIoError, is_iso_date_component};
 use crate::manager::ResearchError;
 use crate::recipe::model::RecipeError;
 use crate::research_name::ResearchName;
@@ -61,6 +62,39 @@ pub fn load_comparison(path: &Path) -> Result<Comparison, RecipeError> {
         )));
     }
     serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))
+}
+
+/// The newest comparison of item `name`, or `None` when it has none. It blocks.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+///
+/// # Errors
+/// [`RecipeError::Io`] when the item's folder cannot be read, and those of
+/// [`load_comparison`]. An older one is never returned instead.
+pub fn newest_comparison(
+    root: &Path,
+    name: &ResearchName,
+) -> Result<Option<Comparison>, RecipeError> {
+    let failed = |e: std::io::Error| ResearchError::from(ResearchIoError::Io(e));
+    let entries = match std::fs::read_dir(ResearchIo::item_dir(root, name)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(failed(e).into()),
+    };
+    let mut newest: Option<String> = None;
+    for entry in entries {
+        let file = entry.map_err(failed)?.file_name();
+        let stamp = file
+            .to_str()
+            .and_then(|file| file.strip_prefix("COMPARISON-")?.strip_suffix(".json"))
+            .filter(|stamp| is_iso_date_component(stamp));
+        newest = newest.max(stamp.map(str::to_string));
+    }
+    newest
+        .map(|stamp| load_comparison(&comparison_path(root, name, &stamp)))
+        .transpose()
 }
 
 /// Save `comparison` at `path` in one step, replacing one of the same day.

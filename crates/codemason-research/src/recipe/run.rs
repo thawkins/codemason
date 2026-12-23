@@ -7,7 +7,7 @@
 //! Depends on [`crate::manager`] for the item's files and [`crate::session`]
 //! for the outcome.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -68,6 +68,8 @@ pub(crate) struct RecipeDone {
     pub(crate) headline: String,
     /// The file to open first, by name; `None` for the report.
     pub(crate) open: Option<String>,
+    /// [`RunOutcome::recipe_file`].
+    pub(crate) file: Option<PathBuf>,
 }
 
 /// How much work a comparison or tracker run did.
@@ -153,6 +155,7 @@ impl RecipeContext<'_> {
                 searches: self.searches.used(),
                 pages: done.pages,
             }),
+            recipe_file: done.file,
         })
     }
 }

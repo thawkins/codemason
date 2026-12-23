@@ -146,6 +146,8 @@ mod test_provider_stats;
 mod test_recipe_cells;
 #[path = "test_recipe_cli.rs"]
 mod test_recipe_cli;
+#[path = "test_recipe_compare_changes.rs"]
+mod test_recipe_compare_changes;
 #[path = "test_recipe_compare_render.rs"]
 mod test_recipe_compare_render;
 #[path = "test_recipe_compare_run.rs"]
@@ -156,6 +158,8 @@ mod test_recipe_depth_plan;
 mod test_recipe_discover;
 #[path = "test_recipe_events.rs"]
 mod test_recipe_events;
+#[path = "test_recipe_export.rs"]
+mod test_recipe_export;
 #[path = "test_recipe_model.rs"]
 mod test_recipe_model;
 #[path = "test_recipe_newsletter.rs"]

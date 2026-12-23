@@ -467,7 +467,7 @@ default and is recorded in frontmatter so `/research update` replays it.
 /research create vendors "Managed vector database vendors" --url-cloak
 ```
 
-### 4.6A `/research export <name> [--format <fmt>]`
+### 4.6A `/research export <name> [--format <fmt>] [--update]`
 
 Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>`:
 
@@ -487,6 +487,9 @@ A new report gets its own dated export, so an earlier export is never
 overwritten. In the GUI, the viewer's **Export** button and the List row
 menu's **Export as ...** entries do the same.
 
+With `--update` it exports the newest newsletter of a tracker (`--type track`)
+to `export/UPDATE-<edition>.<ext>` instead.
+
 ### 4.6B `/research schedule <name> <when> [--notify-always]`
 
 Re-runs the item's recorded command on a schedule, as `/research update`
@@ -499,6 +502,13 @@ findings changed, the summary is written to
 `research/<name>/CHANGES-<date>.md` and an alert is shown: a status line, and
 in the GUI a snackbar with **View changes**. With `--notify-always` the
 summary and alert come after every run.
+
+For a comparison (`--type compare`), changed values, options added or removed
+and a changed ranking order count as changes; a changed score alone does not.
+For a tracker (`--type track`), the alert shows the counts of the new
+newsletter and opens `UPDATE-<edition>.md`, and no `CHANGES-<date>.md` is
+written. You are warned when a tracker's `--age` is shorter than the time
+between runs, because the days in between are then not searched.
 
 ```text
 /research schedule rust-async weekly

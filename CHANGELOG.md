@@ -34,6 +34,14 @@
   `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
   An item is only called removed when a page says so. `POST /research` refuses a
   `type` other than `report` for now instead of running a report.
+- Research: schedules alert on what each type finds. A tracker's alert shows the
+  counts of the new newsletter and opens it, and no `CHANGES-<date>.md` is
+  written. A comparison's alert counts changed values, options added or removed
+  and a changed ranking order, instead of comparing parts of the report text.
+  `/research schedule` and the Schedule form warn when a tracker's `--age` is
+  shorter than the time between runs.
+- Research: `/research export <name> --update` (and `cdmn research export`)
+  exports a tracker's newest newsletter to `export/UPDATE-<edition>.<ext>`.
 
 ### Changed
 

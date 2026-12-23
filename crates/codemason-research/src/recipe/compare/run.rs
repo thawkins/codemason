@@ -363,7 +363,8 @@ async fn write(
             || crate::io::dated_stamp(chrono::Utc::now()),
             str::to_string,
         );
-    save_comparison(&comparison_path(ctx.root(), &item.name, &stamp), comparison).await?;
+    let file = comparison_path(ctx.root(), &item.name, &stamp);
+    save_comparison(&file, comparison).await?;
     card.done(WRITE);
     card.send(RecipeEvent::Now {
         text: String::new(),
@@ -377,6 +378,7 @@ async fn write(
         outside: totals.outside.len(),
         headline: standing(comparison, &comparison.ranking()),
         open: None,
+        file: Some(file),
     })
     .await
 }

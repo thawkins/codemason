@@ -5,11 +5,15 @@
 
 mod support;
 
+use std::path::{Path, PathBuf};
+
 use codemason_app_core::app::research_schedule::{
-    NOTIFY_ALWAYS_FLAG, RESEARCH_CRON_AGENT, ResearchAlert, diff_findings,
-    parse_research_cron_prompt, research_cron_id, research_cron_prompt, schedule_for,
-    schedule_preview,
+    BeforeRun, NOTIFY_ALWAYS_FLAG, RESEARCH_ALERT_PREFIX, RESEARCH_CRON_AGENT, ResearchAlert,
+    changes_file, diff_findings, parse_research_cron_prompt, research_cron_id,
+    research_cron_prompt, schedule_for, schedule_preview, span_warning,
 };
+use codemason_research::ResearchName;
+use codemason_research::recipe::ResearchKind;
 use codemason_types::event::Event;
 
 /// A report with one finding per headline, in the shape the deck parser reads.
@@ -90,6 +94,7 @@ fn test_research_alert_notice_round_trips() {
         name: "ai-tools".to_string(),
         changed: 3,
         changes_path: Some("research/ai-tools/CHANGES-2026-12-14.md".into()),
+        summary: None,
     };
     assert_eq!(ResearchAlert::from_notice(&alert.to_notice()), Some(alert));
     assert_eq!(ResearchAlert::from_notice("plain notice"), None);
@@ -102,6 +107,7 @@ async fn test_research_alert_event_sets_the_app_alert_whatever_the_session() {
         name: "ai-tools".to_string(),
         changed: 2,
         changes_path: None,
+        summary: None,
     };
     app.handle_event(Event::AgentNotice {
         session_id: String::new(),
@@ -232,4 +238,306 @@ fn test_research_schedule_preview() {
     );
     assert!(schedule_preview("sometimes").is_err());
     assert!(schedule_preview("").is_err());
+}
+
+// ---------------------------------------------------------------------------
+// What a finished run alerts about
+// ---------------------------------------------------------------------------
+
+/// The research folder of an item `ai-tools`.
+struct Item(tempfile::TempDir);
+
+impl Item {
+    fn new() -> Self {
+        let item = Self(crate::test_temp_dir().expect("temp dir"));
+        std::fs::create_dir_all(item.dir()).expect("item dir");
+        item
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.0.path().join("ai-tools")
+    }
+
+    fn write(&self, file: &str, text: &str) -> PathBuf {
+        let path = self.dir().join(file);
+        std::fs::write(&path, text).expect(file);
+        path
+    }
+
+    /// The newsletter of `edition`, with its snapshot.
+    fn newsletter(&self, edition: &str, counts: &str) -> PathBuf {
+        self.write(&format!("SNAPSHOT-{edition}.json"), "{}");
+        let text = format!("---\nedition: {edition}\ncounts: {counts}\n---\n\n# News\n");
+        self.write(&format!("UPDATE-{edition}.md"), &text)
+    }
+
+    /// Write today's comparison of two cars: the price of the first one, and
+    /// the scores of both.
+    fn comparison(&self, price: &str, scores: [u8; 2]) -> PathBuf {
+        let cell = |value: &str| {
+            serde_json::json!({"state": "single", "chosen": 0, "values": [{
+                "value": value, "quote": value, "url": "https://a.com/1",
+                "title": "About", "site": "a.com", "published": null,
+            }]})
+        };
+        let option = |name: &str| serde_json::json!({"name": name, "sites": 1, "yours": false});
+        let text = serde_json::json!({
+            "version": 1,
+            "topic": "small SUVs",
+            "plan": {
+                "kind": "compare",
+                "ranked_by": "",
+                "alternatives": [option("Ford Puma"), option("Kia Niro")],
+                "also_seen": [],
+                "item_kind": "car",
+                "properties": [
+                    {"name": "Price", "look_for": "", "better": "lower", "weight": 1},
+                ],
+            },
+            "cells": [[cell(price)], [cell("29,000 GBP")]],
+            "scores": [[scores[0]], [scores[1]]],
+        });
+        self.write("COMPARISON-2026-12-22.json", &text.to_string())
+    }
+
+    async fn before(&self, kind: ResearchKind) -> BeforeRun {
+        let name = ResearchName::try_new("ai-tools").expect("name");
+        BeforeRun::read(self.0.path(), &name, kind, false).await
+    }
+
+    /// The text of the only `CHANGES-*` file, or `None` when there is none.
+    fn changes(&self) -> Option<String> {
+        let entries = std::fs::read_dir(self.dir()).expect("item dir");
+        let mut found = entries
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| file_name(path).starts_with("CHANGES-"));
+        let path = found.next()?;
+        assert_eq!(found.next(), None);
+        Some(std::fs::read_to_string(path).expect("changes"))
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn test_tracker_schedule_alerts_with_newsletter_counts() {
+    let item = Item::new();
+    let before = item.before(ResearchKind::Track).await;
+    let counts = "4 added, 2 changed, 1 removed, 3 not confirmed";
+    let path = item.newsletter("2026-12-22-2", counts);
+    // A later one, which is not of this run.
+    item.newsletter(
+        "2026-12-23",
+        "9 added, 0 changed, 0 removed, 0 not confirmed",
+    );
+    let alert = before.alert(Some(&path), Some(counts), false).await;
+    let alert = alert.expect("read").expect("an alert");
+    let opens = alert.changes_path.clone().expect("a path");
+    assert!(opens.ends_with("ai-tools/UPDATE-2026-12-22-2.md"));
+    assert_eq!(alert.summary.as_deref(), Some(counts));
+    assert_eq!(alert.changed, 7);
+    let message = format!("Scheduled update of ai-tools: {counts}");
+    assert_eq!(alert.message(), message);
+    assert_eq!(ResearchAlert::from_notice(&alert.to_notice()), Some(alert));
+    assert_eq!(item.changes(), None);
+}
+
+#[tokio::test]
+async fn test_quiet_tracker_run_alerts_only_with_notify_always() {
+    let item = Item::new();
+    let counts = "0 added, 0 changed, 0 removed, 5 not confirmed";
+    let path = item.newsletter("2026-12-22", counts);
+    let before = item.before(ResearchKind::Track).await;
+    assert_eq!(before.alert(Some(&path), None, false).await, Ok(None));
+    let before = item.before(ResearchKind::Track).await;
+    let alert = before.alert(Some(&path), None, true).await;
+    let alert = alert.expect("read").expect("an alert");
+    assert_eq!(alert.summary.as_deref(), Some(counts));
+    assert_eq!(alert.changes_path, Some(path));
+    assert_eq!(item.changes(), None);
+}
+
+/// The first run writes no newsletter, and one that lies there is not its own.
+#[tokio::test]
+async fn test_first_tracker_run_alerts_only_with_notify_always() {
+    const HEADLINE: Option<&str> = Some("Now tracking 12 items");
+    let item = Item::new();
+    let report = item.write("RESEARCH-2026-12-22.md", "# Items\n");
+    item.newsletter(
+        "2026-12-01",
+        "9 added, 0 changed, 0 removed, 0 not confirmed",
+    );
+    let before = item.before(ResearchKind::Track).await;
+    assert_eq!(before.alert(None, HEADLINE, false).await, Ok(None));
+    let before = item.before(ResearchKind::Track).await;
+    let alert = before.alert(None, HEADLINE, true).await;
+    let alert = alert.expect("read").expect("an alert");
+    assert_eq!(alert.changes_path, Some(report));
+    assert_eq!(
+        alert.message(),
+        "Scheduled update of ai-tools: Now tracking 12 items"
+    );
+}
+
+/// The second run of a day replaces the file it is compared with.
+#[tokio::test]
+async fn test_comparison_schedule_alerts_on_the_table_and_ranking() {
+    let item = Item::new();
+    item.comparison("26,000 GBP", [8, 6]);
+    let before = item.before(ResearchKind::Compare).await;
+    let path = item.comparison("27,000 GBP", [6, 8]);
+    let alert = before.alert(Some(&path), None, false).await;
+    let alert = alert.expect("read").expect("an alert");
+    assert_eq!((alert.changed, &alert.summary), (2, &None));
+    assert!(file_name(&alert.changes_path.expect("a path")).starts_with("CHANGES-"));
+    let text = item.changes().expect("written");
+    assert!(text.contains("from 26,000 GBP to 27,000 GBP"), "{text}");
+    assert!(text.contains("- **now**: Kia Niro, Ford Puma"), "{text}");
+}
+
+#[tokio::test]
+async fn test_comparison_schedule_is_quiet_when_only_a_score_changed() {
+    let item = Item::new();
+    item.comparison("26,000 GBP", [8, 6]);
+    let before = item.before(ResearchKind::Compare).await;
+    let path = item.comparison("26000 GBP", [9, 5]);
+    assert_eq!(before.alert(Some(&path), None, false).await, Ok(None));
+    assert_eq!(item.changes(), None);
+    let before = item.before(ResearchKind::Compare).await;
+    let alert = before.alert(Some(&path), None, true).await;
+    assert_eq!(alert.expect("read").expect("an alert").changed, 0);
+    let text = item.changes().expect("written");
+    assert!(text.contains("No value, option or ranking changed."));
+}
+
+/// Not knowing what changed is not the same as no change.
+#[tokio::test]
+async fn test_unreadable_last_comparison_is_told() {
+    let item = Item::new();
+    item.write("COMPARISON-2026-12-21.json", "{");
+    let before = item.before(ResearchKind::Compare).await;
+    let path = item.comparison("26,000 GBP", [8, 6]);
+    let alert = before.alert(Some(&path), None, false).await;
+    let alert = alert.expect("read").expect("an alert");
+    let message = alert.message();
+    assert!(message.contains("could not be read"), "{message}");
+    let text = item.changes().expect("written");
+    assert!(text.contains("could not be read"), "{text}");
+}
+
+#[tokio::test]
+async fn test_report_schedule_still_writes_changes() {
+    let item = Item::new();
+    let file = "RESEARCH-2026-12-22.md";
+    item.write(file, &report(&["Prices fell"]));
+    let before = item.before(ResearchKind::Report).await;
+    item.write(file, &report(&["Prices fell", "A new vendor entered"]));
+    let alert = before.alert(None, None, false).await;
+    let alert = alert.expect("read").expect("an alert");
+    assert_eq!(
+        alert.message(),
+        "Scheduled update of ai-tools: 1 item changed"
+    );
+    assert!(file_name(&alert.changes_path.expect("a path")).starts_with("CHANGES-"));
+    let text = item.changes().expect("written");
+    assert!(text.contains("A new vendor entered"), "{text}");
+    let before = item.before(ResearchKind::Report).await;
+    assert_eq!(before.alert(None, None, false).await, Ok(None));
+}
+
+#[test]
+fn test_notice_of_an_older_version_still_decodes() {
+    let notice = format!(
+        "{RESEARCH_ALERT_PREFIX}{}",
+        r#"{"name":"ai-tools","changed":3,"changes_path":null}"#
+    );
+    let alert = ResearchAlert::from_notice(&notice).expect("decoded");
+    assert_eq!(alert.summary, None);
+    assert!(alert.message().ends_with("3 items changed"));
+}
+
+// ---------------------------------------------------------------------------
+// The time span of a tracker and its schedule
+// ---------------------------------------------------------------------------
+
+const WEEKLY_TRACKER: &str = "/research create ai-tools \"AI tools\" --type track --age 7d";
+
+#[test]
+fn test_schedule_longer_than_the_span_warns() {
+    let warning = span_warning(WEEKLY_TRACKER, "monthly").expect("a warning");
+    assert!(warning.contains("--age 7d"), "{warning}");
+    assert!(warning.contains("30 days between runs"), "{warning}");
+    assert!(warning.contains("not searched"), "{warning}");
+    for (schedule, shown) in [
+        ("every 8d", "8 days"),
+        ("from 2030-01-01T09:00:00Z every 14d", "14 days"),
+        ("every 180h", "180 hours"),
+    ] {
+        let warning = span_warning(WEEKLY_TRACKER, schedule).expect(schedule);
+        assert!(warning.contains(shown), "{warning}");
+    }
+}
+
+#[test]
+fn test_schedule_within_the_span_or_unknown_does_not_warn() {
+    for schedule in [
+        "weekly",
+        "daily",
+        "every 12h",
+        "every 7d",
+        "from 2030-01-01T09:00:00Z every 7d",
+        "at 2030-01-01T09:00:00Z",
+        "sometimes",
+        "",
+    ] {
+        assert_eq!(span_warning(WEEKLY_TRACKER, schedule), None, "{schedule}");
+    }
+    for invocation in [
+        "/research create ai-tools \"AI tools\" --type track",
+        "/research create ai-tools \"AI tools\" --type compare --age 7d",
+        "/research create ai-tools \"AI tools\" --age 7d",
+        "not a command",
+    ] {
+        assert_eq!(span_warning(invocation, "monthly"), None, "{invocation}");
+    }
+}
+
+#[test]
+fn test_schedule_form_names_the_file_with_the_changes() {
+    assert_eq!(changes_file(Some(WEEKLY_TRACKER)), "UPDATE-<edition>.md");
+    let report = "/research create ai-tools \"AI tools\"";
+    assert_eq!(changes_file(Some(report)), "CHANGES-<date>.md");
+    assert_eq!(changes_file(None), "CHANGES-<date>.md");
+}
+
+#[tokio::test]
+async fn test_schedule_command_warns_and_still_schedules() {
+    let (mut app, dir) = app_with_item("ai-tools");
+    app.session.session_id = Some("s1".to_string());
+    let report = format!(
+        "---\nname: ai-tools\ntitle: AI tools\ntopic: AI tools\nstatus: complete\n\
+         created: 2026-12-22T09:00:00Z\nmodified: 2026-12-22T09:00:00Z\n\
+         invocation: {WEEKLY_TRACKER:?}\n---\n\n## Items\n"
+    );
+    let path = dir.path().join("research/ai-tools/RESEARCH-2026-12-22.md");
+    std::fs::write(path, report).expect("report");
+    let said = |app: &codemason_app_core::app::App| format!("{:?}", app.session.messages);
+
+    app.execute_slash_command("/research schedule ai-tools weekly")
+        .await;
+    assert!(!said(&app).contains("Warning"), "{}", said(&app));
+    app.execute_slash_command("/research schedule ai-tools monthly")
+        .await;
+    let text = said(&app);
+    assert!(
+        text.contains("**Warning:** `--age 7d` is shorter"),
+        "{text}"
+    );
+    let row = app.storage.get_cron_event("research-ai-tools");
+    assert_eq!(
+        row.expect("read").expect("stored").schedule_raw,
+        "every 30d"
+    );
 }

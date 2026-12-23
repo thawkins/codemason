@@ -1222,6 +1222,13 @@ async fn test_the_outcome_says_what_was_found_and_done() {
 }
 
 #[tokio::test]
+async fn test_outcome_names_the_comparison_file() {
+    let run = Run::new(car_web(), Model::default());
+    let outcome = run.go(PROMPT, "").await.expect("the run finishes");
+    assert_eq!(outcome.recipe_file, run.files("COMPARISON-").pop());
+}
+
+#[tokio::test]
 async fn test_load_comparison_reads_edited_files_and_refuses_newer_ones() {
     let run = Run::new(car_web(), Model::default());
     run.go(PROMPT, "").await.expect("the run finishes");

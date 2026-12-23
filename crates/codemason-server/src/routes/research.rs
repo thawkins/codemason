@@ -413,7 +413,8 @@ async fn export_research(
         .into_response();
     };
     let manager = ResearchManager::new(research_root(&state));
-    let path = match codemason_research::export_item(&manager, &name, format).await {
+    let which = codemason_research::ExportWhich::Report;
+    let path = match codemason_research::export_item(&manager, &name, format, which).await {
         Ok(path) => path,
         Err(codemason_research::ExportError::Research(e)) => {
             return research_error_response(e).into_response();

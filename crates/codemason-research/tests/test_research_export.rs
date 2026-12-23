@@ -7,7 +7,7 @@ use std::path::Path;
 
 use codemason_research::ResearchManager;
 use codemason_research::export::{
-    Block, ExportFormat, Reference, cited_references, export_item, markdown_blocks,
+    Block, ExportFormat, ExportWhich, Reference, cited_references, export_item, markdown_blocks,
     parse_references, render_bibtex, render_docx, render_html, render_ris,
 };
 
@@ -161,7 +161,7 @@ async fn test_research_export_writes_every_format() {
     fixture(&root);
     let manager = ResearchManager::new(&root);
     for format in ExportFormat::ALL {
-        let path = export_item(&manager, "exp", format)
+        let path = export_item(&manager, "exp", format, ExportWhich::Report)
             .await
             .unwrap_or_else(|e| panic!("{format} export failed: {e}"));
         assert_eq!(
@@ -187,7 +187,7 @@ async fn test_research_export_unknown_item_is_an_error() {
     let tmp = crate::test_temp_dir().expect("temp dir");
     let manager = ResearchManager::new(tmp.path().join("research"));
     assert!(
-        export_item(&manager, "missing", ExportFormat::Html)
+        export_item(&manager, "missing", ExportFormat::Html, ExportWhich::Report)
             .await
             .is_err()
     );
@@ -200,14 +200,16 @@ fn test_research_export_verb_parses() {
         ResearchCliCommand::parse("export exp --format docx"),
         ResearchCliCommand::Export {
             name: "exp".into(),
-            format: ExportFormat::Docx
+            format: ExportFormat::Docx,
+            update: false
         }
     );
     assert_eq!(
         ResearchCliCommand::parse("export exp"),
         ResearchCliCommand::Export {
             name: "exp".into(),
-            format: ExportFormat::Pdf
+            format: ExportFormat::Pdf,
+            update: false
         },
         "pdf is the default"
     );

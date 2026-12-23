@@ -279,13 +279,16 @@ pub enum ResearchCliCommand {
         /// URL-safe research item name.
         name: String,
     },
-    /// `codemason research export <name> [--format pdf|docx|html|bib|ris]` -
-    /// write the newest report to `research/<name>/export/` in that format.
+    /// `codemason research export <name> [--format pdf|docx|html|bib|ris]
+    /// [--update]` - write the newest report, or a tracker's newest newsletter,
+    /// to `research/<name>/export/` in that format.
     Export {
         /// URL-safe research item name.
         name: String,
         /// The export format; `pdf` when `--format` is omitted.
         format: crate::export::ExportFormat,
+        /// Export the newest newsletter instead of the report.
+        update: bool,
     },
     /// `/research schedule <name> <daily|weekly|monthly|schedule>
     /// [--notify-always]` - re-run the item on a schedule and alert when its
@@ -1209,13 +1212,11 @@ impl ResearchCliCommand {
         }
     }
 
-    /// Parse `export <name> [--format <fmt>]`; an unknown format is refused
+    /// Parse `export <name> [--format <fmt>] [--update]`; an unknown format is refused
     /// naming the accepted ones.
     fn parse_export(rest: &[&str]) -> Self {
-        if let Some(flag) = rest
-            .iter()
-            .find(|a| a.starts_with("--") && **a != "--format" && !a.starts_with("--format="))
-        {
+        let known = |a: &str| matches!(a, "--format" | "--update") || a.starts_with("--format=");
+        if let Some(flag) = rest.iter().find(|a| a.starts_with("--") && !known(a)) {
             return Self::Invalid(format!("unknown flag `{flag}` for `export`"));
         }
         let name = Self::first_positional(rest, &["--format"]).unwrap_or_default();
@@ -1236,7 +1237,12 @@ impl ResearchCliCommand {
                 }
             },
         };
-        Self::Export { name, format }
+        let update = rest.contains(&"--update");
+        Self::Export {
+            name,
+            format,
+            update,
+        }
     }
 
     /// Parse `schedule <name> <schedule words...> [--notify-always]`: every
@@ -1388,7 +1394,9 @@ Commands:
   update <name>                    Replay the recorded invocation for a run
   cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
-  export <name> [--format <fmt>]   Export the newest report (pdf, docx, html, bib, ris)
+  export <name> [--format <fmt>] [--update]
+                                   Export the newest report (pdf, docx, html, bib, ris),
+                                   or with --update a tracker's newest newsletter
   schedule <name> <when> [--notify-always]
                                    Re-run on a schedule (daily, weekly, monthly or
                                    `every <duration>`); alert when findings change

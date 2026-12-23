@@ -1062,11 +1062,16 @@ impl App {
                     Ok(Some(format!("[ok] Archived research/{name}.")))
                 });
             }
-            ResearchCliCommand::Export { name, format } => {
+            ResearchCliCommand::Export {
+                name,
+                format,
+                update,
+            } => {
                 self.status = format!("research: exporting '{name}' as {format}...");
+                let which = codemason_research::ExportWhich::newest(update);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "export", async move {
-                    let path = codemason_research::export_item(&mgr, &name, format)
+                    let path = codemason_research::export_item(&mgr, &name, format, which)
                         .await
                         .map_err(|e| e.to_string())?;
                     Ok(Some(format!(
@@ -1082,7 +1087,10 @@ impl App {
                 notify_always,
             } => {
                 let body = match self.research_schedule(&name, &schedule, notify_always) {
-                    Ok(line) => format!("[ok] {line}"),
+                    Ok(line) => match self.research_span_warning(&name, &schedule) {
+                        Some(warning) => format!("[ok] {line}\n\n**Warning:** {warning}"),
+                        None => format!("[ok] {line}"),
+                    },
                     Err(e) => format!("**Error:** {e}"),
                 };
                 self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
@@ -1814,6 +1822,7 @@ impl App {
             codemason_research::cli::ResearchCliCommand::Export {
                 name: name.to_string(),
                 format,
+                update: false,
             },
             format!("/research export {name} --format {format}"),
         );
@@ -1860,7 +1869,8 @@ impl App {
     }
 
     /// Open the deck at `path`, item `name`'s newest `DECK-*.md`, in the
-    /// markdown viewer, as `/research open` opens a report (R-32).
+    /// markdown viewer, as `/research open` opens a report (R-32). The change
+    /// alert opens its file the same way.
     ///
     /// The file is read off the UI thread; a read that fails (the deck was
     /// removed or became unreadable after the List found it) is reported in
@@ -1880,6 +1890,8 @@ impl App {
             let markdown = tokio::fs::read_to_string(&path)
                 .await
                 .map_err(|error| format!("failed to read the deck {}: {error}", path.display()))?;
+            // A tracker's newsletter has one, which is not for reading.
+            let (_, markdown) = codemason_research::ResearchIo::split_frontmatter(&markdown);
             event_bus.publish(Event::OpenResearchView {
                 name,
                 path,

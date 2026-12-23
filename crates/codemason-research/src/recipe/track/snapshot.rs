@@ -220,6 +220,40 @@ pub async fn newest_snapshot(
     }))
 }
 
+/// The newsletter of item `name` for `edition`, when that edition is finished.
+///
+/// A run writes its snapshot last. A newsletter without one is left over from a
+/// run that was killed in between, and the next run does not build on it, so it
+/// is not taken as an edition.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+/// * `edition` - the edition.
+#[must_use]
+pub fn saved_update(root: &Path, name: &ResearchName, edition: &Edition) -> Option<PathBuf> {
+    let update = update_path(root, name, edition);
+    (update.is_file() && snapshot_path(root, name, edition).is_file()).then_some(update)
+}
+
+/// The newest newsletter of item `name` that [`saved_update`] accepts, or
+/// `None` when it has none. Files whose name holds no edition are ignored.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+#[must_use]
+pub fn newest_update(root: &Path, name: &ResearchName) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(ResearchIo::item_dir(root, name)).ok()?;
+    let mut editions: Vec<Edition> = entries
+        .flatten()
+        .filter_map(|entry| edition_in(entry.file_name().to_str()?, "UPDATE-", ".md"))
+        .collect();
+    editions.sort_unstable();
+    let mut newest_first = editions.iter().rev();
+    newest_first.find_map(|edition| saved_update(root, name, edition))
+}
+
 /// The edition for a run on the day `date`. It is after every edition on disk.
 ///
 /// That is the first of `date`, or one more than the last of that day. When the

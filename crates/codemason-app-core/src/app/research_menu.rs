@@ -1565,7 +1565,7 @@ const FRONTMATTER_READ_LIMIT: u64 = 64 * 1024;
 ///
 /// The text read, or `None` when the file cannot be opened or its first
 /// lines are not text.
-fn read_frontmatter_block(path: &std::path::Path) -> Option<String> {
+pub(super) fn read_frontmatter_block(path: &std::path::Path) -> Option<String> {
     use std::io::{BufRead, Read};
     let file = std::fs::File::open(path).ok()?;
     let mut reader = std::io::BufReader::new(file.take(FRONTMATTER_READ_LIMIT));
@@ -1612,7 +1612,7 @@ pub struct ResearchListScan {
 /// # Arguments
 ///
 /// * `dir` - the item's directory.
-fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(super) fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let names: Vec<String> = std::fs::read_dir(dir)
         .ok()?
         .flatten()

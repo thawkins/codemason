@@ -6,6 +6,10 @@
 //! written to `research/<name>/export/RESEARCH-<date>.<ext>`, so a later
 //! export of a newer report never overwrites an earlier one.
 //!
+//! With `--update` it is a tracker's newsletter instead ([`ExportWhich`]),
+//! written to `export/UPDATE-<edition>.<ext>`. A newsletter numbers its sources
+//! by itself, so its references come from its own table only.
+//!
 //! - **HTML** is rendered with `pulldown-cmark` into one self-contained page
 //!   with inline CSS. Raw HTML in the report is escaped, never passed through:
 //!   report text comes from fetched web pages, and an exported page must not
@@ -31,6 +35,7 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::io::{ResearchIo, ResearchIoError};
 use crate::manager::{ResearchError, ResearchManager};
+use crate::recipe::track::{Edition, newest_update, saved_update};
 use crate::research_name::ResearchName;
 
 /// The file formats a report can be exported to.
@@ -100,6 +105,32 @@ impl std::fmt::Display for ExportFormat {
     }
 }
 
+/// Which document of an item to export.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ExportWhich {
+    /// The newest report.
+    #[default]
+    Report,
+    /// A newsletter of a tracker.
+    Update {
+        /// The edition; `None` for the newest.
+        edition: Option<Edition>,
+    },
+}
+
+impl ExportWhich {
+    /// The newest newsletter when `update` is set (`--update`), or else the
+    /// report.
+    #[must_use]
+    pub fn newest(update: bool) -> Self {
+        if update {
+            Self::Update { edition: None }
+        } else {
+            Self::Report
+        }
+    }
+}
+
 /// Why an export failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -117,6 +148,20 @@ pub enum ExportError {
         /// The renderer's message.
         message: String,
     },
+    /// The item has no newsletter to export.
+    #[error(
+        "research item '{0}' has no newsletter: only a tracker (--type track) writes one, from \
+         its second run on"
+    )]
+    NoNewsletter(String),
+    /// The item has no finished newsletter of the edition asked for.
+    #[error("research item '{name}' has no finished newsletter of edition {edition}")]
+    NoEdition {
+        /// The item.
+        name: String,
+        /// The edition asked for.
+        edition: Edition,
+    },
 }
 
 impl From<ResearchIoError> for ExportError {
@@ -125,45 +170,62 @@ impl From<ResearchIoError> for ExportError {
     }
 }
 
-/// Export an item's newest report.
+/// Export an item's newest report, or a newsletter of a tracker.
 ///
 /// # Arguments
 /// * `manager` - the research manager for the research root.
 /// * `name` - the item name.
 /// * `format` - the export format.
+/// * `which` - the report or a newsletter.
 ///
 /// # Returns
 /// The path of the written file.
 ///
 /// # Errors
 /// [`ExportError::Research`] when the item does not exist or cannot be read,
+/// [`ExportError::NoNewsletter`] and [`ExportError::NoEdition`] when there is no
+/// such newsletter,
 /// [`ExportError::Render`] when the format cannot be produced, and
 /// [`ExportError::Io`] when the file cannot be written.
 pub async fn export_item(
     manager: &ResearchManager,
     name: &str,
     format: ExportFormat,
+    which: ExportWhich,
 ) -> Result<PathBuf, ExportError> {
     let (item, name) = manager
         .show_validated(&ResearchName::try_new(name).map_err(ResearchError::from)?)
         .await?;
-    let report_path = ResearchIo::find_research_md(manager.root(), &name).await?;
-    let content = ResearchIo::read_file(&report_path).await?;
+    let root = manager.root();
+    let (path, fallback) = match &which {
+        ExportWhich::Report => (ResearchIo::find_research_md(root, &name).await?, "RESEARCH"),
+        ExportWhich::Update { edition } => (update_file(root, &name, edition.as_ref())?, "UPDATE"),
+    };
+    let content = ResearchIo::read_file(&path).await?;
     let (_, body) = ResearchIo::split_frontmatter(&content);
-    let stem = report_path
+    let title = match &which {
+        ExportWhich::Report => item.title,
+        // Its heading names the period, which the item's title does not.
+        ExportWhich::Update { .. } => first_heading(&body).unwrap_or(item.title),
+    };
+    let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("RESEARCH")
+        .unwrap_or(fallback)
         .to_string();
-    let out = ResearchIo::item_dir(manager.root(), &name)
+    let out = ResearchIo::item_dir(root, &name)
         .join("export")
         .join(format!("{stem}.{}", format.extension()));
     let references = if matches!(format, ExportFormat::Bibtex | ExportFormat::Ris) {
-        load_references(manager.root(), &name, &body).await
+        match which {
+            ExportWhich::Report => load_references(root, &name, &body).await,
+            // The item's companion has the numbers of the report.
+            ExportWhich::Update { .. } => parse_references(&body),
+        }
     } else {
         Vec::new()
     };
-    let bytes = render(format, &item.title, &body, references, &out)?;
+    let bytes = render(format, &title, &body, references, &out)?;
     if let Some(parent) = out.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -171,6 +233,33 @@ pub async fn export_item(
         tokio::fs::write(&out, bytes).await?;
     }
     Ok(out)
+}
+
+/// The newsletter of `edition`, or the newest one.
+fn update_file(
+    root: &Path,
+    name: &ResearchName,
+    edition: Option<&Edition>,
+) -> Result<PathBuf, ExportError> {
+    match edition {
+        None => {
+            newest_update(root, name).ok_or_else(|| ExportError::NoNewsletter(name.to_string()))
+        }
+        Some(edition) => saved_update(root, name, edition).ok_or_else(|| ExportError::NoEdition {
+            name: name.to_string(),
+            edition: edition.clone(),
+        }),
+    }
+}
+
+/// The text of the first top-level heading of `markdown`.
+fn first_heading(markdown: &str) -> Option<String> {
+    markdown_blocks(markdown)
+        .into_iter()
+        .find_map(|block| match block {
+            Block::Heading(1, text) => Some(text),
+            _ => None,
+        })
 }
 
 /// The report's numbered source table: from the report itself, or else from

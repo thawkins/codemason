@@ -99,7 +99,7 @@ pub fn is_dated_corpa_file_name(name: &str) -> bool {
 }
 
 /// Whether `s` is exactly an ISO `YYYY-MM-DD` date component.
-fn is_iso_date_component(s: &str) -> bool {
+pub(crate) fn is_iso_date_component(s: &str) -> bool {
     s.len() == 10
         && s.as_bytes().iter().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {

@@ -67,7 +67,9 @@ use codemason_app_core::app::research_menu::{
     ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
     with_live_runs,
 };
-use codemason_app_core::app::research_schedule::{CADENCES, schedule_preview};
+use codemason_app_core::app::research_schedule::{
+    CADENCES, changes_file, schedule_preview, span_warning,
+};
 use egui::Id;
 
 use crate::dialogs::research_collections::{
@@ -297,10 +299,29 @@ struct Pending {
     cadence: usize,
     /// The schedule form's custom expression.
     custom: String,
+    /// The item's recorded command, which the schedule form checks the cadence
+    /// against.
+    invocation: Option<String>,
     /// The schedule form's "only notify when findings change" box.
     changes_only: bool,
     /// The move picker's choice (gap G6); `None` is No collection.
     target: Option<String>,
+}
+
+impl Pending {
+    /// The schedule form's choice: a cadence word, or the custom expression as
+    /// typed (`schedule_for` passes an expression through).
+    fn schedule(&self) -> String {
+        match CADENCES.get(self.cadence) {
+            Some((label, _)) => label.to_ascii_lowercase(),
+            None => self.custom.trim().to_string(),
+        }
+    }
+
+    /// The warning that the chosen schedule leaves days unsearched.
+    fn span_warning(&self) -> Option<String> {
+        span_warning(self.invocation.as_deref()?, &self.schedule())
+    }
 }
 
 /// The egui memory slot of the project's collections, read when the List
@@ -642,6 +663,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     // confirmation in place of the table, and run nothing yet.
     if let Some(action) = chosen.take_if(|action| !confirmed && needs_confirm(&action.kind)) {
         let question = confirm_question(app, &action);
+        let invocation = recorded_command(app, &action.name);
         ctx.data_mut(|d| {
             d.insert_temp(
                 pending_id(),
@@ -651,6 +673,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                     follow_up: String::new(),
                     cadence: 0,
                     custom: String::new(),
+                    invocation,
                     changes_only: true,
                     target: None,
                 },
@@ -691,6 +714,13 @@ fn needs_confirm(kind: &ResearchActionKind) -> bool {
     )
 }
 
+/// The command that the listed item `name` recorded.
+fn recorded_command(app: &App, name: &str) -> Option<String> {
+    let rows = app.research_list_rows()?;
+    let row = rows.iter().find(|row| row.name == name)?;
+    row.invocation.clone()
+}
+
 /// What the confirmation for `action` says: Update's names the command it
 /// will replay, so the reader sees what will run (R-33).
 fn confirm_question(app: &App, action: &ResearchAction) -> String {
@@ -701,8 +731,9 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
         ),
         ResearchActionKind::Schedule { .. } => format!(
             "Re-run {} on a schedule? Each run replays its recorded command while \
-             the app is open, and the changes are written to CHANGES-<date>.md.",
-            action.name
+             the app is open, and the changes are written to {}.",
+            action.name,
+            changes_file(recorded_command(app, &action.name).as_deref())
         ),
         ResearchActionKind::Move(_) => {
             format!("Move {} into which collection?", action.name)
@@ -712,23 +743,17 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
              checkpoint. Add a follow-up question to research it too.",
             action.name
         ),
-        _ => {
-            let recorded = app
-                .research_list_rows()
-                .and_then(|rows| rows.iter().find(|row| row.name == action.name))
-                .and_then(|row| row.invocation.clone());
-            match recorded {
-                Some(line) => format!(
-                    "Re-run {} and overwrite its report? This replays:\n\n{line}",
-                    action.name
-                ),
-                None => format!(
-                    "Re-run {} and overwrite its report? It recorded no command to \
-                     replay, so the update will say so.",
-                    action.name
-                ),
-            }
-        }
+        _ => match recorded_command(app, &action.name) {
+            Some(line) => format!(
+                "Re-run {} and overwrite its report? This replays:\n\n{line}",
+                action.name
+            ),
+            None => format!(
+                "Re-run {} and overwrite its report? It recorded no command to \
+                 replay, so the update will say so.",
+                action.name
+            ),
+        },
     }
 }
 
@@ -747,12 +772,18 @@ fn confirm(
     let continuing = matches!(pending.action.kind, ResearchActionKind::Continue(_));
     let scheduling = matches!(pending.action.kind, ResearchActionKind::Schedule { .. });
     let moving = matches!(pending.action.kind, ResearchActionKind::Move(_));
+    // The cadence can change below; the warning follows in the next frame.
+    let warning = scheduling.then(|| pending.span_warning()).flatten();
     // The question scrolls in the room above Back and Confirm: a long
     // recorded command must not push the buttons out of the window.
     let field_room = if continuing {
         crate::material::text_field::HEIGHT + space::MD
     } else if scheduling {
-        2.0 * (crate::material::button::HEIGHT + space::MD)
+        let form = 2.0 * (crate::material::button::HEIGHT + space::MD);
+        // Two lines for the warning.
+        form + warning
+            .as_ref()
+            .map_or(0.0, |_| 3.0f32.mul_add(text_size::SMALL, space::MD))
     } else if moving {
         // A dense row each for No collection and every collection.
         #[allow(clippy::cast_precision_loss)] // a handful of collections
@@ -820,6 +851,10 @@ fn confirm(
             );
             ui.add_space(space::MD);
         }
+        if let Some(warning) = &warning {
+            material_hint(ui, palette, warning);
+            ui.add_space(space::MD);
+        }
         if checkbox(ui, palette, pending.changes_only, NOTIFY_CHANGES_LABEL).clicked() {
             pending.changes_only = !pending.changes_only;
         }
@@ -865,14 +900,8 @@ fn confirm(
                     ResearchActionKind::Continue((!follow_up.is_empty()).then(|| follow_up.into()));
             }
             if scheduling {
-                // A cadence word, or the custom expression as typed
-                // (`schedule_for` passes an expression through).
-                let cadence = match CADENCES.get(pending.cadence) {
-                    Some((label, _)) => label.to_ascii_lowercase(),
-                    None => pending.custom.trim().to_string(),
-                };
                 action.kind = ResearchActionKind::Schedule {
-                    cadence,
+                    cadence: pending.schedule(),
                     notify_always: !pending.changes_only,
                 };
             }

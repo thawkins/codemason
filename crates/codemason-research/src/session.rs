@@ -1054,6 +1054,7 @@ impl ResearchSession {
             provider_tool_calls,
             headline: None,
             work: None,
+            recipe_file: None,
         })
     }
 }
@@ -2087,6 +2088,7 @@ impl ResearchSession {
             provider_tool_calls,
             headline: None,
             work: None,
+            recipe_file: None,
         })
     }
 }
@@ -2156,6 +2158,10 @@ pub struct RunOutcome {
     pub headline: Option<String>,
     /// The work of a comparison or tracker run. `None` for a report.
     pub work: Option<RecipeWork>,
+    /// The file this run wrote that tells what changed since the last one:
+    /// `COMPARISON-<date>.json`, or a tracker's `UPDATE-<edition>.md`. `None`
+    /// for a report and for the first run of a tracker.
+    pub recipe_file: Option<std::path::PathBuf>,
 }
 
 impl RunOutcome {

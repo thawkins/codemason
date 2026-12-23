@@ -481,6 +481,7 @@ impl<'a> Tracker<'a> {
                 .as_deref()
                 .and_then(Path::file_name)
                 .map(|file| file.to_string_lossy().into_owned()),
+            file: path,
         })
         .await
     }

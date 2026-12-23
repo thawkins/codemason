@@ -3,8 +3,8 @@
 //! findings).
 //!
 //! A Material snackbar at the bottom centre of the window, like the run-cost
-//! banner: it names the item and how many items changed, and its
-//! [`VIEW_CHANGES`] action opens the written `CHANGES-<date>.md` in the
+//! banner: it names the item and what changed, and its [`VIEW_CHANGES`] action
+//! opens the written `CHANGES-<date>.md`, or a tracker's newsletter, in the
 //! research viewer. It waits while the run-cost banner is up, because both use
 //! the same place on screen, and stays until it is acted on or dismissed.
 //!

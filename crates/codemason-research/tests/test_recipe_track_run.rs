@@ -669,6 +669,21 @@ async fn test_same_pages_twice_reports_no_changes() {
     );
 }
 
+/// A schedule alerts from this file, never from "the newest" one.
+#[tokio::test]
+async fn test_outcome_names_the_newsletter_of_its_own_run() {
+    let mut tracker = Tracker::new(two_items());
+    assert_eq!(tracker.run().await.unwrap().recipe_file, None);
+    for (date, file) in [
+        (8, "UPDATE-2026-12-08.md"),
+        (8, "UPDATE-2026-12-08-2.md"),
+        (9, "UPDATE-2026-12-09.md"),
+    ] {
+        let outcome = tracker.on(date, two_items()).run().await.unwrap();
+        assert_eq!(outcome.recipe_file, Some(tracker.item_dir().join(file)));
+    }
+}
+
 #[tokio::test]
 async fn test_page_gone_is_not_confirmed() {
     let mut tracker = Tracker::new(two_items());

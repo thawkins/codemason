@@ -13,6 +13,10 @@
 //!
 //! Depends on [`super::diff`] and [`super::snapshot`] for what is written.
 
+use std::fmt;
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+
 use chrono::{Datelike, NaiveDate};
 
 use super::{Change, Changes, Edition, Newsletter, Snapshot, TrackItem, parse_day};
@@ -90,17 +94,96 @@ impl<'a> Cited<'a> {
     }
 }
 
+/// How many items are under each heading of a newsletter.
+///
+/// It is written as [`counts_line`] says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UpdateCounts {
+    /// New items.
+    pub added: usize,
+    /// Items with another value, or back after they ended.
+    pub changed: usize,
+    /// Items that ended.
+    pub removed: usize,
+    /// Items not found, with no evidence that they ended.
+    pub unconfirmed: usize,
+}
+
+impl UpdateCounts {
+    /// The items that are news: added, changed or removed. An edition with none
+    /// is quiet.
+    #[must_use]
+    pub fn news(&self) -> usize {
+        self.added
+            .saturating_add(self.changed)
+            .saturating_add(self.removed)
+    }
+
+    /// Read a line in exactly the form it is written in.
+    fn parse(line: &str) -> Option<Self> {
+        let mut parts = line.trim().split(", ");
+        let mut count = |label: &str| {
+            let number = parts.next()?.strip_suffix(label)?.strip_suffix(' ')?;
+            number.parse().ok()
+        };
+        let counts = Self {
+            added: count("added")?,
+            changed: count("changed")?,
+            removed: count("removed")?,
+            unconfirmed: count("not confirmed")?,
+        };
+        parts.next().is_none().then_some(counts)
+    }
+}
+
+impl From<&Changes> for UpdateCounts {
+    fn from(changes: &Changes) -> Self {
+        Self {
+            added: changes.added.len(),
+            changed: changes.changed.len(),
+            removed: changes.removed.len(),
+            unconfirmed: changes.unconfirmed.len(),
+        }
+    }
+}
+
+impl fmt::Display for UpdateCounts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} added, {} changed, {} removed, {} not confirmed",
+            self.added, self.changed, self.removed, self.unconfirmed
+        )
+    }
+}
+
 /// `"4 added, 2 changed, 1 removed, 3 not confirmed"`: the headline of an
 /// edition, also in the newsletter's frontmatter as `counts:`.
 #[must_use]
 pub fn counts_line(changes: &Changes) -> String {
-    format!(
-        "{} added, {} changed, {} removed, {} not confirmed",
-        changes.added.len(),
-        changes.changed.len(),
-        changes.removed.len(),
-        changes.unconfirmed.len()
-    )
+    UpdateCounts::from(changes).to_string()
+}
+
+/// The counts in the frontmatter of the newsletter at `path`, or `None` when it
+/// cannot be read or has none.
+///
+/// Only the start of the file is read. It blocks.
+///
+/// # Arguments
+/// * `path` - an `UPDATE-<edition>.md`, as [`super::newest_update`] gives it.
+#[must_use]
+pub fn read_update_counts(path: &Path) -> Option<UpdateCounts> {
+    /// More than a frontmatter of a newsletter has, in bytes.
+    const START: u64 = 4096;
+    let file = std::fs::File::open(path).ok()?;
+    let mut lines = BufReader::new(file.take(START)).lines();
+    if lines.next()?.ok()?.trim_end() != "---" {
+        return None;
+    }
+    lines
+        .map_while(Result::ok)
+        .take_while(|line| line.trim_end() != "---")
+        .find_map(|line| UpdateCounts::parse(line.strip_prefix("counts:")?))
 }
 
 /// The newsletter `UPDATE-<edition>.md`, with its frontmatter.
