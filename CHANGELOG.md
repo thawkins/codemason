@@ -86,6 +86,11 @@
 
 ### Fixed
 
+- No automation scheduler runs when the config has no `automation` block. The app
+  and `cdmn serve` used to start one that checked an empty list every 30
+  seconds. The docs now agree on the switch: a block that is present is on
+  unless it sets `enabled: false`; several pages wrongly said it needed
+  `enabled: true`.
 - After you answered a permission question of a workflow step or a background
   sub-agent in an idle session, the status line stayed at `processing`, even once
   the work had ended. It now returns to `ready`.

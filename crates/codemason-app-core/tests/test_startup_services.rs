@@ -107,6 +107,11 @@ fn set_automation(app: &App, enabled: bool) {
         enabled,
         ..Default::default()
     });
+    set_config(app, config);
+}
+
+/// Make `config` the processor's cached config.
+fn set_config(app: &App, config: codemason_config::Config) {
     *app.session_processor.cached_config.lock() =
         Some(codemason_agent::session::processor::CachedConfig {
             config: Arc::new(config),
@@ -172,6 +177,38 @@ async fn test_startup_services_start_automation_when_enabled() {
     assert!(
         app.automation_scheduler.is_some(),
         "the automation scheduler runs"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_services_skip_automation_without_a_block() {
+    let _env = scratch_env("auto-absent");
+    let mut app = offline_app();
+    set_config(&app, codemason_config::Config::default());
+
+    app.start_background_services();
+
+    assert!(
+        app.automation_scheduler.is_none(),
+        "no `automation` block means no automation scheduler"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_services_start_automation_when_enabled_is_omitted() {
+    let _env = scratch_env("auto-omitted");
+    let mut app = offline_app();
+    let config =
+        serde_json::from_str(r#"{ "automation": { "automations": [] } }"#).expect("parse config");
+    set_config(&app, config);
+
+    app.start_background_services();
+
+    assert!(
+        app.automation_scheduler.is_some(),
+        "a present block is on unless it sets `enabled: false`"
     );
 }
 
