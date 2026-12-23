@@ -192,12 +192,18 @@ fn publish_run_result(event_bus: &EventBus, session_id: &str, name: &str, detail
     });
 }
 
-/// Record a setup step `detail` for research run `name` in the run's card.
-fn publish_run_step(event_bus: &EventBus, session_id: &str, name: &str, detail: &str) {
-    use crate::research_progress::{SessionPhase, encode_cluster_progress_event};
+/// Record in research run `name`'s card the setup step `detail` and the type
+/// `kind` of what it runs.
+fn publish_run_step(
+    event_bus: &EventBus,
+    session_id: &str,
+    name: &str,
+    detail: &str,
+    kind: codemason_research::ResearchKind,
+) {
     event_bus.publish(Event::AgentNotice {
         session_id: session_id.to_string(),
-        message: encode_cluster_progress_event(name, name, SessionPhase::Setup, "done", detail),
+        message: crate::research_progress::encode_run_kind(name, detail, kind),
     });
 }
 
@@ -289,6 +295,8 @@ struct ResearchRunContext {
     cancel: Option<codemason_research::RunCancel>,
     /// Where a `--review-plan` run waits for its decision (gap G5).
     plan_gates: crate::app::research_plan::PlanGates,
+    /// Where a comparison or tracker waits for its list to be checked.
+    recipe_gate: crate::app::research_review::AppRecipeGate,
 }
 
 impl ResearchRunContext {
@@ -315,6 +323,7 @@ impl ResearchRunContext {
             gates: self.plan_gates.clone(),
             event_bus: self.event_bus.clone(),
         }));
+        let session = session.with_recipe_gate(Arc::new(self.recipe_gate.clone()));
         match &self.cancel {
             Some(cancel) => session.with_cancel(cancel.clone()),
             None => session,
@@ -822,6 +831,7 @@ impl App {
                 // reports, so nothing about the run is written outside it.
                 self.begin_research_progress(
                     crate::research_progress::ResearchProgress::new(&name, &topic)
+                        .with_kind(recipe.kind)
                         .with_invocation(invocation.clone()),
                 );
                 // Use the shared `derive_title` so the TUI produces the same
@@ -1249,8 +1259,15 @@ impl App {
                     return;
                 };
                 self.push_log_no_agent(LogLevel::Info, format!("research: update '{name}'"));
+                // The type of a plain update is known once its item is read,
+                // which the task below does and reports.
+                let kind = match track {
+                    Some(_) => codemason_research::ResearchKind::Track,
+                    None => codemason_research::ResearchKind::Report,
+                };
                 self.begin_research_progress(
                     crate::research_progress::ResearchProgress::new(&name, UPDATE_TOPIC)
+                        .with_kind(kind)
                         .with_invocation(invocation.clone()),
                 );
                 let ctx = self.research_run_context(&manager, &session_id, &name);
@@ -1275,6 +1292,7 @@ impl App {
                             &ctx.session_id,
                             &name,
                             &format!("replaying `{command}`"),
+                            req.recipe.kind,
                         );
                         let config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
@@ -2140,6 +2158,8 @@ impl App {
     /// Returns `false` when no run of that name is in progress.
     pub fn request_research_cancel(&mut self, name: &str) -> bool {
         let cancelled = self.cancel_research_run(name);
+        // After the cancel, so that the run ends as stopped.
+        self.close_research_review(name);
         self.status = if cancelled {
             format!("research: cancelling '{name}'...")
         } else {
@@ -2293,6 +2313,7 @@ impl App {
             .get(name)
             .cloned(),
             plan_gates: self.research_plan_gates.clone(),
+            recipe_gate: self.research_recipe_gate(session_id),
         }
     }
 

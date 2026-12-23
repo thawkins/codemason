@@ -27,6 +27,7 @@ use crate::app::session_ops::recover_poisoned;
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
 use crate::text_utils::truncate_str;
+use codemason_research::RecipeEvent;
 
 /// Maximum number of characters of an error string shown in the log/status
 /// before it is truncated, so a multi-kilobyte provider error cannot flood the
@@ -442,11 +443,25 @@ impl App {
             {
                 self.on_research_plan_notice(message);
             }
+            // Nor does the check of a comparison's or tracker's list.
+            Event::AgentNotice { ref message, .. }
+                if message == crate::app::research_review::RESEARCH_REVIEW_NOTICE =>
+            {
+                self.sync_research_reviews();
+            }
             Event::AgentNotice {
                 ref session_id,
                 ref message,
             } if self.is_current_session(session_id) => {
                 self.on_agent_notice(message);
+            }
+            // A run goes on after its session was closed. Its card is kept up to
+            // date, or it would look alive for good.
+            Event::AgentNotice {
+                ref session_id,
+                ref message,
+            } if message.starts_with(crate::research_progress::PROGRESS_SENTINEL) => {
+                self.on_closed_session_research_notice(session_id, message);
             }
             // A notice a session that is not on screen must not lose is kept
             // until that session is opened (`load_session` shows it): a review's
@@ -2092,7 +2107,35 @@ impl App {
         // Research progress events are sentinel-prefixed; route them
         // to the dedicated progress log list instead of the generic
         // agent-notice chat bubble.
-        if let Some(decoded) = crate::research_progress::decode_progress_event(message) {
+        if message.starts_with(crate::research_progress::PROGRESS_SENTINEL) {
+            self.on_research_notice(message);
+            return;
+        }
+        self.push_log_no_agent(LogLevel::Info, format!("agent notice: {}", message));
+        // Agent notices are displayed in the message window only.
+        // They are intentionally not mirrored to the status bar so
+        // multi-line summaries do not overflow or duplicate there.
+        // Each notice gets its own chat bubble: force a new message
+        // before appending so consecutive notices never run onto each
+        // other, and again afterwards so streamed text does not merge
+        // into the notice bubble (the renderer adds a trailing blank
+        // line after every notice for separation).
+        self.session.force_new_message = true;
+        self.append_assistant_text(&format!("{}\n{}", "Agent Notice", message));
+        self.session.force_new_message = true;
+    }
+
+    /// Fold a research progress notice of the focused session into its run's
+    /// card. One that cannot be decoded is dropped: its raw text means nothing
+    /// to a reader.
+    fn on_research_notice(&mut self, message: &str) {
+        let Some(decoded) = crate::research_progress::decode_progress_event(message) else {
+            tracing::warn!("undecodable research progress notice");
+            return;
+        };
+        // A change of the stages, rows or totals is no step: it writes no line
+        // to the log panel or the transcript.
+        if decoded.recipe.is_none() {
             let level = if decoded.status == crate::research_progress::StepStatus::Error {
                 LogLevel::Warn
             } else {
@@ -2116,84 +2159,107 @@ impl App {
                     ),
                 );
             }
-            // The run's own progress card reports every phase, so nothing
-            // here touches the status line: a second, coarser copy of the same
-            // run in the window's corner said nothing the card did not.
-            // The notice belongs to the focused session, so it extends that
-            // session's run of this name and never another session's.
-            let owner = self.session.session_id.clone();
-            let progress = if let Some(existing) = self
-                .research_progress
-                .iter_mut()
-                .find(|p| p.name == decoded.name && p.session_id == owner)
+        }
+        // The run's own progress card reports every phase, so nothing
+        // here touches the status line: a second, coarser copy of the same
+        // run in the window's corner said nothing the card did not.
+        // The notice belongs to the focused session, so it extends that
+        // session's run of this name and never another session's.
+        let owner = self.session.session_id.clone();
+        let known = self
+            .research_progress
+            .iter()
+            .any(|p| p.name == decoded.name && p.session_id == owner);
+        if !known {
+            // The tracker of an ended run can be gone (R-23) when its last
+            // stage changes arrive; only a new run names its stages.
+            if decoded
+                .recipe
+                .as_ref()
+                .is_some_and(|change| !matches!(change, RecipeEvent::Stages { .. }))
             {
-                existing
-            } else {
-                // First event for this run arrived before the
-                // `/research create` handler seeded the tracker (or
-                // the run was started through a non-TUI path). Create
-                // it on demand so progress is never lost.
-                let mut created = crate::research_progress::ResearchProgress::new(
-                    decoded.name.clone(),
-                    decoded.topic.clone(),
-                );
-                self.own_research_progress(&mut created);
-                self.research_progress.push(created);
-                let Some(last) = self.research_progress.last_mut() else {
-                    // Logically unreachable: the entry was just pushed.
-                    tracing::debug!("research progress list empty immediately after push");
-                    return;
-                };
-                last
-            };
-            progress.apply(decoded.phase, decoded.status, decoded.detail.clone());
-            // A finalize-phase error is the terminal failure report a
-            // `/research` spawn publishes when its run fails, so end
-            // the run rather than leaving it "running".
-            // A finalize-phase skip closes a cancelled run (R-20): it ends
-            // the run as an error does, without a failure.
-            if decoded.phase == crate::research_progress::SessionPhase::Finalize
-                && decoded.status == crate::research_progress::StepStatus::Skipped
-            {
-                progress.fail();
-                if let Some(deck) = progress.deck.as_mut() {
-                    deck.cancel();
-                }
+                return;
             }
-            if decoded.phase == crate::research_progress::SessionPhase::Finalize
-                && decoded.status == crate::research_progress::StepStatus::Error
-            {
-                progress.fail();
-                if let Some(deck) = progress.deck.as_mut() {
-                    deck.fail(decoded.detail.clone());
-                }
-            }
-            if let Some(total) = decoded.total_sources {
-                progress.finish(
-                    total,
-                    decoded.pdf_count,
-                    decoded.youtube_count,
-                    decoded.excluded_count,
-                ); // The final progress event marks the run complete.
-            }
-            let name_for_refresh = decoded.name.clone();
-            self.refresh_research_progress_throttled(&name_for_refresh);
-            // A run may have just ended; its final card is saved by now.
-            self.prune_finished_research_progress();
+            // First event for this run arrived before the
+            // `/research create` handler seeded the tracker (or
+            // the run was started through a non-TUI path). Create
+            // it on demand so progress is never lost.
+            let mut created = crate::research_progress::ResearchProgress::new(
+                decoded.name.clone(),
+                decoded.topic.clone(),
+            );
+            self.own_research_progress(&mut created);
+            self.research_progress.push(created);
+        }
+        let name = decoded.name.clone();
+        self.update_research_tracker(&owner, decoded);
+        self.refresh_research_progress_throttled(&name);
+        // A run may have just ended; its final card is saved by now.
+        self.prune_finished_research_progress();
+    }
+
+    /// Fold a research progress notice of a session that is not open into the
+    /// tracker its run left behind, if there is one. There is no transcript to
+    /// write to.
+    fn on_closed_session_research_notice(&mut self, session_id: &str, message: &str) {
+        let Some(decoded) = crate::research_progress::decode_progress_event(message) else {
+            tracing::warn!("undecodable research progress notice");
+            return;
+        };
+        self.update_research_tracker(&Some(session_id.to_string()), decoded);
+        self.prune_finished_research_progress();
+    }
+
+    /// Apply `decoded` to `owner`'s run of its name, if that is tracked.
+    fn update_research_tracker(
+        &mut self,
+        owner: &Option<String>,
+        decoded: crate::research_progress::DecodedProgress,
+    ) {
+        let Some(progress) = self
+            .research_progress
+            .iter_mut()
+            .find(|p| p.name == decoded.name && p.session_id == *owner)
+        else {
+            return;
+        };
+        if let Some(kind) = decoded.kind {
+            progress.kind = kind;
+        }
+        if let Some(change) = decoded.recipe {
+            progress.apply_recipe(change);
             return;
         }
-        self.push_log_no_agent(LogLevel::Info, format!("agent notice: {}", message));
-        // Agent notices are displayed in the message window only.
-        // They are intentionally not mirrored to the status bar so
-        // multi-line summaries do not overflow or duplicate there.
-        // Each notice gets its own chat bubble: force a new message
-        // before appending so consecutive notices never run onto each
-        // other, and again afterwards so streamed text does not merge
-        // into the notice bubble (the renderer adds a trailing blank
-        // line after every notice for separation).
-        self.session.force_new_message = true;
-        self.append_assistant_text(&format!("{}\n{}", "Agent Notice", message));
-        self.session.force_new_message = true;
+        progress.apply(decoded.phase, decoded.status, decoded.detail.clone());
+        // A finalize-phase error is the terminal failure report a
+        // `/research` spawn publishes when its run fails, so end
+        // the run rather than leaving it "running".
+        // A finalize-phase skip closes a cancelled run (R-20): it ends
+        // the run as an error does, without a failure.
+        if decoded.phase == crate::research_progress::SessionPhase::Finalize
+            && decoded.status == crate::research_progress::StepStatus::Skipped
+        {
+            progress.fail();
+            if let Some(deck) = progress.deck.as_mut() {
+                deck.cancel();
+            }
+        }
+        if decoded.phase == crate::research_progress::SessionPhase::Finalize
+            && decoded.status == crate::research_progress::StepStatus::Error
+        {
+            progress.fail();
+            if let Some(deck) = progress.deck.as_mut() {
+                deck.fail(decoded.detail.clone());
+            }
+        }
+        if let Some(total) = decoded.total_sources {
+            progress.finish(
+                total,
+                decoded.pdf_count,
+                decoded.youtube_count,
+                decoded.excluded_count,
+            ); // The final progress event marks the run complete.
+        }
     }
 
     /// Handle [`Event::AgentError`] for the focused session.

@@ -29,11 +29,6 @@ impl codemason_research::SessionObserver for TuiResearchObserver {
     fn on_event(&self, event: codemason_research::SessionEvent) {
         let message =
             crate::research_progress::encode_progress_event(&self.name, &self.topic, &event);
-        // An event the card does not show yet: an empty or undecodable notice
-        // would appear as a chat bubble.
-        if message.is_empty() {
-            return;
-        }
         self.app_event_bus.publish(Event::AgentNotice {
             session_id: self.session_id.clone(),
             message,

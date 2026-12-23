@@ -41,7 +41,7 @@ pub use kind::{
     RecipeOptions, ResearchKind, continue_refusal, recipe_options, type_change_refusal,
 };
 pub use model::{RecipeError, RecipeModel};
-pub use run::RecipeWork;
+pub use run::{RecipeWork, plan_problem};
 pub use setup::{
     Alternative, Better, Property, RecipeGate, RecipePlan, ReviewDecision, load_plan, save_plan,
 };

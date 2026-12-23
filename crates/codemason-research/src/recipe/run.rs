@@ -16,11 +16,12 @@ use crate::document::AssembledDocument;
 use crate::io::ResearchIo;
 use crate::item::ResearchItem;
 use crate::manager::{ResearchError, ResearchManager};
+use crate::recipe::depth_plan::MAX_ALTERNATIVES;
 use crate::recipe::events::{RecipeEvent, StageState};
 use crate::recipe::kind::ResearchKind;
-use crate::recipe::model::RecipeModel;
-use crate::recipe::setup::RecipeGate;
-use crate::recipe::track::ReportOnDisk;
+use crate::recipe::model::{RecipeError, RecipeModel};
+use crate::recipe::setup::{RecipeGate, RecipePlan};
+use crate::recipe::track::{MAX_DETAILS, ReportOnDisk};
 use crate::run_config::Depth;
 use crate::search_budget::SearchBudget;
 use crate::session::{
@@ -84,6 +85,39 @@ pub struct RecipeWork {
     pub searches: usize,
     /// Different pages read.
     pub pages: usize,
+}
+
+/// Why a run could not work from all of `plan`, or `None` when it can.
+///
+/// It asks the checks the runs themselves make, so that a review can refuse a
+/// list before the run does. A list a run would cut to its limit is refused
+/// too: the reviewer is there to choose what to leave out.
+///
+/// # Arguments
+/// * `plan` - the plan as reviewed, of the run's type.
+///
+/// # Returns
+/// The reason, which reads on from "this list cannot be used: ".
+#[must_use]
+pub fn plan_problem(plan: &RecipePlan) -> Option<String> {
+    let mut left_out = Vec::new();
+    let (checked, limit) = match plan.kind {
+        ResearchKind::Compare => (
+            super::compare::run::usable(plan.clone(), "", &mut left_out),
+            format!("{MAX_ALTERNATIVES} options"),
+        ),
+        ResearchKind::Track => (
+            super::track::usable(plan.clone(), "", &mut left_out),
+            format!("{MAX_DETAILS} details"),
+        ),
+        ResearchKind::Report => return Some("a report has no list to agree on".to_string()),
+    };
+    match checked {
+        Ok(_) if left_out.is_empty() => None,
+        Ok(_) => Some(format!("it has more than {limit}")),
+        Err(RecipeError::Plan { reason, .. }) => Some(reason),
+        Err(other) => Some(other.to_string()),
+    }
 }
 
 /// Run the recipe of `ctx`'s research type.

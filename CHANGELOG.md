@@ -34,6 +34,10 @@
   `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
   An item is only called removed when a page says so. `POST /research` refuses a
   `type` other than `report` for now instead of running a report.
+- Research: a comparison or tracker started in the app waits up to 5 minutes for its
+  list to be checked before it searches, and then goes on with its own list. The
+  status line says so. `--no-review` starts at once, and `/research cancel <name>` or
+  the card's Stop ends the run. Schedules and the command line never wait.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
   tracker. The report's own pages become its first edition, read in full while

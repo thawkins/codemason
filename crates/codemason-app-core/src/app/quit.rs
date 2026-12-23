@@ -201,9 +201,11 @@ impl App {
     /// The first exit step: empty the input queue (never persisted, spec
     /// `inputqueue` NFR-005), save the input history if it changed since the
     /// last flush (a debounced flush may still be pending), and set the
-    /// focused turn's cancel flag so its LLM stream stops.
+    /// focused turn's cancel flag so its LLM stream stops. A research run
+    /// that waits for its list to be checked is stopped too.
     pub fn save_on_quit(&mut self) {
         self.clear_input_queue();
+        self.stop_research_reviews();
         if self.history_dirty
             && let Err(e) = self.save_history()
         {

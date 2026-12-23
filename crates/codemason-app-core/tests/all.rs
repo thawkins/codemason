@@ -549,6 +549,10 @@ mod test_research_progress_config;
 mod test_research_progress_extra;
 #[path = "test_research_progress_sanitize.rs"]
 mod test_research_progress_sanitize;
+#[path = "test_research_recipe_progress.rs"]
+mod test_research_recipe_progress;
+#[path = "test_research_review_app.rs"]
+mod test_research_review_app;
 #[path = "test_research_run_lifecycle.rs"]
 mod test_research_run_lifecycle;
 #[path = "test_research_schedule.rs"]

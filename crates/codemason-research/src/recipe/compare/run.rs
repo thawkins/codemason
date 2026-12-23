@@ -226,7 +226,7 @@ async fn review(
 ///
 /// # Errors
 /// [`RecipeError::Plan`] when it has no option or no property.
-fn usable(
+pub(crate) fn usable(
     plan: RecipePlan,
     source: &str,
     notes: &mut Vec<String>,

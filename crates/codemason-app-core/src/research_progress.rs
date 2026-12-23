@@ -13,8 +13,11 @@
 //!
 //! [`Event::AgentNotice`]: codemason_types::event::Event::AgentNotice
 
+use std::time::{Duration, Instant};
+
 pub use codemason_research::session::SessionPhase;
 
+use codemason_research::recipe::{RecipeEvent, ResearchKind, StageState};
 use codemason_research::session::{AnalysisEvent, SessionEvent, SynthesisEvent, SynthesizeOutcome};
 
 use crate::app::sanitize_for_display;
@@ -90,6 +93,249 @@ impl ResearchStep {
     pub fn reports_phase_state(&self) -> bool {
         !(self.phase == SessionPhase::Web.as_str() && self.detail.starts_with(DECOMPOSED_PREFIX))
     }
+}
+
+/// How long a run is silent before [`RecipeProgress::quiet_for`] says so.
+pub const QUIET_AFTER: Duration = Duration::from_secs(20);
+
+/// One stage of a run, as its card shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageView {
+    /// The stage's name.
+    pub label: String,
+    /// Where it stands.
+    pub state: StageState,
+    /// Pieces of work finished in it.
+    pub done: usize,
+    /// Pieces of work in it; 0 when it has nothing to count.
+    pub total: usize,
+    /// What it is doing or why it ended, or empty.
+    pub note: String,
+}
+
+/// One row of a run's card: an option of a comparison, for example.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowView {
+    /// Identifies the row within the run.
+    pub id: String,
+    /// The name shown.
+    pub label: String,
+    /// Where it stands.
+    pub state: StageState,
+    /// What it is doing, or empty.
+    pub note: String,
+    /// Pages read for it.
+    pub pages: usize,
+    /// Pieces of work finished, such as filled cells.
+    pub done: usize,
+    /// Pieces of work in all; 0 when there is nothing to count.
+    pub total: usize,
+}
+
+/// The structured progress of a run: its stages, rows and totals, built from
+/// the [`RecipeEvent`]s the engine sends.
+///
+/// An event replaces what was known; nothing is added up here. Rows and
+/// tallies keep the order in which they first appeared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeProgress {
+    /// The stages, in order.
+    pub stages: Vec<StageView>,
+    /// The rows.
+    pub rows: Vec<RowView>,
+    /// The running totals: what is counted, and how many.
+    pub tallies: Vec<(String, usize)>,
+    /// What the run is doing ("scoring Boot space"), or empty. "Waiting for"
+    /// and the seconds are for the card to add.
+    pub now: String,
+    /// Whether the run waits for the model.
+    pub waiting: bool,
+    /// When the run last reported anything.
+    pub last_event: Instant,
+    /// What the finished run found, in one line.
+    pub headline: Option<String>,
+    /// The file to open: a plain name inside the item's folder.
+    pub open: Option<String>,
+}
+
+impl RecipeProgress {
+    /// Progress with nothing known yet.
+    ///
+    /// # Arguments
+    /// * `now` - when the run reported first.
+    #[must_use]
+    pub fn new(now: Instant) -> Self {
+        Self {
+            stages: Vec::new(),
+            rows: Vec::new(),
+            tallies: Vec::new(),
+            now: String::new(),
+            waiting: false,
+            last_event: now,
+            headline: None,
+            open: None,
+        }
+    }
+
+    /// Take in one change that arrived at `now`.
+    ///
+    /// [`RecipeEvent::Stages`] starts over: a run that asked a question first
+    /// runs again from its first stage. A stage that was never announced is
+    /// ignored, and so is a file to open that is not a plain name.
+    pub fn apply(&mut self, event: RecipeEvent, now: Instant) {
+        self.last_event = now;
+        match event {
+            RecipeEvent::Stages { labels } => {
+                *self = Self::new(now);
+                self.stages = labels
+                    .into_iter()
+                    .map(|label| StageView {
+                        label,
+                        state: StageState::Waiting,
+                        done: 0,
+                        total: 0,
+                        note: String::new(),
+                    })
+                    .collect();
+            }
+            RecipeEvent::Stage {
+                index,
+                state,
+                done,
+                total,
+                note,
+            } => match self.stages.get_mut(index) {
+                Some(stage) => {
+                    stage.state = state;
+                    stage.done = done;
+                    stage.total = total;
+                    stage.note = note;
+                }
+                None => tracing::debug!(index, "research: progress for an unknown stage"),
+            },
+            RecipeEvent::Row {
+                id,
+                label,
+                state,
+                note,
+                pages,
+                done,
+                total,
+            } => {
+                let row = RowView {
+                    id,
+                    label,
+                    state,
+                    note,
+                    pages,
+                    done,
+                    total,
+                };
+                match self.rows.iter_mut().find(|known| known.id == row.id) {
+                    Some(known) => *known = row,
+                    None => self.rows.push(row),
+                }
+            }
+            RecipeEvent::Tally { label, count } => {
+                match self.tallies.iter_mut().find(|(known, _)| *known == label) {
+                    Some((_, known)) => *known = count,
+                    None => self.tallies.push((label, count)),
+                }
+            }
+            RecipeEvent::Now { text, waiting } => {
+                self.now = text;
+                self.waiting = waiting;
+            }
+            RecipeEvent::Result { headline, open } => {
+                self.headline = Some(headline);
+                self.open = open.filter(|file| {
+                    let plain = is_plain_file_name(file);
+                    if !plain {
+                        tracing::warn!(file, "research: the file to open is not a plain name");
+                    }
+                    plain
+                });
+            }
+        }
+    }
+
+    /// The stage the run is in, for "Step 4 of 7" on the card and "Research: 4
+    /// of 7" on the status bar.
+    ///
+    /// Every stage counts, skipped ones too, so a stage keeps its number.
+    ///
+    /// # Returns
+    /// The stage's place from 1, the number of stages, and its label:
+    /// - the running stage;
+    /// - when none runs, the first one still waiting: before the first stage
+    ///   that is step 1, and between two stages it is the next one;
+    /// - `None` before the stages are known, when no stage is left, and as soon
+    ///   as one failed, which is also how a stopped run ends.
+    #[must_use]
+    pub fn step(&self) -> Option<(usize, usize, &str)> {
+        let first = |state| self.stages.iter().position(|stage| stage.state == state);
+        if first(StageState::Failed).is_some() {
+            return None;
+        }
+        let index = first(StageState::Running).or_else(|| first(StageState::Waiting))?;
+        let stage = self.stages.get(index)?;
+        Some((index + 1, self.stages.len(), &stage.label))
+    }
+
+    /// How long the run has been silent.
+    ///
+    /// # Arguments
+    /// * `now` - the time to measure to.
+    ///
+    /// # Returns
+    /// The time since the last event once it reaches [`QUIET_AFTER`]; `None`
+    /// before that, and for a run with no step to be in (see [`Self::step`]).
+    #[must_use]
+    pub fn quiet_for(&self, now: Instant) -> Option<Duration> {
+        self.step()?;
+        let quiet = now.saturating_duration_since(self.last_event);
+        (quiet >= QUIET_AFTER).then_some(quiet)
+    }
+
+    /// Close what is still open, so that nothing of an ended run looks alive.
+    /// The engine does this too; its reports can be lost on the way.
+    fn end(&mut self, failed: bool) {
+        self.now.clear();
+        self.waiting = false;
+        if failed && self.step().is_some() {
+            // Between two stages the run failed in the one it was to start.
+            let state = |wanted| move |stage: &StageView| stage.state == wanted;
+            let index = self
+                .stages
+                .iter()
+                .position(state(StageState::Running))
+                .or_else(|| self.stages.iter().position(state(StageState::Waiting)));
+            if let Some(stage) = index.and_then(|index| self.stages.get_mut(index)) {
+                stage.state = StageState::Failed;
+            }
+        }
+        let ended = |state| match state {
+            StageState::Running if failed => StageState::Failed,
+            StageState::Running => StageState::Done,
+            StageState::Waiting if !failed => StageState::Skipped,
+            StageState::Waiting | StageState::Done | StageState::Skipped | StageState::Failed => {
+                state
+            }
+        };
+        for stage in &mut self.stages {
+            stage.state = ended(stage.state);
+        }
+        for row in &mut self.rows {
+            row.state = ended(row.state);
+        }
+    }
+}
+
+/// Whether `file` names a file and nothing else: no folder, no drive, no `..`.
+fn is_plain_file_name(file: &str) -> bool {
+    // By hand and not with `Path`, which knows the separators of this
+    // platform only.
+    !file.is_empty() && file != "." && file != ".." && !file.contains(['/', '\\', ':', '\0'])
 }
 
 /// Accumulated progress for a single `/research create` run.
@@ -204,6 +450,12 @@ pub struct ResearchProgress {
     /// a project's Research List merges only its own live runs: the tracker
     /// list spans every session, and two projects can share an item name.
     pub research_root: Option<std::path::PathBuf>,
+    /// The run's stages, rows and totals. `None` until the run reports its
+    /// stages, and always for a cluster or deck run.
+    pub recipe: Option<RecipeProgress>,
+    /// What the run produces, from its request. An update learns it when the
+    /// item has been read; until then it reads as a report.
+    pub kind: ResearchKind,
 }
 
 impl ResearchProgress {
@@ -240,7 +492,25 @@ impl ResearchProgress {
             completes_at_finalize: false,
             session_id: None,
             research_root: None,
+            recipe: None,
+            kind: ResearchKind::Report,
         }
+    }
+
+    /// This tracker, for a run of type `kind` (see [`Self::kind`]).
+    #[must_use]
+    pub fn with_kind(mut self, kind: ResearchKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Take in one change of the run's stages, rows or totals. It adds no
+    /// line to the log.
+    pub fn apply_recipe(&mut self, event: RecipeEvent) {
+        let now = Instant::now();
+        self.recipe
+            .get_or_insert_with(|| RecipeProgress::new(now))
+            .apply(event, now);
     }
 
     /// This tracker, recording `invocation` as the command that started it
@@ -286,6 +556,9 @@ impl ResearchProgress {
     /// A run built with [`Self::completing_at_finalize`] is done once its
     /// finalize phase reports `Done`.
     pub fn apply(&mut self, phase: SessionPhase, status: StepStatus, detail: impl Into<String>) {
+        if let Some(recipe) = self.recipe.as_mut() {
+            recipe.last_event = Instant::now();
+        }
         self.apply_step(phase, status, detail.into());
         if self.completes_at_finalize
             && phase == SessionPhase::Finalize
@@ -477,6 +750,9 @@ impl ResearchProgress {
         self.excluded_count = excluded_count;
         self.done = true;
         self.clear_web_deadline();
+        if let Some(recipe) = self.recipe.as_mut() {
+            recipe.end(false);
+        }
     }
 
     /// Mark the run as ended by a failure.
@@ -486,6 +762,9 @@ impl ResearchProgress {
     pub fn fail(&mut self) {
         self.done = true;
         self.clear_web_deadline();
+        if let Some(recipe) = self.recipe.as_mut() {
+            recipe.end(true);
+        }
     }
 
     /// Render the tracker as a markdown log list for the message window.
@@ -616,6 +895,13 @@ struct ProgressPayload {
     pdf_count: usize,
     youtube_count: usize,
     excluded_count: usize,
+    /// A change of the run's stages, rows or totals. The message then carries
+    /// no step: `phase`, `status` and `detail` say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipe: Option<RecipeEvent>,
+    /// The run's type, in the message that reports what an update replays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<ResearchKind>,
 }
 
 fn encode_payload(payload: ProgressPayload) -> String {
@@ -636,7 +922,18 @@ pub fn encode_cluster_progress_event(
     status: &str,
     detail: &str,
 ) -> String {
-    encode_payload(ProgressPayload {
+    encode_payload(step_payload(name, topic, phase, status, detail))
+}
+
+/// A payload with one step and no counts.
+fn step_payload(
+    name: &str,
+    topic: &str,
+    phase: SessionPhase,
+    status: &str,
+    detail: &str,
+) -> ProgressPayload {
+    ProgressPayload {
         name: name.to_string(),
         topic: topic.to_string(),
         phase: phase.as_str().to_string(),
@@ -646,15 +943,29 @@ pub fn encode_cluster_progress_event(
         pdf_count: 0,
         youtube_count: 0,
         excluded_count: 0,
+        recipe: None,
+        kind: None,
+    }
+}
+
+/// Encode the setup step of a run whose request was read from its item: what
+/// it does, and the type it is of.
+///
+/// # Arguments
+/// * `name` - the research item.
+/// * `detail` - the step's line.
+/// * `kind` - the type of the request.
+pub(crate) fn encode_run_kind(name: &str, detail: &str, kind: ResearchKind) -> String {
+    encode_payload(ProgressPayload {
+        kind: Some(kind),
+        ..step_payload(name, name, SessionPhase::Setup, "done", detail)
     })
 }
 
 /// Encode a [`SessionEvent`] plus run metadata as a sentinel-prefixed
 /// `AgentNotice` message string.
 ///
-/// A [`SessionEvent::Recipe`] encodes to an empty string, which must not be
-/// published: this message has no field for its stages and rows, and any step
-/// made from one would be a false line on the card.
+/// A [`SessionEvent::Recipe`] travels whole, with no step beside it.
 pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> String {
     let (phase, status, detail, total_sources, pdf_count, youtube_count, excluded_count) =
         match event {
@@ -1302,7 +1613,12 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                 0,
                 0,
             ),
-            SessionEvent::Recipe(_) => return String::new(),
+            SessionEvent::Recipe(change) => {
+                return encode_payload(ProgressPayload {
+                    recipe: Some(change.clone()),
+                    ..step_payload(name, topic, SessionPhase::Setup, "event", "")
+                });
+            }
         };
     let payload = ProgressPayload {
         name: name.to_string(),
@@ -1314,6 +1630,8 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
         pdf_count,
         youtube_count,
         excluded_count,
+        recipe: None,
+        kind: None,
     };
     encode_payload(payload)
 }
@@ -1388,6 +1706,11 @@ pub struct DecodedProgress {
     pub youtube_count: usize,
     /// Number of web sources fetched but excluded for low relevance.
     pub excluded_count: usize,
+    /// A change of the run's stages, rows or totals. When set, the message
+    /// reports no step.
+    pub recipe: Option<RecipeEvent>,
+    /// The run's type, when the message states it.
+    pub kind: Option<ResearchKind>,
 }
 
 /// Try to decode an [`Event::AgentNotice`] message as a research progress
@@ -1418,6 +1741,8 @@ pub fn decode_progress_event(message: &str) -> Option<DecodedProgress> {
         pdf_count: payload.pdf_count,
         youtube_count: payload.youtube_count,
         excluded_count: payload.excluded_count,
+        recipe: payload.recipe,
+        kind: payload.kind,
     })
 }
 

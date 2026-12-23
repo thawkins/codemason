@@ -3935,6 +3935,11 @@ pub struct App {
     pub research_plan: Option<Box<crate::app::research_plan::PendingPlan>>,
     /// The decision channels of the runs waiting for plan review.
     pub research_plan_gates: crate::app::research_plan::PlanGates,
+    /// The comparisons and trackers waiting for the user to check their list,
+    /// oldest first, those of every open session.
+    pub research_reviews: Vec<crate::app::research_review::PendingReview>,
+    /// Where the waiting runs of [`Self::research_reviews`] take their answer.
+    pub(crate) research_review_desk: std::sync::Arc<crate::app::research_review::ReviewDesk>,
     /// Snapshot of the status value recorded in [`App::status_set_at`].
     ///
     /// The expiry only fires when the current status still matches this

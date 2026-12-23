@@ -77,6 +77,8 @@ axum = { workspace = true }
 criterion = { workspace = true }
 filetime = "0.2"
 parking_lot = { workspace = true }
+# `test-util` pauses the clock of a research review, which waits 5 minutes.
+tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
 name = "all"

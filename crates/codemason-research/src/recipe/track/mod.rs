@@ -89,6 +89,8 @@ pub use render::{
     Extras, Origin, UpdateCounts, counts_line, read_update_counts, render_current, render_update,
 };
 pub use run::{ITEMS_FOUND, RECHECKED, TRACK_STAGES, track_stages};
+pub use setup::MAX_DETAILS;
+pub(crate) use setup::usable;
 pub use snapshot::{
     Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, StartedFrom, item_support,
     newest_snapshot, newest_update, next_edition, save_snapshot, saved_update, snapshot_path,

@@ -21,7 +21,7 @@ use crate::recipe::setup::{
 };
 
 /// The most details recorded for each item.
-const MAX_DETAILS: usize = 5;
+pub const MAX_DETAILS: usize = 5;
 
 /// The weight of a detail, which a tracker does not use.
 const WEIGHT: u8 = 3;
@@ -172,7 +172,7 @@ async fn propose(
 ///
 /// # Errors
 /// [`RecipeError::Plan`] when it does not say what an item is.
-fn usable(
+pub fn usable(
     plan: RecipePlan,
     source: &str,
     notes: &mut Vec<String>,

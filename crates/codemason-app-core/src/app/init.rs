@@ -177,6 +177,8 @@ impl App {
             research_extract: Default::default(),
             research_plan: None,
             research_plan_gates: Default::default(),
+            research_reviews: Vec::new(),
+            research_review_desk: Default::default(),
             status_snapshot: String::new(),
             in_background_swap: false,
             quota_percent: None,
