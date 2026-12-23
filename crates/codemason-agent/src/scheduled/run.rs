@@ -24,6 +24,7 @@ use futures::FutureExt;
 use super::backend::{SessionBackendGuard, backend_descriptor};
 use super::notify::notify;
 use super::{FinishedRun, Job, JobEngine, StartedRun};
+use crate::session::processor::SessionProcessor;
 use crate::task::{AgentManager, TaskEntry, TaskStatus, agent_max_steps, incomplete_reply};
 
 /// How the work of a run ended.
@@ -47,11 +48,17 @@ pub(super) async fn execute(engine: Arc<JobEngine>, started: StartedRun) -> Fini
         prompt,
         mut run,
     } = started;
-    // A run left open by a panic would hold back its job until the process ends.
-    let ending = AssertUnwindSafe(work(&engine, &job, &prompt, &mut run))
+    // Held out here so that a panic in `work` does not remove the setting while
+    // the agent still works.
+    let mut backend = None;
+    let worked = AssertUnwindSafe(work(&engine, &job, &prompt, &mut run, &mut backend))
         .catch_unwind()
-        .await
-        .unwrap_or_else(|_| Ending::Failed("the run stopped unexpectedly".to_string()));
+        .await;
+    let ending = match worked {
+        Ok(ending) => ending,
+        Err(_) => recover(&engine, &run).await,
+    };
+    drop(backend);
 
     let session = run.session_id.clone();
     let (outcome, detail, output_ref, reply) = match ending {
@@ -72,6 +79,9 @@ pub(super) async fn execute(engine: Arc<JobEngine>, started: StartedRun) -> Fini
     run.output_ref = output_ref;
     run.ended_at = Some(Utc::now());
     if !until_stored(&engine, &run.id, || store_outcome(&engine, &run, outcome)).await {
+        if let (Some(_), Some(output)) = (&reply, &run.output_ref) {
+            remove_output(&run.id, output).await;
+        }
         return lost(&engine, run).await;
     }
     notify(&job.notify, &run).await;
@@ -79,8 +89,15 @@ pub(super) async fn execute(engine: Arc<JobEngine>, started: StartedRun) -> Fini
     FinishedRun { run, reply }
 }
 
-/// Starts the agent of `run` and waits until it has really ended.
-async fn work(engine: &JobEngine, job: &Job, prompt: &str, run: &mut ScheduledRun) -> Ending {
+/// Starts the agent of `run` and waits until it has really ended. Puts the
+/// guard of the run's backend setting into `backend`, for the caller to drop.
+async fn work(
+    engine: &JobEngine,
+    job: &Job,
+    prompt: &str,
+    run: &mut ScheduledRun,
+    backend: &mut Option<SessionBackendGuard>,
+) -> Ending {
     let folder = job.directory.as_path();
     if !folder.is_absolute() {
         let folder = folder.display();
@@ -93,7 +110,7 @@ async fn work(engine: &JobEngine, job: &Job, prompt: &str, run: &mut ScheduledRu
     let config = processor.load_config_for(folder);
     let agent = job.agent.as_deref().unwrap_or(&config.default_agent);
     // Resolving an unknown name would silently give a blank agent.
-    if !crate::agent::agent_exists(agent, &config, folder) {
+    if !crate::agent::agent_exists(agent, &config, folder) && !is_acp_agent(processor, agent) {
         return Ending::Failed(format!("there is no agent `{agent}`"));
     }
     let max_steps = agent_max_steps(processor, &config, agent, folder);
@@ -107,9 +124,9 @@ async fn work(engine: &JobEngine, job: &Job, prompt: &str, run: &mut ScheduledRu
     };
     run.session_id = Some(session.clone());
 
-    let backend = SessionBackendGuard::install(&session, backend_descriptor(&config, &job.backend));
-    // Nothing else uses this parent, so nobody else takes the finished task away.
-    let parent = format!("scheduled-{}", run.id);
+    let descriptor = backend_descriptor(&config, &job.backend);
+    *backend = Some(SessionBackendGuard::install(&session, descriptor));
+    let parent = agent_parent(&run.id);
     let launched = async {
         let mut reservation = manager.reserve_session(&session)?;
         manager
@@ -124,7 +141,6 @@ async fn work(engine: &JobEngine, job: &Job, prompt: &str, run: &mut ScheduledRu
     let owned = watch(engine, manager, &run.id, &session, &task).await;
     let entry = manager.get_task(&task).await;
     manager.drain_completed(&parent).await;
-    drop(backend);
 
     // Only the owner may go on to write the output.
     if !owned || !until_stored(engine, &run.id, || beat(engine, &run.id, false)).await {
@@ -145,6 +161,47 @@ async fn work(engine: &JobEngine, job: &Job, prompt: &str, run: &mut ScheduledRu
         | TaskStatus::Suspended
         | TaskStatus::Terminating => Ending::Failed(failure_reason(&entry)),
     }
+}
+
+/// Ends the agent of `run` after a panic in [`work`], and waits for it as usual.
+async fn recover(engine: &JobEngine, run: &ScheduledRun) -> Ending {
+    let parent = agent_parent(&run.id);
+    if let (Some(session), Some(manager)) = (
+        run.session_id.as_deref(),
+        engine.processor.agent_manager.get(),
+    ) && let Some(task) = manager.list_agents(&parent).await.pop()
+    {
+        if manager.suspend_flag_for_session(session).is_some() {
+            cancel(manager, &run.id, &task.id).await;
+        }
+        // The panic may have come from the watch and come again. It is resumed
+        // until the agent has ended; it sleeps in every round, so this does not spin.
+        let owned = loop {
+            let watched = watch(engine, manager, &run.id, session, &task.id);
+            if let Ok(owned) = AssertUnwindSafe(watched).catch_unwind().await {
+                break owned;
+            }
+        };
+        manager.drain_completed(&parent).await;
+        if !owned {
+            return Ending::Lost;
+        }
+    }
+    Ending::Failed("the run stopped unexpectedly".to_string())
+}
+
+/// The parent id the agent of run `run_id` is registered under. Nothing else
+/// uses it, so nobody else takes the finished task away.
+fn agent_parent(run_id: &str) -> String {
+    format!("scheduled-{run_id}")
+}
+
+/// Whether `agent` is the id of an enabled external ACP agent. A turn is bound
+/// to one by the config of the process, so that is the one to ask.
+fn is_acp_agent(processor: &SessionProcessor, agent: &str) -> bool {
+    let config = processor.load_config_cached();
+    let entry = config.acp.as_ref().and_then(|acp| acp.agents.get(agent));
+    entry.is_some_and(|entry| entry.enabled)
 }
 
 /// Why the agent of `entry` failed.
@@ -194,14 +251,14 @@ async fn watch(
         }
         last_beat = Instant::now();
         let status = manager.get_task(task).await.map(|entry| entry.status);
-        match beat(engine, run_id, status == Some(TaskStatus::Suspended)).await {
+        let suspended = status == Some(TaskStatus::Suspended);
+        tracing::trace!(run = %run_id, suspended, "scheduled run: heartbeat");
+        match beat(engine, run_id, suspended).await {
             Ok(true) => {}
             Ok(false) => {
                 owned = false;
                 tracing::warn!(run = %run_id, "scheduled run was taken over; cancelling its agent");
-                if let Err(e) = manager.cancel_agent(task).await {
-                    tracing::debug!(run = %run_id, error = %e, "the agent is already stopping");
-                }
+                cancel(manager, run_id, task).await;
             }
             Err(e) => {
                 tracing::warn!(run = %run_id, error = %e, "scheduled run: heartbeat failed");
@@ -209,6 +266,13 @@ async fn watch(
         }
     }
     owned
+}
+
+/// Asks the agent of run `run_id` to stop.
+async fn cancel(manager: &AgentManager, run_id: &str, task: &str) {
+    if let Err(e) = manager.cancel_agent(task).await {
+        tracing::debug!(run = %run_id, error = %e, "the agent is already stopping");
+    }
 }
 
 /// Reports the run as alive; `false` when this engine no longer owns it.
@@ -291,6 +355,13 @@ async fn write_output(
             tracing::warn!(run = %run_id, path = %path.display(), error = %e, "scheduled run: could not write the output");
             None
         }
+    }
+}
+
+/// Deletes the output of a run that was lost while it was being written.
+async fn remove_output(run_id: &str, path: &str) {
+    if let Err(e) = tokio::fs::remove_file(path).await {
+        tracing::warn!(run = %run_id, %path, error = %e, "scheduled run: could not delete the output");
     }
 }
 

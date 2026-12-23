@@ -13,6 +13,7 @@ mod processor_fixture;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,6 +48,8 @@ use tokio::sync::Semaphore;
 /// What the provider does with a request.
 #[derive(Clone)]
 struct Script {
+    /// The text of the reply.
+    reply: String,
     /// The finish reason of the reply.
     finish: LlmFinishReason,
     /// Holds every reply until permits are added.
@@ -63,6 +66,7 @@ struct Script {
 impl Script {
     fn replying() -> Self {
         Self {
+            reply: "automation done".to_string(),
             finish: LlmFinishReason::Stop,
             gate: None,
             two_steps: false,
@@ -138,7 +142,7 @@ impl LlmClient for Scripted {
         } else {
             vec![
                 StreamEvent::TextDelta {
-                    text: "automation done".to_string(),
+                    text: self.0.reply.clone(),
                 },
                 StreamEvent::Finish {
                     reason: self.0.finish.clone(),
@@ -212,6 +216,11 @@ struct Fixture {
 /// An engine with `config`. Without a `script` there is no provider, so every
 /// agent fails.
 fn fixture(config: AutomationConfig, script: Option<&Script>) -> Fixture {
+    fixture_in(config, script, "{}")
+}
+
+/// [`fixture`] with `process_config` as the JSON config of the process.
+fn fixture_in(config: AutomationConfig, script: Option<&Script>, process_config: &str) -> Fixture {
     let mut registry = ProviderRegistry::new();
     if let Some(script) = script {
         registry.register(Box::new(Scripted(script.clone())));
@@ -222,7 +231,7 @@ fn fixture(config: AutomationConfig, script: Option<&Script>) -> Fixture {
         Arc::clone(&storage),
         Arc::clone(&event_bus),
     ));
-    let pinned: Config = serde_json::from_str("{}").expect("default config JSON");
+    let pinned: Config = serde_json::from_str(process_config).expect("config JSON");
     let processor: Arc<SessionProcessor> = Arc::new(processor_fixture::processor(
         session_manager,
         Arc::new(registry),
@@ -268,6 +277,17 @@ impl Fixture {
     async fn ended(&self, id: &str) -> ScheduledRun {
         wait_until("the run ends", || self.run(id).is_terminal()).await;
         self.run(id)
+    }
+
+    /// Lets a second owner end the one open run, as if its heartbeat were old.
+    fn interrupt_all(&self) {
+        let now_ms = Utc::now().timestamp_millis();
+        let taken = self.storage.interrupt_stale_scheduled_runs(RunOwner {
+            token: "second-owner",
+            now_ms,
+            stale_before_ms: now_ms + 60_000,
+        });
+        assert_eq!(taken.expect("interrupt"), 1);
     }
 
     /// The task of the only agent there is.
@@ -402,6 +422,42 @@ async fn an_unknown_agent_is_an_error() {
     assert!(detail.contains("no-such-agent"), "detail: {detail}");
     assert_eq!(run.session_id, None, "no session is made for it");
     assert_eq!(script.requests(), [] as [String; 0]);
+}
+
+#[tokio::test]
+// The lock keeps the cwd and global config stable for the whole run.
+#[allow(clippy::await_holding_lock)]
+async fn an_enabled_acp_agent_is_known_by_its_id() {
+    let _env = crate::global_env_lock();
+    for (enabled, known) in [(true, true), (false, false)] {
+        let script = Script::replying();
+        let mut job = definition("external");
+        job.agent = Some("acp-agent".to_string());
+        // The command does not exist, so a turn that reaches it fails.
+        let process_config = format!(
+            r#"{{"acp":{{"agents":{{"acp-agent":{{"id":"acp-agent",
+                "enabled":{enabled},"command":"/nonexistent/acp-agent"}}}}}}}}"#
+        );
+        let f = fixture_in(config_with(vec![job]), Some(&script), &process_config);
+        // The folder's own config does not have the entry; the turn is bound by
+        // the config of the process.
+        let own = f.path().join(".codemason");
+        std::fs::create_dir(&own).expect(".codemason");
+        std::fs::write(own.join("codemason.json"), "{}").expect("folder config");
+
+        let finished = f
+            .engine
+            .run_to_end("external", f.path())
+            .await
+            .expect("run");
+
+        let run = finished.run;
+        assert_eq!(run.outcome, Some(RunOutcome::Error));
+        let detail = run.detail.expect("detail");
+        assert_eq!(!detail.contains("there is no agent"), known, "{detail}");
+        assert_eq!(run.session_id.is_some(), known);
+        assert_eq!(script.requests(), [] as [String; 0], "no local agent runs");
+    }
 }
 
 #[tokio::test]
@@ -628,19 +684,10 @@ async fn take_over(script: Script, status: TaskStatus) {
         .id
         .clone();
 
-    let now_ms = Utc::now().timestamp_millis();
-    let taken = f.storage.interrupt_stale_scheduled_runs(RunOwner {
-        token: "second-owner",
-        now_ms,
-        stale_before_ms: now_ms + 60_000,
-    });
-    assert_eq!(taken.expect("interrupt"), 1);
+    f.interrupt_all();
     let after_takeover = f.run(&run_id);
     let cancel = f.manager.cancel_flag_for_task(&task.id).expect("flag");
-    wait_until("the agent is cancelled", || {
-        cancel.load(std::sync::atomic::Ordering::Relaxed)
-    })
-    .await;
+    wait_until("the agent is cancelled", || cancel.load(Ordering::Relaxed)).await;
     assert!(
         session_backend_override(&task.child_session_id).is_some(),
         "the agent is still busy"
@@ -664,6 +711,130 @@ async fn take_over(script: Script, status: TaskStatus) {
     assert!(session_backend_override(&task.child_session_id).is_none());
     let call = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
     assert!(call.is_err(), "no notification is sent");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_lost_while_its_output_is_written_leaves_no_file() {
+    // The output file is a pipe: writing a reply larger than its buffer waits
+    // until the test reads, and so the run can be taken over in the middle.
+    let script = Script {
+        reply: "x".repeat(1 << 20),
+        ..Script::gated()
+    };
+    let f = fixture(config_with(vec![definition("big")]), Some(&script));
+    let started = f.engine.run_manual("big", f.path()).await.expect("run");
+    let output = f.output_file(&started.id);
+    std::fs::create_dir_all(output.parent().expect("parent")).expect("output folder");
+    let made = std::process::Command::new("mkfifo").arg(&output).status();
+    assert!(made.expect("mkfifo").success());
+    script.open_gate();
+    // Opening the pipe succeeds once the run has opened it for writing.
+    let mut pipe = tokio::time::timeout(Duration::from_secs(10), tokio::fs::File::open(&output))
+        .await
+        .expect("the output is written")
+        .expect("open pipe");
+
+    f.interrupt_all();
+    let after_takeover = f.run(&started.id);
+    let mut written = Vec::new();
+    pipe.read_to_end(&mut written).await.expect("read pipe");
+
+    assert_eq!(written.len(), script.reply.len());
+    wait_until("the file is deleted", || !output.exists()).await;
+    assert_eq!(f.run(&started.id), after_takeover);
+}
+
+/// Panics at the first two heartbeats that are logged in the thread it is set
+/// for: a panic in the run code, and another one while it recovers. Counts the
+/// heartbeats.
+#[derive(Clone, Default)]
+struct PanicAtHeartbeat(Arc<AtomicUsize>);
+
+impl tracing::Subscriber for PanicAtHeartbeat {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Message(String);
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        if message.0 == "scheduled run: heartbeat" {
+            let earlier = self.0.fetch_add(1, Ordering::Relaxed);
+            assert!(earlier >= 2, "panic in the run code");
+        }
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[tokio::test]
+async fn a_panic_in_the_run_code_waits_for_the_agent() {
+    for lost in [false, true] {
+        let script = Script::gated_two_steps();
+        let f = fixture(config_with(vec![definition("slow")]), Some(&script));
+        let started = f.engine.run_manual("slow", f.path()).await.expect("run");
+        script.wait_for_requests(1).await;
+        let beats = PanicAtHeartbeat::default();
+        let subscriber = tracing::subscriber::set_default(beats.clone());
+        wait_until("the watch goes on after the panics", || {
+            beats.0.load(Ordering::Relaxed) > 2
+        })
+        .await;
+        drop(subscriber);
+        let task = f.task();
+        let session = task.child_session_id;
+
+        // Longer than the 400 ms after which a silent run is stale.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(session_backend_override(&session).is_some());
+        assert!(!f.run(&started.id).is_terminal());
+        let cancel = f.manager.cancel_flag_for_task(&task.id).expect("flag");
+        assert!(cancel.load(Ordering::Relaxed), "the agent is cancelled");
+        let now_ms = Utc::now().timestamp_millis();
+        let stale = f.storage.interrupt_stale_scheduled_runs(RunOwner {
+            token: "second-owner",
+            now_ms,
+            stale_before_ms: now_ms - 400,
+        });
+        assert_eq!(stale.expect("interrupt"), 0, "the heartbeat goes on");
+        if lost {
+            f.interrupt_all();
+        }
+        let before = f.run(&started.id);
+        script.open_gate();
+        wait_until("the setting is removed", || {
+            session_backend_override(&session).is_none()
+        })
+        .await;
+
+        assert!(
+            f.manager.suspend_flag_for_session(&session).is_none(),
+            "the agent has ended"
+        );
+        let run = f.ended(&started.id).await;
+        if lost {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(f.run(&started.id), before);
+        } else {
+            assert_eq!(run.outcome, Some(RunOutcome::Error));
+            assert_eq!(run.detail.as_deref(), Some("the run stopped unexpectedly"));
+            assert_eq!(run.output_ref, run.session_id);
+        }
+        assert_eq!(f.manager.tasks_now().len(), 0);
+    }
 }
 
 #[tokio::test]
