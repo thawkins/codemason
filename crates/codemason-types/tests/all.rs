@@ -53,6 +53,9 @@ mod test_canonical_tool_parts;
 #[path = "test_cli_out_macros.rs"]
 mod test_cli_out_macros;
 
+#[path = "test_cron_clock_change.rs"]
+mod test_cron_clock_change;
+
 #[path = "test_cron_every_no_start.rs"]
 mod test_cron_every_no_start;
 
