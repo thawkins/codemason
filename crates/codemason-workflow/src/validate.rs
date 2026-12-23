@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Step, Workflow, is_valid_id};
+use crate::model::{ParseError, Step, Workflow, is_valid_id};
 use crate::template::{Reference, scan};
 
 /// How serious an [`Issue`] is.
@@ -42,6 +42,11 @@ fn error(step: Option<&str>, message: String) -> Issue {
 /// skipped when the links contain a cycle, since paths are not meaningful then.
 pub fn validate(workflow: &Workflow) -> Vec<Issue> {
     let mut issues = Vec::new();
+    // A workflow built or edited in code never went through `Workflow::parse`.
+    if workflow.version != 1 {
+        let unsupported = ParseError::UnsupportedVersion(workflow.version);
+        issues.push(error(None, unsupported.to_string()));
+    }
     check_names(workflow, &mut issues);
     check_limits_and_timeouts(workflow, &mut issues);
     check_steps(workflow, &mut issues);
