@@ -7730,6 +7730,15 @@ relay failure never silently re-runs the turn on the host (FR-031). It stays unt
 the agent has released the session: a force-killed task already reads as failed while
 its agent may still work.
 
+The override covers the session of the run, not everything the run does:
+
+- A sub-agent that the run starts has its own session and uses the general
+  `execution_backend` (or the backend of its project), so it can work on the host.
+- A turn of an external ACP agent (19E) is relayed to a program on the host before the
+  backend is looked at. If the job's agent is one, by its id or by `options.acp`
+  (`acp_agent_for`), and the backend is not `local`, the run ends as `error` before a
+  session is created.
+
 **Outcome (FR-018).**
 
 | Outcome | When |

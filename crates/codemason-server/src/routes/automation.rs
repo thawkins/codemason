@@ -8,7 +8,7 @@
 //!   Accepted` with the new run id. The ingress is **public** (like `/health`)
 //!   because an external system such as a GitHub webhook has no bearer token;
 //!   the run itself executes through the same permission-checked agent loop as
-//!   any other turn, confined to the automation's configured backend (FR-033).
+//!   any other turn, in the automation's configured backend (FR-033).
 //! - **Run history** (FR-018): `GET /automation` lists the configured
 //!   automations and their next-due times; `GET /automation/runs/{id}` lists an
 //!   automation's run records; `POST /automation/{id}/run` starts a manual run.

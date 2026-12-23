@@ -238,8 +238,8 @@ is of the form
 
 ### 3.4 The per-session override
 
-Automation runs (spec `openhands` T-016, FR-033) need to confine a run to a
-specific backend regardless of the ambient config. This is done with a
+An automation (spec `openhands` T-016, FR-033) can name the backend its agent works
+in, regardless of the ambient config. This is done with a
 process-global map in `crates/codemason-agent/src/scheduled/backend.rs`:
 
 ```rust
@@ -251,13 +251,22 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
 
 `apply_session_backend_override` is applied once per turn in
 `crates/codemason-agent/src/session/loop_steps.rs` (before hooks are parsed), so the
-whole turn - and every tool dispatch in it - is confined to the run's configured
+whole turn - and every tool dispatch of the run's agent in it - uses the job's
 backend. A run with no override returns the shared `Arc` unchanged, so the common
 path stays allocation-free; a run with an override gets a modified clone whose
 `execution_backend` names the selected descriptor. A relay failure therefore never
 silently re-runs the turn on the host (FR-031). A job's `backend` is a kind or the
 id of a `backends` entry, as for `execution_backend`; a value that names nothing
 usable ends the run as an error instead of running it on the host.
+
+The override covers one session, so it is **not a full confinement**:
+
+- A sub-agent that the run starts has a session of its own. It uses the general
+  `execution_backend` setting (or the backend set for its project), not the job's, and
+  so works on the host when that is `local`.
+- A turn of an external ACP agent is relayed to a program on the host before any
+  backend is looked at. A run with such an agent and a backend other than `local`
+  therefore ends as an error before it starts.
 
 ### 3.5 The container backend
 

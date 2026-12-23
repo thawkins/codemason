@@ -151,7 +151,7 @@ pub struct ScheduledRun {
     pub ended_at: Option<DateTime<Utc>>,
     /// How the run ended, or `None` while running.
     pub outcome: Option<RunOutcome>,
-    /// The execution backend the run was confined to.
+    /// The execution backend the run's agent worked in.
     pub backend: String,
     /// A reference to the run output: a child session id or an output-file path.
     pub output_ref: Option<String>,

@@ -1,9 +1,13 @@
-//! The execution backend a run of a scheduled job is confined to (FR-033).
+//! The execution backend of the agent of a scheduled run (FR-033).
 //!
 //! The backend is installed as a per-session override, which the session
 //! processor reads for every step. So a container or remote run is routed there
 //! and a relay failure never silently re-runs it on the host (FR-031). The
 //! override has to stay until the run's agent has really ended.
+//!
+//! It covers that one session. A sub-agent of the run has a session of its own
+//! and uses the general `execution_backend` setting.
+//!
 //! Depends on `codemason-config` and `parking_lot`.
 
 use std::collections::HashMap;

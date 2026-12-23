@@ -15,9 +15,8 @@ config. Jobs run while the app or `cdmn serve` is open.
 - You can also start any job by hand.
 
 Each run works in its own new session, in the job's folder. If that folder has a
-`.codemason/codemason.json`, the run uses the agents and model from it. Its commands
-run only in the job's execution backend. These sessions are not listed in the
-Sessions pane. Every run is kept in the run history.
+`.codemason/codemason.json`, the run uses the agents and model from it. These sessions
+are not listed in the Sessions pane. Every run is kept in the run history.
 
 ## Definitions
 
@@ -39,7 +38,7 @@ an environment variable to a URL of its choosing.
         "prompt": "Triage {{payload}}", // {{payload}} is the webhook body
         "trigger": { "kind": "webhook" },
         "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET", // env var holding the webhook secret
-        "backend": "local",            // backend kind or `backends` id the run is confined to
+        "backend": "local",            // where the agent's commands run: a kind or a `backends` id
         "dispatch": [                  // who is told when a run has ended
           { "kind": "slack", "url": "https://hooks.slack.com/...", "token_env": "SLACK_BOT_TOKEN" }
         ]
@@ -79,6 +78,23 @@ project in the app, the current folder in a shell, and the server's project over
 HTTP. A webhook run uses the server's project too.
 
 A job with one time (`at ...`) runs once overall, with or without `directory`.
+
+### Backend
+
+`backend` says where the commands of the job's agent run: `local`, `docker`, `podman`,
+`remote` or the id of a `backends` entry. If the backend cannot be used, the run ends
+as an error. It never falls back to this computer.
+
+- **Sub-agents are not covered.** A sub-agent that the job's agent starts uses the
+  general `execution_backend` setting, or the backend chosen for its project in the
+  app, not the job's `backend`. If that is `local`, its commands run on this computer,
+  also when the job names a container. To keep them in a sandbox too, set
+  `execution_backend` as well.
+- **Without `backend` a job runs on this computer** (`local`), even when
+  `execution_backend` names a sandbox. Name the sandbox in the job.
+- **An external ACP agent** (one from `acp.agents`, named by its id or by
+  `options.acp` of the agent) always works on this computer. With any backend but
+  `local`, its run ends as an error before it starts.
 
 ### Changing a job
 

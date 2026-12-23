@@ -43,7 +43,7 @@ pub struct Job {
     /// The folder the job runs in: canonical, or as given when it does not
     /// exist or is not an absolute path.
     pub directory: PathBuf,
-    /// Label of the execution backend its runs are confined to.
+    /// Label of the execution backend its agent works in.
     pub backend: String,
     /// Who is told when a run has ended.
     pub notify: Vec<DispatchTarget>,

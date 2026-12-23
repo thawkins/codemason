@@ -864,6 +864,49 @@ async fn runs_take_no_slot_of_the_background_agent_limit() {
     }
 }
 
+/// A turn of an ACP agent is relayed to a program on this computer, whatever
+/// the backend of the session.
+#[tokio::test]
+// The lock keeps the cwd and global config stable for the whole run.
+#[allow(clippy::await_holding_lock)]
+async fn an_acp_agent_runs_only_on_the_host() {
+    let _env = crate::global_env_lock();
+    // `by-option` is an agent of the job's folder that is bound to the ACP agent.
+    let folder_config = r#"{"agent":{"by-option":{"options":{"acp":"acp-agent"}}}}"#;
+    let process_config = r#"{"acp":{"agents":{"acp-agent":{"id":"acp-agent",
+        "enabled":true,"command":"/nonexistent/acp-agent"}}}}"#;
+    for (agent, backend, refused) in [
+        ("acp-agent", "docker", true),
+        ("by-option", "docker", true),
+        ("by-option", "remote", true),
+        ("acp-agent", "local", false),
+        ("by-option", "local", false),
+    ] {
+        let script = Script::replying();
+        let mut job = definition("external");
+        job.agent = Some(agent.to_string());
+        job.backend = Some(backend.to_string());
+        let f = fixture_in(config_with(vec![job]), Some(&script), process_config);
+        let own = f.path().join(".codemason");
+        std::fs::create_dir(&own).expect(".codemason");
+        std::fs::write(own.join("codemason.json"), folder_config).expect("folder config");
+
+        let finished = f.engine.run_to_end("external", f.path()).await;
+
+        let run = finished.expect("run").run;
+        assert_eq!(run.outcome, Some(RunOutcome::Error), "{agent} {backend}");
+        let detail = run.detail.expect("detail");
+        assert_eq!(
+            detail.contains("external ACP agent"),
+            refused,
+            "{agent}: {detail}"
+        );
+        assert_eq!(detail.contains(backend), refused, "{agent}: {detail}");
+        assert_eq!(run.session_id.is_none(), refused, "{agent} {backend}");
+        assert_eq!(script.requests(), [] as [String; 0], "no local agent runs");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Session, prompt and history
 // ---------------------------------------------------------------------------

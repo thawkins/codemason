@@ -1342,7 +1342,7 @@ impl App {
     /// automation's run history, `/automation run <id>` starts a manual run in
     /// the focused project, and `/automation help` renders the usage table.
     /// Listing is read-only; `run` writes a run-history record and spawns an
-    /// agent run confined to the automation's configured backend (FR-033).
+    /// agent run in the automation's configured backend (FR-033).
     async fn handle_automation_command(&mut self, args: &str) {
         let mut parts = args.split_whitespace();
         let sub = parts.next().unwrap_or("").to_lowercase();
@@ -1356,9 +1356,10 @@ impl App {
                      An automation is a named, schedulable or webhook-triggered \
                      agent run (spec `openhands` FR-013, FR-014). The webhook \
                      ingress accepts `POST /auto/<id>`; the scheduler fires \
-                     schedule-triggered automations. Every run is confined to the \
-                     automation's configured execution backend (FR-033) and \
-                     recorded in durable run history (FR-018).\n\n\
+                     schedule-triggered automations. The agent of a run works in \
+                     the automation's configured execution backend (FR-033); \
+                     sub-agents it starts use the general `execution_backend`. \
+                     Every run is recorded in durable run history (FR-018).\n\n\
                      | Subcommand | Description |\n\
                      |---|---|\n\
                      | `/automation` | List configured automations with trigger, backend, next-due |\n\

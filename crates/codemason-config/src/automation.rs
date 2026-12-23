@@ -20,7 +20,7 @@
 //!         "prompt": "Triage issue {{payload}}",
 //!         "trigger": { "kind": "webhook" },        // or { "kind": "schedule", "schedule": "every 2m" }
 //!         "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET", // required to accept webhooks
-//!         "backend": "local",      // execution backend the run is confined to
+//!         "backend": "local",      // where the agent's commands run; default local
 //!         "directory": "~/Projects/site", // folder the run works in; optional
 //!         "dispatch": [
 //!           { "kind": "slack", "channel": "alerts", "token_env": "SLACK_BOT_TOKEN" }
@@ -159,8 +159,8 @@ impl AutomationDefinition {
         self.name.as_deref().unwrap_or(&self.id)
     }
 
-    /// The execution backend this run is confined to (`backend`, or `"local"`
-    /// when unset) (FR-033).
+    /// The execution backend of the run's agent (`backend`, or `"local"` when
+    /// unset) (FR-033).
     #[must_use]
     pub fn backend_label(&self) -> &str {
         self.backend.as_deref().unwrap_or("local")

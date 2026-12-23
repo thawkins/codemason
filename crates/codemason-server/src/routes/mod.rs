@@ -256,7 +256,7 @@ pub fn router(state: AppState) -> Router {
         // Automation webhook ingress (spec `openhands` T-016; FR-013). Public
         // like `/health`: an external system (a GitHub webhook, a CI job) has no
         // bearer token. The enqueued run still runs through the ordinary
-        // permission-checked agent loop, confined to the automation's backend.
+        // permission-checked agent loop, in the automation's backend.
         .merge(automation::automation_routes())
         // OpenAPI 3.1 document (spec `openhands` FR-007). Public: it describes
         // the API shape and carries no runtime data or credentials, so a client

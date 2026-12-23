@@ -73,6 +73,11 @@
 - `cdmn automation run <id>` runs the job, prints the reply and exits with 0, or 1
   when the run failed. It used to record a failure and start nothing. An unknown id
   now exits with 2.
+- An automation with an external ACP agent and a `backend` other than `local` ends as
+  an error with the reason. Such an agent always works on this computer, so the run
+  ignored the sandbox.
+- The docs no longer say that an automation runs only in its `backend`. Sub-agents
+  that its agent starts use the general `execution_backend` setting.
 - An automation that is still running is not started a second time by hand: the
   commands say so and `POST /automation/{id}/run` answers `409`. A scheduled run is
   then listed as `skipped`.

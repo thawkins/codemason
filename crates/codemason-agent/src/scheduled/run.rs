@@ -11,11 +11,12 @@
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use codemason_config::AutomationConfig;
+use codemason_config::{AutomationConfig, Config, ExecutionBackendKind};
 use codemason_storage::SessionKind;
 use codemason_types::sanitize::redact_secrets;
 use codemason_types::{RunOutcome, ScheduledRun};
@@ -24,6 +25,7 @@ use futures::FutureExt;
 use super::backend::{SessionBackendGuard, backend_descriptor};
 use super::notify::notify;
 use super::{FinishedRun, Job, JobEngine, StartedRun};
+use crate::agent::resolve_agent_with_customs_and_model;
 use crate::session::processor::SessionProcessor;
 use crate::task::{
     AgentManager, JOB_RUN_PARENT_PREFIX, TaskEntry, TaskStatus, agent_max_steps, incomplete_reply,
@@ -127,16 +129,25 @@ async fn work(
     let processor = &engine.processor;
     let config = processor.load_config_for(folder);
     let agent = job.agent.as_deref().unwrap_or(&config.default_agent);
+    let is_acp = is_acp_agent(processor, &config, agent, folder);
     // Resolving an unknown name would silently give a blank agent.
-    if !crate::agent::agent_exists(agent, &config, folder) && !is_acp_agent(processor, agent) {
+    if !crate::agent::agent_exists(agent, &config, folder) && !is_acp {
         return Ending::Failed(format!("there is no agent `{agent}`"));
     }
     // The session would fall back to the host for a kind it does not know.
     let descriptor = backend_descriptor(&config, &job.backend);
-    if descriptor.kind_parsed().is_none() {
+    let Some(kind) = descriptor.kind_parsed() else {
         return Ending::Failed(format!(
             "backend `{}` is not local, docker, podman, remote or the id of a usable `backends` \
              entry",
+            job.backend
+        ));
+    };
+    // Its turn is relayed before the session's backend is looked at.
+    if is_acp && kind != ExecutionBackendKind::Local {
+        return Ending::Failed(format!(
+            "agent `{agent}` is an external ACP agent, which works on this computer and not in \
+             backend `{}`",
             job.backend
         ));
     }
@@ -262,12 +273,14 @@ fn agent_parent(run_id: &str) -> String {
     format!("{JOB_RUN_PARENT_PREFIX}{run_id}")
 }
 
-/// Whether `agent` is the id of an enabled external ACP agent. A turn is bound
-/// to one by the config of the process, so that is the one to ask.
-fn is_acp_agent(processor: &SessionProcessor, agent: &str) -> bool {
-    let config = processor.load_config_cached();
-    let entry = config.acp.as_ref().and_then(|acp| acp.agents.get(agent));
-    entry.is_some_and(|entry| entry.enabled)
+/// Whether the turn of `agent`, resolved as the run does it with the `config`
+/// of `folder`, goes to an external ACP agent. The dispatch decides that by the
+/// config of the process, so this does too.
+fn is_acp_agent(processor: &SessionProcessor, config: &Config, agent: &str, folder: &Path) -> bool {
+    let registry = &processor.provider_registry;
+    resolve_agent_with_customs_and_model(agent, config, folder, registry)
+        // The run itself resolves the agent next and reports the error.
+        .is_ok_and(|agent| processor.acp_agent_for_active(&agent).is_some())
 }
 
 /// Why the agent of `entry` failed.
