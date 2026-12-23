@@ -45,11 +45,13 @@ fn install_greeter() {
 
 /// An app that runs plugins, focused on a project of its own under `root`.
 fn app_in(root: &Path) -> (App, PathBuf) {
+    app_with_hosts(root, PluginHosts::new(Default::default()))
+}
+
+/// [`app_in`] with `hosts` to run the plugins in.
+fn app_with_hosts(root: &Path, hosts: PluginHosts) -> (App, PathBuf) {
     let project = project(root, "a");
-    let mut app = support::make_app();
-    std::sync::Arc::get_mut(&mut app.session_processor)
-        .expect("the only handle")
-        .plugin_hosts = PluginHosts::new(Default::default());
+    let mut app = support::make_app_with_plugin_hosts(hosts);
     app.cwd = project.display().to_string();
     app.cwd_path = project.clone();
     (app, project)
@@ -381,15 +383,11 @@ async fn test_plugin_hosts_command_named_like_a_builtin() {
         r#"codemason.register_tool({ name: "greet", description: "d", handler: function(){ return "hi"; } });
 codemason.register_command({ name: "help", description: "Plugin help", handler: function(a){ return "plugin help for " + a; } });"#,
     );
-    let (mut app, a) = app_in(&root);
-    std::sync::Arc::get_mut(&mut app.session_processor)
-        .expect("the only handle")
-        .plugin_hosts = PluginHosts::new(
-        codemason_app_core::app::SLASH_COMMANDS
-            .iter()
-            .map(|c| c.trigger.to_string())
-            .collect(),
-    );
+    let builtins = codemason_app_core::app::SLASH_COMMANDS
+        .iter()
+        .map(|c| c.trigger.to_string())
+        .collect();
+    let (mut app, a) = app_with_hosts(&root, PluginHosts::new(builtins));
     app.execute_slash_command("/plugins enable greeter").await;
     let shown = transcript(&app);
     assert!(shown.contains("1 tool(s) and 1 command(s)"), "{shown}");
