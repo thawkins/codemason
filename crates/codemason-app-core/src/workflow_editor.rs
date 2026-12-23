@@ -832,6 +832,24 @@ impl Document {
         self.unfinished.first_key_value()
     }
 
+    /// What a person typed that [`Self::text`] does not have: each field, and
+    /// what it holds.
+    #[must_use]
+    pub fn left_out(&self) -> Vec<String> {
+        let typed = self.naming.as_ref();
+        let typed = typed.map(|(named, text)| (named.field(), text));
+        let unfinished = self.unfinished.iter();
+        let unfinished = unfinished.map(|(field, it)| (field.clone(), &it.text));
+        typed
+            .into_iter()
+            .chain(unfinished)
+            .map(|(Field { owner, name }, text)| match owner {
+                Owner::Workflow => format!("`{name}`: {text}"),
+                Owner::Step(id) => format!("Step `{id}`, `{name}`: {text}"),
+            })
+            .collect()
+    }
+
     /// Whether the document can be saved. One with errors can.
     ///
     /// # Errors

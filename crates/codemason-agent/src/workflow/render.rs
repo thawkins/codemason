@@ -29,7 +29,14 @@ const MAX_LINE_CHARS: usize = 300;
 /// `text` with the characters that could control a terminal or reorder text
 /// written out. They are not dropped: a person who reads a command before it
 /// runs must see everything that is in it.
-fn visible(text: &str) -> String {
+///
+/// The result is plain text, not Markdown. It keeps its line breaks.
+///
+/// # Arguments
+///
+/// * `text` - untrusted text from a workflow file.
+#[must_use]
+pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut buffer = [0; 4];
     for c in text.replace("\r\n", "\n").chars() {

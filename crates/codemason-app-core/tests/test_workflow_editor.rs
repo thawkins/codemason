@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use codemason_app_core::app::slash_runs_mid_turn;
-use codemason_app_core::app::workflow_editor::{Answer, Next, Question};
+use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::DiffLineKind;
 use codemason_app_core::shortcuts::action;
 use codemason_app_core::workflow_editor::{Document, Field, Named, Owner, StepKind, Unfinished};
@@ -93,6 +93,11 @@ impl Fixture {
 
     fn question(&self) -> Option<&Question> {
         self.app.workflow_editor.question.as_ref()
+    }
+
+    /// The question on screen, also while its answer is carried out.
+    fn asked(&self) -> Asked<'_> {
+        self.app.workflow_question().expect("a question")
     }
 
     /// What the person is asked to leave the document for.
@@ -288,6 +293,8 @@ async fn failed_save_does_not_go_on() {
     assert!(f.error().contains("not a regular file"), "{}", f.error());
     assert_eq!(f.name(), Some("flow"), "it stays open");
     assert!(f.document().is_unsaved());
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
+    f.answer(Answer::Cancel);
 
     // What did not happen then does not happen after a later save either.
     std::fs::remove_dir(f.path("flow")).expect("remove");
@@ -366,6 +373,8 @@ async fn unfinished_field_refuses_saving() {
     assert!(f.error().contains("Timeout"), "{}", f.error());
     assert!(f.document().unfinished().is_some());
     assert_eq!(f.on_disk("flow"), before);
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
+    f.answer(Answer::Cancel);
 
     f.document().set_unfinished(&timeout_field(), None);
     f.app.save_workflow();
@@ -1305,6 +1314,132 @@ async fn refused_change_is_explained_until_the_next_one() {
     assert!(f.document().can_undo() && !f.document().can_redo());
     f.document().undo();
     assert!(!f.document().can_undo() && f.document().can_redo());
+}
+
+#[tokio::test]
+async fn a_question_stays_open_when_what_was_chosen_fails() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("mine");
+    let mine = f.document().text().to_string();
+    f.block_saving();
+    f.app.close_workflow_editor();
+    let first = f.asked().number;
+    f.answer(Answer::Save);
+    assert!(f.asked().is_busy, "it stays while the save runs");
+    f.answer(Answer::Discard);
+    assert!(f.app.workflow_editor_busy(), "one answer at a time");
+    // The window is closed meanwhile.
+    f.app.request_quit();
+    f.finish().await;
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Quit), "the latest");
+    assert!(f.error().contains("not a regular file"), "{}", f.error());
+    assert!(!f.asked().is_busy);
+    assert_ne!(f.asked().number, first, "it is asked again");
+
+    // A changed file is another question, and what is to follow waits for it.
+    std::fs::remove_dir(f.path("flow")).expect("remove");
+    std::fs::write(f.path("flow"), "theirs").expect("write");
+    f.answer(Answer::Save);
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), Some("theirs"));
+    assert_eq!(f.error(), "", "that is over");
+    f.block_saving();
+    f.answer(Answer::Overwrite);
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), Some("theirs"));
+    assert!(f.error().contains("not a regular file"), "{}", f.error());
+    std::fs::remove_dir(f.path("flow")).expect("remove");
+    f.write("flow", "theirs");
+    f.answer(Answer::Overwrite);
+    f.finish().await;
+    assert_eq!(f.on_disk("flow"), mine);
+    assert!(f.question().is_none() && f.app.workflow_question().is_none());
+    assert!(f.app.quit_confirm_open);
+}
+
+#[tokio::test]
+async fn a_start_that_fails_keeps_what_was_typed_for_it() {
+    let mut f = Fixture::new();
+    f.save(&with_inputs());
+    f.app.edit_workflow("flow".to_string());
+    f.finish().await;
+    f.app.run_edited_workflow();
+    f.finish().await;
+    if let Some(Question::Start { inputs, .. }) = &mut f.app.workflow_editor.question {
+        inputs.insert("goal".to_string(), "ship".to_string());
+    }
+    f.answer(Answer::Start);
+    assert!(f.asked().is_busy);
+    f.block_saving();
+    f.finish().await;
+    assert!(f.error().contains("not a regular file"), "{}", f.error());
+    let Some(Question::Start { inputs, .. }) = f.question() else {
+        panic!("not asked: {:?}", f.question());
+    };
+    assert_eq!(inputs.get("goal").map(String::as_str), Some("ship"));
+    assert_eq!(f.run_count(), 0);
+}
+
+/// An error of before would be read as the reason of the question.
+#[tokio::test]
+async fn a_new_question_has_no_old_error() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("mine");
+    f.app.run_edited_workflow();
+    assert_eq!(f.error(), "Save the changes first");
+    f.app.close_workflow_editor();
+    assert!(f.question().is_some());
+    assert_eq!(f.error(), "");
+}
+
+#[tokio::test]
+async fn a_question_locks_the_prompt() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("mine");
+    assert!(!f.app.is_input_locked());
+    f.app.close_workflow_editor();
+    assert!(f.app.is_input_locked());
+    f.answer(Answer::Save);
+    assert!(f.app.is_input_locked(), "the question is still there");
+    f.finish().await;
+    assert!(!f.app.is_input_locked());
+}
+
+/// The text that is compared does not have it, so a person has to be told.
+#[tokio::test]
+async fn loading_from_disk_does_not_drop_a_typed_name_unseen() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let theirs = approvals(&["accept", "release"]).to_string();
+    f.write("flow", &theirs);
+    f.describe("mine");
+    f.app.save_workflow();
+    let accept = Named::Step("accept".to_string());
+    f.document().type_name(accept, "agree".to_string());
+    let bad = Unfinished {
+        text: "12x".to_string(),
+        why: "not a number".to_string(),
+    };
+    f.document().set_unfinished(&timeout_field(), Some(bad));
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), Some(theirs.as_str()));
+    let left_out = f.document().left_out();
+    assert_eq!(
+        left_out,
+        [
+            "Step `accept`, `Id`: agree",
+            "Step `accept`, `Timeout`: 12x"
+        ]
+    );
+
+    f.answer(Answer::LoadFromDisk);
+    assert_eq!(f.document().text(), theirs);
+    assert_eq!(f.document().left_out(), [""; 0]);
+    assert!(f.document().undo());
+    assert!(f.document().workflow().steps.contains_key("agree"));
 }
 
 #[tokio::test]

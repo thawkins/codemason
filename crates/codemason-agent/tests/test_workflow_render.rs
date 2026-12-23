@@ -1,7 +1,7 @@
 //! Tests for `workflow::render`: untrusted text stays inside its code, and
 //! commands are named as the frontend spells them.
 
-use codemason_agent::workflow::render::{approval, block, code, error, issues, list};
+use codemason_agent::workflow::render::{approval, block, code, error, issues, list, visible};
 use codemason_agent::workflow::{Scope, WorkflowError, WorkflowInfo};
 use codemason_workflow::{Issue, Severity};
 
@@ -65,4 +65,12 @@ fn commands_use_the_given_prefix() {
     );
     assert!(text.contains("`cdmn workflow run <name> [key=value ...]`"));
     assert!(text.contains("\n\n    bad.json: broken\n"));
+}
+
+#[test]
+fn test_visible_writes_out_what_hides_and_leaves_the_rest() {
+    let long = "x".repeat(1000);
+    let text = format!("rm\u{202e} a\r\n\t`b` **c** \u{1b}[31m{long}");
+    let expected = format!("rm\\u{{202e}} a\n\t`b` **c** \\u{{1b}}[31m{long}");
+    assert_eq!(visible(&text), expected);
 }

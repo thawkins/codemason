@@ -18,14 +18,14 @@ use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::workflow_editor::{Document, Selection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs;
+use codemason_gui::dialogs::workflow_editor as question;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::settings::{ADD_LINK, COMMAND};
 use codemason_gui::panels::workflow_editor::{
-    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ANSWER_NEEDED, ARRANGE, CREATE, FIT,
-    NAME_LABEL, NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED,
-    workflow_editor_ui,
+    ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ARRANGE, CREATE, FIT, NAME_LABEL, NO_PROBLEMS,
+    REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED, workflow_editor_ui,
 };
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, PanelState, Placement, Zone};
@@ -201,7 +201,7 @@ impl Rig {
     }
 
     /// Draws frames until `done`.
-    fn step_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
+    pub(crate) fn step_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !done(self.app()) {
             assert!(Instant::now() < deadline, "never: {what}");
@@ -310,7 +310,7 @@ impl Rig {
     }
 
     /// Adds all these presses to the next frame.
-    fn push(&mut self, keys: &[(Modifiers, Key)]) {
+    pub(crate) fn push(&mut self, keys: &[(Modifiers, Key)]) {
         for (modifiers, key) in keys {
             for pressed in [true, false] {
                 self.harness.input_mut().events.push(Event::Key {
@@ -325,7 +325,7 @@ impl Rig {
     }
 
     /// Adds a click to the next frame.
-    fn push_click(&mut self, at: Pos2) {
+    pub(crate) fn push_click(&mut self, at: Pos2) {
         for pressed in [true, false] {
             self.harness.input_mut().events.push(Event::PointerButton {
                 pos: at,
@@ -440,7 +440,8 @@ fn build_a_workflow_by_keyboard() {
 
     // Everything about the step: its command, a link and its id.
     rig.tab_to(Role::MultilineTextInput, COMMAND);
-    rig.type_text("cargo test");
+    // It does not exist, so the run that is started below does nothing.
+    rig.type_text("./no-such-script");
     rig.tab_to(Role::Button, ADD_LINK);
     rig.press(Key::Enter);
     let links = &rig.document().workflow().links;
@@ -466,10 +467,21 @@ fn build_a_workflow_by_keyboard() {
     assert_eq!(saved, rig.document().text());
     assert!(saved.contains("command-1"));
     let saved: Value = serde_json::from_str(&saved).expect("JSON");
-    let test = json!({ "type": "command", "run": "cargo test" });
+    let test = json!({ "type": "command", "run": "./no-such-script" });
     assert_eq!(saved["steps"]["command-1-test"], test);
     let link = json!([{ "from": "command-1-test", "on": "done", "to": "approval-1" }]);
     assert_eq!(saved["links"], link);
+
+    rig.tab_to(Role::Button, RUN);
+    rig.press(Key::Enter);
+    rig.settle();
+    assert!(rig.is_shown(question::START_TITLE));
+    rig.press_with(Modifiers::SHIFT, Key::Tab);
+    rig.press(Key::Enter);
+    rig.step_until("the run starts", |app| app.workflow_pane.shown);
+    let runs = rig.app().storage.workflow_runs(10).expect("runs");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(rig.app().workflow_editor.error, None);
 }
 
 #[test]
@@ -896,10 +908,26 @@ fn nothing_can_be_changed_while_a_question_is_open() {
             ));
         }
         rig.harness.run_steps(3);
-        assert!(rig.is_shown(ANSWER_NEEDED));
-        for button in [ADD_AGENT, UNDO, SAVE, ARRANGE] {
-            assert!(rig.is_disabled(button), "{button}");
+        let title = if quit {
+            dialogs::confirm::QUIT_CONFIRM_TITLE
+        } else {
+            question::UNSAVED_TITLE
+        };
+        let is_asked = |rig: &Rig| {
+            let mut dialogs = rig.harness.query_all_by_role_and_label(Role::Dialog, title);
+            dialogs.next().is_some()
+        };
+        assert!(is_asked(&rig));
+        for button in [ADD_AGENT, UNDO, "Id", ARRANGE] {
+            let control = rig.harness.get_by_label(button);
+            assert!(control.accesskit_node().is_disabled(), "{button}");
         }
+        // The question has a button of this name too.
+        let saves = rig
+            .harness
+            .get_all_by_role_and_label(Role::Button, SAVE)
+            .filter(|save| save.accesskit_node().is_disabled());
+        assert_eq!(saves.count(), 1);
         rig.press_with(CTRL, Key::Z);
         rig.press_with(CTRL, Key::S);
         rig.press(Key::Delete);
@@ -914,7 +942,7 @@ fn nothing_can_be_changed_while_a_question_is_open() {
             rig.act(|app| app.answer_workflow_question(Answer::Cancel));
         }
         rig.harness.run_steps(3);
-        assert!(!rig.is_shown(ANSWER_NEEDED));
+        assert!(!is_asked(&rig));
         assert!(rig.list_has_focus(), "the pane has the keyboard again");
     }
 }
@@ -1586,7 +1614,7 @@ fn keys_that_wait_do_not_follow_the_keyboard_out_of_the_pane() {
 
 impl Rig {
     /// Types `command` in the prompt and presses Enter, which runs it.
-    fn run_command(&mut self, command: &str) {
+    pub(crate) fn run_command(&mut self, command: &str) {
         self.harness
             .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
             .focus();
@@ -1770,8 +1798,11 @@ fn a_question_takes_the_keyboard_only_from_someone_who_asked() {
     rig.harness.run_steps(3);
     assert!(rig.app().workflow_editor.question.is_some());
     assert_eq!(rig.app().session.input, "x");
-    rig.assert_typing_reaches_the_prompt("typing behind the command");
+    rig.type_text("hello");
+    assert_eq!(rig.app().session.input, "x", "the question has it");
     rig.act(|app| app.answer_workflow_question(Answer::Cancel));
+    rig.harness.run_steps(3);
+    rig.assert_typing_reaches_the_prompt("typing behind the command");
     rig.click(ADD_AGENT);
 
     // The save finds another text in the file after the person has gone on.
@@ -1782,6 +1813,11 @@ fn a_question_takes_the_keyboard_only_from_someone_who_asked() {
     rig.press_at(at);
     rig.settle();
     assert!(rig.app().workflow_editor.question.is_some());
+    let before = rig.app().session.input.clone();
+    rig.type_text("hello");
+    assert_eq!(rig.app().session.input, before, "the question has it");
+    rig.act(|app| app.answer_workflow_question(Answer::Cancel));
+    rig.harness.run_steps(3);
     rig.assert_typing_reaches_the_prompt("a save that failed later");
 }
 
@@ -1895,8 +1931,6 @@ fn errors_stay_in_sight_in_a_narrow_pane() {
     let shown: String = format!("{}...", long.chars().take(600).collect::<String>());
     let error = harness.get_by_role_and_label(Role::Alert, &shown).rect();
     assert!(pane.contains(error.left_top()), "{error}");
-    let needed = harness.get_by_label(ANSWER_NEEDED).rect();
-    assert!(pane.contains_rect(needed), "{needed}");
 
     harness.state_mut().workflow_editor.error = None;
     harness.state_mut().quit_confirm_open = false;

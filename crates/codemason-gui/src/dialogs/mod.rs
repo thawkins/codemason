@@ -86,6 +86,7 @@ pub mod websearch;
 pub mod websearch_test;
 pub mod which_key;
 pub mod workflow_cancel;
+pub mod workflow_editor;
 pub mod wrap_it;
 
 use codemason_app_core::app::{App, ProviderSetupStep};
@@ -153,6 +154,8 @@ pub enum ActiveDialog {
     ForceCleanup,
     /// The post-loop rollback offer (`session.pending_rollback`).
     Rollback,
+    /// The question of the workflow editor (`App::workflow_question`).
+    WorkflowQuestion,
     /// The tool-output overlay (`App::output_view`).
     OutputView,
     /// The research markdown viewer (`App::research_view`), which
@@ -298,6 +301,10 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.session.pending_rollback.is_some() {
         return Some(ActiveDialog::Rollback);
     }
+    // The shell gives it the keys (`workflow_editor::is_in_front`).
+    if app.workflow_question().is_some() {
+        return Some(ActiveDialog::WorkflowQuestion);
+    }
     // The prompt draws the slash and file completion menus.
     if app.slash_menu.is_some() || app.file_menu.is_some() {
         return None;
@@ -424,6 +431,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         // clear text when the same flow is opened again.
         provider::reset_reveal(ctx);
     }
+    if dialog != Some(ActiveDialog::WorkflowQuestion) {
+        workflow_editor::reset(ctx);
+    }
     if dialog != Some(ActiveDialog::OutputView) {
         output_view::reset(ctx);
     }
@@ -452,8 +462,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     progress::show(ctx, app);
     // The run-cost banner is not a modal; it sits above everything.
     banner::show(ctx, app);
-    research_alert::show(ctx, app);
-    research_plan::show(ctx, app);
+    // These wait: they would cover the question, or take a click meant for it.
+    if dialog != Some(ActiveDialog::WorkflowQuestion) {
+        research_alert::show(ctx, app);
+        research_plan::show(ctx, app);
+    }
     match dialog {
         Some(ActiveDialog::ConfigSavePicker) => pickers::show_config_saves(ctx, app),
         Some(ActiveDialog::Palette) => palette::show(ctx, app),
@@ -479,6 +492,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::CompactPrune) => confirm::show_compact_prune(ctx, app),
         Some(ActiveDialog::ForceCleanup) => confirm::show_force_cleanup(ctx, app),
         Some(ActiveDialog::Rollback) => confirm::show_rollback(ctx, app),
+        Some(ActiveDialog::WorkflowQuestion) => {
+            let palette = crate::palette::palette_for(app, ctx);
+            workflow_editor::show(ctx, app, &palette);
+            true
+        }
         Some(ActiveDialog::OutputView) => output_view::show(ctx, app),
         Some(ActiveDialog::ResearchView) => research_view::show(ctx, app),
         Some(ActiveDialog::Properties) => properties::show(ctx, app),
@@ -574,6 +592,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup
             | ActiveDialog::Rollback
+            | ActiveDialog::WorkflowQuestion
             | ActiveDialog::SessionMenu
             | ActiveDialog::RowAction
             | ActiveDialog::MemoryDelete
@@ -871,6 +890,7 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup
             | ActiveDialog::Rollback
+            | ActiveDialog::WorkflowQuestion
             | ActiveDialog::SessionMenu
             | ActiveDialog::RowAction
             | ActiveDialog::ContextMenu

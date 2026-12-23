@@ -403,3 +403,31 @@ fn test_the_enter_target_is_selected_for_screen_readers() {
         Some(false)
     );
 }
+
+#[test]
+fn test_a_key_that_is_held_down_since_before_does_not_answer() {
+    // The Enter that answers another question can still be down when this one
+    // opens. The window then repeats the press.
+    let (_runtime, mut harness) = rig(|_| {});
+    harness.run();
+    let hold = |harness: &mut Harness<'static, Shell>| {
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        harness.step();
+    };
+    hold(&mut harness);
+    harness.state_mut().app_mut().request_quit();
+    harness.step();
+    harness.state_mut().app_mut().quit_confirm_toggle();
+    for _ in 0..5 {
+        hold(&mut harness);
+    }
+    assert!(shown(&harness), "the question is still asked");
+    assert!(harness.state().app().is_running);
+}

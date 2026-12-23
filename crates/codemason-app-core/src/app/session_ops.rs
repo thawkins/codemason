@@ -1906,6 +1906,9 @@ impl App {
             // key while it asks, so no character may reach the input buffer
             // behind it.
             || self.quit_confirm_open
+            // A question of the workflow editor is a dialog too, also while its
+            // answer is carried out.
+            || self.workflow_question().is_some()
             // The queue-entry panel (ALT-Q `Show` row) is a modal overlay too:
             // every key is routed to it, so no character may reach the input
             // buffer while it is open.

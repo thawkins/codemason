@@ -1405,7 +1405,9 @@ fn a_question_of_the_editor_is_said_in_its_title() {
     rig.click(Role::Button, ADD_AGENT);
     rig.click(Role::Button, CLOSE);
     assert!(rig.is_shown("Workflow"));
-    rig.click(Role::Tab, "Transcript");
+    // The question covers the tabs, but a session can still get in front.
+    rig.act(|app| app.open_new_session().expect("a session"));
+    rig.harness.run_steps(3);
     assert!(rig.is_shown("Workflow (answer needed)"));
 }
 

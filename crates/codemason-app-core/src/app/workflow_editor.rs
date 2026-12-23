@@ -76,7 +76,13 @@ pub struct WorkflowEditor {
     /// What the person is asked. Answer it with
     /// [`App::answer_workflow_question`].
     pub question: Option<Question>,
-    /// Why the last request failed, for a person.
+    /// The question that was answered, while the answer is carried out. It is
+    /// asked again when that fails.
+    answering: Option<Question>,
+    /// How many times something was asked. See [`Asked::number`].
+    asked: u64,
+    /// Why the last request failed, for a person. It belongs to the question if
+    /// there is one.
     pub error: Option<String>,
     /// Why the last change of the document was refused, for a person.
     pub refused: Option<String>,
@@ -124,6 +130,18 @@ pub enum Question {
         /// a default has none at first.
         inputs: BTreeMap<String, String>,
     },
+}
+
+/// The question that is on screen.
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    /// What is asked.
+    pub question: &'a Question,
+    /// Whether it was answered, and that is being carried out. It takes no other
+    /// answer meanwhile.
+    pub is_busy: bool,
+    /// Differs each time that something is asked, also when it is the same again.
+    pub number: u64,
 }
 
 /// What leaves the open document.
@@ -270,11 +288,33 @@ impl WorkflowEditor {
         matches!(self.working(), Some(WorkKind::Save | WorkKind::Start))
     }
 
+    /// Ask `question`, instead of one that is open.
+    fn ask(&mut self, question: Question) {
+        self.question = Some(question);
+        self.answering = None;
+        self.asked += 1;
+        self.error = None;
+    }
+
     /// Say why something did not happen, which also ends what was to follow. It
     /// does not bring the editor to the front: only a question does.
+    ///
+    /// When it was the answer to a question, that is asked again, with the reason.
     fn refuse(&mut self, why: String) {
+        let next = self.next.take();
+        match self.answering.take() {
+            // The person can have asked for something else meanwhile.
+            Some(Question::Unsaved(asked)) => {
+                self.ask(Question::Unsaved(next.unwrap_or(asked)));
+            }
+            Some(question @ Question::Changed { .. }) => {
+                self.next = next;
+                self.ask(question);
+            }
+            Some(question @ Question::Start { .. }) => self.ask(question),
+            None => {}
+        }
         self.error = Some(why);
-        self.next = None;
     }
 
     /// Show a failure, or ask about it. What was to follow a save follows
@@ -288,7 +328,7 @@ impl WorkflowEditor {
                 self.maybe_only_copy = true;
                 // `Overwrite` saves the present text.
                 self.save_again = false;
-                self.question = Some(Question::Changed { on_disk, diff });
+                self.ask(Question::Changed { on_disk, diff });
             }
         }
     }
@@ -342,6 +382,19 @@ impl App {
     /// screen takes its place.
     pub fn close_workflow_editor(&mut self) {
         self.ask_to_leave_workflow(Next::Close);
+    }
+
+    /// The question of the workflow editor that is on screen, if any. Its answer
+    /// can still be carried out, unlike with [`WorkflowEditor::question`].
+    #[must_use]
+    pub fn workflow_question(&self) -> Option<Asked<'_>> {
+        let editor = &self.workflow_editor;
+        let question = editor.question.as_ref().or(editor.answering.as_ref())?;
+        Some(Asked {
+            question,
+            is_busy: editor.question.is_none(),
+            number: editor.asked,
+        })
     }
 
     /// Whether the open workflow cannot be changed now, because a question
@@ -424,9 +477,14 @@ impl App {
             document.type_name(named, text);
         }
         let why = document.explain(&e);
-        self.workflow_editor.error = None;
-        self.workflow_editor.refused = Some(why);
-        self.workflow_editor.next = None;
+        let editor = &mut self.workflow_editor;
+        if editor.answering.is_some() {
+            editor.refuse(why);
+        } else {
+            editor.error = None;
+            editor.refused = Some(why);
+            editor.next = None;
+        }
         false
     }
 
@@ -515,7 +573,8 @@ impl App {
     }
 
     /// Answer the question of the workflow editor. An answer that the question
-    /// does not offer leaves it open.
+    /// does not offer leaves it open. So does one that cannot be carried out:
+    /// [`WorkflowEditor::error`] says why.
     ///
     /// # Arguments
     ///
@@ -528,6 +587,7 @@ impl App {
         match (question, answer) {
             (_, Answer::Cancel) => self.workflow_editor.next = None,
             (Question::Unsaved(next), Answer::Save) => {
+                self.workflow_editor.answering = Some(Question::Unsaved(next.clone()));
                 self.save_workflow();
                 // Not when it was refused at once.
                 if self.workflow_editor.is_committed() {
@@ -539,15 +599,18 @@ impl App {
                 editor.discarded = editor.document.as_ref().map(Document::contents);
                 self.go_on_from_workflow(next);
             }
-            (Question::Changed { on_disk, .. }, Answer::Overwrite) => {
+            (Question::Changed { on_disk, diff }, Answer::Overwrite) => {
+                let expected = on_disk.clone().map_or(Expected::Absent, Expected::Text);
+                self.workflow_editor.answering = Some(Question::Changed { on_disk, diff });
                 if self.finish_name_to_save() {
-                    self.start_save(on_disk.map_or(Expected::Absent, Expected::Text));
+                    self.start_save(expected);
                 }
             }
             (Question::Changed { on_disk, diff }, Answer::LoadFromDisk) => {
                 if let Err(why) = self.load_workflow_from_disk(on_disk.as_deref()) {
                     // `Overwrite` is still possible.
-                    self.workflow_editor.question = Some(Question::Changed { on_disk, diff });
+                    self.workflow_editor
+                        .ask(Question::Changed { on_disk, diff });
                     self.workflow_editor.error = Some(why);
                 }
             }
@@ -566,6 +629,9 @@ impl App {
                 question @ Question::Start { .. },
                 Answer::Save | Answer::Discard | Answer::Overwrite | Answer::LoadFromDisk,
             ) => self.workflow_editor.question = Some(question),
+        }
+        if !self.workflow_editor.is_committed() {
+            self.workflow_editor.answering = None;
         }
     }
 
@@ -593,7 +659,7 @@ impl App {
             editor.show();
             // What is read for this document would ask something else.
             editor.work = None;
-            editor.question = Some(Question::Unsaved(next));
+            editor.ask(Question::Unsaved(next));
             return;
         }
         self.go_on_from_workflow(next);
@@ -700,10 +766,15 @@ impl App {
         let Some(text) = on_disk else {
             return Err("The file was deleted, so there is nothing to load.".to_string());
         };
-        if let Err(source) = document.replace_text(text.to_string()) {
-            let path = document.file().path.clone();
-            return Err(WorkflowError::Parse { path, source }.to_string());
+        let path = document.file().path.clone();
+        let refused = |source| WorkflowError::Parse { path, source }.to_string();
+        if let Err(source) = Workflow::parse(text) {
+            return Err(refused(source));
         }
+        // So that undo brings back a name that is half typed. One that cannot be
+        // used was shown with the question ([`Document::left_out`]).
+        let _ = document.finish_name(); // INTENTIONAL: see above
+        document.replace_text(text.to_string()).map_err(refused)?;
         document.mark_saved(text.to_string());
         self.workflow_editor.maybe_only_copy = false;
         // Nothing was saved, so what was to follow a save does not.
@@ -717,10 +788,6 @@ impl App {
             self.workflow_editor.refuse(OTHER_FOLDER.to_string());
             return;
         }
-        if let Err(why) = self.edited_workflow_can_run() {
-            self.workflow_editor.refuse(why);
-            return;
-        }
         let Some(document) = self.workflow_editor.document.as_ref() else {
             return;
         };
@@ -729,11 +796,21 @@ impl App {
             return;
         }
         let given = given_inputs(&loaded.workflow, &inputs);
-        if let Err(e) = resolve_inputs(&loaded.workflow, given.clone()) {
-            self.workflow_editor.question = Some(Question::Start { loaded, inputs });
-            self.workflow_editor.error = Some(e.to_string());
+        let resolved = resolve_inputs(&loaded.workflow, given.clone());
+        let source = loaded.source.clone();
+        // From here on it is asked again when something is in the way.
+        self.workflow_editor.answering = Some(Question::Start { loaded, inputs });
+        if let Err(why) = self.edited_workflow_can_run() {
+            self.workflow_editor.refuse(why);
             return;
         }
+        if let Err(e) = resolved {
+            self.workflow_editor.refuse(e.to_string());
+            return;
+        }
+        let Some(document) = self.workflow_editor.document.as_ref() else {
+            return;
+        };
         let file = document.file().clone();
         // The permission prompts of the steps need a session to be shown in.
         // A typed command has one; a press need not.
@@ -746,7 +823,7 @@ impl App {
         let service = Arc::new(self.workflow_service());
         self.workflow_editor.ended_runs.clear();
         self.start_workflow_work(WorkKind::Start, async move {
-            let result = start(&service, file, loaded.source, given, starter.as_deref()).await;
+            let result = start(&service, file, source, given, starter.as_deref()).await;
             let viewer = starter.unwrap_or_default();
             Done::Started { viewer, result }
         });
@@ -853,6 +930,7 @@ impl App {
                     return;
                 }
                 editor.maybe_only_copy = false;
+                editor.answering = None;
                 if let Some(document) = editor.document.as_mut() {
                     document.mark_saved(text);
                 }
@@ -892,14 +970,17 @@ impl App {
                         let inputs = defaults.collect();
                         editor.show();
                         editor.start_folder = folder;
-                        editor.question = Some(Question::Start { loaded, inputs });
+                        editor.ask(Question::Start { loaded, inputs });
                     }
                     Err(failure) => editor.fail(failure),
                 }
             }
             Done::Started { viewer, result } => {
                 let (run_id, result) = match result {
-                    Ok(started) => started,
+                    Ok(started) => {
+                        editor.answering = None;
+                        started
+                    }
                     Err(failure) => {
                         editor.next = None;
                         editor.fail(failure);

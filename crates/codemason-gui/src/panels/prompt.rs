@@ -792,7 +792,9 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .context_menu
         .as_ref()
         .is_some_and(|menu| menu.pane == SelectionPane::Input);
-    let editable = !crate::dialogs::locks_prompt(app) || own_menu_open;
+    let editable = !crate::dialogs::locks_prompt(app)
+        || own_menu_open
+        || crate::dialogs::workflow_editor::has_just_come_up(ui.ctx(), app);
     let queued = app.session.input_queue.len();
     // egui's editor moves its cursor on any button press and drag, so a
     // right-click would drop the selection the context menu's Cut and Copy

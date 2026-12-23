@@ -108,9 +108,6 @@ pub const CREATE: &str = "Create";
 /// Shown while files are read.
 pub const READING: &str = "Reading...";
 
-/// Shown while the workflow or quitting waits for an answer.
-pub const ANSWER_NEEDED: &str = "An answer is needed before you can go on here.";
-
 /// The least width of the pane, in points, at which its regions are side by side.
 const WIDE: f32 = 760.0;
 
@@ -439,8 +436,10 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
 /// needed, and what went wrong.
 fn notices(ui: &mut egui::Ui, app: &App, palette: &Palette) {
     let editor = &app.workflow_editor;
-    let blocked = app.workflow_editor_blocked();
-    if !blocked && editor.error.is_none() && editor.refused.is_none() {
+    // A question shows the error itself.
+    let error = editor.error.as_ref();
+    let error = error.filter(|_| app.workflow_question().is_none());
+    if error.is_none() && editor.refused.is_none() {
         return;
     }
     ScrollArea::vertical()
@@ -454,10 +453,7 @@ fn notices(ui: &mut egui::Ui, app: &App, palette: &Palette) {
             };
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-                if blocked {
-                    icon_line(ui, palette, Icon::Info, ANSWER_NEEDED, Weight::Strong);
-                }
-                for error in [&editor.error, &editor.refused].into_iter().flatten() {
+                for error in error.into_iter().chain(&editor.refused) {
                     banner(ui, palette, error);
                 }
             });

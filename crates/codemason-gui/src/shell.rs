@@ -625,9 +625,11 @@ impl Shell {
         // The quit confirmation is the outermost modal, so it is drawn in
         // place of every overlay that would otherwise paint over it or take
         // the keys it needs. Their state is untouched and they come back when
-        // the question is answered.
-        let quit_asking = self.app.quit_confirm_open;
-        if !quit_asking {
+        // the question is answered. The same goes for a question of the
+        // workflow editor.
+        let is_asking =
+            self.app.quit_confirm_open || dialogs::workflow_editor::is_in_front(&self.app);
+        if !is_asking {
             dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
             dialogs::about::show(ui.ctx(), &palette);
             dialogs::code_index::show(ui.ctx(), &self.app, &palette);
@@ -770,10 +772,10 @@ impl Shell {
         // progress and completion modals are the frontmost thing on screen while
         // folders are being removed. One modal at a time: the frame that chose
         // Delete belongs to the Cleanup dialog, the next to the pass.
-        if !quit_asking && !self.pump_cleanup(ui.ctx()) {
+        if !is_asking && !self.pump_cleanup(ui.ctx()) {
             dialogs::cleanup_progress::show(ui.ctx(), &palette);
         }
-        if !quit_asking {
+        if !is_asking {
             dialogs::image_view::show(ui.ctx(), &palette);
         }
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
@@ -1618,6 +1620,7 @@ impl Shell {
         dialogs::context_menu::apply_pending(ui.ctx());
         // Before anything else looks at the keys.
         self.split_at_tab_key(ui.ctx());
+        dialogs::workflow_editor::drop_held_keys(ui.ctx(), &self.app);
         // An Esc that ends a drag on a workflow canvas is that drag's: it must
         // not also stop the running turn or close something.
         crate::panels::workflow_canvas::take_escape(ui.ctx());
@@ -1649,9 +1652,13 @@ impl Shell {
         // it takes the keys, not the overlay underneath, or the `y`/`a`/`n` it
         // advertises would never be read. The overlay suspends its own drawing
         // for as long (`memory_edit::show`), so it is not left taking nothing.
-        let overlay_holds_keys = !self.app.quit_confirm_open
-            && !dialogs::locks_prompt(&self.app)
-            && dialogs::overlay_open(ui.ctx());
+        //
+        // A question of the workflow editor is drawn with egui's own widgets, so
+        // the keys are left to those.
+        let overlay_holds_keys = dialogs::workflow_editor::is_in_front(&self.app)
+            || (!self.app.quit_confirm_open
+                && !dialogs::locks_prompt(&self.app)
+                && dialogs::overlay_open(ui.ctx()));
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }
