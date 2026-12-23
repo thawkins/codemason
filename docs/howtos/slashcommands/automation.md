@@ -81,9 +81,18 @@ A job with one time (`at ...`) runs once overall, with or without `directory`.
 
 ### Backend
 
-`backend` says where the commands of the job's agent run: `local`, `docker`, `podman`,
-`remote` or the id of a `backends` entry. If the backend cannot be used, the run ends
-as an error. It never falls back to this computer.
+`backend` says where the commands of the job's agent run. It is one of:
+
+- a kind: `local` (the default), `docker`, `podman` or `remote`. The first entry
+  of that kind in `backends` supplies the image, workspace, URL and key.
+- the `id` of an entry in `backends`, to choose between several of one kind.
+
+Any other value, such as a typo, fails every run of that job before a tool runs. The
+run never moves to this computer. Its outcome is `error`, and the history and the log
+name the value. A webhook sender still gets `202`, because the run is accepted before
+its backend is resolved.
+
+What it does not cover:
 
 - **Sub-agents are not covered.** A sub-agent that the job's agent starts uses the
   general `execution_backend` setting, or the backend chosen for its project in the

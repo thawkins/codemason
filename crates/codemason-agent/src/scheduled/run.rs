@@ -135,16 +135,12 @@ async fn work(
         return Ending::Failed(format!("there is no agent `{agent}`"));
     }
     // The session would fall back to the host for a kind it does not know.
-    let descriptor = backend_descriptor(&config, &job.backend);
-    let Some(kind) = descriptor.kind_parsed() else {
-        return Ending::Failed(format!(
-            "backend `{}` is not local, docker, podman, remote or the id of a usable `backends` \
-             entry",
-            job.backend
-        ));
+    let descriptor = match backend_descriptor(&config, &job.backend) {
+        Ok(descriptor) => descriptor,
+        Err(e) => return Ending::Failed(e.to_string()),
     };
     // Its turn is relayed before the session's backend is looked at.
-    if is_acp && kind != ExecutionBackendKind::Local {
+    if is_acp && descriptor.kind_parsed() != Some(ExecutionBackendKind::Local) {
         return Ending::Failed(format!(
             "agent `{agent}` is an external ACP agent, which works on this computer and not in \
              backend `{}`",

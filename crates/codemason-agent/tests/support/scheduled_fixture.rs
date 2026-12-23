@@ -49,6 +49,8 @@ pub struct Script {
     /// Answer the first request with a tool call, so the agent takes a second
     /// step. It notices a cancel only between steps.
     pub two_steps: bool,
+    /// Make that tool call a `Bash` call of this command.
+    pub bash: Option<String>,
     /// Panic instead of replying.
     pub panics: bool,
     /// The messages of the requests received, as text.
@@ -64,6 +66,7 @@ impl Script {
             finish: LlmFinishReason::Stop,
             gate: None,
             two_steps: false,
+            bash: None,
             panics: false,
             requests: Arc::default(),
             tools: Arc::default(),
@@ -81,6 +84,15 @@ impl Script {
         Self {
             two_steps: true,
             ..Self::gated()
+        }
+    }
+
+    /// Calls `Bash` with `command` first, then replies.
+    pub fn calling_bash(command: String) -> Self {
+        Self {
+            two_steps: true,
+            bash: Some(command),
+            ..Self::replying()
         }
     }
 
@@ -122,14 +134,18 @@ impl LlmClient for Scripted {
         }
         let events = if first && self.0.two_steps {
             let id = "call-1".to_string();
+            let (name, args) = match &self.0.bash {
+                Some(command) => ("Bash", serde_json::json!({ "command": command })),
+                None => ("think", serde_json::json!({ "thought": "next" })),
+            };
             vec![
                 StreamEvent::ToolCallStart {
                     id: id.clone(),
-                    name: "think".to_string(),
+                    name: name.to_string(),
                 },
                 StreamEvent::ToolCallDelta {
                     id: id.clone(),
-                    args_json: r#"{"thought":"next"}"#.to_string(),
+                    args_json: args.to_string(),
                 },
                 StreamEvent::ToolCallEnd { id },
                 StreamEvent::Finish {

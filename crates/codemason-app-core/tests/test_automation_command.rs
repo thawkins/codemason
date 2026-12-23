@@ -102,7 +102,7 @@ const OWNER: &str = "another-process";
 /// Records the live run `seed-run` of `job`, as another process would, in the
 /// folder of the test.
 fn seed_run(app: &App, job: &str, trigger: RunTrigger) {
-    let folder = app.cwd_path.canonicalize().expect("canonical");
+    let folder = dunce::canonicalize(&app.cwd_path).expect("canonical");
     let run = ScheduledRun::start(
         "seed-run".to_string(),
         JobSource::Config,
@@ -245,7 +245,7 @@ async fn run_starts_a_job_in_the_focused_project() {
     let runs = runs.expect("list");
     assert_eq!(runs.len(), 1);
     assert!(last_message(&app).contains(&runs[0].id));
-    let focused = focused.canonicalize().expect("canonical");
+    let focused = dunce::canonicalize(&focused).expect("canonical");
     assert_eq!(std::path::Path::new(&runs[0].directory), focused);
 }
 
@@ -255,7 +255,7 @@ async fn list_shows_the_stored_due_time() {
     let mut app = support::make_app();
     app.session.session_id = Some("automation-test".to_string());
     let due = Utc::now() + TimeDelta::days(3);
-    let folder = temp.path().canonicalize().expect("canonical");
+    let folder = dunce::canonicalize(temp.path()).expect("canonical");
     let stored =
         app.storage
             .set_scheduled_timer("nightly", &folder.display().to_string(), "every 2m", due);

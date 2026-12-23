@@ -123,9 +123,9 @@ fn edit_config(process: &Process, config: AutomationConfig) {
     });
 }
 
-/// The name a folder is stored under.
+/// The name a folder is stored under; on Windows that is without `\\?\`.
 fn stored(folder: &Path) -> String {
-    let folder = folder.canonicalize().expect("canonical");
+    let folder = dunce::canonicalize(folder).expect("canonical");
     folder.display().to_string()
 }
 
@@ -244,6 +244,23 @@ async fn a_missed_time_runs_once() {
         status(&after, "report").await.next_due,
         Some(world.start + hours(5))
     );
+}
+
+#[tokio::test]
+async fn a_scheduled_run_with_an_unknown_backend_starts_no_agent() {
+    let world = World::new();
+    let mut confined = job("confined", "at 2020-01-01T00:00:00Z");
+    confined.backend = Some("dokcer".to_string());
+    let process = world.fixed(world.a.path(), config_with(vec![confined]));
+
+    process.engine.tick(world.start).await;
+
+    let runs = world.ended("confined").await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Error));
+    let detail = runs[0].detail.as_deref().unwrap_or_default();
+    assert!(detail.contains("`dokcer`"), "{detail}");
+    assert!(world.script.requests().is_empty(), "an agent started");
 }
 
 #[tokio::test]
@@ -398,7 +415,7 @@ async fn a_job_with_a_directory_runs_there_once() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].directory, stored(own.path()));
     let output = PathBuf::from(runs[0].output_ref.as_deref().expect("output"));
-    assert!(output.starts_with(own.path().canonicalize().expect("canonical")));
+    assert!(output.starts_with(stored(own.path())));
 }
 
 // ---------------------------------------------------------------------------

@@ -331,7 +331,10 @@ fn a_home_relative_folder_is_expanded() {
         Some(value) => unsafe { std::env::set_var("HOME", value) },
         None => unsafe { std::env::remove_var("HOME") },
     }
-    assert_eq!(job.directory, site.canonicalize().expect("canonical"));
+    assert_eq!(
+        job.directory,
+        dunce::canonicalize(&site).expect("canonical")
+    );
 }
 
 #[tokio::test]
@@ -808,6 +811,59 @@ async fn the_backend_setting_is_removed_on_every_way_out() {
     let run = f.ended(&started.id).await;
     assert_eq!(run.outcome, Some(RunOutcome::Cancelled));
     assert!(session_backend_override(&task.child_session_id).is_none());
+}
+
+/// A job `confined` with `backend` whose agent calls `Bash` to create the
+/// returned file. The file exists only if a tool ran on the host.
+fn confined(backend: &str, process_config: &str) -> (Fixture, tempfile::TempDir, PathBuf) {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let marker = dir.path().join("ran-on-host");
+    let script = Script::calling_bash(format!("touch '{}'", marker.display()));
+    let mut job = definition("confined");
+    job.backend = Some(backend.to_string());
+    let f = fixture_in(config_with(vec![job]), Some(&script), process_config);
+    (f, dir, marker)
+}
+
+#[tokio::test]
+async fn a_local_run_uses_its_tools_on_the_host() {
+    // The control for the next test: the scripted `Bash` call does run.
+    let (f, _dir, marker) = confined("local", "{}");
+
+    let finished = f.engine.run_to_end("confined", f.path()).await;
+
+    let run = finished.expect("run").run;
+    assert_eq!(run.outcome, Some(RunOutcome::Success), "{:?}", run.detail);
+    assert!(marker.exists());
+}
+
+#[tokio::test]
+async fn a_backend_id_routes_the_run_to_that_entry() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    // The first `remote` entry is a decoy: the id must win over the order.
+    let config = serde_json::json!({
+        "backends": [
+            { "id": "other", "kind": "remote", "url": "http://127.0.0.1:1", "api_key": "k" },
+            { "id": "studio", "kind": "remote", "url": url, "api_key": "k" }
+        ]
+    });
+    let (f, _dir, marker) = confined("studio", &config.to_string());
+
+    let relayed = async {
+        let connection = tokio::time::timeout(Duration::from_secs(20), listener.accept()).await;
+        assert!(
+            matches!(connection, Ok(Ok(_))),
+            "the run never contacted `studio`"
+        );
+        // Closing the server fails the relay, which must not fall back to the host.
+        drop(connection);
+        drop(listener);
+    };
+    let (finished, ()) = tokio::join!(f.engine.run_to_end("confined", f.path()), relayed);
+
+    assert_eq!(finished.expect("run").run.outcome, Some(RunOutcome::Error));
+    assert!(!marker.exists(), "a tool ran on the host");
 }
 
 #[tokio::test]

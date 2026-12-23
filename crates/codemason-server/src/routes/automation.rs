@@ -28,7 +28,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use codemason_agent::scheduled::StartError;
-use codemason_agent::scheduled::backend::backend_descriptor;
+use codemason_agent::scheduled::backend::{UnknownBackend, backend_descriptor};
 use codemason_types::ScheduledRun;
 
 use super::{
@@ -75,11 +75,14 @@ pub fn working_dir(state: &AppState) -> std::path::PathBuf {
 
 /// A backend-config descriptor for a backend label (FR-033). Exposed for
 /// diagnostics and tests.
-#[must_use]
+///
+/// # Errors
+///
+/// As [`backend_descriptor`]: the label selects no usable backend.
 pub fn descriptor_for(
     config: &codemason_config::Config,
     label: &str,
-) -> codemason_config::BackendConfig {
+) -> Result<codemason_config::BackendConfig, UnknownBackend> {
     backend_descriptor(config, label)
 }
 

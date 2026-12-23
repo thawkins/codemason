@@ -3094,6 +3094,9 @@ Good to know:
 - The app applies a config change by itself. Restart `cdmn serve` after changing a
   job, or it may keep running the old version.
 - A one-time job (`at ...`) runs once. To run it again, change its schedule text.
+- `backend` is a kind (`local`, `docker`, `podman`, `remote`) or the `id` of an entry
+  in `backends`. Any other value fails the run before a tool runs; it never moves to
+  the host. The run history gives the reason.
 
 ### GUI and CLI
 

@@ -143,9 +143,10 @@
 - A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
   or repeat that time. A skipped time now runs one hour later and a repeated one at
   the earlier. This applies to `/cron` too.
-- An automation's `backend` accepts the id of a `backends` entry too. A value that
-  matches nothing fails the run and says so in the history; such a run used to
-  work on the host, with no warning.
+- An automation whose `backend` was a typo or the id of a `backends` entry ran
+  its tools on the host instead of in a sandbox. An id now selects that entry. A
+  value that matches nothing fails the run before any tool runs, and the run
+  history says why.
 - `/backend` can switch between two `backends` entries of the same kind. Picking
   the second one used to select the first, or report that it was already active,
   and the panel marked both as active. The entry's id is now saved when the kind

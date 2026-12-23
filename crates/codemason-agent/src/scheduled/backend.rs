@@ -67,25 +67,39 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
     Arc::new(cfg)
 }
 
+/// The `backend` of a job selects no usable execution backend.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "backend `{0}` is not local, docker, podman, remote or the id of a usable `backends` entry"
+)]
+pub struct UnknownBackend(String);
+
 /// Resolve the descriptor for a job's backend from the main config (FR-033).
 ///
 /// A kind or the id of a `backends` entry selects the entry `execution_backend`
 /// would select ([`Config::backend_entry`]), so a `remote` run gets the URL/key
-/// and a container run gets its image/workspace. Any other label synthesises a
-/// descriptor that names only that kind. A docker, podman or remote run then
-/// fails to provision rather than falling back to the host (FR-031). An unknown
-/// kind does not parse, and the caller must refuse it: a config with such a
-/// descriptor resolves to `local`.
-#[must_use]
-pub fn backend_descriptor(config: &Config, label: &str) -> BackendConfig {
-    config
+/// and a container run gets its image/workspace. A kind without an entry gives a
+/// descriptor that names only the kind. A docker, podman or remote run then
+/// fails to provision rather than falling back to the host (FR-031).
+///
+/// # Errors
+///
+/// Returns [`UnknownBackend`] when the label is neither a kind nor the id of an
+/// entry with a known kind. Such a descriptor must never reach the session: a
+/// config with it resolves to `local`, the host (FR-019).
+pub fn backend_descriptor(config: &Config, label: &str) -> Result<BackendConfig, UnknownBackend> {
+    let descriptor = config
         .backend_entry(label)
         .cloned()
         .unwrap_or_else(|| BackendConfig {
             id: label.to_string(),
             kind: label.to_string(),
             ..BackendConfig::default()
-        })
+        });
+    if descriptor.kind_parsed().is_none() {
+        return Err(UnknownBackend(label.to_string()));
+    }
+    Ok(descriptor)
 }
 
 /// A session's backend override, removed when dropped.

@@ -126,7 +126,8 @@ pub struct AutomationDefinition {
     /// How the run is triggered.
     pub trigger: AutomationTriggerKind,
     /// The execution backend of the run's agent (FR-033): a kind or the id of
-    /// a `backends` entry. `None` means `local`, the host, also when
+    /// a `backends` entry. Any other value fails the run. `None` means `local`,
+    /// the host, also when
     /// `execution_backend` names a sandbox. Sub-agents that the agent starts
     /// follow `execution_backend` instead of this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
