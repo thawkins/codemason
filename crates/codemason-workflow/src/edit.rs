@@ -15,6 +15,10 @@ use crate::template::{Reference, rename_references};
 
 /// One change to a workflow. The result need not be valid, only well-formed:
 /// [`validate`](crate::validate()) reports what is wrong with it.
+///
+/// Links, `repeat.from`, roles of steps and templates may name something that
+/// does not exist. Adding it, or renaming something to that name, makes them
+/// refer to it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
     /// Add a step, and with it a role and a position if given.
@@ -42,7 +46,9 @@ pub enum Edit {
         /// New id.
         to: String,
     },
-    /// Replace the contents of a step. Meant for a step of the same type.
+    /// Replace the contents of a step. Meant for contents of the same type:
+    /// another type is refused with [`EditError::Mismatch`] when the text holds
+    /// an explicit `null` for a field that only the old type has.
     SetStep {
         /// Id of the step.
         id: String,
@@ -143,7 +149,9 @@ pub enum EditError {
 
 /// Make `edit` in `text`, a workflow file, and leave the rest as it is written.
 ///
-/// An edit that changes nothing returns the same text.
+/// An edit that changes nothing returns the same text. A string that changes is
+/// written anew as a whole: a prompt or message with a renamed reference can get
+/// other JSON escapes for the same characters, such as `/` for `\/`.
 ///
 /// # Errors
 /// [`EditError`] when `text` is not a workflow, when the edit names something

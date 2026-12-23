@@ -280,6 +280,46 @@ fn rename_leaves_similar_text_alone() {
 }
 
 #[test]
+fn rename_from_a_bad_step_id_updates_its_references() {
+    // `}}` ends a placeholder, so no reference can name the last of these.
+    for (bad, is_named) in [
+        ("Build", true),
+        ("a b", true),
+        ("a{{b", true),
+        ("a}}b", false),
+    ] {
+        let text = BASE
+            .replace("\"build\"", &format!("\"{bad}\""))
+            .replace("steps.build.", &format!("steps.{bad}."));
+        let mut expected = BASE.to_string();
+        if !is_named {
+            expected = expected.replace("steps.build.", &format!("steps.{bad}."));
+        }
+        assert_eq!(edited(&text, &rename_step(bad, "build")), expected);
+    }
+}
+
+#[test]
+fn rename_from_a_bad_input_name_updates_its_references() {
+    for (bad, is_named) in [
+        ("Goal", true),
+        ("a b", true),
+        ("a{{b", true),
+        ("a}}b", false),
+    ] {
+        let text = BASE
+            .replace("\"goal\"", &format!("\"{bad}\""))
+            .replace("inputs.goal", &format!("inputs.{bad}"));
+        let mut expected = BASE.to_string();
+        if !is_named {
+            expected = expected.replace("inputs.goal", &format!("inputs.{bad}"));
+        }
+        let (from, to) = (bad.into(), "goal".into());
+        assert_eq!(edited(&text, &Edit::RenameInput { from, to }), expected);
+    }
+}
+
+#[test]
 fn rename_references_changes_exact_references_only() {
     let build = Reference::StepOutput("build".into());
     let make = Reference::StepOutput("make".into());

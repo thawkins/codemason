@@ -118,8 +118,14 @@ pub fn references(template: &str) -> Result<Vec<Reference>, TemplateError> {
 
 /// `template` with every reference `from` replaced by `to`.
 ///
-/// All other text stays as it is, bad placeholders included.
+/// All other text stays as it is, bad placeholders included. `from` may have a
+/// name that is not valid, so that a name written by hand can be repaired.
 pub fn rename_references(template: &str, from: &Reference, to: &Reference) -> String {
+    let placeholder = |reference: &Reference| match reference {
+        Reference::Input(name) => format!("inputs.{name}"),
+        Reference::StepOutput(step) => format!("steps.{step}.output"),
+    };
+    let (from, to) = (placeholder(from), placeholder(to));
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     // Finds the same placeholders as `segments`, which does not keep bad ones.
@@ -128,14 +134,7 @@ pub fn rename_references(template: &str, from: &Reference, to: &Reference) -> St
     {
         out.push_str(text);
         out.push_str("{{");
-        if parse_reference(name).as_ref() == Some(from) {
-            match to {
-                Reference::Input(input) => out.push_str(&format!("inputs.{input}")),
-                Reference::StepOutput(step) => out.push_str(&format!("steps.{step}.output")),
-            }
-        } else {
-            out.push_str(name);
-        }
+        out.push_str(if name == from { &to } else { name });
         out.push_str("}}");
         rest = tail;
     }
