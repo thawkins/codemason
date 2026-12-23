@@ -1446,6 +1446,24 @@ async fn test_titles_with_different_dates_are_never_merged() {
 }
 
 #[tokio::test]
+async fn test_a_full_stop_next_to_a_date_is_not_part_of_it() {
+    let mut wrong = Vec::new();
+    for (earlier, new, same) in [
+        ("Update 2026-01-12.", "Update 2026-12-01.", false),
+        ("notes.2026-01-12.md", "notes.2026-12-01.md", false),
+        ("Update 2026-01-12", "The update of 2026-01-12.", true),
+        ("Update 2026-01-12", "update.2026-01-12.md", true),
+    ] {
+        let tracker = merged(earlier, one_each(&[new]), vec![vec![earlier, new]]).await;
+        let items = tracker.snapshot("2026-12-08").items;
+        if (titles(&items) == [earlier]) != same {
+            wrong.push(new);
+        }
+    }
+    assert_eq!(wrong, Vec::<&str>::new());
+}
+
+#[tokio::test]
 async fn test_a_version_before_a_month_is_not_a_date() {
     let mut split = Vec::new();
     for (earlier, new) in [

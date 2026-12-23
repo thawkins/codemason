@@ -220,25 +220,33 @@ pub(super) fn other_version(one: &str, other: &str) -> bool {
 
 /// The version tokens of `title` in lower case, each as the letters written
 /// onto its front and the rest: "o3" is `("o", "3")`, "4o" is `("", "4o")`. A
-/// date written `YYYY-MM-DD` is one token.
+/// date written `YYYY-MM-DD` is one token, without a full stop next to it.
 fn versions(title: &str) -> Vec<(String, String)> {
     let title = title.to_lowercase();
     let mut tokens = Vec::new();
+    let mut add = |word: &str| {
+        let word = word.trim_matches('.');
+        if let Some(at) = word.find(char::is_numeric) {
+            tokens.push((word[..at].to_string(), word[at..].to_string()));
+        }
+    };
     for part in title.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '-') {
         let words: Vec<&str> = part.split('-').collect();
         let mut words = words.as_slice();
         while let [word, rest @ ..] = words {
-            if let [year, month, day, after @ ..] = words
-                && is_date(year, month, day)
-            {
-                tokens.push((String::new(), format!("{year}-{month}-{day}")));
-                words = after;
-                continue;
+            if let [first, month, last, after @ ..] = words {
+                // "notes.2026-01-12.md" has words on both sides of its date.
+                let (before, year) = first.rsplit_once('.').unwrap_or(("", first));
+                let (day, behind) = last.split_once('.').unwrap_or((last, ""));
+                if is_date(year, month, day) {
+                    add(before);
+                    add(&format!("{year}-{month}-{day}"));
+                    add(behind);
+                    words = after;
+                    continue;
+                }
             }
-            let word = word.trim_matches('.');
-            if let Some(at) = word.find(char::is_numeric) {
-                tokens.push((word[..at].to_string(), word[at..].to_string()));
-            }
+            add(word);
             words = rest;
         }
     }
