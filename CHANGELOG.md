@@ -204,6 +204,9 @@
 - The theme editor's GUI tests failed now and then on a busy machine, when a
   background pass of the window fell due in the last redraw they allowed. They now
   allow for it.
+- Two `/osinfo` tests failed now and then on Windows, where the boot time is
+  worked out from the uptime and can differ by a second between two readings.
+  They now allow for that second.
 
 ### Removed
 
