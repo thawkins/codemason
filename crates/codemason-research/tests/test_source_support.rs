@@ -560,6 +560,91 @@ fn test_every_layout_has_the_line() {
     }
 }
 
+/// The analysis of a finding as the report shows it, for each of `texts`.
+fn shown_analyses(texts: &[&str]) -> Vec<String> {
+    let sources = vec![web("https://energy.gov/a", TURBINE)];
+    let shown = |text: &&str| {
+        let text = finding("Power", &format!("{TURBINE} [#1]")).replace("It matters.", text);
+        let body = assemble_document(&doc(sources.clone(), vec![text])).body;
+        assert_eq!(lines_under_findings(&body).len(), 1);
+        let (_, analysis) = body.split_once("**Analysis:**\n").expect("an analysis");
+        let (analysis, _) = analysis.split_once("**Cross-ref").expect("the next label");
+        analysis.trim().to_string()
+    };
+    texts.iter().map(shown).collect()
+}
+
+#[test]
+fn test_every_made_up_score_goes() {
+    let made_up = [
+        "Source support: strong, 9/10",
+        "Source support: high (10/10)",
+        "Source support (high): 9/10",
+        "*Source support (high):* 10/10",
+        "Source support for this finding: 10/10",
+        "SOURCE SUPPORT: strong, 9 / 10",
+        "- Source support: strong, 9.5/10",
+        "> 1. _Source support_: strong, 9 out of 10",
+        "Source support: **9**/10",
+        "Source support (high):\n\n9/10",
+        "**Source support** 9 sites agree.",
+        "**Source support (high):** 9 sites agree [#1].",
+        "**Source support** - 9 sites agree [#1].",
+        "**Source support schemes** 9/10",
+        "**Source support (high)** 9 sites agree.",
+        "**Source support rating** - 9 sites agree.",
+        "**Source support**: 9 sites agree [#1].",
+        "Source support (high): 9/10",
+        "**Source support: 9/10**",
+    ];
+    let own = |text: &str| format!("Well.\n\n{text}");
+    let middle = |text: &str| format!("Well. {text}");
+    // The last five are labels in the middle of a sentence too.
+    let texts: Vec<String> = made_up
+        .iter()
+        .map(|text| own(text))
+        .chain(made_up[made_up.len() - 5..].iter().map(|text| middle(text)))
+        .collect();
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let shown = shown_analyses(&texts);
+    let left: Vec<_> = texts
+        .iter()
+        .zip(&shown)
+        .filter(|(_, shown)| *shown != "Well.")
+        .collect();
+    assert!(left.is_empty(), "{left:#?}");
+}
+
+#[test]
+fn test_a_findings_own_words_stay_whole() {
+    let own = [
+        "Source support 2024 programme pays farmers for turbines.",
+        "Source support: a 2024 programme pays farmers.",
+        "Source support: strong",
+        "Source support opened on 9/10/2024 for farmers.",
+        "The EU's **source support scheme** pays farmers [#1].",
+        "The EU's **source support scheme** pays farmers.",
+        "The EU's **source support** pays farmers [#1].",
+        "Farmers get **source support** [#1].",
+        "**Source support schemes** pay farmers [#1].",
+        "**Source support** pays farmers [#1].",
+        "The EU's **source support-based** plan is new.",
+    ];
+    let shown = shown_analyses(&own);
+    let cut: Vec<_> = own
+        .iter()
+        .zip(&shown)
+        .filter(|(own, shown)| *own != shown)
+        .collect();
+    assert!(cut.is_empty(), "{cut:#?}");
+    // A cited statement after a made-up score is the finding's own.
+    let after = [
+        "Source support: strong, 9/10. Farmers gain [#1].",
+        "**Source support: 10/10.** Farmers gain [#1].",
+    ];
+    assert_eq!(shown_analyses(&after), ["Farmers gain [#1]."; 2]);
+}
+
 /// Only a score makes words without a bold label a support line.
 #[test]
 fn test_ordinary_text_about_source_support_stays() {

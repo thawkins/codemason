@@ -742,132 +742,193 @@ fn statement(finding: &str) -> String {
     out
 }
 
-/// Markup, punctuation or space, on one line.
-const GAP: &str = r"(?:</?[a-z]+>|&nbsp;|[\W_&&[^\n]])";
-
-/// A score out of ten.
-const SCORE: &str = r"\d+(?:\.\d+)?\s*(?:/|out\s+of)\s*10(?:\b|_)";
-
 /// `text` without anything that reads as a support line.
 ///
 /// A model that wrote one would put a score of its own beside the real one, so
 /// this is applied to a finding before the report adds the real line. A reader
-/// of the report uses it to leave the real line out. It takes away:
+/// of the report uses it to leave the real line out. "Source support" is taken
+/// away, with the rest of its line, where
 ///
-/// - a bold label that begins with "Source support", with the rest of its line,
-///   or the next line when the label is alone on its own;
-/// - without a bold label, "Source support" with a score. Other text with these
-///   words is the finding's own.
+/// - it opens the line, after list, quote or emphasis marks or the label of a
+///   paragraph, and a score out of ten comes anywhere after it, or it is bold;
+/// - it is a bold label in the middle of the line;
+/// - a score comes directly after it.
 ///
-/// What a finding goes on to say after a score on the same line stays when a
-/// label or a citation shows that it belongs to the finding.
+/// A label alone on its line takes its value on the next one with it. What the
+/// finding goes on to say after a score stays when a citation or the text
+/// before it shows that it belongs to the finding. So does bold text in a cited
+/// sentence that is no label: "The **source support scheme** pays \[#1\]".
 pub(crate) fn without_support_lines(text: &str) -> String {
-    static LINE: OnceLock<Regex> = OnceLock::new();
-    static INSIDE: OnceLock<Regex> = OnceLock::new();
-    let line = LINE.get_or_init(|| {
-        Regex::new(&format!(
-            r"(?im)^(\*\*[^*\n]+:\*\*[^\S\n]*)?{GAP}*(?:\d+[.)])?{GAP}*source{GAP}+support(?:{GAP}+(?:score|rating|level))?(?:{GAP}|\n)*{SCORE}.*$"
-        ))
-        .expect("valid regex") // no-panic-ok: constant regex
-    });
-    let inside = INSIDE.get_or_init(|| {
-        Regex::new(&format!(
-            r"(?i)(?:\b|_)source{GAP}+support{GAP}*(?:(?:score|rating|level|is|of|at){GAP}+)*{SCORE}[*_.)\]]*(?:\s*\d+ independent sites?\b[^.\n]*\.)?(?:\s*(?:no|a) conflicting source[^.\n]*\.)?"
-        ))
-        .expect("valid regex") // no-panic-ok: constant regex
-    });
-    let text = without_bold_support(text, inside);
-    let text = line.replace_all(&text, |found: &regex::Captures<'_>| {
-        let label = found.get(1).map_or("", |label| label.as_str());
-        let rest = after_score(&found[0], inside);
-        if label.is_empty() && !rest.contains("[#") {
-            String::new()
-        } else {
-            format!("{label}{rest}")
-        }
-    });
-    inside
-        .replace_all(&text, |found: &regex::Captures<'_>| {
-            let all = &found[0];
-            let before = found.get(0).map_or("", |found| &text[..found.start()]);
-            let before = before.trim_end_matches(|c: char| !c.is_alphanumeric());
-            // "Open source support" is something else.
-            if before.to_lowercase().ends_with("open") {
-                all.to_string()
-            } else {
-                String::new()
-            }
-        })
-        .into_owned()
-}
-
-/// What `line` says after the support score in it, or nothing without a score.
-fn after_score<'a>(line: &'a str, inside: &Regex) -> &'a str {
-    inside
-        .find(line)
-        .map_or("", |score| line[score.end()..].trim_start())
-}
-
-/// The part of [`without_support_lines`] for bold labels.
-fn without_bold_support(text: &str, inside: &Regex) -> String {
-    static LABEL: OnceLock<Regex> = OnceLock::new();
-    static VALUE: OnceLock<Regex> = OnceLock::new();
-    static BOLD: OnceLock<Regex> = OnceLock::new();
-    let bold = BOLD.get_or_init(|| {
-        let bold = Regex::new(r"(?i)\*\*|__|<b>|<strong>");
-        bold.expect("valid regex") // no-panic-ok: constant regex
-    });
-    let label = LABEL.get_or_init(|| {
-        let label = Regex::new(&format!(r"(?i)^{GAP}*source{GAP}+support(?:[\W_]|$)"));
-        label.expect("valid regex") // no-panic-ok: constant regex
-    });
-    let value = VALUE.get_or_init(|| {
-        let value = Regex::new(&format!(r"(?i)^{GAP}*{SCORE}"));
-        value.expect("valid regex") // no-panic-ok: constant regex
-    });
+    let words = ClaimWords::get();
     let mut out: Vec<String> = Vec::new();
     let mut lines = text.split('\n').peekable();
     while let Some(line) = lines.next() {
-        let start = bold.find_iter(line).find_map(|mark| {
-            // Every second `**` closes a label, and what follows it is not bold.
-            let opens = mark.as_str().starts_with('<')
-                || line[..mark.start()].matches(mark.as_str()).count() % 2 == 0;
-            (opens && label.is_match(&line[mark.end()..]))
-                .then(|| (mark.start(), mark.end(), mark.as_str()))
-        });
-        let Some((start, open, mark)) = start else {
-            out.push(line.to_string());
-            continue;
-        };
-        let before = &line[..start];
-        let rest = after_score(&line[start..], inside);
-        let is_marker = |c: char| !c.is_alphabetic();
-        if !before.chars().all(is_marker) || rest.contains("[#") {
-            out.push(format!("{before}{rest}"));
-        } else {
-            out.push(String::new());
+        let mut line = line.to_string();
+        loop {
+            // Blank lines can stand before a score.
+            let mut below = lines.clone();
+            while below.next_if(|next| next.trim().is_empty()).is_some() {}
+            let scored_below = below.next_if(|next| words.opens_with_score(next)).is_some();
+            let Some(claim) = words.claim(&line, scored_below) else {
+                break;
+            };
+            line = claim.left;
+            if claim.alone && scored_below {
+                lines = below;
+            } else if claim.alone {
+                // INTENTIONAL: the value of the label is dropped.
+                let _ = lines.next_if(|next| {
+                    next.contains(char::is_alphanumeric)
+                        && !next.contains("**")
+                        && !next.contains("[#")
+                });
+            }
         }
-
-        // A label alone on its line has its value on the next one.
-        let close = mark.to_lowercase().replace('<', "</");
-        let has_text = |text: &str| text.chars().any(char::is_alphanumeric);
-        let alone = line[open..]
-            .to_ascii_lowercase()
-            .split_once(&close)
-            .is_none_or(|(_, after)| !has_text(after));
-        if !alone || inside.is_match(&line[start..]) {
-            continue;
-        }
-        let is_value = |next: &&str| has_text(next) && !next.contains("**") && !next.contains("[#");
-        if lines.next_if(is_value).is_some() {
-            continue;
-        }
-        // Blank lines can stand before a score.
-        let mut ahead = lines.clone();
-        while ahead.next_if(|next| next.trim().is_empty()).is_some() {}
-        if ahead.next_if(|next| value.is_match(next)).is_some() {
-            lines = ahead;
-        }
+        out.push(line);
     }
     out.join("\n")
+}
+
+/// A made-up support line, or a part of a line that reads as one.
+struct Claim {
+    /// The line without it.
+    left: String,
+    /// Whether it was a label without a value.
+    alone: bool,
+}
+
+/// The patterns that [`without_support_lines`] reads a line with.
+struct ClaimWords {
+    /// "Source support" itself.
+    phrase: Regex,
+    /// Nothing but marks, and a list number.
+    marks: Regex,
+    /// The label of a paragraph.
+    paragraph: Regex,
+    /// Marks that open what comes after the text.
+    opening: Regex,
+    /// Nothing but marks and words that belong to a score.
+    filler: Regex,
+    /// What follows "Source support" when that is a label. It has the group
+    /// `bare` when the bold text ends there and the sentence goes on.
+    label: Regex,
+    /// A score out of ten.
+    score: Regex,
+    /// What a support line says after its score.
+    sites: Regex,
+}
+
+impl ClaimWords {
+    fn get() -> &'static Self {
+        // Markup, punctuation or space.
+        const GAP: &str = r"(?:</?[a-z]+>|&nbsp;|[\W_])";
+        const CLOSE: &str = r"(?:[*_]|</[a-z]+>)+";
+        const DASH: &str = r"(?:-(?:\W|$)|[\x{2013}\x{2014}])";
+        static WORDS: OnceLock<ClaimWords> = OnceLock::new();
+        let regex = |pattern: &str| {
+            let regex = Regex::new(&format!("(?i){pattern}"));
+            regex.expect("valid regex") // no-panic-ok: constant regex
+        };
+        WORDS.get_or_init(|| Self {
+            phrase: regex(&format!("source{GAP}+support")),
+            marks: regex(&format!(r"^{GAP}*(?:\d+[.)])?{GAP}*$")),
+            paragraph: regex(r"^\*\*[^*]+:\*\*\s*"),
+            opening: regex(r"(?:[*_(\[]|<[a-z]+>|&nbsp;)+$"),
+            filler: regex(&format!(
+                r"^(?:{GAP}|\([^()]*\)|(?:score|rating|level|is|of|at)\b)*$"
+            )),
+            label: regex(&format!(
+                r"^(?:(?P<bare>{CLOSE}\s*(?-i:[a-z,;.\[]))|(?:\s*(?:score|rating|level|\([^()]*\)))*\s*(?:$|:|{DASH}|{CLOSE}))"
+            )),
+            score: regex(r"\d+(?:\.\d+)?[\s*_]*(?:/|out\s+of)[\s*_]*10(?:\b|_)"),
+            sites: regex(
+                r"^[*_.)\]]*(?:\s*\d+ independent sites?\b[^.]*\.)?(?:\s*(?:no|a) conflicting source[^.]*\.)?\s*",
+            ),
+        })
+    }
+
+    /// The first score out of ten in `text`. A date like 9/10/2024 has none.
+    fn score_in<'t>(&self, text: &'t str) -> Option<regex::Match<'t>> {
+        self.score.find_iter(text).find(|score| {
+            !text[..score.start()].ends_with('/') && !text[score.end()..].starts_with('/')
+        })
+    }
+
+    /// Whether `line` has a score behind nothing but marks.
+    fn opens_with_score(&self, line: &str) -> bool {
+        self.score_in(line)
+            .is_some_and(|score| self.marks.is_match(&line[..score.start()]))
+    }
+
+    /// Whether bold text opens at the end of `before`, with only marks in it.
+    fn opens_bold(&self, before: &str) -> bool {
+        let tag = before.to_ascii_lowercase();
+        let tag = tag.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '>');
+        tag.ends_with("<b>")
+            || tag.ends_with("<strong>")
+            || ["**", "__"].iter().any(|mark| {
+                // Every second mark closes a label.
+                before.matches(mark).count() % 2 == 1
+                    && before
+                        .rfind(mark)
+                        .is_some_and(|at| self.marks.is_match(&before[at..]))
+            })
+    }
+
+    /// The first made-up claim in `line`. `scored_below` says whether the next
+    /// text under it opens with a score.
+    fn claim(&self, line: &str, scored_below: bool) -> Option<Claim> {
+        self.phrase.find_iter(line).find_map(|phrase| {
+            let (before, tail) = (&line[..phrase.start()], &line[phrase.end()..]);
+            // "Resource support" and "source supporting" are other words.
+            if before.ends_with(char::is_alphanumeric) || tail.starts_with(char::is_alphanumeric) {
+                return None;
+            }
+            let paragraph = self.paragraph.find(line).map_or(0, |label| label.end());
+            // The label can be the phrase itself.
+            let paragraph = if paragraph <= before.len() {
+                paragraph
+            } else {
+                0
+            };
+            let (paragraph, before) = before.split_at(paragraph);
+            let opens = self.marks.is_match(before);
+            let bold = self.opens_bold(&line[..phrase.start()]);
+
+            let score = self.score_in(tail);
+            let direct = score.is_some_and(|score| self.filler.is_match(&tail[..score.start()]));
+            let alone = score.is_none() && self.filler.is_match(tail);
+            let label = self.label.captures(tail);
+            let is_label = label.is_some();
+            let bare = label.is_some_and(|label| label.name("bare").is_some());
+            let sentence = tail.contains("[#") && !direct && (!is_label || bare);
+
+            let claims = if opens {
+                score.is_some() || (bold && !sentence) || (alone && scored_below)
+            } else if bold {
+                direct || (is_label && !sentence)
+            } else {
+                // "Open source support" is something else.
+                let before = before.trim_end_matches(|c: char| !c.is_alphanumeric());
+                direct && !before.to_lowercase().ends_with("open")
+            };
+            if !claims {
+                return None;
+            }
+
+            let own_text = !opens || !paragraph.is_empty();
+            let rest = score.map_or("", |score| {
+                let rest = &tail[score.end()..];
+                &rest[self.sites.find(rest).map_or(0, |sites| sites.end())..]
+            });
+            let cited = rest.contains("[#");
+            let left = if own_text || cited {
+                let rest = if direct || cited { rest } else { "" };
+                format!("{paragraph}{}{rest}", self.opening.replace(before, ""))
+            } else {
+                String::new()
+            };
+            Some(Claim { left, alone })
+        })
+    }
 }
