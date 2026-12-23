@@ -18,7 +18,7 @@ Each stage leaves `main` working and can be its own pull request.
 |---|---|---|
 | A. Base | 1-5 | Depth is real for Report; types parse and are recorded |
 | B. Comparison | 6-9 | `/research create ... --type compare` end to end |
-| C. Tracker | 10-12b | `--type track`, newsletters, schedules, a report turned into a tracker |
+| C. Tracker | 10-12d | `--type track`, newsletters, schedules, a report turned into a tracker; source support in all three types |
 | D. Screens | 13-18 | Create, review, card, viewer, list |
 | E. Finish | 19-20 | HTTP, docs, live check |
 
@@ -630,6 +630,45 @@ Added on 2026-12-23 at the user's request. Spec section 8.6.
 - [ ] **Step 4: Run to pass**, then the whole research crate once.
 - [ ] **Step 5: Commit** - `feat(research): turn a report into a tracker`
 
+### Task 12c: Source support for report findings
+
+Added on 2026-12-23 at the user's request. Spec section 6.1.
+
+**Files:**
+- Create: research `support.rs`
+- Modify: research `session/synthesis.rs`, `document.rs`, `lib.rs`
+- Test: research `tests/test_source_support.rs`
+
+**Interfaces:**
+- Produces:
+  - `pub enum SiteType { Official, Academic, Standards, News, Specialist, Company, Blog, Forum, Unknown }` (serde snake_case, unknown words read as `Unknown`)
+  - `pub fn site_type_by_rule(site: &str) -> Option<SiteType>`
+  - `pub async fn site_types(model: Option<&RecipeModel>, pages: &[SitePage]) -> (BTreeMap<String, SiteType>, Option<String>)`; the second value is a note when the ask failed
+  - `pub struct Support { pub score: u8, pub sites: BTreeMap<SiteType, usize>, pub conflict: Option<bool> }`; `None` in `conflict` means not looked for
+  - `pub fn support(pages: &[SupportPage], makers_facts: bool, conflict: Option<bool>) -> Option<Support>`; `pub fn support_line(&Support) -> String`
+
+- [ ] **Step 1: Write the failing tests**: `test_scores_from_the_spec` (one blog 1, one government site 5, three news sites 7, the example 8); `test_pages_of_one_site_count_once`; `test_copies_of_one_text_count_once`; `test_a_page_that_does_not_cover_the_finding_is_not_counted`; `test_a_conflict_takes_off_two_and_never_below_one`; `test_a_conflict_about_something_else_does_not_count`; `test_look_alike_hosts_are_not_official` (`gov.example.com`, `example-gov.com`); `test_unanswered_sites_are_unknown`; `test_a_failed_ask_leaves_the_rules_and_a_note`; `test_project_files_only_has_no_score`; `test_every_finding_has_a_line_at_every_depth`; `test_references_list_the_site_type`; `test_a_finding_that_writes_its_own_score_does_not_replace_it`; `test_deck_ask_and_export_still_read_the_report`
+- [ ] **Step 2: Run to fail**
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run to pass**, then the whole research crate once
+- [ ] **Step 5: Commit** - `feat(research): score how well sources support each finding`
+
+### Task 12d: Source support in comparisons and trackers
+
+**Files:**
+- Modify: research `recipe/compare/{score,render,run}.rs`, `recipe/track/{snapshot,render,run}.rs`
+- Test: research `tests/test_recipe_support.rs`
+
+**Interfaces:**
+- Consumes: Task 12c
+- Produces: `Comparison.site_types` and `Snapshot.site_types: BTreeMap<String, SiteType>`, both `#[serde(default)]`; `pub fn cell_support(..)`, `option_support(..)` and `item_support(..)`, each returning `Option<Support>` or a mean
+
+- [ ] **Step 1: Write the failing tests**: `test_values_and_options_show_support`; `test_support_never_changes_the_ranking`; `test_a_makers_page_counts_more_for_a_number_than_for_a_judgement`; `test_a_conflicted_cell_scores_lower`; `test_newsletter_and_current_view_show_support`; `test_new_support_alone_is_no_change_and_no_alert`; `test_a_site_keeps_its_type_between_editions`; `test_files_without_site_types_still_load`; `test_one_extra_ask_a_run`
+- [ ] **Step 2: Run to fail**
+- [ ] **Step 3: Implement**
+- [ ] **Step 4: Run to pass**
+- [ ] **Step 5: Commit** - `feat(research): source support in comparisons and trackers`
+
 ---
 
 ## Stage D: Screens
@@ -726,7 +765,7 @@ pub fn research_review_decide(&mut self, name: &str, decision: ReviewDecision);
 - Consumes: `load_comparison`, `rank`, `newest_update`, `Edition`
 - Produces: `TAB_LABELS` becomes `fn tab_labels(kind: ResearchKind) -> Vec<&'static str>`; Report returns today's four in today's order
 
-- [ ] **Step 1: Write the failing tests**: `test_comparison_opens_on_its_tab`; `test_cell_shows_quote_and_link`; `test_conflict_cell_shows_every_value`; `test_changing_importance_reranks_without_a_model`; `test_reset_restores_saved_weights`; `test_editions_are_newest_first`; `test_export_writes_the_open_document`; `test_report_tabs_are_unchanged`; `test_unreadable_comparison_shows_an_error_and_the_report_tab_works`
+- [ ] **Step 1: Write the failing tests**: `test_comparison_opens_on_its_tab`; `test_cell_shows_quote_and_link`; `test_cell_and_option_show_source_support` (Task 12d); `test_conflict_cell_shows_every_value`; `test_changing_importance_reranks_without_a_model`; `test_reset_restores_saved_weights`; `test_editions_are_newest_first`; `test_export_writes_the_open_document`; `test_report_tabs_are_unchanged`; `test_unreadable_comparison_shows_an_error_and_the_report_tab_works`
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Implement** the layout of spec 9.4. Read files off the UI thread, as the Table tab does. Links open through the existing safe opener, http and https only.
 - [ ] **Step 4: Run to pass**

@@ -187,6 +187,61 @@ the new progress stages (section 9) by translating the events it already sends.
 `--type` left out means Report. With `--mode supervisor` or `--mode competitive`
 it means the old path, unchanged.
 
+### 6.1 Source support, for all three types
+
+Added on 2026-12-23 at the user's request. A score from 0 to 10 says how well the pages
+behind a statement back it. It does not say that the statement is true, so the name is
+"Source support", never "authenticity" or "accuracy". Code computes it: the same pages
+and site types always give the same score.
+
+`**Source support: 8/10.** 4 independent sites: 1 government, 2 news, 1 company. No conflicting source found.`
+
+**What counts**
+
+- Independent sites, not pages. Pages of one site count once. Pages with nearly the same
+  text (a press release that several sites carry) count once, as the best of their types.
+- Only a page that covers the statement. For a Report that is the existing overlap check
+  between a finding and the pages it cites. In the other two types every value has a quote.
+- Web pages only. A finding backed by project files alone has the line "Project files only"
+  and no score.
+
+**Site types and weights**
+
+| Type | Weight |
+|---|---|
+| Government, academic, standards body, peer-reviewed | 3 |
+| News, specialist publication | 2 |
+| Company or product maker | 1 |
+| Blog, forum, social, unknown | 0.5 |
+
+Rules in code settle the clear cases (`.gov`, `.edu`, DOI hosts, known standards bodies
+and forums). One model ask per run sorts the remaining sites into these types, from the
+site and page titles only. A site it does not answer for is unknown, and so are all of
+them when the ask fails or there is no model. The type is listed beside each source, so a
+wrong one can be seen.
+
+A maker's own page is the first source for its plain facts. It therefore has weight 2 for a
+comparison property that is a number (higher or lower is better) and for tracked details
+and endings. For report findings and properties that are judged it stays at 1.
+
+**The score** is `round(10 * (1 - exp(-sum / 5)))`, where `sum` adds the weights. One blog
+gives 1, one government site 5, three news sites 7. A conflict takes off 2, but not below 1.
+In a Report a conflict counts only when it is about something the finding itself says. In a
+comparison it is the cell's conflict mark. "No conflicting source found" is written only
+where conflicts were looked for.
+
+**Where it shows**
+
+| Type | Place |
+|---|---|
+| Report | A line under each finding's heading |
+| Comparison | Beside each value in the evidence section, and for each option the mean over its filled cells, in the ranking table |
+| Tracker | A line for each item in the current view, and for each added, changed and removed item in the newsletter |
+
+It never changes a comparison's ranking, and a new score alone is not a change in a
+tracker or an alert. A tracker keeps its site types in the snapshot, so that a site does not
+change type between editions.
+
 ## 7. Comparison
 
 ### 7.1 Stages
