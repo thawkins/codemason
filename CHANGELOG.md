@@ -44,6 +44,8 @@
 - A plugin whose command has the name of a built-in or of another plugin's
   command loads. It used to be refused whole, tools included; now only that
   command gets the longer name `/plugin:<id>:<name>`.
+- Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
+  spaces is refused, and reopening the dialog starts from an empty field.
 
 ### Changed
 
