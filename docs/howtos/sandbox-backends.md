@@ -93,7 +93,7 @@ implemented in `crates/codemason-app-core/src/app/slash.rs`
 | ---- | ----------- |
 | `/backend` | Open the switcher panel: the active backend and every registered backend's health. |
 | `/backend show` / `/backend list` | Alias of `/backend`. |
-| `/backend <kind>` | Switch directly to a backend *kind* (`local`, `docker`, `podman`, `remote`). Persists the bare kind label. |
+| `/backend <kind>` | Switch directly to a backend *kind* (`local`, `docker`, `podman`, `remote`). Keeps the active entry when it is of that kind, else takes the first `backends` entry of the kind. |
 | `/backend <id>` | Switch directly to a backend by its registered *id* (a `backends` entry, or an inline `execution_backend` descriptor). |
 | `/backend help` | Print the usage table. Read-only; changes no state. |
 
@@ -134,7 +134,7 @@ Health is computed from the config and the host, with a live probe only for
 
 ### 2.4 Persistence
 
-A successful switch writes `execution_backend: "<kind>"` into the user-global
+A successful switch writes `execution_backend` into the user-global
 config (or the explicit `--config <file>` in that mode; `persist_active_backend`
 / `backend_config_path`) using an atomic temp-file-then-rename update. It is
 never written to a project-local `.codemason/codemason.json`: a project file may
@@ -145,8 +145,19 @@ sessions sidebar, which are stored in your own database. The per-turn config cac
 the change takes effect on the **next** turn. After a switch the status bar shows
 `Backend:<kind>` in cyan.
 
-Because the persistence is by **kind label**, a descriptor-free switch such as
-`/backend docker` writes the bare label. To carry an image, workspace, URL, or
+The value written is the **kind label** when that alone selects the chosen entry:
+it resolves to the first `backends` entry of the kind. For any other entry it is
+the entry's **id** (`"sandbox"`, or `{"id": "docker"}` when the id is itself a
+kind label). An entry that no value can select, because it has no `id` of its
+own, is refused.
+
+A session of a project with its own backend stores only the kind
+(`sessions.execution_backend`), so a switch there cannot choose between entries
+of one kind. It uses the entry the global `execution_backend` selects when that
+is of the same kind, else the first entry of the kind. The reply warns when that
+is not the entry you picked.
+
+A descriptor-free switch such as `/backend docker` writes the bare label. To carry an image, workspace, URL, or
 key, declare a full descriptor in the `backends` array (or as an inline
 `execution_backend` object) and select it with `/backend <id>`.
 
@@ -544,8 +555,9 @@ with `Up`/`Down` and press `Enter` on `sandbox` - or select it in one step:
 /backend sandbox
 ```
 
-Either way, codemason persists the kind, `execution_backend: "podman"`, to the config
-file and the status bar now shows `Backend:podman`. The change applies to the **next** turn.
+Either way, codemason persists `execution_backend: "podman"` to the config file (the
+kind is enough while `sandbox` is the first Podman entry; otherwise it saves the id)
+and the status bar now shows `Backend:podman`. The change applies to the **next** turn.
 
 ### Step 6 - Run a turn and observe the sandbox
 

@@ -146,6 +146,11 @@
 - An automation's `backend` accepts the id of a `backends` entry too. A value that
   matches nothing fails the run and says so in the history; such a run used to
   work on the host, with no warning.
+- `/backend` can switch between two `backends` entries of the same kind. Picking
+  the second one used to select the first, or report that it was already active,
+  and the panel marked both as active. The entry's id is now saved when the kind
+  alone would select another entry. A session of a project with its own backend
+  still stores only the kind; the reply now warns when that uses another entry.
 - `execution_backend` accepts the id of a `backends` entry, as the docs said.
   Such a config used to run tools on the host instead of in that sandbox, with
   no warning. A value that matches nothing still runs them on the host, but now
