@@ -205,6 +205,9 @@ fn is_web_page(response: &reqwest::Response) -> bool {
 }
 
 /// Whether a `Content-Type` is that of a web page.
+///
+/// Stricter than what the tools read as HTML (`extractor::is_html`), because a
+/// web page in place of a rule file lifts every restriction.
 fn is_html(content_type: &str) -> bool {
     // Some servers send the header twice, which gives a list.
     let mut kinds = content_type.split([';', ',']).map(str::trim);
@@ -479,9 +482,10 @@ impl SiteVisit {
         lock(&self.0.html).clone()
     }
 
-    /// Keep `html` for [`Self::html`], when the answer is an HTML page.
+    /// Keep `html` for [`Self::html`], when the fetch tools read the answer as an
+    /// HTML page.
     pub(crate) fn keep_html(&self, status: u16, content_type: &str, html: &str) {
-        if (200..300).contains(&status) && is_html(content_type) {
+        if (200..300).contains(&status) && super::extractor::is_html(content_type) {
             *lock(&self.0.html) = Some(Arc::from(html));
         }
     }

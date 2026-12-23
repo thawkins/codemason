@@ -1037,7 +1037,10 @@ fn strip_noise_tags(html: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Check if a `Content-Type` header value indicates HTML content.
-fn is_html(content_type: &str) -> bool {
+///
+/// It is lenient: some servers send types that are not written as they should
+/// be, such as `text/html charset=utf-8`.
+pub(crate) fn is_html(content_type: &str) -> bool {
     let ct = content_type.to_ascii_lowercase();
     ct.contains("text/html") || ct.contains("application/xhtml")
 }

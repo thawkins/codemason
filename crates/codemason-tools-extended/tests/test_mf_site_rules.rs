@@ -802,6 +802,35 @@ async fn test_an_html_page_is_not_a_rule_file() {
     }
 }
 
+/// What the fetch tools read as HTML has its HTML kept for the page's date, also
+/// when the type is not written as it should be.
+#[tokio::test]
+async fn test_the_html_of_a_page_with_an_unusual_type_is_kept() {
+    let _env_lock = crate::global_env_lock();
+    for kind in [
+        "text/html charset=utf-8",
+        "application/xhtml",
+        "Text/HTML; charset=utf-8",
+    ] {
+        let page = Answer { kind, ..article() };
+        let site = Site::start(vec![("/page", page)]).await;
+        let (_dir, ctx) = ctx();
+        let url = site.url("/page");
+        let tools: [&dyn Tool; 2] = [&MfFetchTool, &WebFetchTool];
+        for tool in tools {
+            let visit = rules(&[]).visit(false, FetchSlot::alone());
+            let read = visit.scope(tool.execute(json!({ "url": url }), &ctx));
+            read.await.unwrap();
+            let html = visit.html().unwrap_or_default();
+            assert!(
+                html.contains("<title>A page</title>"),
+                "{} {kind}",
+                tool.name()
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_what_is_past_the_size_limit_is_ignored() {
     let _env_lock = crate::global_env_lock();
