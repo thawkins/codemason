@@ -108,7 +108,8 @@ pub const CREATE: &str = "Create";
 /// Shown while files are read.
 pub const READING: &str = "Reading...";
 
-/// The least width of the pane, in points, at which its regions are side by side.
+/// The least width inside the margins of the pane, in points, at which its
+/// regions are side by side.
 const WIDE: f32 = 760.0;
 
 /// The width of the palette and the step list, and of the settings, beside the

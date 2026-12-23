@@ -7842,7 +7842,8 @@ id (lowercase letters, digits, `-`, `_`); a cycle; duplicate links; no steps;
 `repeat.from` not before the check; `max_attempts` outside 2 to 10; a link from
 inside a loop to a step outside it other than from its check; overlapping loops.
 A warning is shown when two steps can run in parallel and both can change files,
-because all steps share one working folder.
+because all steps share one working folder, and when a prompt, command or message
+is empty.
 
 ### 19H.4 Commands
 
@@ -7888,11 +7889,14 @@ Closing the application interrupts its runs.
   still apply to them. Starting a workflow is the consent, which is why `run`
   lists the agents and commands first. Read the file before running it.
 - **Command steps** are judged as a `Bash` call of the default agent. In the app
-  they ask the person like any command, so a program on the built-in safe list
-  (`docs/howtos/bash.md`, layer 1) runs without a question. On the command line
-  nothing ever asks: a command fails its step at once, naming the command,
-  unless a permission rule or `--yes` allows it. `--yes` and YOLO skip the
-  general deny rules, but the deny rules of the default agent
+  they ask the person like any command, so programs on the built-in safe list
+  (`docs/howtos/bash.md`, layer 1) run without a question. That list also has
+  `cp`, `mv`, `mkdir` and `touch`, which change files. A command joined with
+  `&&`, `||`, `;`, `|`, `&` or a newline is judged part by part, and every part
+  must be on the list. A part with `>`, `<`, a backtick or `$(` never counts as
+  safe. On the command line nothing ever asks: a command fails its step at once,
+  naming the command, unless a permission rule or `--yes` allows it. `--yes` and
+  YOLO skip the general deny rules, but the deny rules of the default agent
   (`agent.<name>.permission`) still hold. A program on the safe list also skips
   the general deny rules. An approval by a hook or the security analyzer does
   not count.
@@ -8008,14 +8012,21 @@ and the help and the parameter hint name it.
 
 **Opening.** Without an open file the side says `No active workflow`, lists the
 workflows found from the focused session's folder, and has a field for the name of a
-new one. `new` refuses a name whose file exists already in the project's workflows
-folder. One workflow is open at a time. `Close` closes the file, not the tab.
+new one. One workflow is open at a time: while one is, `/workflow edit` without a name
+and `Edit Workflow` show that one and no list. `Close` or `/workflow edit <name>` leads
+to another. `Close` closes the file, not the tab.
+
+A new workflow is saved in the nearest `.codemason/workflows` at or above the focused
+session's folder; without one, that folder is made in the session's folder. `new` refuses
+a name whose file exists already there. It does not look in the user config folder, so
+the new file can hide a user file of the same name (19H.1).
 
 **Layout.** From top to bottom: the name, the switch and `Close`; the count of problems
 and `Unsaved changes`; `Undo edit`, `Redo edit`, `Arrange`, `Fit`, `Save` and `Run`; then
-the buttons that add a step, the step list, the graph and the settings. In a pane of 760 points or
-more these last ones are side by side, in a narrower one they are stacked. When `Save` or
-`Run` is not available, the reason is written below them.
+the buttons that add a step, the step list, the graph and the settings. In a pane of
+776 points or more (760 inside its margins) these last ones are side by side, in a
+narrower one they are stacked. When `Save` or `Run` is not available, the reason is
+written below them.
 
 **Editing**
 
@@ -8046,6 +8057,7 @@ exactly the intended workflow, or the edit is refused.
 | `Delete`, `Backspace` | Step list, card | Delete the selected step or link |
 | `Alt` + arrow | Step list, card | Move the card by 20 points |
 | Arrows, `Home`, `End` | Step list | Select a step |
+| Arrows | Card | Go to the nearest card in that direction |
 
 On macOS `Cmd` takes the place of `Ctrl`. The keys work while the editor has the
 keyboard, and no key typed there reaches the prompt. Every action can be done without a
@@ -8054,28 +8066,32 @@ mouse.
 **Problems.** The checks of `run` are made after every change. A problem is shown on its
 step, in full in the settings, and in the count. A workflow with errors can be saved, but
 not run; a warning blocks neither. A field that cannot be stored yet, such as a timeout
-that is not a number, blocks both.
+that is not a number, blocks both. If the `name` in the file is not the file name, which
+is an error, the settings of the workflow have the button `Use the file name`, which
+corrects it.
 
 **Saving.** The file is replaced in one operation and keeps its permissions. A read-only
-file is refused, and so is a link that leads out of its workflows folder. If the file is
-no longer the one that was opened or last saved, nothing is written and a dialog shows
-the difference (`-` in the file, `+` in the editor) with `Load from disk`, `Overwrite`
-and `Cancel`; for a deleted file there is nothing to load. Closing, opening another
-workflow and quitting ask first when there are unsaved changes: `Save`, `Discard` or
-`Cancel`.
+file is refused, and so is a link that leads nowhere or out of its workflows folder. In
+a project a file that is any link is refused when `.codemason` or `workflows` is a link
+too. If the file is no longer the one that was opened or last saved, nothing is written
+and a dialog shows the difference (`-` in the file, `+` in the editor) with `Load from
+disk`, `Overwrite` and `Cancel`; for a deleted file there is nothing to load. Closing,
+opening another workflow and quitting ask first when there are unsaved changes: `Save`,
+`Discard` or `Cancel`.
 
 **Running.** `Run` needs a saved workflow without errors, and the focused session's
 folder must find this same file under this name. A dialog, `Start this workflow?`, asks
 for the inputs, lists every step with its agent, or its full command or message, and then
-the warnings. It does not show the prompts of agents. Hidden characters are written out there, so that a command cannot look like
-another one. Only `Start` starts the run; Enter in an input field does not. What starts
-is exactly the text on screen: if the file has changed on disk, the question above is
-asked instead. The run is then shown on the `Run` side.
+the warnings. It does not show the prompts of agents. Hidden characters are written out
+there, so that a command cannot look like another one. Only `Start` starts the run; Enter
+in an input field does not. What starts is exactly the text on screen: if the file has
+changed on disk, the question above is asked instead. The run is then shown on the `Run`
+side.
 
 **Limits**
 
 - Unsaved changes are lost without a question when the app cannot ask: a crash, Ctrl+C
-  in the terminal it was started from, or a stop signal.
+  in the terminal it was started from, a stop signal, or the system logging out.
 - A file that is not valid workflow JSON cannot be edited; the error and the path are
   shown.
 - A workflow file cannot be renamed, copied or deleted here, and a run that has started

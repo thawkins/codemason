@@ -3242,12 +3242,17 @@ again every 3 seconds. Two limits:
 ```
 /workflow new release-check       # a new one; nothing is written until you save
 /workflow edit build-and-review   # one that exists
-/workflow edit                    # choose one from a list
+/workflow edit                    # the open one, or a list to choose from
 ```
 
 These work while the model is answering. `Edit Workflow` in the command palette does the
-same as the last one. The completion of `/workflow` does not offer `edit`; type it in full.
-All of them open the `Edit` side of the Workflow tab.
+same as the last one. While a workflow is open, both show that one; press `Close` or type
+`/workflow edit <name>` for another. The completion of `/workflow` does not offer `edit`;
+type it in full. All of them open the `Edit` side of the Workflow tab.
+
+A new workflow is saved in the project's `.codemason/workflows`, which is made in the
+session's folder if there is none. It hides a workflow of the same name in the user
+config folder.
 
 1. Add steps with `Add agent`, `Add command`, `Add check` and `Add approval`.
 2. Select a step and fill in its settings. With nothing selected you see the
@@ -3256,24 +3261,27 @@ All of them open the `Edit` side of the Workflow tab.
    `Go to` in the settings and press `Add link`.
 4. Press `Save`. Only what you changed is changed in the file.
 5. Press `Run`. A question shows the inputs, every step with its agent or its full
-   command, and the warnings. Nothing starts until you press `Start`.
+   command, and the warnings. It leaves out the prompts of the agents; read those in the
+   settings. Nothing starts until you press `Start`.
 
 If `Save` or `Run` is not available, the reason is written below the buttons. A workflow
-with errors can be saved, but not run.
+with errors can be saved, but not run. If you copied a file by hand and its `name` is
+wrong, press `Use the file name` in the settings of the workflow.
 
 | Key in the editor (macOS: `Cmd` for `Ctrl`) | Does |
 | --- | --- |
 | `Ctrl+S` | Save |
 | `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` | Undo / redo |
 | Arrows, `Home`, `End` in the step list | Select a step |
+| Arrows on a card | Go to the nearest card in that direction |
 | `Alt` + arrow, on the step list or a card | Move the card |
 | `Delete` or `Backspace`, on the step list or a card | Delete the selected step or link |
 
 - **Someone else changed the file?** Nothing is written. You see the difference and
   choose `Load from disk`, `Overwrite` or `Cancel`.
 - **Unsaved changes?** Closing the workflow, opening another one and quitting ask first.
-  Ctrl+C in the terminal that started the app, a stop signal and a crash cannot ask, so
-  the changes are lost.
+  Ctrl+C in the terminal that started the app, a stop signal, logging out of the system
+  and a crash cannot ask, so the changes are lost.
 - **Not in the editor:** a dry run, drafting by an agent, renaming, copying or deleting
   a workflow file, changing a run that has started, and opening a file that is not valid
   workflow JSON.
@@ -3283,8 +3291,11 @@ Read this before you start:
 - **Agent steps can edit files and run commands without asking.** They follow
   the rule for sub-agents (`docs/howtos/permissions.md`, 7.3); deny rules still
   apply. Starting a workflow is your consent, so read the file first.
-- **Command steps ask you in the app**, except for programs on the built-in safe list,
-  such as `echo` and `ls` (`docs/howtos/bash.md`). In a shell they cannot ask: the step
+- **Command steps ask you in the app**, except for programs on the built-in safe list
+  (`docs/howtos/bash.md`). Besides `echo` and `ls` it has `cp`, `mv`, `mkdir` and
+  `touch`, so **these change files without a question**. In a command joined with `&&`,
+  `;` or `|`, every part must be on the list. A part with `>`, `<`, a backtick or `$(`
+  never counts as safe. In a shell command steps cannot ask: the step
   fails at once unless a permission rule allows the command or you pass
   `--yes`. `--yes` is not remembered; pass it on each `run`, `resume`,
   `approve` and `reject`.

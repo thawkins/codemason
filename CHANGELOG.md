@@ -26,7 +26,8 @@
   the problems found, and undo and redo. A save changes only the edited part of the file.
   If the file has changed on disk, the editor shows the difference and asks. `Run` lists
   the inputs, steps and warnings and starts nothing until you press `Start`. Closing,
-  opening another workflow and quitting ask first when there are unsaved changes. See
+  opening another workflow and quitting ask first when there are unsaved changes. An empty
+  prompt, command or message is now a warning, also in `validate` and `run`. See
   SPEC.md section 19H.8 and the Workflows section of QUICKSTART.md.
 - Transcript and Workflow are two tabs above the prompt. `Alt+1` and `Alt+2`
   (`Cmd+1` and `Cmd+2` on macOS) go to one and give it the keyboard. The live view
