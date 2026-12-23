@@ -1595,6 +1595,10 @@ fn opening_does_not_take_the_keyboard_from_someone_who_went_on() {
         "same frame",
         "types",
         "erases",
+        "Left",
+        "Right",
+        "Home",
+        "End",
         "clicks",
         "focuses",
         "sidebar",
@@ -1626,6 +1630,10 @@ fn opening_does_not_take_the_keyboard_from_someone_who_went_on() {
                 rig.harness.input_mut().events.push(Event::Text("x".into()));
                 rig.push(&[(Modifiers::NONE, Key::Backspace)]);
             }
+            "Left" => rig.push(&[(Modifiers::NONE, Key::ArrowLeft)]),
+            "Right" => rig.push(&[(Modifiers::NONE, Key::ArrowRight)]),
+            "Home" => rig.push(&[(Modifiers::NONE, Key::Home)]),
+            "End" => rig.push(&[(Modifiers::NONE, Key::End)]),
             "clicks" => {
                 let at = rig.node_rect(Role::Log, "Messages").center();
                 rig.push_click(at);

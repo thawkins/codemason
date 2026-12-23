@@ -217,12 +217,13 @@ fn take_request(ctx: &egui::Context, app: &App, is_covered: bool, is_elsewhere: 
     false
 }
 
-/// Whether this frame has input that changes the prompt, or a Tab.
+/// Whether this frame has input that changes the prompt or moves its caret, or a
+/// Tab.
 fn goes_on_in_prompt(ctx: &egui::Context, app: &App) -> bool {
     ctx.input(|i| {
         i.events.iter().any(|event| match event {
             Event::Key {
-                key: Key::Tab,
+                key: Key::Tab | Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End,
                 pressed: true,
                 ..
             } => true,
