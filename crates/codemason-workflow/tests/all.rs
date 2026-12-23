@@ -8,6 +8,8 @@
 mod test_layout;
 #[path = "test_model.rs"]
 mod test_model;
+#[path = "test_splice.rs"]
+mod test_splice;
 #[path = "test_state.rs"]
 mod test_state;
 #[path = "test_template.rs"]
