@@ -25,6 +25,7 @@ use egui::{Event, Id, Key, Response};
 use super::super::keyboard_owner;
 use super::super::prompt::prompt_id;
 use crate::keys::to_key_input;
+use crate::metrics::space;
 
 /// What takes the focus when the tab has the keyboard, but no control has.
 #[derive(Debug, Clone, Copy)]
@@ -88,7 +89,8 @@ pub(in crate::panels) fn takes_keyboard(ui: &egui::Ui, control: &Response) {
         keyboard_owner::register_all_keys(ui.ctx(), control.id);
     }
     if control.gained_focus() {
-        control.scroll_to_me(None);
+        // With the focus ring and the label on the edge of a field.
+        ui.scroll_to_rect(control.rect.expand(space::SM), None);
     }
 }
 

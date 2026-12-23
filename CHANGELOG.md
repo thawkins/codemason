@@ -89,6 +89,7 @@
   the work had ended. It now returns to `ready`.
 - `Enter` on a focused divider between two panes sent the prompt's draft. It now
   does nothing; the arrow keys still move the divider.
+- The ring around a select with the keyboard cut its label in half.
 - A click on the research chip whose session is gone now says so in the status line.
 - A sub-agent whose caller was stopped or crashed, such as the agent of a
   cancelled workflow step, stayed listed as running until the app was closed. It

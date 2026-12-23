@@ -1311,6 +1311,7 @@ impl Shell {
             PaneId::Workflow => workflow_title.clone(),
             other => other.label().to_string(),
         };
+        let dock_layer = ui.layer_id();
         let mut content =
             crate::dock_tabs::TabTitles::new(&title, |ui: &mut egui::Ui, pane: &PaneId| {
                 // The strip is the tab row above the body craft-ui gives the
@@ -1362,7 +1363,16 @@ impl Shell {
                     PaneId::Autofix => autofix_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
-                    PaneId::Workflow => workflow_tab::workflow_tab_ui(ui, app, palette),
+                    PaneId::Workflow => {
+                        // What a field clears its border with, behind its label.
+                        let surface = if ui.layer_id() == dock_layer {
+                            palette.m3.surface_container_low
+                        } else {
+                            palette.m3.surface_container_high
+                        };
+                        ui.visuals_mut().panel_fill = crate::palette::rgb(surface);
+                        workflow_tab::workflow_tab_ui(ui, app, palette);
+                    }
                 }
             });
         let mut area = DockArea::new(egui::Id::unique("codemason_dock"));

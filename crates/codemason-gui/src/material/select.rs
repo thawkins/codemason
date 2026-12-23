@@ -24,7 +24,8 @@ use egui::{CornerRadius, Id, Rect, Response, Role, Sense, Stroke, StrokeKind, Ve
 use super::menu::{menu_frame, menu_item, menu_item_selected};
 use super::text_field::HEIGHT;
 use super::{
-    content_colour, elided_galley, icon_galley, paint_focus_ring, paint_state_layer, text_galley,
+    FOCUS_RING_GAP, FOCUS_RING_WIDTH, content_colour, elided_galley, icon_galley, paint_focus_ring,
+    paint_state_layer, text_galley,
 };
 use crate::icons::Icon;
 use crate::metrics::radius;
@@ -202,6 +203,8 @@ fn paint_field(
         Stroke::new(border_width, accent),
         StrokeKind::Inside,
     );
+    // Under the label, which the ring would cut in half.
+    paint_focus_ring(ui, response, corner(), palette);
     // A select always carries a value, so its label always floats.
     let small = text_galley(
         ui,
@@ -210,10 +213,13 @@ fn paint_field(
         label_colour,
     );
     let pos = egui::pos2(rect.left() + PADDING, rect.top() - small.size().y / 2.0);
-    let gap = Rect::from_min_size(
+    let mut gap = Rect::from_min_size(
         egui::pos2(pos.x - LABEL_GAP, rect.top() - border_width),
         Vec2::new(LABEL_GAP.mul_add(2.0, small.size().x), 2.0 * border_width),
     );
+    if response.has_focus() {
+        gap.min.y = rect.top() - FOCUS_RING_GAP - FOCUS_RING_WIDTH;
+    }
     ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
     ui.painter().galley(pos, small, label_colour);
     let chevron = icon_galley(ui, Icon::ChevronDown, CHEVRON_SIZE, label_colour);
@@ -239,5 +245,4 @@ fn paint_field(
         value,
         on_surface,
     );
-    paint_focus_ring(ui, response, corner(), palette);
 }

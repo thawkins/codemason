@@ -949,6 +949,22 @@ fn the_switch_and_close_do_not_jump() {
     }
 }
 
+/// Its label stands on its upper edge, and the focus ring around it.
+#[test]
+fn a_field_that_is_reached_by_keyboard_is_whole() {
+    let mut rig = rig_with(NARROW, Platform::Linux, None);
+    rig.store_run("run-a");
+    rig.open_run("run-a");
+    let at_the_top = rig.rect(Role::ComboBox, RUN_LABEL).top();
+    rig.tab_to(Role::MultilineTextInput, NOTE_LABEL);
+    rig.harness.run_steps(30);
+    assert!(rig.rect(Role::ComboBox, RUN_LABEL).top() < at_the_top - 50.0);
+    rig.tab_to(Role::ComboBox, RUN_LABEL);
+    rig.harness.run_steps(30);
+    let top = rig.rect(Role::ComboBox, RUN_LABEL).top();
+    assert!(at_the_top - top < 2.0, "{at_the_top} {top}");
+}
+
 #[test]
 fn no_active_workflow_is_said_in_the_middle() {
     assert_eq!(NO_ACTIVE_WORKFLOW, "No active workflow");

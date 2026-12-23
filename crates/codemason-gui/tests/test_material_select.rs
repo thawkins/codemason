@@ -118,3 +118,42 @@ fn test_material_select_cuts_a_long_value_before_the_chevron() {
     assert!(value.right() < field.rect().right() - 30.0, "{value}");
     assert_eq!(field.accesskit_node().value().as_deref(), Some(long));
 }
+
+/// The focus ring goes around the field, but not through its label.
+#[test]
+fn test_material_select_draws_its_whole_label_over_the_focus_ring() {
+    let palette = support_material::palette();
+    let ring = codemason_gui::palette::rgb(palette.m3.secondary);
+    let mut harness = rig(1);
+    harness.get_by_role_and_label(Role::ComboBox, LABEL).focus();
+    harness.run();
+    let output = harness.output();
+    let shapes: Vec<&egui::Shape> = output.shapes.iter().map(|shape| &shape.shape).collect();
+    let is_ring = |shape: &&egui::Shape| match shape {
+        egui::Shape::Rect(rect) => rect.stroke.color == ring && rect.stroke.width > 0.0,
+        _ => false,
+    };
+    let ring_at = shapes.iter().position(is_ring).expect("the focus ring");
+    let ring_top = shapes[ring_at].visual_bounding_rect().top();
+    let label = shapes
+        .iter()
+        .position(|shape| matches!(shape, egui::Shape::Text(text) if text.galley.text() == LABEL))
+        .expect("the label");
+    let text = shapes[label].visual_bounding_rect();
+    assert!(
+        text.top() < ring_top + 3.0,
+        "they meet: {text:?} {ring_top}"
+    );
+    // Between the two: what clears the ring behind the label.
+    assert!(ring_at < label, "the label is drawn over the ring");
+    let is_cleared = shapes[ring_at + 1..label].iter().any(|shape| match shape {
+        egui::Shape::Rect(rect) => {
+            rect.fill.is_opaque()
+                && rect.rect.top() <= ring_top
+                && rect.rect.left() <= text.left()
+                && rect.rect.right() >= text.right()
+        }
+        _ => false,
+    });
+    assert!(is_cleared, "the ring is cut where the label is");
+}
