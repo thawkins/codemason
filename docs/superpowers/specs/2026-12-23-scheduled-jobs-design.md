@@ -1,36 +1,36 @@
-# Scheduled Jobs: One Engine for Cron and Automations - Design
+# Scheduled Jobs - Design
 
 Date: 2026-12-23
 Status: draft, waiting for approval.
 
 Decided by the user on 2026-12-23:
 
-- One engine for cron events and automations.
-- One interface. What only the automation commands offer moves into it.
-- The name is "Scheduled", because "cron" is too technical a term.
-- No backward compatibility, and no old interface names kept.
-- Existing cron jobs are dropped, not moved, and their sessions are deleted. One user
-  has one job.
+- One engine and one interface for every job that runs an agent on a schedule.
+- The name is "Scheduled" everywhere.
+- No backward compatibility, and no old names kept.
+- Existing jobs are dropped, and their sessions are deleted. One user has one job.
 
 ## Intent
 
-Cron events and automations both run an agent on a schedule, with the same
-schedule grammar, but through two schedulers, two stores, two histories, two ways of
+Codemason has two separate features that run an agent on a schedule. They share a
+schedule grammar, but have two schedulers, two stores, two histories, two ways of
 starting an agent and two interfaces. Fixes made in one are missing in the other.
-This design replaces both with **scheduled jobs**, so that a job runs once, on time,
-in the right project, whichever window or server is open. It is also the base that
-lets a trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
+**Scheduled jobs** replace both, so that a job runs once, on time, in the right
+project, whichever window or server is open. They are also the base that lets a
+trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
+
+The old features are named only in "What is removed", at the end.
 
 ## Problems it removes
 
 | Today | Cause |
 | --- | --- |
-| Two windows, or a window and a server, can both start one job | Cron reads due events and advances them in separate steps; automation timers are private to each process |
-| `every 24h` never fires if the app restarts daily | Automation due times are kept in memory only |
-| A cron event runs in whichever project is open | `cron_events` has no folder |
+| Two windows, or a window and a server, can both start one job | Reading a due job and advancing it are separate steps, or its timer is private to each process |
+| `every 24h` may never fire if the app restarts daily | Some due times are kept in memory only |
+| A job can run in whichever project is open | Its folder is not stored |
 | A webhook, manual or HTTP run is invisible to the scheduler | Each call builds its own service with its own "running" map |
-| `cdmn automation run` records a failed run and starts nothing | That command has no session processor |
-| `/cron log` says `success` when a run merely started | The log line is written at launch |
+| Running a job from the shell records a failure and starts nothing | That command has no session processor |
+| The log says `success` when a run merely started | The log line is written at launch |
 
 ## Goals
 
@@ -53,7 +53,7 @@ lets a trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
 - An agent, or a project's config, gaining the power to add a webhook, a
   notification target or a token name.
 - A job running twice because two processes were open.
-- The upgrade deleting any session other than those of old cron and automation runs.
+- The upgrade deleting any session other than those of old scheduled runs.
 
 ## Approaches considered
 
@@ -71,40 +71,23 @@ are read from the user-global config only. Agents can create app jobs.
 
 ## Names
 
-| Today | New |
+| Where | Name |
 | --- | --- |
-| `/cron`, `/automation` | `/scheduled` |
-| `cdmn automation` | `cdmn scheduled` |
-| Cron button and dialog | **Scheduled** |
-| `cron_add`, `cron_remove`, `cron_list`, `cron_enable`, `cron_disable` | `scheduled_add`, `scheduled_remove`, `scheduled_list`, `scheduled_enable`, `scheduled_disable` |
-| Permissions `cron:read`, `cron:write` | `scheduled:read`, `scheduled:write` |
-| Config block `automation`, with its `automations` list | `scheduled`, with a `jobs` list |
-| `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` | `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` |
-| Session kind `cron` (listed in the Sessions pane) | `scheduled` |
-| Session kind `automation` (not listed) | `scheduled_run` |
-| Archive file `cron_jobs.json` | `scheduled_jobs.json` |
-| Tables `cron_events`, `automation_runs` | `scheduled_jobs`, `scheduled_runs` |
-
-The old names are removed: an old command is an unknown command. No text a user reads
-says "cron" or "automation" for this feature, and neither does the code.
-
-**One exception:** webhooks keep the path `POST /auto/{id}`. It is not part of the
-interface, and it is entered by hand in outside services such as GitHub, so a new path
-would only break them.
-
-**Three effects to state clearly in the changelog:**
-
-- Existing cron jobs, their run history and the sessions of old cron and automation runs
-  are deleted. Jobs must be created again, including scheduled research updates.
-- A saved permission rule for `cron:write` or `cron_add` no longer matches. A user who
-  **denied** it must add the rule again under the new name.
-- An `automation` block in the config is ignored until it is renamed. The project
-  config is refused a `scheduled` block, as it is refused `automation` today.
+| App command | `/scheduled` |
+| Shell command | `cdmn scheduled` |
+| Ribbon button and dialog | **Scheduled** |
+| Agent tools | `scheduled_add`, `scheduled_remove`, `scheduled_list`, `scheduled_enable`, `scheduled_disable` |
+| Permissions | `scheduled:read`, `scheduled:write` |
+| Config block | `scheduled`, with a `jobs` list; refused in a project config |
+| HTTP routes | `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` |
+| Webhook | `POST /scheduled/{id}/webhook`, signed as webhooks are today |
+| Session kinds | `scheduled` for an app job, `scheduled_run` for a run of a config job |
+| Archive file | `scheduled_jobs.json` |
+| Tables | `scheduled_jobs`, `scheduled_timers`, `scheduled_runs` |
 
 ## The parts
 
-All in a new module `crates/codemason-agent/src/scheduled/`. It replaces the
-scheduler in `app-core/src/app/cron.rs` and the service in `automation/mod.rs`.
+All in a new module `crates/codemason-agent/src/scheduled/`.
 
 | Part | Does |
 | --- | --- |
@@ -145,17 +128,11 @@ Loop state is stored inside the job's folder.
 
 | Table | Holds |
 | --- | --- |
-| `scheduled_jobs` | App jobs: the columns of `cron_events` plus `directory` |
+| `scheduled_jobs` | App jobs: `id`, `agent`, `schedule`, `prompt`, `directory`, session, enabled, stateful and reset options, `next_due`, last run and creation time |
 | `scheduled_timers` | Config jobs: `id`, `directory` (empty for a one-shot), `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
 | `scheduled_runs` | Runs of both: job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (why it failed or was skipped), `owner`, `heartbeat_ms`, `suspended` |
 
-**Old data.** The upgrade drops `cron_events` and `automation_runs` with their
-contents. It deletes every session of kind `cron` or `automation`, archived ones
-included, with its messages and the sub-agent sessions under it, by the same rules as
-deleting a session by hand. No other session is touched. Log and loop-state files on
-disk are left alone.
-
-The two new kinds stay separate on purpose. An app job has one session, which belongs
+The two session kinds stay separate on purpose. An app job has one session, which belongs
 in the Sessions pane. A config job gets a new one per run, which would flood it.
 
 A config job's schedule is parsed when its timer row is created or its text changes,
@@ -270,7 +247,7 @@ dialog, cover jobs from either source.
 | --- | --- |
 | Source | `app` or `config` |
 | Folder | In every list; lists cover all projects |
-| Webhook trigger | `Runs on webhook /auto/<id>` in place of a schedule, with a warning when its secret is not set |
+| Webhook trigger | `Runs on webhook /scheduled/<id>/webhook` in place of a schedule, with a warning when its secret is not set |
 | Execution backend | When it is not `local` |
 | Notifications | The kinds, such as `slack` |
 | Config jobs switched off | `Off in config` |
@@ -310,21 +287,18 @@ only. `scheduled.scheduler_tick_secs` (default 30) sets the engine's tick.
 
 Three pull requests, each complete and releasable:
 
-1. **Engine and config jobs.** `scheduled/`, `scheduled_timers` and `scheduled_runs`;
-   automations run on the engine in the app, the server and the routes. Cron keeps its
-   own loop.
+1. **Engine and config jobs.** `scheduled/`, `scheduled_timers` and `scheduled_runs`.
+   Config jobs run on the engine in the app, the server and the routes.
 2. **App jobs.** `scheduled_jobs`, with creating, Run now and research updates on the
-   engine, and app jobs under `cdmn serve`. `cron_events` and its sessions are deleted. The old loop, its
-   completion monitor and the JSONL log are deleted.
-3. **Names and interface.** Everything in "Names" and "The interface". The old commands,
-   routes, tools and config block are deleted.
+   engine, and app jobs under `cdmn serve`.
+3. **Names and interface.** Everything in "Names" and "The interface".
 
-Pull requests 1 and 2 each raise the schema version. The third should follow in the
-same release, so that users meet the renames once.
+Each deletes the old code and data it replaces. Pull requests 1 and 2 each raise the
+schema version. The third should follow in the same release, so that users meet the
+new names once.
 
-Each updates SPEC.md (16A, 19F), QUICKSTART.md, the command pages and CHANGELOG.md. The
-third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` with one
-`scheduled.md`.
+Each updates SPEC.md (16A, 19F), QUICKSTART.md, the command pages and CHANGELOG.md.
+The third adds one command page, `docs/howtos/slashcommands/scheduled.md`.
 
 ## Tests that must exist
 
@@ -346,9 +320,10 @@ third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` wit
 - Every row of the "Shown for a job" table, in the commands and in the dialog.
 - Pause and delete of a config job are refused; a shared id needs its prefix.
 - No secret value appears in any list, detail or log.
-- A guard finds no user-visible "cron" or "automation" for this feature.
-- Existing cron and automation tests that check behaviour this design keeps are ported
-  with their assertions. The ones dropped are named in the pull request.
+- A guard finds none of the names in "What is removed" in the code or the interface,
+  except in the database upgrade steps, which must name what they delete.
+- Existing tests of behaviour this design keeps are ported with their assertions. The
+  ones dropped are named in the pull request.
 
 ## My calls, not yet confirmed by you
 
@@ -358,10 +333,38 @@ third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` wit
 4. A cut-off reply counts as an error.
 5. A one-shot config job without a `directory` runs once overall, not per project.
 6. Config jobs can be run and inspected in the interface, but not paused or deleted.
-7. Webhooks keep the path `/auto/{id}`.
+7. The webhook path changes too, so any webhook set up outside must be given the new one.
 
 ## Left to the builder
 
 Names of types and functions, how a run waits for its agent to end (it must get the
 final status and full reply even after the task list is cleaned), log wording, and how
 the old modules' helpers are split between files.
+
+## What is removed
+
+The only place the old names appear. No alias, redirect or message replaces them.
+
+| Kind | Removed |
+| --- | --- |
+| Commands | `/cron`, `/automation`, `cdmn automation` |
+| Interface | The Cron button and dialog |
+| Agent tools and permissions | `cron_*`, `cron:read`, `cron:write` |
+| Config | The `automation` block |
+| HTTP | `/automation...`, `/auto/{id}` |
+| Tables, with their contents | `cron_events`, `automation_runs` |
+| Session kinds, with their sessions | `cron`, `automation` |
+| Archive and logs | `cron_jobs.json` is no longer read, JSONL run logs no longer written |
+| Code | `app-core/src/app/cron.rs`, `agent/src/automation/`, `agent/src/tool/cron.rs` and their helpers |
+| Command pages | `cron.md`, `automation.md` |
+
+The sessions are deleted with their messages and the sub-agent sessions under them,
+archived ones included, by the same rules as deleting a session by hand. No other
+session is touched. Log and loop-state files already on disk are left alone.
+
+The changelog must say that:
+
+- Old jobs, their history and their sessions are deleted. Jobs must be created again,
+  including scheduled research updates.
+- Permission rules, the config block and webhook addresses must be entered again under
+  the new names. A **deny** rule under an old name no longer protects anything.
