@@ -224,6 +224,56 @@ async fn webhook_ingress_enqueues_a_run() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
+async fn webhook_run_with_an_unknown_backend_is_recorded_as_failed() {
+    // FR-031, FR-033: the sender gets the usual 202, and the run history says
+    // that the run was refused rather than moved to the host.
+    let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
+    let state = automation_state("tok");
+    if let Some(automation) = state.config.write().await.automation.as_mut() {
+        automation.automations[0].backend = Some("dokcer".to_string());
+    }
+    let app = router(state);
+    let accepted = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auto/on-issue")
+                .header("Authorization", format!("Bearer {WEBHOOK_SECRET}"))
+                .body(Body::from(WEBHOOK_BODY))
+                .unwrap(),
+        )
+        .await
+        .expect("oneshot");
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+
+    let mut run = serde_json::Value::Null;
+    for _ in 0..200 {
+        let history = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/automation/runs/on-issue")
+                    .header("Authorization", "Bearer tok")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("oneshot");
+        run = body_json(history).await[0].clone();
+        if !run["outcome"].is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(run["outcome"], "error", "run: {run}");
+    let output = run["output_ref"].as_str().expect("output reference");
+    let text = std::fs::read_to_string(output).expect("the output file explains the failure");
+    assert!(text.contains("`dokcer`"), "output: {text}");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn webhook_ingress_accepts_a_valid_hmac_signature() {
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let signature = format!("sha256={WEBHOOK_BODY_HMAC}");

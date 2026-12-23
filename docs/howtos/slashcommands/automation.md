@@ -63,6 +63,19 @@ Dispatch targets name the environment variable their credential is read from
 are `slack`, `github`, `linear`, `notion`, and `webhook` (a generic JSON POST).
 A target with no `url` is inert.
 
+## Backend
+
+`backend` is one of:
+
+- a kind: `local` (the default), `docker`, `podman` or `remote`. The first entry
+  of that kind in `backends` supplies the image, workspace, URL and key.
+- the `id` of an entry in `backends`, to choose between several of one kind.
+
+Any other value, such as a typo, fails every run of that automation before a tool
+runs; the run never moves to the host. The outcome is `error`, and the run's output
+file (`log/automation/<run-id>.md`) and the log name the value. A webhook sender still
+gets `202`, because the run is accepted before its backend is resolved.
+
 ## Subcommands
 
 | Subcommand | Description |

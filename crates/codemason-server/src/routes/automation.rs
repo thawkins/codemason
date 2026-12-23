@@ -31,7 +31,9 @@ use axum::{
 use chrono::Utc;
 use serde_json::{Value, json};
 
-use codemason_agent::automation::{AutomationService, backend_descriptor, compute_next_due};
+use codemason_agent::automation::{
+    AutomationError, AutomationService, backend_descriptor, compute_next_due,
+};
 
 use super::{
     AppState, bearer_token, check_rate_limit, constant_time_eq, error_response,
@@ -91,11 +93,14 @@ async fn service(state: &AppState) -> AutomationService {
 
 /// A backend-config descriptor for a backend label (FR-033). Exposed for
 /// diagnostics and tests.
-#[must_use]
+///
+/// # Errors
+///
+/// As [`backend_descriptor`]: the label selects no usable backend.
 pub fn descriptor_for(
     config: &codemason_config::Config,
     label: &str,
-) -> codemason_config::BackendConfig {
+) -> Result<codemason_config::BackendConfig, AutomationError> {
     backend_descriptor(config, label)
 }
 

@@ -88,6 +88,10 @@
 
 ### Fixed
 
+- An automation whose `backend` was a typo or the id of a `backends` entry ran
+  its tools on the host instead of in a sandbox. An id now selects that entry. A
+  value that matches nothing fails the run before any tool runs, and the run's
+  output file says why.
 - No automation scheduler runs when the config has no `automation` block. The app
   and `cdmn serve` used to start one that checked an empty list every 30
   seconds. The docs now agree on the switch: a block that is present is on

@@ -76,7 +76,7 @@ fn backend_descriptor_reuses_a_registered_kind_entry() {
         ..BackendConfig::default()
     }];
 
-    let resolved = backend_descriptor(&config, "remote");
+    let resolved = backend_descriptor(&config, "remote").expect("resolves");
     assert_eq!(resolved.id, "remote-prod");
     assert_eq!(resolved.url.as_deref(), Some("http://localhost:9999"));
 }
@@ -84,10 +84,35 @@ fn backend_descriptor_reuses_a_registered_kind_entry() {
 #[test]
 fn backend_descriptor_synthesises_an_unregistered_label() {
     let config = Config::default();
-    let resolved = backend_descriptor(&config, "docker");
+    let resolved = backend_descriptor(&config, "docker").expect("resolves");
     assert_eq!(resolved.id, "docker");
     assert_eq!(resolved.kind, "docker");
     assert!(resolved.url.is_none());
+}
+
+#[test]
+fn backend_descriptor_resolves_an_entry_id_and_rejects_the_rest() {
+    let mut config = Config::default();
+    config.backends = vec![
+        descriptor("first", "docker"),
+        descriptor("Box", "docker"),
+        descriptor("typo", "dokcer"),
+        // A kind label keeps its meaning even when an entry uses it as its id.
+        descriptor("local", "docker"),
+        descriptor("", "docker"),
+    ];
+
+    for label in ["Box", " box "] {
+        assert_eq!(backend_descriptor(&config, label).expect("id").id, "Box");
+    }
+    assert_eq!(
+        backend_descriptor(&config, "local").expect("kind").kind,
+        "local"
+    );
+    for label in ["dokcer", "typo", "", " "] {
+        let error = backend_descriptor(&config, label).expect_err("unusable label");
+        assert!(error.to_string().contains(&format!("`{label}`")), "{error}");
+    }
 }
 
 #[test]
