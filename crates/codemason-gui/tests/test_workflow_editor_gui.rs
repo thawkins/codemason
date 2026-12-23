@@ -276,7 +276,7 @@ impl Rig {
     }
 
     /// Drags from one place to another, without letting go.
-    fn drag(&mut self, from: Pos2, to: Pos2) {
+    pub(crate) fn drag(&mut self, from: Pos2, to: Pos2) {
         self.harness.hover_at(from);
         self.harness.drag_at(from);
         for part in [0.3, 0.6, 1.0] {

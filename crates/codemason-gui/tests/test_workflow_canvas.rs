@@ -597,6 +597,73 @@ fn clicking_a_repeat_selects_no_link() {
 }
 
 #[test]
+fn exits_leave_the_label_of_a_repeat_readable() {
+    let repeat = |from: &str, to: &str| GraphLink {
+        from: from.to_string(),
+        to: to.to_string(),
+        label: "contradicted, max 3".to_string(),
+        repeat: true,
+    };
+    // The places of the automatic layout.
+    let mut row = graph(
+        &[
+            ("a", [0.0, 0.0]),
+            ("b", [240.0, 0.0]),
+            ("c", [480.0, 0.0]),
+            ("d", [240.0, 120.0]),
+        ],
+        &[],
+    );
+    let mut far = row.clone();
+    far.positions.insert("zfar".to_string(), [1500.0, 1000.0]);
+    for graph in [&mut row, &mut far] {
+        // Beside each other, past a card, and two that share a row.
+        for links in [
+            vec![repeat("b", "a")],
+            vec![repeat("c", "a")],
+            vec![repeat("d", "a")],
+            vec![repeat("c", "b"), repeat("b", "a")],
+            vec![repeat("c", "a"), repeat("b", "a")],
+        ] {
+            graph.links.clone_from(&links);
+            for selected in ["a", "b", "c", "d"] {
+                let mut state = editor(graph.clone());
+                state.selected = Some(selected.to_string());
+                state.exits = Some(vec![Exit::Confirmed, Exit::Contradicted, Exit::Uncertain]);
+                state.fit = true;
+                let harness = show(state);
+                let shapes = harness.output().shapes.iter();
+                let labels: Vec<Rect> = shapes
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) if text.galley.text() == links[0].label => {
+                            Some(text.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(labels.len(), links.len());
+                if links.len() == 1 {
+                    let shapes = harness.output().shapes.iter();
+                    let mut dashes = shapes.filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::LineSegment { points, .. } => Some(points),
+                        _ => None,
+                    });
+                    let at = labels[0].center().y;
+                    let is_on = dashes.any(|dash| dash.iter().all(|p| (p.y - at).abs() < 2.0));
+                    assert!(is_on, "the label is on its line: {links:?}");
+                }
+                for exit in [Exit::Confirmed, Exit::Contradicted, Exit::Uncertain] {
+                    let port = port(&harness, exit);
+                    let free = labels.iter().all(|label| !label.intersects(port));
+                    let what = format!("{exit:?} of {selected} with {links:?}");
+                    assert!(free, "{what}: {port:?} is over one of {labels:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_click_on_a_repeat_selects_no_link_beside_it() {
     let mut state = editor(three());
     // The link from `build` to `ship` crosses the repeat's lane, right of the

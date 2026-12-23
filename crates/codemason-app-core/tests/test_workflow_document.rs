@@ -728,6 +728,81 @@ fn a_typed_name_is_used_only_when_it_is_finished() {
 }
 
 #[test]
+fn redo_is_not_available_while_a_name_is_typed() {
+    let make = Named::Step("make".to_string());
+    let coder = Named::Role("coder".to_string());
+    for named in [make, coder] {
+        // Also one that was refused: it still differs from the present name.
+        for (typed, is_finished) in [("build", false), ("No good", true)] {
+            let mut document = open(NAMES);
+            document.edit(&describe("d"), None).unwrap();
+            document.undo();
+            assert!(document.can_redo());
+            document.type_name(named.clone(), typed.to_string());
+            if is_finished {
+                document.finish_name().unwrap();
+            }
+            let left = |document: &Document| {
+                let typed = document.typed_name().map(|(_, text)| text.to_string());
+                let refused = document.unfinished_in(&named.field());
+                typed.or_else(|| refused.map(|it| it.text.clone()))
+            };
+            assert!(!document.can_redo(), "{typed}");
+            assert!(!document.redo(), "{typed}");
+            assert_eq!(left(&document).as_deref(), Some(typed));
+            // With the present name back there is nothing to lose.
+            document.type_name(named.clone(), named.name().to_string());
+            assert!(document.can_redo());
+            assert!(document.redo());
+            assert_eq!(document.workflow().description, "d");
+        }
+    }
+}
+
+#[test]
+fn undo_and_redo_of_a_rename_keep_the_selection() {
+    let mut document = open(NAMES);
+    let (make, build) = (
+        Named::Step("make".to_string()),
+        Named::Step("build".to_string()),
+    );
+    document.select(step("make"));
+    document.type_name(make.clone(), "build".to_string());
+    document.finish_name().unwrap();
+    document.edit(&describe("d"), None).unwrap();
+    assert_eq!(document.take_renames(), [(make.clone(), build.clone())]);
+    for _ in 0..2 {
+        assert!(document.undo() && document.undo());
+        assert_eq!(document.selection(), &step("make"));
+        assert_eq!(document.take_renames(), [(build.clone(), make.clone())]);
+        assert!(document.redo() && document.redo());
+        assert_eq!(document.selection(), &step("build"));
+        assert_eq!(document.take_renames(), [(make.clone(), build.clone())]);
+    }
+
+    // Several names in one step count as one.
+    let mut document = open(PLAIN);
+    document.select(step("a"));
+    for (from, to) in [("a", "ab"), ("ab", "abc")] {
+        let field = of_step(from, "id");
+        document.edit(&rename(from, to), Some(&field)).unwrap();
+    }
+    document.undo();
+    assert_eq!(document.selection(), &step("a"));
+    document.redo();
+    assert_eq!(document.selection(), &step("abc"));
+}
+
+#[test]
+fn a_new_step_leaves_the_typed_name_free() {
+    let mut document = open(NAMES);
+    document.type_name(Named::Step("make".to_string()), "command-1".to_string());
+    document.add_step(StepKind::Command).unwrap();
+    let used = document.finish_name().unwrap();
+    assert_eq!(used, Some(Named::Step("command-1".to_string())));
+}
+
+#[test]
 fn a_name_that_cannot_be_used_stays_in_its_field() {
     let coder = Named::Role("coder".to_string());
     for (text, why) in [

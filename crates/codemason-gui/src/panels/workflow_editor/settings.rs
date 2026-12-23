@@ -274,13 +274,17 @@ pub(super) fn switch_check(workflow: &Workflow, id: &str, by_agent: bool) -> Opt
 /// A new input, or a new role, and the edit that adds it.
 pub(super) fn new_entry(document: &Document, is_role: bool) -> (Named, Edit) {
     let workflow = document.workflow();
+    // Not one that is being typed, which would be refused as taken then.
+    let typed = document.typed_name().map(|(_, text)| text).into_iter();
     if is_role {
-        let name = free_id("role", workflow.roles.keys().map(String::as_str));
+        let used = workflow.roles.keys().map(String::as_str);
+        let name = free_id("role", used.chain(typed));
         let agent = "general".to_string();
         let role = Role { agent, model: None };
         (Named::Role(name.clone()), Edit::SetRole { name, role })
     } else {
-        let name = free_id("input", workflow.inputs.keys().map(String::as_str));
+        let used = workflow.inputs.keys().map(String::as_str);
+        let name = free_id("input", used.chain(typed));
         let input = Input {
             required: true,
             default: None,

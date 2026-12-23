@@ -214,6 +214,12 @@ impl View {
 /// * `app` - the App whose `workflow_editor` is shown.
 /// * `palette` - the colours.
 pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    // Before anything is drawn: a save, undo or redo can have renamed something.
+    if let Some(document) = &mut app.workflow_editor.document {
+        for (from, to) in document.take_renames() {
+            settings::renamed(ui.ctx(), &from, &to);
+        }
+    }
     let home = keyboard::home(app);
     if home.control == pane_id() {
         // Nothing else can have the keyboard, and it must not go to the prompt.
@@ -253,31 +259,38 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let goes_on = done
         .iter()
         .any(|it| !matches!(it, Command::TypeName(..) | Command::Undo | Command::Redo));
+    // Each command names things as they were drawn. So a typed name is used only
+    // after all of them: the press that ends the typing still finds its step.
+    // Why one of them was refused stays, whatever comes after it.
+    app.workflow_editor.refused = None;
+    let mut refused: Vec<String> = Vec::new();
+    let mut note = |app: &App| {
+        let why = app.workflow_editor.refused.iter();
+        let new: Vec<_> = why.filter(|why| !refused.contains(why)).cloned().collect();
+        refused.extend(new);
+    };
     for command in done {
         perform(ui.ctx(), app, command, &mut view);
+        note(app);
     }
     if goes_on {
-        use_name(ui.ctx(), app);
+        use_name(app);
+        note(app);
+    }
+    if !refused.is_empty() {
+        app.workflow_editor.refused = Some(refused.join("\n"));
     }
     ui.data_mut(|d| d.insert_temp(View::slot(), view));
     // Parts of the window that show what has changed are already drawn.
     ui.ctx().request_repaint();
 }
 
-/// Give what a name was typed for that name. False when that was refused for
-/// another reason than the name.
-fn use_name(ctx: &egui::Context, app: &mut App) -> bool {
+/// Give what a name was typed for that name.
+fn use_name(app: &mut App) {
     let document = app.workflow_editor.document.as_ref();
-    let typed = document.and_then(Document::typed_name);
-    let Some(from) = typed.map(|(named, _)| named.clone()) else {
-        return true;
-    };
-    app.change_workflow(|document| {
-        if let Some(to) = document.finish_name()? {
-            settings::renamed(ctx, &from, &to);
-        }
-        Ok(())
-    })
+    if document.and_then(Document::typed_name).is_some() {
+        app.change_workflow(|document| document.finish_name().map(|_| ()));
+    }
 }
 
 /// Store a changed setting. `field` is the one it was typed in, if any.
@@ -310,11 +323,7 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
             view.fit |= app.change_workflow(|document| document.edit(&Edit::Arrange, None));
         }
         Command::Fit => view.fit = true,
-        Command::Save => {
-            if use_name(ctx, app) {
-                app.save_workflow();
-            }
-        }
+        Command::Save => app.save_workflow(),
         Command::Run => app.run_edited_workflow(),
         Command::Add(kind) => {
             app.change_workflow(|document| document.add_step(kind));
@@ -373,10 +382,10 @@ fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View
                 Ok(())
             });
         }
+        // The name itself is used after every other command.
         Command::UseName { stay } => {
-            let stay = stay.map(|named| settings::name_field_id(ctx, &named));
-            use_name(ctx, app);
-            if let Some(field) = stay {
+            if let Some(named) = stay {
+                let field = settings::name_field_id(ctx, &named);
                 ctx.memory_mut(|m| m.request_focus(field));
             }
         }

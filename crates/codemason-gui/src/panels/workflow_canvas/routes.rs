@@ -25,14 +25,18 @@ use codemason_app_core::workflow_pane::{Exit, Graph, GraphLink, Link};
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, FontId, Pos2, Rangef, Rect, Shape, Stroke, Vec2};
 
-use super::{ARROW, LINE, MARGIN, SELECTED_LINE, draw_arrow};
-use crate::material::step_card::SIZE;
+use super::{ARROW, LINE, MARGIN, PORT_GAP, SELECTED_LINE, draw_arrow, exits_below};
+use crate::material::step_card::{PORT_HEIGHT, SIZE};
 use crate::material::text_galley;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// How far a lane is from the cards, and from the next lane.
 const LANE: f32 = 20.0;
+
+/// How far below its card a repeat link runs where that is free: its label, which
+/// is on the line, is then below the exits that the card has while it is selected.
+const BELOW_EXITS: f32 = PORT_GAP + PORT_HEIGHT + 10.0;
 
 /// How far beside its card a link that runs around others can turn. All of it
 /// fits between two columns.
@@ -172,6 +176,11 @@ impl Routes {
             paths.push((path, link));
         }
 
+        // The exits of a card while it is selected. The longest row, as a card can
+        // become another kind of step without a new graph.
+        let row = [Exit::Confirmed, Exit::Contradicted, Exit::Uncertain];
+        let exits = cards.values().flat_map(|card| exits_below(ui, *card, &row));
+        let exits: Vec<Rect> = exits.map(|(_, exit)| exit).collect();
         let mut labels: Vec<Rect> = Vec::new();
         let mut links = Vec::new();
         // Where a line that already has its label leaves its card and turns
@@ -191,7 +200,13 @@ impl Routes {
             let label_rect = shown.then(|| {
                 // Only measured here, so it needs no colour.
                 let size = label_galley(ui, &link.label, Color32::TRANSPARENT).size();
-                let solid: Vec<Rect> = cards.values().chain(&labels).copied().collect();
+                // The other links keep their labels beside the cards.
+                let below = match &path {
+                    Path::Lane(_) => exits.as_slice(),
+                    Path::Curve(_) | Path::Around(_) => &[],
+                };
+                let solid = cards.values().chain(&labels).chain(below);
+                let solid: Vec<Rect> = solid.copied().collect();
                 let lines = lanes.others(&path);
                 place_label(&path, size + Vec2::new(space::XS, 0.0), &solid, &lines)
             });
@@ -766,9 +781,9 @@ impl<'a> Lanes<'a> {
     /// `ends`: down from the first, along a lane and up to the second, which it
     /// reaches at `arrive`.
     ///
-    /// The lane is right below the two cards when it is free there, else below
-    /// every card. When cards of another row are in the way, the link changes
-    /// rows beside the card it leads to.
+    /// The lane is right below the exits of the two cards when it is free there,
+    /// else below every card. When cards of another row are in the way, the link
+    /// changes rows beside the card it leads to.
     fn below(&mut self, index: usize, ends: (Rect, Rect), arrive: f32) -> Vec<Pos2> {
         let whose = Shared::Alone(index);
         let (from, to) = ends;
@@ -789,7 +804,7 @@ impl<'a> Lanes<'a> {
             })
         };
         let bottom = start.y.max(end.y);
-        let near = Some(bottom + LANE).filter(|y| self.is_free(*y, span, LANE - 1.0));
+        let near = Some(bottom + BELOW_EXITS).filter(|y| self.is_free(*y, span, LANE - 1.0));
         let outside = self.outside(self.room.bottom(), LANE, span);
         let simple = [near, Some(outside), self.beside(bottom, 1.0, span)];
         let way = (simple.into_iter().flatten())

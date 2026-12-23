@@ -161,6 +161,31 @@ impl Named {
         }
     }
 
+    /// What `edit` renames, under the old and the new name.
+    fn renamed_by(edit: &Edit) -> Option<(Self, Self)> {
+        let (named, to) = match edit {
+            Edit::RenameStep { from, to } => (Self::Step(from.clone()), to),
+            Edit::RenameInput { from, to } => (Self::Input(from.clone()), to),
+            Edit::RenameRole { from, to } => (Self::Role(from.clone()), to),
+            Edit::AddStep { .. }
+            | Edit::DeleteStep { .. }
+            | Edit::SetStep { .. }
+            | Edit::AddLink(_)
+            | Edit::DeleteLink(_)
+            | Edit::MoveSteps(_)
+            | Edit::Arrange
+            | Edit::SetName(_)
+            | Edit::SetDescription(_)
+            | Edit::SetLimits(_)
+            | Edit::SetInput { .. }
+            | Edit::DeleteInput { .. }
+            | Edit::SetRole { .. }
+            | Edit::DeleteRole { .. } => return None,
+        };
+        let to = named.renamed(to);
+        Some((named, to))
+    }
+
     /// Whether `workflow` has it.
     fn exists_in(&self, workflow: &Workflow) -> bool {
         match self {
@@ -188,6 +213,15 @@ pub(crate) struct Contents {
     naming: Option<(Named, String)>,
 }
 
+/// A text that undo or redo goes to.
+#[derive(Debug)]
+struct Past {
+    text: String,
+    /// What the step between it and the text after it renamed, under the old and
+    /// the new name.
+    renamed: Option<(Named, Named)>,
+}
+
 /// One workflow open in the editor.
 #[derive(Debug)]
 pub struct Document {
@@ -202,15 +236,17 @@ pub struct Document {
     graph: Graph,
     issues: Vec<Issue>,
     /// Texts to go back to, the latest last.
-    undo: Vec<String>,
+    undo: Vec<Past>,
     /// Texts to go forward to, the nearest last.
-    redo: Vec<String>,
+    redo: Vec<Past>,
     /// The field whose presses still belong to the latest undo step.
     typing: Option<Field>,
     selection: Selection,
     unfinished: BTreeMap<Field, Unfinished>,
     /// The name that is being typed, and for what.
     naming: Option<(Named, String)>,
+    /// What was renamed, for [`Self::take_renames`].
+    renames: Vec<(Named, Named)>,
 }
 
 impl Document {
@@ -278,6 +314,7 @@ impl Document {
             selection: Selection::Workflow,
             unfinished: BTreeMap::new(),
             naming: None,
+            renames: Vec::new(),
         }
     }
 
@@ -358,19 +395,27 @@ impl Document {
         if text == self.text {
             return Ok(());
         }
+        let renamed = Named::renamed_by(edit);
         if !same_field {
-            self.push_undo();
+            self.push_undo(None);
+        }
+        if let (Some((from, to)), Some(step)) = (&renamed, self.undo.last_mut()) {
+            // Typing on in one field renames the same thing again.
+            let first = step.renamed.take().map_or_else(|| from.clone(), |it| it.0);
+            step.renamed = Some((first, to.clone()));
         }
         self.redo.clear();
         self.typing = field.cloned();
         // Typed back to where it began: undoing that would do nothing visible.
-        if self.undo.last() == Some(&text) {
+        if self.undo.last().is_some_and(|past| past.text == text) {
             self.undo.pop();
             self.end_typing();
         }
 
+        if let Some((from, to)) = renamed {
+            self.follow(from, to);
+        }
         if let Edit::RenameStep { from, to } = edit {
-            self.selection.rename_step(from, to);
             if let Some(field) = &mut self.typing {
                 field.rename_step(from, to);
             }
@@ -459,6 +504,21 @@ impl Document {
         }
     }
 
+    /// What was renamed since the last call, in order, each under its old and its
+    /// new name. For whoever keeps something by name, such as which control has
+    /// the keyboard: a save, undo and redo rename too.
+    pub fn take_renames(&mut self) -> Vec<(Named, Named)> {
+        std::mem::take(&mut self.renames)
+    }
+
+    /// Stay on `from`, which is `to` now.
+    fn follow(&mut self, from: Named, to: Named) {
+        if let (Named::Step(from), Named::Step(to)) = (&from, &to) {
+            self.selection.rename_step(from, to);
+        }
+        self.renames.push((from, to));
+    }
+
     /// A sentence for a person about an edit that this document refused.
     #[must_use]
     pub fn explain(&self, error: &EditError) -> String {
@@ -491,10 +551,24 @@ impl Document {
         !self.undo.is_empty() || self.naming.is_some()
     }
 
-    /// Whether there is an undone step to go forward.
+    /// Whether there is an undone step to go forward. Not while a name is typed
+    /// or was refused: that is a new change, which redo would drop.
     #[must_use]
-    pub const fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty() && self.naming.is_none() && !self.has_refused_name()
+    }
+
+    /// Whether a name that cannot be used is still in its field.
+    fn has_refused_name(&self) -> bool {
+        let Workflow { inputs, roles, .. } = &self.workflow;
+        self.unfinished.keys().any(|field| match &field.owner {
+            Owner::Step(id) => *field == Named::Step(id.clone()).field(),
+            Owner::Workflow => {
+                let mut inputs = inputs.keys().map(|name| Named::Input(name.clone()));
+                let mut roles = roles.keys().map(|name| Named::Role(name.clone()));
+                inputs.any(|it| it.field() == *field) || roles.any(|it| it.field() == *field)
+            }
+        })
     }
 
     /// Go back one step; false when there is none. A name that is being typed is
@@ -509,22 +583,34 @@ impl Document {
         let Some((text, workflow)) = latest(&self.undo) else {
             return false;
         };
-        self.undo.pop();
-        self.redo.push(self.text.clone());
+        let renamed = self.undo.pop().and_then(|past| past.renamed);
+        self.redo.push(Past {
+            text: self.text.clone(),
+            renamed: renamed.clone(),
+        });
+        if let Some((from, to)) = renamed {
+            self.follow(to, from);
+        }
         self.restore(text, workflow);
         true
     }
 
-    /// Go forward one step that was undone; false when there is none.
+    /// Go forward one step that was undone; false when [`Self::can_redo`] is.
     ///
     /// Drops unfinished fields, which belonged to the text before.
     pub fn redo(&mut self) -> bool {
+        if !self.can_redo() {
+            return false;
+        }
         self.end_typing();
         let Some((text, workflow)) = latest(&self.redo) else {
             return false;
         };
-        self.redo.pop();
-        self.push_undo();
+        let renamed = self.redo.pop().and_then(|past| past.renamed);
+        self.push_undo(renamed.clone());
+        if let Some((from, to)) = renamed {
+            self.follow(from, to);
+        }
         self.restore(text, workflow);
         true
     }
@@ -577,7 +663,7 @@ impl Document {
         self.unfinished.clear();
         self.naming = None;
         if text != self.text {
-            self.push_undo();
+            self.push_undo(None);
             self.redo.clear();
             self.show(text, workflow);
         }
@@ -760,12 +846,14 @@ impl Document {
         Ok(())
     }
 
-    /// Make the present text the one that undo goes back to.
-    fn push_undo(&mut self) {
+    /// Make the present text the one that undo goes back to. `renamed` is what
+    /// the step from it renames.
+    fn push_undo(&mut self, renamed: Option<(Named, Named)>) {
         if self.undo.len() == UNDO_LIMIT {
             self.undo.remove(0);
         }
-        self.undo.push(self.text.clone());
+        let text = self.text.clone();
+        self.undo.push(Past { text, renamed });
     }
 
     /// Show a text from undo or redo.
@@ -802,6 +890,10 @@ impl Document {
     /// a `repeat` or a template would silently take the new step for it.
     fn new_id(&self, kind: &str) -> String {
         let mut used: Vec<String> = self.workflow.steps.keys().cloned().collect();
+        // Nor one that is being typed, which would be refused as taken then.
+        if let Some((Named::Step(_), typed)) = &self.naming {
+            used.push(typed.clone());
+        }
         loop {
             let id = free_id(kind, used.iter().map(String::as_str));
             if !is_named(&self.workflow, &id) {
@@ -825,8 +917,8 @@ impl Document {
 }
 
 /// The last of `texts` and what it holds. Each was shown before, so it parses.
-fn latest(texts: &[String]) -> Option<(String, Workflow)> {
-    let text = texts.last()?;
+fn latest(texts: &[Past]) -> Option<(String, Workflow)> {
+    let text = &texts.last()?.text;
     let Ok(workflow) = Workflow::parse(text) else {
         return None;
     };

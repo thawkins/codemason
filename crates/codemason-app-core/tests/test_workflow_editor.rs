@@ -540,6 +540,47 @@ async fn saving_uses_the_name_that_is_being_typed() {
 }
 
 #[tokio::test]
+async fn a_save_that_waits_uses_only_the_name_of_when_it_was_asked_for() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("mine");
+    f.app.save_workflow();
+    let accept = Named::Step("accept".to_string());
+    f.document().type_name(accept, "agree".to_string());
+    f.app.save_workflow();
+    assert_eq!(f.document().typed_name(), None, "finished when asked");
+    let agree = Named::Step("agree".to_string());
+    f.document().type_name(agree.clone(), "agr".to_string());
+    f.finish().await;
+    assert!(f.on_disk("flow").contains("\"agree\""));
+    assert_eq!(f.document().typed_name(), Some((&agree, "agr")));
+    assert!(f.document().is_unsaved());
+
+    // Nor does what follows a save use it: it asks first.
+    let same = agree.name().to_string();
+    f.document().type_name(agree.clone(), same.clone());
+    f.describe("more");
+    f.app.save_workflow();
+    f.app.close_workflow_editor();
+    f.document().type_name(agree.clone(), "agr".to_string());
+    f.finish().await;
+    assert_eq!(f.document().typed_name(), Some((&agree, "agr")));
+    assert!(f.asks_to_leave_for().is_some());
+    f.answer(Answer::Cancel);
+
+    // To overwrite is to ask for a save.
+    f.write("flow", "{}");
+    f.document().type_name(agree.clone(), same);
+    f.describe("again");
+    f.app.save_workflow();
+    f.document().type_name(agree, "last".to_string());
+    f.finish().await;
+    f.answer(Answer::Overwrite);
+    f.finish().await;
+    assert!(f.on_disk("flow").contains("\"last\""));
+}
+
+#[tokio::test]
 async fn discard_then_not_quitting_keeps_the_changes() {
     let mut f = Fixture::new();
     f.open_flow().await;

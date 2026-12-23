@@ -378,7 +378,7 @@ impl App {
         editor.refused.is_none()
     }
 
-    /// Save the open workflow.
+    /// Save the open workflow, with the name that is being typed.
     ///
     /// Refused in [`WorkflowEditor::error`] while a field is unfinished. When
     /// the file has changed, asks [`Question::Changed`] and writes nothing.
@@ -386,6 +386,9 @@ impl App {
     /// of then. Ignored while a question is open.
     pub fn save_workflow(&mut self) {
         if self.workflow_editor.question.is_some() || self.workflow_editor.document.is_none() {
+            return;
+        }
+        if !self.finish_name_to_save() {
             return;
         }
         if self.workflow_editor.is_committed() {
@@ -398,6 +401,23 @@ impl App {
             self.workflow_editor.error = Some(STOPPED_BY_SAVE.to_string());
         }
         self.save_over_known_text();
+    }
+
+    /// Use the name that is being typed, because a person has just asked to save.
+    /// False when that was refused, which is shown then.
+    ///
+    /// A save that starts later, after another one, must not do this: what was
+    /// typed meanwhile can be half a name.
+    fn finish_name_to_save(&mut self) -> bool {
+        let Some(document) = self.workflow_editor.document.as_mut() else {
+            return false;
+        };
+        if let Err(e) = document.finish_name() {
+            let why = document.explain(&e);
+            self.workflow_editor.refuse(why);
+            return false;
+        }
+        true
     }
 
     /// Save over the text that the file was last known to hold.
@@ -510,7 +530,9 @@ impl App {
                 self.go_on_from_workflow(next);
             }
             (Question::Changed { on_disk, .. }, Answer::Overwrite) => {
-                self.start_save(on_disk.map_or(Expected::Absent, Expected::Text));
+                if self.finish_name_to_save() {
+                    self.start_save(on_disk.map_or(Expected::Absent, Expected::Text));
+                }
             }
             (Question::Changed { on_disk, diff }, Answer::LoadFromDisk) => {
                 if let Err(why) = self.load_workflow_from_disk(on_disk.as_deref()) {
@@ -639,12 +661,6 @@ impl App {
         let Some(document) = self.workflow_editor.document.as_mut() else {
             return;
         };
-        // Also when the keys to save were pressed in its field.
-        if let Err(e) = document.finish_name() {
-            let why = document.explain(&e);
-            self.workflow_editor.refuse(why);
-            return;
-        }
         if let Err(why) = document.can_save() {
             self.workflow_editor.refuse(why);
             return;

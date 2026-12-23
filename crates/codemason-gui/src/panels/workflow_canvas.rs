@@ -652,6 +652,11 @@ fn ports_below(ui: &egui::Ui, canvas: &Canvas<'_>, routes: &Routes) -> Vec<(Exit
     let (Some(card), Some(exits)) = (card, canvas.exits) else {
         return Vec::new();
     };
+    exits_below(ui, *card, exits)
+}
+
+/// Where `exits` go in a row below `card`.
+fn exits_below(ui: &egui::Ui, card: Rect, exits: &[Exit]) -> Vec<(Exit, Rect)> {
     let sizes: Vec<Vec2> = (exits.iter())
         .map(|exit| exit_port_size(ui, exit.as_str()))
         .collect();

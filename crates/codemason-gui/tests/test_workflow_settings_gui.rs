@@ -5,14 +5,15 @@
 //!
 //! Every test runs the whole window of `test_workflow_editor_gui`.
 
-use codemason_app_core::workflow_editor::{Field, Owner, Selection, StepKind, Unfinished};
+use codemason_app_core::app::workflow_editor::Answer;
+use codemason_app_core::workflow_editor::{Field, Named, Owner, Selection, StepKind, Unfinished};
 use codemason_app_core::workflow_pane::{Exit, Link};
 use codemason_gui::panels::workflow_editor::settings::{
     ADD_INPUT, ADD_LINK, ADD_ROLE, AGENT_STARTS, ATTEMPTS, COMMAND, DELETE_STEP, DESCRIPTION,
     LINK_EXIT, LINK_TARGET, MESSAGE, MINUTES, PARALLEL, PROMPT, REMOVE_LINK, REPEAT, REPEAT_FROM,
     ROLE, TIMEOUT, USE_FILE_NAME,
 };
-use codemason_gui::panels::workflow_editor::{RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL};
+use codemason_gui::panels::workflow_editor::{REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL};
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -149,6 +150,30 @@ impl Rig {
 
     fn undo(&mut self) {
         self.press_with(CTRL, Key::Z);
+    }
+
+    /// The label of the control that has the focus.
+    fn focused(&self) -> String {
+        let mut nodes = self.harness.query_all_by(|node| node.is_focused());
+        let node = nodes.next().expect("something has the focus");
+        node.accesskit_node().label().unwrap_or_default()
+    }
+
+    /// The card of a step in the graph.
+    fn card_of_step(&self, id: &str) -> egui::Rect {
+        let cards = self.harness.query_all_by_role(Role::Button);
+        let is_of = |label: String| label.starts_with(&format!("{id}, "));
+        let mut cards = cards.filter(|card| card.accesskit_node().label().is_some_and(is_of));
+        cards.next().expect("a card").rect()
+    }
+
+    /// Presses a control with the mouse, after bringing it into view.
+    fn mouse_on(&mut self, role: Role, label: &str) {
+        let node = self.harness.get_by_role_and_label(role, label);
+        node.scroll_to_me();
+        self.harness.run_steps(30);
+        let at = self.node_rect(role, label).center();
+        self.press_at(at);
     }
 
     /// Whether the field or the control with this label has the focus.
@@ -313,6 +338,241 @@ fn id_is_renamed_on_enter_or_leaving_and_a_bad_one_says_why() {
     assert!(!rig.is_disabled(SAVE), "the old name is no change");
     rig.undo();
     assert_eq!(rig.steps(), ["accept", "build", "code", "review"]);
+}
+
+/// Types `name` in the field `label` of `selection`, and then presses a control
+/// with the mouse.
+fn press_after_typing(
+    (selection, label, name): (&Selection, &str, &str),
+    (role, control): (Role, &str),
+) -> Rig {
+    let mut rig = open_with(&every_type());
+    rig.select(selection.clone());
+    rig.fill(label, name);
+    rig.mouse_on(role, control);
+    rig
+}
+
+/// Every kind of press on the thing whose name is typed: it does its work under
+/// the new name, and when that is refused under the old one.
+fn a_press_counts(
+    named: (&Selection, &str, &str),
+    control: (Role, &str),
+    // Where the change is, with `{}` for the name, and the value.
+    changed: (&str, &Value),
+) {
+    let (selection, label, name) = named;
+    let old = match selection {
+        Selection::Step(id) => id.as_str(),
+        Selection::Workflow | Selection::Link(_) => label.rsplit(' ').next().expect("a name"),
+    };
+    let (place, value) = changed;
+    let rig = press_after_typing(named, control);
+    let stored = rig.stored(&place.replace("{}", name));
+    assert_eq!(&stored, value, "{control:?} after {name}");
+    assert_eq!(rig.stored(&place.replace("{}", old)), Value::Null);
+    assert_eq!(rig.document().typed_name(), None);
+    drop(rig);
+
+    let rig = press_after_typing((selection, label, "Not good"), control);
+    let stored = rig.stored(&place.replace("{}", old));
+    assert_eq!(&stored, value, "{control:?} after a refused name");
+    assert!(rig.says("must be lowercase letters, digits, - or _"));
+    assert_eq!(rig.text_in(label), "Not good");
+}
+
+#[test]
+fn a_press_on_repeat_counts_while_the_id_is_typed() {
+    let review = Selection::Step("review".to_string());
+    let value = json!({ "from": "build", "max_attempts": 3 });
+    let place = ("/steps/{}/repeat", &value);
+    a_press_counts((&review, "Id", "judge"), (Role::CheckBox, REPEAT), place);
+}
+
+#[test]
+fn a_press_on_check_by_counts_while_the_id_is_typed() {
+    let review = Selection::Step("review".to_string());
+    let value = json!({ "type": "check", "run": "" });
+    let control = (Role::RadioButton, "Command");
+    a_press_counts((&review, "Id", "judge"), control, ("/steps/{}", &value));
+}
+
+#[test]
+fn a_press_on_required_counts_while_the_input_is_named() {
+    let named = (&Selection::Workflow, "Name of input goal", "aim");
+    let control = (Role::CheckBox, "Input goal is required");
+    // Not required is the default, which is not written.
+    let mut rig = press_after_typing(named, control);
+    assert_eq!(rig.stored("/inputs/goal"), Value::Null);
+    assert!(!rig.document().workflow().inputs["aim"].required);
+    rig.undo();
+    rig.undo();
+    assert!(rig.document().workflow().inputs["goal"].required);
+    drop(rig);
+    let refused = (named.0, named.1, "Not good");
+    let rig = press_after_typing(refused, control);
+    assert!(!rig.document().workflow().inputs["goal"].required);
+    assert!(rig.says("must be lowercase letters, digits, - or _"));
+}
+
+#[test]
+fn a_press_on_the_agent_of_a_role_counts_while_the_role_is_named() {
+    let named = (&Selection::Workflow, "Name of role coder", "writer");
+    let control = (Role::ComboBox, "Agent of role coder");
+    let mut rig = press_after_typing(named, control);
+    assert_eq!(rig.stored("/steps/make/role"), "writer");
+    let (options, _) = rig.menu();
+    let to = options.iter().find(|it| *it != "general");
+    let to = to.expect("the menu is open").clone();
+    rig.mouse_on(Role::MenuItem, &to);
+    assert_eq!(rig.stored("/roles/writer/agent"), to.as_str());
+}
+
+#[test]
+fn a_press_on_remove_counts_while_the_role_is_named() {
+    for name in ["writer", "Not good"] {
+        let named = (&Selection::Workflow, "Name of role coder", name);
+        let control = (Role::Button, "Remove role coder");
+        let rig = press_after_typing(named, control);
+        let roles: Vec<_> = rig.document().workflow().roles.keys().collect();
+        assert_eq!(roles, ["tester"]);
+        assert!(rig.document().can_save().is_ok());
+        drop(rig);
+    }
+}
+
+#[test]
+fn a_press_on_add_link_counts_while_the_id_is_typed() {
+    let make = Selection::Step("make".to_string());
+    for (name, id) in [("write", "write"), ("Not good", "make")] {
+        let rig = press_after_typing((&make, "Id", name), (Role::Button, ADD_LINK));
+        let links = &rig.document().workflow().links;
+        assert_eq!(links.len(), 4, "{name}");
+        assert_eq!(links[3].from, id);
+        assert_eq!(rig.app().workflow_editor.refused, None);
+        assert_eq!(rig.selected(), &Selection::Step(id.to_string()));
+        drop(rig);
+    }
+}
+
+#[test]
+fn a_press_on_a_card_counts_while_the_id_is_typed() {
+    let make = Selection::Step("make".to_string());
+    for (name, card, selected) in [
+        ("write", "make", "write"),
+        ("write", "build", "build"),
+        ("Not good", "make", "make"),
+        ("Not good", "build", "build"),
+    ] {
+        let mut rig = open_with(&every_type());
+        rig.select(make.clone());
+        rig.fill("Id", name);
+        let card = rig.card_of_step(card);
+        rig.press_at(card.center());
+        let step = Selection::Step(selected.to_string());
+        assert_eq!(rig.selected(), &step, "{name}");
+        let id = if name == "write" { "write" } else { "make" };
+        assert!(rig.steps().contains(&id), "{name}");
+        // The keys go on with the selected step.
+        rig.type_text("x");
+        assert_eq!(rig.app().session.input, "", "{name}");
+        rig.press(Key::Delete);
+        assert!(!rig.steps().contains(&selected), "{name}");
+        drop(rig);
+    }
+}
+
+#[test]
+fn why_a_press_was_refused_stays_when_the_name_is_used() {
+    let mut rig = open_with(&every_type());
+    rig.select_step("make");
+    rig.fill("Id", "write");
+    // This link exists.
+    let from = rig.node_rect(Role::Button, "done, exit").center();
+    let to = rig.card_of_step("build").center();
+    rig.drag(from, to);
+    rig.harness.drop_at(to);
+    rig.harness.run_steps(3);
+    assert!(rig.steps().contains(&"write"));
+    assert_eq!(rig.document().workflow().links.len(), 3);
+    let why = rig.app().workflow_editor.refused.clone();
+    assert!(why.expect("a reason").contains("link"));
+}
+
+#[test]
+fn a_new_input_leaves_the_typed_name_free() {
+    let named = (&Selection::Workflow, "Name of input goal", "input-1");
+    let rig = press_after_typing(named, (Role::Button, ADD_INPUT));
+    let inputs: Vec<_> = rig.document().workflow().inputs.keys().collect();
+    assert_eq!(inputs, ["input-1", "input-2"]);
+    assert!(rig.is_on("Name of input input-2"));
+}
+
+#[test]
+fn a_save_that_waits_leaves_what_is_typed() {
+    let mut rig = open_with(&every_type());
+    rig.select_step("build");
+    rig.fill(COMMAND, "false");
+    rig.select_step("make");
+    rig.fill("Id", "wr");
+    // As two presses of Ctrl+S, while the first save runs.
+    rig.act(|app| {
+        app.save_workflow();
+        app.save_workflow();
+        app.change_workflow(|document| {
+            document.type_name(Named::Step("wr".to_string()), "wri".to_string());
+            Ok(())
+        });
+    });
+    rig.settle();
+    assert!(rig.steps().contains(&"wr"));
+    assert_eq!(rig.text_in("Id"), "wri");
+    assert!(rig.is_on("Id"));
+    assert!(rig.is_unsaved());
+    rig.press(Key::End);
+    rig.press(Key::Backspace);
+    assert_eq!(rig.steps().len(), 4, "no step is deleted");
+    rig.type_text("ite");
+    rig.press(Key::Enter);
+    assert!(rig.steps().contains(&"write"));
+}
+
+#[test]
+fn undo_and_redo_of_a_rename_stay_in_the_field() {
+    let mut rig = open_with(&every_type());
+    rig.select_step("make");
+    rig.fill("Id", "write");
+    rig.press(Key::Enter);
+    for _ in 0..2 {
+        rig.undo();
+        assert_eq!(rig.selected(), &Selection::Step("make".to_string()));
+        assert_eq!(rig.text_in("Id"), "make");
+        assert!(rig.is_on("Id"));
+        rig.press_with(CTRL | egui::Modifiers::SHIFT, Key::Z);
+        assert_eq!(rig.selected(), &Selection::Step("write".to_string()));
+        assert_eq!(rig.text_in("Id"), "write");
+        assert!(rig.is_on("Id"));
+    }
+    rig.select(Selection::Workflow);
+    rig.fill("Name of role coder", "writer");
+    rig.press(Key::Enter);
+    rig.undo();
+    assert!(rig.is_on("Name of role coder"));
+}
+
+#[test]
+fn redo_waits_until_a_typed_name_is_used() {
+    let mut rig = open_with(&every_type());
+    rig.select_step("build");
+    rig.fill(COMMAND, "false");
+    rig.undo();
+    assert!(!rig.is_disabled(REDO));
+    rig.fill("Id", "comp");
+    assert!(rig.is_disabled(REDO));
+    rig.press_with(CTRL | egui::Modifiers::SHIFT, Key::Z);
+    assert_eq!(rig.text_in("Id"), "comp", "what was typed is not lost");
+    rig.fill("Id", "build");
+    assert!(!rig.is_disabled(REDO));
 }
 
 #[test]
@@ -607,13 +867,19 @@ fn tab_goes_from_the_list_through_all_settings_of_the_selection() {
     ];
     let of_the_workflow = [
         DESCRIPTION,
+        "Remove input goal",
         "Name of input goal",
         "Input goal is required",
         "Default of input goal",
         ADD_INPUT,
+        "Remove role coder",
         "Name of role coder",
         "Agent of role coder",
         "Model of role coder",
+        "Remove role tester",
+        "Name of role tester",
+        "Agent of role tester",
+        "Model of role tester",
         ADD_ROLE,
         AGENT_STARTS,
         MINUTES,
@@ -634,15 +900,15 @@ fn tab_goes_from_the_list_through_all_settings_of_the_selection() {
         assert_eq!(settings.left() > list.right(), width > 1000.0);
         rig.select(selection);
         rig.go_to(Role::ListBox, STEPS_LABEL);
-        let mut left = labels.iter();
-        let mut next = left.next();
-        for _ in 0..40 {
+        let mut stops = Vec::new();
+        for _ in 0..=labels.len() {
             rig.press(Key::Tab);
-            if next.is_some_and(|label| rig.is_on(label)) {
-                next = left.next();
-            }
+            stops.push(rig.focused());
         }
-        assert_eq!(next, None, "Tab reaches it in this order at {width}");
+        // Then the graph, from its first card on.
+        let mut expected = labels.to_vec();
+        expected.push("accept, approval, ready");
+        assert_eq!(stops, expected, "at {width}");
     }
 }
 
@@ -737,6 +1003,17 @@ fn a_step_listed_twice_in_the_layout_is_explained() {
     rig.press(Key::Enter);
     assert!(rig.is_shown(why));
     assert_eq!(rig.text_in("Id"), "make", "the old id is back");
+    // Also when the press that ends the typing selects a step.
+    for card in ["make", "build"] {
+        rig.select_step("make");
+        assert!(!rig.is_shown(why));
+        rig.fill("Id", "write");
+        let at = rig.card_of_step(card).center();
+        rig.press_at(at);
+        assert_eq!(rig.selected(), &Selection::Step(card.to_string()));
+        assert!(rig.is_shown(why), "after a press on {card}");
+    }
+    rig.select_step("make");
     rig.click("Arrange");
     assert!(!rig.is_shown(why));
     rig.fill("Id", "write");
@@ -765,15 +1042,68 @@ fn settings_text_is_literal() {
     assert_eq!(rig.text_in(COMMAND), odd);
 }
 
+/// The kinds of control in the settings.
+const CONTROLS: [Role; 7] = [
+    Role::TextInput,
+    Role::MultilineTextInput,
+    Role::ComboBox,
+    Role::CheckBox,
+    Role::RadioButton,
+    Role::Button,
+    Role::ListItem,
+];
+
+impl Rig {
+    /// The role and the label of every control in the settings, and whether it
+    /// can be used.
+    fn controls(&self) -> Vec<(Role, String, bool)> {
+        let title = self.harness.get_by_label(SETTINGS_LABEL).rect();
+        let is_below = |rect: egui::Rect| {
+            let across = title.left()..title.left() + 300.0;
+            across.contains(&rect.left()) && rect.top() > title.top()
+        };
+        let of_role = |role| {
+            let nodes = self.harness.query_all_by_role(role);
+            let nodes = nodes.filter(move |node| is_below(node.rect()));
+            nodes.map(move |node| {
+                let node = node.accesskit_node();
+                (role, node.label().unwrap_or_default(), !node.is_disabled())
+            })
+        };
+        let of_the_prompt = |label: &str| ["YOLO", "Clear"].contains(&label);
+        let all = CONTROLS.into_iter().flat_map(of_role);
+        all.filter(|(_, label, _)| !of_the_prompt(label)).collect()
+    }
+}
+
 #[test]
 fn nothing_can_be_changed_in_the_settings_while_a_question_is_open() {
     let mut rig = open_with(&every_type());
+    rig.harness.set_size(egui::vec2(1600.0, 1000.0));
     rig.app_mut()
         .change_workflow(|document| document.add_step(StepKind::Command));
-    rig.harness.run_steps(3);
-    rig.act(|app| app.close_workflow_editor());
-    rig.harness.run_steps(3);
-    let field = rig.harness.get_by_label(COMMAND);
-    assert!(field.accesskit_node().is_disabled());
-    assert!(rig.is_disabled(DELETE_STEP));
+    let link = rig.document().workflow().links[0].clone();
+    let mut kinds = Vec::new();
+    for selection in [
+        Selection::Workflow,
+        Selection::Step("make".to_string()),
+        Selection::Step("review".to_string()),
+        Selection::Link(link),
+    ] {
+        rig.select(selection.clone());
+        let before = rig.controls();
+        kinds.extend(before.iter().filter(|it| it.2).map(|it| it.0));
+        rig.act(|app| app.close_workflow_editor());
+        rig.harness.run_steps(3);
+        let during = rig.controls();
+        assert_eq!(during.len(), before.len(), "{selection:?}");
+        let usable: Vec<_> = during.iter().filter(|it| it.2).collect();
+        assert!(usable.is_empty(), "{selection:?}: {usable:?}");
+        rig.act(|app| app.answer_workflow_question(Answer::Cancel));
+        rig.harness.run_steps(3);
+        assert_eq!(rig.controls(), before, "{selection:?}");
+    }
+    for role in CONTROLS {
+        assert!(kinds.contains(&role), "{role:?} was checked");
+    }
 }
