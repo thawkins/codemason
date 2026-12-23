@@ -204,6 +204,29 @@ async fn test_agents_txt_in_both_forms() {
     assert_eq!(verdict(&rules, "/a").await, AGENTS_NO);
 }
 
+/// A group of our own with an empty `Disallow` opens what `*` closes.
+#[tokio::test]
+async fn test_an_empty_disallow_in_our_agents_txt_group_opens_the_site() {
+    for own in [
+        "User-agent: codemason\nDisallow:\n",
+        "Agent: codemason\n  Disallow:\n",
+    ] {
+        let text = format!("User-agent: *\nDisallow: /\n\n{own}");
+        let rules = rules(&[(WELL_KNOWN, &text)]);
+        assert_eq!(verdict(&rules, "/page").await, Verdict::Allowed, "{own}");
+    }
+    // For everyone, or for another agent, it opens nothing.
+    for other in ["*", "other"] {
+        let text = format!("User-agent: *\nDisallow: /\n\nUser-agent: {other}\nDisallow:\n");
+        let rules = rules(&[(WELL_KNOWN, &text)]);
+        assert_eq!(verdict(&rules, "/page").await, AGENTS_NO, "{other}");
+    }
+    // It is a rule, so an agent line after it starts a group.
+    let text = "User-agent: codemason\nDisallow:\nUser-agent: other\nDisallow: /\n";
+    let rules = rules(&[(WELL_KNOWN, text)]);
+    assert_eq!(verdict(&rules, "/page").await, Verdict::Allowed);
+}
+
 #[tokio::test]
 async fn test_well_known_wins_over_the_root_file() {
     let files = files(&[(WELL_KNOWN, "Disallow: /a\n"), (AGENTS, "Disallow: /b\n")]);

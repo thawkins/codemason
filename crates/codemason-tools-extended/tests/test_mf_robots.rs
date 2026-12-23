@@ -975,3 +975,29 @@ fn test_a_crawl_delay_that_is_no_length_of_time_is_ignored() {
     let rules = parse_robots_txt("User-agent: bot\nCrawl-delay: 2.5\n");
     assert_eq!(rules.crawl_delay("bot/1.0 (extra)"), Some(2.5));
 }
+
+/// The name in a rule file is its leading product token (RFC 9309 S. 2.2.1).
+#[test]
+fn test_an_agent_line_is_matched_by_its_product_token() {
+    let closed = |agent: &str| {
+        let rules = parse_robots_txt(&format!("User-agent: {agent}\nDisallow: /\n"));
+        ["codemason", "codemason/1.0 (masterfetch)"].map(|ua| !rules.is_allowed(ua, "/page"))
+    };
+    for agent in [
+        "codemason crawler",
+        "CodeMason/2.0 (+https://a.example)",
+        "codemason;",
+    ] {
+        assert_eq!(closed(agent), [true, true], "{agent}");
+    }
+    for agent in [
+        "codemasonry",
+        "codemason-news",
+        "codemason_x",
+        "the codemason",
+        "/",
+        "2",
+    ] {
+        assert_eq!(closed(agent), [false, false], "{agent}");
+    }
+}

@@ -248,8 +248,7 @@ impl RobotsRules {
     /// The groups that hold for `user_agent`: those that name it, or else the
     /// `*` groups.
     fn groups_for(&self, user_agent: &str) -> Vec<&RuleGroup> {
-        let ua_lower = user_agent.to_ascii_lowercase();
-        let named = self.groups_where(|agent| agent_matches(agent, &ua_lower));
+        let named = self.groups_where(|agent| agent_matches(agent, user_agent));
         if named.is_empty() {
             self.groups_where(|agent| agent == "*")
         } else {
@@ -338,8 +337,10 @@ pub(crate) fn parse_agents_txt(raw: &str, agent: &str) -> AgentsRules {
         /// A block that is not about pages, such as `Capability:`.
         Other,
     }
-    let agent = agent.to_ascii_lowercase();
     let mut block = Block::Site;
+    // A group of our own can hold no more than an empty `Disallow`, which closes
+    // nothing. The rules for everyone do not hold then either.
+    let mut has_own = false;
     let mut own: Vec<PathRule> = Vec::new();
     let mut site: Vec<PathRule> = Vec::new();
 
@@ -372,7 +373,7 @@ pub(crate) fn parse_agents_txt(raw: &str, agent: &str) -> AgentsRules {
             let value = value.trim();
             match key.trim().to_ascii_lowercase().as_str() {
                 "agent" | "user-agent" => {
-                    let is_named = agent_matches(&value.to_ascii_lowercase(), &agent);
+                    let is_named = agent_matches(value, agent);
                     let (named, any) = match block {
                         Block::Agents {
                             named,
@@ -409,15 +410,15 @@ pub(crate) fn parse_agents_txt(raw: &str, agent: &str) -> AgentsRules {
                 }
             }
         };
-        if pattern.is_empty() || pattern.len() > MAX_ROBOTS_PATTERN_LEN {
+        if pattern.len() > MAX_ROBOTS_PATTERN_LEN || (allow && pattern.is_empty()) {
             continue;
         }
-        let rule = PathRule {
+        let rule = (!pattern.is_empty()).then(|| PathRule {
             allow,
             pattern: normalise_pattern(pattern),
-        };
+        });
         match &mut block {
-            Block::Site => site.push(rule),
+            Block::Site => site.extend(rule),
             Block::Agents {
                 named,
                 any,
@@ -427,16 +428,17 @@ pub(crate) fn parse_agents_txt(raw: &str, agent: &str) -> AgentsRules {
                 *started = true;
                 *inner |= indented;
                 if *named {
-                    own.push(rule);
+                    has_own = true;
+                    own.extend(rule);
                 } else if *any {
-                    site.push(rule);
+                    site.extend(rule);
                 }
             }
             Block::Other => {}
         }
     }
     AgentsRules {
-        rules: if own.is_empty() { site } else { own },
+        rules: if has_own { own } else { site },
     }
 }
 
@@ -453,19 +455,20 @@ fn parse_delay(value: &str) -> Option<f64> {
     (delay.is_finite() && delay >= 0.0).then_some(delay)
 }
 
-/// Whether a `robots.txt` user-agent token (`agent`) matches a full
-/// user-agent string (`ua_lower`): exact, or the UA's product token followed
-/// by `/version` (RFC 9309 product-token matching). A version in the file is
-/// ignored.
-fn agent_matches(agent: &str, ua_lower: &str) -> bool {
-    let agent = agent.split('/').next().unwrap_or_default().trim_end();
-    if agent.is_empty() || agent == "*" {
-        return false;
-    }
-    ua_lower == agent
-        || ua_lower
-            .strip_prefix(agent)
-            .is_some_and(|rest| rest.starts_with('/'))
+/// Whether an agent line of a rule file (`agent`) names the user agent `ua`.
+///
+/// Of both only the product token counts, so `codemason crawler` and
+/// `codemason/2.0` name `codemason`, and `codemasonry` does not.
+fn agent_matches(agent: &str, ua: &str) -> bool {
+    let token = product_token(agent);
+    !token.is_empty() && token.eq_ignore_ascii_case(product_token(ua))
+}
+
+/// The product token that `text` starts with: letters, `_` and `-` (RFC 9309
+/// S. 2.2.1).
+fn product_token(text: &str) -> &str {
+    let end = text.find(|c: char| !(c.is_ascii_alphabetic() || matches!(c, '_' | '-')));
+    &text[..end.unwrap_or(text.len())]
 }
 
 // ---------------------------------------------------------------------------

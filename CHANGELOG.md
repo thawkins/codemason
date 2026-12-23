@@ -114,7 +114,8 @@
   `respect_robots` and for `/spec` crawls. Several groups for one agent count together,
   percent-encoded and plain characters compare as the same, a `*` or `$` written as
   `%2A` or `%24` stands for itself, an empty query counts, `/robots.txt` itself is
-  always allowed, and a `Crawl-delay` that is no length of time is ignored.
+  always allowed, a `Crawl-delay` that is no length of time is ignored, and an agent line
+  such as `codemason crawler` is matched by the name it starts with.
 - Research: a decimal number such as 9.5 or v2.1 in a finding is no longer split
   into two paragraphs, and a finding or a concept heading that starts with one
   keeps it.
