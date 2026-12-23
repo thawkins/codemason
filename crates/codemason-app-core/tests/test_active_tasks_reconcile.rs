@@ -198,6 +198,7 @@ async fn test_poll_end_to_end_with_registry_backed_manager() {
         bg_service: std::sync::OnceLock::new(),
         team_managers: Default::default(),
         mcp_client: std::sync::OnceLock::new(),
+        mcp_launch: Default::default(),
         connector_session: tokio::sync::RwLock::new(None),
         connector_statuses: tokio::sync::RwLock::new(None),
         code_index: std::sync::OnceLock::new(),

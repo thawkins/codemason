@@ -142,9 +142,9 @@ Progress:
     reported at startup and in the `/backend` panel, and the id of a
     `backends` entry is accepted as the docs said.
   - `automation_enabled`: automation is on when an `automation` block is
-    present and does not set `enabled: false`. The app and `cdmn serve` now
-    ask this function before starting the scheduler, so no block means no
-    scheduler, and the docs say the same.
+    present and does not set `enabled: false`. The scheduled job engine of the
+    app, `cdmn serve` and `cdmn automation` takes its switch from this
+    function, so no block means no job runs, and the docs say the same.
 - `codemason-storage`: done. Removed `ActivityLog::next_seq`,
   `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
   use `read_run`/`last_seq`), and the background-task writers
@@ -310,7 +310,7 @@ Progress:
   `TaskStore::update_task_blocking` (the last one,
   `Mailbox::mark_all_read_blocking`, went with #70, which moved the team
   tools' writes into one spawned job per tool instead). Kept as test seams or accessors that
-  mirror a used sibling: `AcpClient::is_alive`, `AutomationService::get_run`,
+  mirror a used sibling: `AcpClient::is_alive`,
   `ContainerBackend::injected_env_summary` (the secret-redaction tests read
   it), `RemoteBackend::has_url`, `HttpMcpClient::is_disconnected`, the
   `StructuredMemory` builders, `Coordinator::metrics_snapshot` /

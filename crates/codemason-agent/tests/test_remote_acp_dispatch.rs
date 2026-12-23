@@ -31,11 +31,11 @@ use axum::{
     routing::post,
 };
 use codemason_agent::agent::AgentInfo;
-use codemason_agent::automation::{clear_session_backend, register_session_backend};
 use codemason_agent::backend::{BackendError, BackendErrorKind};
 use codemason_agent::event::{Event, EventBus, FinishReason};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
+use codemason_agent::scheduled::backend::{clear_session_backend, register_session_backend};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;

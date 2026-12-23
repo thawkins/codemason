@@ -43,6 +43,7 @@ pub fn make_app() -> App {
         bg_service: std::sync::OnceLock::new(),
         team_managers: Default::default(),
         mcp_client: std::sync::OnceLock::new(),
+        mcp_launch: Default::default(),
         connector_session: tokio::sync::RwLock::new(None),
         connector_statuses: tokio::sync::RwLock::new(None),
         code_index: std::sync::OnceLock::new(),

@@ -103,7 +103,7 @@ Codemason is in **beta**. The core architecture, tool system,
 GUI, HTTP server, memory system, spec management, skills system, research system,
 multi-agent coordination, security layer, code index semantic graph,
 plugin system, connector system (§19C), execution backends (§19D), the Agent
-Client Protocol client and server (§19E), the automation service (§19F), and
+Client Protocol client and server (§19E), scheduled jobs (§19F), and
 release packaging are functional and under active development. The specification
 below documents the current state of all subsystems.
 
@@ -156,7 +156,7 @@ below documents the current state of all subsystems.
 - [19C. Connector System (Claude-Connector-Equivalent Integrations over MCP)](#19c-connector-system-claude-connector-equivalent-integrations-over-mcp)
 - [19D. Execution Backends (`local` / `docker` / `podman` / `remote`)](#19d-execution-backends-local--docker--podman--remote)
 - [19E. Agent Client Protocol (`codemason-agent/src/acp/`)](#19e-agent-client-protocol-codemason-agentsrcacp)
-- [19F. Automation Service (`codemason-agent/src/automation/`)](#19f-automation-service-codemason-agentsrcautomation)
+- [19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)](#19f-scheduled-jobs-codemason-agentsrcscheduled)
 - [19G. Drift Watcher (`codemason-agent/src/drift/`)](#19g-drift-watcher-codemason-agentsrcdrift)
 - [19H. Workflows (`codemason-workflow`, `codemason-agent/src/workflow/`)](#19h-workflows-codemason-workflow-codemason-agentsrcworkflow)
 
@@ -3524,7 +3524,7 @@ reason it failed (FR-014).
 | `/backend [<kind>]` | Open the execution-backend switcher (active backend + each backend's health) or switch to a kind/id directly; `/backend help`. See section 19D (spec `openhands` FR-008) |
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
-| `/automation [list]\|runs <id>\|run <id>\|help` | Manage the automation service (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
+| `/automation [list]\|runs <id>\|run <id>\|help` | List and run the scheduled jobs of the user config (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
 | `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|help` | Saved multi-agent workflows: start, watch, approve, cancel and resume runs. `/workflow cancel` and `/workflow view` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
@@ -3714,10 +3714,10 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/providers` | List providers |
 | GET | `/v1/models` | OpenAI-compatible model list (spec `openhands` FR-003) |
 | POST | `/v1/chat/completions` | OpenAI-compatible chat completion; `stream:false` returns JSON, `stream:true` returns `chat.completion.chunk` SSE (spec `openhands` FR-003, FR-011, FR-012) |
-| POST | `/auto/{id}` | Public automation webhook ingress: enqueue a run with the request body as context (spec `openhands` FR-013) |
+| POST | `/auto/{id}` | Public automation webhook ingress: start a run with the request body as context (spec `openhands` FR-013) |
 | GET | `/automation` | List configured automations (bearer) |
 | GET | `/automation/runs/{id}` | List an automation's run history (bearer) |
-| POST | `/automation/{id}/run` | Enqueue a manual run now (bearer) |
+| POST | `/automation/{id}/run` | Start a manual run now; `409` while one is live in the same folder (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research gathering session (returns `202 Accepted` with `Location` header) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
@@ -6958,8 +6958,17 @@ The connect loop publishes this client-derived status (`connected`, else
 `failed: <reason>`) on its per-server `McpStatusChanged` event, so `/mcp` shows the
 reason as well.
 
-The GUI reconciles the session tool registry against the live client whenever a
-connect settles or a server is enabled/disabled: a registered MCP tool whose
+The loop registers the tools of each server as soon as it is connected
+(`SessionProcessor::connect_launch_mcp_servers`), so they are also offered where no
+GUI runs: `cdmn serve`, `cdmn automation run`, `cdmn run`. A turn fixes its tools when
+it begins, and only a run of a scheduled job waits for the loop (19F.3), by
+`SessionProcessor::mcp_launch`, which is settled once every server is connected, has
+failed or is disabled.
+
+`SessionProcessor::register_mcp_tools` reconciles the tool registry against the live
+client. The loop calls it after each server; the GUI calls the non-blocking
+`try_register_mcp_tools` whenever a connect settles or a server is enabled/disabled.
+A registered MCP tool whose
 `mcp_<sanitized-server>_` name prefix no longer matches any Connected server is
 removed (`ToolRegistry::remove_all`), so a multi-segment id like
 `mongodb.mongodb` (`mcp_mongodb_mongodb_*`) is recognised by prefix match
@@ -7589,85 +7598,177 @@ cdmn acp-server
 
 ---
 
-## 19F. Automation Service (`codemason-agent/src/automation/`)
+## 19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)
 
-The automation service turns a named, schedulable or webhook-triggered agent run
-into a durable, backend-confined unit with run history (spec `openhands` T-016;
-FR-013, FR-014, FR-018, FR-033). It builds on the existing agent loop and the
-cron schedule grammar rather than replacing either (assumption A6).
+A job of the user config runs an agent on a schedule, for a webhook or by hand
+(spec `openhands` T-016; FR-013, FR-014, FR-018, FR-033). Design:
+`docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md`. The config block and
+the commands call a job an automation. It uses the schedule grammar of cron
+(16A.1), but nothing else of it: cron events have their own scheduler and table.
 
 ### 19F.1 Definitions and triggers
 
-An automation is declared under the `automation` block in `codemason.json`
-(`crates/codemason-config/src/automation.rs`, `AutomationConfig`). The service is
-inert when the block is absent or sets `enabled: false`; a block that omits
-`enabled` is on (`Config::automation_enabled`). A user who never added the block
-starts no scheduler and accepts no webhook. Each
-`AutomationDefinition` carries an id, an agent, a prompt template (with
-`{{payload}}` substituted at run time), a trigger, a backend, and optional
-dispatch targets:
+A job is declared under the `automation` block in the user-global `codemason.json`
+(`crates/codemason-config/src/automation.rs`, `AutomationConfig`); a project config
+may not set it. The service is off when the block is absent or sets
+`enabled: false`; a block that omits `enabled` is on (`Config::automation_enabled`).
+While it is off no job runs, a manual start is refused, a webhook is answered like an
+unknown id and the lists show no next time. Each `AutomationDefinition` carries an id, an agent, a prompt
+template (`{{payload}}` is the webhook body), a trigger, a backend, an optional
+`directory` and optional dispatch targets:
 
-| Trigger | Fires from |
-| ------- | ---------- |
+| Trigger | Starts from |
+| ------- | ----------- |
 | `{ "kind": "webhook" }` | An inbound `POST /auto/<id>` (FR-013) |
-| `{ "kind": "schedule", "schedule": "every 2m" }` | The scheduler's due-time tick (FR-014) |
+| `{ "kind": "schedule", "schedule": "every 2m" }` | The engine's tick, once the time has come (FR-014) |
 
-### 19F.2 Webhook ingress, scheduler, and run history
+Of several jobs with one id, ignoring case, the first is used and the log says so
+once. A job with an invalid schedule never runs, which is also logged once.
 
-- **Webhook ingress (FR-013).** `crates/codemason-server/src/routes/automation.rs`
-  registers `POST /auto/{id}` as a **public** route (like `/health`), because an
-  external system such as a GitHub webhook has no bearer token. The request body
-  is compacted to JSON and supplied to the run as prompt context.
-  - **Credentials.** The request must carry the automation's own secret (named by
-    `webhook_secret_env`) as `Authorization: Bearer` or a GitHub
-    `X-Hub-Signature-256`. An automation with no secret configured answers `403`.
-  - **Uniform refusal.** A missing or wrong credential and an unknown automation id
-    all answer the same `401`, and the credential is checked before the id, so the
-    public route cannot be used to enumerate automations.
-  - **Rate limit.** It is per automation (`webhook:{id}`), so flooding one id does not
-    lock out the others.
-  - **Working directory.** The run executes in the project the server state was built
-    for (the parent of `research_root`), not the process's launch directory.
-- **Scheduler (FR-014).** `AutomationService::spawn_scheduler` ticks every
-  `scheduler_tick_secs`, enqueues a run when a schedule automation's due time
-  passes (skipping one whose previous run is still in flight), and advances its
-  next-due time with `CronSchedule::advance_next_due`. A one-shot (`at`) automation
-  fires once: a scheduled run in the history at or after its due time means it is
-  done, so a restart does not repeat it. The GUI (`codemason-app-core`)
-  and `cdmn serve` each start one scheduler when the config enables the
-  service.
-- **Run history (FR-018).** `codemason-storage`'s `automation_runs` table records
-  one row per run (`Storage::insert_automation_run` / `finish_automation_run` /
-  `list_automation_runs` / `prune_automation_runs`). A terminal run captures the
-  automation id, trigger kind, start/end times, outcome, selected backend, and
-  an output reference; history is pruned to `run_history_cap`.
+**Webhook ingress (FR-013).** `crates/codemason-server/src/routes/automation.rs`
+registers `POST /auto/{id}` as a **public** route (like `/health`), because an
+external system such as a GitHub webhook has no bearer token. The request body
+is compacted to JSON and supplied to the run as prompt context.
 
-### 19F.3 Backend confinement (FR-033)
+- **Credentials.** The request must carry the job's own secret (named by
+  `webhook_secret_env`) as `Authorization: Bearer` or a GitHub
+  `X-Hub-Signature-256`. A job with no secret configured answers `403`.
+- **Uniform refusal.** A missing or wrong credential, an unknown id and a disabled
+  service all answer the same `401`, so the public route cannot be used to
+  enumerate jobs.
+- **Rate limit.** It is per job (`webhook:{id}`), so flooding one id does not
+  lock out the others.
 
-A run executes only in its configured execution backend. `backend_descriptor`
-resolves the automation's `backend`: a kind label takes the first `backends` entry
-of that kind (or a bare descriptor of the kind), any other value the entry with that
-id. A value that matches neither, or an entry whose own `kind` is unknown, ends the
-run before it has a session: the outcome is `error`, the output file holds the
-reason, and nothing runs on the host (FR-031). The interactive `execution_backend`
-key falls back to `local` instead (FR-019); an unattended run must not.
-`AutomationService`
-installs the selected descriptor as a per-session override
-(`register_session_backend`) before the run's first turn; the session loop
-applies it (`apply_session_backend_override` in
-`crates/codemason-agent/src/session/loop_steps.rs` and
-`remote_dispatch.rs`), so a container/remote run is routed there and a relay
-failure never silently re-runs it on the host (FR-031). No part of the run
-executes outside the selected backend.
+### 19F.2 The engine
 
-### 19F.4 Third-party dispatch (FR-013)
+Each process has one `JobEngine`. The app always starts it, reads the config anew at
+each tick (`ConfigSource::Live`) and shares the engine with `/webapi`. `cdmn serve`
+keeps its start-up config, `--config` included (`ConfigSource::Fixed`), and starts
+the engine once its port is bound, because a claimed time is used up even if the
+process then ends. With `cdmn serve --config <file>` only the jobs come from that file;
+the agents, the model and the `backends` entries of a run come from the normal config
+files. The shell command builds an engine that never ticks.
 
-`crates/codemason-agent/src/automation/dispatch.rs` builds a provider-shaped payload
+A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
+starts each due job. While the config has no jobs, a tick only reads the config and
+leaves the database alone. Two tables hold the state (`codemason-storage`,
+`storage/scheduled.rs`, schema version 29):
+
+| Table | Holds |
+| ----- | ----- |
+| `scheduled_timers` | `id`, `directory` (empty for a one-shot), the `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
+| `scheduled_runs` | Job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (the reason), `owner`, `heartbeat_ms`, `suspended` |
+
+The upgrade to version 29 drops the `automation_runs` table that held the earlier
+history, and deletes the sessions of those runs with their sub-agent sessions.
+
+**Timers.** A due time is computed when the timer is created or its text changes, so
+`at 5pm` means one 5pm. An engine writes a timer only when the schedule changes in
+its own config. While the stored text is another one it leaves the job alone and
+logs that once; otherwise a server with an old config and the app would reset each
+other's timer for ever. A timer outlives its job, so a finished one-shot that is
+added again with the same text does not run.
+
+**The claim** is one write transaction (`Storage::claim_scheduled_timer`). It checks
+that the timer still has the due time and text the engine read, looks for a live run
+of the job in the same folder, records the run and moves the timer on. If the check
+fails, another process has the job. A due time of a timer therefore starts at most
+once. A repeating job without `directory` has a timer for each launch folder (19F.3),
+so it runs once in each.
+
+| Start | While a scheduled or manual run is live | While a webhook run is live |
+| ----- | --------------------------------------- | --------------------------- |
+| Schedule | Skipped and recorded; a one-shot stays due | Starts |
+| Manual | Refused (HTTP `409`) | Starts |
+| Webhook | Starts | Starts |
+
+**Missed times.** A time that passed while no engine ran starts one run at the next
+start; a repeating job then goes on with its interval.
+
+**Switched-off jobs.** Another process may have the job on, so an engine that has it
+off moves a repeating timer on only after it has seen the time overdue in 3 ticks and
+for 60 seconds. It never uses up a one-shot. If the engine that saw a time pass while
+the job was off then sees it on, it skips that time, so switching a job on does not
+start it at once. After a restart nothing remembers this, and a one-shot whose time
+has passed runs once.
+
+**Clock changes.** A clock time that does not exist on its day resolves one hour
+later, one that occurs twice to the earlier moment (`codemason_types::parse_schedule`,
+shared with cron).
+
+**Interruption.** The engine that records a run owns it and updates `heartbeat_ms`
+every 10 seconds. A run whose heartbeat is older than 60 seconds is closed as `error`
+with the detail `interrupted: the process running it stopped`, and is not repeated.
+Every write names the owner and changes nothing once the run has ended. An owner that
+finds its run closed, for example after the computer slept, cancels its agent and
+writes, stores and sends nothing.
+
+### 19F.3 A run
+
+**Folder.** `directory` is an absolute path or starts with `~/`. Without it, a
+scheduled run works in the folder its process was launched in, and a repeating job
+has a timer for each such folder. A manual run works in the focused project (app),
+the current folder (shell) or the server's project (HTTP), a webhook run in the
+server's project (the parent of `research_root`). A one-shot runs once overall. A
+folder that does not exist ends the run as `error`.
+
+**Agent.** Each run gets a new session of kind `scheduled_run`, which the session
+lists leave out. `AgentManager::spawn_in_session` starts the agent with the config of
+the job's folder, or that of the process when the folder has no
+`.codemason/codemason.json`. An unknown agent ends the run as `error`. The time
+limit of background agents (`experimental.background_agent_timeout`) applies. A run
+takes no place of their number limit (`experimental.max_background_agents`), but the
+sub-agents it starts do.
+
+**MCP tools.** Before its agent starts, a run waits until the launch connect loop has
+settled (19.4.2), since a missed job starts together with the process. It waits at most
+30 seconds (`EngineTiming::mcp_wait`) and reports its heartbeat meanwhile; then it
+starts without the missing tools and logs a warning. This holds for every trigger. The
+tick and the answer to a request do not wait.
+
+**Backend (FR-033).** `backend` names a kind or the id of a `backends` entry and is
+looked up as `execution_backend` is (19D.6), except that a value that names nothing
+usable ends the run as `error` instead of falling back to the host. Without it the
+run works on the host (`local`). The selected descriptor is a per-session override
+(`scheduled/backend.rs`, `register_session_backend`), installed before the agent
+starts. The session loop applies it (`apply_session_backend_override` in
+`crates/codemason-agent/src/session/loop_steps.rs` and `remote_dispatch.rs`), so a
+relay failure never silently re-runs the turn on the host (FR-031). It stays until
+the agent has released the session: a force-killed task already reads as failed while
+its agent may still work.
+
+The override covers the session of the run, not everything the run does:
+
+- A sub-agent that the run starts has its own session and uses the general
+  `execution_backend` (or the backend of its project), so it can work on the host.
+- A turn of an external ACP agent (19E) is relayed to a program on the host before the
+  backend is looked at. If the job's agent is one, by its id or by `options.acp`
+  (`acp_agent_for`), and the backend is not `local`, the run ends as `error` before a
+  session is created.
+
+**Outcome (FR-018).**
+
+| Outcome | When |
+| ------- | ---- |
+| `success` | The agent completed with a full reply |
+| `error` | It failed or timed out, its reply was cut off, it reached its step limit, it could not start, or the run was interrupted |
+| `cancelled` | The agent was cancelled |
+| `skipped` | The run did not start because another one was live |
+
+The reply of a successful run is written to `<run id>.md` in `output_dir`, by default
+`log/automation/` in the job's folder. Then the outcome is stored, the dispatch
+targets are told and the history is pruned to `run_history_cap` runs per job, skipped
+ones included.
+
+### 19F.4 Notifications (FR-013)
+
+`crates/codemason-agent/src/scheduled/notify.rs` builds a provider-shaped payload
 (`payload_for`) for each `DispatchTarget` and POSTs it on run completion. The
 supported kinds are `slack`, `github`, `linear`, `notion`, and `webhook` (a
-generic JSON POST). A target names its credential's environment variable
+generic JSON POST that names the job `job_id`). A target names its credential's environment variable
 (`token_env`); the value is read at dispatch time and never stored or logged
-(FR-035). A target with no `url` is inert.
+(FR-035). A target with no `url` is inert. A failed notification is logged without
+its URL and does not change the outcome. A skipped or interrupted run sends none.
 
 ### 19F.5 Surfaces
 
@@ -7677,6 +7778,11 @@ generic JSON POST). A target names its credential's environment variable
 | CLI | `cdmn automation list\|runs <id>\|run <id>\|help` |
 | HTTP | `POST /auto/{id}` (public), `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` (bearer) |
 | OpenAPI | The three admin routes and the webhook route are in the route table (`crates/codemason-server/src/routes/openapi.rs`) |
+
+`cdmn automation run` waits for the run and prints the reply. It exits with 0 on
+success, 1 when the run failed or could not start, and 2 for wrong usage or an
+unknown id. The lists show the stored next time: `-` until an app or server has
+picked the job up in that folder.
 
 See `docs/howtos/slashcommands/automation.md` for the full manual.
 
@@ -8061,7 +8167,7 @@ path = "tests/all.rs"
 ```rust
 // crates/<crate>/tests/all.rs
 #[path = "test_agent_memory_deep.rs"] mod test_agent_memory_deep;
-#[path = "test_automation_dispatch.rs"] mod test_automation_dispatch;
+#[path = "test_scheduled_engine.rs"] mod test_scheduled_engine;
 // ... one `#[path]` line per former top-level test file
 ```
 

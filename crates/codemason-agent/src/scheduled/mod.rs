@@ -1,0 +1,686 @@
+//! Scheduled jobs: starts the jobs of the user config, watches their agents and
+//! records how every run ended.
+//!
+//! The engine's loop looks for due jobs at every tick. When a job is due is
+//! stored in the database, where several engines can share it: each due time is
+//! claimed there, so one engine starts it, and it survives a restart.
+//! A repeating job without a folder of its own has a timer, and so a run, for
+//! each folder an engine was launched in.
+//!
+//! Engines may work with different configs, since a server keeps the one it was
+//! started with. An engine therefore writes a timer only when the job's schedule
+//! changes in its own config, and leaves the job alone while the stored schedule
+//! is another one. If it wrote whenever the two differ, two engines would reset
+//! each other's timer for ever and the job would never run.
+//!
+//! The job may also be switched off in one config and on in another. So an
+//! engine that has it off leaves a due time to the others for a while before it
+//! moves the timer on, and never uses up the only time of a one-shot.
+//!
+//! A run is recorded in the database before its agent starts and is owned by
+//! the engine that recorded it. While the agent works the engine reports that
+//! it is alive; an engine that stopped doing so loses the run to the next one
+//! that starts a job (see `codemason-storage`, `storage/scheduled.rs`).
+//!
+//! Depends on [`SessionProcessor`] for config, storage and the
+//! [`AgentManager`](crate::task::AgentManager) that runs the agents.
+
+pub mod backend;
+pub mod job;
+pub mod notify;
+mod run;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use chrono::{DateTime, Utc};
+use codemason_config::{AutomationConfig, AutomationDefinition};
+use codemason_storage::{ClaimOutcome, RunOwner, Storage, TimerClaim};
+use codemason_types::cron::{ParsedSchedule, parse_schedule};
+use codemason_types::{JobSource, RunTrigger, ScheduledRun};
+use parking_lot::Mutex;
+use tokio::sync::watch;
+
+use crate::session::processor::SessionProcessor;
+
+pub use job::{ConfigSource, Job, service_config};
+
+/// A due time passes without a run once an engine that has the job switched off
+/// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
+const PAUSED_TICKS: u32 = 3;
+
+/// See [`PAUSED_TICKS`].
+const PAUSED_GRACE: Duration = Duration::from_secs(60);
+
+/// How often an engine looks after its runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineTiming {
+    /// How often a run is reported as alive.
+    pub heartbeat: Duration,
+    /// A run of another engine that was silent for longer is interrupted.
+    pub stale: Duration,
+    /// How often a run's agent is checked for having ended.
+    pub poll: Duration,
+    /// How long a run waits at most for the MCP servers of the launch config,
+    /// whose tools its agent would otherwise lack. It is reported as alive
+    /// meanwhile.
+    pub mcp_wait: Duration,
+}
+
+impl Default for EngineTiming {
+    fn default() -> Self {
+        Self {
+            heartbeat: Duration::from_secs(10),
+            stale: Duration::from_secs(60),
+            poll: Duration::from_millis(250),
+            mcp_wait: Duration::from_secs(30),
+        }
+    }
+}
+
+/// Why a job was not started.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The service is off in the config.
+    #[error("scheduled jobs are switched off")]
+    Disabled,
+    /// No enabled job has this id.
+    #[error("no enabled job `{0}`")]
+    UnknownJob(String),
+    /// A scheduled or manual run of this job is live in the same folder.
+    #[error("`{0}` is already running")]
+    AlreadyRunning(String),
+    /// The run could not be recorded.
+    #[error(transparent)]
+    Storage(#[from] anyhow::Error),
+}
+
+/// A run that was waited for.
+#[derive(Debug, Clone)]
+pub struct FinishedRun {
+    /// The run's record.
+    pub run: ScheduledRun,
+    /// The agent's reply, when the run succeeded.
+    pub reply: Option<String>,
+}
+
+/// A configured job, as the engine's process sees it.
+#[derive(Debug, Clone)]
+pub struct JobStatus {
+    /// The job as the config declares it.
+    pub definition: AutomationDefinition,
+    /// The folder a scheduled run of it works in.
+    pub directory: String,
+    /// Where its timer stands; `None` when this engine will not start it by
+    /// itself: it has no valid schedule, was due only once, repeats the id of
+    /// an earlier job, or its stored schedule is not the one of this config.
+    ///
+    /// A switched-off job has a timer too. That of a repeating job moves on
+    /// without a run, that of a one-shot can stay in the past. To show when the
+    /// job runs next, use [`Self::upcoming`].
+    pub next_due: Option<DateTime<Utc>>,
+    /// Both the job and the service are on in the config.
+    pub switched_on: bool,
+    /// A scheduled or manual run of it is live in that folder. Never true for a
+    /// job that repeats the id of an earlier one.
+    pub running: bool,
+}
+
+impl JobStatus {
+    /// When the job runs next; `None` for a switched-off job, which does not.
+    #[must_use]
+    pub fn upcoming(&self) -> Option<DateTime<Utc>> {
+        self.next_due.filter(|_| self.switched_on)
+    }
+}
+
+/// Keeps the engine's loop going until [`Self::stop`] is called or it is
+/// dropped. Runs that have started go on either way.
+#[derive(Debug)]
+#[must_use = "dropping the handle stops the loop"]
+pub struct EngineHandle {
+    stop: watch::Sender<()>,
+}
+
+impl EngineHandle {
+    /// Asks the loop to stop and returns at once. The loop looks for this
+    /// before each start, so at most one job, whose start is being recorded at
+    /// this moment, still starts. Runs that have started go on; if the process
+    /// ends before they do, the next engine closes them as interrupted.
+    pub fn stop(&self) {
+        self.stop.send_replace(());
+    }
+}
+
+/// Names a timer: the job id and the timer's folder.
+type TimerKey = (String, String);
+
+/// A due time that was overdue while the job was switched off.
+struct PausedDue {
+    due: DateTime<Utc>,
+    /// The time of the first tick that saw it.
+    since: DateTime<Utc>,
+    /// How many ticks saw it.
+    ticks: u32,
+}
+
+/// Runs the scheduled jobs of one process.
+pub struct JobEngine {
+    processor: Arc<SessionProcessor>,
+    source: ConfigSource,
+    launch_dir: PathBuf,
+    timing: EngineTiming,
+    /// Names this engine as the owner of its runs.
+    token: String,
+    /// The schedule this engine last read for each timer.
+    schedules: Mutex<HashMap<TimerKey, String>>,
+    /// The due times this engine saw overdue while the job was switched off.
+    paused: Mutex<HashMap<TimerKey, PausedDue>>,
+    /// The warnings already logged, so that a tick does not repeat them.
+    warned: Mutex<HashSet<String>>,
+}
+
+/// A recorded run and what it needs to go on.
+struct StartedRun {
+    config: AutomationConfig,
+    job: Job,
+    prompt: String,
+    run: ScheduledRun,
+}
+
+impl StartedRun {
+    /// Prepares a run of `job`, which is still to be recorded.
+    fn new(config: AutomationConfig, job: Job, trigger: RunTrigger, payload: &str) -> Self {
+        let run = ScheduledRun::start(
+            uuid::Uuid::new_v4().to_string(),
+            job.source,
+            job.id.clone(),
+            job.directory.display().to_string(),
+            trigger,
+            job.backend.clone(),
+        );
+        Self {
+            prompt: job::render_prompt(&job.prompt, payload),
+            config,
+            job,
+            run,
+        }
+    }
+}
+
+impl JobEngine {
+    /// Builds the engine of a process that was launched in `launch_dir`.
+    #[must_use]
+    pub fn new(
+        processor: Arc<SessionProcessor>,
+        source: ConfigSource,
+        launch_dir: PathBuf,
+    ) -> Arc<Self> {
+        Self::with_timing(processor, source, launch_dir, EngineTiming::default())
+    }
+
+    /// [`Self::new`] with other intervals, so that tests need not wait.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_timing(
+        processor: Arc<SessionProcessor>,
+        source: ConfigSource,
+        launch_dir: PathBuf,
+        timing: EngineTiming,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            processor,
+            source,
+            launch_dir,
+            timing,
+            token: uuid::Uuid::new_v4().to_string(),
+            schedules: Mutex::default(),
+            paused: Mutex::default(),
+            warned: Mutex::default(),
+        })
+    }
+
+    /// Starts the loop that runs due jobs: it ticks at once and then every
+    /// `scheduler_tick_secs` of the config. The returned handle stops it.
+    pub fn start(self: &Arc<Self>) -> EngineHandle {
+        let (stop, mut stopped) = watch::channel(());
+        let engine = Arc::clone(self);
+        tokio::spawn(async move {
+            // A tick is never aborted, only ended before a start: a run it has
+            // just recorded would stay open without an agent.
+            while !is_stopped(&stopped) {
+                engine.tick_until(Utc::now(), || is_stopped(&stopped)).await;
+                let pause = Duration::from_secs(engine.config().scheduler_tick_secs.max(1));
+                tokio::select! {
+                    _ = stopped.changed() => break,
+                    () = tokio::time::sleep(pause) => {}
+                }
+            }
+        });
+        EngineHandle { stop }
+    }
+
+    /// Ends the runs of engines that are gone, then starts the jobs due at
+    /// `now`. Does nothing while the config has no jobs. What fails is logged
+    /// and tried again at the next tick.
+    #[doc(hidden)]
+    pub async fn tick(self: &Arc<Self>, now: DateTime<Utc>) {
+        self.tick_until(now, || false).await;
+    }
+
+    /// Every configured job, with the timer and live state of this process's
+    /// folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails.
+    pub async fn jobs(&self) -> anyhow::Result<Vec<JobStatus>> {
+        let now = Utc::now();
+        let config = self.config();
+        let service_on = config.is_enabled();
+        let mut ids = HashSet::new();
+        let jobs: Vec<_> = config
+            .automations
+            .into_iter()
+            .map(|def| {
+                let job = Job::from_config(&def, &self.launch_dir);
+                let repeated = !ids.insert(def.id.to_ascii_lowercase());
+                let timer = def
+                    .trigger
+                    .schedule()
+                    .filter(|_| !repeated)
+                    .and_then(|text| parse_schedule(text, now).ok())
+                    .map(|parsed| job::timer_folder(&parsed.schedule, &job));
+                (def, job, repeated, timer)
+            })
+            .collect();
+        let (token, stale) = (self.token.clone(), self.timing.stale);
+        self.processor
+            .storage_op(move |s| {
+                let owner = run_owner(&token, stale);
+                jobs.into_iter()
+                    .map(|(definition, job, repeated, timer_folder)| {
+                        let directory = job.directory.display().to_string();
+                        let timer = match timer_folder {
+                            Some(folder) => s.scheduled_timer(&job.id, &folder)?,
+                            None => None,
+                        };
+                        let next_due = timer
+                            .filter(|timer| {
+                                !timer.done
+                                    && definition.trigger.schedule() == Some(&timer.schedule)
+                            })
+                            .map(|timer| timer.next_due);
+                        let running = !repeated
+                            && s.has_live_scheduled_run(job.source, &job.id, &directory, owner)?;
+                        Ok(JobStatus {
+                            switched_on: service_on && definition.enabled,
+                            definition,
+                            directory,
+                            next_due,
+                            running,
+                        })
+                    })
+                    .collect()
+            })
+            .await
+    }
+
+    /// The config the engine works with now.
+    #[must_use]
+    pub fn config(&self) -> AutomationConfig {
+        match &self.source {
+            ConfigSource::Live => service_config(&self.processor.load_config_cached()),
+            ConfigSource::Fixed(config) => config.clone(),
+        }
+    }
+
+    /// The enabled job `id` as the config declares it.
+    #[must_use]
+    pub fn definition(&self, id: &str) -> Option<AutomationDefinition> {
+        enabled_definition(&self.config(), id).cloned()
+    }
+
+    /// Starts job `id` by hand and returns its run, which goes on in the
+    /// background. A job without a folder of its own runs in `folder`.
+    ///
+    /// # Errors
+    ///
+    /// See [`StartError`].
+    pub async fn run_manual(
+        self: &Arc<Self>,
+        id: &str,
+        folder: &Path,
+    ) -> Result<ScheduledRun, StartError> {
+        let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
+        Ok(self.run_in_background(started))
+    }
+
+    /// Starts job `id` for a webhook request, whose body `payload` is put into
+    /// the prompt. It starts even while another run of the job is live, so no
+    /// payload is lost.
+    ///
+    /// # Errors
+    ///
+    /// See [`StartError`]; never [`StartError::AlreadyRunning`].
+    pub async fn run_webhook(
+        self: &Arc<Self>,
+        id: &str,
+        folder: &Path,
+        payload: &str,
+    ) -> Result<ScheduledRun, StartError> {
+        let started = self
+            .start_run(id, folder, RunTrigger::Webhook, payload)
+            .await?;
+        Ok(self.run_in_background(started))
+    }
+
+    /// Starts job `id` by hand, as [`Self::run_manual`], and waits for its end.
+    ///
+    /// # Errors
+    ///
+    /// See [`StartError`]. A run that fails is not an error: its record tells.
+    /// When the database stays broken after the agent has ended, this gives up
+    /// with [`StartError::Storage`]; the run then counts as interrupted. Two
+    /// writes end a run, and each is tried again for [`EngineTiming::stale`], so
+    /// the wait can be about twice as long.
+    pub async fn run_to_end(
+        self: &Arc<Self>,
+        id: &str,
+        folder: &Path,
+    ) -> Result<FinishedRun, StartError> {
+        let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
+        // A task of its own: a caller that stops waiting must not take the
+        // watch, and with it the backend setting, away from a busy agent.
+        let patience = Some(self.timing.stale);
+        let finished = tokio::spawn(run::execute(Arc::clone(self), started, patience))
+            .await
+            .context("the run was dropped")??;
+        Ok(finished)
+    }
+
+    /// The `limit` newest runs of job `id`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub async fn list_runs(&self, id: &str, limit: usize) -> anyhow::Result<Vec<ScheduledRun>> {
+        let id = id.to_string();
+        self.processor
+            .storage_op(move |s| s.list_scheduled_runs(JobSource::Config, &id, limit))
+            .await
+    }
+
+    /// One run by its id.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub async fn get_run(&self, run_id: &str) -> anyhow::Result<Option<ScheduledRun>> {
+        let id = run_id.to_string();
+        self.processor
+            .storage_op(move |s| s.get_scheduled_run(&id))
+            .await
+    }
+
+    /// Records a run of job `id`, unless it may not start now.
+    async fn start_run(
+        &self,
+        id: &str,
+        folder: &Path,
+        trigger: RunTrigger,
+        payload: &str,
+    ) -> Result<StartedRun, StartError> {
+        let config = self.config();
+        if !config.is_enabled() {
+            return Err(StartError::Disabled);
+        }
+        let job = enabled_definition(&config, id)
+            .map(|def| Job::from_config(def, folder))
+            .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
+        let started = StartedRun::new(config, job, trigger, payload);
+        let run = started.run.clone();
+        let recorded = self
+            .record(move |s, owner| s.start_scheduled_run(&run, owner))
+            .await?;
+        if !recorded {
+            return Err(StartError::AlreadyRunning(started.job.id));
+        }
+        Ok(started)
+    }
+
+    /// Records a run with `write`, after ending the runs whose owner is gone.
+    /// If such an owner only slept, it finds its run closed and stops.
+    async fn record<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&Storage, RunOwner<'_>) -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let (token, stale) = (self.token.clone(), self.timing.stale);
+        self.processor
+            .storage_op(move |s| {
+                let owner = run_owner(&token, stale);
+                s.interrupt_stale_scheduled_runs(owner)?;
+                write(s, owner)
+            })
+            .await
+    }
+
+    /// [`Self::tick`], which starts no further job once `stopped` is true.
+    #[doc(hidden)]
+    pub async fn tick_until(
+        self: &Arc<Self>,
+        now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
+    ) {
+        let config = self.config();
+        // The loop also runs in an app whose user has no jobs, where it only
+        // waits for the config to change.
+        if config.automations.is_empty() {
+            return;
+        }
+        let (token, stale) = (self.token.clone(), self.timing.stale);
+        let closed = self
+            .processor
+            .storage_op(move |s| s.interrupt_stale_scheduled_runs(run_owner(&token, stale)))
+            .await;
+        if let Err(e) = closed {
+            tracing::warn!(error = %e, "scheduled jobs: could not close interrupted runs");
+        }
+        let mut ids = HashSet::new();
+        for def in &config.automations {
+            if stopped() {
+                return;
+            }
+            // As in `AutomationConfig::get`, the first job of an id counts,
+            // also when it has no schedule or is switched off.
+            if !ids.insert(def.id.to_ascii_lowercase()) {
+                self.warn_once(format!(
+                    "scheduled job `{}` is ignored: an earlier job has the same id",
+                    def.id
+                ));
+                continue;
+            }
+            let Some(text) = def.trigger.schedule() else {
+                continue;
+            };
+            let parsed = match parse_schedule(text, now) {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    self.warn_once(format!(
+                        "scheduled job `{}` never runs: its schedule `{text}` is not valid: {e}",
+                        def.id
+                    ));
+                    continue;
+                }
+            };
+            let ticked = self.tick_job(&config, def, text, &parsed, now, &stopped);
+            if let Err(e) = ticked.await {
+                tracing::warn!(job = %def.id, error = %e, "scheduled job: retrying at the next tick");
+            }
+        }
+    }
+
+    /// Starts the job `def` if it is due at `now`, unless `stopped` is true by
+    /// then. Its schedule `text` was parsed at `now` as `parsed`.
+    async fn tick_job(
+        self: &Arc<Self>,
+        config: &AutomationConfig,
+        def: &AutomationDefinition,
+        text: &str,
+        parsed: &ParsedSchedule,
+        now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
+    ) -> anyhow::Result<()> {
+        let job = Job::from_config(def, &self.launch_dir);
+        let folder = job::timer_folder(&parsed.schedule, &job);
+        let key = (job.id.clone(), folder.clone());
+        let known = self.schedules.lock().get(&key).is_some_and(|t| t == text);
+        if !known {
+            let ((id, folder), schedule) = (key.clone(), text.to_string());
+            let first_due = parsed.next_due;
+            self.processor
+                .storage_op(move |s| s.set_scheduled_timer(&id, &folder, &schedule, first_due))
+                .await?;
+            self.schedules.lock().insert(key.clone(), text.to_string());
+        }
+        let (id, timer_folder) = key.clone();
+        let timer = self
+            .processor
+            .storage_op(move |s| s.scheduled_timer(&id, &timer_folder))
+            .await?;
+        let Some(timer) = timer else {
+            return Ok(());
+        };
+        if timer.schedule != text {
+            self.warn_once(format!(
+                "scheduled job `{}` is left to another process: its schedule is `{text}` here \
+                 but `{}` there; restart the one with the old config",
+                def.id, timer.schedule
+            ));
+            return Ok(());
+        }
+        if timer.done || timer.next_due > now {
+            self.paused.lock().remove(&key);
+            return Ok(());
+        }
+        let due = timer.next_due;
+        let next_due = parsed.schedule.advance_next_due(due, now);
+        let switched_on = config.is_enabled() && def.enabled;
+        let pass = if switched_on {
+            // Switching a job on must not start it for a time it was off.
+            let paused = self.paused.lock();
+            paused.get(&key).is_some_and(|seen| seen.due == due)
+        } else {
+            // Another engine may have the job on. A one-shot has no other time,
+            // and may be waiting there for a live run to end.
+            self.paused_long_enough(&key, due, now) && !parsed.schedule.is_one_shot()
+        };
+        if pass {
+            self.processor
+                .storage_op(move |s| s.pass_scheduled_timer(&timer.id, &folder, due, next_due))
+                .await?;
+            self.paused.lock().remove(&key);
+            return Ok(());
+        }
+        if !switched_on || stopped() {
+            return Ok(());
+        }
+        let mut started = StartedRun::new(config.clone(), job, RunTrigger::Schedule, "");
+        // Not before the due time, by which the claim recognises the skipped
+        // run of a one-shot.
+        started.run.started_at = now;
+        let run = started.run.clone();
+        let claimed = self
+            .record(move |s, owner| {
+                let claim = TimerClaim {
+                    run: &run,
+                    timer_directory: &folder,
+                    schedule: &timer.schedule,
+                    expected_due: due,
+                    next_due,
+                };
+                s.claim_scheduled_timer(&claim, owner)
+            })
+            .await?;
+        match claimed {
+            ClaimOutcome::Started => {
+                self.run_in_background(started);
+            }
+            // The skipped run is in the history; the other engine has the job.
+            ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
+        }
+        Ok(())
+    }
+
+    /// Notes that the timer `key` is overdue since `due` at a tick at `now`,
+    /// while the job is switched off. Returns whether an engine that has it
+    /// switched on has had time to start it.
+    fn paused_long_enough(&self, key: &TimerKey, due: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+        let mut paused = self.paused.lock();
+        // Counted from the first tick, not from the due time: after the computer
+        // slept, that is old before any engine could start the job.
+        let first = PausedDue {
+            due,
+            since: now,
+            ticks: 0,
+        };
+        let seen = match paused.remove(key) {
+            Some(seen) if seen.due == due => seen,
+            Some(_) | None => first,
+        };
+        let seen = PausedDue {
+            ticks: seen.ticks.saturating_add(1),
+            ..seen
+        };
+        let waited = (now - seen.since).to_std().unwrap_or_default();
+        let enough = seen.ticks >= PAUSED_TICKS && waited >= PAUSED_GRACE;
+        paused.insert(key.clone(), seen);
+        enough
+    }
+
+    /// Logs `message` as a warning, unless this engine has done so before.
+    fn warn_once(&self, message: String) {
+        let mut warned = self.warned.lock();
+        if !warned.contains(&message) {
+            tracing::warn!("{message}");
+            warned.insert(message);
+        }
+    }
+
+    /// Lets a recorded run go on in a task of its own and returns its record.
+    fn run_in_background(self: &Arc<Self>, started: StartedRun) -> ScheduledRun {
+        let run = started.run.clone();
+        // Without a limit it goes on until the outcome is stored.
+        tokio::spawn(run::execute(Arc::clone(self), started, None));
+        run
+    }
+}
+
+/// The job `id` of `config`. The first of several jobs with one id counts, so
+/// a disabled one is not replaced by a later one.
+fn enabled_definition<'a>(
+    config: &'a AutomationConfig,
+    id: &str,
+) -> Option<&'a AutomationDefinition> {
+    config.get(id).filter(|def| def.enabled)
+}
+
+/// Whether the handle on the other side of `stopped` has stopped the loop or is
+/// gone.
+fn is_stopped(stopped: &watch::Receiver<()>) -> bool {
+    stopped.has_changed().unwrap_or(true)
+}
+
+/// The engine `token` as the writer of a run at this moment.
+fn run_owner(token: &str, stale: Duration) -> RunOwner<'_> {
+    let now_ms = Utc::now().timestamp_millis();
+    let stale_ms = i64::try_from(stale.as_millis()).unwrap_or(i64::MAX);
+    RunOwner {
+        token,
+        now_ms,
+        stale_before_ms: now_ms.saturating_sub(stale_ms),
+    }
+}

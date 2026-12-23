@@ -3034,13 +3034,20 @@ impl Config {
                 self.backend_by_id(&descriptor.id).or(Some(descriptor))
             }
             ExecutionBackend::Config(descriptor) => Some(descriptor),
-            ExecutionBackend::Kind(label) => match ExecutionBackendKind::from_label(label) {
-                Some(kind) => self
-                    .backends
-                    .iter()
-                    .find(|entry| entry.kind_parsed() == Some(kind)),
-                None => self.backend_by_id(label),
-            },
+            ExecutionBackend::Kind(label) => self.backend_entry(label),
+        }
+    }
+
+    /// The `backends` entry that `label` selects: the first one of that kind, or
+    /// the one with that id when `label` is no kind. `None` when there is none.
+    #[must_use]
+    pub fn backend_entry(&self, label: &str) -> Option<&BackendConfig> {
+        match ExecutionBackendKind::from_label(label) {
+            Some(kind) => self
+                .backends
+                .iter()
+                .find(|entry| entry.kind_parsed() == Some(kind)),
+            None => self.backend_by_id(label),
         }
     }
 
@@ -3097,7 +3104,7 @@ impl Config {
     /// `true` when an `automation` block is present and does not set
     /// `enabled: false`; a block that omits `enabled` is on. An absent block
     /// leaves the service switched off, so a user who never opted in runs no
-    /// scheduler and accepts no webhooks.
+    /// jobs and accepts no webhooks.
     #[must_use]
     pub fn automation_enabled(&self) -> bool {
         self.automation

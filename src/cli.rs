@@ -6,7 +6,11 @@
 use anyhow::Result;
 
 use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
+use codemason_agent::scheduled::{ConfigSource, FinishedRun, JobEngine, StartError};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::{event::EventBus, storage::Storage};
+use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
+use codemason_types::sanitize_terminal::sanitize_terminal;
 
 /// A typed process exit requested by a CLI handler.
 ///
@@ -2637,24 +2641,33 @@ pub async fn handle_govcreate_command(
 /// The CLI parity surface of the `/automation` slash family:
 ///
 /// - `codemason automation list` - list configured automations with trigger,
-///   backend, and next-due time (reads the resolved config synchronously).
+///   backend, and the due time stored by the app or server that runs them.
 /// - `codemason automation runs <id>` - print an automation's run history.
-/// - `codemason automation run <id>` - enqueue a manual run (best-effort; the
-///   spawned run executes on a background task which the process does not
-///   outlive, so use the server/TUI surface for a long-lived run).
-/// - `codemason automation help` (or a bare `codemason automation`) - usage.
+/// - `codemason automation run <id>` - run an automation in `working_dir` and
+///   wait for its end: its reply goes to stdout, the reason of a failure to
+///   stderr.
+/// - `codemason automation help` - usage.
 ///
-/// `config` is the configuration `main` loaded (from `--config <file>` when
-/// given); the automation block is read from it, never reloaded from disk.
+/// `automation` is the block of the configuration `main` loaded (from
+/// `--config <file>` when given), never reloaded from disk.
 ///
 /// # Errors
 ///
-/// Returns a usage error for a malformed invocation, or a storage error.
-pub fn handle_automation_command(
+/// Returns a [`CliExit`]: 2 for a malformed invocation or an unknown id, 1 for
+/// a run that did not succeed or could not start. Returns a storage error when
+/// the list or the history cannot be read.
+pub async fn handle_automation_command(
     args: &[String],
-    storage: std::sync::Arc<Storage>,
-    config: &codemason_config::Config,
+    processor: std::sync::Arc<SessionProcessor>,
+    automation: codemason_config::AutomationConfig,
+    working_dir: std::path::PathBuf,
 ) -> Result<()> {
+    // Never started: this process only looks, or does the one run it is asked for.
+    let engine = JobEngine::new(
+        std::sync::Arc::clone(&processor),
+        ConfigSource::Fixed(automation),
+        working_dir.clone(),
+    );
     let joined = args.join(" ");
     let text = joined.trim();
     let mut parts = text.split_whitespace();
@@ -2671,7 +2684,7 @@ pub fn handle_automation_command(
                 cliprintln_err!("codemason automation runs: missing automation id");
                 return Err(CliExit::usage().into());
             };
-            let runs = storage.list_automation_runs(id, 50)?;
+            let runs = engine.list_runs(id, 50).await?;
             if runs.is_empty() {
                 cliprintln!("No run history for `{id}`.");
                 return Ok(());
@@ -2679,20 +2692,22 @@ pub fn handle_automation_command(
             cliprintln!("Run history for `{id}` ({}):", runs.len());
             cliprintln!();
             cliprintln!(
-                "{:<38} {:<9} {:<10} {:<8} STARTED",
+                "{:<38} {:<9} {:<10} {:<8} {:<35} REASON",
                 "RUN",
                 "TRIGGER",
                 "OUTCOME",
-                "BACKEND"
+                "BACKEND",
+                "STARTED"
             );
             for run in &runs {
                 cliprintln!(
-                    "{:<38} {:<9} {:<10} {:<8} {}",
+                    "{:<38} {:<9} {:<10} {:<8} {:<35} {}",
                     run.id,
                     run.trigger.as_str(),
                     run.outcome.map_or("running", |o| o.as_str()),
                     run.backend,
                     run.started_at.to_rfc3339(),
+                    run.detail.as_deref().map_or("-".to_string(), one_line),
                 );
             }
             Ok(())
@@ -2702,51 +2717,32 @@ pub fn handle_automation_command(
                 cliprintln_err!("codemason automation run: missing automation id");
                 return Err(CliExit::usage().into());
             };
-            let automation = config.automation_config();
-            if !automation.is_enabled() {
-                cliprintln_err!("codemason automation run: the automation service is disabled");
-                return Err(CliExit::failure().into());
+            let exit = run_automation(&engine, id, &working_dir).await;
+            // The MCP servers of this process would outlive it.
+            if tokio::time::timeout(MCP_SHUTDOWN_TIMEOUT, processor.shutdown_mcp())
+                .await
+                .is_err()
+            {
+                tracing::warn!("MCP servers did not stop in time; exiting anyway");
             }
-            let Some(def) = automation.get(id).filter(|d| d.enabled) else {
-                cliprintln_err!("codemason automation run: no enabled automation `{id}`");
-                return Err(CliExit::failure().into());
-            };
-            // Insert the run record in the running state. The agent turn is
-            // driven by the long-lived TUI or server scheduler; a one-shot CLI
-            // process has no session processor, so the run is recorded here as a
-            // manual enqueue and the caller is pointed at the live surface.
-            let run = codemason_types::AutomationRun::start(
-                uuid::Uuid::new_v4().to_string(),
-                def.id.clone(),
-                codemason_types::AutomationTrigger::Manual,
-                def.backend_label().to_string(),
-            );
-            storage.insert_automation_run(&run)?;
-            // A failure leaves the row pending, which the message below explains.
-            // INTENTIONAL: best-effort closure of the just-inserted run row.
-            let _ =
-                storage.finish_automation_run(&run.id, codemason_types::RunOutcome::Error, None);
-            cliprintln!(
-                "Recorded manual run `{}` for `{id}` on backend `{}`. Run the live `codemason \
-                 serve` or TUI session to execute it.",
-                run.id,
-                def.backend_label()
-            );
-            Ok(())
+            exit.map_or(Ok(()), |exit| Err(exit.into()))
         }
         "" | "list" => {
-            let automation = config.automation_config();
-            if automation.automations.is_empty() {
+            let jobs = engine.jobs().await?;
+            if jobs.is_empty() {
                 cliprintln!(
                     "No automations configured under the `automation` block in codemason.json."
                 );
                 return Ok(());
             }
-            let now = chrono::Utc::now();
             cliprintln!(
                 "Configured automations ({}), service {}:",
-                automation.automations.len(),
-                if automation.is_enabled() { "on" } else { "off" }
+                jobs.len(),
+                if engine.config().is_enabled() {
+                    "on"
+                } else {
+                    "off"
+                }
             );
             cliprintln!();
             cliprintln!(
@@ -2756,13 +2752,11 @@ pub fn handle_automation_command(
                 "SCHEDULE",
                 "BACKEND"
             );
-            for def in &automation.automations {
-                let next_due = def
-                    .trigger
-                    .schedule()
-                    .and_then(|expr| codemason_agent::automation::compute_next_due(expr, now))
-                    .map(|t| t.to_rfc3339())
-                    .unwrap_or_else(|| "-".to_string());
+            for job in &jobs {
+                let def = &job.definition;
+                let next_due = job
+                    .upcoming()
+                    .map_or("-".to_string(), |due| due.to_rfc3339());
                 cliprintln!(
                     "{:<20} {:<9} {:<16} {:<8} {}",
                     def.id,
@@ -2783,6 +2777,47 @@ pub fn handle_automation_command(
     }
 }
 
+/// Runs automation `id` in `folder` and prints its reply, or on stderr why there
+/// is none. Returns the exit code, or `None` for success.
+async fn run_automation(
+    engine: &std::sync::Arc<JobEngine>,
+    id: &str,
+    folder: &std::path::Path,
+) -> Option<CliExit> {
+    let (reason, exit) = match engine.run_to_end(id, folder).await {
+        Ok(FinishedRun {
+            reply: Some(reply), ..
+        }) => {
+            cliprintln!("{}", sanitize_terminal(&reply));
+            return None;
+        }
+        Ok(FinishedRun { run, reply: None }) => {
+            let outcome = run.outcome.map_or("unfinished", |outcome| outcome.as_str());
+            let reason = run.detail.unwrap_or_else(|| "no reason given".to_string());
+            let reason = format!("run {} of `{id}` ended as {outcome}: {reason}", run.id);
+            (reason, CliExit::failure())
+        }
+        Err(StartError::Disabled) => (
+            "the automation service is disabled".to_string(),
+            CliExit::failure(),
+        ),
+        Err(StartError::UnknownJob(id)) => {
+            (format!("no enabled automation `{id}`"), CliExit::usage())
+        }
+        Err(e @ StartError::AlreadyRunning(_)) => (e.to_string(), CliExit::failure()),
+        Err(StartError::Storage(e)) => (format!("{e:#}"), CliExit::failure()),
+    };
+    let reason = sanitize_terminal(&reason);
+    cliprintln_err!("codemason automation run: {reason}");
+    Some(exit)
+}
+
+/// `text` without control characters and line breaks, for a cell of a table.
+fn one_line(text: &str) -> String {
+    let words: Vec<_> = text.split_whitespace().collect();
+    sanitize_terminal(&words.join(" ")).into_owned()
+}
+
 /// The usage block for `codemason automation`, mirroring the `/automation help`
 /// wording so the two surfaces stay in step.
 fn automation_usage() -> String {
@@ -2791,7 +2826,7 @@ fn automation_usage() -> String {
          Usage:\n\
          \x20 codemason automation list                List configured automations\n\
          \x20 codemason automation runs <id>           Show an automation's run history\n\
-         \x20 codemason automation run <id>            Enqueue a manual run\n\
+         \x20 codemason automation run <id>            Run an automation and print its reply\n\
          \x20 codemason automation help                Show this help\n\n\
          Automations are declared under the `automation` block in codemason.json.\n",
     );

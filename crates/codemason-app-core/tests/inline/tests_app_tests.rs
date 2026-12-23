@@ -36,6 +36,7 @@ pub(crate) fn test_app() -> App {
             std::collections::HashMap::new(),
         )),
         mcp_client: std::sync::OnceLock::new(),
+        mcp_launch: Default::default(),
         connector_session: tokio::sync::RwLock::new(None),
         connector_statuses: tokio::sync::RwLock::new(None),
         code_index: std::sync::OnceLock::new(),

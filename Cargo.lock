@@ -1429,6 +1429,7 @@ dependencies = [
  "criterion",
  "ctor",
  "dirs",
+ "dunce",
  "filetime",
  "fs2",
  "futures",

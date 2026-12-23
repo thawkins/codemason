@@ -1,17 +1,17 @@
-//! Tests-only coverage for the automation helper functions
-//! (`codemason_agent::automation`): the per-session backend override ledger, the
-//! backend-label resolution, prompt rendering, and schedule next-due computation.
+//! Tests-only coverage for the helper functions of scheduled jobs
+//! (`codemason_agent::scheduled`): the per-session backend override ledger, the
+//! backend-label resolution, and prompt rendering.
 //!
-//! These exercise the pure functions only; the run/dispatch path is covered by
-//! `test_automation_service.rs`.
+//! These exercise the pure functions only; the run path is covered by
+//! `test_scheduled_engine.rs`.
 
 use std::sync::Arc;
 
-use chrono::{TimeZone, Utc};
-use codemason_agent::automation::{
-    apply_session_backend_override, backend_descriptor, clear_session_backend, compute_next_due,
-    register_session_backend, render_prompt, session_backend_override,
+use codemason_agent::scheduled::backend::{
+    apply_session_backend_override, backend_descriptor, clear_session_backend,
+    register_session_backend, session_backend_override,
 };
+use codemason_agent::scheduled::job::render_prompt;
 use codemason_config::{BackendConfig, Config, ExecutionBackend};
 
 fn descriptor(id: &str, kind: &str) -> BackendConfig {
@@ -67,6 +67,25 @@ fn apply_session_backend_override_installs_the_descriptor() {
 }
 
 #[test]
+fn session_backend_override_is_applied_then_cleared() {
+    // FR-033: a run installs its configured backend for its own session only.
+    let config = Config::default();
+    assert_eq!(config.effective_execution_backend().as_str(), "local");
+
+    let descriptor = backend_descriptor(&config, "podman").expect("resolves");
+    register_session_backend("auto-child-1", descriptor);
+    assert!(session_backend_override("auto-child-1").is_some());
+    let overridden = apply_session_backend_override(&Arc::new(config.clone()), "auto-child-1");
+    assert_eq!(overridden.effective_execution_backend().as_str(), "podman");
+
+    clear_session_backend("auto-child-1");
+    assert!(session_backend_override("auto-child-1").is_none());
+    // Another session with no override is untouched.
+    let untouched = apply_session_backend_override(&Arc::new(config), "other");
+    assert_eq!(untouched.effective_execution_backend().as_str(), "local");
+}
+
+#[test]
 fn backend_descriptor_reuses_a_registered_kind_entry() {
     let mut config = Config::default();
     config.backends = vec![BackendConfig {
@@ -79,6 +98,23 @@ fn backend_descriptor_reuses_a_registered_kind_entry() {
     let resolved = backend_descriptor(&config, "remote").expect("resolves");
     assert_eq!(resolved.id, "remote-prod");
     assert_eq!(resolved.url.as_deref(), Some("http://localhost:9999"));
+}
+
+#[test]
+fn backend_descriptor_accepts_the_id_of_an_entry() {
+    let config: Config = serde_json::from_str(
+        r#"{ "backends": [
+            { "id": "box", "kind": "podman", "image": "img:1" },
+            { "id": "sandbox", "kind": "podman", "image": "img:2" }
+        ] }"#,
+    )
+    .expect("parse config");
+    // As `execution_backend` does (`Config::effective_backend_config`).
+    for label in ["sandbox", " Sandbox "] {
+        let resolved = backend_descriptor(&config, label).expect("resolves");
+        assert_eq!(resolved.image.as_deref(), Some("img:2"), "{label}");
+        assert_eq!(resolved.kind, "podman", "{label}");
+    }
 }
 
 #[test]
@@ -125,14 +161,4 @@ fn render_prompt_substitutes_payload() {
     assert_eq!(render_prompt("x{{payload}}y", ""), "xy");
     // A template without the placeholder passes through unchanged.
     assert_eq!(render_prompt("no placeholder", "abc"), "no placeholder");
-}
-
-#[test]
-fn compute_next_due_parses_valid_and_rejects_invalid() {
-    let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-    assert!(compute_next_due("every 30m", now).is_some());
-    assert!(
-        compute_next_due("not a schedule at all", now).is_none(),
-        "an unparseable expression yields None"
-    );
 }

@@ -980,6 +980,7 @@ fn create_test_processor() -> codemason_agent::session::processor::SessionProces
             std::collections::HashMap::new(),
         )),
         mcp_client: std::sync::OnceLock::new(),
+        mcp_launch: Default::default(),
         connector_session: tokio::sync::RwLock::new(None),
         connector_statuses: tokio::sync::RwLock::new(None),
         code_index: std::sync::OnceLock::new(),

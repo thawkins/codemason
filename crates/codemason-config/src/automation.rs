@@ -20,7 +20,8 @@
 //!         "prompt": "Triage issue {{payload}}",
 //!         "trigger": { "kind": "webhook" },        // or { "kind": "schedule", "schedule": "every 2m" }
 //!         "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET", // required to accept webhooks
-//!         "backend": "local",      // execution backend the run is confined to
+//!         "backend": "local",      // where the agent's commands run; default local
+//!         "directory": "~/Projects/site", // folder the run works in; optional
 //!         "dispatch": [
 //!           { "kind": "slack", "channel": "alerts", "token_env": "SLACK_BOT_TOKEN" }
 //!         ]
@@ -62,12 +63,13 @@ pub struct AutomationConfig {
     /// per tick. Default: 30.
     #[serde(default = "default_scheduler_tick_secs")]
     pub scheduler_tick_secs: u64,
-    /// The registered automations, in declaration order. Duplicate ids are
-    /// rejected when the service is built.
+    /// The registered automations, in declaration order. Of several with
+    /// one id, ignoring case, the first is used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<AutomationDefinition>,
     /// Optional override of the directory holding per-automation run output.
-    /// When `None`, output is written under `<working_dir>/log/automation/`.
+    /// When `None`, output is written under `log/automation/` in the folder the
+    /// job runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<PathBuf>,
 }
@@ -123,10 +125,11 @@ pub struct AutomationDefinition {
     pub prompt: String,
     /// How the run is triggered.
     pub trigger: AutomationTriggerKind,
-    /// The execution backend the run is confined to (FR-033): a kind label or
-    /// the id of a `backends` entry. Any other value fails the run. `None` resolves
-    /// to the session's configured backend (which defaults to `local`,
-    /// FR-019).
+    /// The execution backend of the run's agent (FR-033): a kind or the id of
+    /// a `backends` entry. Any other value fails the run. `None` means `local`,
+    /// the host, also when
+    /// `execution_backend` names a sandbox. Sub-agents that the agent starts
+    /// follow `execution_backend` instead of this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
     /// Third-party dispatch targets notified when the run reaches a terminal
@@ -145,6 +148,10 @@ pub struct AutomationDefinition {
     /// dispatch `token_env`, the value itself never appears in the config file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_secret_env: Option<String>,
+    /// The folder the job runs in: an absolute path, or one below the home
+    /// folder written `~/...`. Defaults to the folder of whoever starts the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<PathBuf>,
 }
 
 impl AutomationDefinition {
@@ -154,8 +161,8 @@ impl AutomationDefinition {
         self.name.as_deref().unwrap_or(&self.id)
     }
 
-    /// The execution backend this run is confined to (`backend`, or `"local"`
-    /// when unset) (FR-033).
+    /// The execution backend of the run's agent (`backend`, or `"local"` when
+    /// unset) (FR-033).
     #[must_use]
     pub fn backend_label(&self) -> &str {
         self.backend.as_deref().unwrap_or("local")
