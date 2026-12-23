@@ -828,6 +828,42 @@ async fn an_unusable_backend_fails_the_run_instead_of_using_the_host() {
     }
 }
 
+#[tokio::test]
+async fn runs_take_no_slot_of_the_background_agent_limit() {
+    let script = Script::gated();
+    let ids: Vec<String> = (0..5).map(|n| format!("job-{n}")).collect();
+    let jobs = ids.iter().map(|id| definition(id)).collect();
+    let f = fixture(config_with(jobs), Some(&script));
+    assert_eq!(f.manager.max_background(), 4);
+    let mut runs = Vec::new();
+    for id in &ids {
+        runs.push(f.engine.run_manual(id, f.path()).await.expect("run"));
+    }
+    script.wait_for_requests(ids.len()).await;
+    assert_eq!(f.manager.limit_report().await.occupancy, 0);
+
+    // A sub-agent that a run starts has the session of the run as its parent.
+    let session = f.run(&runs[0].id).session_id.expect("session");
+    let limit = f.manager.max_background();
+    for _ in 0..limit {
+        f.manager
+            .spawn_background(&session, "general", "help", None, f.path(), None)
+            .await
+            .expect("a free slot");
+    }
+    assert_eq!(f.manager.running_background_count().await, limit);
+    let refused = f
+        .manager
+        .spawn_background(&session, "general", "help", None, f.path(), None)
+        .await;
+    assert!(refused.is_err(), "sub-agents of a run are limited");
+
+    script.open_gate();
+    for run in &runs {
+        assert_eq!(f.ended(&run.id).await.outcome, Some(RunOutcome::Success));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Session, prompt and history
 // ---------------------------------------------------------------------------

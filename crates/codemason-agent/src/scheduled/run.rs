@@ -25,7 +25,9 @@ use super::backend::{SessionBackendGuard, backend_descriptor};
 use super::notify::notify;
 use super::{FinishedRun, Job, JobEngine, StartedRun};
 use crate::session::processor::SessionProcessor;
-use crate::task::{AgentManager, TaskEntry, TaskStatus, agent_max_steps, incomplete_reply};
+use crate::task::{
+    AgentManager, JOB_RUN_PARENT_PREFIX, TaskEntry, TaskStatus, agent_max_steps, incomplete_reply,
+};
 
 /// How the work of a run ended.
 enum Ending {
@@ -222,7 +224,7 @@ async fn recover(engine: &JobEngine, run: &ScheduledRun) -> Ending {
 /// The parent id the agent of run `run_id` is registered under. Nothing else
 /// uses it, so nobody else takes the finished task away.
 fn agent_parent(run_id: &str) -> String {
-    format!("scheduled-{run_id}")
+    format!("{JOB_RUN_PARENT_PREFIX}{run_id}")
 }
 
 /// Whether `agent` is the id of an enabled external ACP agent. A turn is bound

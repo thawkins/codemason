@@ -396,6 +396,10 @@ impl std::fmt::Display for ReportStatus {
     }
 }
 
+/// Starts the parent id under which the job engine registers the agent of a
+/// run (see [`crate::scheduled`]). The id of a session never starts with it.
+pub(crate) const JOB_RUN_PARENT_PREFIX: &str = "scheduled-";
+
 /// Returns `true` when `entry` occupies one slot of the background
 /// concurrency limit (FR-011, FR-030).
 ///
@@ -408,9 +412,14 @@ impl std::fmt::Display for ReportStatus {
 /// suspended task keeps its wall-clock budget and can resume at any time, so
 /// letting it free a slot would let a later resume push occupancy silently over
 /// the limit.
+///
+/// The agent of a job run occupies none: the limit bounds what a model may
+/// start, and a job is the user's own instruction. The sub-agents that such a
+/// run starts have its session as their parent and do occupy one.
 fn occupies_limit(entry: &TaskEntry) -> bool {
     entry.background
         && !entry.detached
+        && !entry.parent_session_id.starts_with(JOB_RUN_PARENT_PREFIX)
         && matches!(entry.status, TaskStatus::Running | TaskStatus::Suspended)
 }
 

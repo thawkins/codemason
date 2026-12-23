@@ -7700,8 +7700,9 @@ folder that does not exist ends the run as `error`.
 lists leave out. `AgentManager::spawn_in_session` starts the agent with the config of
 the job's folder, or that of the process when the folder has no
 `.codemason/codemason.json`. An unknown agent ends the run as `error`. The time
-limit of background agents (`experimental.background_agent_timeout`) applies, their
-number limit does not.
+limit of background agents (`experimental.background_agent_timeout`) applies. A run
+takes no place of their number limit (`experimental.max_background_agents`), but the
+sub-agents it starts do.
 
 **Backend (FR-033).** `backend` names a kind or the id of a `backends` entry and is
 looked up as `execution_backend` is (19D.6), except that a value that names nothing

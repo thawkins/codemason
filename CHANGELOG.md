@@ -80,7 +80,8 @@
   the job `job_id` instead of `automation_id`.
 - An automation's run counts as failed when the reply was cut off or the agent
   reached its step limit, and it obeys the time limit of background agents
-  (`experimental.background_agent_timeout`).
+  (`experimental.background_agent_timeout`). It takes none of the places of
+  `experimental.max_background_agents`; the sub-agents it starts do.
 - The app applies a change to the `automation` block without a restart. `cdmn serve`
   still needs one.
 - A cron run uses the agents and model from the config of its own folder, if that has
