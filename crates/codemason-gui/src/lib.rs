@@ -62,6 +62,7 @@ pub mod signal;
 pub mod styled_text;
 pub mod theme;
 pub mod title_bar;
+pub mod written_out;
 
 use std::path::PathBuf;
 use std::sync::Arc;

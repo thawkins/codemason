@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use codemason_app_core::app::slash_runs_mid_turn;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::DiffLineKind;
+use codemason_app_core::diff_view::file_diff;
 use codemason_app_core::shortcuts::action;
 use codemason_app_core::workflow_editor::{Document, Field, Named, Owner, StepKind, Unfinished};
 use codemason_workflow::Edit;
@@ -98,6 +99,37 @@ impl Fixture {
     /// The question on screen, also while its answer is carried out.
     fn asked(&self) -> Asked<'_> {
         self.app.workflow_question().expect("a question")
+    }
+
+    /// Opens a workflow with inputs, and asks to start it with a goal.
+    async fn ask_to_start_with_goal(&mut self) {
+        self.save(&with_inputs());
+        self.app.edit_workflow("flow".to_string());
+        self.finish().await;
+        self.app.run_edited_workflow();
+        self.finish().await;
+        let Some(Question::Start { inputs, .. }) = &mut self.app.workflow_editor.question else {
+            panic!("not asked: {:?}", self.question());
+        };
+        inputs.insert("goal".to_string(), "ship".to_string());
+    }
+
+    /// The goal that was typed for the start.
+    fn goal(&self) -> Option<&str> {
+        match self.question()? {
+            Question::Start { inputs, .. } => inputs.get("goal").map(String::as_str),
+            Question::Unsaved(_) | Question::Changed { .. } => None,
+        }
+    }
+
+    /// Whether the difference on screen leads to the present text.
+    fn shows_what_would_be_written(&self) -> bool {
+        let Some(Question::Changed { on_disk, diff }) = self.question() else {
+            panic!("not asked: {:?}", self.question());
+        };
+        let document = self.app.workflow_editor.document.as_ref();
+        let text = document.expect("a document").text();
+        *diff == file_diff(&diff.path, on_disk.as_deref().unwrap_or_default(), text)
     }
 
     /// What the person is asked to leave the document for.
@@ -858,6 +890,8 @@ async fn run_is_unavailable_from_another_folder() {
     f.app.session.directory.clone_from(&other);
     f.answer(Answer::Start);
     assert!(f.error().contains("Another folder"), "{}", f.error());
+    assert!(matches!(f.question(), Some(Question::Start { .. })));
+    f.answer(Answer::Cancel);
     assert!(f.app.has_pending_work(), "it has to be looked up again");
     f.finish().await;
     let why = f.cannot_run();
@@ -1379,6 +1413,143 @@ async fn a_start_that_fails_keeps_what_was_typed_for_it() {
     };
     assert_eq!(inputs.get("goal").map(String::as_str), Some("ship"));
     assert_eq!(f.run_count(), 0);
+}
+
+/// Every reason why it does not start is said where it was asked.
+#[tokio::test]
+async fn a_start_that_is_refused_stays_open_with_its_inputs() {
+    for is_edited in [true, false] {
+        let mut f = Fixture::new();
+        f.ask_to_start_with_goal().await;
+        let folder = f.app.session.directory.clone();
+        if is_edited {
+            f.describe("mine");
+        } else {
+            f.app.session.directory = f.temp.path().join("other");
+        }
+        f.answer(Answer::Start);
+        let why = if is_edited {
+            "The workflow has changed"
+        } else {
+            "Another folder"
+        };
+        assert!(f.error().contains(why), "{}", f.error());
+        assert_eq!(f.goal(), Some("ship"));
+        assert_eq!(f.run_count(), 0);
+
+        // It can start once that is over.
+        f.app.session.directory = folder;
+        if is_edited {
+            assert!(f.document().undo());
+        }
+        f.finish().await;
+        f.answer(Answer::Start);
+        f.finish().await;
+        assert_eq!((f.error(), f.run_count()), ("", 1));
+    }
+}
+
+/// The person can go on where they were.
+#[tokio::test]
+async fn cancelling_the_quit_brings_the_start_question_back() {
+    let mut f = Fixture::new();
+    f.ask_to_start_with_goal().await;
+    let first = f.asked().number;
+    f.app.request_quit();
+    assert!(f.app.quit_confirm_open);
+    assert!(f.app.workflow_question().is_none());
+    // Asking again does not lose it.
+    f.app.request_quit();
+    f.app.quit_confirm_cancel();
+    assert_eq!(f.goal(), Some("ship"));
+    assert_ne!(f.asked().number, first, "it takes no press of before");
+    assert_eq!(f.run_count(), 0);
+
+    // What changed meanwhile is found, as for every start.
+    f.app.request_quit();
+    let theirs = approvals(&["accept", "release"]).to_string();
+    f.write("flow", &theirs);
+    f.app.quit_confirm_cancel();
+    f.answer(Answer::Start);
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), Some(theirs.as_str()));
+    assert_eq!(f.run_count(), 0);
+
+    // It does not come back after something else was asked.
+    drop(f);
+    let mut f = Fixture::new();
+    f.ask_to_start_with_goal().await;
+    f.app.request_quit();
+    f.write("flow", "theirs");
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!(changed_text(f.question()), Some("theirs"));
+    f.answer(Answer::Cancel);
+    f.app.quit_confirm_cancel();
+    assert!(f.app.workflow_question().is_none());
+    drop(f);
+
+    // Also not when quitting asked it.
+    let mut f = Fixture::new();
+    f.ask_to_start_with_goal().await;
+    f.app.request_quit();
+    f.describe("mine");
+    f.app.quit_confirm_accept();
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Quit));
+    f.answer(Answer::Cancel);
+    assert!(f.document().undo());
+    f.app.request_quit();
+    assert!(f.app.quit_confirm_open);
+    f.app.quit_confirm_cancel();
+    assert!(f.app.workflow_question().is_none());
+}
+
+/// `Overwrite` uses a typed name before it finds the field that stops it.
+#[tokio::test]
+async fn the_difference_is_always_to_what_would_be_written() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.write("flow", "theirs");
+    f.app.save_workflow();
+    // The person goes on during the save.
+    f.describe("typed later");
+    let accept = Named::Step("accept".to_string());
+    f.document().type_name(accept, "agree".to_string());
+    let bad = Unfinished {
+        text: "12x".to_string(),
+        why: "not a number".to_string(),
+    };
+    f.document().set_unfinished(&timeout_field(), Some(bad));
+    f.finish().await;
+    assert!(f.shows_what_would_be_written());
+    let typed = "Step `accept`, `Id`: agree";
+    assert!(f.document().left_out().contains(&typed.to_string()));
+
+    f.answer(Answer::Overwrite);
+    assert!(f.error().contains("Timeout"), "{}", f.error());
+    assert!(f.document().workflow().steps.contains_key("agree"));
+    assert!(f.shows_what_would_be_written());
+    assert_eq!(f.document().left_out().len(), 1, "the name is in it now");
+    assert_eq!(f.on_disk("flow"), "theirs");
+}
+
+#[tokio::test]
+async fn loading_from_disk_ends_what_was_refused() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    f.describe("mine");
+    let theirs = approvals(&["accept", "release"]).to_string();
+    f.write("flow", &theirs);
+    f.app.save_workflow();
+    let gone = Edit::DeleteStep {
+        id: "gone".to_string(),
+    };
+    f.app.change_workflow(|document| document.edit(&gone, None));
+    assert!(f.app.workflow_editor.refused.is_some());
+    f.finish().await;
+    f.answer(Answer::LoadFromDisk);
+    assert_eq!(f.document().text(), theirs);
+    assert_eq!(f.app.workflow_editor.refused, None);
 }
 
 /// An error of before would be read as the reason of the question.

@@ -39,11 +39,16 @@ const SAVING: &str = "The workflow is being saved";
 const STARTING: &str = "A run is being started";
 
 /// Why a run does not start after the focus went to another folder.
-const OTHER_FOLDER: &str =
-    "Another folder has the focus now, so nothing was started. Press Run again.";
+const OTHER_FOLDER: &str = "Another folder has the focus now, so nothing was started.";
 
 /// Why a run does not start after the text was changed.
-const EDITED: &str = "The workflow has changed, so nothing was started. Press Run again.";
+const EDITED: &str = "The workflow has changed, so nothing was started.";
+
+/// What to do about these two.
+const RUN_AGAIN: &str = "Press Run again.";
+
+/// The same while the question about the run is open.
+const CANCEL_AND_RUN_AGAIN: &str = "Press Cancel, and then Run again.";
 
 /// What a save says when it takes the place of preparing a run.
 const STOPPED_BY_SAVE: &str = "Saving stopped the start of the run. Press Run again.";
@@ -101,6 +106,9 @@ pub struct WorkflowEditor {
     lookup: Option<Lookup>,
     /// Look that up again. The last answer counts until then.
     lookup_again: bool,
+    /// The [`Question::Start`] that the quit confirmation took the place of. It
+    /// comes back when that is cancelled, unless something else was asked.
+    set_aside: Option<Question>,
     /// The folder that [`Question::Start`] was asked for.
     start_folder: PathBuf,
     /// The sessions of runs that ended while a run was being started.
@@ -236,6 +244,8 @@ enum Failure {
     Changed {
         on_disk: Option<String>,
         diff: FileDiff,
+        /// The text of the editor that `diff` was made for.
+        text: String,
     },
 }
 
@@ -250,7 +260,12 @@ impl Failure {
     fn changed(file: &WorkflowFile, on_disk: Option<String>, text: &str) -> Self {
         let path = file.path.display().to_string();
         let diff = file_diff(&path, on_disk.as_deref().unwrap_or_default(), text);
-        Self::Changed { on_disk, diff }
+        let text = text.to_string();
+        Self::Changed {
+            on_disk,
+            diff,
+            text,
+        }
     }
 }
 
@@ -292,8 +307,29 @@ impl WorkflowEditor {
     fn ask(&mut self, question: Question) {
         self.question = Some(question);
         self.answering = None;
+        self.set_aside = None;
         self.asked += 1;
         self.error = None;
+    }
+
+    /// Ask again what the quit confirmation took the place of.
+    pub(super) fn ask_again_after_quit(&mut self) {
+        if let Some(question) = self.set_aside.take()
+            && self.question.is_none()
+        {
+            self.ask(question);
+        }
+    }
+
+    /// Make the difference of an open [`Question::Changed`] lead to the present
+    /// text, which is what `Overwrite` writes.
+    fn renew_difference(&mut self) {
+        if let Some(Question::Changed { on_disk, diff }) = &mut self.question
+            && let Some(document) = &self.document
+        {
+            let old = on_disk.as_deref().unwrap_or_default();
+            *diff = file_diff(&diff.path, old, document.text());
+        }
     }
 
     /// Say why something did not happen, which also ends what was to follow. It
@@ -310,6 +346,8 @@ impl WorkflowEditor {
             Some(question @ Question::Changed { .. }) => {
                 self.next = next;
                 self.ask(question);
+                // `Overwrite` can have used a name that was being typed.
+                self.renew_difference();
             }
             Some(question @ Question::Start { .. }) => self.ask(question),
             None => {}
@@ -323,12 +361,19 @@ impl WorkflowEditor {
     fn fail(&mut self, failure: Failure) {
         match failure {
             Failure::Refused(why) => self.refuse(why),
-            Failure::Changed { on_disk, diff } => {
+            Failure::Changed {
+                on_disk,
+                diff,
+                text,
+            } => {
                 self.show();
                 self.maybe_only_copy = true;
                 // `Overwrite` saves the present text.
                 self.save_again = false;
                 self.ask(Question::Changed { on_disk, diff });
+                if self.document.as_ref().is_some_and(|it| it.text() != text) {
+                    self.renew_difference();
+                }
             }
         }
     }
@@ -687,10 +732,12 @@ impl App {
     }
 
     /// Ask the quit confirmation, and nothing else: what could ask something of
-    /// its own is dropped.
+    /// its own is dropped. A question about a run waits, with its inputs.
     fn go_on_to_quit(&mut self) {
         let editor = &mut self.workflow_editor;
-        editor.question = None;
+        if let Some(question @ Question::Start { .. }) = editor.question.take() {
+            editor.set_aside = Some(question);
+        }
         if editor.working() == Some(WorkKind::Read) {
             editor.work = None;
             editor.error = Some(STOPPED_BY_QUIT.to_string());
@@ -777,6 +824,8 @@ impl App {
         document.replace_text(text.to_string()).map_err(refused)?;
         document.mark_saved(text.to_string());
         self.workflow_editor.maybe_only_copy = false;
+        // That was about the text of before.
+        self.workflow_editor.refused = None;
         // Nothing was saved, so what was to follow a save does not.
         self.workflow_editor.next = None;
         Ok(())
@@ -784,22 +833,22 @@ impl App {
 
     /// Start the run that the person agreed to.
     fn start_edited_workflow(&mut self, loaded: LoadedWorkflow, inputs: BTreeMap<String, String>) {
-        if self.workflow_editor.start_folder != self.branch_directory() {
-            self.workflow_editor.refuse(OTHER_FOLDER.to_string());
-            return;
-        }
-        let Some(document) = self.workflow_editor.document.as_ref() else {
-            return;
-        };
-        if document.text() != loaded.source {
-            self.workflow_editor.refuse(EDITED.to_string());
-            return;
-        }
         let given = given_inputs(&loaded.workflow, &inputs);
         let resolved = resolve_inputs(&loaded.workflow, given.clone());
         let source = loaded.source.clone();
-        // From here on it is asked again when something is in the way.
+        // It is asked again when something is in the way.
         self.workflow_editor.answering = Some(Question::Start { loaded, inputs });
+        if self.workflow_editor.start_folder != self.branch_directory() {
+            self.workflow_editor
+                .refuse(format!("{OTHER_FOLDER} {CANCEL_AND_RUN_AGAIN}"));
+            return;
+        }
+        let document = self.workflow_editor.document.as_ref();
+        if document.is_some_and(|it| it.text() != source) {
+            self.workflow_editor
+                .refuse(format!("{EDITED} {CANCEL_AND_RUN_AGAIN}"));
+            return;
+        }
         if let Err(why) = self.edited_workflow_can_run() {
             self.workflow_editor.refuse(why);
             return;
@@ -949,11 +998,11 @@ impl App {
                 }
                 let is_current = editor.document.as_ref().is_some_and(|d| d.text() == text);
                 let in_the_way = if folder != self.branch_directory() {
-                    Err(OTHER_FOLDER.to_string())
+                    Err(format!("{OTHER_FOLDER} {RUN_AGAIN}"))
                 } else if let Err(why) = self.edited_workflow_can_run() {
                     Err(why)
                 } else if !is_current {
-                    Err(EDITED.to_string())
+                    Err(format!("{EDITED} {RUN_AGAIN}"))
                 } else {
                     Ok(())
                 };

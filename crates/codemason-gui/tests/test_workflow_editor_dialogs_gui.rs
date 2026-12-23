@@ -6,15 +6,22 @@
 //! Every test runs the whole window of `test_workflow_editor_gui`. The runs that
 //! are started only ask for an approval.
 
+use codemason_agent::workflow::render::visible;
+use std::sync::Arc;
+
+use codemason_agent::workflow::LoadedWorkflow;
 use codemason_app_core::app::workflow_editor::{Next, Question};
-use codemason_app_core::workflow_editor::{Edit, Field, Named, Owner, Unfinished};
-use codemason_gui::dialogs::confirm::{QUIT_CANCEL, QUIT_CONFIRM_TITLE};
+use codemason_app_core::workflow_editor::{
+    Edit, Field, Issue, Named, Owner, Severity, Unfinished, Workflow,
+};
+use codemason_gui::dialogs::confirm::{QUIT_ACTION, QUIT_CANCEL, QUIT_CONFIRM_TITLE};
 use codemason_gui::dialogs::workflow_editor::{
     CANCEL, CHANGED_TITLE, DELETED_TITLE, DISCARD, LEFT_OUT, LOAD_FROM_DISK, OVERWRITE, SAVE,
     START, START_TITLE, UNSAVED_TITLE,
 };
 use codemason_gui::dialogs::{ActiveDialog, about, active};
 use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::written_out::written_out;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -125,6 +132,17 @@ impl Rig {
             physical_key: None,
             pressed: true,
             repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        self.harness.step();
+    }
+
+    /// Presses the pointer or lets go, in a frame of its own.
+    fn push_pointer(&mut self, at: egui::Pos2, pressed: bool) {
+        self.harness.input_mut().events.push(Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
             modifiers: Modifiers::NONE,
         });
         self.harness.step();
@@ -612,6 +630,188 @@ fn a_narrow_window_shows_the_whole_question() {
     }
 }
 
+/// What is typed is needed first, and what runs is not below a long list.
+#[test]
+fn the_start_shows_inputs_then_steps_then_warnings() {
+    let mut workflow = with_inputs();
+    for at in 0..12 {
+        workflow["steps"][format!("s{at:02}")] =
+            json!({ "type": "command", "run": format!("make part-{at}") });
+    }
+    let mut rig = open_with(&workflow);
+    let count = rig.document().issues().len();
+    assert!(count > 20, "the test needs many");
+    rig.ask_to_start();
+    let line = format!("{count} warnings are listed below the steps");
+    let labels = rig.harness.query_all_by_label_contains("Warning: ");
+    let warnings: Vec<Rect> = labels.map(|label| label.rect()).collect();
+    assert_eq!(warnings.len(), count);
+    // The pane behind it has headings of the same names, and is drawn first.
+    let top = |label: &str| {
+        let last = rig.harness.query_all_by_label(label).last();
+        last.expect(label).rect().top()
+    };
+    let first = warnings.iter().map(Rect::top).fold(f32::MAX, f32::min);
+    let tops = [
+        top("Inputs"),
+        top(&line),
+        top("Steps"),
+        top("accept: asks you to approve"),
+        top("s11: command"),
+        top("Warnings"),
+        first,
+    ];
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(top("Steps") < rig.choice(START).expect("Start").top());
+
+    drop(rig);
+    let mut rig = open_with(&with_inputs());
+    rig.ask_to_start();
+    assert!(!rig.reads("warning") && !rig.reads("Warning"));
+}
+
+/// Whatever is not drawn would hide a part of what runs.
+#[test]
+fn nothing_in_the_start_question_is_hidden() {
+    let sly = |text: &str| format!("{text}\u{200b}\u{202e}\u{feff}\u{e0041}\u{305}");
+    let seen =
+        |text: &str| format!("{text}\\u{{200b}}\\u{{202e}}\\u{{feff}}\\u{{e0041}}\\u{{305}}");
+    let workflow = json!({
+        "version": 1,
+        "name": "flow",
+        "inputs": { "goal": { "default": sly("calm") }, "plain": { "default": "calm" } },
+        "roles": { "coder": { "agent": sly("general"), "model": sly("some/model") } },
+        "steps": {
+            "accept": { "type": "approval", "message": sly("Fine?") },
+            "clean": { "type": "command", "run": format!("{}\r\nls", sly("rm")) },
+            "make": { "type": "agent", "role": "coder", "prompt": "Do it" },
+            "test": { "type": "check", "run": sly("make test") },
+        },
+    });
+    let mut rig = open_with(&quiet());
+    // Only what is shown counts here, so it need not be able to run.
+    let loaded = LoadedWorkflow {
+        workflow: Arc::new(Workflow::parse(&workflow.to_string()).expect("workflow")),
+        source: workflow.to_string(),
+        warnings: vec![Issue {
+            step: Some(sly("make")),
+            severity: Severity::Warning,
+            message: sly("careful"),
+        }],
+    };
+    let inputs = [("goal", sly("calm")), ("plain", "calm".to_string())];
+    let inputs = inputs.map(|(name, value)| (name.to_string(), value));
+    rig.act(|app| {
+        app.workflow_editor.question = Some(Question::Start {
+            loaded,
+            inputs: inputs.into(),
+        });
+    });
+    rig.harness.run_steps(3);
+    for text in [
+        seen("Fine?"),
+        format!("{}\\u{{d}}\nls", seen("rm")),
+        format!("make: agent {} on {}", seen("general"), seen("some/model")),
+        seen("make test"),
+        format!("Warning: step {}: {}", seen("make"), seen("careful")),
+        // Beside the field, which keeps the value.
+        seen("calm"),
+    ] {
+        assert!(rig.is_shown(&text), "{text}");
+    }
+    assert!(!rig.is_shown("calm"), "a plain value is only in its field");
+    assert_eq!(rig.typed_inputs()[0], ("goal", &*sly("calm")));
+}
+
+/// No character is left alone that egui draws as nothing after a letter. Blanks
+/// are not meant: they are as wide as they look.
+#[test]
+fn no_character_is_drawn_as_nothing() {
+    let ctx = egui::Context::default();
+    codemason_gui::fonts::install(&ctx, craft_ui::fonts::SystemFonts::Off);
+    ctx.run_ui(egui::RawInput::default(), |_| {})
+        .textures_delta
+        .clear();
+    // The rest was looked at once; it takes minutes. It has marks too, but no
+    // other character that is not drawn.
+    let ranges = [
+        '\u{0}'..='\u{33ff}',
+        '\u{fb00}'..='\u{ffff}',
+        '\u{1bc00}'..='\u{1bcff}',
+        '\u{1d100}'..='\u{1d1ff}',
+        '\u{e0000}'..='\u{e01ff}',
+    ];
+    let mut hidden = Vec::new();
+    let mut marks = 0;
+    for font in [
+        egui::FontId::monospace(14.0),
+        egui::FontId::proportional(14.0),
+    ] {
+        let glyphs = |text: String| {
+            let galley = ctx
+                .fonts_mut(|fonts| fonts.layout_no_wrap(text, font.clone(), egui::Color32::WHITE));
+            let glyphs = galley.rows.iter().flat_map(|row| row.glyphs.clone());
+            let drawn = glyphs.filter(|glyph| !glyph.uv_rect.is_nothing());
+            drawn.map(|glyph| glyph.uv_rect).collect::<Vec<_>>()
+        };
+        let alone = glyphs("r".to_string());
+        for c in ranges.clone().into_iter().flatten() {
+            let text = format!("r{c}");
+            if c.is_whitespace() && visible(&text) == text {
+                continue;
+            }
+            let shown = written_out(&ctx, &font, &text);
+            if shown == text {
+                if glyphs(text) == alone {
+                    hidden.push(c.escape_unicode().to_string());
+                }
+            } else {
+                assert_eq!(shown, format!("r{}", c.escape_unicode()));
+                marks += usize::from(visible(&text) == text);
+            }
+        }
+    }
+    assert_eq!(hidden, [""; 0]);
+    assert!(marks > 100, "only {marks} marks depend on the font");
+}
+
+#[test]
+fn a_long_default_is_shown_in_full() {
+    let long = "all the words of a goal that nobody could read in one line ".repeat(4);
+    let mut workflow = with_inputs();
+    workflow["inputs"]["goal"] = json!({ "default": long });
+    let mut rig = open_with(&workflow);
+    rig.ask_to_start();
+    let field = |rig: &Rig, role, name| {
+        let mut fields = rig.harness.query_all_by_role_and_label(role, name);
+        fields.next().is_some()
+    };
+    assert!(field(&rig, Role::MultilineTextInput, "goal"));
+    assert!(field(&rig, Role::TextInput, "tone"));
+    // It stays the same field when the text gets shorter.
+    rig.press_with(CTRL, Key::A);
+    rig.type_text("x");
+    assert_eq!(rig.typed_inputs()[0], ("goal", "x"));
+    assert!(field(&rig, Role::MultilineTextInput, "goal"));
+}
+
+/// A person sees where they type, however long the question is.
+#[test]
+fn the_focus_of_the_question_is_in_sight() {
+    let mut workflow = quiet();
+    for at in 0..20 {
+        workflow["inputs"][format!("in{at:02}")] = json!({ "required": at >= 18 });
+    }
+    let mut rig = open_with(&workflow);
+    rig.ask_to_start();
+    assert_eq!(rig.on(), "in00");
+    rig.give(START);
+    assert_eq!(rig.on(), "in18", "the first one that is missing");
+    let field = rig.node_rect(Role::TextInput, "in18");
+    let start = rig.choice(START).expect("Start").top();
+    assert!(field.bottom() < start, "{field} is below {start}");
+}
+
 // ----------------------------------------------------------------- all of them
 
 #[test]
@@ -717,6 +917,68 @@ fn a_double_click_is_one_answer() {
         rig.harness.run_steps(2);
     }
     assert_eq!(number(&rig), before + 1);
+}
+
+/// `Quit` lies under both buttons. A second click there would end the app.
+#[test]
+fn a_double_click_does_not_quit() {
+    for label in [SAVE, DISCARD] {
+        let mut rig = open_with(&quiet());
+        rig.close_window();
+        assert!(rig.is_asked(QUIT_CONFIRM_TITLE));
+        let quit = rig.choice(QUIT_ACTION).expect("Quit");
+        rig.give(QUIT_CANCEL);
+        rig.describe("mine");
+        rig.close_window();
+        let both = rig.choice(label).expect(label).intersect(quit);
+        assert!(both.is_positive(), "{label} is over {quit}");
+        let at = both.center();
+        rig.harness.hover_at(at);
+        rig.harness.run_steps(8);
+
+        // The time of the window stands still during the clicks.
+        let now = rig.harness.ctx.input(|i| i.time);
+        rig.harness.input_mut().time = Some(now);
+        rig.push_pointer(at, true);
+        rig.push_pointer(at, false);
+        rig.step_until("the quit is confirmed", |app| app.quit_confirm_open);
+        rig.harness.run_steps(3);
+        for _ in 0..3 {
+            rig.push_pointer(at, true);
+            rig.push_pointer(at, false);
+            rig.harness.run_steps(2);
+            assert!(rig.app().is_running, "{label}");
+            assert!(rig.is_asked(QUIT_CONFIRM_TITLE), "{label}");
+        }
+
+        // A new click is an answer.
+        rig.harness.input_mut().time = Some(now + 2.0);
+        rig.harness.run_steps(2);
+        rig.push_pointer(at, true);
+        rig.push_pointer(at, false);
+        rig.harness.run_steps(2);
+        assert!(!rig.app().is_running, "{label}");
+    }
+}
+
+/// The typed inputs are there again when the person stays.
+#[test]
+fn the_start_question_waits_for_the_quit_question() {
+    let mut rig = open_with(&with_inputs());
+    rig.ask_to_start();
+    rig.type_text("ship it");
+    rig.close_window();
+    assert!(rig.is_asked(QUIT_CONFIRM_TITLE) && !rig.is_asked(START_TITLE));
+    for _ in 0..5 {
+        rig.hold(Key::Escape);
+    }
+    rig.harness.run_steps(3);
+    assert!(rig.app().is_running && !rig.is_asked(QUIT_CONFIRM_TITLE));
+    assert!(rig.is_asked(START_TITLE), "one press, one answer");
+    assert_eq!(rig.typed_inputs()[0], ("goal", "ship it"));
+    assert_eq!(rig.on(), "goal");
+    rig.give(START);
+    assert_eq!(rig.run_count(), 1);
 }
 
 #[test]

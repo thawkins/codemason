@@ -153,10 +153,12 @@ impl App {
         self.quit();
     }
 
-    /// Dismiss the quit confirmation without quitting (`Cancel`, or `Esc`).
+    /// Dismiss the quit confirmation without quitting (`Cancel`, or `Esc`). A
+    /// question about a workflow run that it took the place of is asked again.
     pub fn quit_confirm_cancel(&mut self) {
         self.quit_confirm_open = false;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+        self.workflow_editor.ask_again_after_quit();
     }
 
     /// Flip the quit confirmation's selection between `Quit` and `Cancel`.

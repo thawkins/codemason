@@ -431,3 +431,56 @@ fn test_a_key_that_is_held_down_since_before_does_not_answer() {
     assert!(shown(&harness), "the question is still asked");
     assert!(harness.state().app().is_running);
 }
+
+#[test]
+fn test_a_click_that_began_before_does_not_answer() {
+    let (_runtime, mut harness) = rig(|app| app.request_quit());
+    harness.run();
+    let at = harness.get_by_label(QUIT_ACTION).rect().center();
+    harness.state_mut().app_mut().quit_confirm_cancel();
+    harness.hover_at(at);
+    harness.run_steps(5);
+    let push = |harness: &mut Harness<'static, Shell>, pressed: bool| {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    };
+    push(&mut harness, true);
+    harness.state_mut().app_mut().request_quit();
+    harness.run_steps(3);
+    push(&mut harness, false);
+    harness.run_steps(3);
+    assert!(shown(&harness), "the question is still asked");
+    assert!(harness.state().app().is_running);
+
+    // The whole click counts.
+    push(&mut harness, true);
+    push(&mut harness, false);
+    harness.step();
+    assert!(!harness.state().app().is_running);
+}
+
+#[test]
+fn test_keys_pressed_before_the_dialog_is_shown_do_not_quit() {
+    let (_runtime, mut harness) = rig(|_| {});
+    harness.run();
+    harness.state_mut().app_mut().request_quit();
+    // Both arrive before the first frame that shows the question.
+    for key in [egui::Key::ArrowRight, egui::Key::Enter] {
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+    harness.run_steps(3);
+    assert!(harness.state().app().is_running);
+}

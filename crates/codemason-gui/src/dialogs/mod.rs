@@ -38,6 +38,7 @@
 //! (`Modal`) and `craft-ui` (`ComboBox`).
 
 pub mod about;
+mod answer_guard;
 pub mod banner;
 pub mod cleanup;
 pub mod cleanup_progress;
@@ -433,6 +434,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     if dialog != Some(ActiveDialog::WorkflowQuestion) {
         workflow_editor::reset(ctx);
+    }
+    if dialog != Some(ActiveDialog::QuitConfirm) {
+        confirm::reset_quit(ctx);
     }
     if dialog != Some(ActiveDialog::OutputView) {
         output_view::reset(ctx);

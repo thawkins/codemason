@@ -70,7 +70,41 @@ fn commands_use_the_given_prefix() {
 #[test]
 fn test_visible_writes_out_what_hides_and_leaves_the_rest() {
     let long = "x".repeat(1000);
-    let text = format!("rm\u{202e} a\r\n\t`b` **c** \u{1b}[31m{long}");
-    let expected = format!("rm\\u{{202e}} a\n\t`b` **c** \\u{{1b}}[31m{long}");
+    let text = format!("rm\u{202e} a\r\n\t`b` **c** \u{1b}[31m \u{e4}\u{4e2d}{long}");
+    let expected =
+        format!("rm\\u{{202e}} a\\u{{d}}\n\t`b` **c** \\u{{1b}}[31m \u{e4}\u{4e2d}{long}");
     assert_eq!(visible(&text), expected);
+}
+
+/// What `invisible_char` in epaint's `text/unicode.rs` lists, what Unicode says is
+/// not to be drawn (`Default_Ignorable_Code_Point`), and what changes the order
+/// of the text. `test_workflow_editor_dialogs_gui` compares it with what the
+/// window draws.
+#[test]
+fn test_visible_writes_out_every_invisible_character() {
+    let ranges = [
+        '\r'..='\r',
+        '\u{ad}'..='\u{ad}',
+        '\u{34f}'..='\u{34f}',
+        '\u{61c}'..='\u{61c}',
+        '\u{115f}'..='\u{1160}',
+        '\u{17b4}'..='\u{17b5}',
+        '\u{180b}'..='\u{180f}',
+        '\u{200b}'..='\u{200f}',
+        '\u{2028}'..='\u{202e}',
+        '\u{2060}'..='\u{206f}',
+        '\u{2800}'..='\u{2800}',
+        '\u{3164}'..='\u{3164}',
+        '\u{fe00}'..='\u{fe0f}',
+        '\u{feff}'..='\u{feff}',
+        '\u{ffa0}'..='\u{ffa0}',
+        '\u{fff0}'..='\u{fffb}',
+        '\u{1bca0}'..='\u{1bca3}',
+        '\u{1d173}'..='\u{1d17a}',
+        '\u{e0000}'..='\u{e0fff}',
+    ];
+    for c in ranges.into_iter().flatten() {
+        let text = format!("rm{c} -r");
+        assert_eq!(visible(&text), format!("rm{} -r", c.escape_unicode()));
+    }
 }

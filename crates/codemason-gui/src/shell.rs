@@ -1866,6 +1866,9 @@ impl Shell {
         self.app.esc_stops_turn = matches!(focus, Focus::Prompt { .. })
             || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
         for key in keys {
+            if dialogs::confirm::is_unseen_quit_move(ctx, &self.app, key) {
+                continue;
+            }
             if !(keeps_draft && self.app.key_edits_prompt(key)) {
                 sources.runtime.block_on(self.app.handle_key(key));
             }

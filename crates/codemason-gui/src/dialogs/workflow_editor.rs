@@ -15,7 +15,8 @@
 //!
 //! One press never answers two questions: a question takes no answer in the
 //! frame in which it comes up, a key that is held down does not count again
-//! ([`drop_held_keys`]), and neither does the second click of a double click.
+//! ([`drop_held_keys`]), and neither does the second click of a double click
+//! ([`answer_guard`]).
 //!
 //! What comes from a file is drawn literally and in full: no Markdown, no links,
 //! no images, and characters that could hide something are written out.
@@ -27,23 +28,23 @@
 use std::collections::BTreeMap;
 
 use codemason_agent::workflow::LoadedWorkflow;
-use codemason_agent::workflow::render::visible;
 use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::{Answer, Asked, Next, Question};
 use codemason_app_core::diff_view::FileDiff;
 use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow};
-use egui::{Id, Key, RichText, ScrollArea};
+use egui::{FontId, Id, Key, RichText, ScrollArea};
 
-use super::{ActiveDialog, material_hint, material_modal_framed};
+use super::{ActiveDialog, answer_guard, material_hint, material_modal_framed};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions_wrapped;
 use crate::material::feedback::error_banner;
 use crate::material::strip::{Weight, line, paragraph};
-use crate::material::text_field::{outlined_text_area, outlined_text_field_with_id};
+use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_text_field_with_id};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panels::diff::full_diff_ui;
+use crate::written_out::written_out;
 
 /// The title when there are unsaved changes.
 pub const UNSAVED_TITLE: &str = "Unsaved changes";
@@ -101,17 +102,7 @@ const ERROR_HEIGHT: f32 = 96.0;
 /// The least height of the difference, in points.
 const DIFF_HEIGHT: f32 = 96.0;
 
-/// How the question was drawn last.
-#[derive(Debug, Clone, Copy, Default)]
-struct Drawn {
-    /// See [`Asked::number`].
-    number: u64,
-    is_busy: bool,
-    /// The frame in which it came up, or could be answered again.
-    since: u64,
-}
-
-/// The egui memory slot of [`Drawn`].
+/// The memory slot of the question for [`answer_guard`].
 fn slot() -> Id {
     Id::unique("codemason_workflow_question")
 }
@@ -135,7 +126,7 @@ pub fn is_in_front(app: &App) -> bool {
 /// * `app` - the App whose dialogs are read.
 #[must_use]
 pub(crate) fn has_just_come_up(ctx: &egui::Context, app: &App) -> bool {
-    is_in_front(app) && ctx.data(|d| d.get_temp::<Drawn>(slot())).is_none()
+    is_in_front(app) && !answer_guard::is_shown(ctx, slot())
 }
 
 /// Drop the presses of Enter, Space and Escape that come from a key that is held
@@ -171,7 +162,7 @@ pub fn drop_held_keys(ctx: &egui::Context, app: &App) {
 ///
 /// * `ctx` - the frame's context.
 pub(super) fn reset(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove_temp::<Drawn>(slot()));
+    answer_guard::forget(ctx, slot());
 }
 
 /// Draw the question of the workflow editor and carry out the answer. Without a
@@ -183,13 +174,16 @@ pub(super) fn reset(ctx: &egui::Context) {
 /// * `app` - the App that asks.
 /// * `palette` - the colours.
 pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
-    let frame = ctx.cumulative_frame_nr();
     let Some(asked) = app.workflow_question() else {
         return;
     };
-    let last = ctx.data(|d| d.get_temp::<Drawn>(slot()));
-    let last = last.filter(|it| (it.number, it.is_busy) == (asked.number, asked.is_busy));
-    let since = last.map_or(frame, |it| it.since);
+    // It is another one again once it can be answered again.
+    let question = asked.number * 2 + u64::from(asked.is_busy);
+    let guard = answer_guard::draw(ctx, slot(), question);
+    // egui takes the focus away at each press of Escape, also when the key is
+    // still held from the dialog before.
+    let is_focus_lost =
+        ctx.input(|i| i.key_down(Key::Escape)) && ctx.memory(|memory| memory.focused().is_none());
     let editor = &app.workflow_editor;
     let mut dialog = Dialog {
         asked,
@@ -202,7 +196,8 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
         },
         is_typed: false,
         first: None,
-        is_new: last.is_none(),
+        is_first_missing: false,
+        is_new: guard.is_new || is_focus_lost,
         answer: None,
     };
     let (id, title, width) = match asked.question {
@@ -233,26 +228,12 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
         mut answer,
         ..
     } = dialog;
-    let drawn = Drawn {
-        number: asked.number,
-        is_busy: asked.is_busy,
-        since,
-    };
-    ctx.data_mut(|d| d.insert_temp(slot(), drawn));
-    let is_second_click = ctx.input(|i| {
-        let button = egui::PointerButton::Primary;
-        i.pointer.button_double_clicked(button) || i.pointer.button_triple_clicked(button)
-    });
-    if is_second_click {
+    if !guard.takes_clicks {
         answer = None;
     }
-    if !modal.any_popup_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+    let is_cancelled = !modal.any_popup_open && ctx.input(|i| i.key_pressed(Key::Escape));
+    if is_cancelled && guard.takes_keys {
         answer = Some(Answer::Cancel);
-    }
-    if since == frame {
-        // What was pressed was meant for what was in front before.
-        answer = None;
-        ctx.request_repaint();
     }
     if is_typed
         && let Some(Question::Start { inputs: kept, .. }) = &mut app.workflow_editor.question
@@ -277,7 +258,9 @@ struct Dialog<'a> {
     is_typed: bool,
     /// The field that gets the first focus.
     first: Option<Id>,
-    /// Whether the question has just come up, so that the first focus is due.
+    /// Whether that is a required input without a value, which was refused.
+    is_first_missing: bool,
+    /// Whether the first focus is due, because the question has just come up.
     is_new: bool,
     /// What the person chose.
     answer: Option<Answer>,
@@ -308,18 +291,18 @@ impl Dialog<'_> {
     fn unsaved(&self, ui: &mut egui::Ui, next: &Next) {
         let goes_on = match next {
             Next::Close => "before you close it".to_string(),
-            Next::Open(name) => format!("before you open `{}`", visible(name)),
-            Next::New(name) => format!("before you make `{}`", visible(name)),
+            Next::Open(name) => format!("before you open `{name}`"),
+            Next::New(name) => format!("before you make `{name}`"),
             Next::Quit => "before you quit".to_string(),
         };
-        let name = visible(self.name());
+        let name = self.name();
         let text = format!("`{name}` has changes that are not saved. Save them {goes_on}?");
         self.remark(ui, Icon::Edit, &text);
     }
 
     /// `end` is where the difference has to end to need no other scrolling.
     fn changed(&self, ui: &mut egui::Ui, is_there: bool, diff: &FileDiff, end: f32) {
-        let name = visible(self.name());
+        let name = self.name();
         let (text, legend) = if is_there {
             (
                 format!(
@@ -359,20 +342,24 @@ impl Dialog<'_> {
     fn start(&mut self, ui: &mut egui::Ui, loaded: &LoadedWorkflow) {
         scroll_with_keys(ui);
         let workflow = &loaded.workflow;
-        let name = visible(&workflow.name);
+        let name = &workflow.name;
         self.text(
             ui,
             &format!("`{name}` runs the steps below. Nothing runs before you press Start."),
         );
-        for issue in &loaded.warnings {
-            let step = issue.step.as_ref().map(|id| format!("step {id}: "));
-            let text = format!("Warning: {}{}", step.unwrap_or_default(), issue.message);
-            self.remark(ui, Icon::Warning, &visible(&text));
-        }
         if !workflow.inputs.is_empty() {
             self.heading(ui, "Inputs");
             for (name, input) in &workflow.inputs {
                 self.input(ui, name, input);
+            }
+        }
+        // They come last, so that a long list does not hide what runs.
+        match loaded.warnings.len() {
+            0 => {}
+            1 => self.remark(ui, Icon::Warning, "1 warning is listed below the steps"),
+            count => {
+                let text = format!("{count} warnings are listed below the steps");
+                self.remark(ui, Icon::Warning, &text);
             }
         }
         self.heading(ui, "Steps");
@@ -381,6 +368,14 @@ impl Dialog<'_> {
                 self.step(ui, workflow, id, step);
             }
         }
+        if !loaded.warnings.is_empty() {
+            self.heading(ui, "Warnings");
+        }
+        for issue in &loaded.warnings {
+            let step = issue.step.as_ref().map(|id| format!("step {id}: "));
+            let text = format!("Warning: {}{}", step.unwrap_or_default(), issue.message);
+            self.remark(ui, Icon::Warning, &text);
+        }
     }
 
     /// The field for the input `name`.
@@ -388,7 +383,7 @@ impl Dialog<'_> {
         let text = self.inputs.entry(name.to_string()).or_default();
         let is_missing = input.required && text.is_empty();
         let is_bad = is_missing && self.error.is_some();
-        let label = visible(name);
+        let label = written_out(ui.ctx(), &FontId::proportional(text_size::BODY), name);
         let rule = if input.required {
             "Required"
         } else {
@@ -400,10 +395,13 @@ impl Dialog<'_> {
         ui.add_space(space::XS);
         let is_busy = self.asked.is_busy;
         let before = text.clone();
-        let is_long = |text: &String| text.contains('\n');
+        // By the default and not by the present text: the field must not change
+        // while a person types in it.
+        let default = input.default.as_deref().unwrap_or_default();
+        let is_long = !fits_in_field(ui, default);
         let response = ui
             .add_enabled_ui(!is_busy, |ui| {
-                if input.default.as_ref().is_some_and(is_long) {
+                if is_long {
                     let height = AREA_HEIGHT;
                     outlined_text_area(ui, palette, id, &label, text, height, Some(rule), is_bad)
                 } else {
@@ -420,8 +418,21 @@ impl Dialog<'_> {
         if response.gained_focus() {
             response.scroll_to_me(None);
         }
-        if self.first.is_none() || (is_bad && self.is_new) {
+        if self.first.is_none() || (is_bad && self.is_new && !self.is_first_missing) {
             self.first = Some(response.id);
+            self.is_first_missing = is_bad;
+            if self.is_new {
+                // It gets the focus after this frame, and egui does not call
+                // that gained.
+                response.scroll_to_me(None);
+            }
+        }
+        // The field cannot show these, and it must keep the value.
+        let font = FontId::proportional(text_size::BODY);
+        if written_out(ui.ctx(), &font, text) != *text {
+            let text = text.clone();
+            self.text(ui, "With its hidden characters written out:");
+            self.literal(ui, &text);
         }
     }
 
@@ -457,7 +468,7 @@ impl Dialog<'_> {
                 (Icon::Tasks, what, Some(message))
             }
         };
-        self.remark(ui, icon, &visible(&format!("{id}: {what}")));
+        self.remark(ui, icon, &format!("{id}: {what}"));
         if let Some(text) = text {
             self.literal(ui, text);
         }
@@ -471,12 +482,9 @@ impl Dialog<'_> {
                 .id_salt("workflow_question_error")
                 .max_height(ERROR_HEIGHT)
                 .show(ui, |ui| {
-                    error_banner(
-                        ui,
-                        self.palette,
-                        &format!("Error: {}", visible(why)),
-                        |_| (),
-                    )
+                    let font = FontId::proportional(text_size::BODY);
+                    let why = written_out(ui.ctx(), &font, why);
+                    error_banner(ui, self.palette, &format!("Error: {why}"), |_| ())
                 });
             ui.add_space(space::SM);
         }
@@ -544,19 +552,21 @@ impl Dialog<'_> {
         material_hint(ui, self.palette, hint);
     }
 
-    /// `text` after `icon`, wrapped.
+    /// `text` after `icon`, wrapped, with nothing in it hidden.
     fn remark(&self, ui: &mut egui::Ui, icon: Icon, text: &str) {
+        let text = written_out(ui.ctx(), &FontId::proportional(text_size::BODY), text);
         let colour = rgb(self.palette.m3.on_surface);
         ui.horizontal_top(|ui| {
             ui.label(icon_label(ui.ctx(), icon, text_size::LARGE, colour));
-            ui.vertical(|ui| paragraph(ui, text, text_size::BODY, colour));
+            ui.vertical(|ui| paragraph(ui, &text, text_size::BODY, colour));
         });
     }
 
-    /// A plain sentence.
+    /// A plain sentence, with nothing in it hidden.
     fn text(&self, ui: &mut egui::Ui, text: &str) {
+        let text = written_out(ui.ctx(), &FontId::proportional(text_size::BODY), text);
         let colour = rgb(self.palette.m3.on_surface_variant);
-        paragraph(ui, text, text_size::BODY, colour);
+        paragraph(ui, &text, text_size::BODY, colour);
     }
 
     fn heading(&self, ui: &mut egui::Ui, text: &str) {
@@ -581,7 +591,8 @@ impl Dialog<'_> {
             .inner_margin(space::SM)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let text = RichText::new(visible(text)).monospace();
+                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                let text = RichText::new(written_out(ui.ctx(), &font, text)).font(font);
                 ui.add(egui::Label::new(text.color(rgb(m3.on_surface))).wrap());
             });
     }
