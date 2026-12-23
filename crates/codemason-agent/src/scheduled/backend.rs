@@ -7,7 +7,7 @@
 //!
 //! It covers that one session. The sub-agents of a run have sessions of their own
 //! and can outlive it, so a sandboxed backend is stored with the session of the
-//! run ([`stored_label`]): every session below it inherits it when it is created.
+//! run (`stored_label`): every session below it inherits it when it is created.
 //!
 //! Depends on `codemason-config` and `parking_lot`.
 
