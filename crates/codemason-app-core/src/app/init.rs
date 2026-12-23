@@ -327,6 +327,7 @@ impl App {
             quit_armed: false,
             quit_confirm_open: false,
             quit_confirm_selected: crate::app::QUIT_CONFIRM_CANCEL,
+            quit_confirm_openings: 0,
             permission_clock: None,
             context_menu: None,
             context_menu_message: None,

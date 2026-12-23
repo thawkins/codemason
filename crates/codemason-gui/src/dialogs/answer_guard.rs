@@ -58,9 +58,10 @@ pub(super) fn draw(ctx: &egui::Context, slot: Id, question: u64) -> Guard {
     }
 }
 
-/// Whether the dialog of `slot` was on the screen in the frame before.
-pub(super) fn is_shown(ctx: &egui::Context, slot: Id) -> bool {
-    ctx.data(|d| d.get_temp::<Shown>(slot)).is_some()
+/// Which question the dialog of `slot` had on the screen in the frame before.
+pub(super) fn shown(ctx: &egui::Context, slot: Id) -> Option<u64> {
+    ctx.data(|d| d.get_temp::<Shown>(slot))
+        .map(|it| it.question)
 }
 
 /// Forget the dialog of `slot`, which is not drawn now.

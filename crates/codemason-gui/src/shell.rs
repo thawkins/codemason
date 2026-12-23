@@ -106,6 +106,8 @@ pub struct Shell {
     /// What was typed in the same frame as a key of the tabs and waits for the
     /// next one, see [`Self::split_at_tab_key`].
     waiting_for_tab: Vec<egui::Event>,
+    /// Whether a dialog was in front when the last frame ended.
+    had_dialog: bool,
     sources: Option<Sources>,
     keys: KeyRouter,
     messages: MessagesView,
@@ -201,6 +203,7 @@ impl Shell {
             app,
             prompt: PromptInput::default(),
             waiting_for_tab: Vec::new(),
+            had_dialog: false,
             sources: None,
             keys: KeyRouter::new(default_keymap(craft_keymap::Platform::current())),
             messages: MessagesView::default(),
@@ -1615,8 +1618,15 @@ impl Shell {
         // opens a session); they run inside the runtime context too.
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
-        // Before anything puts input of an earlier frame back.
-        if self.app.quit_confirm_open || dialogs::workflow_editor::is_in_front(&self.app) {
+        // Before anything puts input of an earlier frame back. Keys act only
+        // inside a frame, so a dialog that came up between two was opened by an
+        // event, and nobody has seen it. One that a key opened keeps the keys
+        // that follow, except for the questions that must not take them.
+        let came_up_by_itself = !self.had_dialog && dialogs::is_in_front(ui.ctx(), &self.app);
+        if came_up_by_itself
+            || self.app.quit_confirm_open
+            || dialogs::workflow_editor::is_in_front(&self.app)
+        {
             self.drop_waiting_input(ui.ctx());
         }
         // A context-menu item chosen last frame acts on the prompt editor
@@ -1679,6 +1689,7 @@ impl Shell {
         self.show(ui);
         self.run_dialog_keys(ui.ctx());
         clipboard::forward_copies(ui.ctx());
+        self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.
@@ -1777,10 +1788,10 @@ impl Shell {
         }
     }
 
-    /// Forget the input that earlier frames held back, for a question about
-    /// quitting or about a workflow. Nothing is held back under a dialog, so all
-    /// of it was sent before the question was on the screen: it must not answer
-    /// it, nor go anywhere else later.
+    /// Forget the input that earlier frames held back, for a dialog that it was
+    /// not meant for. Nothing is held back under a dialog, so all of it was sent
+    /// before the dialog was on the screen: it must not answer it, nor go
+    /// anywhere else later.
     fn drop_waiting_input(&mut self, ctx: &egui::Context) {
         self.waiting_for_tab.clear();
         self.prompt.drop_deferred();
@@ -1823,10 +1834,7 @@ impl Shell {
         }
         ctx.input_mut(|input| drop(input.events.splice(0..0, kept)));
         // The keys go nowhere under a dialog.
-        if dialogs::active(&self.app).is_some()
-            || self.app.is_input_locked()
-            || dialogs::overlay_open(ctx)
-        {
+        if dialogs::is_in_front(ctx, &self.app) {
             return;
         }
         let focus = if ctx.text_edit_focused() {

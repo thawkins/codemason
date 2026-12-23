@@ -407,6 +407,23 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || workflow_cancel::is_open(ctx)
 }
 
+/// Whether a dialog of any kind is in front of the panes: one of app-core's
+/// ([`active`]), a lock of the prompt, or an overlay of the window
+/// ([`overlay_open`]).
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the keys are not for the panes.
+#[must_use]
+pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
+    active(app).is_some() || app.is_input_locked() || overlay_open(ctx)
+}
+
 /// Draw the active dialog ([`active`]), if any.
 ///
 /// # Arguments

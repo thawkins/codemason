@@ -10,17 +10,22 @@ use codemason_agent::workflow::render::visible;
 use std::sync::Arc;
 
 use codemason_agent::workflow::LoadedWorkflow;
+use codemason_app_core::app::RollbackOfferState;
 use codemason_app_core::app::workflow_editor::{Next, Question};
 use codemason_app_core::workflow_editor::{
     Edit, Field, Issue, Named, Owner, Severity, Unfinished, Workflow,
 };
-use codemason_gui::dialogs::confirm::{QUIT_ACTION, QUIT_CANCEL, QUIT_CONFIRM_TITLE};
+use codemason_config::permission::PermissionRequest;
+use codemason_gui::dialogs::confirm::{
+    QUIT_ACTION, QUIT_CANCEL, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE,
+};
 use codemason_gui::dialogs::workflow_editor::{
     CANCEL, CHANGED_TITLE, DELETED_TITLE, DISCARD, LEFT_OUT, LOAD_FROM_DISK, OVERWRITE, SAVE,
     START, START_TITLE, UNSAVED_TITLE,
 };
 use codemason_gui::dialogs::{ActiveDialog, about, active};
 use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::panels::workflow_editor::STEPS_LABEL;
 use codemason_gui::written_out::written_out;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, Rect, vec2};
@@ -1194,6 +1199,152 @@ fn keys_that_were_held_back_do_not_reach_the_inputs_of_a_start() {
 #[test]
 fn keys_that_were_held_back_do_not_answer_about_a_changed_file() {
     assert_held_back_keys_do_not_answer(CHANGED_TITLE, &quiet(), Rig::ask_about_the_file);
+}
+
+/// One press of `key`, with the text that it types.
+fn pressed(modifiers: Modifiers, key: Key, text: &str) -> Vec<Event> {
+    let mut events = vec![Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }];
+    if !text.is_empty() {
+        events.push(Event::Text(text.into()));
+    }
+    events
+}
+
+/// Who holds a key back until the next frame.
+#[derive(Debug, Clone, Copy)]
+enum HeldBy {
+    Prompt,
+    Window,
+    Editor,
+}
+
+impl HeldBy {
+    const ALL: [Self; 3] = [Self::Prompt, Self::Window, Self::Editor];
+
+    /// Draws one frame in which `late` is pressed, but held back.
+    fn hold_back(self, rig: &mut Rig, late: &[Event]) {
+        let first = match self {
+            Self::Prompt => {
+                rig.type_into_prompt("a");
+                vec![Event::Text("b".into())]
+            }
+            Self::Window => {
+                rig.type_into_prompt("a");
+                pressed(Modifiers::ALT, Key::Num2, "")
+            }
+            Self::Editor => {
+                rig.describe("mine");
+                rig.press_with(Modifiers::ALT, Key::Num2);
+                rig.tab_to(Role::ListBox, STEPS_LABEL);
+                pressed(CTRL, Key::Z, "")
+            }
+        };
+        let events = &mut rig.harness.input_mut().events;
+        events.extend(first);
+        events.extend_from_slice(late);
+        rig.harness.step();
+    }
+}
+
+/// It comes up by itself when a loop ends, and Enter rolls the files back.
+#[test]
+fn keys_that_were_held_back_do_not_roll_back() {
+    let mut wrong = Vec::new();
+    for by in HeldBy::ALL {
+        let mut rig = open_with(&quiet());
+        by.hold_back(&mut rig, &pressed(Modifiers::NONE, Key::Enter, ""));
+        let typed = rig.app().session.input.clone();
+        rig.app_mut().session.pending_rollback = Some(RollbackOfferState {
+            session_id: "no-such-session".to_string(),
+            status: "completed".to_string(),
+            iterations: 1,
+            diffstat: "1 file changed".to_string(),
+            files: vec!["src/lib.rs".to_string()],
+        });
+        rig.harness.run_steps(8);
+        if rig.app().session.pending_rollback.is_none() {
+            wrong.push(format!("{by:?}: answered"));
+            continue;
+        }
+        assert!(rig.is_asked(ROLLBACK_TITLE), "{by:?}");
+        // A new press counts, and the old one does not come back after it.
+        rig.press(Key::Escape);
+        rig.harness.run_steps(5);
+        assert!(rig.app().session.pending_rollback.is_none(), "{by:?}");
+        assert_eq!(rig.app().session.input, typed, "{by:?}");
+        assert_eq!(rig.app().session.messages.len(), 0, "{by:?}");
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+/// The window can stand still for longer than a request waits for its answer.
+#[test]
+fn a_key_that_was_held_back_does_not_grant_a_permission() {
+    let mut rig = open_with(&quiet());
+    HeldBy::Window.hold_back(&mut rig, &pressed(Modifiers::NONE, Key::Y, "y"));
+    let app = rig.app_mut();
+    app.session.permission_queue.push_back(PermissionRequest {
+        id: "asked".to_string(),
+        session_id: "no-such-session".to_string(),
+        permission: "bash".to_string(),
+        patterns: vec!["true".to_string()],
+        metadata: Value::Null,
+        tool_call_id: None,
+    });
+    app.note_permission_front();
+    app.advance_permission_clock_for_tests(std::time::Duration::from_secs(1));
+    rig.harness.run_steps(8);
+    assert_eq!(rig.app().session.permission_queue.len(), 1);
+    assert!(
+        rig.app().permission_answerable(),
+        "only the key was dropped"
+    );
+    assert_eq!(rig.app().session.input, "a");
+}
+
+/// What follows the key that opens a dialog is meant for the dialog.
+#[test]
+fn a_dialog_that_a_key_opened_gets_the_keys_that_were_held_back() {
+    let palette = || pressed(CTRL, Key::P, "");
+    let letter = || pressed(Modifiers::NONE, Key::F, "f");
+    let query = |rig: &Rig| rig.app().palette.as_ref().map(|it| it.query.clone());
+    // The first time, a second pass over the same frame measures the dialog, and
+    // that would use the keys up.
+    let open = || {
+        let mut rig = open_with(&quiet());
+        rig.press_with(CTRL, Key::P);
+        rig.press(Key::Escape);
+        assert!(rig.app().palette.is_none());
+        rig
+    };
+
+    // The window holds back the key of the tab, and the editor its own key.
+    for held in [(Modifiers::ALT, Key::Num2), (CTRL, Key::Z)] {
+        let mut rig = open();
+        rig.press_with(Modifiers::ALT, Key::Num2);
+        rig.tab_to(Role::ListBox, STEPS_LABEL);
+        let events = [palette(), pressed(held.0, held.1, ""), letter()].concat();
+        rig.harness.input_mut().events.extend(events);
+        rig.harness.run_steps(8);
+        assert_eq!(query(&rig).as_deref(), Some("f"), "{held:?}");
+    }
+
+    // The prompt holds back the Enter, which runs the first entry.
+    let mut rig = open();
+    rig.type_into_prompt("a");
+    let enter = pressed(Modifiers::NONE, Key::Enter, "");
+    let events = [palette(), letter(), enter].concat();
+    rig.harness.input_mut().events.extend(events);
+    rig.harness.step();
+    assert!(rig.app().palette.is_some());
+    rig.harness.run_steps(8);
+    assert!(rig.app().palette.is_none());
 }
 
 #[test]

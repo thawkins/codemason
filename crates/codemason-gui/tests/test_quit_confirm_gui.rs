@@ -484,3 +484,55 @@ fn test_keys_pressed_before_the_dialog_is_shown_do_not_quit() {
     harness.run_steps(3);
     assert!(harness.state().app().is_running);
 }
+
+/// A press as egui reports it, with the release.
+fn push_key(harness: &mut Harness<'static, Shell>, key: egui::Key) {
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+}
+
+/// The question is closed and asked again before the next drawing: nobody has
+/// seen the new one when the arrow arrives, so Enter must not find `Quit`.
+#[test]
+fn test_a_question_asked_again_before_it_is_drawn_is_a_new_one() {
+    use egui::Key;
+    let draft = "/quit ";
+    for in_one_frame in [true, false] {
+        let (_runtime, mut harness) = rig(|app| {
+            app.session.input = draft.to_string();
+            app.session.input_cursor = draft.len();
+            app.request_quit();
+        });
+        harness.run();
+        assert!(shown(&harness));
+
+        if in_one_frame {
+            // Escape closes it, and Enter sends the draft behind it.
+            push_key(&mut harness, Key::Escape);
+            push_key(&mut harness, Key::Enter);
+        } else {
+            let app = harness.state_mut().app_mut();
+            app.quit_confirm_cancel();
+            app.request_quit();
+        }
+        push_key(&mut harness, Key::ArrowRight);
+        harness.step();
+        let app = harness.state().app();
+        assert!(app.quit_confirm_open, "it asks again: {in_one_frame}");
+        assert!(!app.quit_confirm_is_quit(), "{in_one_frame}");
+        assert_eq!(app.session.input.is_empty(), in_one_frame);
+
+        // It is on the screen now, so the arrows count.
+        press_key(&mut harness, Key::ArrowRight);
+        assert!(harness.state().app().quit_confirm_is_quit());
+        press_key(&mut harness, Key::Enter);
+        assert!(!harness.state().app().is_running);
+    }
+}

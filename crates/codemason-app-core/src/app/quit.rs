@@ -133,8 +133,23 @@ impl App {
 
     /// Open the quit confirmation with `Cancel` selected.
     pub(super) fn open_quit_confirmation(&mut self) {
+        if !self.quit_confirm_open {
+            self.quit_confirm_openings += 1;
+        }
         self.quit_confirm_open = true;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+    }
+
+    /// Which quit confirmation this is. It differs each time one opens, so that
+    /// a frontend can tell a new one from the one that it has drawn, also when
+    /// that was closed and this one opened within one frame.
+    ///
+    /// # Returns
+    ///
+    /// The number of the confirmation that is open, or was open last.
+    #[must_use]
+    pub const fn quit_confirm_number(&self) -> u64 {
+        self.quit_confirm_openings
     }
 
     /// Stop the app from the quit confirmation (`Quit`), whatever the

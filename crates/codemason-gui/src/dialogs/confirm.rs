@@ -421,7 +421,7 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
     let (open, running) = app.quit_confirmation_counts();
     let body = quit_confirm_body(open, running);
     let palette = crate::palette::palette_for(app, ctx);
-    let takes_clicks = answer_guard::draw(ctx, quit_slot(), 0).takes_clicks;
+    let takes_clicks = answer_guard::draw(ctx, quit_slot(), app.quit_confirm_number()).takes_clicks;
     material_modal(
         ctx,
         &palette,
@@ -469,7 +469,7 @@ pub(super) fn reset_quit(ctx: &egui::Context) {
 pub(crate) fn is_unseen_quit_move(ctx: &egui::Context, app: &App, key: KeyInput) -> bool {
     app.quit_confirm_open
         && matches!(key.key, Key::Left | Key::Right | Key::Tab | Key::BackTab)
-        && !answer_guard::is_shown(ctx, quit_slot())
+        && answer_guard::shown(ctx, quit_slot()) != Some(app.quit_confirm_number())
 }
 
 /// Title of the `/memory clear` confirmation (the TUI's title).

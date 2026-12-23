@@ -4523,6 +4523,9 @@ pub struct App {
     /// Initialised to `Cancel` and reset to it every time the dialog opens so
     /// a stray `Enter` cannot quit.
     pub quit_confirm_selected: usize,
+    /// How many times the quit confirmation was opened
+    /// ([`App::quit_confirm_number`]).
+    pub(crate) quit_confirm_openings: u64,
     /// The clock the permission answer guard reads, when a test froze it
     /// (`App::advance_permission_clock_for_tests`); `None` reads the real clock.
     pub(crate) permission_clock: Option<std::time::Instant>,

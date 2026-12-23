@@ -126,7 +126,7 @@ pub fn is_in_front(app: &App) -> bool {
 /// * `app` - the App whose dialogs are read.
 #[must_use]
 pub(crate) fn has_just_come_up(ctx: &egui::Context, app: &App) -> bool {
-    is_in_front(app) && !answer_guard::is_shown(ctx, slot())
+    is_in_front(app) && answer_guard::shown(ctx, slot()).is_none()
 }
 
 /// Drop the presses of Enter, Space and Escape that come from a key that is held
