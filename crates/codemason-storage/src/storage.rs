@@ -1916,6 +1916,18 @@ fn add_pr_review_owner(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Whether the database was last migrated to [`SCHEMA_VERSION`].
+fn schema_is_current(conn: &Connection) -> Result<bool> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored == Some(SCHEMA_VERSION.to_string()))
+}
+
 /// Record [`SCHEMA_VERSION`] and rebuild a legacy message index, inside the
 /// migration transaction.
 fn record_schema_version(tx: &Connection) -> Result<()> {
@@ -2292,14 +2304,7 @@ impl Storage {
             updated_at TEXT NOT NULL
             );",
         )?;
-        let stored_version: Option<String> = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'schema_version'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if stored_version.as_deref() == Some(SCHEMA_VERSION.to_string().as_str()) {
+        if schema_is_current(&conn)? {
             // Schema is current - skip the full batch.  The
             // `format_version` column definitely exists on any DB with this
             // version, so cache that fact for `get_session` / `list_sessions`.
@@ -2313,7 +2318,19 @@ impl Storage {
         // applied but the version write were lost, the next open would re-run
         // migrations against a schema it already believes is old, and a
         // concurrent open could observe a half-applied schema (FUNC-019).
-        let tx = conn.unchecked_transaction()?;
+        //
+        // IMMEDIATE, not the default DEFERRED: the batch reads before it
+        // writes, and SQLite refuses at once, without the busy timeout, to turn
+        // a read into a write while another process is writing. So of two
+        // processes that upgraded at once, one failed with "database is
+        // locked". Now it waits here, and then finds the work done.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+        if schema_is_current(&tx)? {
+            self.has_format_version
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
 
         tx.execute_batch(SCHEMA_DDL)?;
         add_task_columns(&tx, &self.has_format_version)?;

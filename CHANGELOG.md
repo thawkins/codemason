@@ -124,6 +124,8 @@
 
 ### Fixed
 
+- When two processes opened an older database at the same time, one could fail at
+  once with "database is locked". It now waits for the other to finish the upgrade.
 - `cdmn serve` opens its port before it starts automations. With the port taken, a
   due automation was used up without a run.
 - A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip

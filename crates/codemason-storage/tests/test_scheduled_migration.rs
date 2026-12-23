@@ -1,8 +1,11 @@
 //! The upgrade to version 29 removes the run history of the scheduler that
 //! came before the scheduled jobs, with the sessions of those runs, and leaves
-//! every other session alone.
+//! every other session alone. Two processes may start it at the same time.
 
 use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Barrier;
+use std::time::{Duration, Instant};
 
 use codemason_storage::storage::{SessionKind, SessionSearchParams, Storage};
 use codemason_types::message::Message;
@@ -142,4 +145,85 @@ fn the_upgrade_removes_old_runs_and_their_sessions() {
     assert_upgraded(&Storage::open(&path).unwrap());
     // The second start finds nothing left to do.
     assert_upgraded(&Storage::open(&path).unwrap());
+}
+
+/// Makes the database at `path` one of version 28 again.
+fn downgrade(path: &Path) {
+    let storage = Storage::open(path).unwrap();
+    let guard = storage.conn_lock_for_test().unwrap();
+    guard
+        .execute_batch(
+            "DROP TABLE scheduled_timers;
+             DROP TABLE scheduled_runs;
+             CREATE TABLE automation_runs (id TEXT PRIMARY KEY);
+             UPDATE settings SET value = '28' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+}
+
+#[test]
+fn two_processes_can_upgrade_at_once() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    // Which opener comes first, and by how much, differs from round to round.
+    for round in 0..20 {
+        downgrade(&path);
+        let start = Barrier::new(2);
+        let opened = std::thread::scope(|scope| {
+            let open = || {
+                start.wait();
+                Storage::open(&path).map(drop).map_err(|e| format!("{e:#}"))
+            };
+            let openers = [scope.spawn(open), scope.spawn(open)];
+            openers.map(|opener| opener.join().unwrap())
+        });
+        assert_eq!(opened, [Ok(()), Ok(())], "round {round}");
+        let storage = Storage::open(&path).unwrap();
+        let runs = column(&storage, "SELECT id FROM scheduled_runs");
+        assert_eq!(runs, BTreeSet::new(), "round {round}");
+    }
+}
+
+#[test]
+fn an_upgrade_waits_for_the_writer_before_it() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    downgrade(&path);
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    std::thread::scope(|scope| {
+        let upgrade = scope.spawn(|| Storage::open(&path).map(drop));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!upgrade.is_finished(), "the upgrade must wait");
+        // What the other process would have left: the current version.
+        let version = codemason_storage::storage::SCHEMA_VERSION;
+        writer
+            .execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'schema_version'",
+                [version.to_string()],
+            )
+            .unwrap();
+        writer.execute_batch("COMMIT").unwrap();
+        upgrade.join().unwrap().unwrap();
+    });
+
+    // It read the version again and left the rest alone.
+    let tables = "SELECT name FROM sqlite_master WHERE name = 'automation_runs'";
+    let left: String = writer.query_row(tables, [], |row| row.get(0)).unwrap();
+    assert_eq!(left, "automation_runs");
+}
+
+#[test]
+fn opening_a_current_database_does_not_wait_for_a_writer() {
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    drop(Storage::open(&path).unwrap());
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let since = Instant::now();
+    Storage::open(&path).unwrap();
+    // An opener that needs the lock gives up only after 30 s.
+    assert!(since.elapsed() < Duration::from_secs(15));
 }
