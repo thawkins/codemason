@@ -18,7 +18,7 @@ Each stage leaves `main` working and can be its own pull request.
 |---|---|---|
 | A. Base | 1-5 | Depth is real for Report; types parse and are recorded |
 | B. Comparison | 6-9 | `/research create ... --type compare` end to end |
-| C. Tracker | 10-12d | `--type track`, newsletters, schedules, a report turned into a tracker; source support in all three types; robots.txt and agents.txt |
+| C. Tracker | 10-12d | `--type track`, newsletters, schedules, a report turned into a tracker; source support in all three types; robots.txt and agents.txt; PDF, Word, PowerPoint and JavaScript pages |
 | D. Screens | 13-18 | Create, review, card, viewer, list |
 | E. Finish | 19-20 | HTTP, docs, live check |
 
@@ -689,6 +689,45 @@ Added on 2026-12-23 at the user's request. Spec section 5, "Site rules".
 - [ ] **Step 3: Implement.** Reuse the parser and cache in `robots.rs`. The `mf_fetch` tool's own default for the agent stays as it is.
 - [ ] **Step 4: Run to pass**, then the whole research crate once
 - [ ] **Step 5: Commit** - `feat(research): keep to robots.txt and agents.txt`
+
+### Task 12f: PDF, Markdown, Word and PowerPoint sources
+
+Added on 2026-12-23 at the user's request. Spec section 5, "Source formats".
+
+**Files:**
+- Create: tools-extended `src/office_text.rs`
+- Modify: tools-extended `src/masterfetch/tools/fetch.rs`, `src/masterfetch/mod.rs`, `Cargo.toml` (`zip`, from the workspace); agent `src/research_adapter.rs`; research `web_gatherer.rs`, `web_gatherer/classify.rs`, `cli.rs`; app-core `app/research_menu.rs`
+- Test: tools-extended `tests/test_office_text.rs`, `tests/test_mf_fetch.rs`; research `tests/test_source_formats.rs`
+
+**Interfaces:**
+- Produces:
+  - `pub struct OfficeText { pub title: Option<String>, pub markdown: String }`; `pub fn docx_text(bytes: &[u8]) -> Result<OfficeText, OfficeError>`; `pub fn pptx_text(bytes: &[u8]) -> Result<OfficeText, OfficeError>`
+  - `WebSourceKind::{Text, Word, Slides}`
+
+- [ ] **Step 1: Write the failing tests** (files are built in the test): `test_docx_headings_lists_and_tables`; `test_docx_split_runs_join_into_words`; `test_deleted_tracked_text_is_left_out`; `test_pptx_slides_are_in_show_order_with_notes`; `test_unpacked_size_is_counted_not_trusted`; `test_too_many_parts_are_refused`; `test_entities_and_outside_links_are_not_followed`; `test_broken_password_and_old_files_are_skipped_with_a_reason`; `test_octet_stream_is_recognised_by_content`; `test_a_zip_that_is_no_document_is_not_one`; `test_markdown_is_not_read_as_html_and_has_a_title`; `test_pdf_is_read_without_the_flag_in_all_three_types`; `test_use_pdf_is_accepted_and_not_in_help`; `test_document_text_cannot_add_live_markdown_to_a_report`; `test_a_quote_from_a_slide_is_found_in_its_source`; `test_cached_document_keeps_its_kind`
+- [ ] **Step 2: Run to fail**
+- [ ] **Step 3: Implement.** Parse off the async threads, as the PDF path does. `document_extract` and `--from-file` stay as they are.
+- [ ] **Step 4: Run to pass**, then the whole research crate once
+- [ ] **Step 5: Commit** - `feat(research): read PDF, Word, PowerPoint and Markdown sources`
+
+### Task 12g: Pages built by JavaScript
+
+Added on 2026-12-23 at the user's request. Spec section 5, "Source formats". Needs Task 12e.
+
+**Files:**
+- Create: tools-extended `src/masterfetch/browser.rs`
+- Modify: agent `src/research_adapter.rs`; research `web_gatherer.rs`
+- Test: tools-extended `tests/test_mf_browser.rs`; research `tests/test_source_formats.rs`
+
+**Interfaces:**
+- Consumes: `SiteRules` (Task 12e), `masterfetch::security`, `detect_headless_engine`
+- Produces: `pub struct PageBrowser` for one run; `PageBrowser::find() -> Option<Self>`; `pub async fn read(&self, url: &str, rules: &SiteRules, cancel: &CancellationToken) -> Result<RenderedPage, BrowserError>`; a trait in front of it, so that research tests need no browser
+
+- [ ] **Step 1: Write the failing tests.** Against a fake browser: `test_only_an_empty_shell_is_opened`; `test_login_and_paywall_pages_are_not_opened`; `test_without_a_browser_one_note_is_given`; `test_page_and_time_limits`; `test_cancel_ends_the_browser_and_its_children`; `test_profile_is_new_and_deleted`; `test_sandbox_is_never_turned_off`. Against an installed browser and a local server, reported as skipped when there is none: `test_text_written_by_a_script_is_read`; `test_a_private_address_is_never_requested_from_a_script`; `test_a_redirect_and_a_websocket_are_checked`; `test_a_request_against_the_site_rules_is_not_sent`
+- [ ] **Step 2: Run to fail**
+- [ ] **Step 3: Implement** over the browser's debugging protocol, with each request held until it is checked, and all traffic through a local proxy that connects only to the checked address. A new crate needs the audit of AGENTS-LANGUAGE.md. No new `unsafe`. If a kind of request cannot be held and checked, block that kind; if that is not possible, stop and report.
+- [ ] **Step 4: Run to pass**, with the installed browser too
+- [ ] **Step 5: Commit** - `feat(research): read pages built by JavaScript`
 
 ---
 

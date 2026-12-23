@@ -209,6 +209,47 @@ copies and each redirect. There is no option to turn it off.
 - Requests to search engines and to the open-access lookup service are not page reads and
   are not covered.
 
+### Source formats
+
+Added on 2026-12-23 at the user's request. All three types read these from the web, with no
+option to set:
+
+| Format | Today | After |
+|---|---|---|
+| PDF | Only with `--use-pdf` | Always. `--use-pdf` is still accepted, does nothing more and leaves the help and the Create screen |
+| Markdown, plain text | Read, but with no title | Read as text, never as HTML; the title is the first heading, else the file name |
+| Word (`.docx`) | No | Headings, paragraphs, lists and tables, as Markdown |
+| PowerPoint (`.pptx`) | No | Each slide under `## Slide N`, with its tables and speaker notes |
+| Pages built by JavaScript | Skipped as "js_shell" | Opened in an installed browser, then read as any page |
+
+The type comes from `Content-Type`; from the first bytes and the address when a server
+sends a general type such as `application/octet-stream`. Old `.doc` and `.ppt` files, and
+files with a password, are skipped with that reason. A scanned PDF with no text is skipped,
+as now. Sources list their format.
+
+**Office files are untrusted.** The download limit for pages applies. Limits also apply to
+the number of parts and to their unpacked size, counted while unpacking, not read from the
+file. Only named parts are read, in memory. Links to outside files are not followed, macros
+and embedded files are not opened, and XML entities are not expanded.
+
+**JavaScript pages**
+
+- Only a page whose plain fetch came back as an empty JavaScript shell is opened this way.
+  A login wall or a paywall is not, and nothing is done to get past a bot check.
+- It uses Chrome, Chromium or Edge if one is installed. CodeMason does not download one.
+  Without one the page is skipped, and the run's notes say once that a browser is needed.
+- Each run has its own empty profile, deleted afterwards. The user's profile, cookies and
+  sign-ins are never used. The browser's own sandbox stays on, and if it cannot start with
+  it, the page is skipped. Downloads and permission requests are refused.
+- Every request the browser makes, redirects included, passes the address checks of the
+  fetch tool and the site rules above before it is sent. A request that cannot be checked
+  is not sent. Name lookup is part of the check, so that a name cannot change its address
+  between the check and the request. Images, media and fonts are not loaded.
+- It says it is `codemason`, as the fetch tool does.
+- One page at a time, 20 seconds each, at most 10 pages a run, inside the run's web time.
+  Cancelling a run, a time limit or closing the app ends the browser and its child
+  processes.
+
 ## 6. Report
 
 The pipeline does not change. A report run is today's tiered run with its tier,
@@ -654,7 +695,7 @@ Everything stays in `research/<name>/`.
   `alternatives` and `properties`, next to the `max_age` it already has.
 - `--alternative` needs `--type compare`. `--property` needs compare or track.
 - Comparison and Tracker honour the flags that steer searching and reading: `--age`, the
-  site filters, `--papers`, `--use-pdf`, `--web-time`, `--max-search-calls`, the fetch and
+  site filters, `--papers`, `--use-pdf` (no longer needed, section 5), `--web-time`, `--max-search-calls`, the fetch and
   retry settings, models, tags and collection.
 - They refuse, by name, the flags that steer only the report pipeline: `--mode`, `--tier`,
   `--format`, `--iterations`, `--chapter-count`, `--template`, `--brief`, `--review-plan`,
