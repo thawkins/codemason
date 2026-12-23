@@ -1960,57 +1960,66 @@ fn record_schema_version(tx: &Connection) -> Result<()> {
 /// sessions of its runs, archived ones too. Every other session is kept.
 fn remove_old_automation_data(tx: &Connection) -> Result<()> {
     let ids: Vec<String> = tx
-        .prepare("SELECT id FROM sessions WHERE kind = 'automation'")?
+        .prepare(
+            "WITH RECURSIVE tree(id) AS ( \
+                 SELECT id FROM sessions WHERE kind = 'automation' \
+                 UNION SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id) \
+             SELECT id FROM tree",
+        )?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for id in &ids {
-        delete_session_tree(tx, id)?;
-    }
+    delete_session_rows(tx, &ids)?;
     tx.execute_batch("DROP TABLE IF EXISTS automation_runs;")?;
     Ok(())
 }
 
-/// Deletes a session and all its descendants inside the caller's transaction;
-/// see [`Storage::delete_session`]. Returns the ids deleted, `id` first.
-fn delete_session_tree(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    let ids = Storage::tree_ids(tx, id)?;
-    for sid in &ids {
-        // Same cascade as `delete_messages`: FTS rowids, keys, messages.
-        let rowids: Vec<i64> = {
-            let mut stmt =
-                tx.prepare_cached("SELECT rowid FROM message_fts_keys WHERE session_id = ?1")?;
-            stmt.query_map(params![sid], |r| r.get(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for rowid in rowids {
-            tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
-        }
-        for table in [
-            "message_fts_keys",
-            "messages",
-            "session_requests",
-            "session_request_history",
-            "autofix_events",
-            "run_cost_summaries",
-            "background_tasks",
-            "todos",
-            "trigger_rules",
-            "session_notices",
-            "drift_checks",
-            "sessions",
-        ] {
-            let column = if table == "sessions" {
-                "id"
-            } else {
-                "session_id"
-            };
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE {column} = ?1"),
-                params![sid],
-            )?;
-        }
+/// Deletes the sessions `ids` with everything stored for them, inside the
+/// caller's transaction; see [`Storage::delete_session`]. Their descendants are
+/// not looked up, so `ids` must name them too.
+///
+/// Each table is cleared with one statement for all sessions, because every
+/// `DELETE FROM sessions` is slow after search index entries were deleted: its
+/// foreign key check needs a savepoint, and at a savepoint the index writes its
+/// pending changes to disk. Session by session, thousands take a minute. The ids
+/// are bound as one JSON array, so their number has no limit.
+fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
     }
-    Ok(ids)
+    let ids = serde_json::to_string(ids)?;
+    // Same cascade as `delete_messages`: the index entries, whose rowids only the
+    // keys know, then the keys, then the messages.
+    tx.execute(
+        "DELETE FROM messages_fts WHERE rowid IN ( \
+             SELECT rowid FROM message_fts_keys \
+             WHERE session_id IN (SELECT value FROM json_each(?1)))",
+        params![ids],
+    )?;
+    for table in [
+        "message_fts_keys",
+        "messages",
+        "session_requests",
+        "session_request_history",
+        "autofix_events",
+        "run_cost_summaries",
+        "background_tasks",
+        "todos",
+        "trigger_rules",
+        "session_notices",
+        "drift_checks",
+        "sessions",
+    ] {
+        let column = if table == "sessions" {
+            "id"
+        } else {
+            "session_id"
+        };
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE {column} IN (SELECT value FROM json_each(?1))"),
+            params![ids],
+        )?;
+    }
+    Ok(())
 }
 
 // The binds-read hook is per `Storage` instance: `autofix_bindings` is where the
@@ -3098,7 +3107,8 @@ impl Storage {
     pub fn delete_session(&self, id: &str) -> Result<Vec<String>> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction()?;
-        let ids = delete_session_tree(&tx, id)?;
+        let ids = Self::tree_ids(&tx, id)?;
+        delete_session_rows(&tx, &ids)?;
         tx.commit()?;
         Ok(ids)
     }
