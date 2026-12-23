@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{Found, TrackItem};
 use crate::extract::{EXTRACT_CONCURRENCY, SOURCE_CHARS};
-use crate::recipe::compare::cells::{quote_holds_value, says_nothing};
+use crate::recipe::compare::cells::{Names, quote_holds_value, says_nothing};
 use crate::recipe::evidence::{Evidence, clean_name, clean_value, fenced, fenced_page, same_value};
 use crate::recipe::markdown::{page_text, put};
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
@@ -23,9 +23,10 @@ use crate::recipe::web::page_label;
 use crate::source::Source;
 
 /// The most earlier items a prompt lists.
-const LISTED_ITEMS: usize = 60;
+pub(super) const LISTED_ITEMS: usize = 60;
 
-/// Something the model read from a page that no quote there backs.
+/// Something the model read from a page that no quote there backs, or only one
+/// about another item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Unquoted {
     /// The item, as the model names it.
@@ -68,13 +69,21 @@ pub(super) struct Reader<'a> {
     pub(super) model: &'a RecipeModel,
     pub(super) topic: &'a str,
     pub(super) plan: &'a RecipePlan,
+    /// The items of the last snapshot.
+    pub(super) earlier: &'a [TrackItem],
 }
 
-impl Reader<'_> {
+/// What the end of an item is judged by when its quote names no item.
+struct Context<'a> {
+    page: &'a Source,
+    /// The page is the item's own one, read again for it.
+    own_page: bool,
+}
+
+impl<'a> Reader<'a> {
     /// The items that `pages` report, a few pages at a time.
     ///
     /// # Arguments
-    /// * `earlier` - the items of the last snapshot.
     /// * `progress` - called after each page with how many are done.
     ///
     /// # Errors
@@ -83,14 +92,15 @@ impl Reader<'_> {
     pub(super) async fn read_pages(
         &self,
         pages: &[Source],
-        earlier: &[TrackItem],
         progress: impl Fn(usize),
     ) -> Result<Reading, RecipeError> {
         let mut asks = Vec::new();
         for page in pages {
             asks.push(async move {
-                let listed = to_list(earlier, page);
-                (page, self.read(page, &listed, None).await)
+                let shown = page.body().unwrap_or_default().chars().take(SOURCE_CHARS);
+                let shown = format!("{} {}", page.title(), shown.collect::<String>());
+                let listed = to_list(self.earlier, &shown);
+                (page, self.read(page, &listed, None, false).await)
             });
         }
         let mut asks = stream::iter(asks).buffered(EXTRACT_CONCURRENCY);
@@ -124,14 +134,18 @@ impl Reader<'_> {
 
     /// What `page` says about the earlier `item`, and nothing about others.
     ///
+    /// # Arguments
+    /// * `own_page` - whether this is the page the item is recorded from.
+    ///
     /// # Errors
     /// The errors of [`RecipeModel::ask_json`].
     pub(super) async fn read_about(
         &self,
         page: &Source,
         item: &TrackItem,
+        own_page: bool,
     ) -> Result<Reading, RecipeError> {
-        let mut read = self.read(page, &[item], Some(item)).await?;
+        let mut read = self.read(page, &[item], Some(item), own_page).await?;
         read.found.retain_mut(|found| {
             let about =
                 found.matches.as_ref() == Some(&item.id) || same_value(&found.title, &item.title);
@@ -146,11 +160,13 @@ impl Reader<'_> {
     /// # Arguments
     /// * `listed` - the earlier items the model is shown.
     /// * `only` - the one item to report on, or `None` for all.
+    /// * `own_page` - whether this is the page `only` is recorded from.
     async fn read(
         &self,
         page: &Source,
         listed: &[&TrackItem],
         only: Option<&TrackItem>,
+        own_page: bool,
     ) -> Result<Reading, RecipeError> {
         let Some(text) = fenced_page(page) else {
             return Ok(Reading::default());
@@ -164,8 +180,9 @@ impl Reader<'_> {
         let prompt = self.prompt(page, listed, only, &text);
         let reported: Vec<Reported> = self.model.ask_json(&waiting_for, &system, &prompt).await?;
         let mut read = Reading::default();
-        for item in &reported {
-            self.check(page, item, &mut read);
+        let context = Context { page, own_page };
+        for at in 0..reported.len() {
+            self.check(&context, &reported, at, &mut read);
         }
         Ok(read)
     }
@@ -223,12 +240,48 @@ impl Reader<'_> {
         )
     }
 
-    /// Add `item` to `read` with what the quotes of `page` back of it.
-    fn check(&self, page: &Source, item: &Reported, read: &mut Reading) {
+    /// The earlier item that `item` is: the one with its title, or else the one
+    /// the model names, unless that is another version.
+    fn earlier_item(&self, item: &Reported) -> Option<&'a TrackItem> {
+        let title = clean_name(&item.title);
+        let mut earlier = self.earlier.iter();
+        let same_title = earlier.find(|known| same_value(&known.title, &title));
+        same_title.or_else(|| {
+            let id = item.same_as.as_str()?.trim();
+            let named = self.earlier.iter().find(|known| known.id == id)?;
+            (!named.is_other_version(&title)).then_some(named)
+        })
+    }
+
+    /// Add the item at `at` of the reply to `read`, with what the quotes of the
+    /// page back of it.
+    ///
+    /// A quote that names another item and not this one backs nothing. Other
+    /// items are the earlier ones and the rest of the reply. An end stays for
+    /// good, so its quote must name the item, or name none on a page that is
+    /// about this item only.
+    fn check(&self, context: &Context<'_>, reply: &[Reported], at: usize, read: &mut Reading) {
+        let (page, item) = (context.page, &reply[at]);
         let title = clean_name(&item.title);
         if title.is_empty() {
             return;
         }
+        let known = self.earlier_item(item);
+        let id = known.map(|known| known.id.as_str());
+        let rest: Vec<String> = reply
+            .iter()
+            .filter(|other| id.is_none() || self.earlier_item(other).map(|k| k.id.as_str()) != id)
+            .map(|other| clean_name(&other.title))
+            .filter(|other| !same_value(other, &title))
+            .collect();
+        let earlier = self
+            .earlier
+            .iter()
+            .filter(|other| Some(other.id.as_str()) != id);
+        let others = earlier.map(|other| other.title.as_str());
+        let others = others.chain(rest.iter().map(String::as_str));
+        let own = std::iter::once(title.as_str()).chain(known.map(|known| known.title.as_str()));
+        let names = Names::new(own.collect(), others);
         let mut leave_out = |what: String| {
             read.unquoted.push(Unquoted {
                 item: title.clone(),
@@ -236,12 +289,21 @@ impl Reader<'_> {
                 url: page.path_or_url().to_string(),
             });
         };
-        let claims_end = !matches!(item.ended, Value::Null | Value::Bool(false));
+        let claims_end = claims_end(&item.ended);
         let evidence = if claims_end {
             let quote = text(&item.ended["quote"]);
-            Evidence::from_page(page, how_ended(&item.ended["how"]), &quote)
+            let about_it =
+                names.named(page.title()) == (true, false) || (context.own_page && rest.is_empty());
+            Evidence::from_page(page, how_ended(&item.ended["how"]), &quote).filter(|end| {
+                match names.named(&end.quote) {
+                    (true, _) => true,
+                    (false, true) => false,
+                    (false, false) => about_it,
+                }
+            })
         } else {
             Evidence::from_page(page, &title, &text(&item.quote))
+                .filter(|report| !names.only_others_in(&report.quote))
         };
         // An end that no quote backs is not a sign of life either.
         let Some(evidence) = evidence else {
@@ -260,7 +322,8 @@ impl Reader<'_> {
                 continue;
             }
             let stated = Evidence::from_page(page, &value, &text(&detail["quote"]))
-                .filter(|stated| quote_holds_value(page, stated));
+                .filter(|stated| quote_holds_value(page, stated))
+                .filter(|stated| !names.only_others_in(&stated.quote));
             match stated {
                 Some(stated) => {
                     details.insert(property.name.clone(), stated);
@@ -270,11 +333,34 @@ impl Reader<'_> {
         }
         read.found.push(Found {
             title,
-            matches: item.same_as.as_str().map(|id| id.trim().to_string()),
+            matches: id.map(str::to_string),
             details,
             ended: claims_end,
             evidence,
         });
+    }
+}
+
+/// Whether the model says that the item ended. An empty answer, or one that says
+/// "none", is no claim.
+fn claims_end(ended: &Value) -> bool {
+    let denies = |said: &str| {
+        let said = said.trim().to_lowercase();
+        says_nothing(&said) || ["no", "none", "null", "false", "not ended"].contains(&&*said)
+    };
+    match ended {
+        Value::Null | Value::Number(_) => false,
+        Value::Bool(ended) => *ended,
+        Value::String(said) => !denies(said),
+        Value::Array(list) => list.iter().any(claims_end),
+        Value::Object(_) => {
+            let (how, quote) = (text(&ended["how"]), text(&ended["quote"]));
+            if how.trim().is_empty() {
+                !quote.trim().is_empty()
+            } else {
+                !denies(&how)
+            }
+        }
     }
 }
 
@@ -296,14 +382,13 @@ fn text(value: &Value) -> String {
     }
 }
 
-/// The items of `earlier` to list for `page`, at most [`LISTED_ITEMS`]: first
-/// those whose title has the most of its words on the page, then live ones,
+/// The items of `earlier` to list for `text`, at most [`LISTED_ITEMS`]: first
+/// those whose title has the most of its words in the text, then live ones,
 /// then those confirmed last.
-fn to_list<'a>(earlier: &'a [TrackItem], page: &Source) -> Vec<&'a TrackItem> {
+pub(super) fn to_list<'a>(earlier: &'a [TrackItem], text: &str) -> Vec<&'a TrackItem> {
     let mut listed: Vec<&TrackItem> = earlier.iter().collect();
     if listed.len() > LISTED_ITEMS {
-        let shown = page.body().unwrap_or_default().chars().take(SOURCE_CHARS);
-        let shown = format!("{} {}", page.title(), shown.collect::<String>()).to_lowercase();
+        let shown = text.to_lowercase();
         listed.sort_by_cached_key(|item| {
             let title = item.title.to_lowercase();
             let words = title.split_whitespace().count().max(1);
@@ -319,7 +404,7 @@ fn to_list<'a>(earlier: &'a [TrackItem], page: &Source) -> Vec<&'a TrackItem> {
 /// What was dropped for want of a quote, for the CORPA companion.
 pub(super) fn unquoted_section(unquoted: &[Unquoted], cloak: bool) -> String {
     let mut out = "## Dropped Values\n\nWhat the model read from a page that no quote there \
-                   backs.\n\n"
+                   backs, or only one about another item.\n\n"
         .to_string();
     if unquoted.is_empty() {
         out.push_str("_(none)_\n\n");
@@ -347,9 +432,9 @@ pub(super) fn reading_notes(unquoted: usize, skipped: &[String]) -> Vec<String> 
     match unquoted {
         0 => {}
         1 => notes
-            .push("1 statement was dropped, because the page does not hold its quote.".to_string()),
+            .push("1 statement was dropped, because no quote on the page backs it.".to_string()),
         n => notes.push(format!(
-            "{n} statements were dropped, because the pages do not hold their quotes."
+            "{n} statements were dropped, because no quotes on the pages back them."
         )),
     }
     if !skipped.is_empty() {

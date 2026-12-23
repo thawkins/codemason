@@ -247,7 +247,7 @@ pub async fn extract_page(
     if properties.is_empty() || !is_named_on(page, alternative) {
         return Ok(found);
     }
-    let names = Names::new(alternative, others);
+    let names = Names::new(vec![alternative], others.iter().map(String::as_str));
     // The page as quotes are looked for in it: as it is, and without the names.
     let flat = flat(body);
     let texts = [
@@ -317,21 +317,25 @@ pub(super) fn is_named_on(page: &Source, alternative: &str) -> bool {
             .is_some_and(|body| names_in(&shown(body), alternative))
 }
 
-/// The option a page is read for, and the others it is compared with.
-struct Names<'a> {
-    own: &'a str,
+/// What a page is read for, by its names, and the others it can be mixed up
+/// with: an option and those it is compared with, or a tracked item.
+pub(crate) struct Names<'a> {
+    /// What the subject is called.
+    own: Vec<&'a str>,
     /// Without blank names and other spellings of `own`.
     others: Vec<&'a str>,
 }
 
 impl<'a> Names<'a> {
-    fn new(own: &'a str, others: &'a [String]) -> Self {
-        let key = name_key(own);
-        let others = others
-            .iter()
-            .map(String::as_str)
-            .filter(|other| !name_key(other).is_empty() && name_key(other) != key)
-            .collect();
+    /// The names `own` of one subject and those of `others`, which can hold
+    /// some of its own again.
+    pub(crate) fn new(own: Vec<&'a str>, others: impl IntoIterator<Item = &'a str>) -> Self {
+        let keys: Vec<String> = own.iter().map(|name| name_key(name)).collect();
+        let is_other = |name: &&str| {
+            let key = name_key(name);
+            !key.is_empty() && !keys.contains(&key)
+        };
+        let others = others.into_iter().filter(is_other).collect();
         Self { own, others }
     }
 
@@ -341,18 +345,23 @@ impl<'a> Names<'a> {
         without_names(text, &self.all())
     }
 
-    /// The option first, then the others.
+    /// The subject's own first, then the others.
     fn all(&self) -> Vec<&'a str> {
-        std::iter::once(self.own)
-            .chain(self.others.iter().copied())
-            .collect()
+        self.own.iter().chain(&self.others).copied().collect()
     }
 
-    /// Whether `text` names one of the others and not the option itself. A
+    /// Whether `text` names the subject, and whether it names another one. A
     /// mention inside a longer listed name is one of the longer name only.
-    fn only_others_in(&self, text: &str) -> bool {
+    pub(crate) fn named(&self, text: &str) -> (bool, bool) {
         let named = named_in(text, &self.all());
-        !named.is_empty() && !named.contains(&0)
+        let own = named.iter().any(|at| *at < self.own.len());
+        let other = named.iter().any(|at| *at >= self.own.len());
+        (own, other)
+    }
+
+    /// Whether `text` names one of the others and not the subject itself.
+    pub(crate) fn only_others_in(&self, text: &str) -> bool {
+        self.named(text) == (false, true)
     }
 }
 

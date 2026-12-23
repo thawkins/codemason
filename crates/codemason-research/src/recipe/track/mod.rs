@@ -4,14 +4,15 @@
 //! - [`snapshot`] - an edition's items, and `SNAPSHOT-<edition>.json`.
 //! - [`diff`] - what was added, changed, removed or not confirmed.
 //! - [`run`](mod@run) - joins them into a run. Its `setup` part agrees what to
-//!   watch, `search` plans the searches, `extract` reads the pages and `recheck`
-//!   looks earlier items up again.
-//! - [`words`] - what the model writes for a newsletter.
+//!   watch, `search` plans the searches, `extract` reads the pages, `merge`
+//!   finds two titles of one item and `recheck` looks earlier items up again.
+//! - [`words`] - the words at the top of a newsletter.
 //! - [`render`] - the newsletter and the current view.
 //!
 //! The rules of the difference are code, not model calls. A model says which earlier item a
 //! page is about and whether the page says it ended; what follows from that is
-//! decided here.
+//! decided here. It cannot take one version for another: titles that each have a
+//! number the other lacks are two items.
 //!
 //! # Which page to believe
 //!
@@ -65,6 +66,7 @@ use crate::recipe::evidence::Evidence;
 pub mod diff;
 mod extract;
 pub mod items;
+mod merge;
 mod recheck;
 pub mod render;
 pub mod run;

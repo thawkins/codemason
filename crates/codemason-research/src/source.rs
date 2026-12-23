@@ -404,6 +404,20 @@ impl Source {
         ))
     }
 
+    /// Replace the relevance note of a local, spec or web source. Other sources
+    /// have none and stay as they are.
+    ///
+    /// # Arguments
+    /// * `note` - why the source is used.
+    pub(crate) fn set_relevance(&mut self, note: &str) {
+        match self {
+            Self::Local { relevance, .. }
+            | Self::Spec { relevance, .. }
+            | Self::Web { relevance, .. } => *relevance = note.to_string(),
+            Self::Other { .. } => {}
+        }
+    }
+
     /// Numeric relevance rank used by the `max_synthesis_sources` cap
     /// (Milestone E-003). Higher numbers = more relevant.
     ///

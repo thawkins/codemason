@@ -6,9 +6,10 @@
 //! that, so that the web time is spent on the web only.
 //!
 //! What the pages say is not weighed here: every page goes to
-//! [`compare`](super::compare), whose rules for dates decide. An item there was
-//! no time to look up fully, and of which nothing was found, gets no result: it
-//! must not count as missed.
+//! [`compare`](super::compare), whose rules for dates decide. An item that was
+//! not looked up fully, because the time or the searches ran out or a search
+//! failed, and of which nothing was found, gets no result: it must not count as
+//! missed.
 //!
 //! Depends on [`super::extract`] for reading a page about one item.
 
@@ -31,6 +32,9 @@ use crate::source::{Source, canonical_url};
 
 /// What the extra searches for an item add to its title, in this order.
 const LOOK_FOR: [&str; 2] = ["latest news", "withdrawn discontinued replaced"];
+
+/// Why the own page of an item is among the sources.
+const OWN_PAGE: &str = "Page of an earlier item, read again";
 
 /// The web time a run has left. It runs only while the run is on the web, not
 /// while the model reads or the user reviews.
@@ -79,7 +83,8 @@ struct Lookup<'a> {
     /// Pages the model read.
     read: Vec<Source>,
     reading: Reading,
-    /// Time ran out, or the model failed, so finding nothing means nothing.
+    /// Time ran out, a search was refused or failed, or the model failed, so
+    /// finding nothing means nothing.
     unfinished: bool,
 }
 
@@ -99,8 +104,8 @@ impl Rechecker<'_> {
     ///
     /// # Arguments
     /// * `clock` - the web time left.
-    /// * `progress` - called with the lookups done and those to do. An item is
-    ///   one lookup for its page and one for its searches, if it has any.
+    /// * `progress` - called with the items that are done and those to do, at
+    ///   the start with 0. An item is done after its last round.
     ///
     /// # Errors
     /// [`RecipeError::Cancelled`] when the run is stopped. A page or an ask
@@ -113,9 +118,11 @@ impl Rechecker<'_> {
         progress: impl Fn(usize, usize) + Send + Sync,
     ) -> Result<Rechecked, RecipeError> {
         let searches = self.limits.recheck_searches > 0;
-        let total = items.len() * if searches { 2 } else { 1 };
+        let total = items.len();
+        progress(0, total);
         let done = AtomicUsize::new(0);
         let step = || progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+        let not_yet = || ();
 
         let (started, deadline) = (Instant::now(), clock.deadline(0.0));
         // Pushed in loops: with a closure the compiler cannot see that the
@@ -127,7 +134,11 @@ impl Rechecker<'_> {
         let own = stream::iter(own).buffered(EXTRACT_CONCURRENCY);
         let mut lookups: Vec<Lookup<'_>> = self.ctx.model.unless_cancelled(own.collect()).await?;
         clock.spend(started);
-        lookups = self.read_all(lookups, &step).await?;
+        lookups = if searches {
+            self.read_all(lookups, &not_yet).await?
+        } else {
+            self.read_all(lookups, &step).await?
+        };
 
         if searches {
             let (started, deadline) = (Instant::now(), clock.deadline(0.0));
@@ -196,7 +207,8 @@ impl Rechecker<'_> {
             None => Ok(fetch.await),
         };
         match fetched {
-            Ok(Ok((page, _))) => {
+            Ok(Ok((mut page, _))) => {
+                page.set_relevance(OWN_PAGE);
                 self.log.page_read(&own.url);
                 lookup.fetched.push(page);
             }
@@ -224,7 +236,7 @@ impl Rechecker<'_> {
             .collect();
         let pass = self.log.pass(&self.ctx.web, title, &queries, 1, deadline);
         let pass = pass.await;
-        lookup.unfinished |= self.log.time_is_over(deadline);
+        lookup.unfinished |= pass.incomplete || self.log.time_is_over(deadline);
         let read = |page: &Source| {
             let url = canonical_url(page.path_or_url());
             let mut read = lookup.read.iter();
@@ -255,8 +267,10 @@ impl Rechecker<'_> {
     }
 
     async fn read<'i>(&self, mut lookup: Lookup<'i>) -> Result<Lookup<'i>, RecipeError> {
+        let own = own_page(lookup.item).map(|own| canonical_url(&own.url));
         for page in std::mem::take(&mut lookup.fetched) {
-            match self.reader.read_about(&page, lookup.item).await {
+            let is_own = own.as_deref() == Some(canonical_url(page.path_or_url()).as_str());
+            match self.reader.read_about(&page, lookup.item, is_own).await {
                 Ok(reading) => {
                     lookup.reading.found.extend(reading.found);
                     lookup.reading.unquoted.extend(reading.unquoted);

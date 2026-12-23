@@ -196,6 +196,51 @@ pub fn match_items(earlier: &[TrackItem], mut found: Vec<Found>) -> Matched {
     Matched { known, new }
 }
 
+/// Whether two titles are of different versions: each has a number that the
+/// other lacks. "GPT-5" and "GPT-5.1" are, "Opus" and "Opus 5.6" or "GPT-5" and
+/// "GPT-5 2026" are not.
+///
+/// Numbers are compared as whole version tokens, with the letters written onto
+/// them: "4" is not "4o" or "4.1", and "A5" is not "B5". Only letters before a
+/// number can be missing in one title: "GPT5" is "GPT-5", and "v2" is "2".
+pub(super) fn other_version(one: &str, other: &str) -> bool {
+    let (one, other) = (versions(one), versions(other));
+    let lacks = |from: &[(String, String)], other: &[(String, String)]| {
+        from.iter().any(|(letters, number)| {
+            !other
+                .iter()
+                .any(|(l, n)| n == number && (l == letters || l.is_empty() || letters.is_empty()))
+        })
+    };
+    lacks(&one, &other) && lacks(&other, &one)
+}
+
+/// The version tokens of `title` in lower case, each as the letters written
+/// onto its front and the rest: "o3" is `("o", "3")`, "4o" is `("", "4o")`.
+fn versions(title: &str) -> Vec<(String, String)> {
+    let title = title.to_lowercase();
+    let words = title.split(|c: char| !c.is_alphanumeric() && c != '.');
+    words
+        .filter_map(|word| {
+            let word = word.trim_matches('.');
+            let at = word.find(char::is_numeric)?;
+            Some((word[..at].to_string(), word[at..].to_string()))
+        })
+        .collect()
+}
+
+impl TrackItem {
+    /// Whether `title` is of another version than this item: than its title, or
+    /// than one of the wordings its pages have for it. So an "Opus" that a page
+    /// calls "Opus 5.6" does not take "Opus 6" as well.
+    pub(super) fn is_other_version(&self, title: &str) -> bool {
+        let wordings = self.evidence.iter().map(|page| page.value.as_str());
+        std::iter::once(self.title.as_str())
+            .chain(wordings)
+            .any(|known| other_version(known, title))
+    }
+}
+
 /// Add `pages` to an item's evidence, as [`TrackItem::evidence`] says.
 pub(super) fn add_pages<'a>(
     kept: &mut Vec<Evidence>,

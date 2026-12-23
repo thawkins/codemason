@@ -552,7 +552,7 @@ fn kept_sentences(text: &str, known: usize) -> Vec<&str> {
 /// `text` in sentences. A citation after the full stop belongs to the sentence
 /// before it. A point before a small letter or a digit ends no sentence, so
 /// "approx. 500 l" stays whole.
-pub(crate) fn sentences(text: &str) -> Vec<&str> {
+pub(super) fn sentences(text: &str) -> Vec<&str> {
     const CLOSING: [char; 8] = ['.', '!', '?', '"', '\'', ')', '\u{201d}', '\u{2019}'];
     let mut sentences = Vec::new();
     let (mut start, mut from) = (0, 0);

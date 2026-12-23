@@ -17,23 +17,24 @@ use std::time::Instant;
 use chrono::{DateTime, NaiveTime, Utc};
 
 use super::extract::{Reader, Reading, Unquoted, reading_notes, unquoted_section};
+use super::merge::{Merge, merge_titles, merges_section, new_titles, other_wordings};
 use super::recheck::{Rechecker, WebClock};
 use super::render::{current_sources, items};
 use super::search::plan_queries;
 use super::setup::{agree_plan, saved_plan};
-use super::snapshot::save_new;
-use super::words::{same_meaning, write_words};
+use super::snapshot::{save_new, save_snapshot_then};
+use super::words::{first_facts, pick_facts, same_meaning};
 use super::{
     Changes, Edition, Extras, Matched, Newsletter, Recheck, SNAPSHOT_VERSION, Snapshot, compare,
     counts_line, items_to_recheck, match_items, newest_snapshot, next_edition, parse_day,
-    render_current, render_update, save_snapshot, take_back_changes, update_path,
+    render_current, render_update, take_back_changes, update_path,
 };
 use crate::document::fence_source_body;
 use crate::item::ResearchItem;
 use crate::manager::ResearchError;
 use crate::recipe::depth_plan::{TrackPlan, track_plan};
 use crate::recipe::events::RecipeEvent;
-use crate::recipe::evidence::{Evidence, same_value};
+use crate::recipe::evidence::Evidence;
 use crate::recipe::model::RecipeError;
 use crate::recipe::run::{Card, RecipeContext, RecipeDone};
 use crate::recipe::setup::RecipePlan;
@@ -139,6 +140,8 @@ struct Learned {
     pages: Vec<Source>,
     /// What no quote backs.
     unquoted: Vec<Unquoted>,
+    /// Titles counted as an item with another title.
+    merged: Vec<Merge>,
     /// The sites of pages the model could not read.
     skipped: Vec<String>,
 }
@@ -232,6 +235,7 @@ impl<'a> Tracker<'a> {
             model: &self.ctx.model,
             topic: &self.ctx.item.topic,
             plan: &self.plan,
+            earlier: &self.previous.items,
         }
     }
 
@@ -278,20 +282,27 @@ impl<'a> Tracker<'a> {
         let progress = |done| self.card.count(stage, done, total);
         let earlier = &self.previous.items;
         let reader = self.reader();
-        let mut reading = reader.read_pages(&learned.pages, earlier, progress).await?;
+        let mut reading = reader.read_pages(&learned.pages, progress).await?;
         learned.left_out(&mut reading);
-        let matched = match_items(earlier, reading.found);
-        let mut new: Vec<&str> = Vec::new();
-        for found in &matched.new {
-            if !new.iter().any(|title| same_value(title, &found.title)) {
-                new.push(&found.title);
+        let mut matched = match_items(earlier, reading.found);
+        match merge_titles(&self.ctx.model, earlier, &mut matched).await {
+            Ok(merged) => learned.merged = merged,
+            Err(RecipeError::Cancelled) => return Err(RecipeError::Cancelled),
+            Err(e) => {
+                tracing::warn!(error = %e, "research: new titles are not checked for duplicates");
+                learned.notes.push(
+                    "The model could not check whether new titles are other names of known \
+                     items, so an item could be listed twice."
+                        .to_string(),
+                );
             }
         }
-        if self.first && new.is_empty() {
+        learned.merged.extend(other_wordings(earlier, &matched));
+        let new = new_titles(&matched).len();
+        if self.first && new == 0 {
             return Err(self.no_items());
         }
-        self.card
-            .tally(ITEMS_FOUND, matched.known.len() + new.len());
+        self.card.tally(ITEMS_FOUND, matched.known.len() + new);
         self.card.done(stage);
         Ok(matched)
     }
@@ -331,13 +342,13 @@ impl<'a> Tracker<'a> {
         match missing.len() - looked_up.results.len() {
             0 => {}
             1 => learned.notes.push(
-                "1 earlier item was not looked up again, for lack of time or because of the \
-                 depth's limit. It is first in line next time."
+                "1 earlier item was not looked up again in full, for lack of time or searches, or \
+                 because of the depth's limit. It is first in line next time."
                     .to_string(),
             ),
             n => learned.notes.push(format!(
-                "{n} earlier items were not looked up again, for lack of time or because of the \
-                 depth's limit. They are first in line next time."
+                "{n} earlier items were not looked up again in full, for lack of time or \
+                 searches, or because of the depth's limit. They are first in line next time."
             )),
         }
         self.card.done(stage);
@@ -415,32 +426,30 @@ impl<'a> Tracker<'a> {
         let body = render_current(&snapshot, window.as_ref(), &extras);
         let mut corpa = corpa_sections(&totals, ctx.searches.used(), item.url_cloak);
         corpa.push_str(&unquoted_section(&learned.unquoted, item.url_cloak));
+        corpa.push_str(&merges_section(&learned.merged, item.url_cloak));
 
         // The last moment at which a stop leaves nothing behind.
         ctx.model.unless_cancelled(async {}).await?;
         ctx.phase(SessionPhase::Assemble);
-        let mut newsletter = None;
+        let mut newsletter = Unfinished(None);
         if !self.first {
             let (from, to) = (&self.previous.edition, &self.edition);
             let topic = &snapshot.topic;
             let window = window.as_ref();
             let text = render_update(topic, from, to, &words, changes, window, &extras);
             let path = update_path(ctx.root(), &item.name, to);
-            save_new(&path, &text, "a newsletter").await?;
-            newsletter = Some(Unfinished(Some(path)));
+            let placed = path.clone();
+            let placed = move || Unfinished(Some(placed));
+            newsletter = save_new(&path, &text, "a newsletter", placed).await?;
         }
         let document = ctx
             .manager
             .write_recipe_document(&item, &body, &corpa)
             .await?;
-        // From here on the newsletter stays, whatever happens: a snapshot must
-        // never be without it.
-        let path = newsletter.and_then(|mut newsletter| newsletter.0.take());
-        if let Err(e) = save_snapshot(ctx.root(), &item.name, &snapshot).await {
-            // It failed, so there is no snapshot of this edition.
-            drop(Unfinished(path));
-            return Err(e.into());
-        }
+        // The newsletter stays from the moment the snapshot is there, which is one
+        // step even for a run that is stopped. Without a snapshot it goes.
+        let keep = move || newsletter.0.take();
+        let path = save_snapshot_then(ctx.root(), &item.name, &snapshot, keep).await?;
 
         self.card.done(self.stages.write);
         self.card.send(RecipeEvent::Now {
@@ -467,17 +476,19 @@ impl<'a> Tracker<'a> {
         .await
     }
 
-    /// The words of the newsletter, plain ones when the model gives none.
+    /// The words of the newsletter. The model picks the main news, or code when
+    /// that fails.
     async fn words(&self, changes: &Changes) -> Result<Newsletter, RecipeError> {
         let topic = &self.ctx.item.topic;
-        match write_words(&self.ctx.model, topic, changes).await {
-            Ok(words) => Ok(words),
-            Err(RecipeError::Cancelled) => Err(RecipeError::Cancelled),
+        let facts = match pick_facts(&self.ctx.model, topic, changes).await {
+            Ok(facts) => facts,
+            Err(RecipeError::Cancelled) => return Err(RecipeError::Cancelled),
             Err(e) => {
-                tracing::warn!(error = %e, "research: the newsletter has plain words");
-                Ok(Newsletter::plain(topic))
+                tracing::warn!(error = %e, "research: code picks the main news");
+                first_facts(changes)
             }
-        }
+        };
+        Ok(Newsletter::about(topic, facts))
     }
 
     /// Every sentence about what the run went without.

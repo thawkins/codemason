@@ -145,6 +145,9 @@ pub(super) struct Pass {
     pub(super) no_hits: bool,
     /// Searches failed and there was no hit at all.
     pub(super) failed: bool,
+    /// A search failed or was not made, so a page can be missing for want of
+    /// an answer.
+    pub(super) incomplete: bool,
 }
 
 /// Runs the gather passes of one run and counts what they do.
@@ -235,6 +238,7 @@ impl WebLog {
                 self.lock().search_failed = true;
                 return Pass {
                     failed: true,
+                    incomplete: true,
                     ..Pass::default()
                 };
             }
@@ -254,6 +258,7 @@ impl WebLog {
                 && progress.searched.load(Ordering::Relaxed) == queries.len()
                 && !progress.stopped.load(Ordering::Relaxed),
             failed: failed && result.sources.is_empty(),
+            incomplete: progress.stopped.load(Ordering::Relaxed),
             outside: result.outside_window,
             pages: result.sources,
         }

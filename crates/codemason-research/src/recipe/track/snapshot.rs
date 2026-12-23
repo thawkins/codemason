@@ -283,31 +283,56 @@ pub async fn save_snapshot(
     name: &ResearchName,
     snapshot: &Snapshot,
 ) -> Result<PathBuf, RecipeError> {
+    save_snapshot_then(root, name, snapshot, || ()).await?;
+    Ok(snapshot_path(root, name, &snapshot.edition))
+}
+
+/// [`save_snapshot`], with `placed` called as [`save_new`] says.
+pub(super) async fn save_snapshot_then<T: Send + 'static>(
+    root: &Path,
+    name: &ResearchName,
+    snapshot: &Snapshot,
+    placed: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RecipeError> {
     let edition = &snapshot.edition;
     let path = snapshot_path(root, name, edition);
     let text =
         serde_json::to_string_pretty(snapshot).map_err(|e| unusable(edition, e.to_string()))?;
-    save_new(&path, &text, "a snapshot").await?;
-    Ok(path)
+    save_new(&path, &text, "a snapshot", placed).await
 }
 
 /// Write the new file `path` in one step. `what` names its kind in the error.
 ///
+/// `placed` is called as soon as the file is there, and dropped without a call
+/// when it cannot be written. That holds when the run is stopped meanwhile too:
+/// the file and the call are one step on a thread that a stop does not end. The
+/// result of the call is then dropped.
+///
 /// # Errors
 /// [`RecipeError::Snapshot`] when the file exists already, which is left as it
 /// is; [`RecipeError::Io`] when it cannot be written.
-pub(super) async fn save_new(path: &Path, text: &str, what: &str) -> Result<(), RecipeError> {
+pub(super) async fn save_new<T: Send + 'static>(
+    path: &Path,
+    text: &str,
+    what: &str,
+    placed: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RecipeError> {
     // Written in full under a name of its own first, so that a crash cannot
     // leave half a snapshot as the newest one.
     let staged = path.with_file_name(format!(".SNAPSHOT-{}.tmp", uuid::Uuid::new_v4()));
     ResearchIo::atomic_write(&staged, text)
         .await
         .map_err(ResearchError::from)?;
-    let placed = place_new(&staged, path).await;
-    // INTENTIONAL: best-effort cleanup, and a moved file is gone already
-    let _ = tokio::fs::remove_file(&staged).await;
-    match placed {
-        Ok(()) => Ok(()),
+    let target = path.to_path_buf();
+    let place = move || {
+        let done = place_new(&staged, &target).map(|()| placed());
+        // INTENTIONAL: best-effort cleanup, and a moved file is gone already
+        let _ = std::fs::remove_file(&staged);
+        done
+    };
+    let done = tokio::task::spawn_blocking(place).await;
+    match done.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
+        Ok(result) => Ok(result),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(RecipeError::Snapshot {
             file: path.file_name().map_or_else(
                 || path.display().to_string(),
@@ -320,15 +345,15 @@ pub(super) async fn save_new(path: &Path, text: &str, what: &str) -> Result<(), 
 }
 
 /// Give the file `staged` the name `path`, unless that is taken.
-async fn place_new(staged: &Path, path: &Path) -> std::io::Result<()> {
+fn place_new(staged: &Path, path: &Path) -> std::io::Result<()> {
     // Unlike a rename, a link never replaces a file.
-    match tokio::fs::hard_link(staged, path).await {
+    match std::fs::hard_link(staged, path) {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => {
             // Some file systems have no links.
-            if tokio::fs::try_exists(path).await? {
+            if path.try_exists()? {
                 return Err(ErrorKind::AlreadyExists.into());
             }
-            tokio::fs::rename(staged, path).await
+            std::fs::rename(staged, path)
         }
         placed => placed,
     }

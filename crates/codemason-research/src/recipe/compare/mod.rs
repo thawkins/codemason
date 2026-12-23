@@ -65,7 +65,8 @@ pub fn name_key(name: &str) -> String {
 ///
 /// The name must be whole words of the text, so that "Golf" is not found in
 /// "golfing". A plural "s" may follow a name that ends in a word of three
-/// letters or more: "two Ford Pumas", but not "iPhone 5" in "iPhone 5s".
+/// letters or more: "two Ford Pumas", but not "iPhone 5" in "iPhone 5s". A
+/// longer version number is another name: "GPT-5" is not in "GPT-5.1".
 ///
 /// A name of one or two ASCII characters means little without its case and
 /// its surroundings, so it must stand alone as it is written: "Go" is in "Go
@@ -115,7 +116,18 @@ fn name_spans(text: &str, name: &str) -> Vec<std::ops::Range<usize>> {
             let (first, last) = (window.first()?, window.last()?);
             Some(first.at..last.at + last.written.len_utf8())
         })
+        .filter(|span| !goes_on_as_a_number(text, span.end))
         .collect()
+}
+
+/// Whether the number that ends at the byte `end` of `text` has a decimal part
+/// after it: the "5" of "5.1".
+fn goes_on_as_a_number(text: &str, end: usize) -> bool {
+    let (before, after) = text.split_at(end);
+    let mut after = after.chars();
+    before.ends_with(|c: char| c.is_ascii_digit())
+        && after.next() == Some('.')
+        && after.next().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// Which of `names` the text names, by index. A mention inside a longer listed
@@ -140,7 +152,7 @@ fn named_in(text: &str, names: &[&str]) -> std::collections::BTreeSet<usize> {
 
 /// `text` with a `|` in the place of each of `names`, so that the numbers of a
 /// name do not join those after it: "iPhone 15 256 GB".
-pub(crate) fn without_names(text: &str, names: &[&str]) -> String {
+fn without_names(text: &str, names: &[&str]) -> String {
     let mut spans: Vec<std::ops::Range<usize>> = names
         .iter()
         .flat_map(|name| name_spans(text, name))
