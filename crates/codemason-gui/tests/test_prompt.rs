@@ -681,6 +681,37 @@ fn test_prompt_unfocused_text_without_key_inserts_once() {
 }
 
 #[test]
+fn test_prompt_unfocused_ctrl_chords_type_only_what_altgr_does() {
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let altgr = ctrl | egui::Modifiers::ALT;
+    let (_runtime, mut harness) = rig(|_| {});
+    // Bound to nothing. A chord comes without a text.
+    for (modifiers, key) in [
+        (ctrl, egui::Key::Z),
+        (ctrl | egui::Modifiers::SHIFT, egui::Key::Z),
+        (altgr, egui::Key::Z),
+    ] {
+        harness.key_press_modifiers(modifiers, key);
+        harness.run_steps(3);
+        assert!(!prompt(&harness).is_focused());
+        assert_eq!(harness.state().app().session.input, "", "{modifiers:?}");
+    }
+
+    // The key and what it types come in one frame.
+    let events = &mut harness.input_mut().events;
+    events.push(egui::Event::Key {
+        key: egui::Key::Q,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: altgr,
+    });
+    events.push(egui::Event::Text("@".to_string()));
+    harness.run_steps(3);
+    assert_eq!(harness.state().app().session.input, "@");
+}
+
+#[test]
 fn test_prompt_unfocused_ime_commit_inserts_once() {
     let (_rt, mut harness) = rig(|_| {});
 

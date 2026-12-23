@@ -149,6 +149,39 @@ async fn test_key_edits_prompt_matches_what_each_key_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A character with Ctrl held types nothing when it is bound to nothing. With
+/// Alt as well it is how some terminals report AltGr, which does type.
+#[tokio::test]
+async fn test_ctrl_and_a_character_types_only_as_altgr() {
+    let _config = crate::scratch_config_target();
+    let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+    let letters = ('a'..='z').map(|c| (c, Modifiers::CTRL));
+    let capitals = ('A'..='Z').map(|c| (c, ctrl_shift));
+    let others = ['1', '/', ' ', '\u{fc}'].map(|c| (c, Modifiers::CTRL));
+    let mut typed = Vec::new();
+    for (c, mods) in letters.chain(capitals).chain(others) {
+        // It pastes what the clipboard holds.
+        if c == 'v' {
+            continue;
+        }
+        let mut app = support::make_app();
+        let key = Key::Char(c);
+        app.handle_key(KeyInput { key, mods }).await;
+        if !app.session.input.is_empty() {
+            typed.push(c);
+        }
+    }
+    assert!(typed.is_empty(), "{typed:?}");
+
+    let mut app = support::make_app();
+    let mods = Modifiers::CTRL | Modifiers::ALT;
+    for c in ['@', '\u{20ac}', 'z'] {
+        let key = Key::Char(c);
+        app.handle_key(KeyInput { key, mods }).await;
+    }
+    assert_eq!(app.session.input, "@\u{20ac}z");
+}
+
 #[test]
 fn test_cancelling_a_turn_does_not_edit_the_prompt() {
     let mut app = app_with_draft();

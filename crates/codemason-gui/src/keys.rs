@@ -1029,6 +1029,12 @@ impl KeyRouter {
             if typing && (typed_text || !forwards_while_typing(key)) {
                 continue;
             }
+            // App-core types a Ctrl+Alt+character, which is how a terminal
+            // reports AltGr. egui reports what AltGr typed as a Text, so a
+            // press without one is a chord that is bound to nothing.
+            if !typed_text && matches!(key.key, Key::Char(_)) && key.mods.ctrl && key.mods.alt {
+                continue;
+            }
             keys.push(key);
         }
         let mut index = 0;
