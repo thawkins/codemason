@@ -67,7 +67,7 @@ fn unknown_link_target() {
 #[test]
 fn unknown_link_source() {
     let i = run(&cmd("build"), &link("ghost", "done", "build"));
-    assert!(has(&i, None, Severity::Error, "ghost"));
+    assert!(has(&i, Some("build"), Severity::Error, "ghost"));
 }
 
 #[test]
@@ -384,4 +384,17 @@ fn version_other_than_1_is_an_error() {
     assert_eq!(i[0].step, None);
     assert_eq!(i[0].severity, Severity::Error);
     assert_eq!(i[0].message, "unsupported workflow version 2 (expected 1)");
+}
+
+#[test]
+fn link_from_unknown_step_is_reported_on_its_target() {
+    for (to, step) in [("a", Some("a")), ("nowhere", None)] {
+        let i = run(&cmd("a"), &link("ghost", "done", to));
+        let found: Vec<_> = i
+            .iter()
+            .filter(|x| x.message.starts_with("link from unknown step"))
+            .collect();
+        assert_eq!(found.len(), 1, "{i:?}");
+        assert_eq!(found[0].step.as_deref(), step, "{i:?}");
+    }
 }

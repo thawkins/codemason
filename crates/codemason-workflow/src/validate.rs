@@ -185,8 +185,9 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
     for link in &wf.links {
         let source = wf.steps.get(&link.from);
         match source {
+            // Reported on the step it leads to, so it can be shown there.
             None => issues.push(error(
-                None,
+                wf.steps.contains_key(&link.to).then_some(link.to.as_str()),
                 format!("link from unknown step `{}` to `{}`", link.from, link.to),
             )),
             Some(step) if !step.exits().contains(&link.on) => issues.push(error(
