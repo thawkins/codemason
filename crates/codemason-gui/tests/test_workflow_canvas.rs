@@ -1,17 +1,26 @@
 //! Tests for `codemason_gui::panels::workflow_canvas`: dragging cards and
 //! exits, selecting links, and a view-only canvas that does none of it.
 
+#[path = "support/mod.rs"]
+mod support;
 #[path = "support_material.rs"]
 mod support_material;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_app_core::workflow_pane::{Exit, Graph, GraphLink, Link};
+use codemason_gui::Shell;
 use codemason_gui::icons::Icon;
+use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card::{SIZE, StepCard, StepTone};
 use codemason_gui::panels::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use codemason_gui::shell::PROMPT_LABEL;
+use craft_keymap::Platform;
+use egui::accesskit::Role;
 use egui::epaint::CubicBezierShape;
-use egui::{Event, Key, Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Event, Key, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -28,6 +37,8 @@ struct State {
     exits: Option<Vec<Exit>>,
     /// How many panes there are, beside each other.
     panes: usize,
+    /// Something that floats over the panes.
+    cover: Option<Rect>,
     events: Vec<(&'static str, CanvasEvent)>,
 }
 
@@ -84,47 +95,64 @@ fn editor(graph: Graph) -> State {
         fit: false,
         exits: Some(vec![Exit::Done, Exit::Failed]),
         panes: 1,
+        cover: None,
         events: Vec::new(),
     }
 }
 
+/// Draws the canvas `slot` of `state` into `pane`.
+fn draw(ui: &mut egui::Ui, state: &mut State, slot: &'static str, pane: Rect) {
+    let cards = state.graph.positions.keys().map(|id| {
+        let card = StepCard {
+            title: id,
+            kind: "agent",
+            state: "ready",
+            icon: Icon::Check,
+            tone: StepTone::Idle,
+            selected: state.selected.as_ref() == Some(id),
+        };
+        (id.as_str(), card)
+    });
+    let shown = Canvas {
+        slot,
+        shown: &state.shown,
+        graph: &state.graph,
+        cards: cards.collect(),
+        selected: state.selected.as_deref(),
+        selected_link: state.selected_link.as_ref(),
+        fit: state.fit,
+        exits: state.exits.as_deref(),
+    };
+    let event = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+            canvas(ui, &support_material::palette(), &shown)
+        })
+        .inner;
+    state.events.extend(event.map(|event| (slot, event)));
+}
+
+/// Draws something that floats over `rect` and takes the pointer there.
+fn cover(ctx: &egui::Context, rect: Rect) {
+    egui::Area::new(egui::Id::unique("cover"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| {
+            ui.allocate_exact_size(rect.size(), egui::Sense::click_and_drag());
+        });
+}
+
 fn show(state: State) -> Harness<'static, State> {
-    let palette = support_material::palette();
     let size = vec2(900.0 * state.panes as f32, 600.0);
     let mut harness = support_material::builder().with_size(size).build_ui_state(
         move |ui, state: &mut State| {
             let area = ui.max_rect();
+            let size = vec2(area.width() / state.panes as f32, area.height());
             for (n, slot) in PANES.into_iter().take(state.panes).enumerate() {
-                let width = area.width() / state.panes as f32;
-                let corner = area.min + vec2(width * n as f32, 0.0);
-                let pane = Rect::from_min_size(corner, vec2(width, area.height()));
-                let cards = state.graph.positions.keys().map(|id| {
-                    let card = StepCard {
-                        title: id,
-                        kind: "agent",
-                        state: "ready",
-                        icon: Icon::Check,
-                        tone: StepTone::Idle,
-                        selected: state.selected.as_ref() == Some(id),
-                    };
-                    (id.as_str(), card)
-                });
-                let shown = Canvas {
-                    slot,
-                    shown: &state.shown,
-                    graph: &state.graph,
-                    cards: cards.collect(),
-                    selected: state.selected.as_deref(),
-                    selected_link: state.selected_link.as_ref(),
-                    fit: state.fit,
-                    exits: state.exits.as_deref(),
-                };
-                let event = ui
-                    .scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
-                        canvas(ui, &palette, &shown)
-                    })
-                    .inner;
-                state.events.extend(event.map(|event| (slot, event)));
+                let corner = area.min + vec2(size.x * n as f32, 0.0);
+                draw(ui, state, slot, Rect::from_min_size(corner, size));
+            }
+            if let Some(rect) = state.cover {
+                cover(ui.ctx(), rect);
             }
         },
         state,
@@ -159,6 +187,20 @@ fn curves(harness: &Harness<'_, State>) -> Vec<CubicBezierShape> {
             _ => None,
         })
         .collect()
+}
+
+/// How many rings are painted around the card `target`.
+fn rings(harness: &Harness<'_, State>, target: &str) -> usize {
+    let around = cards(harness)[target];
+    let is_ring = |rect: Rect| {
+        let width = around.width()..around.width() * 1.2;
+        rect.contains_rect(around) && width.contains(&rect.width()) && rect != around
+    };
+    let shapes = harness.output().shapes.iter();
+    let rings = shapes.filter(
+        |clipped| matches!(&clipped.shape, egui::Shape::Rect(shape) if is_ring(shape.rect)),
+    );
+    rings.count()
 }
 
 /// The events since the last call, of all panes.
@@ -279,23 +321,9 @@ fn dragging_an_exit_to_a_card_connects_them() {
             let mut harness = show(editor(graph.clone()));
             let from = port(&harness, Exit::Failed).center();
             let to = cards(&harness)[target].center();
-            let rings = |harness: &Harness<'_, State>| {
-                let around = cards(harness)[target];
-                let shapes = harness.output().shapes.iter();
-                shapes
-                    .filter(|clipped| match &clipped.shape {
-                        egui::Shape::Rect(shape) => {
-                            shape.rect.contains_rect(around)
-                                && shape.rect.width() < around.width() * 1.2
-                                && shape.rect.width() > around.width()
-                        }
-                        _ => false,
-                    })
-                    .count()
-            };
-            assert_eq!(rings(&harness), 0);
+            assert_eq!(rings(&harness, target), 0);
             pull(&mut harness, from, to);
-            assert_eq!(rings(&harness), 1, "{target} is marked");
+            assert_eq!(rings(&harness, target), 1, "{target} is marked");
             assert_eq!(events(&mut harness), []);
             release(&mut harness, to);
             let connect = CanvasEvent::Connect {
@@ -304,7 +332,7 @@ fn dragging_an_exit_to_a_card_connects_them() {
                 to: target.to_string(),
             };
             assert_eq!(events(&mut harness), [connect]);
-            assert_eq!(rings(&harness), 0);
+            assert_eq!(rings(&harness, target), 0);
         }
     }
 }
@@ -341,6 +369,49 @@ fn a_card_outside_the_pane_takes_no_exit() {
     pull(&mut harness, from, hidden);
     release(&mut harness, hidden);
     assert_eq!(events(&mut harness), []);
+}
+
+#[test]
+fn a_card_under_something_else_takes_no_exit() {
+    let mut harness = show(editor(three()));
+    let ship = cards(&harness)["ship"];
+    harness.state_mut().cover = Some(ship.expand(20.0));
+    harness.run_steps(3);
+    let from = port(&harness, Exit::Done).center();
+    pull(&mut harness, from, ship.center());
+    assert_eq!(rings(&harness, "ship"), 0, "it is not marked");
+    release(&mut harness, ship.center());
+    assert_eq!(events(&mut harness), []);
+
+    // A card can be put there, as it can be put outside the pane.
+    let from = cards(&harness)["test"].center();
+    pull(&mut harness, from, ship.center());
+    release(&mut harness, ship.center());
+    assert!(near(moved(&mut harness, "test"), [300.0, 200.0]));
+
+    // The canvas itself can float as well.
+    let mut harness = support_material::builder()
+        .with_size(vec2(900.0, 600.0))
+        .build_ui_state(
+            |ui, state: &mut State| {
+                let pane = ui.max_rect();
+                egui::Area::new(egui::Id::unique("float"))
+                    .fixed_pos(pane.min)
+                    .show(ui.ctx(), |ui| draw(ui, state, PANES[0], pane));
+            },
+            editor(three()),
+        );
+    harness.run_steps(20);
+    let from = port(&harness, Exit::Done).center();
+    let to = cards(&harness)["ship"].center();
+    pull(&mut harness, from, to);
+    release(&mut harness, to);
+    let connect = CanvasEvent::Connect {
+        from: "build".to_string(),
+        on: Exit::Done,
+        to: "ship".to_string(),
+    };
+    assert_eq!(events(&mut harness), [connect]);
 }
 
 #[test]
@@ -523,6 +594,53 @@ fn clicking_a_repeat_selects_no_link() {
 }
 
 #[test]
+fn a_click_on_a_repeat_selects_no_link_beside_it() {
+    let mut state = editor(three());
+    // The link from `build` to `ship` crosses the repeat's lane, right of the
+    // repeat's label.
+    state
+        .graph
+        .positions
+        .insert("ship".to_string(), [420.0, 200.0]);
+    state.graph.links.push(GraphLink {
+        from: "test".to_string(),
+        to: "build".to_string(),
+        label: "x".to_string(),
+        repeat: true,
+    });
+    state.selected = None;
+    state.exits = Some(Vec::new());
+    let mut harness = show(state);
+    let shapes = harness.output().shapes.iter();
+    let dashes: Vec<[Pos2; 2]> = shapes
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::LineSegment { points, .. } => Some(*points),
+            _ => None,
+        })
+        .collect();
+    // On the dashes, and as near to the other link as it gets.
+    let lines = curves(&harness);
+    let away = |at: Pos2| {
+        let near = |curve: &CubicBezierShape| {
+            let points = (0..=200).map(|n| curve.sample(n as f32 / 200.0));
+            points.map(|p| p.distance(at)).fold(f32::MAX, f32::min)
+        };
+        lines.iter().map(near).fold(f32::MAX, f32::min)
+    };
+    let parts = [0.1, 0.3, 0.5, 0.7, 0.9];
+    let beside = dashes
+        .iter()
+        .flat_map(|dash| parts.map(|part| dash[0].lerp(dash[1], part)));
+    let at = beside
+        .filter(|at| away(*at) > 1.5)
+        .min_by(|a, b| away(*a).total_cmp(&away(*b)))
+        .expect("a dash");
+    assert!(away(at) < 6.0, "a link is in reach: {}", away(at));
+    click(&mut harness, at);
+    assert_eq!(events(&mut harness), [CanvasEvent::SelectNothing]);
+}
+
+#[test]
 fn links_that_share_a_line_can_each_be_selected() {
     // Both run around `b` along one lane and part before `c` and `d`.
     let links = [link("a", Exit::Done, "c"), link("a", Exit::Done, "d")];
@@ -620,6 +738,52 @@ fn view_only_canvas_drags_nothing() {
 }
 
 #[test]
+fn the_other_buttons_pan_from_a_card_and_an_exit() {
+    let by = vec2(40.0, 30.0);
+    // Where `ship` is after a drag with `button` that starts at `from`.
+    let drag = |harness: &mut Harness<'_, State>, button: PointerButton, from: Pos2| {
+        let press = |pressed, pos| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.hover_at(from);
+        harness.event(press(true, from));
+        for part in [0.3, 0.6, 1.0] {
+            harness.hover_at(from + by * part);
+        }
+        harness.event(press(false, from + by));
+        harness.step();
+        harness.run_steps(3);
+        cards(harness)["ship"]
+    };
+    for button in [PointerButton::Middle, PointerButton::Secondary] {
+        let mut state = editor(three());
+        state.exits = None;
+        let mut live = show(state);
+        let from = cards(&live)["test"].center();
+        let before = cards(&live)["ship"];
+        let wanted = drag(&mut live, button, from);
+        assert_ne!(wanted, before);
+
+        let mut harness = show(editor(three()));
+        let starts = [from, port(&harness, Exit::Done).center()];
+        for from in starts {
+            harness.state_mut().fit = true;
+            harness.run_steps(2);
+            harness.state_mut().fit = false;
+            let panned = drag(&mut harness, button, from);
+            assert!(
+                (panned.min - wanted.min).length() < 0.1,
+                "{panned} {wanted}"
+            );
+            assert_eq!(events(&mut harness), []);
+        }
+    }
+}
+
+#[test]
 fn two_panes_do_not_share_view_or_drag() {
     let mut state = editor(three());
     state.panes = 2;
@@ -683,4 +847,125 @@ fn an_empty_canvas_takes_its_first_card() {
     harness.run_steps(3);
     let pane = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
     assert!(pane.contains_rect(cards(&harness)["first"]));
+}
+
+// --------------------------------------------------------------- in the window
+
+/// The window with a canvas that can be changed floating over it. No pane of
+/// the window has one yet; the canvas is drawn in the same frame and context,
+/// after the window, as a pane is.
+struct Window {
+    shell: Shell,
+    canvas: State,
+    /// Whether the canvas is drawn.
+    open: bool,
+}
+
+/// A window with the keyboard in the prompt, while a turn runs that sets
+/// `stopped` when it is stopped.
+fn window(stopped: &Arc<AtomicBool>) -> (tokio::runtime::Runtime, Harness<'static, Window>) {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        let mut app = support::make_app();
+        app.session.is_processing = true;
+        app.session.cancel_flag = Some(Arc::clone(stopped));
+        app
+    };
+    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(16);
+    let window = Window {
+        shell: Shell::new(app)
+            .with_keymap(default_keymap(Platform::Linux))
+            .with_sources(events, logs, runtime.handle().clone()),
+        canvas: editor(three()),
+        open: true,
+    };
+    let mut harness = Harness::builder()
+        .with_size(vec2(1000.0, 900.0))
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, window: &mut Window| {
+                window.shell.update(ui);
+                if window.open {
+                    let pane = Rect::from_min_size(pos2(20.0, 20.0), vec2(900.0, 500.0));
+                    egui::Area::new(egui::Id::unique("float"))
+                        .fixed_pos(pane.min)
+                        .show(ui.ctx(), |ui| {
+                            draw(ui, &mut window.canvas, PANES[0], pane);
+                        });
+                }
+            },
+            window,
+        );
+    harness.run_steps(20);
+    harness
+        .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
+        .focus();
+    harness.run_steps(3);
+    (runtime, harness)
+}
+
+/// Presses on the card `test` and drags it. Returns where the pointer is.
+fn drag_test(harness: &mut Harness<'_, Window>) -> Pos2 {
+    let from = harness.get_by_label("test, agent, ready").rect().center();
+    let to = from + vec2(40.0, 50.0);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.hover_at(from + vec2(20.0, 20.0));
+    harness.hover_at(to);
+    harness.step();
+    harness.step();
+    let now = harness.get_by_label("test, agent, ready").rect().center();
+    assert!((now - to).length() < 1.0, "it is dragged: {now} {to}");
+    to
+}
+
+#[test]
+fn escape_ends_a_drag_and_not_the_turn() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (_runtime, mut harness) = window(&stopped);
+    let before = harness.get_by_label("test, agent, ready").rect();
+    let at = drag_test(&mut harness);
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert_eq!(harness.get_by_label("test, agent, ready").rect(), before);
+    assert!(!stopped.load(Ordering::Relaxed), "the turn goes on");
+
+    // The button is still down, but there is no drag any more.
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(stopped.load(Ordering::Relaxed), "the next one stops it");
+    harness.drop_at(at);
+    harness.run_steps(3);
+    assert_eq!(harness.state().canvas.events, []);
+}
+
+#[test]
+fn escape_after_a_drag_stops_the_turn() {
+    // Released; released in the frame of the key; the pointer lost; the pane
+    // closed.
+    for end in 0..4 {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (_runtime, mut harness) = window(&stopped);
+        let at = drag_test(&mut harness);
+        let up = Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        match end {
+            0 => harness.event(up),
+            1 => harness.input_mut().events.push(up),
+            2 => harness.remove_cursor(),
+            _ => {
+                harness.state_mut().open = false;
+                harness.step();
+            }
+        }
+        harness.key_press(Key::Escape);
+        harness.run_steps(3);
+        assert!(stopped.load(Ordering::Relaxed), "ended by {end}");
+    }
 }

@@ -40,8 +40,8 @@ use egui::accesskit::Affine;
 use egui::emath::TSTransform;
 use egui::epaint::CubicBezierShape;
 use egui::{
-    Color32, CursorIcon, Event, FontId, Id, Key, PointerButton, Pos2, Rangef, Rect, Response,
-    Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2,
+    Color32, CursorIcon, Event, FontId, Id, Key, LayerId, PointerButton, Pos2, Rangef, Rect,
+    Response, Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2,
 };
 
 use super::keyboard_owner;
@@ -338,7 +338,8 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
         canvas,
         routes: &routes,
         ports: &ports,
-        area,
+        area: area.intersect(ui.clip_rect()),
+        layer: ui.layer_id(),
         slot,
     };
     if view.revealed.as_deref() != selected {
@@ -361,14 +362,22 @@ pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Opti
             scene.show(ui, &mut view.scene, |ui| content.show(ui, drag))
         })
         .inner;
-    view.fitted &= view.scene == before;
     let Shown {
         mut event,
         focused,
         keyboard,
         drag,
+        pan,
         to_window,
     } = drawn.inner;
+    if pan != Vec2::ZERO {
+        view.scene = view.scene.translate(-pan);
+        ui.ctx().request_repaint();
+    }
+    view.fitted &= view.scene == before;
+    if let Some(drag) = &drag {
+        UnderWay::record(ui.ctx(), drag.widget);
+    }
     view.drag = drag;
     if canvas.exits.is_some()
         && event.is_none()
@@ -407,8 +416,11 @@ struct Content<'a> {
     routes: &'a Routes,
     /// Where the exits of the selected step are, below the place of its card.
     ports: &'a [(Exit, Rect)],
-    /// The canvas, in the window.
+    /// The part of the canvas that is not scrolled away, in the window.
     area: Rect,
+    /// The layer the canvas is in. The scene has one of its own, right above
+    /// it, that egui does not report as being at a place.
+    layer: LayerId,
     /// The canvas's own id.
     slot: Id,
 }
@@ -422,6 +434,8 @@ struct Shown {
     keyboard: Option<Id>,
     /// The drag that goes on or starts.
     drag: Option<Drag>,
+    /// How far the graph was panned by its cards and exits, in its own points.
+    pan: Vec2,
     /// From the points of the graph to those of the window.
     to_window: TSTransform,
 }
@@ -440,7 +454,7 @@ impl Content<'_> {
         }
         let moved = drag.as_ref().and_then(|drag| drag.card(to_window));
         let target = (drag.as_ref())
-            .filter(|drag| self.area.contains(drag.at))
+            .filter(|drag| self.is_seen(ui, drag.at))
             .and_then(|drag| drag.target(canvas, routes, to_window));
         let mut shown = Shown {
             event: (drag.as_ref())
@@ -449,6 +463,7 @@ impl Content<'_> {
             focused: None,
             keyboard: None,
             drag: None,
+            pan: Vec2::ZERO,
             to_window,
         };
 
@@ -466,6 +481,12 @@ impl Content<'_> {
             shown.drag = Some(drag.clone());
         }
         shown
+    }
+
+    /// Whether the canvas is what a person sees at `at` in the window: nothing
+    /// floats over it there, and it is not scrolled away.
+    fn is_seen(&self, ui: &egui::Ui, at: Pos2) -> bool {
+        self.area.contains(at) && ui.ctx().layer_id_at(at) == Some(self.layer)
     }
 
     /// Draw the cards, the one that is `moved` over the others.
@@ -505,6 +526,7 @@ impl Content<'_> {
             if let Some(drag) = Drag::start(ui, &response, grab) {
                 shown.drag = Some(drag);
             }
+            shown.pan += pan_by(&response);
         }
     }
 
@@ -532,6 +554,7 @@ impl Content<'_> {
             if let Some(drag) = Drag::start(ui, &response, held) {
                 shown.drag = Some(drag);
             }
+            shown.pan += pan_by(&response);
         }
     }
 
@@ -543,6 +566,19 @@ impl Content<'_> {
             .iter()
             .filter(|_| self.canvas.selected == Some(id));
         own.fold(card, |all, (_, port)| all.union(*port))
+    }
+}
+
+/// How far `response` pans the graph in this frame. Only the primary button drags
+/// a card or an exit; the others pan there as they do on the background.
+fn pan_by(response: &Response) -> Vec2 {
+    let is_panned = response.sense.senses_drag()
+        && !response.dragged_by(PointerButton::Primary)
+        && response.dragged();
+    if is_panned {
+        response.drag_delta()
+    } else {
+        Vec2::ZERO
     }
 }
 
@@ -725,28 +761,109 @@ impl Drag {
     }
 }
 
+/// What ends a drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The button was released.
+    Release,
+    /// Escape was pressed.
+    Escape,
+    /// The pointer or the window was lost.
+    Lost,
+}
+
+impl End {
+    /// How `event` ends a drag, if it does.
+    const fn of(event: &Event) -> Option<Self> {
+        match event {
+            Event::PointerButton {
+                button: PointerButton::Primary,
+                pressed: false,
+                ..
+            } => Some(Self::Release),
+            Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            } => Some(Self::Escape),
+            Event::PointerGone | Event::WindowFocused(false) => Some(Self::Lost),
+            _ => None,
+        }
+    }
+}
+
 /// Whether a drag was given up in this frame, before a release: with Escape, or
 /// because the pointer or the window was lost.
 fn is_abandoned(ui: &egui::Ui) -> bool {
-    // From the raw events, as a key can already be consumed. A touch screen
-    // loses the pointer with every release.
-    let ends = |event: &Event| match event {
-        Event::PointerButton {
-            button: PointerButton::Primary,
-            pressed: false,
-            ..
-        } => Some(false),
-        Event::Key {
-            key: Key::Escape,
-            pressed: true,
-            ..
-        }
-        | Event::PointerGone
-        | Event::WindowFocused(false) => Some(true),
-        _ => None,
+    // From the raw events, as [`take_escape`] has consumed the key. A touch
+    // screen loses the pointer with every release.
+    let end = ui.input(|i| i.raw.events.iter().find_map(End::of));
+    matches!(end, Some(End::Escape | End::Lost))
+}
+
+/// The drag of a card or an exit that some canvas had when it was last drawn,
+/// for [`take_escape`].
+#[derive(Debug, Clone, Copy)]
+struct UnderWay {
+    /// The egui id of the card or the port.
+    widget: Id,
+    /// The frame it was drawn in.
+    frame: u64,
+    /// What had the keyboard then.
+    focused: Option<Id>,
+}
+
+impl UnderWay {
+    /// The egui memory slot of the record. There is one pointer, so there is one
+    /// drag, whichever canvas it is on.
+    fn slot() -> Id {
+        Id::unique("codemason_workflow_canvas_drag")
+    }
+
+    /// Record that `widget` is dragged in this frame.
+    fn record(ctx: &egui::Context, widget: Id) {
+        let drag = Self {
+            widget,
+            frame: ctx.cumulative_frame_nr(),
+            focused: ctx.memory(|m| m.focused()),
+        };
+        ctx.data_mut(|d| d.insert_temp(Self::slot(), drag));
+    }
+}
+
+/// Take the Escape that ends a drag on a canvas out of the frame's input.
+///
+/// It would also reach the App, which stops a running turn or closes something.
+/// egui takes the focus from everything on Escape; it goes back to what had it,
+/// as the key was not meant for that either. Call it before anything else reads
+/// the keys.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub(crate) fn take_escape(ctx: &egui::Context) {
+    let Some(drag) = ctx.data(|d| d.get_temp::<UnderWay>(UnderWay::slot())) else {
+        return;
     };
-    ui.input(|i| i.raw.events.iter().find_map(ends))
-        .unwrap_or(false)
+    // A record of an earlier frame is of a drag that has ended, or of a pane that
+    // was closed. egui has already ended a drag that ends in this frame.
+    let is_held = ctx.is_being_dragged(drag.widget) || ctx.drag_stopped_id() == Some(drag.widget);
+    if drag.frame + 1 < ctx.cumulative_frame_nr() || !is_held {
+        return;
+    }
+    let is_taken = ctx.input_mut(|input| {
+        // After a release the key has nothing to do with the drag.
+        let end =
+            (input.events.iter().enumerate()).find_map(|(at, event)| Some((at, End::of(event)?)));
+        let Some((at, End::Escape)) = end else {
+            return false;
+        };
+        input.events.remove(at);
+        true
+    });
+    if is_taken && let Some(focused) = drag.focused {
+        ctx.memory_mut(|m| m.request_focus(focused));
+    }
 }
 
 impl View {
@@ -938,8 +1055,9 @@ impl Routes {
     }
 
     /// The link that a click at `at` means: the one whose label is there, else
-    /// the nearest within `reach`. Where links share a line, it is the one after
-    /// the `selected` one, so that each of them can be reached.
+    /// the nearest within `reach`. `None` when that is a repeat. Where links share
+    /// a line, it is the one after the `selected` one, so that each of them can be
+    /// reached.
     fn link_at(&self, at: Pos2, reach: f32, selected: Option<&Link>) -> Option<Link> {
         let labelled = (self.links.iter())
             .find(|route| route.label_rect.is_some_and(|label| label.contains(at)));
@@ -957,17 +1075,18 @@ impl Routes {
                 .filter_map(Route::link)
                 .collect()
         } else {
-            let near: Vec<(f32, Link)> = (self.links.iter())
-                .filter_map(|route| Some((route.path.distance(at), route.link()?)))
+            let away = |route: &Route| route.path.distance(at);
+            let nearest = (self.links.iter())
+                .map(|route| (away(route), route))
                 .filter(|(away, _)| *away <= reach)
-                .collect();
-            let nearest = near
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let (least, _) = nearest.filter(|(_, route)| !route.link.repeat)?;
+            let shares = |route: &&Route| away(route) <= least + SAME_LINE;
+            self.links
                 .iter()
-                .fold(f32::INFINITY, |least, (away, _)| least.min(*away));
-            let nearest = near
-                .into_iter()
-                .filter(|(away, _)| *away <= nearest + SAME_LINE);
-            nearest.map(|(_, link)| link).collect()
+                .filter(shares)
+                .filter_map(Route::link)
+                .collect()
         };
         let after = (found.iter().position(|link| Some(link) == selected))
             .map_or(0, |selected| (selected + 1) % found.len());

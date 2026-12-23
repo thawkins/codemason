@@ -1525,6 +1525,9 @@ impl Shell {
         // A context-menu item chosen last frame acts on the prompt editor
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
+        // An Esc that ends a drag on a workflow canvas is that drag's: it must
+        // not also stop the running turn or close something.
+        crate::panels::workflow_canvas::take_escape(ui.ctx());
         // The Diff pane's own keys, while it holds the keyboard focus, before
         // the prompt or the App can take them.
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
