@@ -89,7 +89,7 @@ use crate::deck_pptx::DeckPptxOutcome;
 use crate::document::{make_headline_from_observation, without_escapes};
 use crate::io::{LEGACY_RESEARCH_FILE_NAME, dated_research_file_name, is_dated_research_file_name};
 use crate::item::strip_control_chars;
-use crate::recipe::markdown::is_escape;
+use crate::recipe::markdown::{Mark, code_blocks_as_prose, is_escape, marks};
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -366,6 +366,8 @@ pub enum DeckParseError {
 /// recognised top-level section.
 pub fn parse_report(text: &str) -> Result<ParsedReport, DeckParseError> {
     let text = strip_control_chars(text);
+    // The extractors below join single lines, whatever block they are in.
+    let text = code_blocks_as_prose(&text);
     let mut parsed = ParsedReport::default();
     let mut seen: Vec<DeckElement> = Vec::new();
 
@@ -779,31 +781,17 @@ fn strip_citations(text: &str) -> String {
 /// is a matching key, not the rendered text, so a stricter rule buys nothing.
 ///
 /// A mark that is escaped is part of the text: it stays, without its backslash.
+/// Code keeps its backslashes.
 ///
 /// `pub(crate)` because the PowerPoint plan renders item text straight to a
 /// slide, where a literal `###` or a backticked tag is exactly the noise this
 /// removes.
 pub(crate) fn strip_markdown_noise(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if let Some(escaped) = chars.next_if(|next| is_escape(ch, *next)) {
-            out.push(escaped);
-            continue;
-        }
-        if matches!(ch, '*' | '`' | '~') {
-            // A doubled marker (`**`, `~~`) is consumed as a pair.
-            if chars.peek() == Some(&ch) {
-                chars.next();
-            }
-            continue;
-        }
-        if ch == '_' {
-            continue;
-        }
-        out.push(ch);
-    }
-    out
+    let shown = marks(text).filter_map(|mark| match mark {
+        Mark::Plain('*' | '`' | '~' | '_') => None,
+        Mark::Plain(ch) | Mark::Escaped(ch) => Some(ch),
+    });
+    shown.collect()
 }
 
 /// A section's items indexed by their normalised identity (NFR-001).
@@ -1751,12 +1739,10 @@ fn table_cells(line: &str) -> Vec<&str> {
 /// way, and a slide escapes it on its own.
 fn with_plain_pipes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match chars.next_if(|next| is_escape(ch, *next)) {
-            Some('|') => out.push('|'),
-            Some(escaped) => out.extend([ch, escaped]),
-            None => out.push(ch),
+    for mark in marks(text) {
+        match mark {
+            Mark::Plain(ch) | Mark::Escaped(ch @ '|') => out.push(ch),
+            Mark::Escaped(ch) => out.extend(['\\', ch]),
         }
     }
     out
@@ -2234,6 +2220,8 @@ fn extract_references(body: &[&str]) -> Vec<DeckItem> {
         } else {
             format!("{title} - {url}")
         };
+        // In a table it is a pipe in code, too.
+        let text = text.replace(r"\|", "|");
         if let Some(mut item) = make_item(DeckElement::References, &text) {
             item.key = normalize_identity(DeckElement::References, url);
             item.source_url = Some(url.to_string());
@@ -2379,23 +2367,16 @@ fn closes_initialism(chars: &[char], end: usize) -> bool {
 /// The text is a line of a report, which can have escapes already. Those stay as
 /// they are: to escape their backslash would make the mark after it live. Only
 /// `\|` is escaped again, so that a slide shows it as the report spells it; what
-/// a report writes itself goes through [`with_plain_pipes`] before.
+/// a report writes itself goes through [`with_plain_pipes`] before. The backticks
+/// of code are escaped, so that its backslashes are, too.
 pub(crate) fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
-    let mut chars = text.chars().enumerate().peekable();
-    while let Some((idx, ch)) = chars.next() {
-        if let Some((_, escaped)) = chars.next_if(|(_, next)| *next != '|' && is_escape(ch, *next))
-        {
-            out.extend([ch, escaped]);
-            continue;
-        }
-        match ch {
-            '\\' | '`' | '|' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            '#' if idx == 0 => out.push_str("\\#"),
-            _ => out.push(ch),
+    for (idx, mark) in marks(text).enumerate() {
+        match mark {
+            Mark::Escaped('|') => out.push_str(r"\\\|"),
+            Mark::Escaped(ch) | Mark::Plain(ch @ ('\\' | '`' | '|')) => out.extend(['\\', ch]),
+            Mark::Plain('#') if idx == 0 => out.push_str("\\#"),
+            Mark::Plain(ch) => out.push(ch),
         }
     }
     out

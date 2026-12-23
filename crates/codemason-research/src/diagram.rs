@@ -54,6 +54,7 @@ pub struct FindingEdge {
     pub strength: EdgeStrength,
 }
 
+use crate::recipe::markdown::{Mark, marks};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -247,8 +248,12 @@ fn extract_headline_for_diagram(finding: &str, finding_number: usize) -> String 
 
     // A label is no Markdown. Mermaid can show HTML in one, so that the angle
     // brackets of a page become round ones.
-    let headline = headline.replace(r"\<", "(").replace(r"\>", ")");
-    escape_mermaid_label(&crate::document::without_escapes(&headline))
+    let headline = marks(&headline).map(|mark| match mark {
+        Mark::Escaped('<') => '(',
+        Mark::Escaped('>') => ')',
+        Mark::Plain(ch) | Mark::Escaped(ch) => ch,
+    });
+    escape_mermaid_label(&headline.collect::<String>())
 }
 
 /// Return just the body of the **Cross-reference / Dependencies:** paragraph.

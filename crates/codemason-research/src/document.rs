@@ -35,7 +35,7 @@ use crate::digest::{EvidenceDigest, TripleDraft};
 use crate::io::{ResearchIo, cloak_url};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
-use crate::recipe::markdown::{is_escape, web_address};
+use crate::recipe::markdown::{Mark, marks, web_address};
 #[doc(hidden)]
 pub use crate::recipe::markdown::{page_text, without_escapes};
 use crate::reconcile::{CrossLocusReconcile, SourceTensions};
@@ -277,17 +277,16 @@ fn extract_headline(finding: &str, finding_number: usize) -> (String, String) {
 pub fn make_headline_from_observation(observation: &str) -> String {
     // What is escaped is a word of a page, no mark to take out.
     let mut cleaned = String::with_capacity(observation.len());
-    let mut chars = observation.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if let Some(escaped) = chars.next_if(|next| is_escape(ch, *next)) {
-            cleaned.extend([ch, escaped]);
-        } else if matches!(ch, ']' | '`')
-            || (ch == '[' && chars.next_if_eq(&'#').is_some())
-            || (ch == '*' && chars.next_if_eq(&'*').is_some())
-        {
-            cleaned.push(' ');
-        } else {
-            cleaned.push(ch);
+    let mut chars = marks(observation).peekable();
+    while let Some(mark) = chars.next() {
+        match mark {
+            Mark::Escaped(ch) => cleaned.extend(['\\', ch]),
+            // One in code, which is no code any more without its backticks.
+            Mark::Plain('\\') => cleaned.push_str(r"\\"),
+            Mark::Plain(']' | '`') => cleaned.push(' '),
+            Mark::Plain('[') if chars.next_if_eq(&Mark::Plain('#')).is_some() => cleaned.push(' '),
+            Mark::Plain('*') if chars.next_if_eq(&Mark::Plain('*')).is_some() => cleaned.push(' '),
+            Mark::Plain(ch) => cleaned.push(ch),
         }
     }
     let words: Vec<&str> = cleaned.split_whitespace().take(15).collect();
@@ -2709,7 +2708,8 @@ static STRIKE_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new()
 ///
 /// The content between tags/markers is preserved; only the wrapping markers are
 /// removed. This handles crossed-out text (`<s>`, `<del>`, `~~...~~`) and any
-/// inline HTML styling attributes (`<span class="...">`, etc.).
+/// inline HTML styling attributes (`<span class="...">`, etc.). An escaped `<`
+/// opens no tag: it is text, and stays.
 fn strip_inline_text_attributes(text: &str) -> String {
     let html = HTML_TAG_RE.get_or_init(|| {
         // HTML/XML-style tags, case-insensitive, preserving inner text.
@@ -2721,9 +2721,22 @@ fn strip_inline_text_attributes(text: &str) -> String {
         // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
         Regex::new(r"~~(.+?)~~").expect("valid regex")
     });
-    let mut out = html.replace_all(text, "").to_string();
-    out = strike.replace_all(&out, "$1").to_string();
-    out
+    let mut out = String::with_capacity(text.len());
+    let (mut done, mut from) = (0, 0);
+    while let Some(tag) = html.find_at(text, from) {
+        let before = &text[done..tag.start()];
+        let backslashes = before.len() - before.trim_end_matches('\\').len();
+        if backslashes % 2 == 1 {
+            // A real tag can still open before the next `>`.
+            from = tag.start() + 1;
+            continue;
+        }
+        out.push_str(before);
+        done = tag.end();
+        from = done;
+    }
+    out.push_str(&text[done..]);
+    strike.replace_all(&out, "$1").to_string()
 }
 
 /// Known abbreviations whose trailing period should not be treated as a

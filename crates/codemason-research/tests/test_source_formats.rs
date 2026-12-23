@@ -497,6 +497,171 @@ async fn test_search_reads_escaped_text() {
     }
 }
 
+/// A report with a backslash in code: in spans, in a fence and next to an escape.
+const CODE: &str = r"## Concepts
+
+### 1. Regex `\.` class
+
+**Definition:** Matches `\.` and foo\_bar.
+
+```text
+\d+\.\d+ on \\server\share
+```
+
+## Findings
+
+### **Finding 1** - Use `\d+\.\d+` for version\_numbers
+
+Text. [#1]
+";
+
+#[test]
+fn test_a_deck_keeps_the_backslashes_of_code() {
+    let (markdown, _) = deck(CODE);
+    let shown: Vec<String> = markdown.lines().map(|line| seen(line).0).collect();
+    for text in [
+        r"Use `\d+\.\d+` for version_numbers",
+        r"Regex `\.` class",
+        r"Matches `\.` and foo_bar.",
+    ] {
+        assert!(shown.iter().any(|line| line.contains(text)), "{markdown}");
+    }
+}
+
+#[test]
+fn test_powerpoint_slides_keep_the_backslashes_of_code() {
+    let (_, slides) = deck(CODE);
+    for text in [
+        r"Use \d+\.\d+ for version_numbers",
+        r"Regex \. class",
+        r"Matches \. and foo_bar.",
+    ] {
+        let has = |slide: &DeckSlide| {
+            slide.title.contains(text)
+                || slide.lead.contains(text)
+                || slide.bullets.iter().any(|bullet| bullet.contains(text))
+                || slide
+                    .table
+                    .iter()
+                    .flatten()
+                    .any(|row| row.label.contains(text))
+        };
+        assert!(slides.iter().any(has), "{text}: {slides:#?}");
+    }
+}
+
+/// The lines of a block are read one by one, without the fence around them.
+#[test]
+fn test_a_deck_keeps_the_backslashes_of_a_code_block() {
+    let (markdown, slides) = deck(CODE);
+    let text = r"\d+\.\d+ on \\server\share";
+    let concepts = parse_report(CODE).unwrap();
+    let detail = &concepts.items(DeckElement::Concepts)[0].detail;
+    assert_eq!(detail.len(), 2, "{detail:?}");
+    assert_eq!(seen(&detail[1]).0, text);
+    assert!(!markdown.is_empty() && !slides.is_empty());
+}
+
+#[test]
+fn test_a_model_summary_keeps_the_backslashes_of_code() {
+    let summary =
+        codemason_research::deck_enrich::clean_summary(r"Use `\d+\.\d+` for foo\_bar.", 200);
+    assert_eq!(seen(&summary.unwrap()).0, r"Use `\d+\.\d+` for foo_bar.");
+}
+
+#[test]
+fn test_only_escapes_outside_code_are_removed() {
+    use codemason_research::document::without_escapes;
+    for (text, shown) in [
+        (r"\[a\] `\[b\]` \[c\]", r"[a] `\[b\]` [c]"),
+        // Longer spans, with a backtick in them.
+        (r"``a ` \. b`` \.", r"``a ` \. b`` ."),
+        // No span: not closed, closed by another length, or escaped.
+        (r"`a \. b", r"`a . b"),
+        (r"``a \. b`", r"``a . b`"),
+        (r"\`a \. b\`", r"`a . b`"),
+        (r"\`a `\.` b", r"`a `\.` b"),
+        // A backslash does not keep a span open.
+        (r"`a\` \. `b`", r"`a\` . `b`"),
+        ("~~~\n\\.\n```\n\\.\n~~~\n\\.", "~~~\n\\.\n```\n\\.\n~~~\n."),
+        ("````\n```\n\\.\n````\n\\.", "````\n```\n\\.\n````\n."),
+        ("   ```\n   \\.\n   ```\n\\.", "   ```\n   \\.\n   ```\n."),
+        (
+            "- a\n\n  ```\n  \\.\n  ```\n- \\.",
+            "- a\n\n  ```\n  \\.\n  ```\n- .",
+        ),
+        // A backtick of one cell does not end a span in another.
+        (
+            "| a | b |\n|---|---|\n| ` | \\. |\n| ` | \\. |",
+            "| a | b |\n|---|---|\n| ` | . |\n| ` | . |",
+        ),
+    ] {
+        assert_eq!(without_escapes(text), shown, "{text}");
+    }
+}
+
+/// A headline has no backticks, so that the backslash of code is escaped in it.
+#[test]
+fn test_a_derived_headline_keeps_the_backslashes_of_code() {
+    let headline = codemason_research::document::make_headline_from_observation(
+        r"Use `\d+\.\d+` for foo\_bar versions",
+    );
+    let shown = seen(&headline).0;
+    let words: Vec<&str> = shown.split_whitespace().collect();
+    assert_eq!(words, ["Use", r"\d+\.\d+", "for", "foo_bar", "versions"]);
+}
+
+#[tokio::test]
+async fn test_search_finds_the_backslashes_of_code() {
+    let dir = crate::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(dir.path());
+    manager.create("cars", "Cars", "cars").await.unwrap();
+    let name = codemason_research::ResearchName::try_new("cars").unwrap();
+    let report = codemason_research::ResearchIo::find_research_md(dir.path(), &name);
+    let report = report.await.unwrap();
+    let mut text = std::fs::read_to_string(&report).unwrap();
+    text.push_str("\n## More\n\n```text\n\\d+\\.\\d+\n\\\\server\\share\n```\n");
+    std::fs::write(&report, text).unwrap();
+    for from_index in [false, true] {
+        if from_index {
+            manager.refresh_index().await.unwrap();
+        }
+        for query in [r"\d+\.\d+", r"\\server\share"] {
+            let hits = manager.search(query, 5).await.unwrap();
+            assert_eq!(hits.len(), 1, "{query}, from the index: {from_index}");
+            assert!(hits[0].snippet.contains(query), "{hits:?}");
+        }
+    }
+}
+
+/// The analysis of a finding loses HTML tags, but no escaped ones.
+#[tokio::test]
+async fn test_finding_analysis_keeps_escaped_angle_brackets() {
+    let facts = "The Ford Puma price is 20 USD.";
+    // The last one has no `>`, so the next one in the line is that of the address.
+    let titles = ["<img src=x>", "Vec<T> of cars", "a <b c"];
+    let page = |title: &str| {
+        page(
+            &format!("https://a.example/{}", title.len()),
+            WORD,
+            title,
+            facts,
+        )
+    };
+    let (report, _) = run("report", &titles.map(page)).await;
+    let analyses: Vec<_> = report
+        .lines()
+        .filter(|line| line.contains("contributes an external perspective"))
+        .map(seen)
+        .collect();
+    assert_eq!(analyses.len(), 3, "{report}");
+    for (analysis, title) in analyses.iter().zip(titles) {
+        let text = format!("The web source {title} from https://a.example/");
+        assert!(analysis.0.contains(&text), "{analysis:?}");
+        assert!(!analysis.1, "{analysis:?}");
+    }
+}
+
 fn source(page: &WebFetchedPage) -> Source {
     Source::Web {
         url: page.url.clone(),

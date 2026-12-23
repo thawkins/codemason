@@ -148,3 +148,16 @@ fn test_research_view_outline_and_find_read_escaped_text() {
     assert_eq!(rows[0].2, "[PDF] foo_bar");
     assert_eq!(find_sections(&document.sections, "[pdf] foo_bar"), vec![0]);
 }
+
+/// A backslash in code escapes nothing.
+#[test]
+fn test_research_view_outline_and_find_keep_the_backslashes_of_code() {
+    use codemason_gui::dialogs::research_view::{find_sections, outline};
+    let document = prepare_document(
+        "# Regex `\\.` foo\\_bar\n\nUse `\\d+\\.\\d+`.\n\n## Block\n\n```text\n\\d+\\.\\d+\n\\\\server\\share\n```\n",
+    );
+    assert_eq!(outline(&document.sections)[0].2, r"Regex `\.` foo_bar");
+    let find = |query| find_sections(&document.sections, query);
+    assert_eq!(find(r"\d+\.\d+"), vec![0, 1]);
+    assert_eq!(find(r"\\server\share"), vec![1]);
+}

@@ -4,11 +4,15 @@
 //! it. [`references_table`] is the numbered table of sources that export, Ask
 //! and the viewer read.
 //!
-//! Depends on [`crate::recipe::evidence`] for the cleaning and [`crate::io`]
-//! for defanging addresses.
+//! Depends on [`crate::recipe::evidence`] for the cleaning, [`crate::io`] for
+//! defanging addresses and `pulldown-cmark` to find the code in a text.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::ops::Range;
+
+use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use crate::io::{cloak_addresses, cloak_url};
 use crate::recipe::evidence::{Evidence, clean_text};
@@ -91,20 +95,75 @@ pub(super) fn escaped(text: &str, opens_line: bool) -> String {
 
 /// `text` as a reader sees it, without the backslashes that [`page_text`] and
 /// other writers of Markdown put before a mark. What reads a line of a report back
-/// uses it to show or compare the line as plain text.
+/// uses it to show or compare the line as plain text. Code keeps its backslashes.
 pub fn without_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        out.push(match chars.next_if(|next| is_escape(ch, *next)) {
-            Some(escaped) => escaped,
-            None => ch,
-        });
-    }
-    out
+    let chars = marks(text).map(|mark| match mark {
+        Mark::Plain(ch) | Mark::Escaped(ch) => ch,
+    });
+    chars.collect()
 }
 
-/// Whether `ch` is a backslash that makes the mark `next` after it plain text.
+/// `text` with every backslash of its code blocks doubled, for a reader that takes
+/// the lines one by one and so does not see that they are code.
+pub fn code_blocks_as_prose(text: &str) -> Cow<'_, str> {
+    let code = code_in(text);
+    if !code.iter().any(|(_, is_block)| *is_block) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut done = 0;
+    for (range, _) in code.into_iter().filter(|(_, is_block)| *is_block) {
+        out.push_str(&text[done..range.start]);
+        out.push_str(&text[range.clone()].replace('\\', r"\\"));
+        done = range.end;
+    }
+    out.push_str(&text[done..]);
+    Cow::Owned(out)
+}
+
+/// A character of a Markdown text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// As it is written. It can be Markdown. A backslash is only itself.
+    Plain(char),
+    /// Written with a backslash before it, which makes it text.
+    Escaped(char),
+}
+
+/// The characters of `text`. A backslash in a code span or a code block escapes
+/// nothing, so it comes as a plain one.
+pub fn marks(text: &str) -> impl Iterator<Item = Mark> + '_ {
+    let mut code = code_in(text).into_iter().peekable();
+    let mut chars = text.char_indices().peekable();
+    std::iter::from_fn(move || {
+        let (at, ch) = chars.next()?;
+        while code.next_if(|(range, _)| range.end <= at).is_some() {}
+        let in_code = code.peek().is_some_and(|(range, _)| range.start <= at);
+        if !in_code && let Some((_, next)) = chars.next_if(|(_, next)| is_escape(ch, *next)) {
+            return Some(Mark::Escaped(next));
+        }
+        Some(Mark::Plain(ch))
+    })
+}
+
+/// Where the code of `text` is, in order, and whether it is a block. Only for a
+/// text with a backslash: without one it makes no difference.
+fn code_in(text: &str) -> Vec<(Range<usize>, bool)> {
+    if !text.contains('\\') {
+        return Vec::new();
+    }
+    // Without tables a backtick in one cell could end a span in another.
+    let events = Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter();
+    let code = events.filter_map(|(event, range)| match event {
+        Event::Code(_) => Some((range, false)),
+        Event::Start(Tag::CodeBlock(_)) => Some((range, true)),
+        _ => None,
+    });
+    code.collect()
+}
+
+/// Whether `ch` is a backslash that makes the mark `next` after it plain text,
+/// where the text is not code. [`marks`] knows where it is.
 pub fn is_escape(ch: char, next: char) -> bool {
     ch == '\\' && next.is_ascii_punctuation()
 }
