@@ -733,6 +733,17 @@ Added on 2026-12-23 at the user's request. Spec section 5, "Source formats". Nee
 
 ## Stage D: Screens
 
+**Screenshots for review** (added on 2026-12-24 at the user's request). Tasks 14 to 18 each
+end with PNG pictures of their screens, drawn from the real widgets with made-up research
+data, never the user's own:
+
+- Every state the task's tests name: empty, filled in, error, running, waiting, finished.
+- Dark and light theme at the normal window size, and the smallest window in one theme.
+- They go to `target/temp/screenshots/task-NN/` (not committed), named `<screen>-<state>-<theme>.png`,
+  and are made again after each fix round. The reviewer of the task looks at them too.
+- The user gets them once the task has passed its review. Work goes on meanwhile, and the
+  user's remarks become fixes.
+
 ### Task 13: App: progress and review
 
 **Files:**
