@@ -22,7 +22,7 @@ use codemason_types::sanitize::redact_secrets;
 use codemason_types::{RunOutcome, ScheduledRun};
 use futures::FutureExt;
 
-use super::backend::{SessionBackendGuard, backend_descriptor};
+use super::backend::{SessionBackendGuard, backend_descriptor, stored_label};
 use super::notify::notify;
 use super::{FinishedRun, Job, JobEngine, StartedRun};
 use crate::agent::resolve_agent_with_customs_and_model;
@@ -154,7 +154,8 @@ async fn work(
     if !wait_for_mcp(engine, &run.id).await {
         return Ending::Lost;
     }
-    let session = match open_session(engine, job, &run.id).await {
+    let label = stored_label(&job.backend, &descriptor);
+    let session = match open_session(engine, job, &run.id, label).await {
         Ok(Some(session)) => session,
         Ok(None) => return Ending::Lost,
         Err(e) => return Ending::Failed(format!("could not create the session: {e:#}")),
@@ -288,11 +289,12 @@ fn failure_reason(entry: &TaskEntry) -> String {
 }
 
 /// Creates the session of run `run_id` and stores it on the run; `None` when
-/// the run is lost.
+/// the run is lost. `backend` is stored with the session, for its sub-agents.
 async fn open_session(
     engine: &JobEngine,
     job: &Job,
     run_id: &str,
+    backend: Option<String>,
 ) -> anyhow::Result<Option<String>> {
     let sessions = Arc::clone(&engine.processor.session_manager);
     let folder = job.directory.clone();
@@ -301,6 +303,9 @@ async fn open_session(
         .processor
         .storage_op(move |s| {
             let session = sessions.create_session_of_kind(folder, SessionKind::ScheduledRun)?;
+            if backend.is_some() {
+                s.set_session_backend(&session.id, backend.as_deref())?;
+            }
             let owned = s.set_scheduled_run_session(&run_id, &token, &session.id)?;
             Ok(owned.then_some(session.id))
         })

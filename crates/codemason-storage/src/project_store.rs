@@ -324,8 +324,8 @@ impl Storage {
         Ok(())
     }
 
-    /// Sets the execution backend kind session `id` uses (`/backend` on a
-    /// session that has its own); `None` returns it to the global one.
+    /// Sets the execution backend session `id` uses (see
+    /// [`Self::session_backend`]); `None` returns it to the global one.
     ///
     /// # Errors
     ///
@@ -339,8 +339,9 @@ impl Storage {
         Ok(())
     }
 
-    /// The execution backend kind session `id` was created with, from its
-    /// project's setting; `None` means the global one.
+    /// The execution backend session `id` was created with; `None` means the
+    /// global one. It is the kind from the setting of its project, or, below a
+    /// sandboxed job, `job:` and the backend of that job.
     ///
     /// # Errors
     ///
@@ -358,7 +359,7 @@ impl Storage {
         Ok(kind)
     }
 
-    /// The execution backend kind of every session that has its own (see
+    /// The execution backend of every session that has its own (see
     /// [`Self::session_backend`]), keyed by session id; sessions on the
     /// global one are absent.
     ///

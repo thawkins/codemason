@@ -1358,7 +1358,7 @@ impl App {
                      ingress accepts `POST /auto/<id>`; the scheduler fires \
                      schedule-triggered automations. The agent of a run works in \
                      the automation's configured execution backend (FR-033); \
-                     sub-agents it starts use the general `execution_backend`. \
+                     sub-agents of a sandboxed one work there too. \
                      Every run is recorded in durable run history (FR-018).\n\n\
                      | Subcommand | Description |\n\
                      |---|---|\n\

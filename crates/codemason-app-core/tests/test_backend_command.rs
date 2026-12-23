@@ -601,3 +601,29 @@ fn a_session_with_its_own_backend_names_the_entry_it_really_uses() {
     );
     assert_eq!(active_ids(&app), ["box"]);
 }
+
+#[test]
+fn a_session_below_a_sandboxed_job_keeps_the_backend_of_the_job() {
+    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+    let mut app = support::make_app();
+    let cwd = app.cwd_path.display().to_string();
+    app.storage
+        .create_session("below-job", &cwd)
+        .expect("create session");
+    app.storage
+        .set_session_backend("below-job", Some("job:sandbox"))
+        .expect("set backend");
+    app.switch_to_session("below-job").expect("focus session");
+    assert_eq!(app.session.active_backend, "remote", "shown as its kind");
+
+    pick_in_panel(&mut app, "box");
+
+    assert_eq!(
+        app.storage.session_backend("below-job").expect("read"),
+        Some("job:sandbox".to_string())
+    );
+    assert!(saved_config().get("execution_backend").is_none());
+    let text = last_text(&app);
+    assert!(text.contains("`sandbox`"), "{text}");
+    assert_eq!(active_ids(&app), ["sandbox"]);
+}

@@ -906,13 +906,13 @@ impl App {
             }),
             None => None,
         };
-        self.session.active_backend = stored.unwrap_or_else(|| {
-            self.session_processor
-                .load_config_for(&self.cwd_path)
-                .effective_execution_backend()
-                .as_str()
-                .to_string()
-        });
+        let config = self.session_processor.load_config_for(&self.cwd_path);
+        self.session.active_backend = match stored {
+            Some(stored) => config
+                .stored_backend_kind(&stored)
+                .map_or(stored, |kind| kind.as_str().to_string()),
+            None => config.effective_execution_backend().as_str().to_string(),
+        };
     }
 
     /// Shows the focused session's own progress on the status line.

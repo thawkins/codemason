@@ -5,15 +5,16 @@
 //! and a relay failure never silently re-runs it on the host (FR-031). The
 //! override has to stay until the run's agent has really ended.
 //!
-//! It covers that one session. A sub-agent of the run has a session of its own
-//! and uses the general `execution_backend` setting.
+//! It covers that one session. The sub-agents of a run have sessions of their own
+//! and can outlive it, so a sandboxed backend is stored with the session of the
+//! run ([`stored_label`]): every session below it inherits it when it is created.
 //!
 //! Depends on `codemason-config` and `parking_lot`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use codemason_config::{BackendConfig, Config};
+use codemason_config::{BackendConfig, Config, ExecutionBackendKind, JOB_BACKEND_PREFIX};
 use parking_lot::Mutex;
 
 /// Process-wide map of `session id -> selected execution backend` for
@@ -62,9 +63,40 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
     let Some(descriptor) = session_backend_override(session_id) else {
         return Arc::clone(config);
     };
-    let mut cfg = (**config).clone();
-    cfg.execution_backend = Some(codemason_config::ExecutionBackend::Config(descriptor));
-    Arc::new(cfg)
+    with_backend(config, descriptor)
+}
+
+/// `config` with `descriptor` as its execution backend.
+fn with_backend(config: &Config, descriptor: BackendConfig) -> Arc<Config> {
+    let mut config = config.clone();
+    config.execution_backend = Some(codemason_config::ExecutionBackend::Config(descriptor));
+    Arc::new(config)
+}
+
+/// What to store with the session of a run whose job has `backend`, resolved to
+/// `descriptor`, so that its sub-agents work there too (see [`job_backend`]).
+///
+/// `None` for `local`. The sub-agents then follow the general setting as before;
+/// storing `local` would take them out of a sandbox that the setting names.
+///
+/// [`job_backend`]: codemason_config::job_backend
+pub(crate) fn stored_label(backend: &str, descriptor: &BackendConfig) -> Option<String> {
+    let kind = descriptor.kind_parsed()?;
+    (!kind.is_local()).then(|| format!("{JOB_BACKEND_PREFIX}{backend}"))
+}
+
+/// `config` for a sub-agent of a job with the stored `backend`.
+///
+/// # Errors
+///
+/// Returns an error when the config has changed since the job started and
+/// `backend` is not a sandbox any more.
+pub(crate) fn config_below_job(config: &Config, backend: &str) -> anyhow::Result<Arc<Config>> {
+    let descriptor = backend_descriptor(config, backend)?;
+    if descriptor.kind_parsed() == Some(ExecutionBackendKind::Local) {
+        anyhow::bail!("backend `{backend}` of the job is this computer now, not a sandbox");
+    }
+    Ok(with_backend(config, descriptor))
 }
 
 /// The `backend` of a job selects no usable execution backend.

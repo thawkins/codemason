@@ -983,8 +983,8 @@ per-project state lives in `.codemason/`. Start with
   repeating job without `directory` runs once in each folder an app or server was
   started in; set `directory` to have it run once, in that folder and with its
   config. The job's agent runs its commands in the job's execution backend, and an
-  unknown backend fails the run instead of using the host; sub-agents it starts use
-  the general `execution_backend` setting. A public webhook ingress
+  unknown backend fails the run instead of using the host. Sub-agents of a sandboxed
+  job work in the same backend. A public webhook ingress
   (`POST /auto/<id>`) starts a run with the request body as context. Every run is
   kept with its trigger, times, outcome, reason, backend and output, and can
   notify Slack/GitHub/Linear/Notion/a generic webhook. Managed through

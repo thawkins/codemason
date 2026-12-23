@@ -1680,6 +1680,20 @@ impl std::fmt::Display for ExecutionBackendKind {
     }
 }
 
+/// Marks a backend that a sandboxed job stored with the session of its run.
+///
+/// The value in `sessions.execution_backend` is otherwise the kind of the
+/// session's project. That one follows the general setting within its kind and
+/// may be switched; the backend of a job does neither.
+pub const JOB_BACKEND_PREFIX: &str = "job:";
+
+/// The `backend` of the job (a kind or the id of a `backends` entry) in a
+/// session's stored backend, or `None` when that is not from a job.
+#[must_use]
+pub fn job_backend(stored: &str) -> Option<&str> {
+    stored.strip_prefix(JOB_BACKEND_PREFIX)
+}
+
 /// A configured execution backend entry in the backend registry (FR-004).
 ///
 /// T-001 persists the descriptor - id, display name, kind, and the
@@ -3049,6 +3063,14 @@ impl Config {
                 .find(|entry| entry.kind_parsed() == Some(kind)),
             None => self.backend_by_id(label),
         }
+    }
+
+    /// The kind of a session's stored backend (`sessions.execution_backend`): a
+    /// kind, or what [`job_backend`] reads. `None` when it is not usable.
+    #[must_use]
+    pub fn stored_backend_kind(&self, stored: &str) -> Option<ExecutionBackendKind> {
+        let label = job_backend(stored).unwrap_or(stored);
+        ExecutionBackendKind::from_label(label).or_else(|| self.backend_entry(label)?.kind_parsed())
     }
 
     /// The `backends` entry with `id`, ignoring case and surrounding spaces as
