@@ -10,6 +10,7 @@ mod support;
 use std::path::PathBuf;
 
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+use codemason_app_core::shortcuts::LeaderSettings;
 use codemason_gui::keys::{
     Focus, KeyRouter, TUI_ALT_LETTERS, command_key_input, default_keymap, is_prompt_edit_key,
     load_keymap, to_key_input,
@@ -1308,6 +1309,76 @@ fn test_leader_then_m_opens_the_model_picker() {
     assert!(left.is_empty(), "the m is not typed: {left:?}");
     assert_eq!(router.take_actions(), ["picker.model"]);
     assert!(!router.pending_leader());
+}
+
+/// The events of typing `text`, as egui reports them.
+fn typed(text: &str) -> Vec<egui::Event> {
+    let press_of = |c: char| {
+        let key = egui::Key::from_name(&c.to_uppercase().to_string()).expect("a letter");
+        [
+            press(key, egui::Modifiers::NONE),
+            egui::Event::Text(c.to_string()),
+        ]
+    };
+    text.chars().flat_map(press_of).collect()
+}
+
+/// Whatever key a person has given to a tab, what follows it waits, also when
+/// that key is one that is typed otherwise.
+#[test]
+fn test_split_after_finds_every_kind_of_key() {
+    let leader = |key: &str| LeaderSettings {
+        key: Some(key.to_string()),
+        ..LeaderSettings::default()
+    };
+    let to_tab = || [('w', "view.workflow".to_string())].into_iter().collect();
+    let plain = |key| vec![press(key, egui::Modifiers::NONE)];
+
+    let of_the_keymap = |name: &str, keys: &str| {
+        let (router, warnings) = router_from(name, &format!(r#"{{"view.workflow":"{keys}"}}"#));
+        assert_eq!(warnings, Vec::<String>::new());
+        router
+    };
+    let mut after_leader = KeyRouter::new(default_keymap(Platform::Linux));
+    after_leader.bind_after_leader(to_tab());
+    let mut waiting = after_leader.clone();
+    route_at(&mut waiting, vec![leader_press()], 0.0);
+    assert!(waiting.pending_leader());
+    let plain_leader = after_leader.clone().with_leader(&leader("F9"));
+    let typed_leader = after_leader.clone().with_leader(&leader("J"));
+
+    let alt_2 = vec![press(egui::Key::Num2, egui::Modifiers::ALT)];
+    // What comes before the key in the frame, and the key.
+    let cases = [
+        ("Alt+2", of_the_keymap("split-alt", "Alt+2"), vec![], alt_2),
+        (
+            "F5",
+            of_the_keymap("split-f5", "F5"),
+            vec![],
+            plain(egui::Key::F5),
+        ),
+        ("W", of_the_keymap("split-w", "W"), vec![], typed("w")),
+        ("Ctrl+G w", after_leader, vec![leader_press()], typed("w")),
+        ("w after Ctrl+G", waiting, vec![], typed("w")),
+        ("F9 w", plain_leader, plain(egui::Key::F9), typed("w")),
+        ("J w", typed_leader, typed("j"), typed("w")),
+    ];
+    for (name, router, before, key) in cases {
+        let events = [before.clone(), key.clone(), typed("abc")].concat();
+        // The key gets a frame of its own, without what was before it.
+        let (now, later) = if before.is_empty() {
+            (key, typed("abc"))
+        } else {
+            (before, [key, typed("abc")].concat())
+        };
+        let mut input = input_with(events.clone());
+        let held = router.split_after(&mut input, Focus::Elsewhere, &["view.workflow"]);
+        assert_eq!((input.events, held), (now, later), "{name}");
+        // Nothing waits for another action.
+        let mut input = input_with(events.clone());
+        let held = router.split_after(&mut input, Focus::Elsewhere, &["view.transcript"]);
+        assert_eq!((input.events, held), (events, Vec::new()), "{name}");
+    }
 }
 
 #[test]

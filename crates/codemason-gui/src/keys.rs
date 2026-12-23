@@ -698,6 +698,15 @@ impl KeyRouter {
         let is_no_press = |e: &egui::Event| {
             !is_keyboard_input(e) || matches!(e, egui::Event::Key { pressed: false, .. })
         };
+        let is_plain =
+            |mods: egui::Modifiers| !(mods.alt || mods.ctrl || mods.command || mods.mac_cmd);
+        // Most presses only type, and need no copy of the router (below). A
+        // person can have bound such a key all the same.
+        let has_plain_key = actions.iter().any(|id| {
+            let bindings = self.keymap.bindings(&CommandRef::new(*id));
+            bindings.iter().any(|it| it.trigger.chord.is_plain())
+        });
+        let mut is_after_leader = self.pending_leader();
         let mut is_after_other = false;
         for at in 0..input.events.len() {
             let event = &input.events[at];
@@ -705,7 +714,14 @@ impl KeyRouter {
                 continue;
             }
             let is_first = !std::mem::replace(&mut is_after_other, true);
-            if !matches!(event, egui::Event::Key { .. }) {
+            let egui::Event::Key { key, modifiers, .. } = event else {
+                continue;
+            };
+            let is_leader = self
+                .leader
+                .is_some_and(|(leader, mods)| *key == leader && same_modifiers(*modifiers, mods));
+            let can_run = std::mem::replace(&mut is_after_leader, is_leader);
+            if !can_run && !has_plain_key && is_plain(*modifiers) {
                 continue;
             }
             // Which keys run an action is known to the router alone (the user's
