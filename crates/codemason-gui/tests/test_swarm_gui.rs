@@ -1,22 +1,28 @@
 //! Tests for the Swarm dialog (`codemason_gui::dialogs::swarm`): the Agent
 //! tab's Swarm sits after Loop and opens it, Ok starts a swarm with the prompt
 //! (through `App::start_swarm`, not `/swarm <prompt>` text), a blank prompt
-//! cannot be sent, and Cancel or Esc closes it running nothing.
+//! cannot be sent, and Cancel or Esc closes it running nothing. Enter in the
+//! field works like Ok, and reopening the dialog starts from an empty field.
 
 #[path = "support/mod.rs"]
 mod support;
 
+#[path = "support_material.rs"]
+#[allow(dead_code)] // Only its palette and harness builder are used here.
+mod support_material;
+
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::swarm::{
-    CANCEL_SWARM, OK_SWARM, PROMPT_LABEL, SWARM_TITLE, goal, is_open,
+    CANCEL_SWARM, OK_SWARM, PROMPT_LABEL, SWARM_TITLE, goal, is_open, open, show,
 };
 use codemason_gui::keys::default_keymap;
+use codemason_gui::palette::Palette;
 use codemason_gui::platform::menu::MenuAction;
 use codemason_gui::ribbon::{RibbonAction, TABS};
 use craft_keymap::Platform;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// A running window with the Swarm dialog opened from the Agent tab. The
 /// runtime is returned so it outlives the harness.
@@ -50,6 +56,29 @@ fn opened_with(
     harness.get_by_label("Swarm").click();
     harness.run();
     (runtime, harness)
+}
+
+/// What [`rig`] drives: the palette it draws with, and the goals the dialog
+/// handed over.
+struct Rig {
+    palette: Palette,
+    goals: Vec<String>,
+}
+
+/// The dialog alone, opened, without a window around it.
+fn rig() -> Harness<'static, Rig> {
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(
+            |ui, rig: &mut Rig| rig.goals.extend(show(ui.ctx(), &rig.palette)),
+            Rig {
+                palette: support_material::palette(),
+                goals: Vec::new(),
+            },
+        );
+    open(&harness.ctx);
+    harness.run();
+    harness
 }
 
 #[test]
@@ -166,4 +195,59 @@ fn test_swarm_esc_closes_without_running() {
     harness.run();
     assert!(!is_open(&harness.ctx));
     assert!(harness.state().app().session.swarm_state.is_none());
+}
+
+#[test]
+fn test_swarm_enter_in_the_field_submits() {
+    let mut harness = rig();
+    harness
+        .get_by_label(PROMPT_LABEL)
+        .type_text("survey the crates");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(!is_open(&harness.ctx));
+    assert_eq!(harness.state().goals, ["survey the crates"]);
+}
+
+#[test]
+fn test_swarm_whitespace_prompt_is_refused() {
+    let mut harness = rig();
+    assert!(
+        harness
+            .get_by_label(OK_SWARM)
+            .accesskit_node()
+            .is_disabled()
+    );
+    // Whitespace is still blank, for Ok and for Enter.
+    harness.get_by_label(PROMPT_LABEL).type_text("   ");
+    harness.run();
+    assert!(
+        harness
+            .get_by_label(OK_SWARM)
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(is_open(&harness.ctx), "a blank goal closed the dialog");
+    assert_eq!(harness.state().goals, Vec::<String>::new());
+}
+
+#[test]
+fn test_swarm_reopening_starts_from_an_empty_field() {
+    let mut harness = rig();
+    harness.get_by_label(PROMPT_LABEL).type_text("gone");
+    harness.run();
+    harness.get_by_label(CANCEL_SWARM).click();
+    harness.run();
+    assert!(!is_open(&harness.ctx));
+
+    open(&harness.ctx);
+    harness.run();
+    harness.get_by_label(PROMPT_LABEL).type_text("kept");
+    harness.run();
+    harness.get_by_label(OK_SWARM).click();
+    harness.run();
+    assert_eq!(harness.state().goals, ["kept"]);
 }
