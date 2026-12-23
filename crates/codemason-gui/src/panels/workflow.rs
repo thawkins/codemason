@@ -1,0 +1,858 @@
+//! The Workflow pane ([`crate::dock::PaneId::Workflow`]): one workflow run,
+//! live.
+//!
+//! From top to bottom: the run picker with the run's status and what can be
+//! done with the run, the graph (`graph`), the list of steps, and the details
+//! of the selected step with the decision an approval waits for. The list shows
+//! what the graph shows and is the way to a step by keyboard: it is one Tab
+//! stop, and the arrow keys move its selection.
+//!
+//! Everything drawn is what `App::refresh_workflow_pane` keeps in
+//! `App::workflow_pane`; a frame reads no storage and arranges no steps.
+//! Clicks are collected while the pane is drawn and acted on afterwards.
+//!
+//! Only a person decides about a step: `App::request_workflow_action` is called
+//! here for a click or key press on one of the pane's buttons, and by the
+//! question that [`CANCEL_RUN`] opens. The pane starts no run and writes no
+//! workflow file.
+//!
+//! Names, messages and output come from a workflow file, a model or a command.
+//! They are drawn literally: no Markdown, no links, no images.
+//!
+//! Dependencies: `egui`, `codemason-app-core` for the run, and
+//! [`crate::material`].
+
+use codemason_agent::workflow::DisplayStatus;
+use codemason_agent::workflow::render::short_run_id;
+use codemason_app_core::app::App;
+use codemason_app_core::workflow_pane::{
+    Exit, RunView, StepState, StepView, WorkflowPane, WorkflowPaneAction, shown_text,
+};
+use codemason_storage::WorkflowStepRow;
+use egui::{EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, WidgetInfo};
+
+use super::item_card::empty_state;
+use super::keyboard_owner;
+use crate::dialogs::workflow_cancel;
+use crate::icons::{Icon, icon_label};
+use crate::material::button::{ButtonKind, HEIGHT, button};
+use crate::material::feedback::error_banner;
+use crate::material::select::select;
+use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone, step_row};
+use crate::material::strip::{Weight, line, paragraph};
+use crate::material::text_field::outlined_text_area;
+use crate::material::{one_line, paint_focus_ring};
+use crate::metrics::{radius, space, text_size};
+use crate::palette::{Palette, rgb};
+
+mod graph;
+
+/// The button that shows the whole graph.
+pub const FIT: &str = "Fit";
+
+/// The button that approves the selected step.
+pub const APPROVE: &str = "Approve";
+
+/// The button that rejects the selected step.
+pub const REJECT: &str = "Reject";
+
+/// The button that asks whether to cancel the run.
+pub const CANCEL_RUN: &str = "Cancel run";
+
+/// The button that continues an interrupted run.
+pub const RESUME: &str = "Resume";
+
+/// The button that shows the session of the selected step.
+pub const OPEN_SESSION: &str = "Open session";
+
+/// Accessible name of the list of steps.
+pub const STEPS_LABEL: &str = "Workflow steps";
+
+/// Label of the run picker.
+pub const RUN_LABEL: &str = "Workflow run";
+
+/// Label of the note that goes with a decision.
+pub const NOTE_LABEL: &str = "Note (optional)";
+
+/// Shown when there is no run to show.
+pub const NO_RUNS: &str = "No workflow run in this folder yet";
+
+/// The line under [`NO_RUNS`].
+const NO_RUNS_HINT: &str = "A run that you start with /workflow run can be watched here.";
+
+/// Shown until the first read of a run has landed.
+const READING: &str = "Reading the run...";
+
+/// Shown over a run that could not be read again.
+pub const STALE: &str = "The run could not be read again. What is shown can be out of date.";
+
+/// Shown when the shown run could be read, but not the list of runs.
+pub const LIST_STALE: &str = "The list of runs could not be read again.";
+
+/// Shown at an approval of an interrupted run, whose decision has no effect
+/// until the run goes on.
+pub const DECISION_NEEDS_RESUME: &str =
+    "The run is interrupted. A decision is kept, but the run goes on only after Resume.";
+
+/// Shown at the note of an approval that someone else has decided meanwhile.
+pub const ALREADY_DECIDED: &str = "This step is already decided. The note is not used.";
+
+/// The same when the approval ended without a decision.
+const NO_LONGER_WAITS: &str = "This step no longer waits for a decision. The note is not used.";
+
+/// The most rows of the step list on screen at once.
+const LIST_ROWS: usize = 6;
+
+/// The share of the pane's height that the graph gets.
+const GRAPH_SHARE: f32 = 0.3;
+
+/// The most height of the graph for its width: a graph is wide, so in a narrow
+/// pane more height would stay empty.
+const GRAPH_ASPECT: f32 = 0.6;
+
+/// The least height of the graph.
+const GRAPH_MIN_HEIGHT: f32 = 140.0;
+
+/// The most height of one text in the details; a longer one scrolls.
+const TEXT_HEIGHT: f32 = 220.0;
+
+/// The most characters of a run's name in the picker, and of an error.
+const NAME_CHARS: usize = 40;
+const ERROR_CHARS: usize = 600;
+
+/// What a person asked for in one frame, done after the pane is drawn.
+enum Request {
+    SelectRun(String),
+    SelectStep(String),
+    Act(WorkflowPaneAction),
+    /// Ask whether to cancel the run with this id.
+    AskCancel(String),
+    OpenSession(String),
+}
+
+/// Draw the Workflow pane, filling `ui`, and do what was asked for in it.
+///
+/// # Arguments
+///
+/// * `ui` - the pane's ui.
+/// * `app` - the App whose `workflow_pane` is shown.
+/// * `palette` - the colours.
+pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    forget_keyboard_while_hidden(ui.ctx());
+    let blocked = app.workflow_actions_blocked();
+    let pane = &mut app.workflow_pane;
+    let mut request = None;
+    let height = ui.available_height();
+    ScrollArea::vertical()
+        .id_salt("workflow_pane")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::same(space::SM as i8))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+                    pane_body(ui, pane, palette, height, blocked, &mut request);
+                });
+        });
+    keep_keyboard(ui.ctx());
+
+    let Some(request) = request else {
+        return;
+    };
+    match request {
+        Request::SelectRun(id) => app.select_workflow_run(id),
+        Request::SelectStep(id) => app.workflow_pane.select_step(Some(id)),
+        Request::Act(action) => app.request_workflow_action(action),
+        Request::AskCancel(id) => workflow_cancel::open(ui.ctx(), &id),
+        Request::OpenSession(id) => app.open_workflow_step_session(&id),
+    }
+    // What was asked for changes parts of the window that are already drawn.
+    ui.ctx().request_repaint();
+}
+
+/// The pane from top to bottom. `height` is the height of the whole pane, so
+/// that a message that comes and goes does not resize the graph.
+fn pane_body(
+    ui: &mut egui::Ui,
+    pane: &mut WorkflowPane,
+    palette: &Palette,
+    height: f32,
+    blocked: bool,
+    request: &mut Option<Request>,
+) {
+    if !pane.runs.is_empty() || pane.run.is_some() {
+        run_picker(ui, pane, palette, request);
+    }
+    if let Some(error) = &pane.error {
+        let what = if pane.run.is_some() {
+            STALE
+        } else {
+            "The run could not be read."
+        };
+        error_line(ui, palette, what, error);
+    } else if let Some(error) = &pane.list_error {
+        error_line(ui, palette, LIST_STALE, error);
+    }
+    if let Some(error) = &pane.action_error {
+        error_line(ui, palette, "The last action failed.", error);
+    }
+
+    // Reads go on while there is no run, so only the first one is announced.
+    let looked = Id::unique("codemason_workflow_looked");
+    let Some(run) = &pane.run else {
+        let reading = pane.is_reading();
+        let first =
+            pane.selected_run.is_some() || !ui.data(|d| d.get_temp(looked).unwrap_or(false));
+        if reading && first {
+            paragraph(
+                ui,
+                READING,
+                text_size::BODY,
+                rgb(palette.m3.on_surface_variant),
+            );
+        } else if pane.error.is_none() {
+            empty_state(ui, palette, NO_RUNS, NO_RUNS_HINT);
+        }
+        ui.data_mut(|d| d.insert_temp(looked, !reading || !first));
+        return;
+    };
+
+    let fit = run_actions(ui, palette, run, blocked, request);
+    run_notes(ui, palette, run);
+    match &run.graph {
+        Ok(graph) => {
+            let width = ui.available_width();
+            let share = (height * GRAPH_SHARE).min(width * GRAPH_ASPECT);
+            let size = Vec2::new(width, share.max(GRAPH_MIN_HEIGHT));
+            let selected = pane.selected_step();
+            let clicked = ui
+                .allocate_ui(size, |ui| {
+                    ui.set_min_size(size);
+                    graph::graph_ui(ui, palette, run, graph, selected, fit)
+                })
+                .inner;
+            if let Some(step) = clicked {
+                *request = Some(Request::SelectStep(step));
+            }
+        }
+        Err(reason) => plain_text(
+            ui,
+            palette,
+            "graph_error",
+            "The stored workflow file cannot be drawn",
+            reason,
+            false,
+        ),
+    }
+    let selected = pane.selected_step().map(str::to_string);
+    let selected = selected.as_deref();
+    step_list(ui, palette, run, selected, request);
+    if let Some(step) = run.steps.iter().find(|s| Some(s.id.as_str()) == selected) {
+        details(ui, palette, run, step, &mut pane.note, blocked, request);
+    }
+}
+
+/// An error under `what`, in the pane's banner.
+fn error_line(ui: &mut egui::Ui, palette: &Palette, what: &str, error: &str) {
+    let error: String = error.chars().take(ERROR_CHARS).collect();
+    error_banner(ui, palette, &format!("{what}\n{error}"), |_| ());
+}
+
+/// The egui memory slot of the pane's control that has the keyboard.
+fn keyboard_slot() -> Id {
+    Id::unique("codemason_workflow_keyboard")
+}
+
+/// The egui memory slot that says that [`take_keyboard`] was called.
+fn taken_slot() -> Id {
+    Id::unique("codemason_workflow_keyboard_taken")
+}
+
+/// Forget which control had the keyboard when the pane was not drawn in the
+/// frame before this one, for example behind another tab. The person has left
+/// it, so [`keep_keyboard`] must not claim the keyboard when it is shown again.
+/// Call it before the pane is drawn.
+fn forget_keyboard_while_hidden(ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    let slot = Id::unique("codemason_workflow_drawn");
+    ctx.data_mut(|d| {
+        let drawn: Option<u64> = d.get_temp(slot);
+        // A frame can have more than one pass.
+        if !drawn.is_some_and(|drawn| drawn == frame || drawn + 1 == frame) {
+            d.remove::<Id>(keyboard_slot());
+            d.remove::<bool>(taken_slot());
+        }
+        d.insert_temp(slot, frame);
+    });
+}
+
+/// Give the keyboard to the step list, or to what the pane has instead of it
+/// ([`keep_keyboard`]).
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+pub(crate) fn take_keyboard(ctx: &egui::Context) {
+    ctx.memory_mut(|m| m.request_focus(list_id()));
+    ctx.data_mut(|d| {
+        d.insert_temp(keyboard_slot(), list_id());
+        d.insert_temp(taken_slot(), true);
+    });
+}
+
+/// Pass the keyboard on when the control that had it was disabled or is gone.
+///
+/// Nothing in the window would have the focus then, and the next `Enter` would
+/// send the prompt's draft. The step list takes it; without a list, the run
+/// picker. Call it when the pane is drawn.
+fn keep_keyboard(ctx: &egui::Context) {
+    let Some(owner) = ctx.data(|d| d.get_temp::<Id>(keyboard_slot())) else {
+        return;
+    };
+    let focused = ctx.memory(|m| m.focused());
+    let elsewhere = focused.is_some_and(|id| id != owner);
+    // For one more frame after a dialog closes, egui takes the focus from
+    // everything that was behind it.
+    let taken = ctx.data_mut(|d| d.remove_temp::<bool>(taken_slot()).is_some());
+    let refused = taken && focused.is_none();
+    if !elsewhere && (refused || !keyboard_owner::registered_now(ctx, owner)) {
+        let picker = ctx.data(|d| d.get_temp::<Id>(picker_slot()));
+        let next = [Some(list_id()), picker]
+            .into_iter()
+            .flatten()
+            .find(|id| keyboard_owner::registered_now(ctx, *id));
+        if let Some(next) = next {
+            ctx.memory_mut(|m| m.request_focus(next));
+            ctx.data_mut(|d| d.insert_temp(keyboard_slot(), next));
+            return;
+        }
+    }
+    // It moved on, or a person gave it up with Esc or a click.
+    if focused != Some(owner) {
+        ctx.data_mut(|d| d.remove::<Id>(keyboard_slot()));
+    }
+}
+
+/// Let `control` keep the keyboard while it has the focus.
+fn owns_keys(ui: &egui::Ui, control: &Response) {
+    if !control.enabled() {
+        return;
+    }
+    keyboard_owner::register(ui.ctx(), control.id);
+    if control.has_focus() {
+        ui.data_mut(|d| d.insert_temp(keyboard_slot(), control.id));
+    }
+}
+
+/// Let `control` keep the keyboard while it has the focus, and bring it into
+/// view when it gets the focus: Tab also reaches what is scrolled away.
+fn takes_keyboard(ui: &egui::Ui, control: &Response) {
+    owns_keys(ui, control);
+    if control.gained_focus() {
+        control.scroll_to_me(None);
+    }
+}
+
+/// A button of the pane.
+fn pane_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: ButtonKind,
+    icon: Option<Icon>,
+    label: &str,
+) -> Response {
+    let response = button(ui, palette, kind, icon, label);
+    takes_keyboard(ui, &response);
+    response
+}
+
+/// The egui memory slot of the run picker's id.
+fn picker_slot() -> Id {
+    Id::unique("codemason_workflow_run_picker_field")
+}
+
+/// The choice of the run to show.
+fn run_picker(
+    ui: &mut egui::Ui,
+    pane: &WorkflowPane,
+    palette: &Palette,
+    request: &mut Option<Request>,
+) {
+    let label = |id: &str, name: &str, status: DisplayStatus| {
+        let name: String = one_line(name).chars().take(NAME_CHARS).collect();
+        format!("{name} {}, {}", short_run_id(id), status.as_str())
+    };
+    let mut runs: Vec<(&str, String)> = pane
+        .runs
+        .iter()
+        .map(|run| (run.id.as_str(), label(&run.id, &run.name, run.status)))
+        .collect();
+    // An older run can be opened by its id.
+    if let Some(shown) = &pane.run {
+        let run = &shown.report.run;
+        if !runs.iter().any(|(id, _)| *id == run.id) {
+            runs.push((&run.id, label(&run.id, &run.name, shown.report.status)));
+        }
+    }
+    let current = pane.selected_run.as_deref();
+    let mut chosen = runs
+        .iter()
+        .position(|(id, _)| Some(*id) == current)
+        // No option: the field stays empty.
+        .unwrap_or(runs.len());
+    let labels: Vec<&str> = runs.iter().map(|(_, label)| label.as_str()).collect();
+    // The label sits on the field's top edge.
+    ui.add_space(space::XS);
+    let id = Id::unique("codemason_workflow_run_picker");
+    let response = select(ui, palette, id, RUN_LABEL, &labels, &mut chosen);
+    takes_keyboard(ui, &response);
+    ui.data_mut(|d| d.insert_temp(picker_slot(), response.id));
+    if response.changed()
+        && let Some((id, _)) = runs.get(chosen)
+    {
+        *request = Some(Request::SelectRun((*id).to_string()));
+    }
+}
+
+/// The icon of a run's status.
+const fn status_icon(status: DisplayStatus) -> Icon {
+    match status {
+        DisplayStatus::Running => Icon::Autofix,
+        DisplayStatus::Waiting => Icon::Warning,
+        DisplayStatus::Interrupted => Icon::Stop,
+        DisplayStatus::Completed => Icon::Check,
+        DisplayStatus::Failed => Icon::Cross,
+        DisplayStatus::Cancelled => Icon::Minimize,
+    }
+}
+
+/// Why the run ended, and whose it is when it can only be looked at.
+fn run_notes(ui: &mut egui::Ui, palette: &Palette, run: &RunView) {
+    if let Some(reason) = &run.report.run.reason {
+        plain_text(ui, palette, "run_reason", "Reason", reason, false);
+    }
+    if !run.own_folder {
+        let text = format!(
+            "This run belongs to {}. It can only be viewed here.",
+            run.report.run.working_dir
+        );
+        let supporting = rgb(palette.m3.on_surface_variant);
+        paragraph(ui, &text, text_size::BODY, supporting);
+    }
+}
+
+/// `text` in bold after `icon`.
+fn icon_line(ui: &mut egui::Ui, palette: &Palette, icon: Icon, text: &str) {
+    let colour = rgb(palette.m3.on_surface);
+    ui.horizontal(|ui| {
+        ui.label(icon_label(ui.ctx(), icon, text_size::LARGE, colour));
+        line(ui, palette, text, text_size::BODY, colour, Weight::Strong);
+    });
+}
+
+/// How the run stands and the buttons that are about the whole run. Returns
+/// whether Fit was pressed.
+fn run_actions(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    run: &RunView,
+    blocked: bool,
+    request: &mut Option<Request>,
+) -> bool {
+    let resume = run.allows(&WorkflowPaneAction::Resume);
+    let cancel = run.allows(&WorkflowPaneAction::Cancel);
+    // A press belongs to the run that is drawn, never to one drawn later.
+    ui.push_id(&run.report.run.id, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            // The status sits at the middle of the buttons beside it.
+            ui.set_row_height(HEIGHT);
+            let status = run.report.status;
+            let text = format!("Status: {}", status.as_str());
+            icon_line(ui, palette, status_icon(status), &text);
+            let fit = run.graph.is_ok()
+                && pane_button(ui, palette, ButtonKind::Outlined, None, FIT).clicked();
+            if blocked {
+                ui.disable();
+            }
+            if resume && pane_button(ui, palette, ButtonKind::Tonal, None, RESUME).clicked() {
+                *request = Some(Request::Act(WorkflowPaneAction::Resume));
+            }
+            if cancel && pane_button(ui, palette, ButtonKind::Outlined, None, CANCEL_RUN).clicked()
+            {
+                *request = Some(Request::AskCancel(run.report.run.id.clone()));
+            }
+            fit
+        })
+        .inner
+    })
+    .inner
+}
+
+/// The icon and colours of a step's state.
+const fn look(state: StepState) -> (Icon, StepTone) {
+    match state {
+        StepState::NotStarted => (Icon::Maximize, StepTone::Idle),
+        StepState::Running => (Icon::Autofix, StepTone::Active),
+        StepState::Waiting => (Icon::Warning, StepTone::Attention),
+        StepState::Interrupted => (Icon::Stop, StepTone::Muted),
+        StepState::Cancelled => (Icon::Minimize, StepTone::Muted),
+        StepState::Finished(Exit::Done | Exit::Confirmed | Exit::Approved) => {
+            (Icon::Check, StepTone::Good)
+        }
+        StepState::Finished(Exit::Failed | Exit::Contradicted | Exit::Rejected) => {
+            (Icon::Cross, StepTone::Bad)
+        }
+        StepState::Finished(Exit::Uncertain) => (Icon::Info, StepTone::Bad),
+    }
+}
+
+/// The name of a step's type.
+fn kind_of(step: &StepView) -> &'static str {
+    step.kind.unwrap_or("step")
+}
+
+/// `step` as the graph and the list show it.
+fn card_of(step: &StepView, selected: bool) -> StepCard<'_> {
+    let (icon, tone) = look(step.state);
+    StepCard {
+        title: &step.id,
+        kind: kind_of(step),
+        state: step.state.as_str(),
+        icon,
+        tone,
+        selected,
+    }
+}
+
+/// The id of the step list, which takes the keyboard for all its rows.
+fn list_id() -> Id {
+    Id::unique("codemason_workflow_steps")
+}
+
+/// Every step as a row, under a line that says how many approvals wait.
+fn step_list(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    run: &RunView,
+    selected: Option<&str>,
+    request: &mut Option<Request>,
+) {
+    let waiting = run
+        .steps
+        .iter()
+        .filter(|step| step.state == StepState::Waiting)
+        .count();
+    if waiting > 0 {
+        let who = if run.own_folder { "you" } else { "a decision" };
+        let text = if waiting == 1 {
+            format!("1 approval waits for {who}")
+        } else {
+            format!("{waiting} approvals wait for {who}")
+        };
+        icon_line(ui, palette, Icon::Warning, &text);
+    }
+    if run.steps.is_empty() {
+        return;
+    }
+
+    let height = ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32;
+    let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), height));
+    let list = ui.interact(rect, list_id(), Sense::click());
+    list.widget_info(|| WidgetInfo::labeled(Role::ListBox, true, STEPS_LABEL));
+    takes_keyboard(ui, &list);
+    let at = run
+        .steps
+        .iter()
+        .position(|s| Some(s.id.as_str()) == selected);
+    if let Some(to) = list_key(ui, &list, at, run.steps.len()) {
+        *request = Some(Request::SelectStep(run.steps[to].id.clone()));
+    }
+
+    // The row of a newly selected step scrolls into view, once, so that a
+    // person can still scroll away from it.
+    let slot = list_id().with("in_view");
+    let current = selected.map(|step| (run.report.run.id.clone(), step.to_string()));
+    let moved = ui.data(|d| d.get_temp::<Option<(String, String)>>(slot)) != Some(current.clone());
+    let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ScrollArea::vertical()
+        .id_salt("workflow_steps")
+        .auto_shrink(false)
+        .show(&mut rows, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (index, step) in run.steps.iter().enumerate() {
+                let row = ui
+                    .push_id(&step.id, |ui| {
+                        step_row(ui, palette, &card_of(step, at == Some(index)))
+                    })
+                    .inner;
+                if row.clicked() {
+                    list.request_focus();
+                    *request = Some(Request::SelectStep(step.id.clone()));
+                }
+                if moved && at == Some(index) {
+                    row.scroll_to_me(None);
+                }
+            }
+        });
+    ui.data_mut(|d| d.insert_temp(slot, current));
+    paint_focus_ring(ui, &list, egui::CornerRadius::same(radius::XS), palette);
+}
+
+/// The row that a key press moves the selection to, while the list has the
+/// focus. `at` is the selected row.
+fn list_key(ui: &egui::Ui, list: &Response, at: Option<usize>, rows: usize) -> Option<usize> {
+    if !list.has_focus() {
+        return None;
+    }
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            list.id,
+            EventFilter {
+                vertical_arrows: true,
+                ..EventFilter::default()
+            },
+        );
+    });
+    let last = rows.saturating_sub(1);
+    let pressed = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+    let to = if pressed(Key::ArrowDown) {
+        at.map_or(0, |at| (at + 1).min(last))
+    } else if pressed(Key::ArrowUp) {
+        at.map_or(last, |at| at.saturating_sub(1))
+    } else if pressed(Key::Home) {
+        0
+    } else if pressed(Key::End) {
+        last
+    } else {
+        return None;
+    };
+    (Some(to) != at).then_some(to)
+}
+
+/// Everything about the selected step.
+fn details(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    run: &RunView,
+    step: &StepView,
+    note: &mut String,
+    blocked: bool,
+    request: &mut Option<Request>,
+) {
+    let m3 = &palette.m3;
+    // The state of the details (what is open or scrolled) and their buttons
+    // belong to one attempt: a press never lands on a step drawn later.
+    ui.push_id((&run.report.run.id, &step.id, step.attempts.len()), |ui| {
+        ui.separator();
+        paragraph(ui, &step.id, text_size::LARGE, rgb(m3.on_surface));
+        let mut about = format!("{}, {}", kind_of(step), step.state.as_str());
+        if step.attempts.len() > 1 {
+            about = format!("{about}, attempt {}", step.attempts.len());
+        }
+        paragraph(ui, &about, text_size::BODY, rgb(m3.on_surface_variant));
+
+        let latest = step.attempts.last();
+        session_button(ui, palette, latest, OPEN_SESSION, request);
+        decision(ui, palette, run, step, note, blocked, request);
+        if let Some(attempt) = latest {
+            attempt_texts(ui, palette, step, attempt);
+        }
+        let earlier = step.attempts.len().saturating_sub(1);
+        for attempt in step.attempts[..earlier].iter().rev() {
+            ui.push_id(attempt.attempt, |ui| {
+                earlier_attempt(ui, palette, step, attempt, request);
+            });
+        }
+    });
+}
+
+/// The question of an approval and, while it waits, the note and the buttons
+/// that answer it.
+fn decision(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    run: &RunView,
+    step: &StepView,
+    note: &mut String,
+    blocked: bool,
+    request: &mut Option<Request>,
+) {
+    if let Some(waiting) = run.report.waiting.iter().find(|w| w.step == step.id) {
+        plain_text(ui, palette, "message", "Question", &waiting.message, false);
+    }
+    let answered = matches!(
+        step.state,
+        StepState::Finished(Exit::Approved | Exit::Rejected)
+    );
+    // A step that waits has an attempt.
+    let attempt = step.attempts.last().map_or(0, |latest| latest.attempt);
+    let approve = WorkflowPaneAction::Approve {
+        step: step.id.clone(),
+        attempt,
+        note: String::new(),
+    };
+    let waits = run.allows(&approve);
+    let resumable = run.allows(&WorkflowPaneAction::Resume);
+    if resumable && (waits || answered) {
+        paragraph(
+            ui,
+            DECISION_NEEDS_RESUME,
+            text_size::BODY,
+            rgb(palette.m3.on_surface),
+        );
+    }
+    let id = ui.scope_id().with("note");
+    if !waits {
+        late_note(ui, palette, id, note, answered);
+        return;
+    }
+    ui.add_space(space::XS);
+    let field = outlined_text_area(ui, palette, id, NOTE_LABEL, note, 56.0, None, false);
+    takes_keyboard(ui, &field);
+    ui.horizontal_wrapped(|ui| {
+        if blocked {
+            ui.disable();
+        }
+        let approve = pane_button(ui, palette, ButtonKind::Filled, None, APPROVE);
+        let reject = pane_button(ui, palette, ButtonKind::Outlined, None, REJECT);
+        let (step, text) = (step.id.clone(), note.clone());
+        let action = if approve.clicked() {
+            WorkflowPaneAction::Approve {
+                step,
+                attempt,
+                note: text,
+            }
+        } else if reject.clicked() {
+            WorkflowPaneAction::Reject {
+                step,
+                attempt,
+                note: text,
+            }
+        } else {
+            return;
+        };
+        *request = Some(Request::Act(action));
+    });
+}
+
+/// The note field `id` of an approval that waits no more, for as long as it
+/// keeps the keyboard.
+///
+/// Someone who types a note while another person decides would type on into the
+/// prompt if the field went away. What is typed here is dropped when they leave.
+fn late_note(ui: &mut egui::Ui, palette: &Palette, id: Id, note: &mut String, answered: bool) {
+    let slot = id.with("late");
+    if !ui.memory(|m| m.has_focus(id)) {
+        if ui.data_mut(|d| d.remove_temp::<bool>(slot)).is_some() {
+            note.clear();
+        }
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(slot, true));
+    let why = if answered {
+        ALREADY_DECIDED
+    } else {
+        NO_LONGER_WAITS
+    };
+    paragraph(ui, why, text_size::BODY, rgb(palette.m3.on_surface));
+    ui.add_space(space::XS);
+    let field = outlined_text_area(ui, palette, id, NOTE_LABEL, note, 56.0, None, false);
+    takes_keyboard(ui, &field);
+}
+
+/// An attempt before the latest: a button that opens and closes what it left.
+fn earlier_attempt(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    step: &StepView,
+    attempt: &WorkflowStepRow,
+    request: &mut Option<Request>,
+) {
+    let slot = ui.scope_id().with("open");
+    let open = ui.data(|d| d.get_temp(slot).unwrap_or(false));
+    let ended = attempt
+        .exit
+        .as_deref()
+        .unwrap_or_else(|| attempt.status.as_str());
+    let label = format!("Attempt {}: {ended}", attempt.attempt);
+    let icon = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let response = pane_button(ui, palette, ButtonKind::Text, Some(icon), &label);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_expanded(open);
+    });
+    if response.clicked() {
+        ui.data_mut(|d| d.insert_temp(slot, !open));
+        ui.ctx().request_repaint();
+    }
+    if open {
+        let label = format!("{OPEN_SESSION} of attempt {}", attempt.attempt);
+        session_button(ui, palette, Some(attempt), &label, request);
+        attempt_texts(ui, palette, step, attempt);
+    }
+}
+
+/// The button to the session of `attempt`, when it has one.
+fn session_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    attempt: Option<&WorkflowStepRow>,
+    label: &str,
+    request: &mut Option<Request>,
+) {
+    if let Some(session) = attempt.and_then(|attempt| attempt.session_id.as_ref())
+        && pane_button(ui, palette, ButtonKind::Tonal, None, label).clicked()
+    {
+        *request = Some(Request::OpenSession(session.clone()));
+    }
+}
+
+/// What an attempt left: its output, or the note of a decision, and its reason.
+fn attempt_texts(ui: &mut egui::Ui, palette: &Palette, step: &StepView, attempt: &WorkflowStepRow) {
+    let has_session = attempt.session_id.is_some();
+    if let Some(reason) = attempt.reason.as_deref().filter(|text| !text.is_empty()) {
+        plain_text(ui, palette, "reason", "Reason", reason, has_session);
+    }
+    if let Some(output) = attempt.output.as_deref().filter(|text| !text.is_empty()) {
+        let decided = matches!(
+            step.state,
+            StepState::Finished(Exit::Approved | Exit::Rejected)
+        );
+        let heading = if decided { "Note" } else { "Output" };
+        plain_text(ui, palette, "output", heading, output, has_session);
+    }
+}
+
+/// `text` exactly as it is, under `heading`, in a scroll area of its own.
+/// `has_session` says whether the step's session holds what is cut off.
+fn plain_text(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    salt: &str,
+    heading: &str,
+    text: &str,
+    has_session: bool,
+) {
+    let m3 = &palette.m3;
+    let supporting = rgb(m3.on_surface_variant);
+    let (shown, cut) = shown_text(text);
+    paragraph(ui, heading, text_size::SMALL, supporting);
+    ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(TEXT_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            paragraph(ui, shown, text_size::BODY, rgb(m3.on_surface));
+        });
+    if cut {
+        let rest = if has_session {
+            "Only the first 32 KB are shown. The step's session has the rest."
+        } else {
+            "Only the first 32 KB are shown."
+        };
+        paragraph(ui, rest, text_size::SMALL, supporting);
+    }
+}

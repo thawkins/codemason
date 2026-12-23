@@ -1,6 +1,7 @@
-//! The confirmation a ribbon command asks before it runs: one title, one body
-//! and the two buttons, shared by the Agent tab's **Wrap it** and **Review it**
-//! entries ([`crate::dialogs::wrap_it`], [`crate::dialogs::review_it`]).
+//! The confirmation a command asks before it runs: one title, one body and the
+//! two buttons, shared by the Agent tab's **Wrap it** and **Review it** entries
+//! ([`crate::dialogs::wrap_it`], [`crate::dialogs::review_it`]) and the Workflow
+//! pane's **Cancel run** ([`crate::dialogs::workflow_cancel`]).
 //!
 //! A click that lands by mistake must not start any of the work either entry
 //! begins. Confirm (or Enter) closes the dialog and answers `true`, so the
@@ -29,7 +30,7 @@ use crate::palette::Palette;
 const WIDTH: f32 = 480.0;
 
 /// The texts and keys of one confirmation dialog.
-pub struct Confirmation {
+pub struct Confirmation<'a> {
     /// egui memory key of the open flag (also the accessible modal's id prefix).
     id: &'static str,
     /// The modal's own egui id.
@@ -37,7 +38,7 @@ pub struct Confirmation {
     /// Title of the dialog, also its accessible name.
     title: &'static str,
     /// What the command is about to do, in the dialog's own words.
-    body: &'static str,
+    body: &'a str,
     /// The button that runs the command. It is not the ribbon entry's own
     /// label: the two must stay distinguishable on screen and in the
     /// accessibility tree.
@@ -48,7 +49,7 @@ pub struct Confirmation {
     hint: &'static str,
 }
 
-impl Confirmation {
+impl<'a> Confirmation<'a> {
     /// Describes one confirmation dialog.
     ///
     /// # Arguments
@@ -65,7 +66,7 @@ impl Confirmation {
         id: &'static str,
         modal_id: &'static str,
         title: &'static str,
-        body: &'static str,
+        body: &'a str,
         confirm: &'static str,
         cancel: &'static str,
         hint: &'static str,
@@ -112,6 +113,17 @@ impl Confirmation {
     pub fn is_open(&self, ctx: &egui::Context) -> bool {
         ctx.data(|d| d.get_temp::<bool>(self.state_id()))
             .unwrap_or(false)
+    }
+
+    /// Close the confirmation without an answer, when what it asks about is
+    /// gone.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the window's context.
+    pub fn close(&self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.remove::<bool>(self.state_id()));
+        ctx.data_mut(|d| d.remove::<bool>(self.fresh_id()));
     }
 
     /// Draw the confirmation while it is open.

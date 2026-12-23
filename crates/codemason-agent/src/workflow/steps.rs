@@ -40,7 +40,7 @@ use crate::session::permissions::{
 use crate::session::processor::{
     DEFAULT_MAX_STEPS, SessionProcessor, dispatch_tool_with_permissions,
 };
-use crate::task::{ReportStatus, TaskEntry, TaskStatus};
+use crate::task::{ReportStatus, TaskEntry, TaskResult, TaskStatus};
 use crate::tool::{ToolContext, ToolOutput};
 
 /// Seconds an agent may run when its step sets no `timeout_secs`.
@@ -109,8 +109,9 @@ pub enum CommandEnd {
 
 /// Run `prompt` as a sub-agent of the run session.
 ///
-/// Do not drop the future to stop the agent: its task would stay registered
-/// as running. Cancel the run session's tasks and await the result.
+/// Dropping the future stops the agent and records its task as cancelled, but
+/// not the background agents it started. To stop those too, cancel the run
+/// session's tasks and await the result.
 ///
 /// # Arguments
 ///
@@ -133,11 +134,38 @@ pub async fn run_agent(
     timeout_secs: Option<u64>,
     on_session: impl FnOnce(String) + Send,
 ) -> StepResult {
-    let failed = |output: String, reason: String| StepResult {
-        exit: Exit::Failed,
-        output,
-        reason: Some(reason),
-    };
+    match run_to_end(env, role, prompt, timeout_secs, on_session).await {
+        Ok(result) => StepResult {
+            exit: Exit::Done,
+            output: result.response,
+            reason: None,
+        },
+        Err(failure) => StepResult {
+            exit: Exit::Failed,
+            output: failure.output,
+            reason: Some(failure.reason),
+        },
+    }
+}
+
+/// An agent that gave no usable reply.
+struct AgentFailure {
+    /// What it wrote before it stopped.
+    output: String,
+    /// Why the reply cannot be used.
+    reason: String,
+}
+
+/// Run an agent for [`run_agent`] or [`run_role_check`], which describe the
+/// arguments. A cancelled, cut-off or step-limited agent is a failure.
+async fn run_to_end(
+    env: &StepEnv,
+    role: &Role,
+    prompt: &str,
+    timeout_secs: Option<u64>,
+    on_session: impl FnOnce(String) + Send,
+) -> Result<TaskResult, AgentFailure> {
+    let failed = |output: String, reason: String| Err(AgentFailure { output, reason });
     let Some(manager) = env.processor.agent_manager.get() else {
         return failed(String::new(), NO_AGENTS.to_string());
     };
@@ -161,11 +189,7 @@ pub async fn run_agent(
     match ended {
         Ok(result) => match incomplete(&env.processor, &result.entry, max_steps) {
             Some(reason) => failed(result.response, reason),
-            None => StepResult {
-                exit: Exit::Done,
-                output: result.response,
-                reason: None,
-            },
+            None => Ok(result),
         },
         Err(e) => failed(String::new(), format!("{e:#}")),
     }
@@ -212,13 +236,17 @@ fn incomplete(processor: &SessionProcessor, entry: &TaskEntry, max_steps: u32) -
     }
 }
 
-/// Run a check by an agent: [`run_agent`] with the verdict instructions
-/// added to `prompt`. The arguments are those of [`run_agent`].
+/// Run a check by an agent, with the verdict instructions added to `prompt`.
+/// The arguments are those of [`run_agent`].
+///
+/// Only what the agent said last is read. Its narration between tool calls
+/// would spoil a clean verdict, and a verdict given before the last tool call
+/// was given without that call's result.
 ///
 /// # Returns
 ///
-/// The verdict and its reason. `uncertain` when the agent failed or its reply
-/// is not a verdict.
+/// The verdict and its reason. `uncertain` when the agent failed or its final
+/// text is not a verdict.
 pub async fn run_role_check(
     env: &StepEnv,
     role: &Role,
@@ -227,10 +255,9 @@ pub async fn run_role_check(
     on_session: impl FnOnce(String) + Send,
 ) -> StepResult {
     let prompt = format!("{prompt}\n\n{VERDICT_INSTRUCTIONS}");
-    let reply = run_agent(env, role, &prompt, timeout_secs, on_session).await;
-    let (exit, reason) = match reply.reason {
-        Some(reason) => (Exit::Uncertain, reason),
-        None => parse_verdict(&reply.output).unwrap_or_else(|| {
+    let (exit, reason) = match run_to_end(env, role, &prompt, timeout_secs, on_session).await {
+        Err(failure) => (Exit::Uncertain, failure.reason),
+        Ok(result) => parse_verdict(&result.final_text).unwrap_or_else(|| {
             let reason = "the agent did not reply with a verdict";
             (Exit::Uncertain, reason.to_string())
         }),
@@ -248,7 +275,7 @@ pub async fn run_role_check(
 ///
 /// # Arguments
 ///
-/// * `reply` - the agent's whole reply. It must be the requested JSON object
+/// * `reply` - the agent's final text. It must be the requested JSON object
 ///   alone, optionally in one code fence.
 ///
 /// # Returns

@@ -95,3 +95,26 @@ fn test_material_select_opens_on_enter_and_esc_closes_only_the_menu() {
     );
     assert_eq!(*harness.state(), 0, "closing the menu chooses nothing");
 }
+
+#[test]
+fn test_material_select_cuts_a_long_value_before_the_chevron() {
+    let palette = support_material::palette();
+    let long = "a value that is far too long for the field that shows it";
+    let harness = support_material::builder()
+        .with_size(egui::vec2(220.0, 120.0))
+        .build_ui(move |ui| {
+            let id = ui.make_persistent_id("material_select_long");
+            select(ui, &palette, id, LABEL, &[long], &mut 0);
+        });
+    let field = harness.get_by_role(Role::ComboBox);
+    let value = harness.output().shapes.iter().find_map(|clipped| {
+        let egui::Shape::Text(text) = &clipped.shape else {
+            return None;
+        };
+        let rect = text.galley.rect.translate(text.pos.to_vec2());
+        (text.galley.text() == long).then_some(rect)
+    });
+    let value = value.expect("the value is drawn");
+    assert!(value.right() < field.rect().right() - 30.0, "{value}");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some(long));
+}

@@ -296,7 +296,7 @@ async fn decide(
     let (step, note) = split_note(&waiting, &words);
     let ctrl_c = listen_for_ctrl_c();
     let decided = service
-        .decide(&id, step, approve, note, PromptMode::Never)
+        .decide(&id, step, None, approve, note, PromptMode::Never)
         .await?;
 
     let short = render::short_run_id(&id);

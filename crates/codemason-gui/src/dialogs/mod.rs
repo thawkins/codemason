@@ -85,6 +85,7 @@ pub mod trust_folder;
 pub mod websearch;
 pub mod websearch_test;
 pub mod which_key;
+pub mod workflow_cancel;
 pub mod wrap_it;
 
 use codemason_app_core::app::{App, ProviderSetupStep};
@@ -358,8 +359,8 @@ pub fn locks_prompt(app: &App) -> bool {
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
 /// dialogs, the Research Create and Research List dialogs, the Cron dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
-/// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation or the
-/// Web search settings.
+/// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation, the
+/// Web search settings or the question before a workflow run is cancelled.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -395,6 +396,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || websearch_test::is_open(ctx)
         || dirs::is_open(ctx)
         || trust_folder::is_open(ctx)
+        || workflow_cancel::is_open(ctx)
 }
 
 /// Draw the active dialog ([`active`]), if any.

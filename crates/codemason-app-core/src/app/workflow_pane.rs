@@ -1,0 +1,407 @@
+//! Keeping the workflow pane current: opening it, choosing a run, reading that
+//! run in the background, and acting on it.
+//!
+//! A read is a task on the tokio runtime, because
+//! [`WorkflowService`](codemason_agent::workflow::WorkflowService) is async. It
+//! leaves its result in a slot; the housekeeping pass moves the result into
+//! [`WorkflowPane`](crate::workflow_pane::WorkflowPane) and starts the next
+//! read. An action is a task too, and the same pass adopts its result. Neither
+//! reads storage on the calling thread.
+//!
+//! Only a person approves a step: [`App::request_workflow_action`] is for a
+//! press in a frontend, and no tool, event, command or route may call it.
+
+use std::path::PathBuf;
+use std::sync::{Arc, PoisonError};
+use std::time::Instant;
+
+use codemason_agent::workflow::{
+    Decided, DisplayStatus, PromptMode, RunHandle, RunHead, WorkflowError, WorkflowService,
+};
+use codemason_storage::CancelOutcome;
+
+use super::App;
+use crate::app::state::LogLevel;
+use crate::workflow_pane::{
+    ActionResult, EndedAction, PaneRead, RunView, RunningAction, WorkflowPaneAction,
+};
+
+/// How many runs the pane offers.
+const LISTED_RUNS: usize = 20;
+
+impl App {
+    /// Show the workflow pane.
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - the run to show, by its id or enough of its start to be
+    ///   unique; `None` for the newest run of the focused session's folder.
+    pub fn open_workflow_pane(&mut self, run: Option<String>) {
+        self.workflow_pane.shown = true;
+        self.workflow_pane.raise = true;
+        self.workflow_pane.select(run);
+        self.refresh_workflow_pane();
+    }
+
+    /// Show another run in the workflow pane. Clears the view, the selected
+    /// step and the note, which belong to the run shown before.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the run's id.
+    pub fn select_workflow_run(&mut self, id: String) {
+        self.workflow_pane.select(Some(id));
+        self.refresh_workflow_pane();
+    }
+
+    /// Adopt a finished read of the workflow pane, and start the next one when
+    /// it is due: after a run reported a change, after a session of another
+    /// folder got the focus, and every 3 seconds. A hidden pane starts none.
+    ///
+    /// Called from the housekeeping pass. There is one read at a time; what
+    /// changes during a read is read again after it. Outside a tokio runtime
+    /// nothing is started, and the next pass does it.
+    pub fn refresh_workflow_pane(&mut self) {
+        let landed = self
+            .workflow_pane
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let folder = self.branch_directory();
+        if let Some(read) = landed {
+            self.workflow_pane.adopt(read, &folder);
+        }
+        let due = self
+            .workflow_pane
+            .next_read(&folder)
+            .is_some_and(|at| at <= Instant::now());
+        if !due || self.workflow_pane.is_reading() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        self.workflow_pane.read_at = Some(Instant::now());
+        self.workflow_pane.read_again = false;
+        self.workflow_pane.read_folder.clone_from(&folder);
+        if let Some(ended) = &mut self.workflow_pane.ended_action {
+            ended.read_since = true;
+        }
+        let service = self.workflow_service();
+        let asked = self.workflow_pane.selected_run.clone();
+        let slot = Arc::clone(&self.workflow_pane.slot);
+        runtime.spawn(async move {
+            let read = read_pane(service, asked, folder).await;
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
+        });
+    }
+
+    /// Do `action` on the shown run, in the background. Selecting something
+    /// else meanwhile does not change what it is done on.
+    ///
+    /// Ignored while [`Self::workflow_actions_blocked`] and when the run does
+    /// not allow it.
+    /// A refusal is shown in
+    /// [`action_error`](crate::workflow_pane::WorkflowPane::action_error).
+    ///
+    /// Only for what a person pressed; see the module docs.
+    ///
+    /// # Arguments
+    ///
+    /// * `action` - what to do; a decision names its step and the attempt that
+    ///   was shown.
+    pub fn request_workflow_action(&mut self, action: WorkflowPaneAction) {
+        if self.workflow_actions_blocked() {
+            return;
+        }
+        let Some(view) = self.workflow_pane.run.as_ref() else {
+            return;
+        };
+        if !view.allows(&action) {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            tracing::error!("a workflow action was requested outside the runtime");
+            return;
+        };
+        let run = &view.report.run;
+        let (run_id, run_session) = (run.id.clone(), run.run_session_id.clone());
+        let note = match &action {
+            WorkflowPaneAction::Approve { note, .. } | WorkflowPaneAction::Reject { note, .. } => {
+                Some(note.clone())
+            }
+            WorkflowPaneAction::Cancel | WorkflowPaneAction::Resume => None,
+        };
+        // A live runner keeps the run, and the session that shows it.
+        let continues =
+            action != WorkflowPaneAction::Cancel && view.report.status != DisplayStatus::Running;
+        // The service has the folder that is focused now, not the one that
+        // was when the view was read.
+        let service = self.workflow_service();
+        let task = runtime.spawn(act(
+            service,
+            run_id.clone(),
+            run.working_dir.clone(),
+            action,
+        ));
+        self.workflow_pane.action_error = None;
+        self.workflow_pane.action = Some(RunningAction {
+            run_id,
+            run_session,
+            viewer: self.session.session_id.clone().unwrap_or_default(),
+            continues,
+            run_ended: false,
+            note,
+            task,
+        });
+    }
+
+    /// Whether an action of the workflow pane runs, or its result is not
+    /// adopted yet. See [`Self::workflow_actions_blocked`] for whether another
+    /// can start.
+    #[must_use]
+    pub fn workflow_action_running(&self) -> bool {
+        self.workflow_pane.action.is_some()
+    }
+
+    /// Whether the shown run takes no action now: one runs, or the run is
+    /// still shown as it was before the last one. Buttons are disabled
+    /// meanwhile, so that a second click does not act on an old view.
+    #[must_use]
+    pub fn workflow_actions_blocked(&self) -> bool {
+        self.workflow_action_running() || self.workflow_pane.is_outdated()
+    }
+
+    /// Adopt the result of a finished action of the workflow pane: follow a
+    /// run that continues here, show a refusal, and read the run again.
+    ///
+    /// Called from the housekeeping pass, also while the pane is hidden.
+    pub(crate) async fn poll_workflow_action(&mut self) {
+        let finished = |action: &mut RunningAction| action.task.is_finished();
+        let Some(action) = self.workflow_pane.action.take_if(finished) else {
+            return;
+        };
+        self.workflow_pane.read_again = true;
+        self.workflow_pane.ended_action = Some(EndedAction {
+            run_id: action.run_id.clone(),
+            read_since: false,
+        });
+        let result = match action.task.await {
+            Ok(result) => result.map_err(|e| e.to_string()),
+            Err(e) => {
+                tracing::error!(run = %action.run_id, error = %e, "a workflow action died");
+                Err("The action stopped unexpectedly. The run may have changed.".to_string())
+            }
+        };
+        let selected = self.workflow_pane.selected_run.as_deref() == Some(&*action.run_id);
+        let text = match result {
+            Ok((text, result)) => {
+                match result {
+                    ActionResult::Done => {}
+                    // Its last event is handled, so nothing would remove the link.
+                    ActionResult::Continued(..) if action.run_ended => {}
+                    ActionResult::Continued(handle, run) => {
+                        let service = self.workflow_service();
+                        self.link_workflow_run(service, handle, *run, &action.viewer);
+                    }
+                    ActionResult::Stopped => self.forget_workflow_run(&action.run_session),
+                }
+                // Another note can have been typed since.
+                if selected && action.note.as_ref() == Some(&self.workflow_pane.note) {
+                    self.workflow_pane.note.clear();
+                }
+                text
+            }
+            Err(e) => {
+                if selected {
+                    self.workflow_pane.action_error = Some(e.clone());
+                }
+                e
+            }
+        };
+        self.push_log_no_agent(LogLevel::Info, format!("workflow: {text}"));
+    }
+
+    /// Focus the session of a step. A failure is shown in
+    /// [`action_error`](crate::workflow_pane::WorkflowPane::action_error).
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of one of the step's attempts.
+    pub fn open_workflow_step_session(&mut self, session_id: &str) {
+        if let Err(e) = self.switch_to_session(session_id) {
+            self.workflow_pane.action_error = Some(e);
+        }
+    }
+}
+
+/// Do `action` on the run `id`, which works in `run_folder`.
+///
+/// # Returns
+///
+/// A line about what was done, and what the app has to do about it.
+async fn act(
+    service: WorkflowService,
+    id: String,
+    run_folder: String,
+    action: WorkflowPaneAction,
+) -> Result<(String, ActionResult), WorkflowError> {
+    let service = Arc::new(service);
+    let folder = run_folder.clone();
+    // `cancel` has no such check of its own.
+    if !blocking(&service, move |service| service.owns_folder(&folder)).await? {
+        return Err(WorkflowError::Refused(format!(
+            "This run belongs to {run_folder}. Here it can only be viewed."
+        )));
+    }
+    let (step, attempt, approve, note) = match action {
+        WorkflowPaneAction::Approve {
+            step,
+            attempt,
+            note,
+        } => (step, attempt, true, note),
+        WorkflowPaneAction::Reject {
+            step,
+            attempt,
+            note,
+        } => (step, attempt, false, note),
+        WorkflowPaneAction::Cancel => return cancel(&service, &id).await,
+        WorkflowPaneAction::Resume => {
+            let handle = service.resume(&id, PromptMode::Ask).await?;
+            let text = format!("run `{id}` continues here");
+            return Ok((text, continued(&service, handle).await));
+        }
+    };
+    let decided = service
+        .decide(
+            &id,
+            Some(&step),
+            Some(attempt),
+            approve,
+            &note,
+            PromptMode::Ask,
+        )
+        .await?;
+    let done = if approve { "approved" } else { "rejected" };
+    let text = format!("{done} step `{step}` of run `{id}`");
+    let result = match decided {
+        Decided::Continued(handle) => continued(&service, handle).await,
+        Decided::NeedsResume => ActionResult::Done,
+        // The runner can be in another process, whose events do not reach
+        // this app.
+        Decided::Stored => match service.status(Some(&id)).await {
+            Ok(report) => match report.status {
+                DisplayStatus::Running | DisplayStatus::Waiting => ActionResult::Done,
+                DisplayStatus::Interrupted
+                | DisplayStatus::Completed
+                | DisplayStatus::Failed
+                | DisplayStatus::Cancelled => ActionResult::Stopped,
+            },
+            // The decision is stored all the same.
+            Err(e) => {
+                tracing::warn!(run = %id, error = %e, "cannot read a decided workflow run");
+                ActionResult::Done
+            }
+        },
+    };
+    Ok((text, result))
+}
+
+/// Cancel the run `id`.
+async fn cancel(
+    service: &WorkflowService,
+    id: &str,
+) -> Result<(String, ActionResult), WorkflowError> {
+    match service.cancel(id).await? {
+        CancelOutcome::Requested => Ok((format!("asked run `{id}` to stop"), ActionResult::Done)),
+        CancelOutcome::Cancelled => Ok((format!("cancelled run `{id}`"), ActionResult::Stopped)),
+        CancelOutcome::AlreadyEnded => {
+            let why = format!("run `{id}` has already ended");
+            Err(WorkflowError::Refused(why))
+        }
+    }
+}
+
+/// What is needed to follow the run of `handle`. Read here, so that the app
+/// need not wait for storage.
+async fn continued(service: &WorkflowService, handle: RunHandle) -> ActionResult {
+    match service.status(Some(&handle.run_id)).await {
+        Ok(report) => ActionResult::Continued(handle, Box::new(report.run)),
+        Err(e) => {
+            // The run goes on, and its events lead to the session that
+            // started it.
+            tracing::warn!(run = %handle.run_id, error = %e, "cannot follow a workflow run");
+            ActionResult::Done
+        }
+    }
+}
+
+/// Read the list of runs and the run `asked` for, and build its view.
+async fn read_pane(service: WorkflowService, asked: Option<String>, folder: PathBuf) -> PaneRead {
+    let service = Arc::new(service);
+    let runs = service.run_heads(LISTED_RUNS).await;
+    let runs = runs.map_err(|e| e.to_string());
+    let run = match (&runs, &asked) {
+        // The newest run of the folder is chosen from the list.
+        (Err(e), None) => Err(e.clone()),
+        // One damaged run in the list must not hide the run asked for.
+        (Ok(_) | Err(_), _) => {
+            let listed = runs.as_deref().unwrap_or_default();
+            let run = read_run(&service, asked.as_deref(), listed).await;
+            run.map_err(|e| e.to_string())
+        }
+    };
+    PaneRead {
+        asked,
+        folder,
+        runs,
+        run,
+    }
+}
+
+/// Read the run `asked` for, or without one the newest run of the service's
+/// folder. `Ok(None)` when that folder has no run.
+async fn read_run(
+    service: &Arc<WorkflowService>,
+    asked: Option<&str>,
+    runs: &[RunHead],
+) -> Result<Option<RunView>, WorkflowError> {
+    let report = match asked {
+        Some(run) => service.status(Some(run)).await?,
+        None => {
+            // `status(None)` compares the folder as stored, so a run stored
+            // with another spelling of it is found only among the newest.
+            let folders: Vec<String> = runs.iter().map(|run| run.working_dir.clone()).collect();
+            let newest = blocking(service, move |service| {
+                folders
+                    .iter()
+                    .position(|folder| service.owns_folder(folder))
+            })
+            .await?;
+            let newest = newest.and_then(|at| runs.get(at));
+            match service.status(newest.map(|run| run.id.as_str())).await {
+                Ok(report) => report,
+                // Without a run named, this only says that there is none.
+                Err(WorkflowError::Refused(_)) if newest.is_none() => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+    };
+    let view = blocking(service, move |service| {
+        let own_folder = service.owns_folder(&report.run.working_dir);
+        RunView::new(report, own_folder)
+    });
+    Ok(Some(view.await?))
+}
+
+/// Run `work`, which resolves paths or arranges a graph, where it may block.
+async fn blocking<T: Send + 'static>(
+    service: &Arc<WorkflowService>,
+    work: impl FnOnce(&WorkflowService) -> T + Send + 'static,
+) -> Result<T, WorkflowError> {
+    let service = Arc::clone(service);
+    tokio::task::spawn_blocking(move || work(&service))
+        .await
+        .map_err(|e| WorkflowError::Internal(e.into()))
+}

@@ -1,7 +1,7 @@
 //! UI-01 (owner decision O-04): every way of issuing a slash command follows
 //! one rule while a turn runs. `/quit`, `/exit`, `/cancel` and, since spec
 //! `driftwatch` FR-022, `/drift off` run at once, and so does
-//! `/workflow cancel`; every other command is
+//! `/workflow cancel` and `/workflow view`; every other command is
 //! queued for the next turn boundary. `test_drift_command.rs` covers what
 //! `/drift off` does mid-turn.
 
@@ -32,6 +32,8 @@ fn test_slash_runs_mid_turn_names_only_the_commands_that_cannot_wait() {
         "drift off",
         "/workflow cancel",
         "/workflow  CANCEL 1a2b",
+        "/workflow view",
+        "/workflow  VIEW 1a2b",
     ] {
         assert!(slash_runs_mid_turn(line), "{line} must run mid-turn");
     }
@@ -54,6 +56,8 @@ fn test_slash_runs_mid_turn_names_only_the_commands_that_cannot_wait() {
         "/workflow approve 1a2b",
         "/workflow resume 1a2b",
         "/workflow cancelled",
+        "/workflow viewer",
+        "/workflow run view",
     ] {
         assert!(!slash_runs_mid_turn(line), "{line} must queue mid-turn");
     }

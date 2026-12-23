@@ -87,3 +87,40 @@ pub fn holds_keyboard(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Controls>(record_id()))
         .is_some_and(|record| record.ids.contains(&focused))
 }
+
+/// Whether the focused widget can be dragged but not pressed, as the dividers
+/// between the panes.
+///
+/// craft-ui draws the dividers, so no panel can [`register`] them. They are Tab
+/// stops that the arrow keys move. `Enter` does nothing on them, and must not
+/// send the prompt's draft instead.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+///
+/// # Returns
+///
+/// `true` while such a widget has the focus.
+#[must_use]
+pub(crate) fn drag_only_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+        .is_some_and(|widget| widget.sense.senses_drag() && !widget.sense.senses_click())
+}
+
+/// Whether [`register`] was called for `id` in the frame being drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record.
+/// * `id` - the egui id of the control.
+///
+/// # Returns
+///
+/// `true` when the control was drawn in this frame and can hold the focus.
+pub(crate) fn registered_now(ctx: &egui::Context, id: Id) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+        .is_some_and(|record| record.frame == frame && record.ids.contains(&id))
+}

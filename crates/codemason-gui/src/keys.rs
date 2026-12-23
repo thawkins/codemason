@@ -523,9 +523,10 @@ pub enum Focus {
     /// the App and stays in the input for egui.
     Elsewhere,
     /// Another widget than the prompt has the keyboard and no modal is open:
-    /// a text field, or one of an inline question widget's controls (spec
-    /// `userquestion` FR-023). It keeps its typing and editing keys, and
-    /// Ctrl+C/Ctrl+X while a text field has a selection, as the prompt does;
+    /// a text field, one of an inline question widget's controls (spec
+    /// `userquestion` FR-023), or a divider between two panes. It keeps its
+    /// typing and editing keys, and Ctrl+C/Ctrl+X while a text field has a
+    /// selection, as the prompt does;
     /// Esc, function keys, PageUp/PageDown, the TUI Alt chords and
     /// Ctrl+C/Ctrl+X without a selection still reach the App.
     ///

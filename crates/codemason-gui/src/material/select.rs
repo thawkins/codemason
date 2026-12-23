@@ -23,7 +23,9 @@ use egui::{CornerRadius, Id, Rect, Response, Role, Sense, Stroke, StrokeKind, Ve
 
 use super::menu::{menu_frame, menu_item, menu_item_selected};
 use super::text_field::HEIGHT;
-use super::{content_colour, icon_galley, paint_focus_ring, paint_state_layer, text_galley};
+use super::{
+    content_colour, elided_galley, icon_galley, paint_focus_ring, paint_state_layer, text_galley,
+};
 use crate::icons::Icon;
 use crate::metrics::radius;
 use crate::palette::{Palette, rgb};
@@ -110,6 +112,7 @@ pub fn select_sized(
         None
     };
     let menu_id = id.with("menu");
+    let mut chosen_by_key = false;
     let shown = egui::Popup::menu(&response)
         .id(menu_id)
         .open_memory(open)
@@ -123,12 +126,22 @@ pub fn select_sized(
                 } else {
                     menu_item(ui, palette, None, option, None)
                 };
+                // In a panel, `Enter` on an option must not also send the draft.
+                crate::panels::keyboard_owner::register(ui.ctx(), item.id);
                 if item.clicked() {
                     clicked = Some(index);
+                    chosen_by_key |= item.has_focus();
+                    // Only a click of the pointer closes the menu by itself.
+                    ui.close();
                 }
             }
             clicked
         });
+    if chosen_by_key {
+        // The option that had the keyboard is gone. The field takes it back, or
+        // the next `Enter` would go to whatever listens to the whole window.
+        response.request_focus();
+    }
     let chosen = options.get(*selected).copied().unwrap_or_default();
     // A screen reader announces the chosen option as the field's value, not as
     // a selection state, and is told whether the menu is open.
@@ -204,19 +217,19 @@ fn paint_field(
     ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
     ui.painter().galley(pos, small, label_colour);
     let chevron = icon_galley(ui, Icon::ChevronDown, CHEVRON_SIZE, label_colour);
+    let chevron_left = rect.right() - PADDING - chevron.size().x;
     ui.painter().galley(
-        egui::pos2(
-            rect.right() - PADDING - chevron.size().x,
-            rect.center().y - chevron.size().y / 2.0,
-        ),
+        egui::pos2(chevron_left, rect.center().y - chevron.size().y / 2.0),
         chevron,
         label_colour,
     );
-    let value = text_galley(
+    // A value too long for the field is cut before the chevron.
+    let value = elided_galley(
         ui,
         chosen,
         egui::FontId::proportional(VALUE_SIZE),
         on_surface,
+        chevron_left - LABEL_GAP - (rect.left() + PADDING),
     );
     ui.painter().galley(
         egui::pos2(
