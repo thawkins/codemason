@@ -212,6 +212,13 @@ async fn a_manual_run_of_an_unknown_or_switched_off_job_is_refused() {
     let app = router(state_with_jobs("tok", &config));
     let disabled = send(&app, "POST", "/automation/on-issue/run").await;
     assert_eq!(disabled.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    // Without an `automation` block the service is switched off too.
+    let app = router(state_with_jobs("tok", &Config::default()));
+    let absent = send(&app, "POST", "/automation/on-issue/run").await;
+    assert_eq!(absent.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let webhook = post_auto(&app, "on-issue", "Bearer any").await;
+    assert_eq!(webhook.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

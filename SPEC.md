@@ -7282,7 +7282,8 @@ trait.
 ### 19D.1 Kinds and defaults
 
 `ExecutionBackendKind` covers `local`, `docker`, `podman`, and `remote`. With no
-`execution_backend` key configured (or an unknown value) the effective kind
+`execution_backend` key configured (or a value that is neither a kind nor the id
+of a `backends` entry, which is warned about, see 19D.6) the effective kind
 resolves to `local`, the host adapter that runs the tool exactly as before
 (FR-019). `local` is a thin pass-through, so selecting it is behaviour-preserving.
 
@@ -7472,7 +7473,11 @@ so the user sees the reasoning.
 
 ### 19D.6 Configuration
 
-The `execution_backend` key accepts a bare label or an inline descriptor, and the
+The `execution_backend` key accepts a bare kind label, the id of a `backends`
+entry (a string, or an object with no `kind`) or an inline descriptor. A value
+that names none of these resolves to `local` and is reported by
+`Config::unknown_execution_backend_warning`: a log warning at startup in every
+mode, a `[warn]` status line in the app and a banner in the `/backend` panel. The
 `backends` array declares the registry entries the switcher (T-005) and the
 container backend read. See §5.2 / `docs/howtos/config.md` §7.36.
 
@@ -7591,7 +7596,10 @@ the commands call a job an automation. It uses the schedule grammar of cron
 
 A job is declared under the `automation` block in the user-global `codemason.json`
 (`crates/codemason-config/src/automation.rs`, `AutomationConfig`); a project config
-may not set it. Each `AutomationDefinition` carries an id, an agent, a prompt
+may not set it. The service is off when the block is absent or sets
+`enabled: false`; a block that omits `enabled` is on (`Config::automation_enabled`).
+While it is off no job runs, a manual start is refused, a webhook is answered like an
+unknown id and the lists show no next time. Each `AutomationDefinition` carries an id, an agent, a prompt
 template (`{{payload}}` is the webhook body), a trigger, a backend, an optional
 `directory` and optional dispatch targets:
 
@@ -7626,7 +7634,8 @@ the engine once its port is bound, because a claimed time is used up even if the
 process then ends. The shell command builds an engine that never ticks.
 
 A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
-starts each due job. Two tables hold the state (`codemason-storage`,
+starts each due job. While the config has no jobs, a tick only reads the config and
+leaves the database alone. Two tables hold the state (`codemason-storage`,
 `storage/scheduled.rs`, schema version 29):
 
 | Table | Holds |
@@ -7694,7 +7703,10 @@ the job's folder, or that of the process when the folder has no
 limit of background agents (`experimental.background_agent_timeout`) applies, their
 number limit does not.
 
-**Backend (FR-033).** The selected descriptor is a per-session override
+**Backend (FR-033).** `backend` names a kind or the id of a `backends` entry and is
+looked up as `execution_backend` is (19D.6), except that a value that names nothing
+usable ends the run as `error` instead of falling back to the host. Without it the
+run works on the host (`local`). The selected descriptor is a per-session override
 (`scheduled/backend.rs`, `register_session_backend`), installed before the agent
 starts. The session loop applies it (`apply_session_backend_override` in
 `crates/codemason-agent/src/session/loop_steps.rs` and `remote_dispatch.rs`), so a

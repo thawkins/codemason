@@ -129,6 +129,15 @@ async fn work(
     if !crate::agent::agent_exists(agent, &config, folder) && !is_acp_agent(processor, agent) {
         return Ending::Failed(format!("there is no agent `{agent}`"));
     }
+    // The session would fall back to the host for a kind it does not know.
+    let descriptor = backend_descriptor(&config, &job.backend);
+    if descriptor.kind_parsed().is_none() {
+        return Ending::Failed(format!(
+            "backend `{}` is not local, docker, podman, remote or the id of a usable `backends` \
+             entry",
+            job.backend
+        ));
+    }
     let max_steps = agent_max_steps(processor, &config, agent, folder);
     let Some(manager) = processor.agent_manager.get() else {
         return Ending::Failed("sub-agents are not available".to_string());
@@ -140,7 +149,6 @@ async fn work(
     };
     run.session_id = Some(session.clone());
 
-    let descriptor = backend_descriptor(&config, &job.backend);
     *backend = Some(SessionBackendGuard::install(&session, descriptor));
     let parent = agent_parent(&run.id);
     let launched = async {

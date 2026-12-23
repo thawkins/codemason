@@ -810,6 +810,24 @@ async fn the_backend_setting_is_removed_on_every_way_out() {
     assert!(session_backend_override(&task.child_session_id).is_none());
 }
 
+#[tokio::test]
+async fn an_unusable_backend_fails_the_run_instead_of_using_the_host() {
+    let backends = r#"{ "backends": [{ "id": "broken", "kind": "dockerr" }] }"#;
+    for backend in ["podmann", "broken", ""] {
+        let script = Script::replying();
+        let mut job = definition("job");
+        job.backend = Some(backend.to_string());
+        let f = fixture_in(config_with(vec![job]), Some(&script), backends);
+
+        let finished = f.engine.run_to_end("job", f.path()).await.expect("run");
+
+        assert_eq!(finished.run.outcome, Some(RunOutcome::Error), "{backend}");
+        let detail = finished.run.detail.unwrap_or_default();
+        assert!(detail.contains(&format!("backend `{backend}`")), "{detail}");
+        assert!(script.requests().is_empty(), "{backend}: no agent started");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Session, prompt and history
 // ---------------------------------------------------------------------------

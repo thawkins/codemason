@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_config::{AutomationConfig, AutomationDefinition, DispatchTarget};
+use codemason_config::{AutomationConfig, AutomationDefinition, Config, DispatchTarget};
 use codemason_types::JobSource;
 use codemason_types::cron::CronSchedule;
 
@@ -14,8 +14,19 @@ use codemason_types::cron::CronSchedule;
 pub enum ConfigSource {
     /// The config files as they are now, so an edit applies to the next start.
     Live,
-    /// The config the process was started with.
+    /// The config the process was started with, as [`service_config`] gives it.
     Fixed(AutomationConfig),
+}
+
+/// The `automation` block of `config` as an engine uses it: without the block
+/// the service is switched off, whereas the defaults of
+/// [`Config::automation_config`] have it on.
+#[must_use]
+pub fn service_config(config: &Config) -> AutomationConfig {
+    AutomationConfig {
+        enabled: config.automation_enabled(),
+        ..config.automation_config()
+    }
 }
 
 /// One job, ready to run.

@@ -116,6 +116,11 @@ fn set_automation(app: &App, enabled: bool) {
         ],
         ..Default::default()
     });
+    set_config(app, config);
+}
+
+/// Make `config` the processor's cached config.
+fn set_config(app: &App, config: codemason_config::Config) {
     *app.session_processor.cached_config.lock() =
         Some(codemason_agent::session::processor::CachedConfig {
             config: Arc::new(config),
@@ -162,6 +167,15 @@ fn runs(app: &App) -> Vec<codemason_types::ScheduledRun> {
     runs.expect("list runs")
 }
 
+/// Waits until the job `launch` has started.
+async fn wait_for_a_run(app: &App) {
+    let since = std::time::Instant::now();
+    while runs(app).is_empty() {
+        assert!(since.elapsed() < Duration::from_secs(10), "no run started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
 async fn the_engine_starts_with_the_app() {
@@ -173,11 +187,7 @@ async fn the_engine_starts_with_the_app() {
     app.start_background_services();
 
     assert!(app.job_engine_handle.is_some(), "the engine runs");
-    let since = std::time::Instant::now();
-    while runs(&app).is_empty() {
-        assert!(since.elapsed() < Duration::from_secs(10), "no run started");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    wait_for_a_run(&app).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -192,6 +202,66 @@ async fn a_switched_off_service_starts_no_run() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
     assert_eq!(runs(&app), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_services_skip_automation_without_a_block() {
+    let env = scratch_env("auto-absent");
+    let mut app = offline_app();
+    set_config(&app, codemason_config::Config::default());
+    // The first thing a tick does with the database is to close such a run.
+    let abandoned = codemason_types::ScheduledRun::start(
+        "abandoned".to_string(),
+        codemason_types::JobSource::Config,
+        "launch".to_string(),
+        "/nowhere".to_string(),
+        codemason_types::RunTrigger::Schedule,
+        "local".to_string(),
+    );
+    let gone = codemason_storage::RunOwner {
+        token: "gone",
+        now_ms: 0,
+        stale_before_ms: 0,
+    };
+    let recorded = app.storage.start_scheduled_run(&abandoned, gone);
+    assert!(recorded.expect("record a run"));
+
+    app.start_background_services();
+    assert!(app.job_engine_handle.is_some(), "it waits for a block");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    let runs = runs(&app);
+    assert_eq!(runs.len(), 1, "no `automation` block means no run");
+    assert!(!runs[0].is_terminal(), "and no access to the database");
+    let refused = app.job_engine.run_manual("launch", &env.dir).await;
+    assert!(
+        matches!(
+            refused,
+            Err(codemason_agent::scheduled::StartError::Disabled)
+        ),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_services_start_automation_when_enabled_is_omitted() {
+    let _env = scratch_env("auto-omitted");
+    let mut app = offline_app();
+    let config = serde_json::from_str(
+        r#"{ "automation": { "automations": [{
+            "id": "launch", "prompt": "p",
+            "trigger": { "kind": "schedule", "schedule": "at 2020-01-01T00:00:00Z" }
+        }] } }"#,
+    )
+    .expect("parse config");
+    set_config(&app, config);
+
+    app.start_background_services();
+
+    // A present block is on unless it sets `enabled: false`.
+    wait_for_a_run(&app).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -254,6 +324,32 @@ async fn test_run_startup_removes_stale_pasted_image_files() {
         "a pasted image older than a day is removed"
     );
     assert!(fresh.exists(), "a recent pasted image is kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_run_startup_warns_about_an_unknown_execution_backend() {
+    let env = scratch_env("backend");
+    std::fs::write(
+        env.dir.join("config/codemason/codemason.json"),
+        r#"{"connectors":{"enabled":false},"execution_backend":"dockerr"}"#,
+    )
+    .expect("scratch config");
+    let mut app = offline_app();
+
+    app.run_startup(
+        &StartupSession::New,
+        Vec::new(),
+        codemason_agent::StartupTimings::new(),
+    )
+    .await;
+
+    // `[warn]` keeps the line up until the setting is fixed.
+    assert!(
+        app.status.starts_with("[warn] execution_backend `dockerr`"),
+        "{}",
+        app.status
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

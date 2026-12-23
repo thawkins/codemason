@@ -48,6 +48,8 @@
   one that starts with `~/`. The run uses the config of that folder, if it has one.
 - `/automation runs`, `cdmn automation runs` and the HTTP run list give the reason
   of a failed or skipped run.
+- Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
+  spaces is refused, and reopening the dialog starts from an empty field.
 
 ### Changed
 
@@ -127,6 +129,18 @@
 - A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
   or repeat that time. A skipped time now runs one hour later and a repeated one at
   the earlier. This applies to `/cron` too.
+- An automation's `backend` accepts the id of a `backends` entry too. A value that
+  matches nothing fails the run and says so in the history; such a run used to
+  work on the host, with no warning.
+- `execution_backend` accepts the id of a `backends` entry, as the docs said.
+  Such a config used to run tools on the host instead of in that sandbox, with
+  no warning. A value that matches nothing still runs them on the host, but now
+  warns at startup and in the `/backend` panel, and `/backend local` replaces it.
+- Without an `automation` block in the config the automation service is off: no
+  automation starts, also not by hand or by webhook, and the background check for
+  due ones leaves the database alone. The docs now agree on the switch: a block
+  that is present is on unless it sets `enabled: false`; several pages wrongly
+  said it needed `enabled: true`.
 - An automation scheduled once (`at <time>`) started again on every scheduler
   tick after its time had passed, 30 seconds apart by default, and again after
   each restart. It now runs once.
@@ -248,6 +262,9 @@
 - The theme editor's GUI tests failed now and then on a busy machine, when a
   background pass of the window fell due in the last redraw they allowed. They now
   allow for it.
+- Two `/osinfo` tests failed now and then on Windows, where the boot time is
+  worked out from the uptime and can differ by a second between two readings.
+  They now allow for that second.
 
 ### Removed
 

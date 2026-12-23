@@ -40,11 +40,18 @@ fn codemason_with_config(root: &Path, json: &str, args: &[&str]) -> Output {
 
 #[test]
 fn test_cli_config_flag_automation_run_reads_config_file() {
-    // A reload of the default config yields an enabled service with no
-    // definitions, which refuses with "no enabled automation". Disabling the
-    // service in the `--config` file must instead hit the service-disabled
-    // refusal, which only the startup config can produce.
+    // A reload of the default config yields an enabled service without this
+    // job, which refuses with "no enabled automation". Disabling the service in
+    // the `--config` file must instead hit the service-disabled refusal, which
+    // only the startup config can produce.
     let dir = scratch();
+    let user_config = dir.path().join("config/codemason");
+    std::fs::create_dir_all(&user_config).expect("user config dir");
+    std::fs::write(
+        user_config.join("codemason.json"),
+        r#"{ "automation": { "automations": [] } }"#,
+    )
+    .expect("user config");
     let out = codemason_with_config(
         dir.path(),
         r#"{ "automation": { "enabled": false, "automations": [
@@ -57,6 +64,18 @@ fn test_cli_config_flag_automation_run_reads_config_file() {
     assert!(
         stderr.contains("the automation service is disabled"),
         "expected the --config service state to be consulted; stderr: {stderr}"
+    );
+}
+
+#[test]
+fn test_cli_config_flag_automation_run_without_a_block_is_refused_as_disabled() {
+    let dir = scratch();
+    let out = codemason_with_config(dir.path(), "{}", &["automation", "run", "nightly"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("the automation service is disabled"),
+        "{stderr}"
     );
 }
 

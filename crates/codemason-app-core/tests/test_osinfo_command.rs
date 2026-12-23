@@ -59,6 +59,46 @@ fn is_volatile(line: &str) -> bool {
         || line.contains("Frequency")
 }
 
+/// Assert that two `os_info` reports, collected one after the other, say the
+/// same (FR-018).
+///
+/// Every non-volatile line must match exactly, except that the boot times may
+/// be one second apart: Windows has no fixed boot time to read, so `sysinfo`
+/// works it out as now minus uptime and cuts it to whole seconds, and two
+/// collections can fall on either side of a second (CI: run 51245263755,
+/// `04:13:58Z` vs `04:13:57Z`).
+fn assert_same_report(slash: &str, tool: &str, context: &str) {
+    let (slash_lines, slash_boot) = stable_parts(slash);
+    let (tool_lines, tool_boot) = stable_parts(tool);
+    assert_eq!(slash_lines, tool_lines, "{context}");
+    let boot_times_agree = match (slash_boot, tool_boot) {
+        (Some(slash), Some(tool)) => slash.abs_diff(tool) <= 1,
+        (slash, tool) => slash == tool,
+    };
+    assert!(
+        boot_times_agree,
+        "{context}: boot times {slash_boot:?} and {tool_boot:?} (Unix seconds)"
+    );
+}
+
+/// The non-volatile lines of a report, and its boot time in Unix seconds. A
+/// boot time that is no timestamp (`unknown`) stays among the lines.
+fn stable_parts(report: &str) -> (BTreeSet<String>, Option<i64>) {
+    let mut boot = None;
+    let lines = normalise(report)
+        .into_iter()
+        .filter(|line| !is_volatile(line))
+        .filter(|line| {
+            let time = line
+                .strip_prefix("* **Boot Time (UTC)**: ")
+                .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok());
+            boot = boot.or(time.map(|time| time.timestamp()));
+            time.is_none()
+        })
+        .collect();
+    (lines, boot)
+}
+
 /// Acquire the binary-wide env lock and pin the process cwd to a fresh
 /// tempdir for the guard's lifetime, restoring the previous cwd on drop.
 ///
@@ -240,18 +280,10 @@ async fn test_osinfo_show_matches_tool_renderer() {
     let tool_info = codemason_agent::tool::os_info::OsInfo::collect();
     let tool_report = codemason_agent::tool::os_info::render_text(&tool_info);
 
-    let slash_lines: BTreeSet<String> = normalise(body)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-    let tool_lines: BTreeSet<String> = normalise(&tool_report)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-
-    assert_eq!(
-        slash_lines, tool_lines,
-        "`/osinfo show` must render exactly the `os_info` text output (FR-018)"
+    assert_same_report(
+        body,
+        &tool_report,
+        "`/osinfo show` must render exactly the `os_info` text output (FR-018)",
     );
 }
 
@@ -280,18 +312,39 @@ async fn test_osinfo_show_no_probe_matches_process_free_tool_renderer() {
     let tool_info = codemason_agent::tool::os_info::OsInfo::collect_with_probe(false);
     let tool_report = codemason_agent::tool::os_info::render_text(&tool_info);
 
-    let slash_lines: BTreeSet<String> = normalise(body)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-    let tool_lines: BTreeSet<String> = normalise(&tool_report)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
+    assert_same_report(
+        body,
+        &tool_report,
+        "`/osinfo show --no-probe` must render the process-free `os_info` output (FR-018)",
+    );
+}
 
-    assert_eq!(
-        slash_lines, tool_lines,
-        "`/osinfo show --no-probe` must render the process-free `os_info` output (FR-018)"
+#[test]
+fn test_osinfo_comparison_allows_one_second_of_boot_time_drift() {
+    assert_same_report(
+        "* **Name**: Windows\n* **Boot Time (UTC)**: 2026-12-23T04:13:58Z",
+        "- **Name**: Windows\n- **Boot Time (UTC)**: 2026-12-23T04:13:57Z",
+        "one second apart",
+    );
+}
+
+#[test]
+#[should_panic(expected = "boot times")]
+fn test_osinfo_comparison_rejects_a_different_boot_time() {
+    assert_same_report(
+        "* **Boot Time (UTC)**: 2026-12-23T04:13:59Z",
+        "- **Boot Time (UTC)**: 2026-12-23T04:13:57Z",
+        "two seconds apart",
+    );
+}
+
+#[test]
+#[should_panic(expected = "boot times")]
+fn test_osinfo_comparison_rejects_a_missing_boot_time() {
+    assert_same_report(
+        "* **Name**: Windows",
+        "- **Name**: Windows\n- **Boot Time (UTC)**: 2026-12-23T04:13:57Z",
+        "no boot time in the slash report",
     );
 }
 

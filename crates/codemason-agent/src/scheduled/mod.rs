@@ -46,7 +46,7 @@ use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
 
-pub use job::{ConfigSource, Job};
+pub use job::{ConfigSource, Job, service_config};
 
 /// A due time passes without a run once an engine that has the job switched off
 /// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
@@ -259,7 +259,8 @@ impl JobEngine {
     }
 
     /// Ends the runs of engines that are gone, then starts the jobs due at
-    /// `now`. What fails is logged and tried again at the next tick.
+    /// `now`. Does nothing while the config has no jobs. What fails is logged
+    /// and tried again at the next tick.
     #[doc(hidden)]
     pub async fn tick(self: &Arc<Self>, now: DateTime<Utc>) {
         self.tick_until(now, || false).await;
@@ -327,7 +328,7 @@ impl JobEngine {
     #[must_use]
     pub fn config(&self) -> AutomationConfig {
         match &self.source {
-            ConfigSource::Live => self.processor.load_config_cached().automation_config(),
+            ConfigSource::Live => service_config(&self.processor.load_config_cached()),
             ConfigSource::Fixed(config) => config.clone(),
         }
     }
@@ -468,6 +469,12 @@ impl JobEngine {
         now: DateTime<Utc>,
         stopped: impl Fn() -> bool + Send + Sync,
     ) {
+        let config = self.config();
+        // The loop also runs in an app whose user has no jobs, where it only
+        // waits for the config to change.
+        if config.automations.is_empty() {
+            return;
+        }
         let (token, stale) = (self.token.clone(), self.timing.stale);
         let closed = self
             .processor
@@ -476,7 +483,6 @@ impl JobEngine {
         if let Err(e) = closed {
             tracing::warn!(error = %e, "scheduled jobs: could not close interrupted runs");
         }
-        let config = self.config();
         let mut ids = HashSet::new();
         for def in &config.automations {
             if stopped() {

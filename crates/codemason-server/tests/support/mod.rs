@@ -29,7 +29,7 @@ use codemason_agent::Config;
 use codemason_agent::event::EventBus;
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
-use codemason_agent::scheduled::{ConfigSource, JobEngine};
+use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
@@ -42,7 +42,7 @@ use codemason_server::routes::AppState;
 pub fn job_engine(processor: &Arc<SessionProcessor>, config: &Config) -> Arc<JobEngine> {
     JobEngine::new(
         Arc::clone(processor),
-        ConfigSource::Fixed(config.automation_config()),
+        ConfigSource::Fixed(service_config(config)),
         env!("CARGO_MANIFEST_DIR").into(),
     )
 }

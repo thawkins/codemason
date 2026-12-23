@@ -3076,7 +3076,10 @@ set `automation`):
 }
 ```
 
-Set `"enabled": false` to switch off one job, or all of them on the block itself.
+The service is on when the block is present, unless it sets `enabled: false`; an
+absent block leaves it inert.
+
+Set `"enabled": false` on a job to switch off just that one.
 
 Good to know:
 

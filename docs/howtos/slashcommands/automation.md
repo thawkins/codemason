@@ -29,7 +29,7 @@ an environment variable to a URL of its choosing.
 ```jsonc
 {
   "automation": {
-    "enabled": true,           // false switches every job off
+    "enabled": true,           // master switch, on when omitted; no block leaves the service inert
     "run_history_cap": 500,    // run records kept per job
     "scheduler_tick_secs": 30, // how often due jobs are looked for
     "automations": [
@@ -39,7 +39,7 @@ an environment variable to a URL of its choosing.
         "prompt": "Triage {{payload}}", // {{payload}} is the webhook body
         "trigger": { "kind": "webhook" },
         "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET", // env var holding the webhook secret
-        "backend": "local",            // execution backend the run is confined to
+        "backend": "local",            // backend kind or `backends` id the run is confined to
         "dispatch": [                  // who is told when a run has ended
           { "kind": "slack", "url": "https://hooks.slack.com/...", "token_env": "SLACK_BOT_TOKEN" }
         ]
@@ -55,8 +55,12 @@ an environment variable to a URL of its choosing.
 }
 ```
 
-Without an `automation` block there are no jobs. If two jobs have the same id
-(upper and lower case count as the same), only the first is used.
+The service is on when the `automation` block is present, unless it sets
+`enabled: false`. Without the block it is inert: no job starts and no webhook is
+accepted.
+
+If two jobs have the same id (upper and lower case count as the same), only the
+first is used.
 
 Dispatch targets name the environment variable their credential is read from
 (`token_env`); the value is never stored in the config. Supported kinds

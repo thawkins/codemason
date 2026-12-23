@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use codemason_config::{BackendConfig, Config, ExecutionBackendKind};
+use codemason_config::{BackendConfig, Config};
 use parking_lot::Mutex;
 
 /// Process-wide map of `session id -> selected execution backend` for
@@ -63,29 +63,25 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
     Arc::new(cfg)
 }
 
-/// Resolve the descriptor for a backend label from the main config (FR-033).
+/// Resolve the descriptor for a job's backend from the main config (FR-033).
 ///
-/// A label that matches a registered `backends` entry by kind reuses that entry
-/// (so a `remote` run gets the URL/key and a container run gets its
-/// image/workspace). An unregistered label synthesises a descriptor that names
-/// only the kind, which a non-local run then fails to provision rather than
-/// falling back to the host (FR-031).
+/// A kind or the id of a `backends` entry selects the entry `execution_backend`
+/// would select ([`Config::backend_entry`]), so a `remote` run gets the URL/key
+/// and a container run gets its image/workspace. Any other label synthesises a
+/// descriptor that names only that kind. A docker, podman or remote run then
+/// fails to provision rather than falling back to the host (FR-031). An unknown
+/// kind does not parse, and the caller must refuse it: a config with such a
+/// descriptor resolves to `local`.
 #[must_use]
 pub fn backend_descriptor(config: &Config, label: &str) -> BackendConfig {
-    if let Some(kind) = ExecutionBackendKind::from_label(label) {
-        if let Some(entry) = config
-            .backends
-            .iter()
-            .find(|b| b.kind_parsed() == Some(kind))
-        {
-            return entry.clone();
-        }
-    }
-    BackendConfig {
-        id: label.to_string(),
-        kind: label.to_string(),
-        ..BackendConfig::default()
-    }
+    config
+        .backend_entry(label)
+        .cloned()
+        .unwrap_or_else(|| BackendConfig {
+            id: label.to_string(),
+            kind: label.to_string(),
+            ..BackendConfig::default()
+        })
 }
 
 /// A session's backend override, removed when dropped.

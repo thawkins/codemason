@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use codemason_agent::scheduled::{ConfigSource, JobStatus};
+use codemason_agent::scheduled::{ConfigSource, JobStatus, StartError};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::storage::Storage;
 use codemason_config::{AutomationConfig, AutomationDefinition, AutomationTriggerKind, Config};
@@ -468,6 +468,36 @@ async fn a_switched_off_job_has_no_upcoming_time() {
             assert_eq!(status.upcoming(), None, "{id}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock keeps the database busy
+async fn a_tick_without_jobs_leaves_the_database_alone() {
+    let world = World::new();
+    let absent = world.process(world.a.path(), ConfigSource::Live, Config::default());
+    let empty = world.live(world.a.path(), config_with(Vec::new()));
+
+    let busy = world.storage.conn_lock_for_test().expect("connection");
+    for (name, process) in [("no block", absent), ("no jobs", empty)] {
+        let tick = process.engine.tick(world.start);
+        let ticked = tokio::time::timeout(Duration::from_secs(2), tick).await;
+        assert!(ticked.is_ok(), "{name}: the tick waits for the database");
+    }
+    drop(busy);
+}
+
+#[tokio::test]
+async fn an_absent_block_refuses_a_manual_start() {
+    let world = World::new();
+    let process = world.process(world.a.path(), ConfigSource::Live, Config::default());
+    let refused = process.engine.run_manual("report", world.a.path()).await;
+    assert!(matches!(refused, Err(StartError::Disabled)), "{refused:?}");
+
+    // The app reads its config live, so a block that is added switches it on.
+    edit_config(&process, config_with(vec![job("report", "every 1h")]));
+    let started = process.engine.run_manual("report", world.a.path()).await;
+    started.expect("run");
+    assert_eq!(world.ended("report").await.len(), 1);
 }
 
 /// Two processes in one folder that differ only in the switch of the jobs.

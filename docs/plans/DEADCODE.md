@@ -137,16 +137,14 @@ Progress:
   `resolve_acp_agent` (superseded by `acp_agent_for`, which never falls back
   to `default_agent`), both `stores_mut`, `invalidate_compiled_caches` and
   `global_instructions_dir`. Kept `is_denied`, `is_inject_and_run`.
-  Owner decisions open:
-  - `has_unknown_execution_backend`: meant to let a caller warn about a
-    mistyped `execution_backend`; nothing shows that warning. Wire it up or
-    delete it.
-  - `automation_enabled`: SPEC.md and `docs/howtos/config.md` say automation
-    is off unless an `automation` block sets `enabled: true`, and this
-    function implements that. Production ignores it: `automation_config()`
-    defaults the switch to on (`automation.rs`). Harmless today (no block
-    means no automations), but spec and code disagree; decide which is right
-    before deleting the function.
+  Resolved, wired:
+  - `has_unknown_execution_backend`: a mistyped `execution_backend` is
+    reported at startup and in the `/backend` panel, and the id of a
+    `backends` entry is accepted as the docs said.
+  - `automation_enabled`: automation is on when an `automation` block is
+    present and does not set `enabled: false`. The scheduled job engine of the
+    app, `cdmn serve` and `cdmn automation` takes its switch from this
+    function, so no block means no job runs, and the docs say the same.
 - `codemason-storage`: done. Removed `ActivityLog::next_seq`,
   `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
   use `read_run`/`last_seq`), and the background-task writers

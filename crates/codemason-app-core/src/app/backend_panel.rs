@@ -28,6 +28,10 @@ use crate::app::state::{App, LogLevel};
 /// message again ([`App::clear_resolved_status`]).
 const BACKEND_NOT_SAVED: &str = "[warn] backend: switch not saved";
 
+/// How the startup status line for an unusable `execution_backend` begins
+/// (`Config::unknown_execution_backend_warning`); a saved switch clears it.
+const BACKEND_UNKNOWN: &str = "[warn] execution_backend";
+
 /// One row of the `/backend` panel - a registered backend and its health.
 #[derive(Debug, Clone)]
 pub struct BackendPanelRow {
@@ -68,6 +72,9 @@ pub struct BackendPanelState {
     pub rows: Vec<BackendPanelRow>,
     /// Block-cursor position within [`Self::rows`].
     pub cursor: usize,
+    /// The warning for an `execution_backend` value that names no usable
+    /// backend, shown above the rows.
+    pub warning: Option<String>,
 }
 
 impl BackendPanelState {
@@ -92,7 +99,11 @@ impl BackendPanelState {
             })
             .collect();
         let cursor = rows.iter().position(|row| row.active).unwrap_or(0);
-        Self { rows, cursor }
+        Self {
+            rows,
+            cursor,
+            warning: config.unknown_execution_backend_warning(),
+        }
     }
 
     /// The number of rows.
@@ -283,7 +294,9 @@ impl App {
         // now, not the cached value.
         let current = codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default();
         self.session.active_backend = current.effective_execution_backend().as_str().to_string();
-        if kind == self.session.active_backend {
+        // `local` standing in for an unusable value is still a real switch: it
+        // replaces that value in the file.
+        if kind == self.session.active_backend && !current.has_unknown_execution_backend() {
             self.append_assistant_text(&format!(
                 "From: /backend\n[i]  `{id}` is already the active execution backend."
             ));
@@ -296,6 +309,7 @@ impl App {
                 // A retry that now saves clears the warning the failed
                 // attempt left behind.
                 self.clear_resolved_status(BACKEND_NOT_SAVED);
+                self.clear_resolved_status(BACKEND_UNKNOWN);
                 self.append_assistant_text(&format!(
                     "From: /backend\n[ok] Active execution backend is now **{kind}** \
                      (`{id}`). The change applies to the next turn."

@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
-use codemason_agent::scheduled::{ConfigSource, JobEngine};
+use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
     event::EventBus,
@@ -896,6 +896,9 @@ fn load_and_apply_config(cli: &Cli, startup: &mut StartupTimings) -> Result<Conf
         config_paths = ?config.config_paths,
         "Configuration loaded successfully"
     );
+    if let Some(warning) = config.unknown_execution_backend_warning() {
+        tracing::warn!("{warning}");
+    }
     Ok(config)
 }
 
@@ -1168,7 +1171,7 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
         Some(Commands::Automation { args }) => {
             // Automation CLI parity surface (spec `openhands` T-016; FR-018):
             // lists automations and their run history, or runs one to its end.
-            let automation = ctx.config.read().await.automation_config();
+            let automation = service_config(&*ctx.config.read().await);
             cli::handle_automation_command(
                 &args,
                 ctx.session_processor,
@@ -2493,7 +2496,7 @@ async fn serve(
     // started below, once the port is bound.
     let job_engine = JobEngine::new(
         Arc::clone(&session_processor),
-        ConfigSource::Fixed(config.read().await.automation_config()),
+        ConfigSource::Fixed(service_config(&*config.read().await)),
         crate::working_dir(),
     );
     let orchestrator_registry = codemason_agent::orchestrator::AgentRegistry::new();

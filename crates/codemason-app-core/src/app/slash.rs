@@ -1433,7 +1433,7 @@ impl App {
                         format!("automation: run {id}"),
                     ),
                     Err(StartError::Disabled) => (
-                        "[warn] The automation service is disabled (`automation.enabled: false`)."
+                        "[warn] The automation service is disabled (no `automation` block, or `automation.enabled: false`)."
                             .to_string(),
                         "automation: disabled".to_string(),
                     ),

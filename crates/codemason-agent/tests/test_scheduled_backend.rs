@@ -101,6 +101,23 @@ fn backend_descriptor_reuses_a_registered_kind_entry() {
 }
 
 #[test]
+fn backend_descriptor_accepts_the_id_of_an_entry() {
+    let config: Config = serde_json::from_str(
+        r#"{ "backends": [
+            { "id": "box", "kind": "podman", "image": "img:1" },
+            { "id": "sandbox", "kind": "podman", "image": "img:2" }
+        ] }"#,
+    )
+    .expect("parse config");
+    // As `execution_backend` does (`Config::effective_backend_config`).
+    for label in ["sandbox", " Sandbox "] {
+        let resolved = backend_descriptor(&config, label);
+        assert_eq!(resolved.image.as_deref(), Some("img:2"), "{label}");
+        assert_eq!(resolved.kind, "podman", "{label}");
+    }
+}
+
+#[test]
 fn backend_descriptor_synthesises_an_unregistered_label() {
     let config = Config::default();
     let resolved = backend_descriptor(&config, "docker");
