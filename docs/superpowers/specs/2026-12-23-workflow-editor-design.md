@@ -1,6 +1,7 @@
 # Workflow editor (visual workflows, phase 3, first part)
 
-Status: approved 2026-12-23. Scope and order come from section 6.3 of
+Status: approved 2026-12-23, and changed the same day at the user's request: the
+transcript and the workflow are two tabs (see "Two tabs"). Scope and order come from section 6.3 of
 [VISUALWORKFLOW.md](../../plans/VISUALWORKFLOW.md). It builds on the live view,
 [2026-12-22-workflow-live-view-design.md](2026-12-22-workflow-live-view-design.md).
 
@@ -35,13 +36,14 @@ comes first. The other choices were proposed here and approved with this documen
 | Question | Choice | Not chosen |
 | --- | --- | --- |
 | How a file is changed | Find the edited value in the text and replace only that part, with a small scanner in `codemason-workflow` | Write the whole file again: reorders steps and adds `limits`. Keep the key order with a `serde_json` feature: still loses the formatting, and changes every crate. A JSON-editing crate: a new dependency for a few operations |
-| Where it lives | Its own pane in the centre, to the right of the chat, with both visible. It can be moved, widened or floated | A tab over the chat: hides the chat, and the chat pane would have to start accepting tabs, which changes it for everyone. Inside the Workflow pane: a run could not be watched while editing |
+| Where it lives | A `Workflow` tab beside a `Transcript` tab, in the place of the chat, chosen by the user. It holds the editor and the live view. It can be moved out to see both | A pane of its own to the right of the chat (the first choice): less room for the graph, and two places for the keyboard to be |
 | How it is drawn | The live view's `Scene`, cards and link routing, shared by both | A second canvas |
 
 ## Behaviour
 
 ```text
-+- Editor: build-and-review * -------------------------------------------+
++-[ Transcript ]-[ Workflow ]-------------------------------------------+
+| build-and-review *   ( Edit | Run )                            [Close] |
 | [Undo] [Redo] [Arrange] [Fit]                     2 problems [Save] [Run] |
 |-----------+--------------------------------------+-------------------|
 | + Agent   | [build]--done-->[test]               | Step   review     |
@@ -54,6 +56,31 @@ comes first. The other choices were proposed here and approved with this documen
 | > review !|                                      | ! needs a prompt  |
 +-----------+--------------------------------------+-------------------+
 ```
+
+### Two tabs
+
+- `Transcript` and `Workflow` are tabs of one group above the prompt, and both are
+  always there. The prompt stays visible below them.
+- `Alt+1` brings the transcript to the front and gives the prompt the keyboard.
+  `Alt+2` brings the workflow to the front and gives it the keyboard (`Cmd+1` and
+  `Cmd+2` on macOS). Both work from anywhere in the window except in a dialog, and
+  can be rebound. Choosing a tab with the mouse does the same.
+- The tab in front decides where typing goes. A press on the prompt gives the prompt
+  the keyboard while the workflow stays in front.
+- The Workflow tab shows the editor or a run, with a switch `Edit` | `Run`.
+  `/workflow edit` and `/workflow new` open `Edit`, `/workflow view` and starting a
+  run open `Run`, and each brings the tab to the front. Nothing else does, apart from
+  a question that needs an answer.
+- **With no active workflow** the middle of the view says `No active workflow`. On
+  `Run` that is when no run is in progress and none was opened; earlier runs can
+  still be chosen above it. On `Edit` it is when no file is open; the workflows to
+  open and the field for a new one are below the message.
+- `Close` closes the open file, not the tab, and asks first about unsaved changes.
+- The Workflow tab can be moved beside the transcript or floated. A layout saved
+  before this change gets the tab beside the transcript once; after that it stays
+  where the person puts it.
+
+### The editor
 
 **Opening.** `/workflow edit <name>`, `/workflow new <name>`, and `Edit Workflow` in
 the command palette, which offers the workflows found. `new` refuses a name that is
@@ -106,7 +133,7 @@ workflow with errors can be saved, but not run. Warnings do not block a run.
   is written. The editor shows the difference and offers `Overwrite`,
   `Load from disk` and `Cancel`.
 - A failed save keeps the changes and says why.
-- Closing the pane, opening another workflow and quitting the app ask first when there
+- Closing the file, opening another workflow and quitting the app ask first when there
   are unsaved changes: `Save`, `Discard`, `Cancel`.
 
 **Running**
@@ -118,7 +145,7 @@ workflow with errors can be saved, but not run. Warnings do not block a run.
   lists the same things, but only once it has started.)
 - What starts is exactly the text on screen. If the file changed on disk, it does
   not start, and the save question above is shown.
-- The run opens in the Workflow pane.
+- The run opens in the Workflow tab, on `Run`.
 
 File text is drawn literally, as in the live view: no Markdown, links or images.
 
@@ -129,7 +156,7 @@ File text is drawn literally, as in the live view: no Markdown, links or images.
 | `codemason-workflow` | `edit`: pure operations from a text to a new text. No I/O |
 | `codemason-agent` | Finding a file to edit, reading it with its path, creating and saving it with the conflict check |
 | `codemason-app-core` | The open document: text, saved text, undo, selection, problems, and `/workflow edit` and `new` |
-| `codemason-gui` | The editor pane, its dialogs, and the canvas shared with the live view |
+| `codemason-gui` | The Workflow tab with the editor and the live view, the dialogs, and the canvas shared with the live view |
 
 **Safety net for edits.** Each operation also makes its change on the parsed
 `Workflow`. The new text must parse to exactly that value; if not, the edit is

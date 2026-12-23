@@ -317,6 +317,18 @@ pub fn exit_port(ui: &mut egui::Ui, palette: &Palette, rect: Rect, exit: &str) -
 - [ ] **Step 4: Implement the pane:** top row, palette, step list, canvas, and a placeholder region for the settings. The step list is one Tab stop, as in the live view; `Alt` with an arrow key moves the selected card by 20 points. `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+Y` and `Ctrl+S` (`Cmd` on macOS) are taken before the text fields and the window see them, only while the editor has the keyboard. In a narrow pane the regions are stacked and scroll.
 - [ ] **Step 5: Run** both files. Expected: PASS. **Commit** `feat: a pane to edit workflows`
 
+### Task 12: Transcript and Workflow tabs
+
+Built after Task 8 and before Task 9. Replaces the placement of Task 8 (`PaneId::WorkflowEditor`, right of the chat). See "Two tabs" in the spec.
+
+**Files:** Modify `dock.rs`, `shell.rs`, `keys.rs`, `panels/workflow.rs`, `panels/workflow_editor.rs`, `panels/workflow_editor/keyboard.rs`; in `codemason-app-core` `shortcuts.rs`, `workflow_pane.rs`, `app/workflow_pane.rs`, `app/workflow_editor.rs`. Test: `test_dock.rs`, a new `crates/codemason-gui/tests/test_workflow_tabs_gui.rs`, and the existing workflow and editor tests.
+
+**Interfaces - Produces:** one `PaneId::Workflow`, always in the layout, beside `PaneId::Messages` (label `Transcript`; its stored name does not change); actions `view.transcript` (`Alt+1`, `Cmd+1`) and `view.workflow` (`Alt+2`, `Cmd+2`); the choice `Edit` or `Run` in app-core state.
+
+- [ ] **Step 1: Write the failing tests:** `transcript_and_workflow_are_tabs_above_the_prompt`, `alt_1_and_alt_2_switch_the_tab_and_the_keyboard` (from the prompt, the step list, a card, a text field, the live view and the sidebar), `choosing_a_tab_by_mouse_moves_the_keyboard`, `a_press_on_the_prompt_keeps_the_workflow_in_front`, `the_keys_do_nothing_under_a_dialog`, `commands_open_the_right_side_of_the_tab`, `edit_and_run_keep_their_state`, `no_active_workflow_is_said_in_the_middle` (both sides, in a wide and a narrow tab), `a_finished_run_is_not_active_until_chosen`, `close_closes_the_file_and_not_the_tab`, `older_layouts_get_the_tab_beside_the_transcript_once`, `the_tab_can_be_moved_out_and_stays_there`, `a_covered_tab_reads_nothing_and_takes_no_key`.
+- [ ] **Step 2: Run.** Expected: FAIL. **Step 3: Implement.** Remove what only the separate editor pane needed. Assertions of Task 8 and of the live view that state the old placement are replaced by the new rule and listed in the report; every other assertion stays.
+- [ ] **Step 4: Run** the whole `codemason-gui` and `codemason-app-core` crates and every `scripts/check-*`. Expected: PASS. **Commit** `feat: the transcript and the workflow are two tabs`
+
 ### Task 9: The settings panel
 
 **Files:** Create `panels/workflow_editor/settings.rs`. Test: `crates/codemason-gui/tests/test_workflow_settings_gui.rs`; extend `build_a_workflow_by_keyboard`.
@@ -350,7 +362,7 @@ Contents by selection:
 
 **Files:** Modify SPEC.md (19H, new 19H.8 Editor), QUICKSTART.md, CHANGELOG.md, `docs/plans/VISUALWORKFLOW.md` (phase 2 merged; phase 3 split, first part built), and the command table in SPEC.md.
 
-- [ ] **Step 1:** Drive the real `Shell` and `App` in the window test harness, with scratch app data under `target/temp/` and no model: make a workflow of commands and an approval, save, run, watch it, change the file outside, and answer the question. Look at screenshots of the pane wide, narrow and in both themes. No window opens on the user's desktop, and the user's own config is not used.
+- [ ] **Step 1:** Drive the real `Shell` and `App` in the window test harness, with scratch app data under `target/temp/` and no model: make a workflow of commands and an approval, save, run, watch it, change the file outside, and answer the question. Switch with `Alt+1` and `Alt+2`. Look at screenshots of the tab wide, narrow, empty and in both themes. No window opens on the user's desktop, and the user's own config is not used.
 - [ ] **Step 2:** Write the documents. Say what the editor does not do.
 - [ ] **Step 3: Commit** `docs: describe the workflow editor`
 - [ ] **Step 4:** After the final whole-branch review and its fixes, once: `cargo fmt --check`; `cargo clippy --workspace --all-targets`; `cargo nextest run --no-fail-fast` for `codemason-workflow`, `codemason-agent`, `codemason-app-core`, `codemason-gui` and the root package; `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`; every `scripts/check-*`. Expected: all clean.
