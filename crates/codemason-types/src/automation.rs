@@ -12,6 +12,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+pub use crate::scheduled::RunOutcome;
+
 /// How an automation run was triggered (FR-013, FR-014, FR-018).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,47 +52,6 @@ impl AutomationTrigger {
 }
 
 impl std::fmt::Display for AutomationTrigger {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// The terminal outcome of an automation run (FR-018).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunOutcome {
-    /// The run completed successfully.
-    Success,
-    /// The run failed (agent error, provisioning failure, or dispatch error).
-    Error,
-    /// The run was cancelled before completion.
-    Cancelled,
-}
-
-impl RunOutcome {
-    /// The stable lowercase label persisted and rendered.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Error => "error",
-            Self::Cancelled => "cancelled",
-        }
-    }
-
-    /// Parse a stored label back into an outcome, defaulting to [`Self::Error`]
-    /// for an unrecognised value so a corrupt row never reads as a success.
-    #[must_use]
-    pub fn from_label(label: &str) -> Self {
-        match label {
-            "success" => Self::Success,
-            "cancelled" => Self::Cancelled,
-            _ => Self::Error,
-        }
-    }
-}
-
-impl std::fmt::Display for RunOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }

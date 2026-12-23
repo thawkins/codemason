@@ -155,7 +155,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// run records). A version-27 database takes the fast path and would never
 /// create them, so no workflow could start. `tests/test_workflow_runs.rs` holds
 /// a version-27 database to the repair.
-pub const SCHEMA_VERSION: u32 = 28;
+///
+/// Version 29 adds the `scheduled_timers` and `scheduled_runs` tables
+/// (scheduled jobs). A version-28 database takes the fast path and would never
+/// create them, so no job could run. `tests/test_scheduled_jobs.rs` holds a
+/// version-28 database to the repair.
+pub const SCHEMA_VERSION: u32 = 29;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -803,6 +808,8 @@ macro_rules! lock_conn_read {
 
 #[path = "project_store.rs"]
 mod project_store;
+mod scheduled;
+pub use scheduled::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
 mod workflow_runs;
 pub use workflow_runs::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunHead, WorkflowRunRow,
@@ -1213,6 +1220,41 @@ const SCHEMA_DDL: &str = "
 
              CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_finish_order
              ON workflow_steps(run_id, finish_order);
+
+             -- Scheduled jobs: when each job is next due. `directory` is empty
+             -- unless the job keeps one timer per folder. Times are RFC 3339.
+             CREATE TABLE IF NOT EXISTS scheduled_timers (
+             id TEXT NOT NULL,
+             directory TEXT NOT NULL DEFAULT '',
+             schedule TEXT NOT NULL,
+             next_due TEXT NOT NULL,
+             done INTEGER NOT NULL DEFAULT 0,
+             last_fired TEXT,
+             PRIMARY KEY (id, directory)
+             );
+
+             -- One row per run of a scheduled job. `owner` is the token of the
+             -- process running it and `heartbeat_ms` when it last was alive.
+             CREATE TABLE IF NOT EXISTS scheduled_runs (
+             id TEXT PRIMARY KEY,
+             source TEXT NOT NULL,
+             job_id TEXT NOT NULL,
+             directory TEXT NOT NULL,
+             trigger TEXT NOT NULL,
+             started_at TEXT NOT NULL,
+             ended_at TEXT,
+             outcome TEXT,
+             backend TEXT NOT NULL,
+             output_ref TEXT,
+             session_id TEXT,
+             detail TEXT,
+             owner TEXT NOT NULL,
+             heartbeat_ms INTEGER NOT NULL,
+             suspended INTEGER NOT NULL DEFAULT 0
+             );
+
+             CREATE INDEX IF NOT EXISTS idx_scheduled_runs_job
+             ON scheduled_runs(source, job_id, started_at DESC);
 
 ";
 

@@ -41,6 +41,9 @@ mod test_autofix_text;
 #[path = "test_automation_run.rs"]
 mod test_automation_run;
 
+#[path = "test_scheduled_run.rs"]
+mod test_scheduled_run;
+
 #[path = "test_caret.rs"]
 mod test_caret;
 

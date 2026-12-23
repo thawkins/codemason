@@ -114,6 +114,8 @@ mod test_referenced_attachments;
 mod test_replace_messages;
 #[path = "test_run_cost_summaries.rs"]
 mod test_run_cost_summaries;
+#[path = "test_scheduled_jobs.rs"]
+mod test_scheduled_jobs;
 #[path = "test_schema_version_fast_path.rs"]
 mod test_schema_version_fast_path;
 #[path = "test_session_delete_fork.rs"]
