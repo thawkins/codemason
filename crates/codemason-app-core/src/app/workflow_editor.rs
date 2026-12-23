@@ -86,6 +86,8 @@ pub struct WorkflowEditor {
     answering: Option<Question>,
     /// How many times something was asked. See [`Asked::number`].
     asked: u64,
+    /// How many documents were opened. See [`WorkflowEditor::document_number`].
+    opened: u64,
     /// Why the last request failed, for a person. It belongs to the question if
     /// there is one.
     pub error: Option<String>,
@@ -270,6 +272,17 @@ impl Failure {
 }
 
 impl WorkflowEditor {
+    /// Which document is open. It differs each time one is opened, so that a
+    /// frontend can tell what it remembers of another one.
+    ///
+    /// # Returns
+    ///
+    /// The number of the document that is open, or was opened last.
+    #[must_use]
+    pub const fn document_number(&self) -> u64 {
+        self.opened
+    }
+
     /// Whether leaving the document would lose something, so that the person is
     /// asked first: there are unsaved changes, or the file was found deleted or
     /// changed or a save failed, so that this can be the only copy.
@@ -285,6 +298,16 @@ impl WorkflowEditor {
     pub(super) fn must_ask_to_quit(&self) -> bool {
         let contents = self.document.as_ref().map(Document::contents);
         self.is_committed() || (self.has_unsaved_changes() && self.discarded != contents)
+    }
+
+    /// Forget the document and all that is about it. What is counted goes on, so
+    /// that no number comes again.
+    fn close(&mut self) {
+        *self = Self {
+            asked: self.asked,
+            opened: self.opened,
+            ..Self::default()
+        };
     }
 
     /// Bring the editor to the front.
@@ -716,13 +739,13 @@ impl App {
             // The app can go on after all, so the document stays.
             Next::Quit => return self.go_on_to_quit(),
             Next::Close => {
-                *self.workflow_editor = WorkflowEditor::default();
+                self.workflow_editor.close();
                 return;
             }
             Next::Open(name) => (name, false),
             Next::New(name) => (name, true),
         };
-        *self.workflow_editor = WorkflowEditor::default();
+        self.workflow_editor.close();
         self.workflow_editor.show();
         let service = Arc::new(self.workflow_service());
         self.start_workflow_work(WorkKind::Read, async move {
@@ -965,7 +988,10 @@ impl App {
                 editor.is_listed = true;
                 editor.unreadable = unreadable;
             }
-            Done::Opened(Ok(document)) => editor.document = Some(*document),
+            Done::Opened(Ok(document)) => {
+                editor.document = Some(*document);
+                editor.opened += 1;
+            }
             Done::Opened(Err(e)) => {
                 editor.error = Some(e.to_string());
                 self.list_editable_workflows();

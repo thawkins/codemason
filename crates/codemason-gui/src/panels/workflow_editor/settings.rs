@@ -40,7 +40,7 @@ mod changes;
 mod ids;
 
 pub(super) use changes::{Change, new_entry, step_field, switch_check};
-pub(super) use ids::{go_to_name, name_field_id, renamed, scroll_id};
+pub(super) use ids::{go_to_name, name_field_id, renamed, scroll_id, use_document};
 
 use changes::StepChange;
 use ids::{next_field_slot, own_id, workflow_id};

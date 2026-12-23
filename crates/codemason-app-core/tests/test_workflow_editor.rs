@@ -1392,6 +1392,27 @@ async fn a_question_stays_open_when_what_was_chosen_fails() {
     assert!(f.app.quit_confirm_open);
 }
 
+/// A frontend tells by the number whether it has drawn a question or a document.
+#[tokio::test]
+async fn numbers_do_not_come_again_after_closing_and_opening() {
+    let mut f = Fixture::new();
+    let (mut asked, mut opened) = (Vec::new(), Vec::new());
+    for _ in 0..3 {
+        // The second time over the document of before.
+        for _ in 0..2 {
+            f.open_flow().await;
+            opened.push(f.app.workflow_editor.document_number());
+        }
+        f.describe("mine");
+        f.app.close_workflow_editor();
+        asked.push(f.asked().number);
+        f.answer(Answer::Discard);
+        assert!(f.app.workflow_editor.document.is_none());
+    }
+    assert_eq!(asked, [1, 2, 3]);
+    assert_eq!(opened, [1, 2, 3, 4, 5, 6]);
+}
+
 #[tokio::test]
 async fn a_start_that_fails_keeps_what_was_typed_for_it() {
     let mut f = Fixture::new();

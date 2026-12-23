@@ -212,6 +212,7 @@ impl View {
 /// * `app` - the App whose `workflow_editor` is shown.
 /// * `palette` - the colours.
 pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    settings::use_document(ui.ctx(), app.workflow_editor.document_number());
     // Before anything is drawn: a save, undo or redo can have renamed something.
     if let Some(document) = &mut app.workflow_editor.document {
         for (from, to) in document.take_renames() {

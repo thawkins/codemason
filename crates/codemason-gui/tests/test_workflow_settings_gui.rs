@@ -1203,3 +1203,33 @@ fn nothing_can_be_changed_in_the_settings_while_a_question_is_open() {
         assert!(kinds.contains(&role), "{role:?} was checked");
     }
 }
+
+/// Two files can have a step of the same name. A field of the one says nothing
+/// about the other, such as where its caret is.
+#[test]
+fn a_field_of_another_file_is_another_one() {
+    let mut flow = every_type();
+    let mut rig = open_with(&flow);
+    flow["name"] = json!("other");
+    rig.write("other", &flow.to_string());
+    let type_in_id = |rig: &mut Rig| {
+        rig.select_step("build");
+        rig.go_to(Role::TextInput, "Id");
+        rig.type_text("x");
+        rig.text_in("Id")
+    };
+    assert_eq!(type_in_id(&mut rig), "buildx");
+    rig.undo();
+    rig.press(Key::Home);
+
+    // The field is the same one after another step was shown.
+    rig.select_step("make");
+    assert_eq!(type_in_id(&mut rig), "xbuild");
+    rig.undo();
+    assert!(!rig.is_unsaved());
+
+    rig.act(|app| app.edit_workflow("other".to_string()));
+    rig.settle();
+    assert_eq!(rig.document().file().name, "other");
+    assert_eq!(type_in_id(&mut rig), "buildx");
+}
