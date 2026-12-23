@@ -2041,6 +2041,7 @@ pub fn render_document_for(
         item.add_source(s.clone());
     }
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: crate::SupportInputs::default(),
         item,

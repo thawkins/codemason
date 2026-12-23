@@ -7,6 +7,11 @@
 // test code, and the test is serialised by `serial_test::serial`.
 #![allow(unsafe_code)]
 
+// Scratch directories under target/temp/ (see target_temp.rs).
+#[allow(clippy::duplicate_mod)] // each src-included test file loads the helper
+#[path = "../target_temp.rs"]
+mod target_temp;
+
 use super::*;
 use crate::tool::ToolOutput;
 
@@ -148,6 +153,7 @@ fn test_agent_web_fetch_tool_uses_mf_fetch_youtube_title() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake.clone(),
             ctx: AgentToolContext {
                 session_id: "test".to_string(),
@@ -235,6 +241,7 @@ fn test_agent_web_fetch_tool_youtube_error_output_fails_fetch() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let err = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: Arc::new(FakeYoutubeErrorTool),
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -294,6 +301,7 @@ fn test_agent_web_fetch_tool_content_not_ok_fails_fetch() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let err = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: Arc::new(FakeNotOkTool),
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -352,6 +360,7 @@ fn test_agent_web_fetch_tool_content_not_ok_takes_priority_over_readability() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let err = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: Arc::new(FakeFailedHtmlTool),
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -523,6 +532,7 @@ fn test_mf_fetch_readability_method_accepted() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -544,6 +554,7 @@ fn test_mf_fetch_html2text_fallback_rejected() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let result = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -611,6 +622,7 @@ fn test_mf_fetch_missing_extraction_method_rejected() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let result = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -634,6 +646,7 @@ fn test_mf_fetch_pdf_bypasses_readability_check() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -659,6 +672,7 @@ fn test_mf_fetch_non_html_content_type_bypasses_readability_check() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -722,6 +736,7 @@ fn test_github_blob_fetch_uses_rewritten_raw_url() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: fake,
             ctx: test_tool_context(),
             legacy_verifier: None,
@@ -746,6 +761,7 @@ fn test_legacy_webfetch_fallback_verified_rejected() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let result = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: Arc::new(FakeLegacyWebfetch),
             ctx: test_tool_context(),
             legacy_verifier: Some(Box::new(|| false)),
@@ -763,6 +779,7 @@ fn test_legacy_webfetch_fallback_verified_accepted() {
     let rt = tokio::runtime::Runtime::new().expect("create runtime");
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
+            rules: no_site_rules(),
             tool: Arc::new(FakeLegacyWebfetch),
             ctx: test_tool_context(),
             legacy_verifier: Some(Box::new(|| true)),
@@ -1098,6 +1115,28 @@ impl AgentTool for EnvelopeMfFetch {
     }
 }
 
+/// Rules of sites that have no rule files, without a request for one.
+fn no_site_rules() -> Arc<SiteRules> {
+    site_rules(&[])
+}
+
+/// Rules from robots.txt texts by address. Any other site has none.
+fn site_rules(robots: &[(&str, &str)]) -> Arc<SiteRules> {
+    struct Files(std::collections::HashMap<String, String>);
+
+    #[async_trait::async_trait]
+    impl RuleReader for Files {
+        async fn read(&self, url: &url::Url) -> RuleText {
+            let text = self.0.get(url.as_str()).cloned();
+            text.map_or(RuleText::Missing, RuleText::Text)
+        }
+    }
+
+    let files = robots.iter();
+    let files = files.map(|(url, text)| ((*url).to_string(), (*text).to_string()));
+    Arc::new(SiteRules::with_reader(Arc::new(Files(files.collect()))))
+}
+
 /// Serve every connection on a loopback port with a small HTML page that has
 /// a publication date, and count the connections.
 async fn counting_html_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
@@ -1131,6 +1170,7 @@ async fn counting_html_server() -> (String, Arc<std::sync::atomic::AtomicUsize>)
 async fn test_research_adapter_fetch_skips_head_fetch_when_envelope_has_date() {
     let (url, hits) = counting_html_server().await;
     let fetcher = AgentWebFetchTool {
+        rules: no_site_rules(),
         tool: Arc::new(EnvelopeMfFetch {
             published_time: Some("2024-05-06T00:00:00Z"),
         }),
@@ -1156,6 +1196,7 @@ async fn test_research_adapter_fetch_skips_head_fetch_when_envelope_has_date() {
 async fn test_research_adapter_head_fetch_refuses_loopback() {
     let (url, hits) = counting_html_server().await;
     let fetcher = AgentWebFetchTool {
+        rules: no_site_rules(),
         tool: Arc::new(EnvelopeMfFetch {
             published_time: None,
         }),
@@ -1169,6 +1210,163 @@ async fn test_research_adapter_head_fetch_refuses_loopback() {
         0,
         "the head fetch must not reach a loopback address"
     );
+}
+
+// -- Site rules -----------------------------------------------------------
+
+/// A site on localhost: `/a` redirects to `/private`, every other address is a
+/// page with a date. The requests are logged.
+async fn site_with_a_private_page(
+    robots: &'static str,
+) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::response::{Html, IntoResponse, Redirect};
+    // SAFETY: the callers are `#[serial]`.
+    unsafe { std::env::set_var("CODEMASON_TOOLS_EXTENDED_TEST_NO_SSRF", "1") };
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = log.clone();
+    let router = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        requests.lock().unwrap().push(uri.path().to_string());
+        async move {
+            match uri.path() {
+                "/robots.txt" => robots.into_response(),
+                "/.well-known/agents.txt" | "/agents.txt" => {
+                    axum::http::StatusCode::NOT_FOUND.into_response()
+                }
+                "/a" => Redirect::temporary("/private").into_response(),
+                _ => Html(
+                    "<html><head><meta property=\"article:published_time\" \
+                     content=\"2020-03-04T00:00:00Z\"></head><body>x</body></html>",
+                )
+                .into_response(),
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (base, log)
+}
+
+fn undated_fetcher(rules: Arc<SiteRules>) -> AgentWebFetchTool {
+    AgentWebFetchTool {
+        rules,
+        tool: Arc::new(EnvelopeMfFetch {
+            published_time: None,
+        }),
+        ctx: test_tool_context(),
+        legacy_verifier: None,
+    }
+}
+
+fn is_site_rules(error: &anyhow::Error) -> bool {
+    let failure = error.downcast_ref::<FetchFailure>();
+    failure.is_some_and(|failure| failure.kind == FetchFailureKind::SiteRules)
+}
+
+/// The request for a page's date keeps to the rules as the page does.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_metadata_and_open_access_requests_are_checked_too() {
+    let (site, log) = site_with_a_private_page("User-agent: *\nDisallow: /private\n").await;
+    let fetcher = undated_fetcher(Arc::new(SiteRules::new()));
+    let requests = || log.lock().unwrap().clone();
+
+    // The page is refused, so its metadata is not asked for either.
+    let error = fetcher.fetch(&format!("{site}/private")).await.unwrap_err();
+    assert!(is_site_rules(&error), "{error:?}");
+    assert_eq!(error.to_string(), "not allowed by the site's robots.txt");
+    assert!(!requests().contains(&"/private".to_string()));
+
+    // The metadata request is sent, and its redirect is not followed. The page
+    // that was read stays.
+    let page = fetcher.fetch(&format!("{site}/a")).await.unwrap();
+    assert_eq!(page.published_at, None);
+    assert!(requests().contains(&"/a".to_string()));
+    assert!(!requests().contains(&"/private".to_string()));
+
+    // An allowed one is made.
+    let page = fetcher.fetch(&format!("{site}/open")).await.unwrap();
+    assert!(page.published_at.is_some());
+}
+
+/// A site whose rules cannot be read is skipped, and told apart from one that
+/// says no.
+#[tokio::test]
+async fn test_unreadable_site_rules_have_their_own_kind() {
+    struct Down;
+
+    #[async_trait::async_trait]
+    impl RuleReader for Down {
+        async fn read(&self, _url: &url::Url) -> RuleText {
+            RuleText::Unreadable
+        }
+    }
+
+    let fetcher = undated_fetcher(Arc::new(SiteRules::with_reader(Arc::new(Down))));
+    let error = fetcher
+        .fetch("https://site.invalid/page")
+        .await
+        .unwrap_err();
+    let failure = error.downcast_ref::<FetchFailure>().unwrap();
+    assert_eq!(failure.kind, FetchFailureKind::SiteRulesUnreadable);
+    assert_eq!(error.to_string(), "the site's robots.txt could not be read");
+}
+
+/// The agent's own `mf_fetch` gets the rules of a run, and the refusal reaches
+/// the gatherer with its own kind.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_the_registry_tool_keeps_to_the_rules_of_a_run() {
+    let (site, log) = site_with_a_private_page("User-agent: *\nDisallow: /private\n").await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let mut ctx = test_tool_context();
+    ctx.working_dir = dir.path().to_path_buf();
+    let fetcher = AgentWebFetchTool {
+        rules: Arc::new(SiteRules::new()),
+        tool: crate::tool::create_default_registry()
+            .get("mf_fetch")
+            .unwrap(),
+        ctx,
+        legacy_verifier: None,
+    };
+    let error = fetcher.fetch(&format!("{site}/a")).await.unwrap_err();
+    assert!(is_site_rules(&error), "{error:?}");
+    let requests = log.lock().unwrap().clone();
+    assert!(requests.contains(&"/a".to_string()));
+    assert!(!requests.contains(&"/private".to_string()), "{requests:?}");
+}
+
+/// A site that is read one page of only is not asked again for the date.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_a_long_crawl_delay_leaves_out_the_metadata_request() {
+    let (site, log) = site_with_a_private_page("").await;
+    let robots = format!("{site}/robots.txt");
+    let rules = site_rules(&[(&robots, "User-agent: *\nCrawl-delay: 60\n")]);
+    let page = undated_fetcher(rules).fetch(&format!("{site}/open")).await;
+    assert_eq!(page.unwrap().published_at, None);
+    assert!(log.lock().unwrap().is_empty());
+}
+
+/// A page the user named is exempt from `ai-use=n`, and one a search found is
+/// not.
+#[tokio::test]
+async fn test_ai_use_n_does_not_apply_to_a_named_page() {
+    let robots = "User-agent: *\nContent-Usage: ai-use=n\n";
+    let rules = site_rules(&[("https://site.invalid/robots.txt", robots)]);
+    let fetcher = undated_fetcher(rules);
+    let page = |user_named| {
+        fetcher.fetch_page(PageRequest {
+            url: "https://site.invalid/page",
+            max_bytes: 100,
+            user_named,
+            slot: FetchSlot::alone(),
+        })
+    };
+    assert!(is_site_rules(&page(false).await.unwrap_err()));
+    // Cut to the limit, with a note on that, from 560 bytes.
+    let body = page(true).await.unwrap().body;
+    assert!((100..300).contains(&body.len()), "{body}");
 }
 
 // -- resolve_base_url arms (2026-12-15 scan) ------------------------------

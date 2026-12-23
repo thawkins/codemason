@@ -707,6 +707,19 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                 0,
                 0,
             ),
+            SessionEvent::WebPageRefused { url, reason, .. } => (
+                SessionPhase::Web,
+                "refused_url",
+                format!(
+                    "not read {}: {}",
+                    sanitize_for_display(url),
+                    sanitize_for_display(reason)
+                ),
+                None,
+                0,
+                0,
+                0,
+            ),
             SessionEvent::WebSourceExcluded { url, reason } => (
                 SessionPhase::Web,
                 "excluded_url",
@@ -1391,7 +1404,7 @@ pub fn decode_progress_event(message: &str) -> Option<DecodedProgress> {
         "completed" | "captured" | "done" | "queries" | "query_searched" | "preview" | "config"
         | "event" | "tier done" => StepStatus::Done,
         "failed" | "failed_url" | "error" => StepStatus::Error,
-        "excluded_url" => StepStatus::Excluded,
+        "excluded_url" | "refused_url" => StepStatus::Excluded,
         "skipped" => StepStatus::Skipped,
         _ => return None,
     };

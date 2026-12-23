@@ -45,6 +45,7 @@ fn sample_doc(findings: Vec<String>, concepts: Option<String>) -> ResearchDocume
     let mut item = ResearchItem::new(name, "Output Limits", "topic");
     item.set_queries(vec!["q1".to_string()]);
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

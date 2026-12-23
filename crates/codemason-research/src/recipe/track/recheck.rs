@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use codemason_tools_extended::masterfetch::fetch_slots::{FetchSlot, FetchSlots};
 use futures::{StreamExt, stream};
 
 use super::extract::{Reader, Reading};
@@ -29,6 +30,7 @@ use crate::recipe::model::RecipeError;
 use crate::recipe::run::RecipeContext;
 use crate::recipe::web::{WebLog, page_label, query};
 use crate::source::{Source, canonical_url};
+use crate::web_gatherer::RefusalKind;
 
 /// What the extra searches for an item add to its title, in this order.
 const LOOK_FOR: [&str; 2] = ["latest news", "withdrawn discontinued replaced"];
@@ -128,10 +130,12 @@ impl Rechecker<'_> {
         // Pushed in loops: with a closure the compiler cannot see that the
         // future is `Send`.
         let mut own = Vec::new();
+        let places = FetchSlots::new(EXTRACT_CONCURRENCY);
         for item in items {
-            own.push(self.fetch_own(item, deadline));
+            own.push(self.fetch_own(item, deadline, places.slot()));
         }
-        let own = stream::iter(own).buffered(EXTRACT_CONCURRENCY);
+        // All are polled: a page that waits for its site has no place.
+        let own = stream::iter(own).buffered(total.max(1));
         let mut lookups: Vec<Lookup<'_>> = self.ctx.model.unless_cancelled(own.collect()).await?;
         clock.spend(started);
         lookups = if searches {
@@ -177,7 +181,13 @@ impl Rechecker<'_> {
     }
 
     /// Fetch the item's own page again, unless this run has it already.
-    async fn fetch_own<'i>(&self, item: &'i TrackItem, deadline: Option<Instant>) -> Lookup<'i> {
+    /// A page that the rules of its site close says nothing about the item.
+    async fn fetch_own<'i>(
+        &self,
+        item: &'i TrackItem,
+        deadline: Option<Instant>,
+        slot: FetchSlot,
+    ) -> Lookup<'i> {
         let mut lookup = Lookup {
             item,
             fetched: Vec::new(),
@@ -201,7 +211,7 @@ impl Rechecker<'_> {
             lookup.unfinished = true;
             return lookup;
         }
-        let fetch = self.ctx.web.fetch_url_as_source(&own.url);
+        let fetch = self.ctx.web.fetch_url_in(&own.url, &slot);
         let fetched = match deadline {
             Some(end) => tokio::time::timeout_at(end.into(), fetch).await,
             None => Ok(fetch.await),
@@ -212,7 +222,13 @@ impl Rechecker<'_> {
                 self.log.page_read(&own.url);
                 lookup.fetched.push(page);
             }
-            Ok(Err(e)) => self.log.page_failed(own.url.clone(), format!("{e:#}")),
+            Ok(Err(e)) => {
+                let (url, why) = (own.url.clone(), format!("{e:#}"));
+                match RefusalKind::of(&e) {
+                    Some(kind) => self.log.page_refused(url, kind, why),
+                    None => self.log.page_failed(url, why),
+                }
+            }
             Err(_) => {
                 self.log.time_is_over(deadline);
                 lookup.unfinished = true;

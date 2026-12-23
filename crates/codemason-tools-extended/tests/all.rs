@@ -208,6 +208,8 @@ mod test_mf_security;
 
 #[path = "test_mf_security_notation.rs"]
 mod test_mf_security_notation;
+#[path = "test_mf_site_rules.rs"]
+mod test_mf_site_rules;
 #[path = "test_mf_ssrf_gaps.rs"]
 mod test_mf_ssrf_gaps;
 

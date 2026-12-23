@@ -370,11 +370,13 @@ impl<'a> Researcher<'a> {
         Ok((state, Some(pass.pages)))
     }
 
-    /// Stop when no page was read and something failed. Pages that `--age`
-    /// left out, and a limit that was reached, are no failure.
+    /// Stop when no page was read and something failed, or the rules of a site
+    /// closed a page. Pages that `--age` left out, and a limit that was reached,
+    /// are no failure.
     fn check_pages(&self, pages: &[Source]) -> Result<(), RecipeError> {
         let totals = self.log.totals();
-        let failed = totals.search_failed || !totals.failed.is_empty();
+        let failed =
+            totals.search_failed || !totals.failed.is_empty() || !totals.refused.is_empty();
         let explained = totals.out_of_time || !totals.outside.is_empty();
         if pages.is_empty() && failed && !explained {
             return Err(RecipeError::NoPages);

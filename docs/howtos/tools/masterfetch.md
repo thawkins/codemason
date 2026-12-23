@@ -26,6 +26,8 @@ single backend.
 
 Set `respect_robots: true` on `mf_fetch` / `mf_crawl` when unsure whether a
 site allows crawling; do not hammer the same domain with repeated calls.
+`/research` runs always keep to `robots.txt` and `agents.txt`, whatever this is
+set to.
 
 ---
 

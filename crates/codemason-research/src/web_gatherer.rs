@@ -30,12 +30,14 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 
+use codemason_tools_extended::masterfetch::fetch_slots::{FetchSlot, FetchSlots, OutOfTime};
 use codemason_tools_extended::masterfetch::language::detect_language_best_effort;
 use codemason_tools_extended::masterfetch::search::{
     ACADEMIC_ENGINES, ENGINE_WIKIPEDIA, is_academic_engine,
@@ -60,6 +62,7 @@ const VAULT_FRESHNESS_DAYS: i64 = 7;
 mod classify;
 mod decomposer;
 mod page_memo;
+mod refused_pages;
 mod relevance;
 mod title;
 
@@ -69,6 +72,7 @@ pub use decomposer::{
     QueryDecomposer,
 };
 pub use page_memo::PageMemo;
+pub use refused_pages::{RefusalKind, RefusedPage, RefusedPages};
 pub use relevance::PreparedQuery;
 use title::clean_web_source_title;
 
@@ -609,11 +613,17 @@ pub enum FetchFailureKind {
     /// Content was retrieved but extraction failed (readability, empty PDF,
     /// missing transcript, or a body below the minimum length).
     Extraction,
+    /// The site's robots.txt or agents.txt does not allow the page, so it was
+    /// not requested. No failure to try again.
+    SiteRules,
+    /// The site's robots.txt or agents.txt could not be read, so no page of the
+    /// site is requested. No failure to try again either.
+    SiteRulesUnreadable,
 }
 
 impl FetchFailureKind {
     /// Every kind, in the column order used by the progress table.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Timeout,
         Self::Network,
         Self::SecurityBlocked,
@@ -621,6 +631,8 @@ impl FetchFailureKind {
         Self::AuthWall,
         Self::JsShell,
         Self::Extraction,
+        Self::SiteRules,
+        Self::SiteRulesUnreadable,
     ];
 
     /// Short fixed-width column label for the progress table header.
@@ -634,6 +646,8 @@ impl FetchFailureKind {
             Self::AuthWall => "wall",
             Self::JsShell => "js",
             Self::Extraction => "extr",
+            Self::SiteRules => "rule",
+            Self::SiteRulesUnreadable => "norule",
         }
     }
 }
@@ -961,23 +975,19 @@ pub trait WebSearchTool: Send + Sync {
     }
 }
 
-/// Fetch one page body, capped at [`MAX_SOURCE_BODY_BYTES`], and count its
-/// bytes toward the run's total (R-51). A page that `memo` holds is not
-/// fetched or counted again.
-async fn fetch_counted(
-    fetch: &dyn WebFetchTool,
-    memo: Option<&PageMemo>,
-    url: &str,
-) -> anyhow::Result<WebFetchedPage> {
-    let fetched = async {
-        let page = fetch.fetch_with_limit(url, MAX_SOURCE_BODY_BYTES).await?;
-        crate::run_counters::record_fetch(page.body.len());
-        Ok(page)
-    };
-    match memo {
-        Some(memo) => memo.get_or_fetch(url, fetched).await,
-        None => fetched.await,
-    }
+/// One page that a run wants to read.
+#[derive(Debug, Clone)]
+pub struct PageRequest<'a> {
+    /// The page's address.
+    pub url: &'a str,
+    /// The most bytes of the body to return.
+    pub max_bytes: usize,
+    /// The user named the page with `--from-url`, so `Content-Usage: ai-use=n`
+    /// does not close it. Every other rule of the site does.
+    pub user_named: bool,
+    /// The page's place among those fetched at once: given back while the page
+    /// waits for its site's `Crawl-delay`.
+    pub slot: FetchSlot,
 }
 
 /// Trait abstracting the existing `webfetch` tool.
@@ -997,6 +1007,19 @@ pub trait WebFetchTool: Send + Sync {
     /// (Milestone B-002).
     async fn fetch_with_limit(&self, url: &str, max_bytes: usize)
     -> anyhow::Result<WebFetchedPage>;
+
+    /// Fetch a page for a run, keeping to the rules of its site.
+    ///
+    /// The gatherer reads every page through this method. An implementation that
+    /// requests pages from the web must check robots.txt and agents.txt before
+    /// each request, and give a [`FetchFailure`] of the kind
+    /// [`FetchFailureKind::SiteRules`] for a page they close, or
+    /// [`FetchFailureKind::SiteRulesUnreadable`] when it cannot read them. The default
+    /// implementation, for tools that hold their pages themselves, only calls
+    /// [`Self::fetch_with_limit`].
+    async fn fetch_page(&self, request: PageRequest<'_>) -> anyhow::Result<WebFetchedPage> {
+        self.fetch_with_limit(request.url, request.max_bytes).await
+    }
 }
 
 /// Errors emitted by [`WebGatherer`].
@@ -1072,6 +1095,16 @@ pub enum GatherEvent {
         url: String,
         /// Error message from the fetch tool.
         error: String,
+    },
+    /// A page was not requested because of the rules of its site. This is no
+    /// failure, and nothing else was tried to get the page.
+    PageRefused {
+        /// The page's address.
+        url: String,
+        /// Whether the rules say no or could not be read.
+        kind: RefusalKind,
+        /// The rule file, and what it is about it.
+        reason: String,
     },
     /// A candidate was deliberately excluded by a gather policy rather than
     /// failing on the network: pre-fetch relevance filter, post-fetch
@@ -1297,6 +1330,10 @@ pub struct WebGatherer {
     query_cache: Option<Arc<SharedQueryCache>>,
     /// Optional shared page memo: a page it holds is not fetched again.
     page_memo: Option<Arc<PageMemo>>,
+    /// The pages of `--from-url`, by [`crate::source::canonical_url`].
+    named_pages: Arc<HashSet<String>>,
+    /// The pages that sites did not allow. Shared by all clones.
+    refused_pages: RefusedPages,
     /// Optional run-scoped per-provider search-request counter. When
     /// configured, each logical search call is recorded and an end-of-pass
     /// [`GatherEvent::ProviderCallsSummary`] is emitted.
@@ -1371,6 +1408,8 @@ impl WebGatherer {
             search_budget: None,
             query_cache: None,
             page_memo: None,
+            named_pages: Arc::default(),
+            refused_pages: RefusedPages::default(),
             provider_stats: None,
             volume_cap: None,
             age_window: None,
@@ -1757,6 +1796,88 @@ impl WebGatherer {
         self.provider_stats.clone()
     }
 
+    /// Name the pages of `--from-url`: `Content-Usage: ai-use=n` does not close
+    /// them, however the run comes to read them.
+    #[must_use]
+    pub fn with_named_pages(mut self, urls: &[String]) -> Self {
+        let urls = urls.iter().map(|url| crate::source::canonical_url(url));
+        self.named_pages = Arc::new(urls.collect());
+        self
+    }
+
+    /// The pages that this gatherer and its clones did not read because their
+    /// sites do not allow it.
+    #[must_use]
+    pub fn refused_pages(&self) -> RefusedPages {
+        self.refused_pages.clone()
+    }
+
+    fn is_named(&self, url: &str) -> bool {
+        self.named_pages
+            .contains(&crate::source::canonical_url(url))
+    }
+
+    /// Fetch one page body, capped at [`MAX_SOURCE_BODY_BYTES`], and count its
+    /// bytes toward the run's total (R-51). A page that the memo holds is not
+    /// fetched or counted again.
+    ///
+    /// The page has a place of `slot` when this returns. The time limit of one
+    /// fetch does not count what the page waits for.
+    async fn fetch_counted(&self, url: &str, slot: &FetchSlot) -> anyhow::Result<WebFetchedPage> {
+        let started = AtomicBool::new(false);
+        let fetched = async {
+            started.store(true, Ordering::Relaxed);
+            slot.enter().await;
+            let request = PageRequest {
+                url,
+                max_bytes: MAX_SOURCE_BODY_BYTES,
+                user_named: self.is_named(url),
+                slot: slot.clone(),
+            };
+            let page = slot.bounded(self.fetch_timeout, self.fetch.fetch_page(request));
+            let page = page.await.map_err(|OutOfTime| {
+                FetchFailure::new(
+                    FetchFailureKind::Timeout,
+                    format!("fetch timed out after {}s", self.fetch_timeout.as_secs()),
+                )
+            })??;
+            crate::run_counters::record_fetch(page.body.len());
+            Ok(page)
+        };
+        let Some(memo) = self.page_memo.as_deref() else {
+            return fetched.await;
+        };
+        let mut page = std::pin::pin!(memo.get_or_fetch(url, fetched));
+        let page = match futures::poll!(page.as_mut()) {
+            std::task::Poll::Ready(page) => page,
+            std::task::Poll::Pending => {
+                // Another caller fetches this page, and may need the place for it.
+                if !started.load(Ordering::Relaxed) {
+                    slot.leave();
+                }
+                page.await
+            }
+        };
+        slot.enter().await;
+        page
+    }
+
+    /// Note that `error` closed the page at `url`, when it was its site that did.
+    ///
+    /// # Returns
+    /// Why, for a page that its site does not allow; `None` for any other error.
+    fn note_refused(&self, url: &str, error: &anyhow::Error) -> Option<(RefusalKind, String)> {
+        let kind = RefusalKind::of(error)?;
+        let reason = error.to_string();
+        self.refused_pages.add(RefusedPage {
+            url: url.to_string(),
+            kind,
+            reason: reason.clone(),
+            named: self.is_named(url),
+        });
+        Some((kind, reason))
+    }
+
     /// Fetch a single URL and return it as a [`Source::Web`] plus the raw
     /// [`WebFetchedPage`].
     ///
@@ -1769,21 +1890,31 @@ impl WebGatherer {
     ///
     /// # Errors
     ///
-    /// Returns the underlying fetch error when the page cannot be retrieved.
+    /// Returns the underlying fetch error when the page cannot be retrieved. For
+    /// a page that the rules of its site close, that is a [`FetchFailure`] of the
+    /// kind [`FetchFailureKind::SiteRules`] or
+    /// [`FetchFailureKind::SiteRulesUnreadable`].
     pub async fn fetch_url_as_source(&self, url: &str) -> anyhow::Result<(Source, WebFetchedPage)> {
+        self.fetch_url_in(url, &FetchSlot::alone()).await
+    }
+
+    /// [`Self::fetch_url_as_source`] for one of several pages that share the
+    /// places of `slot`.
+    pub(crate) async fn fetch_url_in(
+        &self,
+        url: &str,
+        slot: &FetchSlot,
+    ) -> anyhow::Result<(Source, WebFetchedPage)> {
         if !self.allow_pdf_web_sources && classify_web_source(url, None) == WebSourceKind::Pdf {
             return Err(anyhow::anyhow!(
                 "PDF web source excluded; use --use-pdf to enable"
             ));
         }
-        let memo = self.page_memo.as_deref();
-        let page = tokio::time::timeout(
-            self.fetch_timeout,
-            fetch_counted(self.fetch.as_ref(), memo, url),
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("fetch timed out after {}s", self.fetch_timeout.as_secs()))?
-        .map_err(|e| anyhow::anyhow!("failed to fetch seed URL {url}: {e}"))?;
+        let page = match self.fetch_counted(url, slot).await {
+            Ok(page) => page,
+            Err(e) if self.note_refused(url, &e).is_some() => return Err(e),
+            Err(e) => return Err(anyhow::anyhow!("failed to fetch seed URL {url}: {e}")),
+        };
         let body = fence_source_body(&page.body);
         let title = clean_web_source_title(&page.title, url);
         let media_type = classify_web_source(url, page.content_type.as_deref())
@@ -2407,13 +2538,12 @@ impl WebGatherer {
         // original search-ranking order afterwards so `web-NN.md` supporting
         // file names track hit position rather than completion timing.
         //
-        // Concurrency bound: only `fetch_concurrency` fetch futures are polled
-        // at any moment; `buffer_unordered` does not start a new fetch until
-        // an in-flight one resolves. The fetch loop is deadline-bounded: see
-        // the drain below.
-        let fetch_concurrency = self.fetch_concurrency.max(1);
-        let fetch_tool = self.fetch.clone();
-        let fetch_timeout = self.fetch_timeout;
+        // Concurrency bound: every candidate is polled, and each needs one of
+        // `fetch_concurrency` places from the start of its fetch to the end of
+        // its capture. A page that waits for its site's `Crawl-delay` gives its
+        // place back meanwhile. The fetch loop is deadline-bounded: see the drain
+        // below.
+        let places = FetchSlots::new(self.fetch_concurrency);
         // Renumber retained hits densely so the supporting-file names have no
         // gaps, while preserving the original search-ranking order.
         // Collect the set of contributing engines before consuming hits_by_url.
@@ -2454,31 +2584,16 @@ impl WebGatherer {
                 .take(fetch_budget)
                 .enumerate()
                 .map(|(index, (query, hit))| {
-                    let fetch_tool = fetch_tool.clone();
+                    let slot = places.slot();
                     let tally_cell = &tally_cell;
                     let prepared_cell = &prepared_cell;
                     async move {
-                        let candidate = fetch_candidate(
-                            fetch_tool.clone(),
-                            self.page_memo.as_deref(),
-                            fetch_timeout,
-                            index,
-                            query,
-                            hit,
-                        )
-                        .await;
-                        self.settle_candidate(
-                            candidate,
-                            observer,
-                            prepared_cell,
-                            tally_cell,
-                            &fetch_tool,
-                            fetch_timeout,
-                        )
-                        .await
+                        let candidate = self.fetch_candidate(index, query, hit, &slot).await;
+                        self.settle_candidate(candidate, observer, prepared_cell, tally_cell, &slot)
+                            .await
                     }
                 });
-        let mut stream = futures::stream::iter(fetch_futures).buffer_unordered(fetch_concurrency);
+        let mut stream = futures::stream::iter(fetch_futures).buffer_unordered(candidate_total);
         // The phase deadline is a hard limit on the fetch stage too: each wait
         // is bounded by it, so once it passes no further fetch is started and
         // dropping the stream drops the fetches still in flight. The pages
@@ -2518,6 +2633,89 @@ impl WebGatherer {
         ))
     }
 
+    /// Report a page that was not fetched to the observer: as refused when its
+    /// site does not allow it, and as failed otherwise.
+    ///
+    /// # Returns
+    /// Whether the site does not allow it.
+    fn report_failed_fetch(
+        &self,
+        url: &str,
+        error: &anyhow::Error,
+        observer: Option<&dyn GatherObserver>,
+    ) -> bool {
+        let refused = self.note_refused(url, error);
+        let is_refused = refused.is_some();
+        if let Some(obs) = observer {
+            let url = url.to_string();
+            obs.on_event(match refused {
+                Some((kind, reason)) => GatherEvent::PageRefused { url, kind, reason },
+                None => GatherEvent::FetchFailed {
+                    url,
+                    error: error.to_string(),
+                },
+            });
+        }
+        is_refused
+    }
+
+    /// Fetch one candidate (or synthesize its page from the hit for scholarly and
+    /// encyclopedia hits), and detect the page language alongside the other
+    /// in-flight fetches. The candidate has its place in `slot` when this returns.
+    async fn fetch_candidate(
+        &self,
+        index: usize,
+        query: Arc<str>,
+        hit: WebSearchHit,
+        slot: &FetchSlot,
+    ) -> FetchedCandidate {
+        // Scholarly and encyclopedia hits are captured as
+        // self-contained sources from the snippet - the underlying
+        // page is either a paywalled redirect (DOI/landing page)
+        // or a large article whose readability extraction is
+        // unreliable, so a URL fetch would drop or degrade the
+        // result. Synthesize a page directly from the hit instead.
+        let special_page_type: Option<&str> = if is_scholarly_hit(&hit) {
+            Some("scholarly")
+        } else if is_encyclopedia_hit(&hit) {
+            Some("encyclopedia")
+        } else {
+            None
+        };
+        let result = if let Some(page_type) = special_page_type {
+            slot.enter().await;
+            Ok(synthesize_hit_page(&hit, page_type))
+        } else {
+            self.fetch_counted(&hit.url, slot).await
+        };
+        // Best-effort language detection is CPU-bound lingua work:
+        // compute it here, concurrent with the other in-flight
+        // fetches, instead of serially in the dispatch loop where
+        // it stalls the whole event stream behind every page.
+        let language_fallback = match &result {
+            Ok(page) => {
+                // PERF-077: clone the body `Arc`, not the page
+                // bytes, so language detection adds no page-sized
+                // allocation and the page keeps its own copy.
+                let body = page.body.clone();
+                tokio::task::spawn_blocking(move || {
+                    detectable_body(&body).and_then(detect_language_best_effort)
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            Err(_) => None,
+        };
+        FetchedCandidate {
+            index,
+            query,
+            hit,
+            result,
+            language_fallback,
+        }
+    }
+
     /// Turn one fetched candidate into its gather entry: capture the page
     /// (relevance, open-access recovery, summary, vault store) or record why
     /// it failed. Runs inside the candidate's own fan-out future.
@@ -2527,7 +2725,7 @@ impl WebGatherer {
     /// * `observer` - receives the capture or failure event.
     /// * `prepared_queries` - per-query relevance cache shared by the sweep.
     /// * `tally` - the sweep's counters.
-    /// * `fetch_tool` / `fetch_timeout` - used by open-access recovery.
+    /// * `slot` - the candidate's place, for open-access recovery.
     ///
     /// # Returns
     /// The candidate's index and its source, when one was captured.
@@ -2538,8 +2736,7 @@ impl WebGatherer {
         observer: Option<&dyn GatherObserver>,
         prepared_queries: &std::sync::Mutex<std::collections::HashMap<Arc<str>, PreparedQuery>>,
         tally: &std::sync::Mutex<SweepTally>,
-        fetch_tool: &Arc<dyn WebFetchTool>,
-        fetch_timeout: Duration,
+        slot: &FetchSlot,
     ) -> (usize, Option<Source>) {
         let FetchedCandidate {
             index,
@@ -2549,7 +2746,7 @@ impl WebGatherer {
             language_fallback,
         } = candidate;
         match result {
-            Ok(Ok(page)) => {
+            Ok(page) => {
                 let source = self
                     .capture_page(
                         index,
@@ -2560,24 +2757,19 @@ impl WebGatherer {
                         observer,
                         prepared_queries,
                         tally,
-                        fetch_tool,
-                        fetch_timeout,
+                        slot,
                     )
                     .await;
                 (index, source)
             }
-            Ok(Err(e)) => {
-                if let Some(obs) = observer {
-                    obs.on_event(GatherEvent::FetchFailed {
-                        url: hit.url.clone(),
-                        error: e.to_string(),
-                    });
-                }
+            Err(e) => {
+                let refused = self.report_failed_fetch(&hit.url, &e, observer);
                 tracing::warn!(
                     query = %query,
                     url = %hit.url,
                     error = %e,
-                    "research: webfetch failed; skipping"
+                    refused,
+                    "research: page not fetched; skipping"
                 );
                 lock_unpoisoned(tally).fetch_failed(&hit.search_engine, classify_fetch_failure(&e));
                 self.log_rejected(
@@ -2587,31 +2779,6 @@ impl WebGatherer {
                     &hit.search_tool,
                     &hit.search_engine,
                     &e.to_string(),
-                    None,
-                );
-                (index, None)
-            }
-            Err(_) => {
-                let error = format!("fetch timed out after {}s", fetch_timeout.as_secs());
-                if let Some(obs) = observer {
-                    obs.on_event(GatherEvent::FetchFailed {
-                        url: hit.url.clone(),
-                        error: error.clone(),
-                    });
-                }
-                tracing::warn!(
-                    query = %query,
-                    url = %hit.url,
-                    "research: webfetch timed out; skipping"
-                );
-                lock_unpoisoned(tally).fetch_failed(&hit.search_engine, FetchFailureKind::Timeout);
-                self.log_rejected(
-                    &hit.url,
-                    &query,
-                    &hit.title,
-                    &hit.search_tool,
-                    &hit.search_engine,
-                    &error,
                     None,
                 );
                 (index, None)
@@ -3190,8 +3357,7 @@ impl WebGatherer {
         observer: Option<&dyn GatherObserver>,
         prepared_queries: &std::sync::Mutex<std::collections::HashMap<Arc<str>, PreparedQuery>>,
         tally: &std::sync::Mutex<SweepTally>,
-        fetch_tool: &Arc<dyn WebFetchTool>,
-        fetch_timeout: Duration,
+        slot: &FetchSlot,
     ) -> Option<Source> {
         let scholarly = page.page_type.as_deref() == Some("scholarly");
         let encyclopedia = page.page_type.as_deref() == Some("encyclopedia");
@@ -3259,7 +3425,7 @@ impl WebGatherer {
         // abstract, not a full page.
         let mut page = page;
         let oa_recovery = self
-            .recover_open_access_copy(&mut page, scholarly, fetch_tool, fetch_timeout)
+            .recover_open_access_copy(&mut page, scholarly, slot, observer)
             .await;
         if oa_recovery.is_some() {
             // Recompute the source title from the recovered page
@@ -3443,8 +3609,8 @@ impl WebGatherer {
         &self,
         page: &mut WebFetchedPage,
         scholarly: bool,
-        fetch_tool: &Arc<dyn WebFetchTool>,
-        fetch_timeout: Duration,
+        slot: &FetchSlot,
+        observer: Option<&dyn GatherObserver>,
     ) -> Option<Box<RecoveredOpenAccess>> {
         let mut oa_recovery: Option<Box<RecoveredOpenAccess>> = None;
         if self.open_access_recovery {
@@ -3477,17 +3643,8 @@ impl WebGatherer {
                             source = %recovered_source,
                             "research: recovering open-access full text"
                         );
-                        let recovered_result = tokio::time::timeout(
-                            fetch_timeout,
-                            fetch_counted(
-                                fetch_tool.as_ref(),
-                                self.page_memo.as_deref(),
-                                &recovered_url,
-                            ),
-                        )
-                        .await;
-                        match recovered_result {
-                            Ok(Ok(recovered_page)) => {
+                        match self.fetch_counted(&recovered_url, slot).await {
+                            Ok(recovered_page) => {
                                 page.body = recovered_page.body;
                                 page.title = recovered_page.title;
                                 page.content_type = recovered_page.content_type.clone();
@@ -3496,19 +3653,17 @@ impl WebGatherer {
                                 page.author = recovered_page.author.clone();
                                 oa_recovery = Some(Box::new(recovered));
                             }
-                            Ok(Err(e)) => {
+                            Err(e) => {
+                                // The page itself was read, so only a refusal of the
+                                // copy is reported.
+                                if RefusalKind::of(&e).is_some() {
+                                    self.report_failed_fetch(&recovered_url, &e, observer);
+                                }
                                 tracing::warn!(
                                     url = %page.url,
                                     recovered_url = %recovered_url,
                                     error = %e,
                                     "research: failed to fetch recovered OA copy; keeping original"
-                                );
-                            }
-                            Err(_) => {
-                                tracing::warn!(
-                                    url = %page.url,
-                                    recovered_url = %recovered_url,
-                                    "research: recovered OA fetch timed out; keeping original"
                                 );
                             }
                         }
@@ -3844,7 +3999,7 @@ struct FetchedCandidate {
     index: usize,
     query: Arc<str>,
     hit: WebSearchHit,
-    result: Result<Result<WebFetchedPage, anyhow::Error>, tokio::time::error::Elapsed>,
+    result: anyhow::Result<WebFetchedPage>,
     language_fallback: Option<String>,
 }
 
@@ -3854,68 +4009,6 @@ fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Fetch one candidate (or synthesize its page from the hit for scholarly and
-/// encyclopedia hits), bounded by `fetch_timeout`, and detect the page
-/// language alongside the other in-flight fetches.
-async fn fetch_candidate(
-    fetch_tool: Arc<dyn WebFetchTool>,
-    page_memo: Option<&PageMemo>,
-    fetch_timeout: Duration,
-    index: usize,
-    query: Arc<str>,
-    hit: WebSearchHit,
-) -> FetchedCandidate {
-    // Scholarly and encyclopedia hits are captured as
-    // self-contained sources from the snippet - the underlying
-    // page is either a paywalled redirect (DOI/landing page)
-    // or a large article whose readability extraction is
-    // unreliable, so a URL fetch would drop or degrade the
-    // result. Synthesize a page directly from the hit instead.
-    let special_page_type: Option<&str> = if is_scholarly_hit(&hit) {
-        Some("scholarly")
-    } else if is_encyclopedia_hit(&hit) {
-        Some("encyclopedia")
-    } else {
-        None
-    };
-    let result: Result<Result<WebFetchedPage, anyhow::Error>, tokio::time::error::Elapsed> =
-        if let Some(page_type) = special_page_type {
-            Ok(Ok(synthesize_hit_page(&hit, page_type)))
-        } else {
-            tokio::time::timeout(
-                fetch_timeout,
-                fetch_counted(fetch_tool.as_ref(), page_memo, &hit.url),
-            )
-            .await
-        };
-    // Best-effort language detection is CPU-bound lingua work:
-    // compute it here, concurrent with the other in-flight
-    // fetches, instead of serially in the dispatch loop where
-    // it stalls the whole event stream behind every page.
-    let language_fallback = match &result {
-        Ok(Ok(page)) => {
-            // PERF-077: clone the body `Arc`, not the page
-            // bytes, so language detection adds no page-sized
-            // allocation and the page keeps its own copy.
-            let body = page.body.clone();
-            tokio::task::spawn_blocking(move || {
-                detectable_body(&body).and_then(detect_language_best_effort)
-            })
-            .await
-            .ok()
-            .flatten()
-        }
-        _ => None,
-    };
-    FetchedCandidate {
-        index,
-        query,
-        hit,
-        result,
-        language_fallback,
-    }
 }
 
 /// Outcome of a single sub-query search call, including retry state

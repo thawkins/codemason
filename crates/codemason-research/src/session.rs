@@ -32,7 +32,7 @@ use crate::source_age::AgeWindow;
 use crate::source_vault::SourceVault;
 use crate::tier_router::{TierRouter, TierRouterObserver, TierRouterToSessionObserver};
 use crate::web_gatherer::{
-    ExclusionReason, FetchFailureKind, GatherEvent, GatherObserver, WebGatherer,
+    ExclusionReason, FetchFailureKind, GatherEvent, GatherObserver, RefusedPage, WebGatherer,
 };
 use chrono::{DateTime, Utc};
 use std::path::Path;
@@ -94,7 +94,16 @@ fn format_width_sweep_detail(
                 || excluded_by_reason.get(reason).copied().unwrap_or(0) > 0
         })
         .collect();
-    let kinds = FetchFailureKind::ALL;
+    // The same goes for the two columns of pages that site rules closed.
+    let kinds: Vec<FetchFailureKind> = FetchFailureKind::ALL
+        .into_iter()
+        .filter(|kind| {
+            !matches!(
+                kind,
+                FetchFailureKind::SiteRules | FetchFailureKind::SiteRulesUnreadable
+            ) || failed_by_kind.contains_key(kind)
+        })
+        .collect();
     // A GitHub-flavoured markdown table, so the transcript draws it as a table
     // rather than as space-padded columns that only line up in a monospace font.
     // The label column is left-aligned and every count column right-aligned.
@@ -188,6 +197,10 @@ impl GatherObserver for GatherEventForwarder {
             GatherEvent::FetchFailed { url, error } => {
                 self.observer
                     .on_event(SessionEvent::WebFetchFailed { url, error });
+            }
+            GatherEvent::PageRefused { url, kind, reason } => {
+                self.observer
+                    .on_event(SessionEvent::WebPageRefused { url, kind, reason });
             }
             GatherEvent::SourceExcluded { url, reason } => {
                 self.observer
@@ -976,6 +989,7 @@ impl ResearchSession {
         );
 
         let mut doc = ResearchDocument {
+            refused_pages: self.refused_pages(),
             item: item_with_sources,
             summary: analysis.summary,
             findings: analysis.findings,
@@ -1448,6 +1462,9 @@ impl ResearchSession {
         self.note_ignored_settings(config, &observer);
         let now = self.run_start.unwrap_or_else(Utc::now);
         let mut state = Self::new_run_state(name, title, config, now);
+        if let Some(web) = &self.web {
+            web.refused_pages().reset(Vec::new());
+        }
         if config.recipe.kind != ResearchKind::Report {
             return self
                 .run_recipe_type(name_str, config, state, now, observer)
@@ -1591,6 +1608,7 @@ impl ResearchSession {
             .contradiction_graph
             .is_some()
             .then(|| config.analysis.contradiction.clone().unwrap_or_default());
+        doc.refused_pages = self.refused_pages();
         doc.support = self
             .support_inputs(&observer, &state.sources, &doc.findings, contradictions)
             .await?;
@@ -1652,9 +1670,30 @@ impl ResearchSession {
         state.excluded_count = checkpoint.excluded_count;
         state.outside_window = checkpoint.outside_window;
         state.age_window = resumed_window(config, checkpoint.window_now);
+        self.resume_refused_pages(checkpoint.refused_pages, observer);
         state.pdf_count = checkpoint.pdf_count;
         state.youtube_count = checkpoint.youtube_count;
         true
+    }
+
+    /// The pages the run did not read because their sites do not allow it.
+    fn refused_pages(&self) -> Vec<RefusedPage> {
+        let web = self.web.as_ref();
+        web.map_or_else(Vec::new, |web| web.refused_pages().list())
+    }
+
+    /// Add the pages that were refused before the run stopped to those of its
+    /// seeds, which a resumed run reads again.
+    fn resume_refused_pages(&self, pages: Vec<RefusedPage>, observer: &Arc<dyn SessionObserver>) {
+        let Some(web) = &self.web else { return };
+        for page in pages {
+            observer.on_event(SessionEvent::WebPageRefused {
+                url: page.url.clone(),
+                kind: page.kind,
+                reason: page.reason.clone(),
+            });
+            web.refused_pages().add(page);
+        }
     }
 
     /// Record what the gather produced so a stopped run can resume after it
@@ -1665,6 +1704,7 @@ impl ResearchSession {
             excluded_count: state.excluded_count,
             outside_window: state.outside_window,
             window_now: state.age_window.map(|window| window.now),
+            refused_pages: self.refused_pages(),
             pdf_count: state.pdf_count,
             youtube_count: state.youtube_count,
             ..crate::checkpoint::GatherCheckpoint::new(&state.topic, state.sources.clone())

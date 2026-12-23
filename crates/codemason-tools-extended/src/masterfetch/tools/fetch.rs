@@ -21,12 +21,14 @@ use super::super::cache::{CacheKey, ContentCache};
 use super::super::envelope::build_envelope;
 use super::super::extractor::{ExtractOptions, OutputFormat, extract};
 use super::super::focus::focus_content;
+use super::super::http::send_page;
 use super::super::language::detect_language;
 use super::super::links::classify_links;
 use super::super::metadata::extract_metadata;
 use super::super::pdf::{extract_pdf_text, extract_pdf_title};
 use super::super::robots::{DEFAULT_USER_AGENT, RobotsChecker};
 use super::super::security::validate_url;
+use super::super::site_rules::SiteVisit;
 use super::super::urlnorm::normalise_url;
 use super::super::youtube::{
     extract_transcript_from_watch_page, fallback_title_from_html, is_youtube_url,
@@ -204,23 +206,20 @@ impl Tool for MfFetchTool {
             }
         };
 
-        let client = match crate::masterfetch::http::shared_client() {
-            Ok(c) => c,
-            Err(e) => {
-                if urls.len() == 1 {
-                    return Ok(fetch_error_output(
-                        &urls[0],
-                        0,
-                        &format!("failed to build HTTP client: {e}"),
-                    ));
-                }
-                return Ok(bulk_client_error_output(&urls, &e.to_string()));
+        if let Err(e) = crate::masterfetch::http::shared_client() {
+            if urls.len() == 1 {
+                return Ok(fetch_error_output(
+                    &urls[0],
+                    0,
+                    &format!("failed to build HTTP client: {e}"),
+                ));
             }
-        };
+            return Ok(bulk_client_error_output(&urls, &e.to_string()));
+        }
 
         // Single URL: return the familiar per-URL output for compatibility.
         if urls.len() == 1 {
-            return Ok(fetch_one_url(&urls[0], &params, cache, client).await);
+            return Ok(fetch_one_url(&urls[0], &params, cache).await);
         }
 
         // Bulk fetch: run up to BULK_CONCURRENCY requests in parallel.
@@ -230,7 +229,7 @@ impl Tool for MfFetchTool {
             async move {
                 (
                     url.clone(),
-                    fetch_one_url(&url, params_ref, cache_clone, client).await,
+                    fetch_one_url(&url, params_ref, cache_clone).await,
                 )
             }
         });
@@ -260,15 +259,18 @@ fn masked_url(url: &str) -> String {
 /// validation, optional robots.txt check, cache lookup, HTTP fetch, content
 /// extraction, focus filtering, pagination, link classification, envelope
 /// generation, and cache write-back.
-async fn fetch_one_url(
-    url: &str,
-    params: &FetchParams,
-    cache: ContentCache,
-    client: &reqwest::Client,
-) -> ToolOutput {
+async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> ToolOutput {
     // FR-019: SSRF validation.
     if let Err(e) = validate_url(url) {
         return security_blocked_output(url, &e.to_string());
+    }
+
+    // The rules of a research run hold for a page in the cache too.
+    let visit = SiteVisit::current();
+    if let Some(visit) = &visit
+        && visit.check(url).await.is_err()
+    {
+        return robots_blocked_output(url);
     }
 
     // FR-028: robots.txt check (when enabled).
@@ -289,8 +291,15 @@ async fn fetch_one_url(
     let normalised_url = normalise_url(url).unwrap_or_else(|_| url.to_string());
 
     // FR-018: content cache lookup.
+    // What was read without the rules, or as a page the user named, can have
+    // come by a redirect that the rules close.
+    let read_as = match visit.as_ref().map(SiteVisit::user_named) {
+        None => "",
+        Some(false) => "+site-rules",
+        Some(true) => "+site-rules-named",
+    };
     let cache_key = CacheKey::new(&normalised_url)
-        .with_extraction_type(params.format.to_string())
+        .with_extraction_type(format!("{}{read_as}", params.format))
         .with_css_selector(params.css_selector.clone());
 
     if params.cache_ttl != 0
@@ -305,7 +314,7 @@ async fn fetch_one_url(
     }
 
     // FR-025: fetch via shared HTTP client.
-    let response = match client.get(url).send().await {
+    let response = match send_page(url, |request| request).await {
         Ok(r) => r,
         Err(e) => {
             return fetch_error_output(url, 0, &e.to_string());

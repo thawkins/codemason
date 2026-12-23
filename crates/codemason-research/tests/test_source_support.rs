@@ -476,6 +476,7 @@ fn doc(sources: Vec<Source>, findings: Vec<String>) -> ResearchDocument {
         item.add_source(source);
     }
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: SupportInputs::default(),
         item,

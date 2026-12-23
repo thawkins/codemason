@@ -948,6 +948,7 @@ impl ResearchSession {
             time_span: state.age_window.map(|window| window.describe()),
             // Set by the caller, once the findings are final.
             support: SupportInputs::default(),
+            refused_pages: Vec::new(),
         }
     }
 

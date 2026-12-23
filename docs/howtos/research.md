@@ -1233,7 +1233,9 @@ Investigation, Cross-Locus Reconcile, Source Tensions, Synthesis Audit,
 Corpus Critic) are written to `research/<name>/CORPA-<YYYY-MM-DD>.md` rather
 than inline in the report. The companion file is created with the skeleton and
 rewritten on every full write; its `## Sources Reference` section repeats the
-References Index table so `[#N]` indices resolve in either document.
+References Index table so `[#N]` indices resolve in either document. Pages that
+their sites do not allow are listed there too, see
+[Site rules](#13a-site-rules-robotstxt-and-agentstxt).
 
 ### Format aliases
 
@@ -1297,6 +1299,10 @@ When a topic is also supplied, both the topic and the fetched page content
 are used. When no topic is supplied, the topic is derived from the cleaned
 page body (via readability extraction), falling back to the page title, then
 the URL.
+
+A seed page that its site's `robots.txt` or `agents.txt` does not allow is left
+out, as is one of a site where such a file could not be read, and the report says so. The run ends only when nothing else gives it a
+topic.
 
 ### 8.2 Seed from a local file
 
@@ -1508,9 +1514,12 @@ When a research session runs, the GUI shows progress in two places:
    `fetch` (page fetch failures/timeouts). The `fetch` column is broken down
    further into the cause of each failed fetch: `t/o` (per-fetch timeout),
    `net` (transport/network error), `blk` (blocked before the request by the
-   SSRF guard or robots.txt), `http` (server error status), `wall`
-   (paywall/auth wall), `js` (JavaScript-rendered shell), and `extr` (content
-   retrieved but extraction failed). Every per-engine row and the
+   SSRF guard), `http` (server error status), `wall`
+   (paywall/auth wall), `js` (JavaScript-rendered shell), `extr` (content
+   retrieved but extraction failed), `rule` (not requested, because the
+   site's `robots.txt` or `agents.txt` does not allow it), and `norule` (not requested,
+   because one of these files could not be read). The last two columns are there
+   only when a page was left out for that reason. Every per-engine row and the
    `totals` row carry the reason columns and the fetch-failure columns; the
    totals reasons sum back to the reported `excluded` count, and the totals
    fetch-failure counts sum back to the totals `fetch` count.
@@ -1564,6 +1573,8 @@ The session emits structured events that the GUI renders:
   body preview, language, media type, OA recovery info). The GUI folds
   these into the per-engine capture summary table; the log panel keeps a
   one-line-per-URL record.
+- **WebPageRefused** — a page that was not requested because its site does not
+  allow it or the site's rules could not be read, with the file.
 - **FromUrlBodyPreview** — preview of a `--from-url` seed page body.
 - **FromFileBodyPreview** — preview of a `--from-file` seed document body.
 - **LocalCaptured** — each local file captured (path, relevance score).
@@ -1674,6 +1685,40 @@ These require API keys configured in `codemason.json`:
 
 ---
 
+## 13A. Site rules (robots.txt and agents.txt)
+
+Before a run reads a page of a site, it reads the site's rules and keeps to them.
+This holds for reports, comparisons and trackers, at every depth, and there is no
+option to turn it off. It covers every request for a page: search results,
+`--from-url` pages, a tracker's own pages, the request for a page's date,
+open-access copies, and each address that a redirect leads to.
+
+| File | What is read from it |
+|------|----------------------|
+| `/robots.txt` | `Allow` and `Disallow` for `codemason`, or for `*` when no group names it, and `Crawl-delay` |
+| `Content-Usage` lines in `robots.txt` | `ai-use=n`: the page is not read. A page you name with `--from-url` is exempt from this one rule. `train-ai` and `search` do not apply |
+| `/.well-known/agents.txt`, else `/agents.txt` | `Allow` and `Disallow`. It can only close more pages, never open one that `robots.txt` closes |
+
+- No site has to have these files. A missing file (404, 410, or a web page in its
+  place) restricts nothing, and neither does one that holds no rule codemason
+  understands.
+- Any other failure to read one of them (such as 401, 403, 429, a server error, no
+  answer or too many redirects) skips the site: none of its pages is read in that
+  run, and the file is not asked for again.
+- A `Crawl-delay` of up to 10 seconds is kept between two pages of the site. With
+  a longer one, the run reads one page of the site.
+- The files are read once a site and run. The time counts as web time.
+- Search engines and the open-access lookup services are not pages of a site, so
+  these rules do not cover them.
+
+The card counts the pages "not allowed by the site" and, apart from them, those
+with "site rules not readable". `CORPA-<date>.md` lists each with the file. A
+page you named with `--from-url` is named in the report as well. In a tracker,
+an item whose page was not read for either reason is "not confirmed", never
+"removed".
+
+---
+
 ## 14. Open-access recovery
 
 For scholarly sources, codemason can attempt to recover a legal full-text copy
@@ -1706,7 +1751,8 @@ The recovery process:
 1. The web gatherer fetches a scholarly source page.
 2. If the body is shorter than `oa_min_full_text_chars`, the gatherer
    queries Unpaywall for an OA copy using the source URL.
-3. If Unpaywall returns a result, the OA copy is fetched.
+3. If Unpaywall returns a result, the OA copy is fetched, if the rules of its
+   site allow it.
 4. If Unpaywall does not have a copy, Europe PMC is queried as a fallback.
 5. The recovered full text replaces the short body, and the source's
    metadata records the OA recovery provenance.
@@ -2123,6 +2169,7 @@ Web search engine keys are top-level in `codemason.json`:
 | No scholarly sources | Scholarly engines are excluded by default | Pass `--papers` to include them; check `/websearch test` for OpenAlex status |
 | OA recovery not working | Not enabled or `contact_email` missing | Pass `--oa-enable`, or set `research.open_access_recovery: true` (plus `contact_email`) in `codemason.json` |
 | PDFs skipped | `--use-pdf` not set | Add `--use-pdf` to allow PDF web sources |
+| Pages "not allowed by the site", or "site rules not readable" | `robots.txt` or `agents.txt` closes them, or one of the two could not be read | See `CORPA-<date>.md` for the file. Save the page yourself and pass it with `--from-file` if you may use it |
 | Sources not reused on re-run | Vault threshold not met | The vault needs 3/8/15 sources (light/full/dissertation) before skipping web search |
 
 ---

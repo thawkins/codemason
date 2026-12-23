@@ -42,6 +42,7 @@ use crate::source::{LocalSourceKind, Source};
 use crate::status::ResearchStatus;
 use crate::support::{ReportSupport, SiteType, SupportInputs, without_support_lines};
 use crate::synthesis::SynthesisAudit;
+use crate::web_gatherer::{RefusalKind, RefusedPage};
 use chrono::{Datelike, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,9 @@ pub struct ResearchDocument {
     /// What the source support line of each finding, and the site types in the
     /// references, are made from.
     pub support: SupportInputs,
+    /// The pages that were not read because of the rules of their sites. All are
+    /// listed in the companion, and those the user named in the notes too.
+    pub refused_pages: Vec<RefusedPage>,
     /// The item this document belongs to.
     pub item: ResearchItem,
     /// Rendered under `## Executive Summary` in the report layout. In the
@@ -477,6 +481,8 @@ fn finish_document(
 /// 5. Source Tensions
 /// 6. Synthesis Audit
 /// 7. Corpus Critic
+/// 8. Pages Not Allowed by Their Site
+/// 9. Pages of Sites Whose Rules Could Not Be Read
 ///
 /// Each section is emitted only when its artifact was produced, so a light
 /// tier run yields a short file. The `Sources Reference` table is appended by
@@ -596,6 +602,28 @@ fn assemble_corpa_body(doc: &ResearchDocument) -> String {
     if let Some(report) = &doc.corpus_critic {
         body.push_str("## Corpus Critic\n\n");
         body.push_str(&render_corpus_critic(report));
+    }
+
+    // -- Pages that the rules of their sites closed ----------------------
+    for (kind, heading) in [
+        (RefusalKind::NotAllowed, "Pages Not Allowed by Their Site"),
+        (
+            RefusalKind::RulesUnreadable,
+            "Pages of Sites Whose Rules Could Not Be Read",
+        ),
+    ] {
+        let pages = doc.refused_pages.iter().filter(|page| page.kind == kind);
+        let mut pages = pages.peekable();
+        if pages.peek().is_none() {
+            continue;
+        }
+        body.push_str(&format!("## {heading}\n\n| Page | Why |\n|---|---|\n"));
+        for page in pages {
+            let address = page_text(&page.url, doc.item.url_cloak);
+            let reason = page_text(&page.reason, doc.item.url_cloak);
+            body.push_str(&format!("| {address} | {reason} |\n"));
+        }
+        body.push('\n');
     }
 
     body
@@ -848,9 +876,7 @@ fn render_data_quality_summary(doc: &ResearchDocument) -> String {
     if !(has_corpus || has_contradictions || has_tensions || has_reconcile || has_audit) {
         // A run without quality data can still have something to say about its
         // scores.
-        return doc.support.note.as_ref().map_or_else(String::new, |note| {
-            format!("**Key concerns:**\n- {note}\n\n")
-        });
+        return key_concerns(&run_notes(doc));
     }
 
     let mut out = String::new();
@@ -1023,17 +1049,31 @@ fn render_data_quality_summary(doc: &ResearchDocument) -> String {
     {
         concerns.push(format!("Audit: {}", escape_pipe(audit.summary.trim())));
     }
-    concerns.extend(doc.support.note.clone());
-
-    if !concerns.is_empty() {
-        out.push_str("**Key concerns:**\n");
-        for concern in &concerns {
-            out.push_str(&format!("- {concern}\n"));
-        }
-        out.push('\n');
-    }
-
+    concerns.extend(run_notes(doc));
+    out.push_str(&key_concerns(&concerns));
     out
+}
+
+/// `concerns` as a list, or nothing when there are none.
+fn key_concerns(concerns: &[String]) -> String {
+    if concerns.is_empty() {
+        return String::new();
+    }
+    let lines: String = concerns.iter().map(|c| format!("- {c}\n")).collect();
+    format!("**Key concerns:**\n{lines}\n")
+}
+
+/// What a reader must know of how the run went, one sentence or two each.
+fn run_notes(doc: &ResearchDocument) -> Vec<String> {
+    let named = doc.refused_pages.iter().filter(|page| page.named);
+    let named = named.map(|page| {
+        format!(
+            "The page {}, given with `--from-url`, was not read: {}.",
+            page_text(&page.url, doc.item.url_cloak),
+            page.reason
+        )
+    });
+    doc.support.note.iter().cloned().chain(named).collect()
 }
 
 fn render_citation_check(result: &crate::cite_checker::CitationCheckResult) -> String {
@@ -1637,10 +1677,10 @@ fn push_time_span(body: &mut String, doc: &ResearchDocument) {
     }
 }
 
-/// The note on the source support scores, in the layouts that have no Data
-/// Quality & Consistency section to list it in.
-fn push_support_note(body: &mut String, doc: &ResearchDocument) {
-    if let Some(note) = &doc.support.note {
+/// The run's notes, in the layouts that have no Data Quality & Consistency
+/// section to list them in.
+fn push_run_notes(body: &mut String, doc: &ResearchDocument) {
+    for note in run_notes(doc) {
         body.push_str(&format!("_{note}_\n\n"));
     }
 }
@@ -1833,7 +1873,7 @@ fn assemble_newsletter_body(doc: &ResearchDocument, topic: &str) -> String {
 
     // -- Findings ---------------------------------------------------------
     body.push_str("## Findings\n\n");
-    push_support_note(&mut body, doc);
+    push_run_notes(&mut body, doc);
     push_findings(&mut body, doc);
 
     // -- Findings Relationship Diagram ------------------------------------
@@ -2010,7 +2050,7 @@ fn assemble_comparison_table_body(doc: &ResearchDocument, topic: &str) -> String
     }
 
     body.push_str("## Findings\n\n");
-    push_support_note(&mut body, doc);
+    push_run_notes(&mut body, doc);
     push_findings(&mut body, doc);
 
     push_references_index(&mut body, doc);
@@ -2067,6 +2107,7 @@ fn placeholder_document(
         placeholder.output_format = Some(output_format.as_str().to_string());
     }
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: SupportInputs::default(),
         item: placeholder,

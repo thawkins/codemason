@@ -295,6 +295,7 @@ async fn g001_cache_contains_one_line_summary() {
         author: None,
     });
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: crate::SupportInputs::default(),
         item,
@@ -681,6 +682,7 @@ async fn write_document_persists_body_and_supports_files() {
         author: None,
     });
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: crate::SupportInputs::default(),
         item,

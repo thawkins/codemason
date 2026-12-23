@@ -16,7 +16,7 @@ use crate::run_manifest::RunStep;
 use crate::source::Source;
 use crate::source_age::AgeWindow;
 use crate::tier_router::{TierRouter, TierRouterToSessionObserver};
-use crate::web_gatherer::WebGatherer;
+use crate::web_gatherer::{RefusalKind, WebGatherer};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -60,6 +60,7 @@ pub(super) fn apply_run_web_settings(
         .with_age_window(age_window)
         .with_volume_cap(config.web.pages_per_query)
         .with_domain_filter(config.web.domain_filter.clone())
+        .with_named_pages(&config.input.from_urls)
         .with_allow_pdf_web_sources(allow_pdf_web_sources)
         .with_search_max_retries(config.resilience.search_max_retries)
         .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)
@@ -577,8 +578,11 @@ impl ResearchSession {
     /// Fetch each `--from-url` seed page and capture it as a web source.
     ///
     /// When no explicit topic was provided, the topic and item title are
-    /// derived from the first page's body content. A fetch failure aborts
-    /// the session without leaving an empty research folder behind.
+    /// derived from the body content of the first page read. A fetch failure
+    /// aborts the session without leaving an empty research folder behind.
+    ///
+    /// A page that the rules of its site close is left out, and the report says so.
+    /// It ends the session only when nothing else gives it a topic.
     pub(super) async fn fetch_from_url_seeds(
         &self,
         config: &SessionConfig,
@@ -588,8 +592,11 @@ impl ResearchSession {
         web_queries: &mut Vec<String>,
         item_title: &mut String,
     ) -> Result<()> {
-        for (idx, url) in config.input.from_urls.iter().enumerate() {
-            let Some(web) = &self.web else {
+        let web = self.web.clone();
+        let web = web.map(|web| web.with_named_pages(&config.input.from_urls));
+        let mut refused = None;
+        for url in &config.input.from_urls {
+            let Some(web) = &web else {
                 return Err(ResearchError::FromUrlFetchFailed {
                     url: url.to_string(),
                     message: "web gathering is disabled; cannot fetch --from-url".to_string(),
@@ -627,10 +634,10 @@ impl ResearchSession {
                         oa_recovery: None,
                         media_type: src_media_type.to_string(),
                     });
-                    // Topic derivation only runs on the first URL (idx == 0)
+                    // Topic derivation only runs on the first page read
                     // when no explicit topic was provided. Subsequent URLs are
                     // purely additive seed sources.
-                    if idx == 0 && topic.trim().is_empty() {
+                    if topic.trim().is_empty() {
                         let mut llm_title: Option<String> = None;
                         if let Some(sum) = &self.summarizer {
                             if let Some((t, ttl)) = sum.summarize_subject(src_body).await {
@@ -686,6 +693,16 @@ impl ResearchSession {
                     web_queries.push(url.to_string());
                 }
                 Err(e) => {
+                    if let Some(kind) = RefusalKind::of(&e) {
+                        let (url, reason) = (url.to_string(), e.to_string());
+                        observer.on_event(SessionEvent::WebPageRefused {
+                            url: url.clone(),
+                            kind,
+                            reason: reason.clone(),
+                        });
+                        refused = Some((url, reason));
+                        continue;
+                    }
                     observer.on_event(SessionEvent::WebFetchFailed {
                         url: url.to_string(),
                         error: e.to_string(),
@@ -697,7 +714,14 @@ impl ResearchSession {
                 }
             }
         }
-        Ok(())
+        match refused {
+            Some((url, message))
+                if topic.trim().is_empty() && config.input.from_files.is_empty() =>
+            {
+                Err(ResearchError::FromUrlFetchFailed { url, message })
+            }
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Extract each `--from-file` document and capture it as a `Source::Other`

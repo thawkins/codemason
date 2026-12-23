@@ -251,7 +251,8 @@ pub use web_date::extract_published_at;
 pub use web_gatherer::{
     DEFAULT_FETCH_CONCURRENCY, DEFAULT_FETCH_TIMEOUT, DEFAULT_MAX_QUERIES, DEFAULT_MAX_WEB_RESULTS,
     DEFAULT_SEARCH_MAX_RETRIES, DEFAULT_SEARCH_RETRY_BASE_DELAY_MS, FetchFailure, FetchFailureKind,
-    GatherEvent, GatherResult, HeuristicQueryDecomposer, LlmQueryDecomposer, PageMemo,
-    QueryDecomposer, WebFetchTool, WebFetchedPage, WebGatherError, WebGatherer, WebSearchHit,
-    WebSearchTool, WebSourceKind, classify_web_source, search_query_age_hint,
+    GatherEvent, GatherResult, HeuristicQueryDecomposer, LlmQueryDecomposer, PageMemo, PageRequest,
+    QueryDecomposer, RefusalKind, RefusedPage, RefusedPages, WebFetchTool, WebFetchedPage,
+    WebGatherError, WebGatherer, WebSearchHit, WebSearchTool, WebSourceKind, classify_web_source,
+    search_query_age_hint,
 };

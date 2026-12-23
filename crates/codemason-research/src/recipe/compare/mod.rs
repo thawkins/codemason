@@ -31,7 +31,9 @@ pub mod run;
 pub mod score;
 pub mod understand;
 
-pub use crate::recipe::web::{OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ};
+pub use crate::recipe::web::{
+    OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE,
+};
 pub use cells::{
     Cell, CellState, choose, empty_properties, extract_page, resolve_conflicts, settle,
 };

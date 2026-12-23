@@ -62,6 +62,17 @@
   score alone is no change and no alert. `COMPARISON-<date>.json` and
   `SNAPSHOT-<edition>.json` store the site types and which pages carry the same
   text, so an edition that does not read a page again gives the same score.
+- Research: every run keeps to the rules of the sites it reads. Before it requests a
+  page, follows a redirect, asks for a page's date or reads an open-access copy, it reads
+  the site's `robots.txt` and `agents.txt`, once a run, and leaves out what they do not
+  allow. `Content-Usage: ai-use=n` closes a page too, unless `--from-url` names it.
+  A `Crawl-delay` of up to 10 seconds is kept, and a longer one means one page of that
+  site. No site has to have these files: a missing one (404 or 410) restricts nothing.
+  Any other failure to read one, such as 403, 429, 5xx or a timeout, leaves the site out
+  of the run. The card counts the pages "not allowed by the site" and those with "site
+  rules not readable", `CORPA-<date>.md` lists both with the file, and the report names
+  those given with `--from-url`. There is no option to
+  turn this off. `mf_fetch` and `mf_crawl` work as before when the agent calls them.
 
 ### Changed
 

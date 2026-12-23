@@ -35,6 +35,7 @@ fn comparison_doc(table: Option<&str>) -> ResearchDocument {
         author: None,
     });
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

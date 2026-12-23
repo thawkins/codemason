@@ -56,6 +56,7 @@ fn newsletter_doc() -> ResearchDocument {
         author: None,
     });
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

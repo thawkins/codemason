@@ -4,6 +4,7 @@
 use crate::cite_checker::CitationCheckResult;
 use crate::patcher::PatchResult;
 use crate::readability::{PolishResult, ReadabilityAudit};
+use crate::web_gatherer::RefusalKind;
 
 /// Phases of a research session, in execution order. Surfaced via the
 /// [`SessionEvent::Phase`] callback so the TUI log panel and the CLI JSON
@@ -249,6 +250,16 @@ pub enum SessionEvent {
         url: String,
         /// Error describing the fetch failure.
         error: String,
+    },
+    /// A page was not requested because its site's robots.txt or agents.txt does
+    /// not allow it or could not be read. This is no failure.
+    WebPageRefused {
+        /// The page's address.
+        url: String,
+        /// Whether the rules say no or could not be read.
+        kind: RefusalKind,
+        /// The rule file, and what it is about it.
+        reason: String,
     },
     /// A candidate was deliberately excluded by a gather policy (low
     /// relevance, too-short extraction, PDFs disabled) rather than failing

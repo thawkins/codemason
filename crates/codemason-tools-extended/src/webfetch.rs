@@ -132,16 +132,13 @@ impl Tool for WebFetchTool {
         // M-014: reuse the shared reqwest client singleton (reusing the
         // connection pool + TLS session cache) instead of building a fresh
         // client per call. The per-request timeout is applied via `RequestBuilder`.
-        let client =
-            crate::masterfetch::http::shared_client().context("Failed to build HTTP client")?;
-
-        let response = client
-            .get(url)
-            .timeout(std::time::Duration::from_secs(timeout_secs))
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .send()
-            .await
-            .with_context(|| format!("Failed to fetch URL: {url}"))?;
+        let response = crate::masterfetch::http::send_page(url, |request| {
+            request
+                .timeout(std::time::Duration::from_secs(timeout_secs))
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+        })
+        .await
+        .with_context(|| format!("Failed to fetch URL: {url}"))?;
 
         let status = response.status().as_u16();
         let content_type = response

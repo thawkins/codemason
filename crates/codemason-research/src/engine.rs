@@ -180,6 +180,10 @@ impl GatherObserver for StateGatherForwarder {
                     error: String::new(),
                 });
             }
+            GatherEvent::PageRefused { url, kind, reason } => {
+                self.observer
+                    .on_event(SessionEvent::WebPageRefused { url, kind, reason });
+            }
             GatherEvent::SourceExcluded { url, reason } => {
                 // Policy rejections are not fetch failures: forward only the
                 // dedicated exclusion event so failure counters stay clean.

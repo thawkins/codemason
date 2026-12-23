@@ -100,6 +100,7 @@ fn merged_chunk_results_produce_valid_diagram_and_cross_references() {
     let name = ResearchName::new("e004-diagram-check").expect("valid name");
     let item = ResearchItem::new(name, "E-004 Diagram Check", "Milestone E-004");
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

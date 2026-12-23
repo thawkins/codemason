@@ -15,6 +15,7 @@ fn sample_item() -> ResearchItem {
 
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: crate::SupportInputs::default(),
         item,

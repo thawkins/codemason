@@ -10,11 +10,11 @@ use chrono::{DateTime, TimeZone, Utc};
 use codemason_research::recipe::compare::{CellState, Comparison, load_comparison, render_report};
 use codemason_research::recipe::{Alternative, RecipePlan};
 use codemason_research::{
-    AskModel, NoopAnalysisEngine, RecipeEvent, RecipeGate, ResearchError, ResearchIo, ResearchItem,
-    ResearchKind, ResearchManager, ResearchRunRequest, ResearchSession, ResearchStatus,
-    ReviewDecision, RunCancel, RunOutcome, SessionConfig, SessionEvent, SessionObserver,
-    StageState, WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool,
-    build_session_config,
+    AskModel, FetchFailure, FetchFailureKind, NoopAnalysisEngine, RecipeEvent, RecipeGate,
+    ResearchError, ResearchIo, ResearchItem, ResearchKind, ResearchManager, ResearchRunRequest,
+    ResearchSession, ResearchStatus, ReviewDecision, RunCancel, RunOutcome, SessionConfig,
+    SessionEvent, SessionObserver, StageState, WebFetchTool, WebFetchedPage, WebGatherer,
+    WebSearchHit, WebSearchTool, build_session_config,
 };
 use serde_json::json;
 
@@ -84,6 +84,8 @@ struct Web {
     slow: Duration,
     /// The title of every page, instead of a plain one.
     title: Option<&'static str>,
+    /// The site of this page does not allow it.
+    closed: Option<&'static str>,
     searched: Mutex<Vec<String>>,
     fetched: Mutex<Vec<String>>,
 }
@@ -134,6 +136,10 @@ impl WebSearchTool for Web {
 impl WebFetchTool for Web {
     async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
         self.fetched.lock().unwrap().push(url.to_string());
+        if self.closed == Some(url) {
+            let why = "not allowed by the site's robots.txt";
+            return Err(FetchFailure::new(FetchFailureKind::SiteRules, why).into());
+        }
         let page = self.pages.iter().find(|page| page.url == url).unwrap();
         if page.found_by != "best small SUV" {
             tokio::time::sleep(self.slow).await;
@@ -610,6 +616,31 @@ async fn test_every_filled_cell_has_a_quote_in_a_captured_page() {
             source.url
         );
     }
+}
+
+/// A page that its site does not allow gives no values, and is no failed page.
+#[tokio::test]
+async fn test_a_refused_page_leaves_its_cells_empty() {
+    let closed = "https://b.com/Kia-Niro";
+    let web = Web {
+        closed: Some(closed),
+        ..car_web()
+    };
+    let run = Run::new(web, Model::default());
+    run.go(PROMPT, "").await.expect("the run finishes");
+
+    let states = |car: usize| -> Vec<CellState> {
+        let cells = &run.comparison().cells;
+        (0..3).map(|property| cells[car][property].state).collect()
+    };
+    let range = PROPERTIES.iter().position(|name| *name == "range").unwrap();
+    assert_eq!(states(1)[range], CellState::Missing);
+    assert_ne!(states(0)[range], CellState::Missing);
+    assert_eq!(run.events.tally("not allowed by the site"), [1]);
+    assert_eq!(run.events.tally("failed"), [0_usize; 0]);
+    let corpa = run.only("CORPA-");
+    let row = corpa.lines().find(|line| line.contains("not allowed by"));
+    assert!(row.expect("a row").contains("b.com/Kia-Niro"), "{corpa}");
 }
 
 #[tokio::test]

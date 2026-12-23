@@ -19,12 +19,18 @@ use super::markdown::page_text;
 use super::run::{Card, RecipeContext};
 use crate::session::{SessionEvent, SessionObserver};
 use crate::source::{Source, canonical_url};
-use crate::web_gatherer::{FixedQueries, GatherEvent, GatherObserver, WebGatherer};
+use crate::web_gatherer::{FixedQueries, GatherEvent, GatherObserver, RefusalKind, WebGatherer};
 
 /// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages read.
 pub const PAGES_READ: &str = "pages read";
 /// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages that could not be fetched.
 pub const PAGES_FAILED: &str = "failed";
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages
+/// not read because of the site's robots.txt or agents.txt.
+pub const PAGES_REFUSED: &str = "not allowed by the site";
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages
+/// not read because the site's robots.txt or agents.txt could not be read.
+pub const RULES_UNREADABLE: &str = "site rules not readable";
 /// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages left out by `--age`.
 pub const OUTSIDE_SPAN: &str = "outside the time span";
 
@@ -49,12 +55,46 @@ pub(super) struct Dropped {
     pub(super) reason: String,
 }
 
+/// The pages that the rules of their sites closed, each once, for the card.
+#[derive(Debug, Clone, Default)]
+pub(super) struct RefusedCount {
+    met: HashSet<String>,
+    not_allowed: usize,
+    unreadable: usize,
+}
+
+impl RefusedCount {
+    /// Count the page at `url`.
+    ///
+    /// # Returns
+    /// The label of its tally with the new count, or `None` when it was counted
+    /// already.
+    pub(super) fn add(&mut self, url: &str, kind: RefusalKind) -> Option<(&'static str, usize)> {
+        if !self.met.insert(canonical_url(url)) {
+            return None;
+        }
+        let (label, count) = match kind {
+            RefusalKind::NotAllowed => (PAGES_REFUSED, &mut self.not_allowed),
+            RefusalKind::RulesUnreadable => (RULES_UNREADABLE, &mut self.unreadable),
+        };
+        *count += 1;
+        Some((label, *count))
+    }
+
+    /// Whether no page was refused.
+    pub(super) fn is_empty(&self) -> bool {
+        self.met.is_empty()
+    }
+}
+
 /// What all passes of a run did so far. Pages are kept by their
 /// [`canonical_url`].
 #[derive(Debug, Clone, Default)]
 pub(super) struct WebTotals {
     pub(super) read: HashSet<String>,
     pub(super) failed: HashSet<String>,
+    /// Not requested because of the rules of their sites.
+    pub(super) refused: RefusedCount,
     /// Left out by `--age`.
     pub(super) outside: HashSet<String>,
     /// Every page not used, each once, in the order met.
@@ -286,6 +326,16 @@ impl WebLog {
         totals.drop_page(url, error);
     }
 
+    /// The page `url` was not requested, because of a rule file of its site that
+    /// `reason` names.
+    pub(super) fn page_refused(&self, url: String, kind: RefusalKind, reason: String) {
+        let mut totals = self.lock();
+        if let Some((label, count)) = totals.refused.add(&url, kind) {
+            self.count(label, count);
+        }
+        totals.drop_page(url, reason);
+    }
+
     /// Show `text` as what the run is doing.
     pub(super) fn now(&self, text: impl Into<String>) {
         let (text, waiting) = (text.into(), false);
@@ -326,6 +376,9 @@ impl GatherObserver for PassProgress<'_> {
         match event {
             GatherEvent::SourceCaptured { url, .. } => self.log.page_read(&url),
             GatherEvent::FetchFailed { url, error } => self.log.page_failed(url, error),
+            GatherEvent::PageRefused { url, kind, reason } => {
+                self.log.page_refused(url, kind, reason);
+            }
             GatherEvent::SourceExcluded { url, reason } => self.log.lock().drop_page(url, reason),
             GatherEvent::QuerySearched { query } => {
                 let mut totals = self.log.lock();

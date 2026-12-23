@@ -2291,6 +2291,10 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
             "web_fetch_failed",
             serde_json::json!({ "url": url, "error": error }),
         ),
+        SessionEvent::WebPageRefused { url, kind, reason } => (
+            "web_page_refused",
+            serde_json::json!({ "url": url, "kind": kind, "reason": reason }),
+        ),
         SessionEvent::WebSourceExcluded { url, reason } => (
             "web_source_excluded",
             serde_json::json!({ "url": url, "reason": reason }),
@@ -2614,6 +2618,7 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
         | SessionEvent::SpecCaptured { .. }
         | SessionEvent::WebSearchFailed { .. }
         | SessionEvent::WebFetchFailed { .. }
+        | SessionEvent::WebPageRefused { .. }
         | SessionEvent::WebSourceExcluded { .. }
         | SessionEvent::SourceFailed { .. }
         | SessionEvent::PlanUpdated { .. }

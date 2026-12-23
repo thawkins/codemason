@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::io::ResearchIo;
 use crate::research_name::ResearchName;
 use crate::source::Source;
+use crate::web_gatherer::RefusedPage;
 
 /// File name of the checkpoint inside the item directory.
 pub const CHECKPOINT_FILE: &str = "checkpoint.json";
@@ -48,6 +49,9 @@ pub struct GatherCheckpoint {
     /// without `--age`, and in a checkpoint written before this was kept.
     #[serde(default)]
     pub window_now: Option<DateTime<Utc>>,
+    /// The pages that their sites did not allow.
+    #[serde(default)]
+    pub refused_pages: Vec<RefusedPage>,
     /// PDF sources counted by the gather.
     pub pdf_count: usize,
     /// YouTube sources counted by the gather.
@@ -82,6 +86,7 @@ impl GatherCheckpoint {
             excluded_count: 0,
             outside_window: 0,
             window_now: None,
+            refused_pages: Vec::new(),
             pdf_count: 0,
             youtube_count: 0,
             supervisor: None,

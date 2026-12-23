@@ -11,6 +11,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::recipe::events::{RecipeEvent, StageState};
+use crate::recipe::web::RefusedCount;
 use crate::run_manifest::{RunStep, StepStatus};
 use crate::session::{
     SessionEvent, SessionObserver, SessionPhase, SynthesisEvent, SynthesizeOutcome,
@@ -137,6 +138,7 @@ pub fn report_stage_events(event: &SessionEvent) -> Vec<RecipeEvent> {
         | SessionEvent::FromUrlBodyPreview { .. }
         | SessionEvent::FromFileBodyPreview { .. }
         | SessionEvent::WebFetchFailed { .. }
+        | SessionEvent::WebPageRefused { .. }
         | SessionEvent::WebSourceExcluded { .. }
         | SessionEvent::SourceFailed { .. }
         | SessionEvent::NeedsClarification { .. }
@@ -164,6 +166,8 @@ struct Progress {
     current: Option<usize>,
     /// The run has ended: a worker it left behind changes nothing more.
     ended: bool,
+    /// The pages that the rules of their sites closed.
+    refused: RefusedCount,
 }
 
 impl Progress {
@@ -257,6 +261,7 @@ impl ReportStageObserver {
                 states: vec![StageState::Waiting; REPORT_STAGES.len()],
                 current: None,
                 ended: false,
+                refused: RefusedCount::default(),
             }),
         }
     }
@@ -287,7 +292,18 @@ impl ReportStageObserver {
 impl SessionObserver for ReportStageObserver {
     fn on_event(&self, event: SessionEvent) {
         let changes = report_stage_events(&event);
+        let tally = if let SessionEvent::WebPageRefused { url, kind, .. } = &event {
+            let mut progress = self.lock();
+            let open = !progress.ended;
+            open.then(|| progress.refused.add(url, *kind)).flatten()
+        } else {
+            None
+        };
         self.inner.on_event(event);
+        if let Some((label, count)) = tally {
+            let label = label.to_string();
+            self.send(vec![RecipeEvent::Tally { label, count }]);
+        }
         if changes.is_empty() {
             return;
         }

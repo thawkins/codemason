@@ -27,6 +27,7 @@ fn doc_with_template(template_body: Option<&str>) -> ResearchDocument {
          **Implication:** templates augment, they do not replace."
         .to_string();
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,

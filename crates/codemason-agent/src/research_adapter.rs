@@ -29,10 +29,15 @@ use crate::{
 use codemason_research::{
     AnalysisEngine, Critic, FetchFailure, FetchFailureKind, GrepMatch, HeuristicPlanner,
     HeuristicQueryDecomposer, LlmAnalysisEngine, LlmPlanner, LlmQueryDecomposer, LocalGatherer,
-    LocalTool, NoopAnalysisEngine, Planner, ProviderCallStats, QueryDecomposer, ResearchManager,
-    ResearchSession, SimpleCritic, WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit,
-    WebSearchTool,
+    LocalTool, NoopAnalysisEngine, PageRequest, Planner, ProviderCallStats, QueryDecomposer,
+    ResearchManager, ResearchSession, SimpleCritic, WebFetchTool, WebFetchedPage, WebGatherer,
+    WebSearchHit, WebSearchTool,
 };
+use codemason_tools_extended::masterfetch::fetch_slots::FetchSlot;
+use codemason_tools_extended::masterfetch::security::validate_url;
+use codemason_tools_extended::masterfetch::site_rules::{MAX_CRAWL_DELAY, SiteRules, SiteVisit};
+#[cfg(test)]
+use codemason_tools_extended::masterfetch::site_rules::{RuleReader, RuleText};
 
 /// The model behind `/research ask`, `POST /research/{name}/ask` and the
 /// comparison and tracker runs: one [`crate::send_one_shot`] completion per
@@ -467,6 +472,7 @@ fn build_web_gatherer(
             Arc::new(AgentWebFetchTool {
                 tool: fetch,
                 ctx,
+                rules: Arc::new(SiteRules::new()),
                 #[cfg(test)]
                 legacy_verifier: None,
             }),
@@ -704,6 +710,8 @@ fn parse_mf_search_metadata(metadata: &serde_json::Value, tool_name: &str) -> Ve
 struct AgentWebFetchTool {
     tool: Arc<dyn AgentTool>,
     ctx: AgentToolContext,
+    /// The rules of the sites this run reads: one for the whole run.
+    rules: Arc<SiteRules>,
     /// Test-only override for the readability check on the legacy `webfetch`
     /// path (which does not report which extraction stage produced its
     /// output). `Some(f)` replaces the check with `f()`, so a test can drive
@@ -731,16 +739,52 @@ impl WebFetchTool for AgentWebFetchTool {
     /// this truncates the extracted body to the research boundary budget. It is
     /// an explicit implementation (the trait no longer has an unbounded default).
     async fn fetch_with_limit(&self, url: &str, max_bytes: usize) -> Result<WebFetchedPage> {
-        let mut page = self.fetch(url).await?;
-        if page.body.len() > max_bytes {
+        self.fetch_page(PageRequest {
+            url,
+            max_bytes,
+            user_named: false,
+            slot: FetchSlot::alone(),
+        })
+        .await
+    }
+
+    async fn fetch(&self, url: &str) -> Result<WebFetchedPage> {
+        self.fetch_with_limit(url, usize::MAX).await
+    }
+
+    /// Every request made here, by the fetch tool or for the page's metadata, is
+    /// part of one [`SiteVisit`], which checks it against the rules of its site
+    /// before it is sent.
+    async fn fetch_page(&self, request: PageRequest<'_>) -> Result<WebFetchedPage> {
+        let visit = self.rules.visit(request.user_named, request.slot);
+        let mut page = visit
+            .scope(self.fetch_visited(request.url, &visit))
+            .await
+            .map_err(|error| refusal_of(&visit).unwrap_or(error))?;
+        if page.body.len() > request.max_bytes {
             let truncated =
-                codemason_research::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
+                codemason_research::truncate_body_to_bytes(page.body.as_ref(), request.max_bytes);
             page.body = Arc::from(truncated);
         }
         Ok(page)
     }
+}
 
-    async fn fetch(&self, url: &str) -> Result<WebFetchedPage> {
+/// The failure of a page that the rules of its site closed, by saying no or by
+/// being unreadable.
+fn refusal_of(visit: &SiteVisit) -> Option<anyhow::Error> {
+    let refusal = visit.refusal()?;
+    let kind = if refusal.is_unavailable() {
+        FetchFailureKind::SiteRulesUnreadable
+    } else {
+        FetchFailureKind::SiteRules
+    };
+    Some(FetchFailure::new(kind, refusal.to_string()).into())
+}
+
+impl AgentWebFetchTool {
+    /// Fetch `url` with the agent's tool, inside the scope of `visit`.
+    async fn fetch_visited(&self, url: &str, visit: &SiteVisit) -> Result<WebFetchedPage> {
         // Rewrite `github.com` file-view URLs to their raw counterparts.
         // The blob page is heavy GitHub chrome (nav, file tree, buttons)
         // that readability cannot extract as an article, so fetching it
@@ -764,6 +808,12 @@ impl WebFetchTool for AgentWebFetchTool {
                 "format": "text",
             })
         };
+        // The tool checks its own requests. This holds for a tool that sends none
+        // through the shared client too. An address that must not be read is left
+        // to the tool to refuse.
+        if validate_url(&url).is_ok() {
+            visit.check(&url).await?;
+        }
         let output = self.tool.execute(input, &self.ctx).await?;
 
         // `mf_fetch` returns a structured envelope. If the envelope is present,
@@ -937,8 +987,11 @@ impl WebFetchTool for AgentWebFetchTool {
         // metadata extraction does not. The author comes from the same bytes
         // when it is still missing. A page whose envelope has a date is not
         // downloaded a second time (R-14). Best-effort: any failure leaves the
-        // fields as `None`.
-        let page_meta = if envelope_published.is_none() {
+        // fields as `None`. A site that is read one page of only is not asked
+        // again.
+        let again = self.rules.delay(&url).await;
+        let may_ask_again = again.is_none_or(|delay| delay <= MAX_CRAWL_DELAY);
+        let page_meta = if envelope_published.is_none() && may_ask_again {
             extract_head_metadata_for_url(&url, author.is_none())
                 .await
                 .unwrap_or_default()
@@ -1427,7 +1480,8 @@ struct HeadMetadata {
 /// metadata lives in the document `<head>`, which appears near the start of
 /// the response. The request goes through masterfetch's shared client, whose
 /// resolver and redirect policy apply the same SSRF guard as `mf_fetch`, after
-/// the URL itself passes that guard.
+/// the URL itself passes that guard. Inside a [`SiteVisit`] the rules of the site
+/// hold for it as for the page.
 ///
 /// `want_author` controls whether author extraction is attempted. When `false`
 /// the caller already has an author (e.g. from the metadata envelope or the
@@ -1441,15 +1495,13 @@ async fn extract_head_metadata_for_url(url: &str, want_author: bool) -> Result<H
     {
         return Ok(HeadMetadata::default());
     }
-    let client = codemason_tools_extended::masterfetch::http::shared_client()
-        .context("failed to get HTTP client for head-metadata extraction")?;
-    let mut response = client
-        .get(url)
-        .timeout(std::time::Duration::from_secs(20))
-        .header(reqwest::header::USER_AGENT, HEAD_METADATA_USER_AGENT)
-        .send()
-        .await
-        .with_context(|| format!("head-metadata fetch failed for {url}"))?;
+    let mut response = codemason_tools_extended::masterfetch::http::send_page(url, |request| {
+        request
+            .timeout(std::time::Duration::from_secs(20))
+            .header(reqwest::header::USER_AGENT, HEAD_METADATA_USER_AGENT)
+    })
+    .await
+    .with_context(|| format!("head-metadata fetch failed for {url}"))?;
     if !response.status().is_success() {
         return Ok(HeadMetadata::default());
     }

@@ -486,6 +486,7 @@ impl ResearchSession {
             let id = format!("researcher-{}", state.assignments.len());
             state.set_completed(&id, Vec::new(), researcher.summary);
         }
+        self.resume_refused_pages(checkpoint.refused_pages, observer);
         // Entity extraction is a deterministic read of the topic, so a
         // competitive resume recomputes it rather than storing it.
         let extraction = (config.engine.mode == ResearchMode::Competitive)
@@ -522,6 +523,7 @@ impl ResearchSession {
         let checkpoint = crate::checkpoint::GatherCheckpoint {
             supervisor: Some(summaries),
             window_now: age_window.map(|window| window.now),
+            refused_pages: self.refused_pages(),
             outside_window,
             ..crate::checkpoint::GatherCheckpoint::new(topic, merged.to_vec())
         };

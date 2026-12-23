@@ -84,13 +84,7 @@ pub fn build_client(timeout: std::time::Duration) -> Result<reqwest::Client, Htt
         redirects = MAX_REDIRECTS,
         "building masterfetch HTTP client"
     );
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(timeout)
-        // TL-07: only connect to resolved addresses that pass the SSRF ranges.
-        .dns_resolver(std::sync::Arc::new(
-            crate::masterfetch::security::SsrfSafeResolver,
-        ))
+    let client = client_builder(timeout)
         // SEC-014: re-run the SSRF guard on every redirect hop, not just the
         // initial URL, so an attacker page cannot 302 the fetch to a loopback or
         // metadata address after the single entry check passed.
@@ -103,10 +97,99 @@ pub fn build_client(timeout: std::time::Duration) -> Result<reqwest::Client, Htt
             }
             attempt.follow()
         }))
-        .gzip(true)
-        .deflate(true)
         .build()?;
     Ok(client)
+}
+
+/// What every client of this module has in common.
+fn client_builder(timeout: std::time::Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(timeout)
+        // TL-07: only connect to resolved addresses that pass the SSRF ranges.
+        .dns_resolver(std::sync::Arc::new(
+            crate::masterfetch::security::SsrfSafeResolver,
+        ))
+        .gzip(true)
+        .deflate(true)
+}
+
+/// A client like [`shared_client`] that follows no redirect, for callers that
+/// check each hop themselves.
+pub(crate) fn shared_unredirected_client() -> Result<&'static reqwest::Client, HttpError> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = client_builder(std::time::Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    Ok(CLIENT.get_or_init(|| client))
+}
+
+/// Where `response` redirects to, if it does.
+pub(crate) fn redirect_target(response: &reqwest::Response) -> Option<url::Url> {
+    if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let target = response.headers().get(reqwest::header::LOCATION)?;
+    // Some servers send characters that are not ASCII as they are.
+    let target = String::from_utf8_lossy(target.as_bytes());
+    // INTENTIONAL: a target that is no address is no redirect.
+    response.url().join(&target).ok()
+}
+
+/// Why [`send_page`] has no response.
+#[derive(Debug, Error)]
+pub enum PageError {
+    /// The rules of a site do not allow the request. Nothing was sent.
+    #[error(transparent)]
+    Refused(#[from] super::site_rules::Refusal),
+    /// The request failed.
+    #[error(transparent)]
+    Request(#[from] reqwest::Error),
+    /// There is no HTTP client.
+    #[error(transparent)]
+    Client(#[from] HttpError),
+    /// A redirect that is not followed.
+    #[error("{0}")]
+    Redirect(&'static str),
+}
+
+/// Request the page at `url` with GET.
+///
+/// Inside a [`SiteVisit`](super::site_rules::SiteVisit) every request, those of
+/// redirects included, first passes the address check and then the rules of its
+/// site. Outside one, this is a plain request with [`shared_client`]. The caller
+/// checks `url` itself, as before.
+///
+/// # Arguments
+/// * `url` - the address of the page.
+/// * `prepare` - sets headers and the timeout of each request.
+///
+/// # Errors
+/// [`PageError`] says whether the request was refused or failed.
+pub async fn send_page(
+    url: &str,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<reqwest::Response, PageError> {
+    let Some(visit) = super::site_rules::SiteVisit::current() else {
+        return Ok(prepare(shared_client()?.get(url)).send().await?);
+    };
+    let client = shared_unredirected_client()?;
+    let mut url = url.to_string();
+    for hop in 0..=MAX_REDIRECTS {
+        if super::security::validate_url(&url).is_err() {
+            return Err(PageError::Redirect("redirect target failed the SSRF guard"));
+        }
+        visit.admit(&url, hop > 0).await?;
+        let response = prepare(client.get(&url)).send().await?;
+        match redirect_target(&response) {
+            Some(next) => url = next.into(),
+            None => return Ok(response),
+        }
+    }
+    Err(PageError::Redirect("too many redirects"))
 }
 
 /// Build a [`reqwest::Client`] with the default 30-second timeout.

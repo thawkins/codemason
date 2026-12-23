@@ -101,6 +101,10 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 ctor = { workspace = true }
+# The loopback escape hatch of the SSRF guard, for the tests that read pages from
+# a stub server. It also needs an environment variable, and no build of a binary
+# has it.
+codemason-tools-extended = { path = "../codemason-tools-extended", features = ["test-ssrf-bypass"] }
 # Only the `#[cfg(test)]` compaction-runner tests and `tests/` use it.
 tokio-stream = { workspace = true }
 # Builds the text PDF for the ranged `@file.pdf#a-b` mention test.

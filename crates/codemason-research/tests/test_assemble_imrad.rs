@@ -18,6 +18,7 @@ fn sample_item() -> ResearchItem {
 /// Build a [`ResearchDocument`] with controlled fields.
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
+        refused_pages: Vec::new(),
         time_span: None,
         support: codemason_research::SupportInputs::default(),
         item,
