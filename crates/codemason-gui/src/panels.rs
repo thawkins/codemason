@@ -12,6 +12,8 @@
 //! - [`context`] is the context-window breakdown ([`crate::dock::PaneId::Context`]).
 //! - [`autofix`] is the watched Auto-fix requests ([`crate::dock::PaneId::Autofix`]).
 //! - [`workflow`] is a workflow run as a graph ([`crate::dock::PaneId::Workflow`]).
+//! - [`workflow_canvas`] is the graph of steps and links that a workflow pane
+//!   draws.
 //! - `research` is the research and deck progress views, drawn above
 //!   the transcript while a `/research` run is going.
 //! - [`question_widget`] is the inline question widget a pending question is
@@ -46,3 +48,4 @@ pub mod spec_widget;
 pub mod status_bar;
 pub mod tasks;
 pub mod workflow;
+pub mod workflow_canvas;

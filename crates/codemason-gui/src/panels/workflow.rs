@@ -2,7 +2,7 @@
 //! live.
 //!
 //! From top to bottom: the run picker with the run's status and what can be
-//! done with the run, the graph (`graph`), the list of steps, and the details
+//! done with the run, the graph ([`workflow_canvas`]), the list of steps, and the details
 //! of the selected step with the decision an approval waits for. The list shows
 //! what the graph shows and is the way to a step by keyboard: it is one Tab
 //! stop, and the arrow keys move its selection.
@@ -33,6 +33,7 @@ use egui::{EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, V
 
 use super::item_card::empty_state;
 use super::keyboard_owner;
+use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
 use crate::dialogs::workflow_cancel;
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
@@ -45,7 +46,8 @@ use crate::material::{one_line, paint_focus_ring};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
-mod graph;
+/// The name under which the graph keeps its view.
+const CANVAS: &str = "run";
 
 /// The button that shows the whole graph.
 pub const FIT: &str = "Fit";
@@ -225,14 +227,39 @@ fn pane_body(
             let share = (height * GRAPH_SHARE).min(width * GRAPH_ASPECT);
             let size = Vec2::new(width, share.max(GRAPH_MIN_HEIGHT));
             let selected = pane.selected_step();
-            let clicked = ui
+            let cards = run.steps.iter().map(|step| {
+                let id = step.id.as_str();
+                (id, card_of(step, selected == Some(id)))
+            });
+            let shown = Canvas {
+                slot: CANVAS,
+                shown: &run.report.run.id,
+                graph,
+                cards: cards.collect(),
+                selected,
+                selected_link: None,
+                fit,
+                exits: None,
+            };
+            let event = ui
                 .allocate_ui(size, |ui| {
                     ui.set_min_size(size);
-                    graph::graph_ui(ui, palette, run, graph, selected, fit)
+                    canvas(ui, palette, &shown)
                 })
                 .inner;
-            if let Some(step) = clicked {
-                *request = Some(Request::SelectStep(step));
+            if let Some(card) = workflow_canvas::focused_card(ui.ctx(), CANVAS) {
+                ui.data_mut(|d| d.insert_temp(keyboard_slot(), card));
+            }
+            match event {
+                Some(CanvasEvent::Select(step)) => *request = Some(Request::SelectStep(step)),
+                // A view-only canvas reports nothing else.
+                Some(
+                    CanvasEvent::SelectLink(_)
+                    | CanvasEvent::SelectNothing
+                    | CanvasEvent::Move { .. }
+                    | CanvasEvent::Connect { .. },
+                )
+                | None => {}
             }
         }
         Err(reason) => plain_text(

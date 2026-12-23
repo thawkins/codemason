@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::workflow::{DisplayStatus, RunHandle, RunHead, RunReport, WorkflowError};
 use codemason_storage::{WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
 use codemason_types::strutil::floor_char_boundary;
-pub use codemason_workflow::Exit;
+pub use codemason_workflow::{Exit, Link};
 use codemason_workflow::{Step, Workflow, layout};
 use tokio::task::JoinHandle;
 

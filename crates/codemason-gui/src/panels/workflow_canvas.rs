@@ -1,10 +1,10 @@
-//! The graph of the Workflow pane: every step as a card, and the links between
-//! them.
+//! The canvas of the workflow panes: every step of a graph as a card, and the
+//! links between them.
 //!
 //! A person pans and zooms it in an [`egui::Scene`]. It is fitted into the pane
-//! when a run is first shown and on request, never because the run was read
-//! again, so reading the run does not move what someone looks at. Selecting a
-//! step whose card is out of view moves the view just enough to show it.
+//! when a workflow is first shown and on request, never because it was read
+//! again, so reading it does not move what someone looks at. Selecting a step
+//! whose card is out of view moves the view just enough to show it.
 //!
 //! How the links run is worked out once per graph ([`Routes`]) and kept in egui
 //! memory with the view. A link is a curve from the right edge of a card to the
@@ -23,19 +23,19 @@
 //! a link always finds a way around. With saved positions the ways that are
 //! tried can all be blocked; only then does a link stay a curve behind cards.
 //!
-//! Dependencies: `egui`, `codemason-app-core` for the run, and
+//! Dependencies: `egui`, `codemason-app-core` for the graph, and
 //! [`crate::material::step_card`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use codemason_app_core::workflow_pane::{Graph, GraphLink, RunView};
+use codemason_app_core::workflow_pane::{Exit, Graph, GraphLink, Link};
 use egui::accesskit::Affine;
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, FontId, Id, Pos2, Rangef, Rect, Scene, Shape, Stroke, Vec2};
 
-use super::{card_of, owns_keys};
-use crate::material::step_card::{SIZE, step_card};
+use super::keyboard_owner;
+use crate::material::step_card::{SIZE, StepCard, step_card};
 use crate::material::text_galley;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
@@ -93,6 +93,56 @@ const LABEL_TRIES: i16 = 60;
 /// How far along its lane the label of a link can be.
 const LABEL_REACH: f32 = 200.0;
 
+/// What a canvas shows.
+#[derive(Debug)]
+pub struct Canvas<'a> {
+    /// The name of the pane. Each pane keeps its own view under it, so two
+    /// canvases that are visible at the same time need two names.
+    pub slot: &'static str,
+    /// What is shown: a run id or a file path. The graph is fitted into the
+    /// pane when this changes.
+    pub shown: &'a str,
+    /// The positions of the steps and the links between them.
+    pub graph: &'a Graph,
+    /// The card of each step, by step id. A later card is over an earlier one.
+    pub cards: Vec<(&'a str, StepCard<'a>)>,
+    /// Id of the selected step.
+    pub selected: Option<&'a str>,
+    /// The selected link.
+    pub selected_link: Option<&'a Link>,
+    /// Whether the person asked to see the whole graph.
+    pub fit: bool,
+    /// The exits of the selected step; `None` is view-only.
+    pub exits: Option<&'a [Exit]>,
+}
+
+/// What a person did on a canvas.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CanvasEvent {
+    /// Pressed the card of the step with this id.
+    Select(String),
+    /// Pressed this link.
+    SelectLink(Link),
+    /// Pressed the background.
+    SelectNothing,
+    /// Dragged a card to another place.
+    Move {
+        /// Id of the step.
+        id: String,
+        /// Where the card is now, in the points of the graph.
+        to: [f64; 2],
+    },
+    /// Dragged an exit of a step to a card.
+    Connect {
+        /// Id of the step the exit belongs to.
+        from: String,
+        /// The exit.
+        on: Exit,
+        /// Id of the step whose card it was dropped on.
+        to: String,
+    },
+}
+
 /// How a link runs.
 #[derive(Debug, Clone)]
 enum Path {
@@ -128,7 +178,8 @@ struct Routes {
 /// What stays between frames.
 #[derive(Debug, Clone)]
 struct View {
-    run_id: String,
+    /// The run or file the graph belongs to.
+    shown: String,
     routes: Arc<Routes>,
     /// The part of the graph that is shown.
     scene: Rect,
@@ -140,28 +191,38 @@ struct View {
     revealed: Option<String>,
 }
 
-/// Draw the graph of `run`, filling `ui`.
+/// The egui memory slot of the card that has the keyboard in the pane `slot`.
+fn focused_slot(slot: &'static str) -> Id {
+    Id::unique(("codemason_workflow_canvas_focused", slot))
+}
+
+/// The card that had the keyboard when a canvas was last drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `slot` - the canvas's [`Canvas::slot`].
+///
+/// # Returns
+///
+/// The egui id of the card, or `None` when no card had the keyboard.
+pub fn focused_card(ctx: &egui::Context, slot: &'static str) -> Option<Id> {
+    ctx.data(|d| d.get_temp(focused_slot(slot)))
+}
+
+/// Draw a workflow's graph, filling `ui`.
 ///
 /// # Arguments
 ///
 /// * `ui` - the ui to fill.
 /// * `palette` - the colours.
-/// * `run` - the run, for the state of each step.
-/// * `graph` - the run's graph.
-/// * `selected` - id of the selected step.
-/// * `fit` - whether the person asked to see the whole graph.
+/// * `canvas` - what to show.
 ///
 /// # Returns
 ///
-/// The id of the step whose card was pressed.
-pub(super) fn graph_ui(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    run: &RunView,
-    graph: &Graph,
-    selected: Option<&str>,
-    fit: bool,
-) -> Option<String> {
+/// What the person did, if anything.
+pub fn canvas(ui: &mut egui::Ui, palette: &Palette, canvas: &Canvas<'_>) -> Option<CanvasEvent> {
+    let (graph, selected) = (canvas.graph, canvas.selected);
     let area = ui.available_rect_before_wrap();
     let outer = area.size().max(Vec2::splat(1.0));
     let background = rgb(palette.m3.surface);
@@ -173,12 +234,12 @@ pub(super) fn graph_ui(
         egui::StrokeKind::Inside,
     );
 
-    let slot = Id::unique("codemason_workflow_graph_view");
+    let slot = Id::unique(("codemason_workflow_canvas", canvas.slot));
     let kept = ui
         .data(|d| d.get_temp::<View>(slot))
-        .filter(|view| view.run_id == run.report.run.id && view.routes.graph == *graph);
+        .filter(|view| view.shown == canvas.shown && view.routes.graph == *graph);
     let mut view = kept.unwrap_or_else(|| View {
-        run_id: run.report.run.id.clone(),
+        shown: canvas.shown.to_string(),
         routes: Arc::new(Routes::new(ui, graph)),
         scene: Rect::ZERO,
         outer,
@@ -187,7 +248,7 @@ pub(super) fn graph_ui(
     });
     let routes = Arc::clone(&view.routes);
     let whole = Rect::from_center_size(routes.bounds.center(), routes.bounds.size().max(outer));
-    view.fitted |= fit;
+    view.fitted |= canvas.fit;
     if view.fitted {
         view.scene = whole;
     } else if view.outer != outer {
@@ -219,15 +280,20 @@ pub(super) fn graph_ui(
             let to_window = ui.ctx().layer_transform_to_global(ui.layer_id());
             let mut clicked = None;
             let mut focused = None;
-            for step in &run.steps {
-                let Some(rect) = routes.cards.get(&step.id) else {
+            let mut keyboard = None;
+            for (id, card) in &canvas.cards {
+                let Some(rect) = routes.cards.get(*id) else {
                     continue;
                 };
-                let card = card_of(step, selected == Some(step.id.as_str()));
                 let response = ui
-                    .push_id(&step.id, |ui| step_card(ui, palette, *rect, &card))
+                    .push_id(id, |ui| step_card(ui, palette, *rect, card))
                     .inner;
-                owns_keys(ui, &response);
+                if response.enabled() {
+                    keyboard_owner::register(ui.ctx(), response.id);
+                    if response.has_focus() {
+                        keyboard = Some(response.id);
+                    }
+                }
                 // egui leaves the zoom and pan of a scene out of what it tells
                 // assistive technology, which would look for the card elsewhere.
                 if let Some(at) = to_window {
@@ -244,16 +310,16 @@ pub(super) fn graph_ui(
                     });
                 }
                 if response.clicked() {
-                    clicked = Some(step.id.clone());
+                    clicked = Some(CanvasEvent::Select((*id).to_string()));
                 }
                 if response.gained_focus() {
                     focused = Some(*rect);
                 }
             }
-            (clicked, focused)
+            (clicked, focused, keyboard)
         });
     view.fitted &= view.scene == before;
-    let (clicked, focused) = drawn.inner;
+    let (clicked, focused, keyboard) = drawn.inner;
     if let Some(card) = focused {
         ui.scroll_to_rect(area, None);
         if view.reveal(card) {
@@ -264,7 +330,14 @@ pub(super) fn graph_ui(
     if drawn.response.contains_pointer() {
         ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
     }
-    ui.data_mut(|d| d.insert_temp(slot, view));
+    ui.data_mut(|d| {
+        d.insert_temp(slot, view);
+        if let Some(card) = keyboard {
+            d.insert_temp(focused_slot(canvas.slot), card);
+        } else {
+            d.remove::<Id>(focused_slot(canvas.slot));
+        }
+    });
     clicked
 }
 
