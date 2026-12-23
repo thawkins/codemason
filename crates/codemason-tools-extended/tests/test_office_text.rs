@@ -87,6 +87,131 @@ fn test_a_text_box_is_read_once() {
     assert_eq!(word(&body), "In a box.\n\nAround it.");
 }
 
+/// Of the choices for different programs, only the first is the text.
+#[test]
+fn test_one_choice_of_a_drawing_is_read() {
+    let choice = |text: &str| format!("<mc:Choice>{}</mc:Choice>", para("", text));
+    let inner = format!(
+        "<mc:AlternateContent>{}{}</mc:AlternateContent>",
+        choice("inner"),
+        choice("inner again")
+    );
+    let body = format!(
+        "<mc:AlternateContent>{}{inner}<mc:Choice>{inner}</mc:Choice></mc:AlternateContent>{}\
+         <mc:AlternateContent>{}</mc:AlternateContent>",
+        choice("one"),
+        para("", "between"),
+        choice("two")
+    );
+    assert_eq!(word(&body), "one\n\ninner\n\nbetween\n\ntwo");
+}
+
+#[test]
+fn test_hidden_text_is_left_out() {
+    let run = |look: &str, text: &str| {
+        format!("<w:r><w:rPr>{look}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t></w:r>")
+    };
+    let body = [
+        "<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>".to_string(),
+        run("", "Seen"),
+        run("<w:vanish/>", " HIDDEN"),
+        run("<w:vanish w:val=\"true\"/>", " HIDDEN"),
+        run("<w:vanish w:val=\"0\"/>", " too"),
+        run(
+            "<w:rPrChange><w:rPr><w:vanish/></w:rPr></w:rPrChange>",
+            " now",
+        ),
+        run("<w:rStyle w:val=\"Secret\"/>", " HIDDEN"),
+        run(
+            "<w:rStyle w:val=\"Secret\"/><w:vanish w:val=\"false\"/>",
+            " shown",
+        ),
+        // A text box in a hidden run, with a run of its own that says otherwise.
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:drawing><w:txbxContent>".to_string(),
+        "<w:p>".to_string() + &run("<w:vanish w:val=\"0\"/>", "HIDDEN") + "</w:p>",
+        "</w:txbxContent></w:drawing><w:t>HIDDEN</w:t></w:r>".to_string(),
+        "</w:p>".to_string(),
+        para("Whisper", "HIDDEN"),
+        format!(
+            "<w:p><w:pPr><w:pStyle w:val=\"Whisper\"/></w:pPr>{}</w:p>",
+            run("<w:vanish w:val=\"0\"/>", "Loud")
+        ),
+    ];
+    let styles = "<w:style w:styleId=\"Secret\"><w:rPr><w:vanish/></w:rPr></w:style>\
+        <w:style w:styleId=\"Whisper\"><w:basedOn w:val=\"Secret\"/></w:style>";
+    let with_styles = |body: &str, styles: &str| {
+        let mut parts = docx_parts(body);
+        parts[2].1 = format!("<w:styles>{styles}</w:styles>");
+        docx_text(&package(&parts))
+    };
+    let text = with_styles(&body.concat(), styles).unwrap().markdown;
+    assert_eq!(text, "Seen too now shown\n\nLoud");
+    // The style of all paragraphs that name none, and the look of all text.
+    for styles in [
+        "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:rPr><w:vanish/>\
+         </w:rPr></w:style>",
+        "<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>",
+    ] {
+        let text = with_styles(&para("", "HIDDEN"), styles);
+        assert_eq!(text, Err(OfficeError::NoText), "{styles}");
+    }
+}
+
+#[test]
+fn test_hidden_slides_and_shapes_are_left_out() {
+    let hidden = |kind: &str, content: &str| {
+        format!("<p:{kind}><p:nvPr><p:cNvPr id=\"2\" hidden=\"1\"/></p:nvPr>{content}</p:{kind}>")
+    };
+    let line = "<a:p><a:r><a:t>HIDDEN</a:t></a:r></a:p>";
+    let last = [
+        hidden("sp", line),
+        hidden("grpSp", &shape("", "HIDDEN")),
+        hidden("pic", ""),
+        shape("", "Last."),
+    ]
+    .concat();
+    let slides = [
+        (shape("title", "First"), ""),
+        (shape("title", "HIDDEN"), "HIDDEN"),
+        (last, ""),
+    ];
+    let slides = slides
+        .each_ref()
+        .map(|(shapes, notes)| (shapes.as_str(), *notes));
+    let mut parts = pptx_parts(&slides);
+    for (name, content) in &mut parts {
+        // The files are numbered from the last slide.
+        if name == "ppt/slides/slide2.xml" {
+            *content = content.replace("<p:sld>", "<p:sld show=\"0\">");
+        } else if name.starts_with("ppt/slides/slide") {
+            *content = content.replace("<p:sld>", "<p:sld show=\"1\">");
+        }
+    }
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(n, c)| (n.as_str(), c.as_str()))
+        .collect();
+    let text = pptx_text(&package(&parts)).unwrap();
+    assert_eq!(
+        text.markdown,
+        "## Slide 1\n\n### First\n\n## Slide 3\n\nLast."
+    );
+}
+
+#[test]
+fn test_the_number_of_a_slide_is_not_its_text() {
+    let field = |kind: &str, text: &str| {
+        format!("<a:fld id=\"{{1}}\" type=\"{kind}\"><a:t>{text}</a:t></a:fld>")
+    };
+    let text = format!(
+        "<p:sp><a:p><a:r><a:t>Hi</a:t></a:r>{}{}</a:p></p:sp>",
+        field("slidenum", "7"),
+        field("datetime1", " 2026")
+    );
+    let text = pptx_text(&pptx(&[(&text, "")])).unwrap();
+    assert_eq!(text.markdown, "## Slide 1\n\nHi 2026");
+}
+
 /// A table in a cell has no form in Markdown, but its text is kept.
 #[test]
 fn test_a_table_in_a_cell_keeps_its_text() {
@@ -273,6 +398,167 @@ fn test_deep_nesting_and_long_text_have_limits() {
     let text = word(&para("", &"\u{e9}t\u{e9} ".repeat(MAX_TEXT_BYTES / 4)));
     assert!(text.ends_with("[Content truncated]"));
     assert!(text.len() < MAX_TEXT_BYTES + 100);
+}
+
+/// What `work` comes to. It takes seconds at most when its limits hold, and many
+/// minutes when they do not.
+fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (send, receive) = std::sync::mpsc::channel();
+    // INTENTIONAL: nobody waits any more when the time is over.
+    std::thread::spawn(move || drop(send.send(work())));
+    let result = receive.recv_timeout(std::time::Duration::from_secs(100));
+    result.expect("the work is not bounded")
+}
+
+/// Paragraphs that use a style with long names behind it are read once each.
+#[test]
+fn test_long_style_names_do_not_repeat_for_each_paragraph() {
+    let long = |n: usize| format!("{n}{}", "x".repeat(1_000_000));
+    let mut styles = format!(
+        "<w:style w:styleId=\"s\"><w:basedOn w:val=\"{}\"/></w:style>",
+        long(0)
+    );
+    for n in 0..8 {
+        styles.push_str(&format!(
+            "<w:style w:styleId=\"{}\"><w:basedOn w:val=\"{}\"/></w:style>",
+            long(n),
+            long(n + 1)
+        ));
+    }
+    let mut parts = docx_parts(&para("s", "a").repeat(100_000));
+    parts[2].1 = format!("<w:styles>{styles}</w:styles>");
+    let file = package(&parts);
+    let text = in_time(move || docx_text(&file)).unwrap();
+    assert_eq!(text.markdown.len(), 3 * 100_000 - 2);
+}
+
+/// A show can name one slide with a long name many times.
+#[test]
+fn test_a_long_part_name_does_not_repeat_for_each_slide() {
+    let name = format!("ppt/{}.xml", "x".repeat(60_000));
+    let mut parts = pptx_parts(&[(&shape("", "Text."), "")]);
+    for (part, content) in &mut parts {
+        if part == "ppt/slides/slide1.xml" {
+            part.clone_from(&name);
+        }
+        *content = content.replace("slides/slide1.xml", &name["ppt/".len()..]);
+        let id = "<p:sldId id=\"256\" r:id=\"rId0\"/>";
+        *content = content.replace(id, &id.repeat(600_000));
+    }
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(n, c)| (n.as_str(), c.as_str()))
+        .collect();
+    let file = package(&parts);
+    let text = in_time(move || pptx_text(&file)).unwrap();
+    assert_eq!(text.markdown, "## Slide 1\n\nText.");
+}
+
+/// A file with the `parts`, and with parts of these names that are all the same
+/// bytes of the file: `stream`, which unpacks to nothing.
+fn overlapping(parts: &[(&str, &str)], names: &[String], stream: &[u8]) -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut directory = Vec::new();
+    let mut entries = 0_u16;
+    let mut entry = |name: &str, method: u16, crc: u32, sizes: [usize; 2], at: usize| {
+        directory.extend(b"PK\x01\x02\x14\0\x14\0\0\0");
+        directory.extend(method.to_le_bytes());
+        directory.extend([0; 4]);
+        directory.extend(crc.to_le_bytes());
+        directory.extend(sizes.map(|size| (size as u32).to_le_bytes()).concat());
+        directory.extend((name.len() as u16).to_le_bytes());
+        directory.extend([0; 12]);
+        directory.extend((at as u32).to_le_bytes());
+        directory.extend(name.as_bytes());
+        entries += 1;
+    };
+    let local = |file: &mut Vec<u8>, method: u16, crc: u32, sizes: [usize; 2], bytes: &[u8]| {
+        let at = file.len();
+        file.extend(b"PK\x03\x04\x14\0\0\0");
+        file.extend(method.to_le_bytes());
+        file.extend([0; 4]);
+        file.extend(crc.to_le_bytes());
+        file.extend(sizes.map(|size| (size as u32).to_le_bytes()).concat());
+        file.extend([1, 0, 0, 0, b'x']);
+        file.extend(bytes);
+        at
+    };
+    for (name, content) in parts {
+        let crc = crc_of(content.as_bytes());
+        let sizes = [content.len(); 2];
+        let at = local(&mut file, 0, crc, sizes, content.as_bytes());
+        entry(name, 0, crc, sizes, at);
+    }
+    let sizes = [stream.len(), 0];
+    let at = local(&mut file, 8, 0, sizes, stream);
+    for name in names {
+        entry(name, 8, 0, sizes, at);
+    }
+    let start = file.len() as u32;
+    file.extend(&directory);
+    file.extend(b"PK\x05\x06\0\0\0\0");
+    file.extend([entries.to_le_bytes(); 2].concat());
+    file.extend((directory.len() as u32).to_le_bytes());
+    file.extend(start.to_le_bytes());
+    file.extend([0; 2]);
+    file
+}
+
+fn crc_of(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(!0, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+            (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+        })
+    }) ^ !0
+}
+
+/// Slides that share the bytes they are read from: they unpack to nothing, but
+/// are read through each time.
+#[test]
+fn test_parts_that_overlap_are_refused() {
+    let empty_blocks = |count: usize| {
+        let mut stream = [0, 0, 0, 0xFF, 0xFF].repeat(count);
+        stream.extend([1, 0, 0, 0xFF, 0xFF]);
+        stream
+    };
+    let text = shape("", "Text.");
+    let read = |hollow: usize, stream: &[u8]| {
+        let mut slides = vec![("", ""); hollow];
+        slides.push((&text, ""));
+        let mut parts = pptx_parts(&slides);
+        // The last slide is in the first file.
+        let is_hollow =
+            |name: &str| name.starts_with("ppt/slides/") && name != "ppt/slides/slide1.xml";
+        let names = parts.iter().map(|part| part.0.clone());
+        let names: Vec<String> = names.filter(|name| is_hollow(name)).collect();
+        parts.retain(|(name, _)| !is_hollow(name));
+        let parts: Vec<_> = parts
+            .iter()
+            .map(|(n, c)| (n.as_str(), c.as_str()))
+            .collect();
+        pptx_text(&overlapping(&parts, &names, stream))
+    };
+    let alone = read(1, &empty_blocks(20_000)).unwrap();
+    assert_eq!(alone.markdown, "## Slide 2\n\nText.");
+    assert_eq!(read(20, &empty_blocks(20_000)), Err(OfficeError::TooLarge));
+}
+
+/// Workbooks behind the charts of a deck are ZIP files in the ZIP file.
+#[test]
+fn test_a_document_with_many_embedded_files_is_read() {
+    let sheets: Vec<(String, String)> = (0..20)
+        .map(|n| (format!("xl/worksheets/sheet{n}.xml"), String::new()))
+        .collect();
+    let sheets: Vec<_> = sheets
+        .iter()
+        .map(|(n, c)| (n.as_str(), c.as_str()))
+        .collect();
+    let workbook = package(&sheets);
+    let stored: Vec<(String, Vec<u8>)> = (0..600)
+        .map(|n| (format!("word/embeddings/book{n}.xlsx"), workbook.clone()))
+        .collect();
+    let file = package_with_stored(&docx_parts(&para("", "Text.")), &stored);
+    assert_eq!(docx_text(&file).unwrap().markdown, "Text.");
 }
 
 /// A show that repeats a slide has it once.

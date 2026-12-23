@@ -31,8 +31,8 @@ use super::super::robots::{DEFAULT_USER_AGENT, RobotsChecker};
 use super::super::security::validate_url;
 use super::super::site_rules::{PAGE_HEAD_BYTES, SiteVisit};
 use super::super::source_format::{
-    MARKDOWN_TYPE, PLAIN_TYPE, SourceFormat, detect, document_page_type, file_name, first_heading,
-    office_type,
+    MARKDOWN_TYPE, PLAIN_TYPE, SourceFormat, detect, document_page_type, file_name, file_text,
+    markdown_title, office_type,
 };
 use super::super::urlnorm::normalise_url;
 use super::super::youtube::{
@@ -406,8 +406,11 @@ async fn fetch_one_url(url: &str, params: &FetchParams, cache: ContentCache) -> 
                 };
                 content_type = kind.to_string();
             }
-            let body = text(&body_bytes);
-            let title = first_heading(&body);
+            let Some(body) = file_text(&body_bytes) else {
+                let reason = "the file is not a text, although its server or name says so";
+                return document_error_output(url, status, &content_type, reason);
+            };
+            let title = markdown_title(&body);
             (body, title)
         }
         SourceFormat::Html => {
@@ -609,9 +612,14 @@ async fn pdf_tool_output(
     let total_size_bytes = bytes.len();
     let start = Instant::now();
     let bytes_owned = bytes.to_vec();
-    let extracted = match tokio::task::spawn_blocking(move || extract_pdf_text(&bytes_owned)).await
-    {
-        Ok(Ok(text)) => text,
+    let read = move || {
+        let text = extract_pdf_text(&bytes_owned)?;
+        // INTENTIONAL: a title is optional, so a file that breaks its reader has none.
+        let title = codemason_types::panic_guard::run(|| extract_pdf_title(&bytes_owned)).ok();
+        anyhow::Ok((text, title.flatten()))
+    };
+    let (extracted, title) = match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(read)) => read,
         Ok(Err(e)) => {
             let has_password = format!("{e:#}").contains("password");
             let reason = if has_password {
@@ -627,7 +635,6 @@ async fn pdf_tool_output(
     };
     let duration_ms = start.elapsed().as_millis() as u64;
 
-    let title = extract_pdf_title(bytes);
     let total_extracted_chars = extracted.chars().count();
     let display_content: String = extracted
         .chars()

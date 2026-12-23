@@ -803,6 +803,149 @@ async fn test_a_zip_that_is_no_document_is_not_one() {
     }
 }
 
+/// The bytes of a file are never given as text, whatever type its server sends.
+#[tokio::test]
+async fn test_a_binary_file_is_no_text() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = TempDir::new();
+    let ctx = ctx(tmp.path());
+    let word = docx(&para("", "Text of the document."));
+    let plain = Some("text/plain; charset=utf-8");
+    let markdown = Some("text/markdown");
+    let locked = old_office("EncryptedPackage");
+    let zero = b"Text\0of a program".to_vec();
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let mut marked = vec![0xFF, 0xFE];
+    marked.extend(utf16("# Gr\u{fc}n\n\nText."));
+    let mut other_end = vec![0xFE, 0xFF];
+    other_end.extend("Text.".encode_utf16().flat_map(u16::to_be_bytes));
+    let read_as = [
+        ("/a", plain, word.clone(), "word", "Text of the document."),
+        (
+            "/b.txt",
+            plain,
+            word.clone(),
+            "word",
+            "Text of the document.",
+        ),
+        (
+            "/c.md",
+            markdown,
+            word.clone(),
+            "word",
+            "Text of the document.",
+        ),
+        (
+            "/d",
+            Some("text/html"),
+            word.clone(),
+            "word",
+            "Text of the document.",
+        ),
+        ("/e.txt", plain, a_pdf(), "pdf", "Text of the paper."),
+        ("/f", markdown, a_pdf(), "pdf", "Text of the paper."),
+        (
+            "/g",
+            Some("application/x-zip-compressed"),
+            word.clone(),
+            "word",
+            "Text of the document.",
+        ),
+        (
+            "/h",
+            Some("application/x-download"),
+            word.clone(),
+            "word",
+            "Text of the document.",
+        ),
+        (
+            "/i",
+            Some("application/force-download"),
+            word,
+            "word",
+            "Text of the document.",
+        ),
+        ("/j.md", plain, marked, "text", "# Gr\u{fc}n\n\nText."),
+        ("/k.txt", plain, other_end, "text", "Text."),
+        (
+            "/l.txt",
+            plain,
+            b"\xEF\xBB\xBFText.".to_vec(),
+            "text",
+            "Text.",
+        ),
+    ];
+    let refused = [
+        (
+            "/m.doc",
+            plain,
+            old_office("WordDocument"),
+            "old Office format",
+        ),
+        (
+            "/n",
+            Some("application/x-ole-storage"),
+            locked.clone(),
+            "password",
+        ),
+        ("/o", plain, locked, "password"),
+        ("/p.txt", plain, zero.clone(), "not a text"),
+        ("/q.md", None, zero, "not a text"),
+        ("/r.txt", plain, utf16("Text without a mark."), "not a text"),
+    ];
+    let files = read_as
+        .iter()
+        .map(|(path, kind, body, ..)| (*path, *kind, body.clone()));
+    let others = refused
+        .iter()
+        .map(|(path, kind, body, _)| (*path, *kind, body.clone()));
+    let (site, _) = file_site(files.chain(others).collect()).await;
+    for (path, kind, _, page_type, wanted) in &read_as {
+        let (metadata, text) = read(&format!("{site}{path}"), &ctx).await;
+        assert_eq!(metadata["page_type"], *page_type, "{path} {kind:?}");
+        assert!(text.contains(wanted), "{path} {kind:?}: {text}");
+        assert_eq!(metadata["content_ok"], true, "{path} {kind:?}");
+    }
+    let (metadata, _) = read(&format!("{site}/j.md"), &ctx).await;
+    assert_eq!(metadata["metadata"]["title"], "Gr\u{fc}n");
+    for (path, kind, _, reason) in &refused {
+        let (metadata, _) = read(&format!("{site}{path}"), &ctx).await;
+        let error = metadata["error"].as_str().unwrap_or_default();
+        assert!(error.contains(reason), "{path} {kind:?}: {error}");
+        assert_eq!(metadata["content_ok"], false, "{path} {kind:?}");
+    }
+}
+
+#[test]
+fn test_the_title_of_markdown() {
+    use codemason_tools_extended::masterfetch::source_format::markdown_title;
+    for (markdown, title) in [
+        (
+            "---\ntitle: \"Release: 2\"\n# a comment\n---\n# Heading",
+            Some("Release: 2"),
+        ),
+        (
+            "---\n# a comment\nauthor: x\n---\n\n# Heading",
+            Some("Heading"),
+        ),
+        (
+            "---\ntitle: It's here # not this\n...\nText.",
+            Some("It's here"),
+        ),
+        ("---\ntitle: >\n  Folded\n---\n## Heading", Some("Heading")),
+        ("---\n# a comment\n---\nText.", None),
+        // A line and no front matter.
+        ("---\n\n# Heading", Some("Heading")),
+        ("````md\n```\n# No\n```\n# No\n````\n# Yes", Some("Yes")),
+        ("```\n~~~\n# No\n``` x\n# No\n`````\n# Yes", Some("Yes")),
+        ("```code``` in a line\n# Yes", Some("Yes")),
+        ("#tag\n####### seven\n#\n### Third ###", Some("Third")),
+    ] {
+        assert_eq!(markdown_title(markdown).as_deref(), title, "{markdown}");
+    }
+}
+
 #[tokio::test]
 async fn test_markdown_is_not_read_as_html_and_has_a_title() {
     let _env_lock = crate::global_env_lock();
@@ -903,17 +1046,35 @@ async fn test_a_document_is_read_once_and_under_the_rules_of_its_site() {
     assert_eq!(metadata["page_type"], "slides");
     assert_eq!(visit.html(), None, "a document has no HTML");
     count();
-    // A later run at a site that has closed the folder: the entry is not used.
+    // A later run at a site that has closed the folder: the entry of the cache is
+    // there, and is not used.
     let robots = "User-agent: *\nDisallow: /files/\n";
-    let (closed, _) = file_site(vec![
-        ("/robots.txt", Some("text/plain"), robots.into()),
-        ("/files/a.docx", None, docx(&para("", "Text."))),
-    ])
-    .await;
-    let rules = Arc::new(SiteRules::new());
-    let visit = rules.visit(false, FetchSlot::alone());
-    let url = format!("{closed}/files/a.docx");
-    let output = visit.scope(MfFetchTool.execute(json!({ "url": url }), &ctx));
-    let metadata = output.await.unwrap().metadata.unwrap();
-    assert_eq!(metadata["error"], "robots.txt disallowed");
+    let is_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let word = docx(&para("", "Text."));
+    let router = Router::new().fallback({
+        let is_closed = is_closed.clone();
+        move |uri: axum::http::Uri| {
+            let is_closed = is_closed.load(std::sync::atomic::Ordering::SeqCst);
+            let (status, body) = match uri.path() {
+                "/robots.txt" if is_closed => (200, robots.into()),
+                "/files/a.docx" => (200, word.clone()),
+                _ => (404, Vec::new()),
+            };
+            let response = axum::http::Response::builder().status(status);
+            std::future::ready(response.body(axum::body::Body::from(body)).unwrap())
+        }
+    });
+    let url = format!("{}/files/a.docx", start_server(router).await);
+    for (closed, cached) in [(false, false), (false, true), (true, false)] {
+        is_closed.store(closed, std::sync::atomic::Ordering::SeqCst);
+        let visit = Arc::new(SiteRules::new()).visit(false, FetchSlot::alone());
+        let output = visit.scope(MfFetchTool.execute(json!({ "url": url }), &ctx));
+        let metadata = output.await.unwrap().metadata.unwrap();
+        if closed {
+            assert_eq!(metadata["error"], "robots.txt disallowed");
+        } else {
+            assert_eq!(metadata["page_type"], "word");
+            assert_eq!(metadata["cached"], cached);
+        }
+    }
 }

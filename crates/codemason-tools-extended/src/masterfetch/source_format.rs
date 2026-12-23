@@ -1,14 +1,15 @@
 //! What a fetched body is: a page, text, a PDF or an Office file.
 //!
-//! The `Content-Type` decides when it says something. Servers send many files
-//! with a general type or none. Then the first bytes decide, and after them the
-//! address. That a file is a Word document or a presentation, only
+//! The `Content-Type` decides when it says something, but a file that begins as a
+//! PDF, ZIP or old Office file does is no text and no page, whatever its server
+//! says. Servers send many files with a general type or none. Then the first bytes
+//! decide, and after them the address. That a file is a Word document or a presentation, only
 //! [`crate::office_text`] can tell: here it is a candidate.
 
 use url::Url;
 
 use super::extractor::is_html;
-use crate::office_text::{OfficeKind, may_be_office};
+use crate::office_text::{OfficeKind, decode, may_be_office};
 
 /// The content type given to a Word document, whatever type its server sent.
 pub const WORD_TYPE: &str =
@@ -22,10 +23,17 @@ pub const MARKDOWN_TYPE: &str = "text/markdown";
 pub const PLAIN_TYPE: &str = "text/plain";
 
 /// The types that say nothing about the file.
-const GENERAL_TYPES: [&str; 3] = [
+const GENERAL_TYPES: [&str; 9] = [
     "application/octet-stream",
     "binary/octet-stream",
     "application/zip",
+    "application/x-zip-compressed",
+    "application/x-zip",
+    "application/x-download",
+    "application/download",
+    "application/force-download",
+    // Of old Office files, and of new ones with a password.
+    "application/x-ole-storage",
 ];
 
 /// How a body is read.
@@ -63,6 +71,15 @@ pub fn detect(content_type: Option<&str>, addresses: &[&str], body: &[u8]) -> So
     {
         return SourceFormat::Pdf;
     }
+    let is_general = kind.is_empty() || GENERAL_TYPES.contains(&kind.as_str());
+    if is_general || is_html(&kind) || kind.starts_with("text/") {
+        if is_pdf {
+            return SourceFormat::Pdf;
+        }
+        if may_be_office(body) {
+            return SourceFormat::Office;
+        }
+    }
     if is_html(&kind) {
         return SourceFormat::Html;
     }
@@ -74,14 +91,10 @@ pub fn detect(content_type: Option<&str>, addresses: &[&str], body: &[u8]) -> So
         "text/markdown" | "text/x-markdown" => return SourceFormat::Markdown,
         "text/plain" if is_markdown => return SourceFormat::Markdown,
         "text/plain" => return SourceFormat::Plain,
-        general if general.is_empty() || GENERAL_TYPES.contains(&general) => {}
+        _ if is_general => {}
         _ => return SourceFormat::Other,
     }
-    if is_pdf {
-        SourceFormat::Pdf
-    } else if may_be_office(body) {
-        SourceFormat::Office
-    } else if starts_as_html(body) {
+    if starts_as_html(body) {
         SourceFormat::Html
     } else {
         match extension.as_str() {
@@ -159,28 +172,90 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The text of the first heading of `markdown` that is not in a code block.
+/// The text in the `body` of a text file, or `None` when it is no text: a NUL is in
+/// none, and in most other files.
 #[must_use]
-pub fn first_heading(markdown: &str) -> Option<String> {
-    let mut fence: Option<&str> = None;
-    for line in markdown.trim_start_matches('\u{feff}').lines() {
+pub fn file_text(body: &[u8]) -> Option<String> {
+    let text = decode(body);
+    (!text.contains('\0')).then_some(text)
+}
+
+/// The title of `markdown`: the one in its front matter, else its first heading
+/// that is not in a code block.
+#[must_use]
+pub fn markdown_title(markdown: &str) -> Option<String> {
+    let markdown = markdown.trim_start_matches('\u{feff}');
+    match front_matter(markdown) {
+        Some((matter, rest)) => matter_title(matter).or_else(|| first_heading(rest)),
+        None => first_heading(markdown),
+    }
+}
+
+/// The lines between a `---` at the start and the next one, and what comes after.
+fn front_matter(markdown: &str) -> Option<(&str, &str)> {
+    let first = markdown.split_inclusive('\n').next()?;
+    if first.trim_end() != "---" {
+        return None;
+    }
+    let mut end = first.len();
+    for line in markdown[first.len()..].split_inclusive('\n') {
+        let start = end;
+        end += line.len();
+        if matches!(line.trim_end(), "---" | "...") {
+            return Some((&markdown[first.len()..start], &markdown[end..]));
+        }
+    }
+    None
+}
+
+/// The `title:` of a front matter, when it is on one line.
+fn matter_title(matter: &str) -> Option<String> {
+    let value = matter
+        .lines()
+        .find_map(|line| line.strip_prefix("title:"))?;
+    let value = value.trim();
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
+    let title = match quote {
+        Some(quote) => value[1..].split(quote).next().unwrap_or_default(),
+        // These say that the text is on the next lines.
+        None if value.starts_with(['|', '>', '#']) => "",
+        None => value.split(" #").next().unwrap_or_default(),
+    };
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_string())
+}
+
+fn first_heading(markdown: &str) -> Option<String> {
+    let mut fence: Option<(char, usize)> = None;
+    for line in markdown.lines() {
         let line = line.trim();
-        let mark = ["```", "~~~"].into_iter().find(|m| line.starts_with(m));
-        match (fence, mark) {
-            (None, Some(_)) => fence = mark,
-            (Some(open), Some(mark)) if open == mark => fence = None,
-            (Some(_), _) => {}
-            (None, None) => {
-                let text = line.trim_start_matches('#');
-                let level = line.len() - text.len();
-                let text = text.trim_end_matches('#').trim();
-                if (1..=6).contains(&level)
-                    && line[level..].starts_with([' ', '\t'])
-                    && !text.is_empty()
-                {
-                    return Some(text.to_string());
-                }
+        let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let mark = mark.map(|mark| {
+            let rest = line.trim_start_matches(mark);
+            (mark, line.len() - rest.len(), rest)
+        });
+        if let Some((open, length)) = fence {
+            // Only one that is as long and has nothing after it closes a fence.
+            if mark.is_some_and(|(mark, count, rest)| {
+                mark == open && count >= length && rest.is_empty()
+            }) {
+                fence = None;
             }
+            continue;
+        }
+        if let Some((mark, count, rest)) = mark {
+            // Code in a line can begin with three marks, too.
+            if count >= 3 && !(mark == '`' && rest.contains('`')) {
+                fence = Some((mark, count));
+            }
+            continue;
+        }
+        let text = line.trim_start_matches('#');
+        let level = line.len() - text.len();
+        let is_heading = (1..=6).contains(&level) && text.starts_with([' ', '\t']);
+        let text = text.trim_end_matches('#').trim();
+        if is_heading && !text.is_empty() {
+            return Some(text.to_string());
         }
     }
     None

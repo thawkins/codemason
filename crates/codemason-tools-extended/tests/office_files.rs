@@ -22,6 +22,22 @@ pub fn package<T: AsRef<[u8]>>(parts: &[(&str, T)]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// The parts, with others after them that are stored as they are.
+pub fn package_with_stored(parts: &[(&str, String)], stored: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, content) in parts {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+    }
+    for (name, content) in stored {
+        zip.start_file(name.as_str(), options).unwrap();
+        zip.write_all(content).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
 /// `[Content_Types].xml` for these parts and their types.
 pub fn content_types(parts: &[(&str, &str)]) -> String {
     let parts = parts

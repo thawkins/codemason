@@ -1722,12 +1722,13 @@ format.
 |--------|---------|--------------|
 | Web page | `page` | The main text |
 | PDF | `pdf` | The text. A scan without text is skipped |
-| Markdown, plain text | `text` | The text as it is. The title is the first heading, else the file name |
-| Word (`.docx`) | `word` | Headings, paragraphs, lists and tables. Text deleted with tracked changes is left out |
-| PowerPoint (`.pptx`) | `slides` | Each slide in the order of the show, with its tables and speaker notes |
+| Markdown, plain text | `text` | The text as it is. The title is the one in its front matter, else the first heading, else the file name |
+| Word (`.docx`) | `word` | Headings, paragraphs, lists and tables. Hidden text, and text deleted with tracked changes, is left out |
+| PowerPoint (`.pptx`) | `slides` | Each slide in the order of the show, with its tables and speaker notes. Hidden slides are left out, and the others keep their numbers |
 
 The type comes from what the server says. When it says nothing useful, the start of
-the file decides, then the address. Files are read in memory: macros and embedded
+the file decides, then the address. A PDF, Word or PowerPoint file that is served as
+text is still read as the file it is, and any other file that is no text is skipped. Files are read in memory: macros and embedded
 files are not opened, and links in a file are not followed. A file is skipped, with
 the reason in the progress log, when it is in the old `.doc` or `.ppt` format, has a
 password, is damaged, has no text, or is too large (16 MiB, or 64 MiB unpacked).

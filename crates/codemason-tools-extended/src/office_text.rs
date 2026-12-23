@@ -9,7 +9,8 @@
 //!
 //! Text is given as the file has it, and can hold Markdown or HTML of its own. A
 //! caller that puts it into a document fences it, as it does with the text of a
-//! web page.
+//! web page. What a reader of the document does not see is left out: a file could
+//! give a model instructions with it.
 //!
 //! Depends on `zip` for the package and `quick-xml` for its parts.
 
@@ -27,16 +28,26 @@ use zip::result::ZipError;
 /// the reader keeps a record of each.
 pub const MAX_PARTS: usize = 10_000;
 
-/// The most ends of a ZIP directory in a file. An embedded file can bring its own,
-/// and the reader may try the directory of each.
+/// The most entries of ZIP directories in a file, counted before the reader makes
+/// a record of each. Embedded workbooks bring their own, which are not parts.
+const MAX_DIRECTORY_ENTRIES: usize = 50_000;
+
+/// The most ends of a ZIP directory in the last [`DIRECTORY_END_SEARCH`] bytes. An
+/// embedded file can bring its own, and the reader may try the directory of each.
 const MAX_DIRECTORY_ENDS: usize = 100;
+
+/// How much of the end of a file the reader searches for the end of the directory:
+/// the record and the longest comment after it, rounded up.
+const DIRECTORY_END_SEARCH: usize = 66 * 1024;
 
 /// The most bytes that one part may unpack to: the text of a book is a few MiB of
 /// XML.
 pub const MAX_PART_BYTES: usize = 32 * 1024 * 1024;
 
-/// The most bytes that all parts read may unpack to together. It bounds the work
-/// that goes on when the run that wanted the text has been stopped.
+/// The most bytes that all parts read may unpack to together. With the bytes read
+/// from the package, which may not be more than the file has, it bounds the work
+/// that goes on when the run that wanted the text has been stopped: what is done for
+/// a paragraph, a cell or a link takes no longer than its own text is.
 pub const MAX_UNPACKED_BYTES: usize = 64 * 1024 * 1024;
 
 /// The deepest nesting of XML elements. A table in a text box in a table has
@@ -117,7 +128,8 @@ pub fn may_be_office(bytes: &[u8]) -> bool {
 }
 
 /// Read a Word document: headings, paragraphs, lists and tables. Text deleted
-/// with tracked changes is left out, and so are headers, footnotes and comments.
+/// with tracked changes is left out, and so are hidden text, headers, footnotes and
+/// comments.
 ///
 /// # Arguments
 /// * `bytes` - the file.
@@ -133,7 +145,8 @@ pub fn docx_text(bytes: &[u8]) -> Result<OfficeText> {
 }
 
 /// Read a PowerPoint presentation: each slide, in the order of the show, under
-/// `## Slide N`, with its tables and speaker notes.
+/// `## Slide N`, with its tables and speaker notes. Hidden slides and shapes are left
+/// out.
 ///
 /// # Arguments
 /// * `bytes` - the file.
@@ -175,6 +188,9 @@ pub fn office_text(bytes: &[u8]) -> Result<(OfficeKind, OfficeText)> {
 /// The parts of a file, and how much of them was unpacked.
 struct Package<'a> {
     zip: ZipArchive<Cursor<&'a [u8]>>,
+    /// How many packed bytes may still be read. Parts of an honest file do not
+    /// overlap, so all of them together are no longer than the file.
+    packed_left: u64,
     unpacked: usize,
 }
 
@@ -185,6 +201,9 @@ impl Package<'_> {
             return Ok(None);
         };
         let part = self.zip.by_index(index).map_err(|e| zip_error(&e))?;
+        // The reader takes no more than this size, whatever is there.
+        let left = self.packed_left.checked_sub(part.compressed_size());
+        self.packed_left = left.ok_or(OfficeError::TooLarge)?;
         let room = MAX_PART_BYTES.min(MAX_UNPACKED_BYTES - self.unpacked);
         let mut bytes = Vec::new();
         let read = part.take(room as u64 + 1).read_to_end(&mut bytes);
@@ -207,8 +226,8 @@ fn zip_error(error: &ZipError) -> OfficeError {
     }
 }
 
-/// The text of a part, which is UTF-8 or UTF-16.
-fn decode(bytes: &[u8]) -> String {
+/// The text in `bytes`: UTF-16 when it begins with the mark of that, else UTF-8.
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().copied().map(unit).collect();
         String::from_utf16_lossy(&units)
@@ -253,14 +272,21 @@ fn open(bytes: &[u8]) -> Result<(Package<'_>, Main)> {
     if !bytes.starts_with(ZIP_START) {
         return Err(OfficeError::NotADocument);
     }
-    // Before the reader makes a record of each.
-    if count(bytes, *b"PK\x01\x02", MAX_PARTS) > MAX_PARTS
-        || count(bytes, *b"PK\x05\x06", MAX_DIRECTORY_ENDS) > MAX_DIRECTORY_ENDS
+    let tail = &bytes[bytes.len().saturating_sub(DIRECTORY_END_SEARCH)..];
+    if count(bytes, *b"PK\x01\x02", MAX_DIRECTORY_ENTRIES) > MAX_DIRECTORY_ENTRIES
+        || count(tail, *b"PK\x05\x06", MAX_DIRECTORY_ENDS) > MAX_DIRECTORY_ENDS
     {
         return Err(OfficeError::TooLarge);
     }
     let zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| zip_error(&e))?;
-    let mut package = Package { zip, unpacked: 0 };
+    if zip.len() > MAX_PARTS {
+        return Err(OfficeError::TooLarge);
+    }
+    let mut package = Package {
+        zip,
+        packed_left: bytes.len() as u64,
+        unpacked: 0,
+    };
     let types = package.part("[Content_Types].xml")?;
     let main = find_main(&types.ok_or(OfficeError::NotADocument)?)?;
     if package.zip.index_for_name(&main.part).is_none() {
@@ -329,7 +355,9 @@ fn resolve(from: &str, target: &str) -> String {
 struct Relation {
     id: String,
     kind: String,
-    part: String,
+    /// As written. [`resolve`] gives the part: only for a link that is used, as the
+    /// name of the part it is seen from can be long.
+    target: String,
 }
 
 /// The parts that `part` links to. Links to outside the file are left out.
@@ -350,8 +378,7 @@ fn relations(package: &mut Package<'_>, part: &str) -> Result<Vec<Relation>> {
         if let (Some(id), Some(kind), Some(target), false) =
             (id, kind, attr(element, "Target"), outside)
         {
-            let part = resolve(part, &target);
-            found.push(Relation { id, kind, part });
+            found.push(Relation { id, kind, target });
         }
     })?;
     Ok(found)
@@ -430,33 +457,70 @@ fn find_attr(element: &BytesStart<'_>, wanted: impl Fn(&str, bool) -> bool) -> O
 // Word
 // ---------------------------------------------------------------------------
 
-/// What a paragraph style says about its paragraphs.
-#[derive(Default)]
+/// What a style says about the text that has it.
+#[derive(Default, Clone, Copy)]
 struct Style {
     /// The level of a heading, from 1.
     level: Option<usize>,
     is_title: bool,
     is_list: bool,
-    based_on: Option<String>,
+    /// Whether the text is hidden, if the style says so.
+    is_hidden: Option<bool>,
 }
 
-/// The paragraph styles of a document by their id.
+impl Style {
+    /// This style with what it leaves open taken from the one it is based on.
+    fn or(self, base: Self) -> Self {
+        Self {
+            level: self.level.or(base.level),
+            is_title: self.is_title || base.is_title,
+            is_list: self.is_list || base.is_list,
+            is_hidden: self.is_hidden.or(base.is_hidden),
+        }
+    }
+}
+
+/// The styles of a document. Each has its final values, so that a paragraph looks
+/// its style up once, and no text of a style is read again for it.
 #[derive(Default)]
-struct Styles(HashMap<String, Style>);
+struct Styles {
+    by_id: HashMap<String, Style>,
+    /// The style of a paragraph that names none.
+    default: Style,
+    /// Whether the document hides all text that does not say otherwise.
+    is_hidden: bool,
+}
 
 impl Styles {
     fn read(xml: &str) -> Result<Self> {
-        let mut styles = HashMap::new();
-        let mut open: Option<(String, Style)> = None;
+        let mut ids: HashMap<String, usize> = HashMap::new();
+        let mut found: Vec<(Style, Option<String>)> = Vec::new();
+        let mut is_open = false;
+        let mut default = None;
+        let mut is_hidden = false;
         read_xml(xml, &mut |node| match node {
             Node::Start("style", element) => {
-                open = attr(element, "styleId").map(|id| (id, Style::default()));
+                let id = attr(element, "styleId");
+                is_open = id.is_some();
+                if let Some(id) = id {
+                    let is_default = attr(element, "default").is_some_and(|v| is_on(&v));
+                    if is_default && attr(element, "type").as_deref() == Some("paragraph") {
+                        default = Some(found.len());
+                    }
+                    ids.insert(id, found.len());
+                    found.push((Style::default(), None));
+                }
             }
-            Node::End("style") => styles.extend(open.take()),
+            Node::End("style") => is_open = false,
+            Node::Start("vanish", element) if !is_open => is_hidden = is_set(element),
             Node::Start(name, element) => {
-                let Some((_, style)) = &mut open else {
+                let Some((style, based_on)) = found.last_mut().filter(|_| is_open) else {
                     return;
                 };
+                if name == "vanish" {
+                    style.is_hidden = Some(is_set(element));
+                    return;
+                }
                 let value = attr(element, "val");
                 match (name, value) {
                     // The name is in English whatever the language of the document.
@@ -470,27 +534,49 @@ impl Styles {
                     ("outlineLvl", Some(value)) => {
                         style.level = style.level.or_else(|| outline_level(&value));
                     }
-                    ("basedOn", value) => style.based_on = value,
+                    ("basedOn", value) => *based_on = value,
                     ("numId", Some(value)) => style.is_list = value != "0",
                     _ => {}
                 }
             }
             Node::Text(_) | Node::End(_) => {}
         })?;
-        Ok(Self(styles))
+        // Each id is looked up once here, and the chains are followed by number.
+        let bases: Vec<Option<usize>> = found
+            .iter()
+            .map(|(_, based_on)| ids.get(based_on.as_ref()?).copied())
+            .collect();
+        let resolve = |at: usize| {
+            let mut style = found[at].0;
+            let mut base = bases[at];
+            for _ in 1..MAX_STYLE_CHAIN {
+                let Some(at) = base else { break };
+                style = style.or(found[at].0);
+                base = bases[at];
+            }
+            style
+        };
+        Ok(Self {
+            default: default.map(resolve).unwrap_or_default(),
+            by_id: ids.into_iter().map(|(id, at)| (id, resolve(at))).collect(),
+            is_hidden,
+        })
     }
 
-    /// The first answer of the style `id` and those it is based on.
-    fn find<T>(&self, id: &str, answer: impl Fn(&Style) -> Option<T>) -> Option<T> {
-        let mut style = self.0.get(id)?;
-        for _ in 0..MAX_STYLE_CHAIN {
-            if let Some(found) = answer(style) {
-                return Some(found);
-            }
-            style = self.0.get(style.based_on.as_ref()?)?;
-        }
-        None
+    /// The style `id`, or nothing special when there is none.
+    fn get(&self, id: &str) -> Style {
+        self.by_id.get(id).copied().unwrap_or_default()
     }
+}
+
+/// Whether a value that turns something on or off turns it on.
+fn is_on(value: &str) -> bool {
+    !matches!(value, "0" | "false" | "off")
+}
+
+/// Whether an element that turns something on by being there does so.
+fn is_set(element: &BytesStart<'_>) -> bool {
+    attr(element, "val").is_none_or(|value| is_on(&value))
 }
 
 /// The level of a heading from its outline level: 9 is ordinary text.
@@ -563,29 +649,43 @@ fn finish(title: Option<String>, markdown: &str) -> Result<OfficeText> {
 fn read_slides(mut package: Package<'_>, main: &Main) -> Result<OfficeText> {
     let show = package.part(&main.part)?.ok_or(OfficeError::Damaged)?;
     let mut order = Vec::new();
+    let mut known = HashSet::new();
     read_xml(&show, &mut |node| {
         if let Node::Start("sldId", element) = node {
             // `id` is the slide's number, `r:id` the link to it.
-            order.extend(find_attr(element, |name, prefixed| {
-                name == "id" && prefixed
-            }));
+            let id = find_attr(element, |name, prefixed| name == "id" && prefixed);
+            // A show has each slide once. A made up one could repeat it forever.
+            let is_new = id.as_ref().is_none_or(|id| known.insert(id.clone()));
+            order.push(id.filter(|_| is_new));
         }
     })?;
+    if known.len() > MAX_PARTS {
+        return Err(OfficeError::TooLarge);
+    }
     let links = relations(&mut package, &main.part)?;
-    let links: HashMap<_, _> = links.into_iter().map(|link| (link.id, link.part)).collect();
+    let links: HashMap<_, _> = links
+        .into_iter()
+        .map(|link| (link.id, link.target))
+        .collect();
     let styles = Styles::default();
     let mut read = HashSet::new();
     let mut title = None;
     let mut markdown = String::new();
     for (index, id) in order.iter().enumerate() {
-        let part = links.get(id).ok_or(OfficeError::Damaged)?;
-        // A show has each slide once. A made up one could repeat it forever.
-        if !read.insert(part) {
+        let Some(id) = id else {
+            continue;
+        };
+        let part = &resolve(&main.part, links.get(id).ok_or(OfficeError::Damaged)?);
+        // Two ids can lead to one slide.
+        if !read.insert(part.clone()) {
             continue;
         }
         let slide = package.part(part)?.ok_or(OfficeError::Damaged)?;
         let mut text = TextReader::new(Shapes::Slide, &styles);
         read_xml(&slide, &mut |node| text.visit(node))?;
+        if text.is_hidden_slide {
+            continue;
+        }
         if index == 0 {
             title = text.title.take();
         }
@@ -593,7 +693,7 @@ fn read_slides(mut package: Package<'_>, main: &Main) -> Result<OfficeText> {
         let notes = relations(&mut package, part)?;
         let notes = notes.iter().find(|link| link.kind.ends_with("/notesSlide"));
         if let Some(notes) = notes
-            && let Some(notes) = package.part(&notes.part)?
+            && let Some(notes) = package.part(&resolve(part, &notes.target))?
         {
             let mut text = TextReader::new(Shapes::Notes, &styles);
             read_xml(&notes, &mut |node| text.visit(node))?;
@@ -603,7 +703,8 @@ fn read_slides(mut package: Package<'_>, main: &Main) -> Result<OfficeText> {
                 found.push_str(&notes);
             }
         }
-        // A slide of pictures only has nothing to read. The others keep their number.
+        // A slide of pictures only has nothing to read. The others keep their number,
+        // and so they do after a hidden one.
         if !found.is_empty() {
             markdown.push_str(&format!("## Slide {}\n\n{}\n\n", index + 1, found.trim()));
         }
@@ -622,16 +723,20 @@ fn read_slides(mut package: Package<'_>, main: &Main) -> Result<OfficeText> {
 /// Elements that are not read, with all that is in them: text that a tracked
 /// change took out, how a paragraph was before a change, the second copy of a
 /// drawing for old programs, how to pronounce a word, and where tabs stop.
-const SKIPPED: [&str; 8] = [
+const SKIPPED: [&str; 9] = [
     "del",
     "moveFrom",
     "pPrChange",
+    "rPrChange",
     "Fallback",
     "rt",
     "tabs",
     "tabLst",
     "numPrChange",
 ];
+
+/// What a slide is made of. Each can be hidden, with all that is in it.
+const SHAPES: [&str; 6] = ["sp", "grpSp", "graphicFrame", "pic", "cxnSp", "contentPart"];
 
 /// Which text of a part is wanted.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -647,7 +752,11 @@ enum Shapes {
 #[derive(Default)]
 struct Paragraph {
     text: String,
-    style: Option<String>,
+    style: Style,
+    /// The open runs in it.
+    runs: Vec<Run>,
+    /// Whether it is in a drawing in a hidden run.
+    in_hidden: bool,
     /// From the paragraph itself, before its style.
     level: Option<usize>,
     /// Whether it is in a list, if the paragraph itself says so.
@@ -667,6 +776,16 @@ struct Block {
     is_list: bool,
 }
 
+/// A run: text of one look.
+#[derive(Default)]
+struct Run {
+    /// Whether the run, or its own style, says that it is hidden.
+    own: Option<bool>,
+    by_style: bool,
+    /// Whether it is inside a hidden run.
+    in_hidden: bool,
+}
+
 /// Collects the text of one part.
 struct TextReader<'a> {
     shapes: Shapes,
@@ -674,6 +793,11 @@ struct TextReader<'a> {
     /// How deep the reader is inside a skipped element.
     skipped: usize,
     in_text: bool,
+    /// For each open choice between copies of one content, whether one was read.
+    choices: Vec<bool>,
+    is_hidden_slide: bool,
+    /// For each open shape of a slide, whether it or a group around it is hidden.
+    hidden_shapes: Vec<bool>,
     /// What the open shape of a slide is for, if it says so.
     placeholder: Option<String>,
     /// The open paragraphs. A text box puts one into another.
@@ -692,6 +816,9 @@ impl<'a> TextReader<'a> {
             styles,
             skipped: 0,
             in_text: false,
+            choices: Vec::new(),
+            is_hidden_slide: false,
+            hidden_shapes: Vec::new(),
             placeholder: None,
             paragraphs: Vec::new(),
             tables: Vec::new(),
@@ -704,7 +831,7 @@ impl<'a> TextReader<'a> {
     fn visit(&mut self, node: Node<'_>) {
         match node {
             Node::Start(name, element) => {
-                if self.skipped > 0 || SKIPPED.contains(&name) {
+                if self.skipped > 0 || SKIPPED.contains(&name) || self.is_other(name, element) {
                     self.skipped += 1;
                 } else {
                     self.start(name, element);
@@ -720,10 +847,63 @@ impl<'a> TextReader<'a> {
         }
     }
 
+    /// Whether an element is the second copy of a content, or the number of the
+    /// slide in a text.
+    fn is_other(&mut self, name: &str, element: &BytesStart<'_>) -> bool {
+        match name {
+            "Choice" => {
+                let read = self.choices.last_mut();
+                read.is_some_and(|read| std::mem::replace(read, true))
+            }
+            "fld" => attr(element, "type").as_deref() == Some("slidenum"),
+            _ => false,
+        }
+    }
+
     fn start(&mut self, name: &str, element: &BytesStart<'_>) {
+        if SHAPES.contains(&name) {
+            let in_hidden = self.hidden_shapes.last() == Some(&true);
+            self.hidden_shapes.push(in_hidden);
+        }
         match name {
             "t" => self.in_text = true,
-            "p" => self.paragraphs.push(Paragraph::default()),
+            "sld" => {
+                self.is_hidden_slide = attr(element, "show").is_some_and(|show| !is_on(&show));
+            }
+            "AlternateContent" => self.choices.push(false),
+            "cNvPr" => {
+                if let Some(is_hidden) = self.hidden_shapes.last_mut() {
+                    *is_hidden |= attr(element, "hidden").is_some_and(|hidden| is_on(&hidden));
+                }
+            }
+            "p" => {
+                let in_hidden = self.is_hidden();
+                self.paragraphs.push(Paragraph {
+                    style: self.styles.default,
+                    in_hidden,
+                    ..Paragraph::default()
+                });
+            }
+            "r" => {
+                let in_hidden = self.run().is_some() && self.is_hidden();
+                if let Some(paragraph) = self.paragraphs.last_mut() {
+                    paragraph.runs.push(Run {
+                        in_hidden,
+                        ..Run::default()
+                    });
+                }
+            }
+            "rStyle" => {
+                let style = attr(element, "val").map(|id| self.styles.get(&id));
+                if let Some(run) = self.run() {
+                    run.by_style = style.and_then(|style| style.is_hidden) == Some(true);
+                }
+            }
+            "vanish" => {
+                if let Some(run) = self.run() {
+                    run.own = Some(is_set(element));
+                }
+            }
             "br" | "cr" => self.push("\n"),
             "tab" | "ptab" => self.push(" "),
             "noBreakHyphen" => self.push("-"),
@@ -750,7 +930,7 @@ impl<'a> TextReader<'a> {
                     return;
                 };
                 match name {
-                    "pStyle" => paragraph.style = Some(value),
+                    "pStyle" => paragraph.style = self.styles.get(&value),
                     "outlineLvl" => paragraph.level = outline_level(&value),
                     // INTENTIONAL: what is no number is no indent.
                     "ilvl" => paragraph.indent = value.parse().unwrap_or(0).min(8),
@@ -762,8 +942,19 @@ impl<'a> TextReader<'a> {
     }
 
     fn end(&mut self, name: &str) {
+        if SHAPES.contains(&name) {
+            self.hidden_shapes.pop();
+        }
         match name {
             "t" => self.in_text = false,
+            "AlternateContent" => {
+                self.choices.pop();
+            }
+            "r" => {
+                if let Some(paragraph) = self.paragraphs.last_mut() {
+                    paragraph.runs.pop();
+                }
+            }
             "p" => {
                 if let Some(paragraph) = self.paragraphs.pop() {
                     self.close_paragraph(&paragraph);
@@ -787,7 +978,28 @@ impl<'a> TextReader<'a> {
         }
     }
 
+    /// The open run of the open paragraph.
+    fn run(&mut self) -> Option<&mut Run> {
+        self.paragraphs.last_mut()?.runs.last_mut()
+    }
+
+    /// Whether a reader of the document does not see the text that comes now.
+    fn is_hidden(&self) -> bool {
+        let Some(paragraph) = self.paragraphs.last() else {
+            return false;
+        };
+        let no_run = Run::default();
+        let run = paragraph.runs.last().unwrap_or(&no_run);
+        // Word shows a text that the styles of both its paragraph and its run hide.
+        let by_paragraph = paragraph.style.is_hidden == Some(true);
+        let by_styles = self.styles.is_hidden || by_paragraph != run.by_style;
+        paragraph.in_hidden || run.in_hidden || run.own.unwrap_or(by_styles)
+    }
+
     fn push(&mut self, text: &str) {
+        if self.is_hidden() {
+            return;
+        }
         if let Some(paragraph) = self.paragraphs.last_mut() {
             let kept = |c: &char| !c.is_control() || *c == '\n' || *c == '\t';
             paragraph.text.extend(text.chars().filter(kept));
@@ -796,6 +1008,9 @@ impl<'a> TextReader<'a> {
 
     /// Whether the text of the open shape is wanted.
     fn is_wanted(&self) -> bool {
+        if self.hidden_shapes.last() == Some(&true) {
+            return false;
+        }
         let kind = self.placeholder.as_deref();
         match self.shapes {
             Shapes::All => true,
@@ -813,25 +1028,17 @@ impl<'a> TextReader<'a> {
             cell.push(line);
             return;
         }
-        let style = paragraph.style.as_deref().unwrap_or_default();
+        let style = paragraph.style;
         let is_slide_title = self.shapes == Shapes::Slide
             && matches!(self.placeholder.as_deref(), Some("title" | "ctrTitle"));
-        let is_title = is_slide_title
-            || self
-                .styles
-                .find(style, |style| style.is_title.then_some(()))
-                .is_some();
+        let is_title = is_slide_title || style.is_title;
         let level = match paragraph.level {
             // Under the `## Slide N` of its slide.
             _ if is_slide_title => Some(3),
             _ if is_title => Some(1),
-            Some(level) => Some(level),
-            None => self.styles.find(style, |style| style.level),
+            level => level.or(style.level),
         };
-        let is_list = paragraph.list.unwrap_or_else(|| {
-            let found = self.styles.find(style, |style| style.is_list.then_some(()));
-            found.is_some()
-        });
+        let is_list = paragraph.list.unwrap_or(style.is_list);
         if is_title && self.title.is_none() {
             self.title = Some(line.clone());
         }

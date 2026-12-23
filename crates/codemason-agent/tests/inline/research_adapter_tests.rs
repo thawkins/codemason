@@ -1822,6 +1822,65 @@ async fn test_a_file_that_is_skipped_says_why() {
     }
 }
 
+/// Whatever type a server gives them, bytes that are no text are no source.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_no_binary_file_becomes_a_source() {
+    let words = "Small cars and their price. ".repeat(20);
+    let with =
+        |start: &[u8]| [start, words.as_bytes(), &[0, 1, 2, 0xff], words.as_bytes()].concat();
+    let png = with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    let word = docx(&para("", &words));
+    let mut cut = word[..word.len() / 2].to_vec();
+    cut.extend(words.as_bytes());
+    let old = old_office("WordDocument");
+    let locked = old_office("EncryptedPackage");
+    let files = vec![
+        ("/old", 200, "text/plain", old.clone()),
+        ("/old.md", 200, "text/markdown", old.clone()),
+        ("/old-page", 200, "text/html", old),
+        ("/locked", 200, "application/x-ole-storage", locked),
+        ("/cut", 200, "text/plain", cut),
+        ("/nul.txt", 200, "text/plain", with(b"")),
+        ("/nul.md", 200, "text/markdown", with(b"# Title\n\n")),
+        ("/picture", 200, GENERAL, png.clone()),
+        ("/picture.txt", 200, "application/x-download", png.clone()),
+        ("/picture.md", 200, "application/force-download", png),
+        ("/page", 200, "text/html", an_article()),
+        // These are read as the files they are.
+        ("/word", 200, "text/plain", word),
+        (
+            "/paper",
+            200,
+            "text/plain",
+            text_pdf::text_pdf(&[words.as_str(); 2]),
+        ),
+    ];
+    let paths: Vec<&str> = files.iter().map(|(path, ..)| *path).collect();
+    let (site, _) = site_with_files(files).await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let pages: Vec<String> = paths.iter().map(|path| format!("{site}{path}")).collect();
+    let web = WebGatherer::new(Arc::new(Finds(pages)), Arc::new(run_fetcher(&dir)))
+        .with_keep_low_relevance(true);
+    let sources = web.gather("small cars", paths.len()).await.unwrap();
+    let mut taken: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let path = source.path_or_url().strip_prefix(&site).unwrap();
+            (path.to_string(), source.media_type().to_string())
+        })
+        .collect();
+    taken.sort();
+    let expected = [("/page", "page"), ("/paper", "pdf"), ("/word", "word")];
+    assert_eq!(
+        taken,
+        expected.map(|(path, kind)| (path.to_string(), kind.to_string()))
+    );
+    for source in &sources {
+        assert!(!source.body().unwrap().contains(['\0', '\u{fffd}']));
+    }
+}
+
 /// The legacy tool gives the bytes of a PDF as text.
 #[tokio::test]
 #[serial_test::serial]
