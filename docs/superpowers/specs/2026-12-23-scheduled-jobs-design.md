@@ -9,6 +9,7 @@ Decided by the user on 2026-12-23:
 - One interface. What only the automation commands offer moves into it.
 - The name is "Scheduled", because "cron" is too technical a term.
 - No backward compatibility, and no old interface names kept.
+- Existing cron jobs are dropped, not moved. One user has one job.
 
 ## Intent
 
@@ -43,15 +44,15 @@ lets a trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
 - Folding in trigger rules (`when X, do Y`), MCP notifications or `/loop`.
 - Changing the schedule grammar, or how a webhook payload is put into a prompt.
 - Creating or editing jobs with webhooks or notifications in the interface.
-- Aliases, pointers from old commands, or reading old config, archives or history.
+- Aliases, pointers from old commands, or reading old jobs, config, archives or
+  history.
 
 ## Anti-goals (a failure even if it works)
 
 - An agent, or a project's config, gaining the power to add a webhook, a
   notification target or a token name.
 - A job running twice because two processes were open.
-- Losing the jobs a user has already created, or their sessions. Dropping
-  compatibility is about names and formats, not about deleting a user's data.
+- Deleting conversations. Only the old jobs and their run history are dropped.
 
 ## Approaches considered
 
@@ -78,7 +79,8 @@ are read from the user-global config only. Agents can create app jobs.
 | Permissions `cron:read`, `cron:write` | `scheduled:read`, `scheduled:write` |
 | Config block `automation`, with its `automations` list | `scheduled`, with a `jobs` list |
 | `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` | `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` |
-| Session kinds `cron` and `automation` | `scheduled` |
+| Session kind `cron` (listed in the Sessions pane) | `scheduled` |
+| Session kind `automation` (not listed) | `scheduled_run` |
 | Archive file `cron_jobs.json` | `scheduled_jobs.json` |
 | Tables `cron_events`, `automation_runs` | `scheduled_jobs`, `scheduled_runs` |
 
@@ -89,8 +91,10 @@ says "cron" or "automation" for this feature, and neither does the code.
 interface, and it is entered by hand in outside services such as GitHub, so a new path
 would only break them.
 
-**Two effects to state clearly in the changelog:**
+**Three effects to state clearly in the changelog:**
 
+- Existing cron jobs are gone and must be created again, including scheduled research
+  updates.
 - A saved permission rule for `cron:write` or `cron_add` no longer matches. A user who
   **denied** it must add the rule again under the new name.
 - An `automation` block in the config is ignored until it is renamed. The project
@@ -144,14 +148,13 @@ Loop state is stored inside the job's folder.
 | `scheduled_timers` | Config jobs: `id`, `directory` (empty for a one-shot), `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
 | `scheduled_runs` | Runs of both: job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (why it failed or was skipped), `owner`, `heartbeat_ms`, `suspended` |
 
-**Existing jobs are moved once, then the old tables are dropped.** Each cron event
-becomes an app job with its schedule, prompt, session and options, in the folder of
-its session. An event without a session, which includes every research update, has no
-known folder. It arrives **paused**, marked "Choose a project": resuming it in the app
-sets it to the current project. Sessions of the old kinds become `scheduled`.
+**Old data.** The upgrade drops `cron_events` and `automation_runs` with their
+contents. Sessions are kept: a `cron` session becomes an ordinary one, so it can be
+read or deleted in the Sessions pane, and an `automation` session becomes
+`scheduled_run`. Log and loop-state files on disk are left alone.
 
-Old run history and the JSONL logs are not moved. Log files already on disk are left
-alone.
+The two new kinds stay separate on purpose. An app job has one session, which belongs
+in the Sessions pane. A config job gets a new one per run, which would flood it.
 
 A config job's schedule is parsed when its timer row is created or its text changes,
 not at each start. `at 5pm` therefore means one 5pm.
@@ -308,8 +311,8 @@ Three pull requests, each complete and releasable:
 1. **Engine and config jobs.** `scheduled/`, `scheduled_timers` and `scheduled_runs`;
    automations run on the engine in the app, the server and the routes. Cron keeps its
    own loop.
-2. **App jobs.** `scheduled_jobs`, the one-time move of cron events, Run now and
-   research updates on the engine, and app jobs under `cdmn serve`. The old loop, its
+2. **App jobs.** `scheduled_jobs`, with creating, Run now and research updates on the
+   engine, and app jobs under `cdmn serve`. `cron_events` is dropped. The old loop, its
    completion monitor and the JSONL log are deleted.
 3. **Names and interface.** Everything in "Names" and "The interface". The old commands,
    routes, tools and config block are deleted.
@@ -325,8 +328,8 @@ third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` wit
 
 - Two engines on one database and one due job: exactly one run.
 - A repeating config job keeps its due time across a restart; a one-shot runs once.
-- A database with cron events: every job arrives with its session and options; one
-  without a known folder arrives paused, and resuming it sets the folder.
+- A database with the old tables opens, has no old jobs, and still has every session.
+- Runs of a config job do not appear in the Sessions pane; an app job appears once.
 - A job of project A runs in A, with A's agent and model, while the app is open in B.
 - Each cell of the overlap table.
 - A run whose heartbeat stopped is closed as interrupted and not repeated.
@@ -352,9 +355,7 @@ third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` wit
 4. A cut-off reply counts as an error.
 5. A one-shot config job without a `directory` runs once overall, not per project.
 6. Config jobs can be run and inspected in the interface, but not paused or deleted.
-7. Existing cron jobs are moved, not deleted. Those with no known project arrive paused.
-8. Old run history is not moved.
-9. Webhooks keep the path `/auto/{id}`.
+7. Webhooks keep the path `/auto/{id}`.
 
 ## Left to the builder
 
