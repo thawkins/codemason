@@ -977,19 +977,19 @@ per-project state lives in `.codemason/`. Start with
   enabled; `enable` connects their servers now in a running session.
   `connectors.enabled: false` makes the subsystem inert
 
-- **Automation service** — named, schedulable or webhook-triggered agent runs
-  with durable run history and execution-backend confinement (spec `openhands`
-  FR-013, FR-014, FR-018, FR-033). A public webhook ingress (`POST /auto/<id>`)
-  enqueues a run with the request body as context; a background scheduler fires
-  schedule-triggered automations (same grammar as `/cron`); every terminal run
-  is recorded with its automation id, trigger, times, outcome, backend, and
-  output reference, and can notify Slack/GitHub/Linear/Notion/a generic webhook.
-  A run executes only in its configured backend. Managed through
+- **Automations** — jobs that run an agent on a schedule, for a webhook or by
+  hand (spec `openhands` FR-013, FR-014, FR-018, FR-033). Each due time starts
+  one run, however many windows and servers are open, and survives a restart. A
+  job runs in its own folder (`directory`) with that folder's config, and only in
+  its configured execution backend. A public webhook ingress
+  (`POST /auto/<id>`) starts a run with the request body as context. Every run is
+  kept with its trigger, times, outcome, reason, backend and output, and can
+  notify Slack/GitHub/Linear/Notion/a generic webhook. Managed through
   `/automation [list]`, `/automation runs <id>`, `/automation run <id>`,
   `/automation help` in the GUI, `cdmn automation list|runs <id>|run <id>` on
   the CLI, and `GET /automation`, `GET /automation/runs/{id}`,
   `POST /automation/{id}/run` over HTTP. `automation.enabled: false` (or an
-  absent block) makes the subsystem inert
+  absent block) switches them all off
 - **Workflows** - a saved multi-agent process in one JSON file
   (`.codemason/workflows/<name>.json`): agent, command, check and approval
   steps, links between them, limited retries and human approval, with runs that
@@ -1265,9 +1265,8 @@ live in the user-global config. Rejected keys are logged at `warn!`.
     },
     "credentials": {}
   },
-  // Automation service (spec `openhands` FR-013, FR-014, FR-018, FR-033).
-  // An absent block leaves the subsystem inert; `enabled: true` starts the
-  // scheduler and the webhook ingress.
+  // Automations: jobs that run an agent on a schedule or for a webhook (spec
+  // `openhands` FR-013, FR-014, FR-018, FR-033). User-global config only.
   "automation": {
     "enabled": true,
     "run_history_cap": 500,
@@ -1285,7 +1284,8 @@ live in the user-global config. Rejected keys are logged at `warn!`.
       },
       {
         "id": "nightly",
-        "trigger": { "kind": "schedule", "schedule": "every 2m" }
+        "trigger": { "kind": "schedule", "schedule": "every 24h" },
+        "directory": "~/Projects/site"
       }
     ]
   }
@@ -1445,7 +1445,7 @@ Key optimisations include:
 **v1.0.191** — The core architecture, tool system, GUI, HTTP server, memory system,
 teams/swarm coordination, spec
 management, skills system, research system, plugin and connector systems, pluggable
-execution backends, ACP integration, the automation service, and multi-layered
+execution backends, ACP integration, automations, and multi-layered
 security are functional and under active development. Telemetry export and the
 agent-loop profiler were removed in this cycle, with the crates only they used;
 plugin and connector usage counters stay, because they drive the auto-unload

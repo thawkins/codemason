@@ -17,7 +17,6 @@
 pub mod activity;
 /// The one wording table for Auto-fix trigger kinds.
 pub mod autofix_text;
-pub mod automation;
 /// The caret of a one-line text value the App edits, and the edits it makes, so
 /// every key-routed search box shares one editing implementation.
 pub mod caret;
@@ -68,7 +67,6 @@ pub use activity::{
     ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, BoundaryTarget, EventKind, Principal, RunStatus,
     TerminationReason,
 };
-pub use automation::{AutomationRun, AutomationTrigger};
 pub use cron::{
     CRON_ID_MAX_LEN, CronEvent, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
     ScheduleParseError, parse_duration, parse_schedule, valid_cron_id,

@@ -1,15 +1,15 @@
-//! Isolation coverage for the cron-event lifecycle and automation-run history
+//! Isolation coverage for the cron-event lifecycle
 //! (`set_cron_event_enabled`, `update_cron_event_next_due`,
 //! `list_disabled_due_cron_events`, `list_due_cron_events`,
-//! `delete_cron_event`, `prune_automation_runs`, `get_automation_run`).
+//! `delete_cron_event`).
 //!
 //! The existing `test_cron_events_table.rs` covers the round-trip; this file
 //! targets the scheduler-driving branches: the enabled/disabled due split and
-//! the next-due touch, plus the durable automation run-history pruning.
+//! the next-due touch.
 
 use chrono::{DateTime, Duration, Utc};
 use codemason_storage::storage::Storage;
-use codemason_types::{AutomationRun, AutomationTrigger, CronEvent, CronSchedule, RunOutcome};
+use codemason_types::{CronEvent, CronSchedule};
 
 fn ts(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
@@ -118,93 +118,4 @@ fn update_cron_event_next_due_and_delete() {
     assert!(storage.delete_cron_event("c1").expect("delete"));
     assert!(storage.get_cron_event("c1").expect("get").is_none());
     assert!(!storage.delete_cron_event("c1").expect("delete again"));
-}
-
-fn run(id: &str, automation: &str) -> AutomationRun {
-    AutomationRun::start(
-        id.to_string(),
-        automation.to_string(),
-        AutomationTrigger::Schedule,
-        "local".to_string(),
-    )
-}
-
-#[test]
-fn automation_run_finish_and_get() {
-    let storage = Storage::open_in_memory().expect("storage");
-    storage
-        .insert_automation_run(&run("r1", "auto"))
-        .expect("insert");
-
-    let fetched = storage
-        .get_automation_run("r1")
-        .expect("get")
-        .expect("present");
-    assert_eq!(fetched.automation_id, "auto");
-    assert!(fetched.ended_at.is_none());
-
-    assert!(
-        storage
-            .finish_automation_run("r1", RunOutcome::Cancelled, None)
-            .expect("finish")
-    );
-    let done = storage
-        .get_automation_run("r1")
-        .expect("get")
-        .expect("present");
-    assert_eq!(done.outcome, Some(RunOutcome::Cancelled));
-    assert!(done.ended_at.is_some());
-
-    // Finishing a missing run reports false.
-    assert!(
-        !storage
-            .finish_automation_run("missing", RunOutcome::Success, None)
-            .expect("missing")
-    );
-    assert!(
-        storage
-            .get_automation_run("missing")
-            .expect("get missing")
-            .is_none()
-    );
-}
-
-#[test]
-fn prune_automation_runs_keeps_newest() {
-    let storage = Storage::open_in_memory().expect("storage");
-    // Insert runs oldest-first; `list_automation_runs` orders newest-first by
-    // started_at, so insert with a strictly increasing timestamp by sleeping
-    // is too slow - instead bump started_at directly after each insert.
-    for i in 0..5 {
-        storage
-            .insert_automation_run(&run(&format!("r{i}"), "auto"))
-            .expect("insert");
-        {
-            let conn = storage.conn_lock_for_test().expect("lock");
-            conn.execute(
-                "UPDATE automation_runs SET started_at = ?1 WHERE id = ?2",
-                (
-                    format!("2024-01-0{}T00:00:00+00:00", i + 1),
-                    format!("r{i}"),
-                ),
-            )
-            .expect("bump");
-        }
-    }
-
-    let removed = storage.prune_automation_runs("auto", 2).expect("prune");
-    assert_eq!(removed, 3);
-    let remaining = storage.list_automation_runs("auto", 10).expect("list");
-    assert_eq!(remaining.len(), 2);
-    // Newest two survive.
-    assert_eq!(remaining[0].id, "r4");
-    assert_eq!(remaining[1].id, "r3");
-
-    // Pruning below the current count removes nothing.
-    assert_eq!(
-        storage
-            .prune_automation_runs("auto", 10)
-            .expect("prune noop"),
-        0
-    );
 }

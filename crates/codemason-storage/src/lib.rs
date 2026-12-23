@@ -36,13 +36,9 @@ pub use storage::{
     detect_cycle, encrypt_key,
 };
 
-// Automation run-history types (spec `openhands` T-016; FR-018). Re-exported
-// so callers of the run-history storage methods need not depend on
-// `codemason-types` directly.
-pub use codemason_types::{AutomationRun, AutomationTrigger, RunOutcome};
-
-// The run record types of scheduled jobs, re-exported for the same reason.
-pub use codemason_types::{JobSource, RunTrigger, ScheduledRun};
+// The run record types of scheduled jobs, re-exported so callers of the run
+// storage methods need not depend on `codemason-types` directly.
+pub use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 // Re-export sanitize module from codemason_types
 pub use codemason_types::sanitize;

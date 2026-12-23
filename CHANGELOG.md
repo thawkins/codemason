@@ -44,9 +44,39 @@
 - A plugin whose command has the name of a built-in or of another plugin's
   command loads. It used to be refused whole, tools included; now only that
   command gets the longer name `/plugin:<id>:<name>`.
+- An automation can name the folder it runs in: `directory`, an absolute path or
+  one that starts with `~/`. The run uses the config of that folder, if it has one.
+- `/automation runs`, `cdmn automation runs` and the HTTP run list give the reason
+  of a failed or skipped run.
 
 ### Changed
 
+- **Old automation runs are deleted.** At the first start of this version, the run
+  history of automations and the sessions of those runs, archived ones included, are
+  removed and cannot be brought back. All other sessions stay, and so do the
+  automations in your config.
+  One with a single past time (`at ...`) that is still in your config runs once
+  more, because nothing remembers that it ran; remove it before you upgrade.
+- Automations run on a new engine that the app, `cdmn serve` and the shell share. A
+  due time is stored in the database and starts one run, even with several windows
+  and servers open. A time that passed while nothing was open is made up for by one
+  run at the next start. A run whose app or server was closed is listed as an error
+  with the reason `interrupted`.
+- `cdmn automation run <id>` runs the job, prints the reply and exits with 0, or 1
+  when the run failed. It used to record a failure and start nothing. An unknown id
+  now exits with 2.
+- An automation that is still running is not started a second time by hand: the
+  commands say so and `POST /automation/{id}/run` answers `409`. A scheduled run is
+  then listed as `skipped`.
+- HTTP answers about automation runs, and the generic `webhook` notification, name
+  the job `job_id` instead of `automation_id`.
+- An automation's run counts as failed when the reply was cut off or the agent
+  reached its step limit, and it obeys the time limit of background agents
+  (`experimental.background_agent_timeout`).
+- The app applies a change to the `automation` block without a restart. `cdmn serve`
+  still needs one.
+- A cron run uses the agents and model from the config of its own folder, if that has
+  one, instead of those of the project the app was started in.
 - Workflows: a check by an agent reads its verdict only from the agent's final
   text: its completion summary or, without one, what it wrote after its last
   tool call. A sentence before a tool call used to spoil a correct verdict after
@@ -86,6 +116,11 @@
 
 ### Fixed
 
+- `cdmn serve` opens its port before it starts automations. With the port taken, a
+  due automation was used up without a run.
+- A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
+  or repeat that time. A skipped time now runs one hour later and a repeated one at
+  the earlier. This applies to `/cron` too.
 - An automation scheduled once (`at <time>`) started again on every scheduler
   tick after its time had passed, 30 seconds apart by default, and again after
   each restart. It now runs once.

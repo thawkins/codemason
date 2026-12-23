@@ -159,7 +159,10 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// Version 29 adds the `scheduled_timers` and `scheduled_runs` tables
 /// (scheduled jobs). A version-28 database takes the fast path and would never
 /// create them, so no job could run. `tests/test_scheduled_jobs.rs` holds a
-/// version-28 database to the repair.
+/// version-28 database to the repair. It also removes what the scheduler before
+/// them stored: its `automation_runs` table, and the sessions of those runs.
+/// `tests/test_scheduled_migration.rs` holds a version-28 database to that, and
+/// to keeping every other session.
 pub const SCHEMA_VERSION: u32 = 29;
 
 /// The most notices kept for one session; older ones are dropped first, so a
@@ -1134,24 +1137,6 @@ const SCHEMA_DDL: &str = "
             CREATE INDEX IF NOT EXISTS idx_cron_events_next_due
             ON cron_events(enabled, next_due);
 
-            -- Automation run history (spec `openhands` T-016; FR-018): one row
-            -- per automation run, recording the automation id, trigger kind,
-            -- start/end times, terminal outcome, the execution backend the run
-            -- was confined to (FR-033), and a reference to the run output.
-            CREATE TABLE IF NOT EXISTS automation_runs (
-            id TEXT PRIMARY KEY,
-            automation_id TEXT NOT NULL,
-            trigger TEXT NOT NULL,
-            started_at TEXT NOT NULL,
-            ended_at TEXT,
-            outcome TEXT,
-            backend TEXT NOT NULL,
-            output_ref TEXT
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_automation_runs_automation
-            ON automation_runs(automation_id, started_at DESC);
-
              -- Recorded pull request reviews (spec `prreview` FR-012, FR-017,
              -- FR-029): one row for each review, so the findings of an earlier
              -- review still count after a later one. The primary key's last
@@ -1350,7 +1335,7 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
          ON sessions(project_id, updated_at DESC) WHERE archived_at IS NULL;",
     )?;
     // MULTISESSION: what created a session (`interactive`, `subagent`,
-    // `teammate`, `skill`, `automation`) and fast child lookup. Rows from
+    // `teammate`, `skill`, `scheduled_run`) and fast child lookup. Rows from
     // before this column read as `interactive`.
     let has_kind: bool = tx
         .prepare_cached("SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='kind'")?
@@ -1971,6 +1956,63 @@ fn record_schema_version(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Removes the run history of the scheduler before the scheduled jobs, with the
+/// sessions of its runs, archived ones too. Every other session is kept.
+fn remove_old_automation_data(tx: &Connection) -> Result<()> {
+    let ids: Vec<String> = tx
+        .prepare("SELECT id FROM sessions WHERE kind = 'automation'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &ids {
+        delete_session_tree(tx, id)?;
+    }
+    tx.execute_batch("DROP TABLE IF EXISTS automation_runs;")?;
+    Ok(())
+}
+
+/// Deletes a session and all its descendants inside the caller's transaction;
+/// see [`Storage::delete_session`]. Returns the ids deleted, `id` first.
+fn delete_session_tree(tx: &Connection, id: &str) -> Result<Vec<String>> {
+    let ids = Storage::tree_ids(tx, id)?;
+    for sid in &ids {
+        // Same cascade as `delete_messages`: FTS rowids, keys, messages.
+        let rowids: Vec<i64> = {
+            let mut stmt =
+                tx.prepare_cached("SELECT rowid FROM message_fts_keys WHERE session_id = ?1")?;
+            stmt.query_map(params![sid], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for rowid in rowids {
+            tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
+        }
+        for table in [
+            "message_fts_keys",
+            "messages",
+            "session_requests",
+            "session_request_history",
+            "autofix_events",
+            "run_cost_summaries",
+            "background_tasks",
+            "todos",
+            "trigger_rules",
+            "session_notices",
+            "drift_checks",
+            "sessions",
+        ] {
+            let column = if table == "sessions" {
+                "id"
+            } else {
+                "session_id"
+            };
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE {column} = ?1"),
+                params![sid],
+            )?;
+        }
+    }
+    Ok(ids)
+}
+
 // The binds-read hook is per `Storage` instance: `autofix_bindings` is where the
 // panel's refresh and the `autofix_status` tool both start their work, and the
 // property both must keep is that the thread doing it is neither the one drawing
@@ -2275,6 +2317,9 @@ impl Storage {
         migrate_pr_reviews(&tx)?;
         add_pr_review_owner(&tx)?;
         record_schema_version(&tx)?;
+        // After `record_schema_version`, which gives the message index the
+        // shape that deleting a session relies on.
+        remove_old_automation_data(&tx)?;
 
         // `commit` consumes the transaction, so there is no dangling `tx` to
         // drop here.
@@ -3053,43 +3098,7 @@ impl Storage {
     pub fn delete_session(&self, id: &str) -> Result<Vec<String>> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction()?;
-        let ids = Self::tree_ids(&tx, id)?;
-        for sid in &ids {
-            // Same cascade as `delete_messages`: FTS rowids, keys, messages.
-            let rowids: Vec<i64> = {
-                let mut stmt =
-                    tx.prepare_cached("SELECT rowid FROM message_fts_keys WHERE session_id = ?1")?;
-                stmt.query_map(params![sid], |r| r.get(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?
-            };
-            for rowid in rowids {
-                tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
-            }
-            for table in [
-                "message_fts_keys",
-                "messages",
-                "session_requests",
-                "session_request_history",
-                "autofix_events",
-                "run_cost_summaries",
-                "background_tasks",
-                "todos",
-                "trigger_rules",
-                "session_notices",
-                "drift_checks",
-                "sessions",
-            ] {
-                let column = if table == "sessions" {
-                    "id"
-                } else {
-                    "session_id"
-                };
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE {column} = ?1"),
-                    params![sid],
-                )?;
-            }
-        }
+        let ids = delete_session_tree(&tx, id)?;
         tx.commit()?;
         Ok(ids)
     }
@@ -5567,7 +5576,7 @@ impl Storage {
     /// Lists non-archived top-level sessions grouped by project
     /// (MULTISESSION FR-02).
     ///
-    /// Sub-agent and teammate sessions (`parent_id` set) and automation runs
+    /// Sub-agent and teammate sessions (`parent_id` set) and runs of scheduled jobs
     /// are left out; a run a cron schedule started is listed, because a
     /// schedule has no session of its own to file it under
     /// (`LISTED_SESSION_KINDS`). Groups are ordered by their most recently
@@ -5593,7 +5602,7 @@ impl Storage {
     pub fn list_sessions_grouped(&self) -> Result<Vec<ProjectSessions>> {
         // Only the sessions a person works in, and the runs a schedule
         // started: child sessions (sub-agents, teammates, forked skills) and
-        // automation runs are left out.
+        // runs of scheduled jobs are left out.
         let rows: Vec<SessionRow> = {
             let conn = lock_conn_read!(self)?;
             let mut stmt = conn.prepare_cached(&format!(
@@ -8211,123 +8220,6 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    // -- Automation Run History (spec `openhands` T-016; FR-018) ------
-
-    /// Insert a new automation run-history record (FR-018).
-    ///
-    /// A run is inserted in the running state (`ended_at`/`outcome` absent) and
-    /// later finalised with [`Self::finish_automation_run`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the `SQLite` insert fails (e.g. a duplicate run id).
-    pub fn insert_automation_run(&self, run: &codemason_types::AutomationRun) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        conn.execute(
-            "INSERT INTO automation_runs \
-             (id, automation_id, trigger, started_at, ended_at, outcome, backend, output_ref) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                run.id,
-                run.automation_id,
-                run.trigger.as_str(),
-                run.started_at.to_rfc3339(),
-                run.ended_at.map(|t| t.to_rfc3339()),
-                run.outcome.map(codemason_types::RunOutcome::as_str),
-                run.backend,
-                run.output_ref,
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// Finalise an automation run: set its end time, outcome, and output
-    /// reference (FR-018).
-    ///
-    /// Returns `true` if a row was updated.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the `SQLite` update fails.
-    pub fn finish_automation_run(
-        &self,
-        id: &str,
-        outcome: codemason_types::RunOutcome,
-        output_ref: Option<&str>,
-    ) -> Result<bool> {
-        let conn = lock_conn!(self)?;
-        let now = Utc::now().to_rfc3339();
-        let changed = conn.execute(
-            "UPDATE automation_runs SET ended_at = ?1, outcome = ?2, output_ref = ?3 \
-             WHERE id = ?4",
-            params![now, outcome.as_str(), output_ref, id],
-        )?;
-        Ok(changed > 0)
-    }
-
-    /// List the run-history records for one automation, newest first (FR-018).
-    ///
-    /// `limit` caps the number of rows returned.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the query fails.
-    pub fn list_automation_runs(
-        &self,
-        automation_id: &str,
-        limit: usize,
-    ) -> Result<Vec<codemason_types::AutomationRun>> {
-        let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT id, automation_id, trigger, started_at, ended_at, outcome, backend, \
-             output_ref FROM automation_runs WHERE automation_id = ?1 \
-             ORDER BY started_at DESC LIMIT ?2",
-        )?;
-        let rows = stmt
-            .query_map(
-                params![automation_id, limit as i64],
-                automation_run_from_row,
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
-    }
-
-    /// Fetch a single automation run by id (FR-018).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the query fails.
-    pub fn get_automation_run(&self, id: &str) -> Result<Option<codemason_types::AutomationRun>> {
-        let conn = lock_conn_read!(self)?;
-        let row = conn
-            .query_row(
-                "SELECT id, automation_id, trigger, started_at, ended_at, outcome, backend, \
-                 output_ref FROM automation_runs WHERE id = ?1",
-                params![id],
-                automation_run_from_row,
-            )
-            .optional()?;
-        Ok(row)
-    }
-
-    /// Prune an automation's run history to the newest `keep` records (FR-018).
-    ///
-    /// Returns the number of rows deleted.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the prune fails.
-    pub fn prune_automation_runs(&self, automation_id: &str, keep: usize) -> Result<usize> {
-        let conn = lock_conn!(self)?;
-        let deleted = conn.execute(
-            "DELETE FROM automation_runs WHERE automation_id = ?1 AND id NOT IN \
-             (SELECT id FROM automation_runs WHERE automation_id = ?1 \
-              ORDER BY started_at DESC LIMIT ?2)",
-            params![automation_id, keep as i64],
-        )?;
-        Ok(deleted)
-    }
-
     // -- Structured Memory CRUD --------------------------------------
 
     /// Inserts a new structured memory with category, tags, and confidence.
@@ -10223,8 +10115,6 @@ pub enum SessionKind {
     Teammate,
     /// A forked skill run started by another session.
     Skill,
-    /// An automation run.
-    Automation,
     /// One run of a scheduled job from the config. Every run gets a new
     /// session, so a list of top-level sessions leaves them out.
     ScheduledRun,
@@ -10249,7 +10139,6 @@ impl SessionKind {
             Self::Subagent => "subagent",
             Self::Teammate => "teammate",
             Self::Skill => "skill",
-            Self::Automation => "automation",
             Self::ScheduledRun => "scheduled_run",
             Self::Cron => "cron",
             Self::Workflow => "workflow",
@@ -10263,7 +10152,6 @@ impl SessionKind {
             "subagent" => Self::Subagent,
             "teammate" => Self::Teammate,
             "skill" => Self::Skill,
-            "automation" => Self::Automation,
             "scheduled_run" => Self::ScheduledRun,
             "cron" => Self::Cron,
             "workflow" => Self::Workflow,
@@ -10274,7 +10162,7 @@ impl SessionKind {
 
 /// The kinds of session a top-level session list shows: the ones a person
 /// works in, and the runs a cron schedule started (which a row draws with a
-/// clock). A sub-agent, teammate, forked skill or automation run is filed
+/// clock). A sub-agent, teammate, forked skill or run of a config job is filed
 /// under the session that started it, and is listed as a child row instead.
 pub(crate) const LISTED_SESSION_KINDS: &str = "kind IN ('interactive', 'cron')";
 
@@ -11756,48 +11644,6 @@ pub struct CronEventRow {
     /// run is the only thing in the transcript; `false` leaves them, so the run
     /// continues what the previous one left.
     pub reset_session: bool,
-}
-
-/// Row-mapping helper for `automation_runs` queries (spec `openhands` T-016;
-/// FR-018). Timestamp columns are RFC 3339 strings; an unparseable value maps
-/// to a `FromSqlConversionFailure`.
-fn automation_run_from_row(
-    row: &rusqlite::Row<'_>,
-) -> rusqlite::Result<codemason_types::AutomationRun> {
-    let started_raw: String = row.get("started_at")?;
-    let started_at = chrono::DateTime::parse_from_rfc3339(&started_raw)
-        .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-        })?
-        .with_timezone(&Utc);
-    let ended_at: Option<String> = row.get("ended_at")?;
-    let ended_at = ended_at
-        .map(|raw| {
-            chrono::DateTime::parse_from_rfc3339(&raw)
-                .map(|t| t.with_timezone(&Utc))
-                .map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })
-        })
-        .transpose()?;
-    let outcome: Option<String> = row.get("outcome")?;
-    let trigger: String = row.get("trigger")?;
-    Ok(codemason_types::AutomationRun {
-        id: row.get("id")?,
-        automation_id: row.get("automation_id")?,
-        trigger: codemason_types::AutomationTrigger::from_label(&trigger),
-        started_at,
-        ended_at,
-        outcome: outcome
-            .as_deref()
-            .map(codemason_types::RunOutcome::from_label),
-        backend: row.get("backend")?,
-        output_ref: row.get("output_ref")?,
-    })
 }
 
 /// Row-mapping helper for `cron_events` queries.

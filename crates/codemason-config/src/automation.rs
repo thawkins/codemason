@@ -63,12 +63,13 @@ pub struct AutomationConfig {
     /// per tick. Default: 30.
     #[serde(default = "default_scheduler_tick_secs")]
     pub scheduler_tick_secs: u64,
-    /// The registered automations, in declaration order. Duplicate ids are
-    /// rejected when the service is built.
+    /// The registered automations, in declaration order. Of several with
+    /// one id, ignoring case, the first is used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<AutomationDefinition>,
     /// Optional override of the directory holding per-automation run output.
-    /// When `None`, output is written under `<working_dir>/log/automation/`.
+    /// When `None`, output is written under `log/automation/` in the folder the
+    /// job runs in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<PathBuf>,
 }

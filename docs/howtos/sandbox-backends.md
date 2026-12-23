@@ -240,7 +240,7 @@ is of the form
 
 Automation runs (spec `openhands` T-016, FR-033) need to confine a run to a
 specific backend regardless of the ambient config. This is done with a
-process-global map in `crates/codemason-agent/src/automation/mod.rs`:
+process-global map in `crates/codemason-agent/src/scheduled/backend.rs`:
 
 ```rust
 pub fn register_session_backend(session_id: &str, descriptor: BackendConfig);

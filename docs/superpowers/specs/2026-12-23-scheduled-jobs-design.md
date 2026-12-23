@@ -189,8 +189,17 @@ Webhook runs overlap because each carries its own payload, which must not be los
 ### Missed times
 
 A repeating job whose time passed while nothing was open runs once at the next start,
-then continues on its interval. A paused job's time moves on without a run, so
-resuming it does not fire at once.
+then continues on its interval. A clock time that the clocks skip runs one hour later;
+one that occurs twice, at the earlier.
+
+A paused repeating job's time moves on without a run, after a short grace (3 ticks and
+60 seconds), so that another process that has the job on goes first. A paused one-shot
+is not marked done. If the process that saw its time pass while it was off sees it
+switched on, that time is skipped, so resuming does not fire at once. If it is
+switched on after a restart, it runs once as a missed time.
+
+A timer outlives its job: a finished one-shot added again with exactly the same text
+does not run again.
 
 ### Starting an agent job
 

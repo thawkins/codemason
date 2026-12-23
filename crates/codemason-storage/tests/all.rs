@@ -44,8 +44,6 @@ mod test_autofix_dedup;
 mod test_autofix_pause_guard;
 #[path = "test_autofix_reason_migration.rs"]
 mod test_autofix_reason_migration;
-#[path = "test_automation_runs_table.rs"]
-mod test_automation_runs_table;
 #[path = "test_automerge_column_migration.rs"]
 mod test_automerge_column_migration;
 #[path = "test_automerge_rebind.rs"]
@@ -58,10 +56,10 @@ mod test_compaction_prune;
 mod test_compaction_role;
 #[path = "test_credential_key_file.rs"]
 mod test_credential_key_file;
-#[path = "test_cron_automation_lifecycle.rs"]
-mod test_cron_automation_lifecycle;
 #[path = "test_cron_events_table.rs"]
 mod test_cron_events_table;
+#[path = "test_cron_lifecycle.rs"]
+mod test_cron_lifecycle;
 #[path = "test_cron_reset_session_migration.rs"]
 mod test_cron_reset_session_migration;
 #[path = "test_cron_storage_round_trip.rs"]
@@ -116,6 +114,8 @@ mod test_replace_messages;
 mod test_run_cost_summaries;
 #[path = "test_scheduled_jobs.rs"]
 mod test_scheduled_jobs;
+#[path = "test_scheduled_migration.rs"]
+mod test_scheduled_migration;
 #[path = "test_schema_version_fast_path.rs"]
 mod test_schema_version_fast_path;
 #[path = "test_session_delete_fork.rs"]

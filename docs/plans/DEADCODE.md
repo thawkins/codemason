@@ -312,7 +312,7 @@ Progress:
   `TaskStore::update_task_blocking` (the last one,
   `Mailbox::mark_all_read_blocking`, went with #70, which moved the team
   tools' writes into one spawned job per tool instead). Kept as test seams or accessors that
-  mirror a used sibling: `AcpClient::is_alive`, `AutomationService::get_run`,
+  mirror a used sibling: `AcpClient::is_alive`,
   `ContainerBackend::injected_env_summary` (the secret-redaction tests read
   it), `RemoteBackend::has_url`, `HttpMcpClient::is_disconnected`, the
   `StructuredMemory` builders, `Coordinator::metrics_snapshot` /

@@ -515,7 +515,7 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
 }
 ```
 
-See SPEC.md §19D (execution backends), §19E (ACP), and §19F (automation) for
+See SPEC.md §19D (execution backends), §19E (ACP), and §19F (scheduled jobs) for
 the full schemas, plus the manuals in `docs/howtos/slashcommands/`.
 
 View the resolved config at any time:
@@ -3042,10 +3042,10 @@ curl http://localhost:3000/orchestrator/metrics \
 
 ---
 
-## Automation Service
+## Automations
 
-The automation service runs a named agent on a **schedule** or from a
-**webhook**, confined to a chosen execution backend, with durable run history
+An automation is a job that runs an agent on a **schedule** or for a **webhook**.
+Jobs run while the app or `cdmn serve` is open, and every run is kept in a history
 (spec `openhands` FR-013, FR-014, FR-018, FR-033).
 
 Declare automations under the `automation` block in the user-global
@@ -3067,29 +3067,45 @@ set `automation`):
       },
       {
         "id": "nightly",
-        "trigger": { "kind": "schedule", "schedule": "every 2m" },
-        "backend": "local"
+        "prompt": "Run the tests and report failures.",
+        "trigger": { "kind": "schedule", "schedule": "every 24h" },
+        "directory": "~/Projects/site"
       }
     ]
   }
 }
 ```
 
-The service starts only when `automation.enabled` is `true`; an absent block
-leaves it inert.
+Set `"enabled": false` to switch off one job, or all of them on the block itself.
+
+Good to know:
+
+- `directory` is the folder the job works in. Without it, that is the folder the app
+  or server was started in.
+- Each due time starts one run, even with several windows and servers open. A time
+  you missed because nothing was open is made up for by one run at the next start.
+- A scheduled run is skipped while the previous one is still going.
+- The app applies a config change by itself. Restart `cdmn serve` after changing a
+  job, or it may keep running the old version.
+- A one-time job (`at ...`) runs once. To run it again, change its schedule text.
 
 ### GUI and CLI
 
 ```
-/automation                  # list automations, trigger, backend, next-due
-/automation runs on-issue    # durable run history
-/automation run nightly      # enqueue a manual run now
+/automation                  # list the jobs and when they run next
+/automation runs on-issue    # run history, with the reason of a failure
+/automation run nightly      # start a run now
 /automation help
 
 cdmn automation list
 cdmn automation runs on-issue
-cdmn automation run nightly
+cdmn automation run nightly  # run it here and print the reply
 ```
+
+`cdmn automation run` exits with 0 on success, 1 when the run failed or could not
+start, and 2 for an unknown id. A next time of `-` means that no app or server has
+picked the job up in this folder yet. See
+[the `/automation` page](docs/howtos/slashcommands/automation.md) for the rest.
 
 ### HTTP
 
@@ -3101,7 +3117,7 @@ curl -s -X POST http://127.0.0.1:3000/auto/on-issue \
   -H "Authorization: Bearer $ON_ISSUE_WEBHOOK_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"issue":"42","title":"fix login"}'
-# → 202 {"run_id":"...","automation_id":"on-issue","trigger":"webhook","backend":"local"}
+# → 202 {"run_id":"...","job_id":"on-issue","trigger":"webhook","backend":"local"}
 
 # Inspect run history (bearer-authenticated)
 curl -s http://127.0.0.1:3000/automation/runs/on-issue \
