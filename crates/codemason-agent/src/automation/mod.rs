@@ -454,7 +454,8 @@ impl AutomationService {
     ///
     /// The loop ticks every `scheduler_tick_secs`, enqueues a run for each due
     /// schedule-triggered automation (skipping one whose previous run is still
-    /// in flight), and advances its next-due time.
+    /// in flight), and advances its next-due time. A one-shot (`at`) schedule
+    /// fires once, also across restarts: the run history tells whether it has.
     #[must_use]
     pub fn spawn_scheduler(self: &Arc<Self>) -> AutomationSchedulerHandle {
         let cancel = Arc::new(AtomicBool::new(false));
@@ -464,6 +465,17 @@ impl AutomationService {
             svc.scheduler_loop(cancel_clone).await;
         });
         AutomationSchedulerHandle { cancel }
+    }
+
+    /// Whether the scheduler has started a run of `automation_id` at or after
+    /// `due`, according to the stored run history.
+    async fn fired_since(&self, automation_id: &str, due: DateTime<Utc>) -> anyhow::Result<bool> {
+        let runs = self
+            .list_runs(automation_id, self.config.run_history_cap)
+            .await?;
+        Ok(runs
+            .iter()
+            .any(|run| run.trigger == AutomationTrigger::Schedule && run.started_at >= due))
     }
 
     /// The scheduler loop body (FR-014).
@@ -488,25 +500,38 @@ impl AutomationService {
             }
             let now = Utc::now();
             for def in self.config.enabled_definitions() {
-                let AutomationTriggerKind::Schedule { schedule: expr } = &def.trigger else {
+                // Read only the due time; the not-yet-due case is the common one and
+                // must not pay for a `CronSchedule` clone. No entry means a webhook
+                // trigger, an invalid schedule or a finished one-shot. It must not be
+                // parsed again here: a past `at` time would be due on every tick.
+                let Some((due, one_shot)) = schedule
+                    .get(&def.id)
+                    .map(|(sched, due)| (*due, sched.is_one_shot()))
+                else {
                     continue;
                 };
-                // Read only the due time; the not-yet-due case is the common one and
-                // must not pay for a `CronSchedule` clone.
-                let due = match schedule.get(&def.id) {
-                    Some((_, due)) => *due,
-                    None => match parse_schedule(expr, now) {
-                        Ok(parsed) => {
-                            let due = parsed.next_due;
-                            schedule.insert(def.id.clone(), (parsed.schedule, due));
-                            due
-                        }
-                        Err(_) => continue,
-                    },
-                };
                 if now >= due && !self.is_running(&def.id) {
+                    // The due times live in memory, so after a restart only the run
+                    // history tells that a one-shot has already fired.
+                    if one_shot {
+                        match self.fired_since(&def.id, due).await {
+                            Ok(false) => {}
+                            Ok(true) => {
+                                schedule.remove(&def.id);
+                                continue;
+                            }
+                            Err(e) => {
+                                tracing::warn!(automation = %def.id, error = %e, "automation scheduler: could not read the run history; retrying next tick");
+                                continue;
+                            }
+                        }
+                    }
                     if let Err(e) = self.enqueue(&def.id, AutomationTrigger::Schedule, "").await {
                         tracing::warn!(automation = %def.id, error = %e, "automation scheduler: enqueue failed");
+                        // A one-shot has no later due time, so it is tried again.
+                        if one_shot {
+                            continue;
+                        }
                     }
                     // Clone the schedule only on the due path, then advance or drop it.
                     let sched = schedule.get(&def.id).map(|(s, _)| s.clone());
