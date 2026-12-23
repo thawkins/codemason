@@ -1,8 +1,8 @@
 # One Engine for Cron and Automations - Design
 
 Date: 2026-12-23
-Status: draft, waiting for approval. Decided on 2026-12-23: one engine, and cron as
-the only interface.
+Status: draft, waiting for approval. Decided on 2026-12-23: one engine, one
+interface, and the name "Scheduled" for it, because "cron" is too technical a term.
 
 ## Intent
 
@@ -30,9 +30,10 @@ trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
 - A due time is claimed by exactly one process.
 - Due times survive a restart.
 - A job runs in its own project folder.
-- One interface: `/cron`, the Cron dialog and a new `cdmn cron`. They show both kinds
-  of job and take over what only `/automation` and `cdmn automation` offer.
-- Existing `/cron` commands, `cron_*` tools and HTTP routes keep working unchanged.
+- One interface, named **Scheduled**: `/scheduled` (today `/cron`), the Scheduled
+  dialog and a new `cdmn scheduled`. They show both kinds of job and take over what
+  only `/automation` and `cdmn automation` offer.
+- `/cron` still works. The `cron_*` tools and HTTP routes are unchanged.
 
 ## Non-goals
 
@@ -41,8 +42,8 @@ trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
 - Changing the schedule grammar, or how a webhook payload is put into a prompt.
 - Creating or editing automations in the interface. They have no editor today and
   stay in the user config, for the security reason below.
-- Renaming the `automation` config block or the HTTP routes, which outside systems
-  use.
+- Renaming what people do not read: the `automation` config block, the HTTP routes,
+  the `cron_*` tool names, the `cron:*` permission names, database tables and code.
 
 ## Anti-goals (a failure even if it works)
 
@@ -249,23 +250,46 @@ does not claim them. They keep their per-item claim, their alert and their histo
 and run in the event's folder. `/research schedule` refuses an item whose name is
 already scheduled by another project, instead of replacing that schedule.
 
-## One interface: cron
+## One interface: Scheduled
 
 `/automation` and `cdmn automation` go away as interfaces. There is no automation
 dialog to remove. An **automation** remains only as a job defined in the config; the
 interface calls it a scheduled run "from config".
 
+### The name
+
+People see "Scheduled", never "cron":
+
+| Today | New |
+| --- | --- |
+| `/cron ...` | `/scheduled ...`, with the same subcommands and arguments |
+| Ribbon: Agent tab, Schedule group, **Cron** | The same group, **Scheduled** |
+| Cron dialog | **Scheduled** dialog; its entries are "scheduled jobs" |
+| Status and message text such as `cron: added` | `scheduled: added` |
+| Session kind and permission prompts that show "cron" | "Scheduled job" |
+
+`/cron` keeps working in full, as an alias that the `/` menu and `/help` do not list,
+because people have it in their notes and habits. There was never a `cdmn cron`, so
+that needs no alias.
+
+Agents still call `cron_add` and its siblings, and permission rules still say
+`cron:write`. Renaming those would break saved permission rules and old sessions for a
+name few people read. Where the app shows such a call, it uses the label above.
+
+A webhook job is listed under Scheduled although no clock starts it. Its card says
+`Runs on webhook`, so the name does not mislead.
+
 ### Where each automation feature goes
 
-| Only in automation today | In cron |
+| Only in automation today | In Scheduled |
 | --- | --- |
-| `/automation list` | `/cron list` and the dialog list both kinds, with a source: `cron` or `config` |
-| `/automation runs <id>` | `/cron log <id>`, with trigger, outcome, reason, backend and start time |
-| `/automation run <id>` | New `/cron run <id>`, for both kinds. The dialog's **Run now** covers both too |
-| `cdmn automation list`, `runs`, `run` | New `cdmn cron list`, `log`, `run` |
+| `/automation list` | `/scheduled list` and the dialog list both kinds, with a source: `app` or `config` |
+| `/automation runs <id>` | `/scheduled log <id>`, with trigger, outcome, reason, backend and start time |
+| `/automation run <id>` | New `/scheduled run <id>`, for both kinds. The dialog's **Run now** covers both too |
+| `cdmn automation list`, `runs`, `run` | New `cdmn scheduled list`, `log`, `run` |
 | Webhook trigger | Shown in place of a schedule as `webhook /auto/<id>`, with a warning when its secret is not set |
-| Execution backend | Shown in `/cron detail` and on the card when it is not `local` |
-| Notification targets | `/cron detail` and the card name the kinds, such as `slack` |
+| Execution backend | Shown in `/scheduled detail` and on the card when it is not `local` |
+| Notification targets | `/scheduled detail` and the card name the kinds, such as `slack` |
 | Service switched off | Config jobs show as `Off in config` |
 
 Secrets are never shown: only the name of the environment variable and whether it is
@@ -275,25 +299,25 @@ set.
 
 - **Run now** and the run history work as for any job.
 - **Pause**, **Delete** and the session option are not offered, because the config
-  file owns the job. The card names the file. `/cron remove`, `enable` and `disable`
+  file owns the job. The card names the file. `/scheduled remove`, `enable` and `disable`
   refuse with the same explanation.
-- **New run** still creates cron events only.
+- **New run** still creates jobs in the app only.
 - With an empty list, the dialog says that jobs with webhooks or notifications are
   set up in the config.
 
-The dialog gets a **History** view per job, showing what `/cron log <id>` prints. It
+The dialog gets a **History** view per job, showing what `/scheduled log <id>` prints. It
 has none today, and run history would otherwise be reachable only by typing.
 
 ### Names
 
-A cron event and a config job may share an id. `/cron run nightly` then refuses and
-asks for `cron:nightly` or `config:nightly`. An id cannot contain a colon, so the
+A job made in the app and a config job may share an id. `/scheduled run nightly` then refuses and
+asks for `app:nightly` or `config:nightly`. An id cannot contain a colon, so the
 long form is always clear.
 
 ### Old commands
 
 `/automation` leaves the `/` menu and `/help`, and `cdmn automation` leaves
-`cdmn --help`. Typing either prints which `cron` command replaces it; the shell
+`cdmn --help`. Typing either prints which Scheduled command replaces it; the shell
 command exits with 2. This pointer can be deleted in a later release.
 
 ### Agents
@@ -303,15 +327,15 @@ list config jobs, so an agent learns nothing new about webhooks or targets.
 
 ### Other visible changes
 
-- **Cron jobs also fire under `cdmn serve`**, with no window open. Pause a job to
+- **Jobs made in the app also fire under `cdmn serve`**, with no window open. Pause a job to
   stop it.
 - Every list shows the job's folder, and still covers all projects.
-- `/cron log` reads the shared history and shows how each run ended, including
+- `/scheduled log` reads the shared history and shows how each run ended, including
   `running`. New JSONL files are no longer written; old ones stay on disk but are
   not shown.
 - `GET /automation` reports the stored due time and whether a run is live in any
   process. It still lists config jobs only.
-- `cdmn cron run <id>` runs the job in the foreground, prints the reply, and exits 0
+- `cdmn scheduled run <id>` runs the job in the foreground, prints the reply, and exits 0
   on success, 1 on failure and 2 on a usage error or an unknown id. `cdmn
   automation run` never did this: it only recorded a failed run.
 - In the app, a change to the automation config applies at the next tick. `cdmn
@@ -332,11 +356,13 @@ Three pull requests, each complete and releasable:
 2. **Cron on the engine.** Cron events, Run now and research updates move over, and
    cron starts under `cdmn serve`. The old loop, its completion monitor and the JSONL
    log are deleted.
-3. **One interface.** Config jobs in `/cron` and the dialog, the History view,
-   `/cron run` and `cdmn cron`. The automation commands become pointers.
+3. **One interface.** The new name, config jobs in `/scheduled` and the dialog, the
+   History view, `/scheduled run` and `cdmn scheduled`. The automation commands become
+   pointers.
 
 Each updates SPEC.md (16A, 19F), QUICKSTART.md, the command pages and CHANGELOG.md.
-The third folds `docs/howtos/slashcommands/automation.md` into `cron.md`.
+The third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` with
+one `scheduled.md`.
 
 ## Tests that must exist
 
@@ -357,10 +383,14 @@ The third folds `docs/howtos/slashcommands/automation.md` into `cron.md`.
 - `cron_add` with a webhook or notification field is refused, and `cron_list` shows
   no config job.
 - Every row of the feature table above, in the commands and in the dialog.
+- `/cron` with every subcommand gives the same result as `/scheduled`.
+- No text in the dialog, the `/` menu, `/help` or a command's output says "cron".
+- Saved `cron:write` and `cron:read` permission rules still apply.
 - Pause and delete of a config job are refused; a shared id needs its prefix.
 - No secret value appears in any list, detail or log.
 - The existing cron and automation tests keep their assertions, except those that
-  read the JSONL log or expect a launch to count as success. Those are replaced and
+  read the JSONL log, expect a launch to count as success, check the old visible
+  names, or cover the removed automation commands. Those are replaced and
   named in the pull request.
 
 ## My calls, not yet confirmed by you
@@ -368,13 +398,14 @@ The third folds `docs/howtos/slashcommands/automation.md` into `cron.md`.
 1. A manual automation run is refused while one is live.
 2. An automation missed while everything was closed runs once at the next start.
 3. Automations obey the background time limit.
-4. `/cron log` reads the database and no longer shows old JSONL entries.
+4. The run log reads the database and no longer shows old JSONL entries.
 5. A cut-off reply counts as an error.
 6. A one-shot automation without a `directory` runs once overall, not per project.
 7. Old cron events without a known folder run only in the app, not in `cdmn serve`.
 8. Config jobs cannot be paused or deleted from the interface, only run and inspected.
 9. The old commands print a pointer instead of continuing to work.
 10. The HTTP routes keep the name `automation`.
+11. `/cron` stays as an unlisted alias; tool and permission names keep `cron`.
 
 ## Left to the builder
 
