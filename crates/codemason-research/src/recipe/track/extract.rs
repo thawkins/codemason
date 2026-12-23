@@ -15,7 +15,9 @@ use serde_json::Value;
 use super::{Found, TrackItem};
 use crate::extract::{EXTRACT_CONCURRENCY, SOURCE_CHARS};
 use crate::recipe::compare::cells::{Names, quote_holds_value, says_nothing};
-use crate::recipe::evidence::{Evidence, clean_name, clean_value, fenced, fenced_page, same_value};
+use crate::recipe::evidence::{
+    Evidence, VALUE_CHARS, clean_name, clean_value, fenced, fenced_page, same_value,
+};
 use crate::recipe::markdown::{page_text, put};
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::RecipePlan;
@@ -24,6 +26,11 @@ use crate::source::Source;
 
 /// The most earlier items a prompt lists.
 pub(super) const LISTED_ITEMS: usize = 60;
+
+/// What a prompt says about titles that are close.
+pub(super) const OTHER_THINGS: &str = "A variant, another version, size or edition is a different \
+     thing: \"GPT-5 mini\" is not \"GPT-5\", \"iPhone 17 Pro\" is not \"iPhone 17\", and the \
+     April update is not the March update.";
 
 /// Something the model read from a page that no quote there backs, or only one
 /// about another item.
@@ -73,13 +80,6 @@ pub(super) struct Reader<'a> {
     pub(super) earlier: &'a [TrackItem],
 }
 
-/// What the end of an item is judged by when its quote names no item.
-struct Context<'a> {
-    page: &'a Source,
-    /// The page is the item's own one, read again for it.
-    own_page: bool,
-}
-
 impl<'a> Reader<'a> {
     /// The items that `pages` report, a few pages at a time.
     ///
@@ -100,7 +100,7 @@ impl<'a> Reader<'a> {
                 let shown = page.body().unwrap_or_default().chars().take(SOURCE_CHARS);
                 let shown = format!("{} {}", page.title(), shown.collect::<String>());
                 let listed = to_list(self.earlier, &shown);
-                (page, self.read(page, &listed, None, false).await)
+                (page, self.read(page, &listed, None).await)
             });
         }
         let mut asks = stream::iter(asks).buffered(EXTRACT_CONCURRENCY);
@@ -134,18 +134,14 @@ impl<'a> Reader<'a> {
 
     /// What `page` says about the earlier `item`, and nothing about others.
     ///
-    /// # Arguments
-    /// * `own_page` - whether this is the page the item is recorded from.
-    ///
     /// # Errors
     /// The errors of [`RecipeModel::ask_json`].
     pub(super) async fn read_about(
         &self,
         page: &Source,
         item: &TrackItem,
-        own_page: bool,
     ) -> Result<Reading, RecipeError> {
-        let mut read = self.read(page, &[item], Some(item), own_page).await?;
+        let mut read = self.read(page, &[item], Some(item)).await?;
         read.found.retain_mut(|found| {
             let about =
                 found.matches.as_ref() == Some(&item.id) || same_value(&found.title, &item.title);
@@ -160,13 +156,11 @@ impl<'a> Reader<'a> {
     /// # Arguments
     /// * `listed` - the earlier items the model is shown.
     /// * `only` - the one item to report on, or `None` for all.
-    /// * `own_page` - whether this is the page `only` is recorded from.
     async fn read(
         &self,
         page: &Source,
         listed: &[&TrackItem],
         only: Option<&TrackItem>,
-        own_page: bool,
     ) -> Result<Reading, RecipeError> {
         let Some(text) = fenced_page(page) else {
             return Ok(Reading::default());
@@ -180,9 +174,8 @@ impl<'a> Reader<'a> {
         let prompt = self.prompt(page, listed, only, &text);
         let reported: Vec<Reported> = self.model.ask_json(&waiting_for, &system, &prompt).await?;
         let mut read = Reading::default();
-        let context = Context { page, own_page };
         for at in 0..reported.len() {
-            self.check(&context, &reported, at, &mut read);
+            self.check(page, &reported, at, &mut read);
         }
         Ok(read)
     }
@@ -221,14 +214,17 @@ impl<'a> Reader<'a> {
         } else {
             "List the items of the tracker below that the page at the end reports. Leave out \
              items of another kind. When an item is one of the earlier items, give the id of \
-             that one; another version is another item."
+             that one."
         };
         format!(
-            "{task} For each item give the numbered details that the page states for it, in a \
+            "{task} {OTHER_THINGS} When you are not sure that two are the same, they are \
+             different. For each item give the numbered details that the page states for it, in a \
              few words, with numbers written as the page writes them. Every quote is copied word \
              for word from the page: the words that report the item, or that state the detail. \
              Say that an item ended only when the page says that it ended, was withdrawn or was \
-             replaced, with the words that say so.\n\
+             replaced. The quote for an end must include the item's own name. When the words that \
+             say it do not, join neighbouring sentences of the page, up to {VALUE_CHARS} \
+             characters in all.\n\
              Reply with a JSON list of objects, or [] when there is none:\n\
              [{{\"title\": \"its name\", \"same_as\": the id of the earlier item or null, \
              \"quote\": \"the words on the page\", \"details\": [{{\"detail\": the detail's \
@@ -258,10 +254,10 @@ impl<'a> Reader<'a> {
     ///
     /// A quote that names another item and not this one backs nothing. Other
     /// items are the earlier ones and the rest of the reply. An end stays for
-    /// good, so its quote must name the item, or name none on a page that is
-    /// about this item only.
-    fn check(&self, context: &Context<'_>, reply: &[Reported], at: usize, read: &mut Reading) {
-        let (page, item) = (context.page, &reply[at]);
+    /// good, so its quote must name the item, or name none on a page whose title
+    /// names this item and no other.
+    fn check(&self, page: &Source, reply: &[Reported], at: usize, read: &mut Reading) {
+        let item = &reply[at];
         let title = clean_name(&item.title);
         if title.is_empty() {
             return;
@@ -292,8 +288,7 @@ impl<'a> Reader<'a> {
         let claims_end = claims_end(&item.ended);
         let evidence = if claims_end {
             let quote = text(&item.ended["quote"]);
-            let about_it =
-                names.named(page.title()) == (true, false) || (context.own_page && rest.is_empty());
+            let about_it = names.named(page.title()) == (true, false);
             Evidence::from_page(page, how_ended(&item.ended["how"]), &quote).filter(|end| {
                 match names.named(&end.quote) {
                     (true, _) => true,

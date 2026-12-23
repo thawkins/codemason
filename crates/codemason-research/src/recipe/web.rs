@@ -226,6 +226,7 @@ impl WebLog {
             searched: AtomicUsize::new(0),
             stopped: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            partly_failed: AtomicBool::new(false),
         };
         let result = web
             .gather_with_observer(about, per_query * queries.len(), Some(&progress))
@@ -258,7 +259,8 @@ impl WebLog {
                 && progress.searched.load(Ordering::Relaxed) == queries.len()
                 && !progress.stopped.load(Ordering::Relaxed),
             failed: failed && result.sources.is_empty(),
-            incomplete: progress.stopped.load(Ordering::Relaxed),
+            incomplete: progress.stopped.load(Ordering::Relaxed)
+                || progress.partly_failed.load(Ordering::Relaxed),
             outside: result.outside_window,
             pages: result.sources,
         }
@@ -315,6 +317,8 @@ struct PassProgress<'a> {
     stopped: AtomicBool,
     /// Searches failed and there was no hit.
     failed: AtomicBool,
+    /// Some searches failed, and others had hits.
+    partly_failed: AtomicBool,
 }
 
 impl GatherObserver for PassProgress<'_> {
@@ -336,7 +340,10 @@ impl GatherObserver for PassProgress<'_> {
                 self.failed.store(true, Ordering::Relaxed);
                 self.log.lock().search_failed = true;
             }
-            GatherEvent::SearchPartiallyFailed { .. } => self.log.lock().search_failed = true,
+            GatherEvent::SearchPartiallyFailed { .. } => {
+                self.partly_failed.store(true, Ordering::Relaxed);
+                self.log.lock().search_failed = true;
+            }
             GatherEvent::SearchBudgetExhausted { .. } => {
                 self.stopped.store(true, Ordering::Relaxed);
                 self.log.lock().out_of_searches = true;

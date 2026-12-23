@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::extract::{LISTED_ITEMS, to_list};
+use super::extract::{LISTED_ITEMS, OTHER_THINGS, to_list};
 use super::items::other_version;
 use super::{Found, Matched, TrackItem};
 use crate::recipe::evidence::{clean_name, fenced, same_value};
@@ -31,6 +31,16 @@ pub(super) struct Merge {
     pub(super) title: String,
     /// The title of the item.
     pub(super) item: String,
+}
+
+/// What [`merge_titles`] did.
+#[derive(Debug, Default)]
+pub(super) struct Merged {
+    /// The merges of new titles with each other. Those with an earlier item are
+    /// among [`other_wordings`].
+    pub(super) among_new: Vec<Merge>,
+    /// There were more titles than the question lists.
+    pub(super) cut: bool,
 }
 
 /// One line of the question: an earlier item, or a new title.
@@ -86,21 +96,18 @@ pub(super) fn new_titles(matched: &Matched) -> Vec<&str> {
 /// A group of titles is applied as a whole or not at all: when two of them
 /// cannot be one item, nothing says which of the two the others are.
 ///
-/// # Returns
-/// The merges of new titles with each other. Those with an earlier item are
-/// among [`other_wordings`].
-///
 /// # Errors
 /// The errors of [`RecipeModel::ask_json`]. `matched` is unchanged then.
 pub(super) async fn merge_titles(
     model: &RecipeModel,
     earlier: &[TrackItem],
     matched: &mut Matched,
-) -> Result<Vec<Merge>, RecipeError> {
+) -> Result<Merged, RecipeError> {
     let mut titles = new_titles(matched);
+    let cut = titles.len() > LISTED_ITEMS || earlier.len() > LISTED_ITEMS;
     titles.truncate(LISTED_ITEMS);
     if titles.is_empty() || titles.len() + earlier.len() < 2 {
-        return Ok(Vec::new());
+        return Ok(Merged::default());
     }
     let mut lines: Vec<Line<'_>> = Vec::new();
     for item in to_list(earlier, &titles.join(" ")) {
@@ -123,8 +130,8 @@ pub(super) async fn merge_titles(
     let system = format!("You keep the list of a tracker free of duplicates. {REPLY_RULES}");
     let prompt = format!(
         "Which of the new titles at the end name the same thing as an earlier item, or as each \
-         other, only in other words? Another version, size or edition is another thing. When \
-         in doubt, leave the title out.\n\
+         other, only in other words? {OTHER_THINGS} When you are not sure, they are different: \
+         leave the title out.\n\
          Reply with a JSON list of groups, each a list of the numbers that name one thing, or \
          [] when there is none.\n\nThe titles:\n{}",
         fenced(&format!(
@@ -156,9 +163,11 @@ pub(super) async fn merge_titles(
     }
     apply(earlier, matched, &into);
     let among_new = into.into_iter().filter(|(_, id, _)| id.is_none());
-    Ok(among_new
-        .map(|(title, _, item)| Merge { title, item })
-        .collect())
+    let among_new = among_new.map(|(title, _, item)| Merge { title, item });
+    Ok(Merged {
+        among_new: among_new.collect(),
+        cut,
+    })
 }
 
 /// The groups of the reply with numbers below `count`. Groups that share a

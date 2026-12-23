@@ -3,6 +3,7 @@
 //! Depends on [`crate::recipe::evidence`] for the values and their comparison.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,22 @@ use crate::recipe::evidence::{Evidence, same_value};
 /// [`TrackItem::overruled_endings`], [`Ending::undated`] and each list of
 /// [`TrackItem::replaced_values`].
 const MAX_PAGES: usize = 8;
+
+/// The months, as titles write them.
+const MONTHS: [&str; 12] = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
 
 /// One tracked item: a release, a price, a rule.
 ///
@@ -202,7 +219,8 @@ pub fn match_items(earlier: &[TrackItem], mut found: Vec<Found>) -> Matched {
 ///
 /// Numbers are compared as whole version tokens, with the letters written onto
 /// them: "4" is not "4o" or "4.1", and "A5" is not "B5". Only letters before a
-/// number can be missing in one title: "GPT5" is "GPT-5", and "v2" is "2".
+/// number can be missing in one title: "GPT5" is "GPT-5", and "v2" is "2". A
+/// date is one number, so "2026-01-12" is not "2026-12-01".
 pub(super) fn other_version(one: &str, other: &str) -> bool {
     let (one, other) = (versions(one), versions(other));
     let lacks = |from: &[(String, String)], other: &[(String, String)]| {
@@ -216,17 +234,81 @@ pub(super) fn other_version(one: &str, other: &str) -> bool {
 }
 
 /// The version tokens of `title` in lower case, each as the letters written
-/// onto its front and the rest: "o3" is `("o", "3")`, "4o" is `("", "4o")`.
+/// onto its front and the rest: "o3" is `("o", "3")`, "4o" is `("", "4o")`. A
+/// date is one token, as [`date_at`] gives it.
 fn versions(title: &str) -> Vec<(String, String)> {
     let title = title.to_lowercase();
-    let words = title.split(|c: char| !c.is_alphanumeric() && c != '.');
-    words
-        .filter_map(|word| {
-            let word = word.trim_matches('.');
-            let at = word.find(char::is_numeric)?;
-            Some((word[..at].to_string(), word[at..].to_string()))
-        })
-        .collect()
+    let mut words: Vec<Range<usize>> = Vec::new();
+    for (at, c) in title.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
+        let end = at + c.len_utf8();
+        match words.last_mut() {
+            Some(word) if word.end == at => word.end = end,
+            _ => words.push(at..end),
+        }
+    }
+    let mut tokens = Vec::new();
+    let mut words = words.as_slice();
+    while let [first, rest @ ..] = words {
+        if let Some(date) = date_at(&title, words) {
+            tokens.push((String::new(), date));
+            words = &words[3..];
+            continue;
+        }
+        // "5.1" is one token.
+        let (mut end, mut rest) = (first.end, rest);
+        while let [next, after @ ..] = rest
+            && &title[end..next.start] == "."
+        {
+            (end, rest) = (next.end, after);
+        }
+        let word = &title[first.start..end];
+        if let Some(at) = word.find(char::is_numeric) {
+            tokens.push((word[..at].to_string(), word[at..].to_string()));
+        }
+        words = rest;
+    }
+    tokens
+}
+
+/// The date that the first three of `words` in the lower-case `title` are, or
+/// `None`: "2026-01-12", "2026/1/12" and "12 January 2026" are all "2026-1-12".
+/// "12/1/2026" can be two dates, so it stays in the order it is written.
+fn date_at(title: &str, words: &[Range<usize>]) -> Option<String> {
+    let [a, b, c, ..] = words else {
+        return None;
+    };
+    let gaps = [&title[a.end..b.start], &title[b.end..c.start]];
+    let [a, b, c] = [a, b, c].map(|word| &title[word.clone()]);
+    let digits = |word: &str| word.bytes().all(|c| c.is_ascii_digit());
+    let year = |word: &str| (word.len() == 4 && digits(word)).then(|| word.to_string());
+    let up_to = |word: &str, most: u32| {
+        let short = word.len() <= 2 && digits(word);
+        let number = word.parse().ok().filter(|_| short); // INTENTIONAL: not a number
+        number.filter(|number| (1..=most).contains(number))
+    };
+    let joined = gaps[0] == gaps[1] && ["-", "/", "."].contains(&gaps[0]);
+    if joined && let Some(year) = year(a) {
+        return Some(format!("{year}-{}-{}", up_to(b, 12)?, up_to(c, 31)?));
+    }
+    let year = year(c)?;
+    if joined && let (Some(first), Some(second)) = (up_to(a, 31), up_to(b, 31)) {
+        return Some(format!("{first}-{second}-{year}"));
+    }
+    let (month, day) = match (month(a), month(b)) {
+        (Some(month), _) => (month, b),
+        (None, Some(month)) => (month, a),
+        (None, None) => return None,
+    };
+    Some(format!("{year}-{month}-{}", up_to(day, 31)?))
+}
+
+/// The number of the month with the lower-case `name`, in full or as its first
+/// three letters.
+fn month(name: &str) -> Option<usize> {
+    let at = MONTHS
+        .iter()
+        .position(|month| *month == name || (name.len() == 3 && month.starts_with(name)))?;
+    Some(at + 1)
 }
 
 impl TrackItem {

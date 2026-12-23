@@ -1219,33 +1219,63 @@ async fn test_end_quote_without_a_name_needs_a_page_about_the_item() {
     }
 }
 
+/// Look Y up again on its own page, which has `title` and `body`. The model
+/// says it was withdrawn, with a quote that names no item.
+async fn own_page_says(title: &str, body: &str) -> (Tracker, RunOutcome) {
+    let quote = "It was withdrawn last week.";
+    let reply = json!([reported("Model Y", "", json!([]), withdrawn(quote))]);
+    let mut tracker = Tracker::new(two_items());
+    tracker.run().await.unwrap();
+    let own = page("y.example/", body).of(day(5)).titled(title);
+    tracker.on(8, vec![two_items().remove(0), own.found_by(NEVER)]);
+    tracker.with_model(Model {
+        reports: vec![(quote, reply)],
+        ..Model::default()
+    });
+    let outcome = tracker.run().await.unwrap();
+    (tracker, outcome)
+}
+
 #[tokio::test]
-async fn test_end_quote_without_a_name_counts_on_the_items_own_page() {
-    let own = reported("Model Y", "", json!([]), withdrawn("It was withdrawn."));
-    let other = reported("Model Q", "Model Q is here.", json!([]), Value::Null);
-    let replies = [
-        (
-            json!([own]),
-            "0 added, 0 changed, 1 removed, 0 not confirmed",
-        ),
-        (
-            json!([own, other]),
-            "0 added, 0 changed, 0 removed, 1 not confirmed",
-        ),
-    ];
-    for (reply, wanted) in replies {
-        let mut tracker = Tracker::new(two_items());
-        tracker.run().await.unwrap();
-        let end = page("y.example/", "It was withdrawn.\nModel Q is here.")
-            .of(day(5))
-            .found_by(NEVER);
-        tracker.on(8, vec![two_items().remove(0), end]);
-        tracker.with_model(Model {
-            reports: vec![("It was withdrawn.", reply)],
-            ..Model::default()
-        });
-        let outcome = tracker.run().await.unwrap();
-        assert_eq!(outcome.headline.as_deref(), Some(wanted));
+async fn test_end_quote_without_a_name_needs_a_fitting_title_on_the_own_page_too() {
+    let end = "It was withdrawn last week.";
+    let round_up = format!("Model Y and others.\nModel Q had a short life. {end}");
+    for (title, body, removed) in [
+        ("AI news", round_up.as_str(), 0),
+        ("Model X is gone", end, 0),
+        ("Model Y is gone", end, 1),
+    ] {
+        let (tracker, outcome) = own_page_says(title, body).await;
+        let headline = outcome.headline.unwrap();
+        let wanted = format!(
+            "0 added, 0 changed, {removed} removed, {} not confirmed",
+            1 - removed
+        );
+        assert_eq!(headline, wanted, "{title}");
+        let corpa = tracker.only("CORPA-");
+        let dropped = under(&corpa, "Dropped Values").contains("| Model Y | the end |");
+        assert_eq!(dropped, removed == 0, "{title}");
+    }
+}
+
+#[tokio::test]
+async fn test_model_is_told_how_to_quote_an_end_and_what_is_another_item() {
+    let mut tracker = Tracker::new(two_items());
+    tracker.run().await.unwrap();
+    let new = page("z.example/", "Model Z is out.");
+    tracker.on(8, vec![two_items().remove(0), new]);
+    let own = page("y.example/", "Model Y is out.").found_by(NEVER);
+    Arc::get_mut(&mut tracker.web).unwrap().pages.push(own);
+    tracker.run().await.unwrap();
+    for ask in [ITEMS, ONE_ITEM] {
+        let asks = tracker.model.asks(ask);
+        assert!(asks[0].contains("must include the item's own name"));
+        assert!(asks[0].contains("join neighbouring sentences"));
+    }
+    for ask in [ITEMS, ONE_ITEM, MERGES] {
+        let asks = tracker.model.asks(ask);
+        assert!(asks[0].contains("\"GPT-5 mini\" is not \"GPT-5\""), "{ask}");
+        assert!(asks[0].contains("not sure"), "{ask}");
     }
 }
 
@@ -1404,6 +1434,35 @@ async fn test_titles_without_a_clash_of_versions_can_be_merged() {
 }
 
 #[tokio::test]
+async fn test_titles_with_different_dates_are_never_merged() {
+    for (earlier, new) in [
+        ("Update 2026-01-12", "Update 2026-12-01"),
+        ("Tool-4o-2026-01-12", "Tool 4o 2026-12-01"),
+        ("Update 2026.01.12", "Update 2026/12/01"),
+        ("Update 12/01/2026", "Update 01/12/2026"),
+        ("Update 12 January 2026", "Update 12 December 2026"),
+        ("Update 2026-01-12", "Update of December 1, 2026"),
+    ] {
+        let tracker = merged(earlier, one_each(&[new]), vec![vec![earlier, new]]).await;
+        let items = tracker.snapshot("2026-12-08").items;
+        assert_eq!(titles(&items), [earlier, new]);
+    }
+}
+
+#[tokio::test]
+async fn test_one_date_written_in_two_ways_can_be_merged() {
+    for (earlier, new) in [
+        ("Update 2026-01-02", "The Update 2026/1/2"),
+        ("Update 2026-01-12", "Update of 12 January 2026"),
+        ("Update 2026.01.12", "Update of Jan 12, 2026"),
+    ] {
+        let tracker = merged(earlier, one_each(&[new]), vec![vec![earlier, new]]).await;
+        let items = tracker.snapshot("2026-12-08").items;
+        assert_eq!(titles(&items), [earlier], "{new}");
+    }
+}
+
+#[tokio::test]
 async fn test_a_name_seen_with_one_version_does_not_take_another() {
     let mut tracker = merged(
         "Opus",
@@ -1471,6 +1530,31 @@ async fn test_failed_merge_check_changes_nothing_and_says_so() {
     assert_eq!(headline, "1 added, 0 changed, 0 removed, 0 not confirmed");
     let update = tracker.update("2026-12-08");
     assert!(update.contains("could be listed twice"), "{update}");
+}
+
+/// A page with the items "Model <n>" for each of `numbers`.
+fn numbered(url: &str, numbers: std::ops::Range<usize>) -> Page {
+    let lines: Vec<String> = numbers.map(|n| format!("Model {n} is out.")).collect();
+    page(url, &lines.join("\n"))
+}
+
+#[tokio::test]
+async fn test_titles_left_out_of_the_merge_check_are_noted() {
+    let note = "too many titles to check";
+    let mut tracker = Tracker::new(vec![numbered("a.example/", 100..160)]);
+    tracker.flags = "--depth deep";
+    tracker.run().await.unwrap();
+    assert!(!tracker.only("RESEARCH-").contains(note), "60 new ones fit");
+
+    // 61 new titles.
+    tracker.on(8, vec![numbered("b.example/", 200..261)]);
+    tracker.run().await.unwrap();
+    assert!(tracker.update("2026-12-08").contains(note));
+
+    // One new title, and more than 60 earlier items.
+    tracker.on(9, vec![numbered("c.example/", 300..301)]);
+    tracker.run().await.unwrap();
+    assert!(tracker.update("2026-12-09").contains(note));
 }
 
 #[tokio::test]
@@ -1585,6 +1669,30 @@ async fn test_refused_or_failed_extra_search_is_no_miss() {
         assert_eq!(checked, "2026-12-01", "limited: {limited}");
         let update = tracker.update("2026-12-08");
         assert!(update.contains("not looked up this time"), "{update}");
+    }
+}
+
+#[tokio::test]
+async fn test_one_failed_extra_search_of_two_is_no_miss() {
+    let mut tracker = Tracker::new(two_items());
+    tracker.flags = "--depth deep";
+    tracker.run().await.unwrap();
+    // The search for the latest news of Y finds a page without it.
+    let other = page("other.example/", "Nothing of note.").found_by("Model Y latest");
+    let pages = vec![two_items().remove(0), other];
+    for (date, broken, misses) in [(8, Some("Model Y withdrawn"), 0), (9, None, 1)] {
+        tracker.on(date, pages.clone());
+        tracker.web = Arc::new(Web {
+            broken,
+            ..Web::new(pages.clone())
+        });
+        tracker.run().await.unwrap();
+        let fetches = tracker.web.fetches();
+        assert!(fetches.iter().any(|url| url.contains("other")), "{date}");
+        let y = &tracker.snapshot(&format!("2026-12-0{date}")).items[1];
+        assert_eq!(y.misses, misses, "{date}");
+        let checked = y.last_checked.as_ref().unwrap().to_string();
+        assert_eq!(checked == "2026-12-01", misses == 0, "{checked}");
     }
 }
 

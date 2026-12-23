@@ -267,10 +267,8 @@ impl Rechecker<'_> {
     }
 
     async fn read<'i>(&self, mut lookup: Lookup<'i>) -> Result<Lookup<'i>, RecipeError> {
-        let own = own_page(lookup.item).map(|own| canonical_url(&own.url));
         for page in std::mem::take(&mut lookup.fetched) {
-            let is_own = own.as_deref() == Some(canonical_url(page.path_or_url()).as_str());
-            match self.reader.read_about(&page, lookup.item, is_own).await {
+            match self.reader.read_about(&page, lookup.item).await {
                 Ok(reading) => {
                     lookup.reading.found.extend(reading.found);
                     lookup.reading.unquoted.extend(reading.unquoted);

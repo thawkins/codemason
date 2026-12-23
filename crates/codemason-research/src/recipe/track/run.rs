@@ -286,7 +286,16 @@ impl<'a> Tracker<'a> {
         learned.left_out(&mut reading);
         let mut matched = match_items(earlier, reading.found);
         match merge_titles(&self.ctx.model, earlier, &mut matched).await {
-            Ok(merged) => learned.merged = merged,
+            Ok(merged) => {
+                learned.merged = merged.among_new;
+                if merged.cut {
+                    learned.notes.push(
+                        "There were too many titles to check all of them for other names of \
+                         known items, so an item could be listed twice."
+                            .to_string(),
+                    );
+                }
+            }
             Err(RecipeError::Cancelled) => return Err(RecipeError::Cancelled),
             Err(e) => {
                 tracing::warn!(error = %e, "research: new titles are not checked for duplicates");
