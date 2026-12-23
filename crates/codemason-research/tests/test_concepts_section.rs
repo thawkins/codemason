@@ -218,6 +218,31 @@ fn test_concepts_section_orders_and_caps_by_reverse_relevance() {
     assert!(!section.contains("### 3."), "{section}");
 }
 
+/// The number before a heading goes, but `3.5` is a part of the heading.
+#[test]
+fn test_concepts_section_keeps_a_decimal_number_in_a_heading() {
+    let sources = vec![source("High")];
+    for (heading, expected) in [
+        ("3.5 million homes", "3.5 million homes"),
+        ("2. 3.5 million homes", "3.5 million homes"),
+        ("3. Title", "Title"),
+        ("3.Title", "Title"),
+        ("3) Title", "Title"),
+        ("12 - Title", "Title"),
+        ("3. 7 homes", "7 homes"),
+    ] {
+        let raw = format!(
+            "# Concepts\n\n## {heading}\n\n**Definition:** one.\n\n**Key Evidence:** ([#1])\n"
+        );
+        let section = concepts_section_for_research(&raw, &HashMap::new(), &sources, 5)
+            .expect("sections exist");
+        assert!(
+            section.contains(&format!("### 1. {expected}\n")),
+            "{heading}: {section}"
+        );
+    }
+}
+
 #[test]
 fn test_concepts_section_zero_limit_is_unbounded_but_still_ordered() {
     let sources = vec![source("Very high"), source("Very low")];

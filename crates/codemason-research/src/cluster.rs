@@ -450,7 +450,6 @@ pub fn format_concepts_md_with_sources(raw: &str, sources: &[WebSourceMeta]) -> 
     }
 
     static HASH_REF_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let num_prefix_re = crate::limits::num_prefix_re();
     let web_ref_re = crate::limits::web_ref_re();
     let hash_ref_re =
         // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
@@ -465,7 +464,7 @@ pub fn format_concepts_md_with_sources(raw: &str, sources: &[WebSourceMeta]) -> 
     for line in formatted.lines() {
         if line.starts_with("## ") {
             concept_no += 1;
-            let label = num_prefix_re.replace(&line[3..], "").trim().to_string();
+            let label = crate::limits::without_number_prefix(&line[3..]).trim();
             numbered.push_str(&format!("## {concept_no}. {label}\n"));
         } else {
             numbered.push_str(line);
@@ -901,13 +900,12 @@ pub fn concepts_section_for_research<S: std::hash::BuildHasher>(
 /// Renumber every `### ` concept heading contiguously from 1, preserving any
 /// existing heading text (spec researchmax; FR-011).
 fn renumber_concept_headings(body: &str) -> String {
-    let num_prefix_re = crate::limits::num_prefix_re();
     let mut out = String::with_capacity(body.len() + 32);
     let mut concept_no = 0usize;
     for line in body.lines() {
         if let Some(rest) = line.strip_prefix("### ") {
             concept_no += 1;
-            let label = num_prefix_re.replace(rest, "").trim().to_string();
+            let label = crate::limits::without_number_prefix(rest).trim();
             out.push_str(&format!("### {concept_no}. {label}\n"));
         } else {
             out.push_str(line);
