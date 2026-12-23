@@ -61,6 +61,12 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
+[features]
+# Lets the test binary render screens off-screen and write them as pictures for
+# review (tests/screenshots.rs). Off by default: a normal test build compiles no
+# renderer into the harness and needs no graphics driver.
+screenshots = ["egui_kittest/wgpu"]
+
 [dev-dependencies]
 ctor = { workspace = true }
 codemason-llm = { path = "../codemason-llm" }

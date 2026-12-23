@@ -22,6 +22,14 @@ pub mod term_events;
 #[path = "frame/mod.rs"]
 pub mod frame;
 
+// Pictures for review, which need a renderer (see screenshots.rs).
+#[cfg(feature = "screenshots")]
+#[path = "screenshots.rs"]
+pub mod screenshots;
+#[cfg(feature = "screenshots")]
+#[path = "test_screenshots_research_create.rs"]
+mod test_screenshots_research_create;
+
 /// Disable, in `storage`, every provider the app would auto-detect from the
 /// host environment (a credential env var, the Bedrock `AWS_*` pair, or
 /// `OLLAMA_HOST`).
