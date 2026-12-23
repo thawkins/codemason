@@ -3116,7 +3116,8 @@ each dispatch target names the environment variable holding its credential
 ## Workflows
 
 A workflow is a saved multi-agent process: a JSON file with agent steps,
-commands, checks and approvals. You run it from the app or from a shell.
+commands, checks and approvals. You run it from the app or from a shell. You can write
+the file by hand, as here, or make it in the app (step 7).
 
 **1. Save the file** as `.codemason/workflows/build-and-review.json` in your
 project (the file name must match `name`). A copy in the user config folder's
@@ -3236,12 +3237,54 @@ again every 3 seconds. Two limits:
 - A run of another folder can only be viewed. The tab names the folder; open a
   session there to approve, resume or cancel it in the tab.
 
+**7. Make or change a workflow in the app:**
+
+```
+/workflow new release-check       # a new one; nothing is written until you save
+/workflow edit build-and-review   # one that exists
+/workflow edit                    # choose one from a list
+```
+
+These work while the model is answering. `Edit Workflow` in the command palette does the
+same as the last one. The completion of `/workflow` does not offer `edit`; type it in full.
+All of them open the `Edit` side of the Workflow tab.
+
+1. Add steps with `Add agent`, `Add command`, `Add check` and `Add approval`.
+2. Select a step and fill in its settings. With nothing selected you see the
+   description, inputs, roles and limits of the workflow.
+3. Link steps: drag an exit of the selected step to another card, or choose `When` and
+   `Go to` in the settings and press `Add link`.
+4. Press `Save`. Only what you changed is changed in the file.
+5. Press `Run`. A question shows the inputs, every step with its agent or its full
+   command, and the warnings. Nothing starts until you press `Start`.
+
+If `Save` or `Run` is not available, the reason is written below the buttons. A workflow
+with errors can be saved, but not run.
+
+| Key in the editor (macOS: `Cmd` for `Ctrl`) | Does |
+| --- | --- |
+| `Ctrl+S` | Save |
+| `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` | Undo / redo |
+| Arrows, `Home`, `End` in the step list | Select a step |
+| `Alt` + arrow, on the step list or a card | Move the card |
+| `Delete` or `Backspace`, on the step list or a card | Delete the selected step or link |
+
+- **Someone else changed the file?** Nothing is written. You see the difference and
+  choose `Load from disk`, `Overwrite` or `Cancel`.
+- **Unsaved changes?** Closing the workflow, opening another one and quitting ask first.
+  Ctrl+C in the terminal that started the app, a stop signal and a crash cannot ask, so
+  the changes are lost.
+- **Not in the editor:** a dry run, drafting by an agent, renaming, copying or deleting
+  a workflow file, changing a run that has started, and opening a file that is not valid
+  workflow JSON.
+
 Read this before you start:
 
 - **Agent steps can edit files and run commands without asking.** They follow
   the rule for sub-agents (`docs/howtos/permissions.md`, 7.3); deny rules still
   apply. Starting a workflow is your consent, so read the file first.
-- **Command steps ask you in the app.** In a shell they cannot ask: the step
+- **Command steps ask you in the app**, except for programs on the built-in safe list,
+  such as `echo` and `ls` (`docs/howtos/bash.md`). In a shell they cannot ask: the step
   fails at once unless a permission rule allows the command or you pass
   `--yes`. `--yes` is not remembered; pass it on each `run`, `resume`,
   `approve` and `reject`.

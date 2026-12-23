@@ -1482,7 +1482,8 @@ Every panel is a dockable pane: Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Queue and Diff. The Transcript and Prompt panes are
 the window's canvas: they cannot be closed or moved, but other panes can be
 split beside them. Workflow is a tab beside the transcript; it can be moved, but
-not closed.
+not closed. Its `Edit` side makes and changes workflows, its `Run` side shows a run;
+see "Workflows" in [QUICKSTART.md](QUICKSTART.md).
 
 - **Drag a tab** to move a pane: next to another pane, into another pane's tab
   group, or out of the window frame to float it.
@@ -1569,7 +1570,8 @@ The ids are `panel.log`, `panel.tasks`, `panel.memory`,
 `mode.autopilot`, `mode.yolo`, `mode.edit_log`, `mode.gcf`, `attach.image`,
 `session.new`, `teammate.next`, `teammate.prev`, `app.quit`, `palette.show`,
 `model.cycle_recent`, `picker.model`, `picker.agent`, `picker.session`,
-`session.undo`, `session.redo`, `prompt.editor` and `help.shortcuts`. Write `"<leader> x"` to bind a key after the leader, e.g.
+`session.undo`, `session.redo`, `prompt.editor`, `workflow.edit`, `workflow.view`,
+`view.transcript`, `view.workflow` and `help.shortcuts`. Write `"<leader> x"` to bind a key after the leader, e.g.
 `{ "panel.log": "<leader> l" }`; `leader` in `codemason.json` changes the
 leader itself (`"none"` turns it off). A key another action uses by default moves to yours; the Log
 pane says so at startup, and lists any id or key it could not use. The `?`

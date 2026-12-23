@@ -3522,7 +3522,7 @@ reason it failed (FR-014).
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/automation [list]\|runs <id>\|run <id>\|help` | Manage the automation service (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
-| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|help` | Saved multi-agent workflows: start, watch, approve, cancel and resume runs. `/workflow cancel` and `/workflow view` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
+| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
@@ -7734,9 +7734,10 @@ links between them, checks, limited retries and human approval. It is run from
 the app (`/workflow`) or from a shell (`cdmn workflow`) with no window needed.
 Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
 `docs/plans/VISUALWORKFLOW.md`. Built so far: the file, the runner and the
-commands (phase 1), and a live view of a run in the app (phase 2, 19H.7; design:
-`docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`). The visual
-editor is a later phase.
+commands (phase 1), a live view of a run in the app (phase 2, 19H.7; design:
+`docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`), and an editor in
+the app (first part of phase 3, 19H.8; design:
+`docs/superpowers/specs/2026-12-23-workflow-editor-design.md`).
 
 ### 19H.1 Files and format
 
@@ -7787,7 +7788,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
   (4 steps at once).
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
-- `layout` (optional): `[x, y]` by step id, where the live view draws a step.
+- `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
   Steps without one are arranged. The runner ignores it.
 - Unknown fields are errors, so a typo cannot change behaviour. A file with a
   byte-order mark loads. A step id written twice is an error.
@@ -7858,6 +7859,8 @@ because all steps share one working folder.
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
 | `view [run]` | Shows a run in the Workflow tab (19H.7), by default the latest one of this folder. In the app only |
+| `edit [name]` | Opens a workflow in the editor (19H.8), or without a name the editor itself. In the app only |
+| `new <name>` | Opens a new workflow in the editor. Nothing is written until it is saved. In the app only |
 
 A run can be named by a unique prefix of its id. Put `--` before a note that
 starts with `-`.
@@ -7885,12 +7888,14 @@ Closing the application interrupts its runs.
   still apply to them. Starting a workflow is the consent, which is why `run`
   lists the agents and commands first. Read the file before running it.
 - **Command steps** are judged as a `Bash` call of the default agent. In the app
-  they ask the person like any command. On the command line nothing ever asks:
-  a command fails its step at once, naming the command, unless a permission rule
-  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
-  deny rules of the default agent (`agent.<name>.permission`) still hold. A
-  program on the safe list also skips the general deny rules. An approval by a
-  hook or the security analyzer does not count.
+  they ask the person like any command, so a program on the built-in safe list
+  (`docs/howtos/bash.md`, layer 1) runs without a question. On the command line
+  nothing ever asks: a command fails its step at once, naming the command,
+  unless a permission rule or `--yes` allows it. `--yes` and YOLO skip the
+  general deny rules, but the deny rules of the default agent
+  (`agent.<name>.permission`) still hold. A program on the safe list also skips
+  the general deny rules. An approval by a hook or the security analyzer does
+  not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
   input or output is not a terminal, which an agent's shell never has. There is
@@ -7945,7 +7950,9 @@ A layout from an older version gets the tab beside the transcript once.
 Opening or selecting a session goes to the transcript as `Alt+1` does: from the
 sessions sidebar, `Open session` on a step or an Auto-fix card, the research chip,
 a new session or a fork, `/session` and the shortcuts, also when that session is
-shown already (`App::take_transcript_request`). Who moves through the sessions in
+shown already (`App::take_transcript_request`). A new session on a branch of its own is
+made in the background: the transcript comes to the front when it is ready, without
+taking the keyboard. Who moves through the sessions in
 the sidebar by keyboard keeps it there. If the session cannot be opened, the
 workflow stays in front. Sending a prompt and other commands leave it there too, and
 so does a session that the app opens by itself.
@@ -7987,6 +7994,94 @@ no tool can.
 The view follows the events of runs in this process. While it is visible it also
 reads the stored run every 3 seconds, which is how it follows a run that
 `cdmn workflow` advances in another process.
+
+### 19H.8 Editor
+
+The editor is the `Edit` side of the Workflow tab. It makes and changes a workflow
+file without writing JSON. `/workflow edit [name]`, `/workflow new <name>` and `Edit
+Workflow` in the command palette bring it to the front, also while the model is
+answering. The switch `Edit` | `Run` changes the side.
+
+The completion of `/workflow` does not offer `edit`, because `edit` is the retired name
+of a tool and no completion may offer one (`uniformtools` FR-033). The command works,
+and the help and the parameter hint name it.
+
+**Opening.** Without an open file the side says `No active workflow`, lists the
+workflows found from the focused session's folder, and has a field for the name of a
+new one. `new` refuses a name whose file exists already in the project's workflows
+folder. One workflow is open at a time. `Close` closes the file, not the tab.
+
+**Layout.** From top to bottom: the name, the switch and `Close`; the count of problems
+and `Unsaved changes`; `Undo edit`, `Redo edit`, `Arrange`, `Fit`, `Save` and `Run`; then
+the buttons that add a step, the step list, the graph and the settings. In a pane of 760 points or
+more these last ones are side by side, in a narrower one they are stacked. When `Save` or
+`Run` is not available, the reason is written below them.
+
+**Editing**
+
+- `Add agent`, `Add command`, `Add check` and `Add approval` add a step with a free id.
+  An agent step or a check takes the first role; without one, the role `worker` with the
+  agent `general` is added in the same change.
+- The settings show the selected step or link, or with nothing selected the
+  description, inputs, roles and limits of the workflow.
+- A link is made by dragging an exit of the selected step to a card, or with `When`,
+  `Go to` and `Add link` in the settings.
+- Renaming a step, role or input also renames its references. A new name is used on
+  Enter or on leaving the field. Deleting a step deletes its links and position; a
+  `repeat.from` or a template that names it stays and is shown as a problem.
+- A file without `layout` is arranged automatically. The first move of a card stores the
+  position of every step, and `Arrange` removes the stored positions.
+- Undo and redo restore the exact text, up to 200 steps back and also past a save.
+  Typing in one field is one step.
+
+An edit replaces only its own part of the text (`codemason-workflow/src/edit.rs`), so
+key order, spacing, line endings and a byte-order mark stay. The new text must parse to
+exactly the intended workflow, or the edit is refused.
+
+| Key | Where | Does |
+| --- | --- | --- |
+| `Ctrl+Z` | Editor | Undo |
+| `Ctrl+Shift+Z`, `Ctrl+Y` | Editor | Redo |
+| `Ctrl+S` | Editor | Save |
+| `Delete`, `Backspace` | Step list, card | Delete the selected step or link |
+| `Alt` + arrow | Step list, card | Move the card by 20 points |
+| Arrows, `Home`, `End` | Step list | Select a step |
+
+On macOS `Cmd` takes the place of `Ctrl`. The keys work while the editor has the
+keyboard, and no key typed there reaches the prompt. Every action can be done without a
+mouse.
+
+**Problems.** The checks of `run` are made after every change. A problem is shown on its
+step, in full in the settings, and in the count. A workflow with errors can be saved, but
+not run; a warning blocks neither. A field that cannot be stored yet, such as a timeout
+that is not a number, blocks both.
+
+**Saving.** The file is replaced in one operation and keeps its permissions. A read-only
+file is refused, and so is a link that leads out of its workflows folder. If the file is
+no longer the one that was opened or last saved, nothing is written and a dialog shows
+the difference (`-` in the file, `+` in the editor) with `Load from disk`, `Overwrite`
+and `Cancel`; for a deleted file there is nothing to load. Closing, opening another
+workflow and quitting ask first when there are unsaved changes: `Save`, `Discard` or
+`Cancel`.
+
+**Running.** `Run` needs a saved workflow without errors, and the focused session's
+folder must find this same file under this name. A dialog, `Start this workflow?`, asks
+for the inputs, lists every step with its agent, or its full command or message, and then
+the warnings. It does not show the prompts of agents. Hidden characters are written out there, so that a command cannot look like
+another one. Only `Start` starts the run; Enter in an input field does not. What starts
+is exactly the text on screen: if the file has changed on disk, the question above is
+asked instead. The run is then shown on the `Run` side.
+
+**Limits**
+
+- Unsaved changes are lost without a question when the app cannot ask: a crash, Ctrl+C
+  in the terminal it was started from, or a stop signal.
+- A file that is not valid workflow JSON cannot be edited; the error and the path are
+  shown.
+- A workflow file cannot be renamed, copied or deleted here, and a run that has started
+  cannot be edited.
+- There is no dry run, and no agent can draft a workflow or use the editor. Both are
+  planned as the second part of phase 3.
 
 ---
 
