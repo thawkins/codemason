@@ -59,6 +59,46 @@ fn is_volatile(line: &str) -> bool {
         || line.contains("Frequency")
 }
 
+/// The label of the boot-time line, after [`normalise`].
+const BOOT_TIME_LABEL: &str = "* **Boot Time (UTC)**: ";
+
+/// How far apart two readings of the same boot time may be. Windows has no
+/// stored boot time: `sysinfo` subtracts the uptime from the clock and drops
+/// the fraction, so jitter between the two can move it across a second.
+const BOOT_TIME_TOLERANCE_SECS: i64 = 2;
+
+/// Remove the boot-time line from a normalised report and return its value.
+fn take_boot_time(lines: &mut BTreeSet<String>) -> chrono::DateTime<chrono::Utc> {
+    let line = lines
+        .iter()
+        .find(|line| line.starts_with(BOOT_TIME_LABEL))
+        .cloned()
+        .expect("the report has a boot-time line");
+    lines.remove(&line);
+    line[BOOT_TIME_LABEL.len()..]
+        .parse()
+        .expect("the boot time is an RFC 3339 time")
+}
+
+/// Assert that two reports agree: the boot time within
+/// [`BOOT_TIME_TOLERANCE_SECS`], every other non-volatile line exactly.
+fn assert_same_report(slash: &str, tool: &str, message: &str) {
+    let stable = |text: &str| -> BTreeSet<String> {
+        normalise(text)
+            .into_iter()
+            .filter(|line| !is_volatile(line))
+            .collect()
+    };
+    let (mut slash_lines, mut tool_lines) = (stable(slash), stable(tool));
+    let slash_boot = take_boot_time(&mut slash_lines);
+    let tool_boot = take_boot_time(&mut tool_lines);
+    assert!(
+        (slash_boot - tool_boot).num_seconds().abs() <= BOOT_TIME_TOLERANCE_SECS,
+        "{message}: boot times {slash_boot} and {tool_boot} differ"
+    );
+    assert_eq!(slash_lines, tool_lines, "{message}");
+}
+
 /// Acquire the binary-wide env lock and pin the process cwd to a fresh
 /// tempdir for the guard's lifetime, restoring the previous cwd on drop.
 ///
@@ -219,6 +259,26 @@ async fn test_osinfo_show_renders_report_and_sets_status() {
 // Single source of truth (FR-018, TC-015)
 // ---------------------------------------------------------------------------
 
+#[test]
+fn test_osinfo_report_comparison_allows_a_second_of_boot_time_drift() {
+    // The two readings a Windows CI run produced.
+    assert_same_report(
+        "- **Boot Time (UTC)**: 2026-12-23T04:13:58Z\n- **PID**: 1",
+        "- **Boot Time (UTC)**: 2026-12-23T04:13:57Z\n- **PID**: 1",
+        "one second apart",
+    );
+}
+
+#[test]
+#[should_panic(expected = "a minute apart: boot times")]
+fn test_osinfo_report_comparison_rejects_a_different_boot_time() {
+    assert_same_report(
+        "- **Boot Time (UTC)**: 2026-12-23T04:14:57Z",
+        "- **Boot Time (UTC)**: 2026-12-23T04:13:57Z",
+        "a minute apart",
+    );
+}
+
 #[tokio::test]
 async fn test_osinfo_show_matches_tool_renderer() {
     // Pin the process cwd for both collections: the report embeds the working
@@ -240,18 +300,10 @@ async fn test_osinfo_show_matches_tool_renderer() {
     let tool_info = codemason_agent::tool::os_info::OsInfo::collect();
     let tool_report = codemason_agent::tool::os_info::render_text(&tool_info);
 
-    let slash_lines: BTreeSet<String> = normalise(body)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-    let tool_lines: BTreeSet<String> = normalise(&tool_report)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-
-    assert_eq!(
-        slash_lines, tool_lines,
-        "`/osinfo show` must render exactly the `os_info` text output (FR-018)"
+    assert_same_report(
+        body,
+        &tool_report,
+        "`/osinfo show` must render exactly the `os_info` text output (FR-018)",
     );
 }
 
@@ -280,18 +332,10 @@ async fn test_osinfo_show_no_probe_matches_process_free_tool_renderer() {
     let tool_info = codemason_agent::tool::os_info::OsInfo::collect_with_probe(false);
     let tool_report = codemason_agent::tool::os_info::render_text(&tool_info);
 
-    let slash_lines: BTreeSet<String> = normalise(body)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-    let tool_lines: BTreeSet<String> = normalise(&tool_report)
-        .into_iter()
-        .filter(|line| !is_volatile(line))
-        .collect();
-
-    assert_eq!(
-        slash_lines, tool_lines,
-        "`/osinfo show --no-probe` must render the process-free `os_info` output (FR-018)"
+    assert_same_report(
+        body,
+        &tool_report,
+        "`/osinfo show --no-probe` must render the process-free `os_info` output (FR-018)",
     );
 }
 
