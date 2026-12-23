@@ -384,8 +384,9 @@ impl JobEngine {
     ///
     /// See [`StartError`]. A run that fails is not an error: its record tells.
     /// When the database stays broken after the agent has ended, this gives up
-    /// after [`EngineTiming::stale`] with [`StartError::Storage`]; the run then
-    /// counts as interrupted.
+    /// with [`StartError::Storage`]; the run then counts as interrupted. Two
+    /// writes end a run, and each is tried again for [`EngineTiming::stale`], so
+    /// the wait can be about twice as long.
     pub async fn run_to_end(
         self: &Arc<Self>,
         id: &str,

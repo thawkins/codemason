@@ -59,7 +59,8 @@
   automations in your config.
   - Close every older app and server before the first start. An older one that is
     still open can no longer record automation runs, and an older version that opens
-    the database again creates the old table again.
+    the database again creates the old table again. It also has its own schedule, so it
+    can run automations a second time.
   - Remove a one-time automation (`at ...`) that has already run before you upgrade,
     because nothing remembers that it ran. One with a past date runs at the first
     start, and `at 5pm` runs at the next 5pm.

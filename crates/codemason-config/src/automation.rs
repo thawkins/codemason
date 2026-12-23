@@ -125,9 +125,10 @@ pub struct AutomationDefinition {
     pub prompt: String,
     /// How the run is triggered.
     pub trigger: AutomationTriggerKind,
-    /// The execution backend the run is confined to (FR-033). `None` resolves
-    /// to the session's configured backend (which defaults to `local`,
-    /// FR-019).
+    /// The execution backend of the run's agent (FR-033): a kind or the id of
+    /// a `backends` entry. `None` means `local`, the host, also when
+    /// `execution_backend` names a sandbox. Sub-agents that the agent starts
+    /// follow `execution_backend` instead of this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
     /// Third-party dispatch targets notified when the run reaches a terminal

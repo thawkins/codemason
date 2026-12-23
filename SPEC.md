@@ -7640,7 +7640,9 @@ Each process has one `JobEngine`. The app always starts it, reads the config ane
 each tick (`ConfigSource::Live`) and shares the engine with `/webapi`. `cdmn serve`
 keeps its start-up config, `--config` included (`ConfigSource::Fixed`), and starts
 the engine once its port is bound, because a claimed time is used up even if the
-process then ends. The shell command builds an engine that never ticks.
+process then ends. With `cdmn serve --config <file>` only the jobs come from that file;
+the agents, the model and the `backends` entries of a run come from the normal config
+files. The shell command builds an engine that never ticks.
 
 A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
 starts each due job. While the config has no jobs, a tick only reads the config and
