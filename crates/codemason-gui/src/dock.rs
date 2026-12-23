@@ -579,10 +579,9 @@ pub fn pin_left_tabs(
 /// Put the workflow in the transcript's tab group, right after the transcript,
 /// which stays in front.
 ///
-/// Older versions had the live view of a run in the right column, or hidden, and
-/// for a while the editor in a pane of its own. The place of a hidden pane that
-/// was described by the workflow's old one is forgotten, because it would now
-/// lead beside the transcript.
+/// Older versions had the live view of a run in the right column, or hidden. The
+/// place of a hidden pane that was described by the workflow's old one is
+/// forgotten, because it would now lead beside the transcript.
 ///
 /// # Arguments
 ///
@@ -801,6 +800,24 @@ enum StoredDock {
 /// Profile pane, removed with the agent-loop profiler.
 const REMOVED_PANES: [&str; 3] = ["ActiveAgents", "Teams", "Profile"];
 
+/// `node` without the tab groups that held only [`REMOVED_PANES`]; `None` when
+/// nothing is left of it.
+fn without_empty_groups(node: Node<PaneId>) -> Option<Node<PaneId>> {
+    match node {
+        Node::Tabs { ref panels, .. } if panels.is_empty() => None,
+        Node::Split {
+            axis,
+            size,
+            first,
+            second,
+        } => match (without_empty_groups(*first), without_empty_groups(*second)) {
+            (Some(first), Some(second)) => Some(split(axis, size, first, second)),
+            (first, second) => first.or(second),
+        },
+        other => Some(other),
+    }
+}
+
 /// `value`, a stored layout file, without the `REMOVED_PANES`: they are
 /// taken out of every tab group (its `active` index kept in range) and out
 /// of the hidden places, and a hidden place's optional reference to one (its
@@ -892,7 +909,15 @@ pub fn load_dock(path: &Path) -> (Layout<PaneId>, HiddenPanes) {
             } => (layout, hidden, workflow_tab),
             StoredDock::Bare(layout) => (layout, HiddenPanes::new(), false),
         })
-        .and_then(|(layout, hidden, workflow_tab)| {
+        .and_then(|(mut layout, hidden, workflow_tab)| {
+            layout.root = layout.root.and_then(without_empty_groups);
+            layout.floating = std::mem::take(&mut layout.floating)
+                .into_iter()
+                .filter_map(|mut window| {
+                    window.root = without_empty_groups(window.root)?;
+                    Some(window)
+                })
+                .collect();
             layout
                 .validate()
                 .map(|()| (layout, hidden, workflow_tab))

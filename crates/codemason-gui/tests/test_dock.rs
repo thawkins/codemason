@@ -375,10 +375,29 @@ fn write_older(name: &str, layout: &serde_json::Value, hidden: &str) -> PathBuf 
     path
 }
 
-/// The default layout as JSON, with the group of the transcript and that of the
-/// right column replaced by these nodes.
+/// A width of the left column that the default layout does not have, so that a
+/// test sees whether a file was used or the default took its place.
+const OWN_WIDTH: SplitSize = SplitSize::Ratio(0.4375);
+
+/// `layout` with [`OWN_WIDTH`].
+fn with_own_width(mut layout: Layout<PaneId>) -> Layout<PaneId> {
+    let Some(Node::Split { size, .. }) = &mut layout.root else {
+        panic!("not split: {layout:?}");
+    };
+    assert_ne!(*size, OWN_WIDTH);
+    *size = OWN_WIDTH;
+    layout
+}
+
+/// Whether `layout` came from [`with_own_width`].
+fn has_own_width(layout: &Layout<PaneId>) -> bool {
+    matches!(&layout.root, Some(Node::Split { size, .. }) if *size == OWN_WIDTH)
+}
+
+/// The default layout [`with_own_width`] as JSON, with the group of the
+/// transcript and that of the right column replaced by these nodes.
 fn older_layout(chat: &str, right: &str) -> serde_json::Value {
-    let current = serde_json::to_string(&default_layout()).expect("encode layout");
+    let current = serde_json::to_string(&with_own_width(default_layout())).expect("encode layout");
     let tabs = |panels: &str| format!(r#"{{"Tabs":{{"panels":[{panels}],"active":0}}}}"#);
     let (now_chat, now_right) = (tabs(r#""Messages","Workflow""#), tabs(r#""Queue","Diff""#));
     assert!(
@@ -451,6 +470,7 @@ fn older_layouts_get_the_tab_beside_the_transcript_once() {
         let path = write_older(&format!("older_{name}"), &layout, hidden);
         let (loaded, places) = codemason_gui::dock::load_dock(&path);
         assert_eq!(loaded.validate(), Ok(()), "{name}");
+        assert!(has_own_width(&loaded), "{name}: the file was used");
         assert_eq!(
             tabs_beside(&loaded, PaneId::Messages),
             Some(CHAT_TABS.to_vec()),
@@ -501,7 +521,7 @@ fn a_hidden_pane_does_not_come_back_beside_the_moved_workflow() {
 
 #[test]
 fn a_window_that_held_only_a_removed_pane_is_gone() {
-    let mut layout = default_layout();
+    let mut layout = with_own_width(default_layout());
     layout
         .apply(craft_ui::docking::Action::Float {
             panel: PaneId::Workflow,
@@ -513,6 +533,7 @@ fn a_window_that_held_only_a_removed_pane_is_gone() {
     let value = serde_json::from_str(&text).expect("decode");
     let path = write_older("teams_window", &value, "{}");
     let (loaded, _) = codemason_gui::dock::load_dock(&path);
+    assert!(has_own_width(&loaded), "the file was used");
     assert_eq!(loaded.floating.len(), 0);
     assert_eq!(
         tabs_beside(&loaded, PaneId::Messages),
