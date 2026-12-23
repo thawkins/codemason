@@ -7621,7 +7621,9 @@ dispatch targets:
 - **Scheduler (FR-014).** `AutomationService::spawn_scheduler` ticks every
   `scheduler_tick_secs`, enqueues a run when a schedule automation's due time
   passes (skipping one whose previous run is still in flight), and advances its
-  next-due time with `CronSchedule::advance_next_due`. The GUI (`codemason-app-core`)
+  next-due time with `CronSchedule::advance_next_due`. A one-shot (`at`) automation
+  fires once: a scheduled run in the history at or after its due time means it is
+  done, so a restart does not repeat it. The GUI (`codemason-app-core`)
   and `cdmn serve` each start one scheduler when the config enables the
   service.
 - **Run history (FR-018).** `codemason-storage`'s `automation_runs` table records

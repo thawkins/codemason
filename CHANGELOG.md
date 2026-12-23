@@ -91,6 +91,9 @@
   seconds. The docs now agree on the switch: a block that is present is on
   unless it sets `enabled: false`; several pages wrongly said it needed
   `enabled: true`.
+- An automation scheduled once (`at <time>`) started again on every scheduler
+  tick after its time had passed, 30 seconds apart by default, and again after
+  each restart. It now runs once.
 - After you answered a permission question of a workflow step or a background
   sub-agent in an idle session, the status line stayed at `processing`, even once
   the work had ended. It now returns to `ready`.
