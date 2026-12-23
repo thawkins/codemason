@@ -2682,9 +2682,9 @@ pub(crate) const SENTENCE_ABBREVIATIONS: &[&str] = &[
 /// keep their original (single-paragraph) body. Sentences are split after a
 /// `.`, `!`, or `?` that is followed by whitespace and a capital letter or digit,
 /// skipping common abbreviations and the points of decimal numbers so mid-sentence
-/// periods do not create spurious breaks. Single-letter uppercase initials (e.g. "J. P. Morgan") are treated as
-/// part of the same sentence when the word after the period is another
-/// uppercase initial or capitalized name.
+/// periods do not create spurious breaks. Single-letter uppercase initials
+/// (e.g. "J. P. Morgan") are treated as part of the same sentence when the word
+/// after the period is another uppercase initial or capitalized name.
 fn split_analysis_sentences(body: &str) -> String {
     // Remove raw HTML tags and markdown emphasis/strikethrough markers first.
     let body = strip_inline_text_attributes(body);

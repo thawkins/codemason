@@ -10,6 +10,7 @@ use codemason_research::contradiction::ContradictionConfig;
 use codemason_research::deck::{DeckElement, diff_reports};
 use codemason_research::export::{cited_references, parse_references, render_html};
 use codemason_research::run_request::{ResearchRunRequest, build_session_config};
+use codemason_research::support::without_support_lines;
 use codemason_research::{
     AnalysisEngine, AnalysisOutcome, AnalysisResult, AskModel, NoopObserver, OutputFormat,
     RecipeModel, ResearchDocument, ResearchError, ResearchItem, ResearchManager, ResearchMode,
@@ -815,6 +816,255 @@ fn test_a_label_before_a_made_up_score_stays() {
         "{body}"
     );
     assert!(!body.contains("9/10"), "{body}");
+}
+
+/// What `without_support_lines` gives for each text of `cases`, alone and
+/// between two other paragraphs: the pairs that are wrong.
+fn wrong_filter_results(cases: &[(&str, &str)]) -> Vec<(String, String, String)> {
+    const BEFORE: &str = "Wind grew [#1].\n\n";
+    const AFTER: &str = "\n\nSun grew [#2].";
+    let mut wrong = Vec::new();
+    for (text, expected) in cases {
+        for (text, expected) in [
+            (text.to_string(), expected.to_string()),
+            (
+                format!("{BEFORE}{text}{AFTER}"),
+                // A line that goes takes its line end along.
+                if expected.is_empty() {
+                    format!("{BEFORE}{}", &AFTER[1..])
+                } else {
+                    format!("{BEFORE}{expected}{AFTER}")
+                },
+            ),
+        ] {
+            let shown = without_support_lines(&text);
+            if shown != expected {
+                wrong.push((text, shown, expected));
+            }
+        }
+    }
+    wrong
+}
+
+/// A table row and a line of a fenced block are never changed, whatever they
+/// say, and nothing near a made-up score goes with it.
+#[test]
+fn test_tables_and_code_stay_when_a_made_up_score_goes() {
+    const SAME: &str = "\u{0}";
+    let cases = [
+        (
+            "| Tool | Note |\n|---|---|\n| Alpha | 7/10 |\n| Beta | has source support for C |",
+            SAME,
+        ),
+        (
+            "| Tool | Docs | Source support |\n|---|---|---|\n| Alpha | 9/10 | 7/10 |\n\
+             | Beta | 4/10 | 2/10 |",
+            SAME,
+        ),
+        ("Tool | Source support\n---|---\nAlpha | 9/10", SAME),
+        (
+            "| Tool | Source support |\r\n|---|---|\r\n| Alpha | 9/10 |",
+            SAME,
+        ),
+        (
+            "Text.\n\n```rust\nlet source_support = \"9/10\";\n```\n\nIt compiles.",
+            SAME,
+        ),
+        ("```\nSource support: 9/10\n```\nIt compiles.", SAME),
+        ("> ~~~\n> Source support: 9/10\n> ~~~", SAME),
+        ("The `source_support` field is 9/10 here.", SAME),
+        (
+            "Source support: 9/10\n```\nlet x = 1;\n```\nIt compiles.",
+            "```\nlet x = 1;\n```\nIt compiles.",
+        ),
+        (
+            "~~~\nSource support: 9/10\n~~~\nSource support: 9/10",
+            "~~~\nSource support: 9/10\n~~~",
+        ),
+        (
+            "Source support: 9/10\n| Tool | Note |\n|---|---|\n| Alpha | 7/10 |",
+            "| Tool | Note |\n|---|---|\n| Alpha | 7/10 |",
+        ),
+        (
+            "| Tool | Note |\n|---|---|\n| Alpha | 7/10 |\nSource support: 9/10",
+            "| Tool | Note |\n|---|---|\n| Alpha | 7/10 |",
+        ),
+        // A label alone on its line takes a value, and nothing else.
+        ("**Source support:**\n| Alpha | 7/10 |", "| Alpha | 7/10 |"),
+        ("**Source support**\n```\n9/10\n```", "```\n9/10\n```"),
+        ("**Source support**\n- 9 farms", "- 9 farms"),
+        ("**Source support**\n> 9 farms", "> 9 farms"),
+        (
+            "**Source support**\nThe wind farms of the north gained much power.",
+            "The wind farms of the north gained much power.",
+        ),
+        ("**Source support**\nFarms gain [#1].", "Farms gain [#1]."),
+        ("**Source support (high):**\r\n9 sites agree.", ""),
+    ];
+    let cases =
+        cases.map(|(text, expected)| (text, if expected == SAME { text } else { expected }));
+    let wrong = wrong_filter_results(&cases);
+    assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+    // The value can stand after a blank line, which stays.
+    assert_eq!(
+        without_support_lines("Well.\n**Source support**\n\nstrong, 9 out of 10\nGood."),
+        "Well.\n\nGood."
+    );
+}
+
+/// A sentence ends with its line, and at a full stop of any script. Only the
+/// sentence with the made-up score goes.
+#[test]
+fn test_only_the_sentence_with_a_made_up_score_goes() {
+    const SAME: &str = "\u{0}";
+    let cases = [
+        (
+            "Source support: 9/10\n9 farms in the north gain.",
+            "9 farms in the north gain.",
+        ),
+        (
+            "**Headline:** Power is up 40 percent\nthe source support is 9/10.",
+            "**Headline:** Power is up 40 percent",
+        ),
+        (
+            "Farmers gain much\nSource support: 9/10\nin the north.",
+            "Farmers gain much\nin the north.",
+        ),
+        (
+            "\u{98a8}\u{529b}\u{306f}\u{5897}\u{3048}\u{305f}\u{3002}Source support: 9/10",
+            "\u{98a8}\u{529b}\u{306f}\u{5897}\u{3048}\u{305f}\u{3002}",
+        ),
+        (
+            "Source support: 9/10\n\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{306f}\u{9577}\u{3044}\u{3002}",
+            "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{306f}\u{9577}\u{3044}\u{3002}",
+        ),
+        (
+            "\u{5897}\u{3048}\u{305f}\u{ff01}Source support: 9/10\u{3002}\u{6b21}\u{306e}\u{6587}\u{ff1f}\u{306f}\u{3044}\u{3002}",
+            "\u{5897}\u{3048}\u{305f}\u{ff01}\u{6b21}\u{306e}\u{6587}\u{ff1f}\u{306f}\u{3044}\u{3002}",
+        ),
+        (
+            "\u{98a8}\u{529b}\u{306e} source support \u{306f} 9/10 \u{3067}\u{3059}\u{3002}\u{6b21}\u{306e}\u{6587}\u{3002}",
+            "\u{6b21}\u{306e}\u{6587}\u{3002}",
+        ),
+        (
+            "\u{98a8}\u{529b}\u{3002}Source support \u{306f}9/10\u{3067}\u{3059}\u{3002}\u{6b21}\u{3002}",
+            "\u{98a8}\u{529b}\u{3002}\u{6b21}\u{3002}",
+        ),
+        (
+            "- Wind grew.\n- Source support: 9/10\n- Sun grew.",
+            "- Wind grew.\n- Sun grew.",
+        ),
+        (
+            "> Wind grew.\n> Source support: 9/10\n> Sun grew.",
+            "> Wind grew.\n> Sun grew.",
+        ),
+        (
+            "1. Wind grew. Source support: 9/10\n2. Sun grew.",
+            "1. Wind grew.\n2. Sun grew.",
+        ),
+        (
+            "Wind grew.\n\nSource support: 9/10\n\nSun grew.",
+            "Wind grew.\n\n\nSun grew.",
+        ),
+        (
+            "Wind grew.\r\nSource support: 9/10\r\nSun grew.\r\n",
+            "Wind grew.\r\nSun grew.\r\n",
+        ),
+        (
+            "Wind grew. Source support: 9/10\r\nSun grew by 3.5 percent.",
+            "Wind grew.\r\nSun grew by 3.5 percent.",
+        ),
+        (
+            "It grew by 3.5 percent. Source support is 9.5/10. It fell by 0.5.",
+            "It grew by 3.5 percent. It fell by 0.5.",
+        ),
+        // A year, a month or a number over ten is no score.
+        ("Source support opened on 2024/10.", SAME),
+        ("Source support opened on 9/10/2024 for farmers.", SAME),
+        ("Source support: 2024/10", SAME),
+        ("Source support reached 12/10 of the plan.", SAME),
+        ("Source support paid 110/10 farms.", SAME),
+        // A cited sentence is whole or gone.
+        ("Source support fell, and 7/10 farms closed [#1].", SAME),
+        ("Source support fell, and 7/10\nfarms closed [#1].", SAME),
+        ("Source support: 9/10 [#1].", ""),
+    ];
+    let cases =
+        cases.map(|(text, expected)| (text, if expected == SAME { text } else { expected }));
+    let wrong = wrong_filter_results(&cases);
+    assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+}
+
+/// Text that does not name source support comes back byte for byte.
+#[test]
+fn test_text_without_the_words_is_unchanged() {
+    let mixed = "# Wind\r\n\r\nPower is up 3.5 percent (9/10 sites) [#1].  \n\n\
+        - **Power:** 7/10 farms gain\n  - nested, 9 out of 10\n> A quote. 9/10\n\n\
+        | Tool | Score |\n|---|---|\n| Alpha | 9/10 |\n\n\
+        ```rust\nlet support = \"9/10\";\n```\n\n\
+        **Open source support** is 5/10 here. Resource support: 9/10.\n\
+        \u{98a8}\u{529b}\u{306f}\u{5897}\u{3048}\u{305f}\u{3002}9/10\u{3067}\u{3059}\u{3002}\n\
+        The source supports it: 9/10.\n\n\n   \t\nTrailing space  \n";
+    assert_eq!(without_support_lines(mixed), mixed);
+    // Nor does text that names it only in a table, in code and in cited
+    // sentences.
+    let named = format!(
+        "{mixed}| Source support | 9/10 |\n```\nSource support: 9/10\n```\n\
+         Source support for farmers fell, and 7/10 farms closed [#1].\n\
+         Source support: strong\n"
+    );
+    assert_eq!(without_support_lines(&named), named);
+    assert_eq!(without_support_lines(""), "");
+    assert_eq!(without_support_lines("\n"), "\n");
+}
+
+/// The time grows with the length of the finding, not with its square.
+#[test]
+fn test_a_large_finding_is_filtered_in_linear_time() {
+    const KEPT: &str = "Wind power grew by 3.5 percent in 2024 [#1]. Source support for farmers \
+                        fell, and 7/10 farms closed [#2]. The e.g. case is **source support \
+                        schemes** for \u{98a8}\u{529b}.";
+    const WRAPPED: &str = "wind farms with source support schemes and \u{98a8}\u{529b} grew by \
+                           3.5 percent in 2024 [#1] and";
+    const MADE_UP: &str = "Source support: strong, 9/10.";
+    let large = |kept: &str, between: &str| {
+        let count = 300 * 1024 / (kept.len() + MADE_UP.len() + 2);
+        let part = format!("{kept}{between}{MADE_UP}{between}");
+        let expected = format!("{kept}{between}").repeat(count);
+        (part.repeat(count), expected)
+    };
+    // One paragraph of lines without a full stop.
+    let wrapped = format!("{WRAPPED}\n").repeat(300 * 1024 / (WRAPPED.len() + 1));
+    let texts = [
+        (format!("{wrapped}{MADE_UP}"), wrapped),
+        // Sentences on lines of their own, and all on one line.
+        large(KEPT, "\n"),
+        large(KEPT, " "),
+    ];
+    for (text, expected) in texts {
+        assert!(text.len() > 290 * 1024);
+        let start = std::time::Instant::now();
+        let shown = without_support_lines(&text);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+        assert_eq!(shown.trim_end(), expected.trim_end());
+    }
+}
+
+/// A table and a code block of a finding are in the report as written.
+#[test]
+fn test_a_table_and_code_of_a_finding_are_in_the_report() {
+    const TABLE: &str = "| Tool | Docs | Source support |\n|---|---|---|\n| Alpha | 9/10 | 7/10 |";
+    const CODE: &str = "```rust\nlet source_support = \"9/10\";\n```";
+    let sources = vec![web("https://energy.gov/a", TURBINE)];
+    let observation = format!("{TURBINE} [#1]\n\n{TABLE}\n\n{CODE}\n\nSource support: 10/10");
+    let body = assemble_document(&doc(sources, vec![finding("Power", &observation)])).body;
+    assert_eq!(
+        lines_under_findings(&body),
+        ["**Source support: 5/10.** 1 independent site: 1 government."]
+    );
+    assert!(body.contains(TABLE) && body.contains(CODE), "{body}");
+    assert!(!body.contains("10/10"), "{body}");
 }
 
 /// Only a score makes words without a bold label a support line.
