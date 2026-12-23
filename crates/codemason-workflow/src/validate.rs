@@ -207,10 +207,13 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
     let mut seen = BTreeSet::new();
     for link in &wf.links {
         let source = wf.steps.get(&link.from);
+        // An issue names a step that exists: the source, else the target.
+        let shown = [link.from.as_str(), link.to.as_str()]
+            .into_iter()
+            .find(|id| wf.steps.contains_key(*id));
         match source {
-            // Reported on the step it leads to, so it can be shown there.
             None => issues.push(error(
-                wf.steps.contains_key(&link.to).then_some(link.to.as_str()),
+                shown,
                 format!("link from unknown step `{}` to `{}`", link.from, link.to),
             )),
             Some(step) if !step.exits().contains(&link.on) => issues.push(error(
@@ -225,14 +228,11 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
             Some(_) => {}
         }
         if !wf.steps.contains_key(&link.to) {
-            issues.push(error(
-                Some(&link.from),
-                format!("link to unknown step `{}`", link.to),
-            ));
+            issues.push(error(shown, format!("link to unknown step `{}`", link.to)));
         }
         if !seen.insert((&link.from, link.on, &link.to)) {
             issues.push(error(
-                Some(&link.from),
+                shown,
                 format!("duplicate link on `{}` to `{}`", link.on.as_str(), link.to),
             ));
         }

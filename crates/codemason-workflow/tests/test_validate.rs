@@ -400,6 +400,17 @@ fn link_from_unknown_step_is_reported_on_its_target() {
 }
 
 #[test]
+fn link_faults_never_name_a_step_that_does_not_exist() {
+    // Twice, so that the link is a duplicate as well.
+    for (to, step, faults) in [("a", Some("a"), 3), ("nowhere", None, 5)] {
+        let twice = format!("{0},{0}", link("ghost", "done", to));
+        let i = run(&cmd("a"), &twice);
+        assert_eq!(i.len(), faults, "{i:?}");
+        assert!(i.iter().all(|x| x.step.as_deref() == step), "{i:?}");
+    }
+}
+
+#[test]
 fn empty_text_is_a_warning() {
     // One step each, so no other warning can appear. `\\n\\t` is JSON escaping.
     for text in ["", "  \\n\\t "] {
