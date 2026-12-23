@@ -347,8 +347,9 @@ Progress:
     `get_team_guidance` never fill their caches in production.
   - `SessionProcessor::announce_instruction_files` (#38) and
     `history::detect_incomplete_file_task` are never called.
-  - `AgentManager::cancel_all` (cancel a parent's child tasks) and
-    `SnapshotRepo::forget_turn` (drop a turn's git ref) are never called.
+  - `SnapshotRepo::forget_turn` (drop a turn's git ref) is never called.
+    (`AgentManager::cancel_all` is in use: workflows call it through
+    `cancel_tree`.)
 
 ## Execution order and verification
 
