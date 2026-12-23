@@ -75,14 +75,20 @@ pub(super) fn new(name: &str, working_dir: &Path) -> Result<WorkflowFile, Workfl
     let path = dir.join(format!("{name}.json"));
     // Not `exists`, which does not see a link that leads nowhere.
     match path.symlink_metadata() {
-        Ok(_) => Err(refused(&path, "already exists")),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(WorkflowFile {
-            name: name.to_owned(),
-            path,
-            scope: Scope::Project,
-        }),
-        Err(e) => Err(cannot_read(&path, e)),
+        Ok(_) => return Err(refused(&path, "already exists")),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(cannot_read(&path, e)),
     }
+    // Say now what a save would refuse, before there is work to lose. Without
+    // a project folder there is no link to look at.
+    if dir.ancestors().nth(2).is_some_and(Path::exists) {
+        check_project_folder(&path, &dir)?;
+    }
+    Ok(WorkflowFile {
+        name: name.to_owned(),
+        path,
+        scope: Scope::Project,
+    })
 }
 
 /// See [`super::WorkflowService::load_file`].
@@ -100,7 +106,7 @@ pub(super) fn load(
         }
         Err(e) => return Err(e),
     };
-    if path != file.path {
+    if !is_same_path(&path, &file.path) {
         return Err(WorkflowError::Refused(format!(
             "`{}` would run {} instead of {}",
             file.name,
@@ -113,6 +119,11 @@ pub(super) fn load(
         return Err(refused(&path, "has changed on disk"));
     }
     parse_and_check(&file.name, &path, text.to_owned(), working_dir, config)
+}
+
+/// Whether both paths lead to one file, however they are spelled.
+fn is_same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Save `text` as `file`, but only over what the person has seen.
@@ -140,12 +151,17 @@ pub(super) fn load(
 ///
 /// # Errors
 ///
-/// [`WorkflowError::Refused`], with nothing written, when the file is
-/// read-only, not a regular file, a link that leaves the workflows folder or
-/// leads nowhere, or in a project's workflows folder that itself leads out of
-/// the project. Also when `expected` is the readable form of a file that is not
-/// valid UTF-8, because the person cannot have seen what would be lost, and
-/// when writing fails. [`WorkflowError::Io`] when the file cannot be read.
+/// [`WorkflowError::Refused`], with nothing written, when:
+///
+/// * the file is read-only or not a regular file;
+/// * it is a link that leads nowhere or out of its workflows folder, or any
+///   link when the project's workflows folder is itself reached through one;
+/// * the project's workflows folder leads out of the project;
+/// * `expected` is the readable form of a file that is not valid UTF-8, because
+///   the person cannot have seen what would be lost;
+/// * writing fails.
+///
+/// [`WorkflowError::Io`] when the file cannot be read.
 pub fn save_file(
     file: &WorkflowFile,
     text: &str,
@@ -157,6 +173,14 @@ pub fn save_file(
         .ok_or_else(|| refused(path, "is not in a workflows folder"))?;
     if file.scope == Scope::Project {
         check_project_folder(path, dir)?;
+        // Either link alone stays where it belongs, but together they reach
+        // any file of the project: `workflows -> ..`, `demo.json -> .git/config`.
+        let linked_folder = dir.ancestors().take(2).any(Path::is_symlink);
+        if linked_folder && path.is_symlink() {
+            let why = "is a link in a workflows folder that is itself reached through a link, \
+                       so it is not changed";
+            return Err(refused(path, why));
+        }
     }
     let expected = match expected {
         Expected::Absent => {

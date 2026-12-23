@@ -492,6 +492,103 @@ fn linked_workflows_folder_inside_the_project_is_used() {
     assert_eq!(read(&target), "mine");
 }
 
+#[cfg(unix)]
+#[test]
+fn file_link_in_a_linked_workflows_folder_is_refused() {
+    let w = World::new();
+    let config = write(&w.project.path().join(".git"), "config", "old");
+    let codemason = w.project.path().join(".codemason");
+    let link = w.dir().join("demo.json");
+    let refuse = || {
+        assert_eq!(read(&link), "old", "the links lead to the file");
+        for expected in [text("old"), Expected::Absent] {
+            let result = save_file(&project_file(&link), "mine", &expected);
+            assert_refused(result, &link, "itself reached through a link");
+        }
+        assert_eq!(read(&config), "old");
+    };
+
+    // Each link alone stays in the project, together they reach any file.
+    std::fs::remove_dir(w.dir()).expect("remove");
+    std::os::unix::fs::symlink("..", w.dir()).expect("link folder");
+    let demo = w.project.path().join("demo.json");
+    std::os::unix::fs::symlink(".git/config", &demo).expect("link file");
+    refuse();
+
+    // The same with the folder above as the link.
+    std::fs::remove_dir_all(&codemason).expect("remove");
+    let shared = w.project.path().join("shared");
+    std::fs::create_dir(&shared).expect("folder");
+    std::os::unix::fs::symlink("..", shared.join("workflows")).expect("link folder");
+    std::os::unix::fs::symlink("shared", &codemason).expect("link folder");
+    refuse();
+    std::fs::remove_file(shared.join("workflows")).expect("remove link");
+    std::fs::create_dir(shared.join("workflows")).expect("folder");
+    let real = write(&shared.join("workflows"), "real.json", "old");
+    std::os::unix::fs::symlink("real.json", &link).expect("link file");
+    refuse();
+    assert_eq!(read(&real), "old");
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_user_folder_may_hold_file_links() {
+    let w = World::new();
+    let dotfiles = w.xdg.path().join("dotfiles");
+    let target = write(&dotfiles, "real.json", "old");
+    std::os::unix::fs::symlink("real.json", dotfiles.join("demo.json")).expect("link file");
+    std::fs::create_dir_all(w.user_dir().parent().unwrap()).expect("folder");
+    std::os::unix::fs::symlink(&dotfiles, w.user_dir()).expect("link folder");
+
+    let (file, opened) = w.service.open_file("demo").expect("opens");
+    assert_eq!(file.scope, Scope::User);
+    let saved = save_file(&file, "mine", &Expected::Text(opened)).expect("saves");
+    assert_eq!(saved, Saved::Written);
+    assert_eq!(read(&target), "mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn new_refuses_a_folder_that_save_would_refuse() {
+    let w = World::new();
+    let outside = crate::test_temp_dir().expect("outside");
+    std::fs::remove_dir(w.dir()).expect("remove");
+    let path = w.dir().join("demo.json");
+    std::os::unix::fs::symlink(outside.path(), w.dir()).expect("link");
+    let new = w.service.new_file("demo").expect_err("refused").to_string();
+    let save = save_file(&project_file(&path), "mine", &Expected::Absent);
+    assert!(new.contains("outside"), "got {new}");
+    assert_eq!(new, save.expect_err("refused").to_string());
+    assert_eq!(names(outside.path()), Vec::<String>::new());
+}
+
+#[test]
+fn open_and_save_keeps_every_byte() {
+    let w = World::new();
+    let json = workflow_json("demo", "general").replace('\n', "\r\n");
+    let bytes = format!("\u{feff}{json}\r\n").into_bytes();
+    assert!(bytes.starts_with(b"\xef\xbb\xbf{") && json.contains("\r\n"));
+    let path = write(&w.dir(), "demo.json", &bytes);
+    let (file, opened) = w.service.open_file("demo").expect("opens");
+    let saved = save_file(&file, &opened, &text(&opened)).expect("saves");
+    assert_eq!(saved, Saved::Written);
+    assert_eq!(std::fs::read(&path).expect("read"), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn load_file_accepts_another_spelling_of_the_path() {
+    let w = World::new();
+    let source = workflow_json("demo", "general");
+    write(&w.dir(), "demo.json", &source);
+    let (file, _) = w.service.open_file("demo").expect("opens");
+    let alias = w.xdg.path().join("alias");
+    std::os::unix::fs::symlink(w.project.path(), &alias).expect("link");
+    let through_alias = service(&alias, Config::default());
+    let loaded = through_alias.load_file(&file, &source).expect("same file");
+    assert_eq!(loaded.source, source);
+}
+
 #[test]
 fn load_file_refuses_other_text_and_a_shadowed_file() {
     let w = World::new();
@@ -583,6 +680,39 @@ fn agent_names_are_those_that_exist() {
     for name in &names {
         assert!(
             codemason_agent::agent::agent_exists(name, &config, w.project.path()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn is_agent_name_agrees_with_agent_exists() {
+    let mut config = Config::default();
+    config.agent.insert("configured".into(), Default::default());
+    let w = World::with_config(config.clone());
+    let agents = w.project.path().join(".codemason").join("agents");
+    let profile = |name: &str| format!("---\nname: {name}\ndescription: Test\n---\nDo it.\n");
+    write(&agents, "mine.md", profile("mine"));
+    write(&agents, "general.md", profile("general"));
+
+    let names = w.service.agent_names();
+    for (name, known) in [
+        ("general", true),
+        ("configured", true),
+        ("mine", true),
+        ("custom:mine", true),
+        // Built-in, with and without a custom agent of the same name.
+        ("custom:general", true),
+        ("custom:explore", false),
+        ("unknown", false),
+        ("custom:unknown", false),
+        ("custom:custom:general", false),
+    ] {
+        let exists = codemason_agent::agent::agent_exists(name, &config, w.project.path());
+        assert_eq!(exists, known, "agent_exists: {name}");
+        assert_eq!(
+            WorkflowService::is_agent_name(&names, name),
+            known,
             "{name}"
         );
     }

@@ -231,7 +231,8 @@ impl WorkflowService {
     /// # Errors
     ///
     /// [`WorkflowError::InvalidName`], or [`WorkflowError::Refused`] when the
-    /// name is used there. A user file of that name is no obstacle.
+    /// name is used there or a save would refuse the folder. A user file of
+    /// that name is no obstacle.
     pub fn new_file(&self, name: &str) -> Result<WorkflowFile, WorkflowError> {
         files::new(name, &self.working_dir)
     }
@@ -260,8 +261,8 @@ impl WorkflowService {
     /// The names a role can use as its agent, sorted: built-in, configured and
     /// custom. A custom agent named like a built-in one is `custom:<name>`.
     ///
-    /// [`crate::agent::agent_exists`] accepts each of them. It also accepts
-    /// `custom:<name>` for every other custom agent, which is not listed twice.
+    /// Ask [`Self::is_agent_name`] whether a name is one of them: a role can also
+    /// write `custom:<name>` for any other custom agent, which is not listed twice.
     pub fn agent_names(&self) -> Vec<String> {
         let config = self.processor.load_config_cached();
         let (agents, _) = crate::agent::load_all_agents(&self.working_dir);
@@ -271,6 +272,26 @@ impl WorkflowService {
             .chain(config.agent.keys().cloned())
             .collect();
         names.into_iter().collect()
+    }
+
+    /// Whether a role can use `name` as its agent, given the `names` from
+    /// [`Self::agent_names`]. For [`super::check`], without I/O.
+    ///
+    /// Answers as [`crate::agent::agent_exists`], with one exception: the list
+    /// does not say which names are only configured, so `custom:<name>` is
+    /// accepted for those too. [`Self::load_file`] still refuses it.
+    pub fn is_agent_name(names: &[String], name: &str) -> bool {
+        let listed = |name: &str| names.iter().any(|n| n == name);
+        // `custom:` in front of a built-in name means a custom agent of that
+        // name, which is listed in that form.
+        listed(name)
+            || name.strip_prefix("custom:").is_some_and(|custom| {
+                !custom.starts_with("custom:")
+                    && !crate::agent::builtin_agents()
+                        .iter()
+                        .any(|a| a.name == custom)
+                    && listed(custom)
+            })
     }
 
     /// Start a run.

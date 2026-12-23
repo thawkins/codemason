@@ -1,11 +1,10 @@
 //! Running multi-agent workflows.
 //!
 //! [`discovery`] finds and checks workflow files, [`files`] opens and saves
-//! one, [`steps`] runs one step, the
-//! runner advances one run, [`service`] is what frontends use and [`render`]
-//! turns its answers into text. Dependencies:
-//! `codemason-workflow` (format and rules), `codemason-config` (folders),
-//! `codemason-storage` (run records).
+//! one, [`steps`] runs one step, the runner advances one run, [`service`] is
+//! what frontends use and [`render`] turns its answers into text.
+//! Dependencies: `codemason-workflow` (format and rules), `codemason-config`
+//! (folders), `codemason-storage` (run records).
 
 pub mod discovery;
 pub mod files;
