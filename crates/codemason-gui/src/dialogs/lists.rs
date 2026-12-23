@@ -27,6 +27,7 @@ use super::pickers::entry_list_with;
 use super::{action_row, material_hint, material_modal_closable, plain, send_key};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::ButtonKind;
+use crate::material::feedback::error_banner;
 use crate::metrics::space;
 use crate::palette::palette_for;
 
@@ -305,6 +306,7 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
         .get(state.cursor)
         .is_some_and(|row| row.is_selectable());
     let cursor = state.cursor;
+    let warning = state.warning.clone();
     let title = backend_title(active_kind);
     let palette = palette_for(app, ctx);
     let mut clicked = None;
@@ -316,6 +318,10 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
         WIDTH,
         CLOSE,
         |ui| {
+            if let Some(warning) = &warning {
+                error_banner(ui, &palette, warning, |_| {});
+                ui.add_space(space::MD);
+            }
             clicked = entry_list_with(
                 ui,
                 &palette,

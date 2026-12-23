@@ -276,6 +276,32 @@ async fn test_run_startup_removes_stale_pasted_image_files() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_run_startup_warns_about_an_unknown_execution_backend() {
+    let env = scratch_env("backend");
+    std::fs::write(
+        env.dir.join("config/codemason/codemason.json"),
+        r#"{"connectors":{"enabled":false},"execution_backend":"dockerr"}"#,
+    )
+    .expect("scratch config");
+    let mut app = offline_app();
+
+    app.run_startup(
+        &StartupSession::New,
+        Vec::new(),
+        codemason_agent::StartupTimings::new(),
+    )
+    .await;
+
+    // `[warn]` keeps the line up until the setting is fixed.
+    assert!(
+        app.status.starts_with("[warn] execution_backend `dockerr`"),
+        "{}",
+        app.status
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
 async fn test_startup_services_prefetch_the_store_indexes() {
     let _env = scratch_env("prefetch");
     let mut app = offline_app();

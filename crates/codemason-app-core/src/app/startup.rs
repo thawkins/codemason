@@ -232,7 +232,16 @@ impl super::App {
 
         timings.finish(); // Freeze the wall-clock total so /startup stays stable.
         self.startup_timings = Some(timings);
-        self.status = "ready".to_string();
+        // A mistyped backend runs tools on the host, so say it where the user
+        // looks; a `[warn]` line does not expire.
+        self.status = self
+            .session_processor
+            .load_config_for(&self.cwd_path)
+            .unknown_execution_backend_warning()
+            .map_or_else(
+                || "ready".to_string(),
+                |warning| format!("[warn] {warning}"),
+            );
     }
 
     /// Whether a default provider/model has been configured.

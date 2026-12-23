@@ -88,6 +88,10 @@
 
 ### Fixed
 
+- `execution_backend` accepts the id of a `backends` entry, as the docs said.
+  Such a config used to run tools on the host instead of in that sandbox, with
+  no warning. A value that matches nothing still runs them on the host, but now
+  warns at startup and in the `/backend` panel, and `/backend local` replaces it.
 - No automation scheduler runs when the config has no `automation` block. The app
   and `cdmn serve` used to start one that checked an empty list every 30
   seconds. The docs now agree on the switch: a block that is present is on

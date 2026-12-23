@@ -204,6 +204,7 @@ fn test_backend_panel_renders_and_down_moves_the_cursor() {
                 backend_row("docker", "docker", false),
             ],
             cursor: 0,
+            warning: None,
         });
     });
     harness.run();
@@ -236,6 +237,19 @@ fn test_backend_panel_renders_and_down_moves_the_cursor() {
     harness.get_by_label(CLOSE).click();
     harness.run();
     assert!(harness.state().app().backend_panel.is_none());
+}
+
+#[test]
+fn test_backend_panel_shows_its_warning() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.backend_panel = Some(BackendPanelState {
+            rows: vec![backend_row("local", "local", true)],
+            cursor: 0,
+            warning: Some("execution_backend `dockerr` is not usable".to_string()),
+        });
+    });
+    harness.run();
+    harness.get_by_role_and_label(Role::Alert, "execution_backend `dockerr` is not usable");
 }
 
 #[test]

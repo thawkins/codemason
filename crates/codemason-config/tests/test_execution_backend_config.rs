@@ -390,3 +390,72 @@ fn acp_overlay_is_stripped_from_the_project_leg() {
         "the project overlay's default_agent must not apply"
     );
 }
+
+/// Two containers and an entry whose own kind is mistyped.
+const REGISTERED: &str = r#""backends": [
+    { "id": "box", "kind": "podman", "image": "img:1" },
+    { "id": "sandbox", "kind": "podman", "image": "img:2" },
+    { "id": "broken", "kind": "dockerr" }
+]"#;
+
+fn with_registered(value: &str) -> Config {
+    serde_json::from_str(&format!(
+        r#"{{ "execution_backend": {value}, {REGISTERED} }}"#
+    ))
+    .expect("parse config")
+}
+
+#[test]
+fn registered_id_resolves_to_its_own_entry() {
+    // As a string and as an object without a `kind`; `sandbox` is the second
+    // podman entry, so a lookup by kind alone would pick the wrong image.
+    for value in [r#""sandbox""#, r#"" Sandbox ""#, r#"{ "id": "sandbox" }"#] {
+        let config = with_registered(value);
+        assert_eq!(
+            config.effective_execution_backend(),
+            ExecutionBackendKind::Podman,
+            "{value}"
+        );
+        let entry = config.effective_backend_config().expect("entry");
+        assert_eq!(entry.image.as_deref(), Some("img:2"), "{value}");
+        assert!(!config.has_unknown_execution_backend(), "{value}");
+        assert_eq!(config.unknown_execution_backend_warning(), None, "{value}");
+    }
+}
+
+#[test]
+fn kind_label_wins_over_an_entry_with_that_id() {
+    let config: Config = serde_json::from_str(
+        r#"{ "execution_backend": "docker",
+             "backends": [ { "id": "docker", "kind": "podman" } ] }"#,
+    )
+    .expect("parse config");
+    assert_eq!(
+        config.effective_execution_backend(),
+        ExecutionBackendKind::Docker
+    );
+}
+
+#[test]
+fn unusable_values_resolve_to_local_and_warn_by_name() {
+    for (value, name) in [
+        (r#""dockerr""#, "dockerr"),
+        (r#""broken""#, "broken"),
+        (r#"{ "id": "mystery" }"#, "mystery"),
+        (r#"{ "id": "sandbox", "kind": "podmann" }"#, "podmann"),
+    ] {
+        let config = with_registered(value);
+        assert_eq!(
+            config.effective_execution_backend(),
+            ExecutionBackendKind::Local,
+            "{value}"
+        );
+        assert!(config.has_unknown_execution_backend(), "{value}");
+        let warning = config
+            .unknown_execution_backend_warning()
+            .expect("an unusable value warns");
+        assert!(warning.contains(&format!("`{name}`")), "{warning}");
+        assert!(warning.contains("host"), "{warning}");
+    }
+    assert_eq!(Config::default().unknown_execution_backend_warning(), None);
+}

@@ -74,6 +74,10 @@ config (or the explicit `--config <file>`), never into a project-local
 `.codemason/codemason.json`, which may not set `execution_backend` or `backends`. The per-turn config cache is invalidated so the next turn
 resolves and dispatches through the new backend.
 
+If `execution_backend` holds a value that is neither a kind nor the id of a
+`backends` entry, tools run on the host and the panel shows a warning above the
+rows. Any successful switch, `/backend local` included, replaces the value.
+
 A descriptor-free kind switch (`/backend docker`) writes the bare label. To carry
 an image, workspace, URL, or key, declare a full descriptor in the `backends`
 array (or as an inline `execution_backend` object) and select it with
