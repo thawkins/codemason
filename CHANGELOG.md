@@ -49,6 +49,11 @@
   shorter than the time between runs.
 - Research: `/research export <name> --update` (and `cdmn research export`)
   exports a tracker's newest newsletter to `export/UPDATE-<edition>.<ext>`.
+- Research: every finding in a report has a "Source support" line under its
+  heading, with a score out of 10 for how well its web pages back it and the
+  independent sites behind it by type. Code computes the score. The model only
+  sorts the sites that no rule covers, in one request per run, from their names
+  and page titles. The References Index lists the type of each site.
 
 ### Changed
 

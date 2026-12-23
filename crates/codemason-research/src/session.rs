@@ -30,6 +30,7 @@ use crate::run_manifest::RunStep;
 use crate::source::Source;
 use crate::source_age::AgeWindow;
 use crate::source_vault::SourceVault;
+use crate::support::SupportInputs;
 use crate::tier_router::{TierRouter, TierRouterObserver, TierRouterToSessionObserver};
 use crate::web_gatherer::{
     ExclusionReason, FetchFailureKind, GatherEvent, GatherObserver, WebGatherer,
@@ -711,6 +712,8 @@ pub(crate) struct AssembleInput<'a> {
     pub output_format: OutputFormat,
     /// Optional pre-rendered comparison table.
     pub comparison_table: Option<String>,
+    /// What the source support lines of the findings are made from.
+    pub support: SupportInputs,
     /// Whether to emit the self-evaluation scorecard.
     pub evaluate: bool,
     /// Recorded invocation for frontmatter replay.
@@ -900,6 +903,7 @@ impl ResearchSession {
             queries,
             output_format,
             comparison_table,
+            support,
             evaluate,
             invocation,
             url_cloak,
@@ -1000,6 +1004,7 @@ impl ResearchSession {
             evaluation_scorecard,
             provider_stats: None,
             time_span: time_span.map(|window| window.describe()),
+            support,
         };
 
         let final_title = if llm_produced && !doc.summary.trim().is_empty() {
@@ -1526,7 +1531,8 @@ impl ResearchSession {
         // Concept extraction reads only the gathered sources, so it runs
         // alongside synthesis instead of after it (R-15): the two LLM round
         // trips overlap rather than add up.
-        let (mut synth, concepts_section) = tokio::join!(
+        // The sorting of the sites needs no more than their titles.
+        let (mut synth, concepts_section, support) = tokio::join!(
             self.run_synthesize_step(
                 config,
                 &observer,
@@ -1541,7 +1547,14 @@ impl ResearchSession {
                 &observer,
                 config.analysis.max_concepts,
             ),
+            self.support_inputs(
+                config,
+                &observer,
+                &state.sources,
+                artifacts.contradiction_graph.is_some(),
+            ),
         );
+        let support = support?;
         Self::critique_and_patch(
             &observer,
             &state.topic,
@@ -1579,6 +1592,7 @@ impl ResearchSession {
             template_body,
             stored_invocation,
         );
+        doc.support = support;
         // FR-008: the tiered pipeline honours `--evaluate` too, using the same
         // scorecard block the supervisor/competitive path applies.
         doc.evaluation_scorecard = Self::evaluate_document(

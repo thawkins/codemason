@@ -26,6 +26,7 @@ fn sample_item() -> ResearchItem {
 fn base_document() -> ResearchDocument {
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: "Summary.".into(),
         findings: Vec::new(),

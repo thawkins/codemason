@@ -45,6 +45,7 @@ fn doc_with_findings() -> ResearchDocument {
     ];
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "Three findings with a dependency graph.".to_string(),
         findings,

@@ -783,7 +783,12 @@ impl ResearchManager {
                 self.suggest_closest(name.as_str()).await,
             ));
         }
-        let assembled = assemble_document(doc);
+        // Assembly reads every cited page to score the findings, which would
+        // hold up the other tasks of an async worker.
+        let owned = doc.clone();
+        let assembled = tokio::task::spawn_blocking(move || assemble_document(&owned))
+            .await
+            .map_err(|e| ResearchError::Io(std::io::Error::other(e).into()))?;
         // Named for the day of the run, not for the day the item was created.
         self.write_files(&doc.item, &assembled, Utc::now()).await?;
         Ok(assembled)
@@ -2004,6 +2009,7 @@ pub fn render_document_for(
     }
     let doc = ResearchDocument {
         time_span: None,
+        support: crate::SupportInputs::default(),
         item,
         summary: summary.to_string(),
         findings: Vec::new(),

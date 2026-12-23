@@ -109,7 +109,8 @@ A typical report (`RESEARCH-<YYYY-MM-DD>.md`) contains:
 - Executive summary
 - Top implications
 - Open questions
-- Findings (with inline `[#N]` citations)
+- Findings (with inline `[#N]` citations and a [source support](#source-support)
+  line each)
 - Findings relationship diagram
 - Cross-references to local files and specs
 - Contradiction graph (full/dissertation tier)
@@ -486,6 +487,35 @@ unbounded, matching the `0 disables the cap` convention used elsewhere.
 /research create brief "Vector databases" --max-concepts 3 --max-findings 10
 /research create exhaustive "Multi-agent orchestration" --max-concepts 0 --max-findings 0
 ```
+
+<a id="source-support"></a>
+**Source support.** Under its heading, every finding has a line that says how
+well the web pages it cites back it:
+
+```text
+**Source support: 8/10.** 4 independent sites: 1 government, 2 news, 1 company. No conflicting source found.
+```
+
+The score measures the backing, not whether the finding is true. Code computes
+it, so the same pages and site types always give the same score:
+
+- Only pages that cover the finding count. Pages of one site count once, and so
+  do pages with nearly the same text, such as a press release that several
+  sites carry.
+- Government, academic and standards sites weigh the most, then news and
+  specialist sites, then companies. Blogs, forums and unknown sites weigh the
+  least. One blog gives 1, one government site 5, three news sites 7.
+- A source that says the opposite of the finding takes off 2, but never below 1.
+  The line mentions conflicts only when the run looked for contradictions.
+- A finding without such a page has no score. The line then says
+  `Project files only.` or `No cited web page covers this finding.`
+
+Rules settle the type of clear sites, such as `.gov`, `.gov.uk` and `.edu`. The
+model sorts the rest in one request per run, from the site names and page titles
+only. The `Site type` column of the References Index shows every site's type, so
+you can check them. If that request fails, the remaining sites count as
+unknown and the report says so, under Data Quality & Consistency or, in formats
+without that section, above the findings.
 
 **Cloaking source URLs.** Pass `--url-cloak` to write the report's source
 URLs as defanged plain text instead of clickable links. The transformation

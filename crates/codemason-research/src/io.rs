@@ -35,7 +35,9 @@
 
 use crate::research_name::ResearchName;
 use crate::source::Source;
+use crate::support::{SiteType, type_of};
 use chrono::{DateTime, Utc};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -553,28 +555,36 @@ impl ResearchIo {
         captured_at: DateTime<Utc>,
         cloak_urls: bool,
     ) -> String {
-        Self::references_index_table(sources, captured_at, cloak_urls, &sanitize_inline)
+        Self::references_index_table(sources, captured_at, cloak_urls, &sanitize_inline, None)
     }
 
     /// [`Self::render_references_index_table`] with `text` making what a page
-    /// says of itself, its title and author, safe for a cell.
+    /// says of itself, its title and author, safe for a cell. With
+    /// `site_types`, a last column gives the type of each web page's site (see
+    /// [`crate::support::type_of`]).
     pub(crate) fn references_index_table(
         sources: &[Source],
         captured_at: DateTime<Utc>,
         cloak_urls: bool,
         text: &dyn Fn(&str) -> String,
+        site_types: Option<&BTreeMap<String, SiteType>>,
     ) -> String {
+        let (head, rule, none) = if site_types.is_some() {
+            (" Site type |", "-----------|", " - |")
+        } else {
+            ("", "", "")
+        };
         if sources.is_empty() {
             return format!(
-                "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |\n\
-                            |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|\n\
-                            | 1 | other | - | - | - | No sources captured | - | - | (no gathering run) | - | - | {} |\n",
+                "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |{head}\n\
+                            |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|{rule}\n\
+                            | 1 | other | - | - | - | No sources captured | - | - | (no gathering run) | - | - | {} |{none}\n",
                 captured_at.to_rfc3339()
             );
         }
-        let mut out = String::from(
-            "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |\n\
-             |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|\n",
+        let mut out = format!(
+            "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |{head}\n\
+             |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|{rule}\n",
         );
         for (idx, source) in sources.iter().enumerate() {
             let n = idx + 1;
@@ -616,10 +626,22 @@ impl ResearchIo {
                 _ => ("-".to_string(), "-".to_string()),
             };
             let captured = source.captured_at().to_rfc3339();
+            let site_type = match (site_types, source) {
+                (None, _) => String::new(),
+                (Some(types), Source::Web { url, .. }) => {
+                    format!(
+                        " {} |",
+                        type_of(types, &crate::recipe::evidence::site_of(url)).label()
+                    )
+                }
+                (Some(_), Source::Local { .. } | Source::Spec { .. } | Source::Other { .. }) => {
+                    " - |".to_string()
+                }
+            };
             let _ = writeln!(
                 // INTENTIONAL: write to a String buffer is infallible
                 out,
-                "| {n} | {kind} | {media} | {language} | {path} | {title} | {author} | {published} | {relevance} | {search_tool} | {search_engine} | {captured} |"
+                "| {n} | {kind} | {media} | {language} | {path} | {title} | {author} | {published} | {relevance} | {search_tool} | {search_engine} | {captured} |{site_type}"
             );
         }
         out

@@ -16,9 +16,10 @@ fn sample_item() -> ResearchItem {
 }
 
 /// Build a [`ResearchDocument`] with controlled fields.
-const fn sample_doc(item: ResearchItem) -> ResearchDocument {
+fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: String::new(),
         findings: Vec::new(),

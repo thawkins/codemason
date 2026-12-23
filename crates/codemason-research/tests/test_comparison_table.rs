@@ -36,6 +36,7 @@ fn comparison_doc(table: Option<&str>) -> ResearchDocument {
     });
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "A and B were compared.".into(),
         findings: vec!["A is faster than B [#1].".into()],

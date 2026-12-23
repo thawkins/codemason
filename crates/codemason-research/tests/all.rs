@@ -248,6 +248,8 @@ mod test_session_fallback;
 mod test_session_topic;
 #[path = "test_session_topic_extra.rs"]
 mod test_session_topic_extra;
+#[path = "test_source_support.rs"]
+mod test_source_support;
 #[path = "test_source_vault.rs"]
 mod test_source_vault;
 mod test_synthesis_budget;

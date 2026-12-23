@@ -57,6 +57,7 @@ fn newsletter_doc() -> ResearchDocument {
     });
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "The sources agree that A is fast [#1].".into(),
         findings: vec![

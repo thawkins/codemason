@@ -20,6 +20,7 @@ fn sample_item() -> ResearchItem {
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: String::new(),
         findings: Vec::new(),
@@ -82,6 +83,7 @@ fn assemble_document_strips_control_chars_from_title_and_topic() {
 fn assemble_document_strips_control_chars_from_summary() {
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: "Summary with \x01 control \x02 chars".to_string(),
         findings: Vec::new(),
@@ -123,6 +125,7 @@ fn assemble_document_strips_control_chars_from_summary() {
 fn assemble_document_strips_control_chars_from_findings() {
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: vec!["Finding with \x01 ctrl \x02 chars".to_string()],
@@ -164,6 +167,7 @@ fn assemble_document_strips_control_chars_from_findings() {
 fn assemble_document_strips_control_chars_from_cross_references() {
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: Vec::new(),
@@ -208,6 +212,7 @@ fn assemble_document_strips_control_chars_from_cross_references() {
 fn assemble_document_strips_control_chars_from_open_questions() {
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: Vec::new(),
@@ -249,6 +254,7 @@ fn assemble_document_strips_control_chars_from_open_questions() {
 fn assemble_document_strips_control_chars_from_decomposed_queries() {
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: Vec::new(),
@@ -291,6 +297,7 @@ fn assemble_document_strips_control_chars_from_decomposed_queries() {
 fn assemble_document_strips_control_chars_in_imrad_layout() {
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: "Abstract\x01 with ctrl".to_string(),
         findings: vec!["Finding\x02 with ctrl".to_string()],

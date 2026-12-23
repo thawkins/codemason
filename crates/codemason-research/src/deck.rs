@@ -1952,6 +1952,8 @@ fn make_finding_item(block: &str) -> Option<DeckItem> {
     // `### **Finding N** - <headline>`: keep the headline for the slide, and
     // fall back to the observation-derived headline the report itself would use.
     let (heading, rest) = block.split_once('\n').unwrap_or((block, ""));
+    // The score of the sources is no part of what the finding says.
+    let rest = &crate::support::without_support_lines(rest);
     let headline = strip_finding_number(heading);
     let headline = if normalise_name(&headline).is_empty() {
         let body = rest.trim();

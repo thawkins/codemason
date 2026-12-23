@@ -155,7 +155,7 @@ impl ResearchSession {
         // tiered path, so the researchers' gathered sources still ship.
         // Concept extraction reads only the merged sources, so it runs
         // alongside synthesis rather than after it (R-15).
-        let (synthesized, concepts_section) = tokio::join!(
+        let (synthesized, concepts_section, support) = tokio::join!(
             self.synthesize(&name, topic, &merged_sources, brief, &final_engine),
             self.extract_concepts_section(
                 &name,
@@ -163,7 +163,10 @@ impl ResearchSession {
                 &observer,
                 config.analysis.max_concepts,
             ),
+            // This path does not look for contradictions.
+            self.support_inputs(config, &observer, &merged_sources, false),
         );
+        let support = support?;
         let has_llm_engine = !final_engine.is_noop_marker();
         let (analysis, synth_outcome, synth_detail) = match synthesized {
             // When no LLM engine is wired in (NoopAnalysisEngine), the default
@@ -222,6 +225,7 @@ impl ResearchSession {
                 time_span: age_window,
                 output_format: config.output.output_format,
                 comparison_table,
+                support,
                 evaluate: config.evaluate,
                 invocation: config.invocation.clone(),
                 url_cloak: config.output.url_cloak,

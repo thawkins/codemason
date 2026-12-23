@@ -28,6 +28,7 @@ fn doc_with_template(template_body: Option<&str>) -> ResearchDocument {
         .to_string();
     ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "Template-merge summary.".to_string(),
         findings: vec![finding],

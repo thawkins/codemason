@@ -101,6 +101,7 @@ fn merged_chunk_results_produce_valid_diagram_and_cross_references() {
     let item = ResearchItem::new(name, "E-004 Diagram Check", "Milestone E-004");
     let doc = ResearchDocument {
         time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: if merged.summary.is_empty() {
             "Merged summary.".to_string()

@@ -16,6 +16,7 @@ fn sample_item() -> ResearchItem {
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
         time_span: None,
+        support: crate::SupportInputs::default(),
         item,
         summary: String::new(),
         findings: Vec::new(),
@@ -366,7 +367,9 @@ fn assemble_document_splits_run_on_finding_into_paragraphs() {
     assert!(
         finding
             .trim_start()
-            .starts_with("**Observation:**\nobs\n\n**Analysis:**\nanalysis"),
+            .starts_with(
+                "**Source support:** No cited web page covers this finding.\n\n**Observation:**\nobs\n\n**Analysis:**\nanalysis"
+            ),
         "label and its body should be on separate lines: {finding}"
     );
 }
@@ -384,10 +387,10 @@ fn assemble_document_emits_one_finding_block_per_entry() {
     ];
     let assembled = assemble_document(&doc);
     assert!(assembled.body.contains(
-        "### **Finding 1** - Observation summary\n\n**Observation:**\nfirst observation"
+        "### **Finding 1** - Observation summary\n\n**Source support:** No cited web page covers this finding.\n\n**Observation:**\nfirst observation"
     ));
     assert!(assembled.body.contains(
-        "### **Finding 2** - Observation summary\n\n**Observation:**\nsecond observation"
+        "### **Finding 2** - Observation summary\n\n**Source support:** No cited web page covers this finding.\n\n**Observation:**\nsecond observation"
     ));
     assert!(assembled.body.contains("Related to Finding 1."));
     assert!(

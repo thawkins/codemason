@@ -27,6 +27,7 @@ use crate::research_name::ResearchName;
 use crate::run_config::OutputFormat;
 use crate::run_manifest::RunStep;
 use crate::source::Source;
+use crate::support::{SitePage, SupportInputs, site_types};
 use crate::tier_router::{TierRouter, TierRouterToSessionObserver};
 use std::sync::Arc;
 
@@ -386,6 +387,43 @@ impl ResearchSession {
             polish_result: PolishResult::empty(),
             readability_audit: ReadabilityAudit::empty(),
         }
+    }
+
+    /// Sort the sites of `sources` by type, for the source support lines of the
+    /// report. The run's model is asked at most once.
+    ///
+    /// # Arguments
+    /// * `config` - supplies the contradiction dimensions.
+    /// * `observer` - shows the ask on the progress card.
+    /// * `sources` - the sources that the report cites.
+    /// * `contradictions` - whether the run looked for contradictions.
+    ///
+    /// # Errors
+    /// [`crate::manager::ResearchError::Cancelled`] when the run was stopped. A failed ask is
+    /// a note in the result.
+    pub(super) async fn support_inputs(
+        &self,
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        sources: &[Source],
+        contradictions: bool,
+    ) -> crate::manager::Result<SupportInputs> {
+        let model = self.recipe_model(observer.clone()).ok(); // INTENTIONAL: the rules do without
+        let pages = SitePage::of_sources(sources);
+        let (site_types, note) = site_types(model.as_ref(), &pages).await;
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(crate::cancel::RunCancel::is_cancelled)
+        {
+            return Err(crate::manager::ResearchError::Cancelled);
+        }
+        Ok(SupportInputs {
+            site_types,
+            note,
+            contradictions: contradictions
+                .then(|| config.analysis.contradiction.clone().unwrap_or_default()),
+        })
     }
 
     /// Apply the optional `max_synthesis_sources` cap.
@@ -908,6 +946,8 @@ impl ResearchSession {
             evaluation_scorecard: None,
             provider_stats: None,
             time_span: state.age_window.map(|window| window.describe()),
+            // Set by the caller, which has the site types.
+            support: SupportInputs::default(),
         }
     }
 

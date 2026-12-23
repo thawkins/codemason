@@ -32,7 +32,7 @@
 
 use crate::contradiction::ContradictionGraph;
 use crate::digest::{EvidenceDigest, TripleDraft};
-use crate::io::{ResearchIo, cloak_url};
+use crate::io::{ResearchIo, cloak_url, sanitize_inline};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
 use crate::recipe::markdown::{page_text, web_address};
@@ -40,6 +40,7 @@ use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};
 use crate::status::ResearchStatus;
+use crate::support::{ReportSupport, SupportInputs, without_support_lines};
 use crate::synthesis::SynthesisAudit;
 use chrono::{Datelike, Utc};
 use regex::Regex;
@@ -82,6 +83,9 @@ pub struct ResearchDocument {
     /// The sentence stating the run's `--age` time span, printed directly
     /// under the topic. `None` without `--age`.
     pub time_span: Option<String>,
+    /// What the source support line of each finding, and the site types in the
+    /// references, are made from.
+    pub support: SupportInputs,
     /// The item this document belongs to.
     pub item: ResearchItem,
     /// Rendered under `## Executive Summary` in the report layout. In the
@@ -362,11 +366,7 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
         }
     }
 
-    let references = ResearchIo::render_references_index_table(
-        &doc.item.sources,
-        Utc::now(),
-        doc.item.url_cloak,
-    );
+    let references = references_table(doc);
     finish_document(
         &doc.item,
         &title,
@@ -399,10 +399,20 @@ pub fn assemble_recipe_document(item: &ResearchItem, body: &str, corpa: &str) ->
             *url = address;
         }
     }
-    let references = ResearchIo::references_index_table(&sources, Utc::now(), cloak, &|text| {
-        page_text(text, cloak)
-    });
+    let text = |text: &str| page_text(text, cloak);
+    let references = ResearchIo::references_index_table(&sources, Utc::now(), cloak, &text, None);
     finish_document(item, &title, body, corpa, &references)
+}
+
+/// The table of `doc`'s sources, with the type of each web site.
+fn references_table(doc: &ResearchDocument) -> String {
+    ResearchIo::references_index_table(
+        &doc.item.sources,
+        Utc::now(),
+        doc.item.url_cloak,
+        &sanitize_inline,
+        Some(&doc.support.site_types),
+    )
 }
 
 /// Put the frontmatter on `body`, and the companion around `corpa_body` and the
@@ -828,7 +838,11 @@ fn render_data_quality_summary(doc: &ResearchDocument) -> String {
     let has_reconcile = doc.cross_locus_reconcile.is_some();
     let has_audit = doc.synthesis_audit.is_some();
     if !(has_corpus || has_contradictions || has_tensions || has_reconcile || has_audit) {
-        return String::new();
+        // A run without quality data can still have something to say about its
+        // scores.
+        return doc.support.note.as_ref().map_or_else(String::new, |note| {
+            format!("**Key concerns:**\n- {note}\n\n")
+        });
     }
 
     let mut out = String::new();
@@ -1001,6 +1015,7 @@ fn render_data_quality_summary(doc: &ResearchDocument) -> String {
     {
         concerns.push(format!("Audit: {}", escape_pipe(audit.summary.trim())));
     }
+    concerns.extend(doc.support.note.clone());
 
     if !concerns.is_empty() {
         out.push_str("**Key concerns:**\n");
@@ -1417,8 +1432,9 @@ fn cited_date_span(doc: &ResearchDocument, cited: &[usize]) -> Option<(i32, i32,
 #[allow(clippy::redundant_pub_crate)]
 mod layout {
     use super::{
-        ResearchDocument, ResearchIo, Utc, escape_pipe, extract_headline, normalize_finding_labels,
-        render_finding_sources, render_search_engine_summary, strip_control_chars,
+        ReportSupport, ResearchDocument, escape_pipe, extract_headline, normalize_finding_labels,
+        references_table, render_finding_sources, render_search_engine_summary,
+        strip_control_chars, without_support_lines,
     };
 
     /// Heading prefix for a section at the given nesting level (`1` = `##`).
@@ -1495,10 +1511,23 @@ mod layout {
             return;
         }
         let cloak_urls = doc.item.url_cloak;
+        let mut support = ReportSupport::new(&doc.item.sources, &doc.support);
         for (idx, finding) in doc.findings.iter().enumerate() {
             let n = idx + 1;
-            let normalized = normalize_finding_labels(strip_control_chars(finding).trim());
+            let finding = without_support_lines(&strip_control_chars(finding));
+            // Again after the labels are normalised, which also removes tags
+            // that can hide such a line.
+            let normalized = without_support_lines(&normalize_finding_labels(finding.trim()));
+            let support_line = support.line(&normalized);
             let (headline, mut remainder) = extract_headline(&normalized, n);
+            // A heading is one line, and the support line goes under it.
+            let headline = match headline.split_once('\n') {
+                Some((first, rest)) => {
+                    remainder = format!("{}\n\n{remainder}", rest.trim());
+                    first.trim_end().to_string()
+                }
+                None => headline,
+            };
             if let Some(sources_list) =
                 render_finding_sources(&remainder, &doc.item.sources, cloak_urls)
             {
@@ -1506,7 +1535,7 @@ mod layout {
                 remainder.push_str(&sources_list);
             }
             body.push_str(&format!(
-                "\n### **Finding {n}** - {headline}\n\n{remainder}\n\n"
+                "\n### **Finding {n}** - {headline}\n\n{support_line}\n\n{remainder}\n\n"
             ));
         }
     }
@@ -1582,11 +1611,8 @@ mod layout {
 
     /// `References Index` block (shared verbatim; date captured at call time).
     pub(crate) fn push_references_index(body: &mut String, doc: &ResearchDocument) {
-        body.push_str(&ResearchIo::render_references_index(
-            &doc.item.sources,
-            Utc::now(),
-            doc.item.url_cloak,
-        ));
+        body.push_str("## References Index\n\n");
+        body.push_str(&references_table(doc));
     }
 }
 
@@ -1601,6 +1627,20 @@ fn push_time_span(body: &mut String, doc: &ResearchDocument) {
         body.push_str(line);
         body.push_str("\n\n");
     }
+}
+
+/// The note on the source support scores, in the layouts that have no Data
+/// Quality & Consistency section to list it in.
+fn push_support_note(body: &mut String, doc: &ResearchDocument) {
+    if let Some(note) = &doc.support.note {
+        body.push_str(&format!("_{note}_\n\n"));
+    }
+}
+
+/// The findings without any support line that the model wrote in them.
+fn shown_findings(doc: &ResearchDocument) -> Vec<String> {
+    let findings = doc.findings.iter();
+    findings.map(|text| without_support_lines(text)).collect()
 }
 
 /// Build the body of a legacy multi-section `RESEARCH.md` report.
@@ -1701,7 +1741,9 @@ fn assemble_report_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Findings\n\n");
     push_findings(&mut body, doc);
     // -- Findings Relationship Diagram (FR-001 / FR-002 / FR-012) ------------
-    body.push_str(&crate::diagram::render_findings_diagram(&doc.findings));
+    body.push_str(&crate::diagram::render_findings_diagram(&shown_findings(
+        doc,
+    )));
     // NOTE: the QA render sections (Contradiction Graph, Loci Analysis,
     // Depth Investigation, Cross-Locus Reconcile, Source Tensions,
     // Synthesis Audit, Corpus Critic) moved to the per-research CORPA.md
@@ -1783,10 +1825,13 @@ fn assemble_newsletter_body(doc: &ResearchDocument, topic: &str) -> String {
 
     // -- Findings ---------------------------------------------------------
     body.push_str("## Findings\n\n");
+    push_support_note(&mut body, doc);
     push_findings(&mut body, doc);
 
     // -- Findings Relationship Diagram ------------------------------------
-    body.push_str(&crate::diagram::render_findings_diagram(&doc.findings));
+    body.push_str(&crate::diagram::render_findings_diagram(&shown_findings(
+        doc,
+    )));
 
     body
 }
@@ -1879,7 +1924,9 @@ fn assemble_imrad_body(doc: &ResearchDocument, topic: &str) -> String {
     // IMRaD layout it is a sub-section of Results, so we use a `###` heading
     // and ask the diagram renderer to return only the body.
     body.push_str("### Findings Relationship Diagram\n\n");
-    body.push_str(&crate::diagram::render_findings_diagram_body(&doc.findings));
+    body.push_str(&crate::diagram::render_findings_diagram_body(
+        &shown_findings(doc),
+    ));
 
     // -- Discussion (FR-009) ------------------------------------------------
     body.push_str("## Discussion\n\n");
@@ -1955,30 +2002,10 @@ fn assemble_comparison_table_body(doc: &ResearchDocument, topic: &str) -> String
     }
 
     body.push_str("## Findings\n\n");
-    if doc.findings.is_empty() {
-        body.push_str("_(no findings yet - the gathering pass will populate this section)_\n\n");
-    } else {
-        for (idx, finding) in doc.findings.iter().enumerate() {
-            let n = idx + 1;
-            let normalized = normalize_finding_labels(strip_control_chars(finding).trim());
-            let (headline, mut remainder) = extract_headline(&normalized, n);
-            if let Some(sources_list) =
-                render_finding_sources(&remainder, &doc.item.sources, doc.item.url_cloak)
-            {
-                remainder.push_str("\n\n");
-                remainder.push_str(&sources_list);
-            }
-            body.push_str(&format!(
-                "\n### **Finding {n}** - {headline}\n\n{remainder}\n\n"
-            ));
-        }
-    }
+    push_support_note(&mut body, doc);
+    push_findings(&mut body, doc);
 
-    body.push_str(&ResearchIo::render_references_index(
-        &doc.item.sources,
-        Utc::now(),
-        doc.item.url_cloak,
-    ));
+    push_references_index(&mut body, doc);
 
     body
 }
@@ -2033,6 +2060,7 @@ fn placeholder_document(
     }
     ResearchDocument {
         time_span: None,
+        support: SupportInputs::default(),
         item: placeholder,
         summary: String::new(),
         findings: Vec::new(),

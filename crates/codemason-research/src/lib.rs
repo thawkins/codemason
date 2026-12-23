@@ -103,6 +103,7 @@ pub mod source_vault;
 pub mod state;
 pub mod status;
 pub mod supervisor;
+pub mod support;
 pub mod synthesis;
 pub mod tier_router;
 pub mod verify;
@@ -238,6 +239,10 @@ pub use status::ResearchStatus;
 pub use supervisor::{
     DEFAULT_MAX_CONCURRENT_RESEARCH_UNITS, IterativeResearcherNode, ResearcherAssignment,
     ResearcherNode, ResearcherStatus, SupervisorNode, SupervisorState,
+};
+pub use support::{
+    SitePage, SiteType, Support, SupportInputs, SupportPage, TextPrint, site_type_by_rule,
+    site_types, support, support_line,
 };
 pub use synthesis::{CriticReport, SynthesisAudit, build_synthesis_audit};
 pub use tier_router::{TierRouter, TierRouterObserver, TierRouterToSessionObserver};

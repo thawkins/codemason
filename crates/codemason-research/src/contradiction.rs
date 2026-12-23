@@ -295,8 +295,37 @@ pub fn build_contradiction_graph_with(
     sources: &[Source],
     config: &ContradictionConfig,
 ) -> ContradictionGraph {
+    // Deduplicate: keep the strongest edge for each unique pair.
+    let mut deduped = ContradictionGraph::empty();
+    let mut best_by_pair: HashMap<(usize, usize), ContradictionEdge> = HashMap::default();
+    for edge in &opposing_claims(sources, config) {
+        let key = if edge.claim_a.source_index <= edge.claim_b.source_index {
+            (edge.claim_a.source_index, edge.claim_b.source_index)
+        } else {
+            (edge.claim_b.source_index, edge.claim_a.source_index)
+        };
+        if let Some(existing) = best_by_pair.get(&key) {
+            if edge.strength > existing.strength {
+                best_by_pair.insert(key, edge.clone());
+            }
+        } else {
+            best_by_pair.insert(key, edge.clone());
+        }
+    }
+    for edge in best_by_pair.into_values() {
+        deduped.add_edge(edge);
+    }
+    deduped
+}
+
+/// Every pair of sources that oppose each other on a dimension: a pair has one
+/// edge for each dimension, where the graph keeps only its strongest.
+pub(crate) fn opposing_claims(
+    sources: &[Source],
+    config: &ContradictionConfig,
+) -> Vec<ContradictionEdge> {
     if sources.len() < 2 || config.dimensions.is_empty() {
-        return ContradictionGraph::empty();
+        return Vec::new();
     }
 
     let lowercased_bodies: Vec<(usize, String, &Source)> = sources
@@ -310,7 +339,7 @@ pub fn build_contradiction_graph_with(
         .collect();
 
     if lowercased_bodies.len() < 2 {
-        return ContradictionGraph::empty();
+        return Vec::new();
     }
 
     let mut dimension_claims: DimensionClaims<'_> = HashMap::default();
@@ -381,28 +410,7 @@ pub fn build_contradiction_graph_with(
             }
         }
     }
-
-    // Deduplicate: keep the strongest edge for each unique pair.
-    let mut deduped = ContradictionGraph::empty();
-    let mut best_by_pair: HashMap<(usize, usize), ContradictionEdge> = HashMap::default();
-    for edge in &graph.edges {
-        let key = if edge.claim_a.source_index <= edge.claim_b.source_index {
-            (edge.claim_a.source_index, edge.claim_b.source_index)
-        } else {
-            (edge.claim_b.source_index, edge.claim_a.source_index)
-        };
-        if let Some(existing) = best_by_pair.get(&key) {
-            if edge.strength > existing.strength {
-                best_by_pair.insert(key, edge.clone());
-            }
-        } else {
-            best_by_pair.insert(key, edge.clone());
-        }
-    }
-    for edge in best_by_pair.into_values() {
-        deduped.add_edge(edge);
-    }
-    deduped
+    graph.edges
 }
 
 /// Human-readable positive direction label for a dimension.
