@@ -220,7 +220,7 @@ fn pull(harness: &mut Harness<'_, State>, from: Pos2, to: Pos2) {
     harness.step();
 }
 
-fn release(harness: &mut Harness<'_, State>, at: Pos2) {
+fn release<S>(harness: &mut Harness<'_, S>, at: Pos2) {
     harness.drop_at(at);
     harness.run_steps(3);
 }
@@ -968,4 +968,60 @@ fn escape_after_a_drag_stops_the_turn() {
         harness.run_steps(3);
         assert!(stopped.load(Ordering::Relaxed), "ended by {end}");
     }
+}
+
+/// Escape, held down when `pressed`. egui finds out itself what is a repeat.
+fn escape(pressed: bool) -> Event {
+    Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_held_escape_ends_a_drag_and_not_the_turn() {
+    // The button is released while the key is held, or stays down.
+    for released in [true, false] {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (_runtime, mut harness) = window(&stopped);
+        let at = drag_test(&mut harness);
+        harness.event(escape(true));
+        harness.step();
+        if released {
+            release(&mut harness, at);
+        }
+        for _ in 0..5 {
+            harness.event(escape(true));
+            harness.step();
+            harness.step();
+        }
+        let is_stopped = || stopped.load(Ordering::Relaxed);
+        assert!(!is_stopped(), "the key was not pressed for the turn");
+
+        harness.event(escape(false));
+        harness.step();
+        harness.event(escape(true));
+        harness.run_steps(3);
+        assert!(is_stopped(), "a fresh press stops the turn");
+        assert_eq!(harness.state().canvas.events, []);
+    }
+}
+
+#[test]
+fn a_held_escape_is_not_ignored_after_the_window_was_left() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (_runtime, mut harness) = window(&stopped);
+    let at = drag_test(&mut harness);
+    harness.event(escape(true));
+    release(&mut harness, at);
+    // The release of the key goes to another window.
+    harness.event(Event::WindowFocused(false));
+    harness.event(Event::WindowFocused(true));
+    harness.step();
+    harness.event(escape(true));
+    harness.run_steps(3);
+    assert!(stopped.load(Ordering::Relaxed), "it is a fresh press");
 }

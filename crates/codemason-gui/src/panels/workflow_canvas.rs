@@ -741,7 +741,22 @@ impl UnderWay {
     }
 }
 
-/// Take the Escape that ends a drag on a canvas out of the frame's input.
+/// The Escape that ended a drag and is still held down, for [`take_escape`].
+#[derive(Debug, Clone, Copy)]
+struct HeldEscape {
+    /// What had the keyboard when the keys were last read.
+    focused: Option<Id>,
+}
+
+impl HeldEscape {
+    /// The egui memory slot of the record.
+    fn slot() -> Id {
+        Id::unique("codemason_workflow_canvas_held_escape")
+    }
+}
+
+/// Take the Escape that ends a drag on a canvas out of the frame's input, and
+/// its repeats until the key is released.
 ///
 /// It would also reach the App, which stops a running turn or closes something.
 /// egui takes the focus from everything on Escape; it goes back to what had it,
@@ -752,14 +767,31 @@ impl UnderWay {
 ///
 /// * `ctx` - the frame's context.
 pub(crate) fn take_escape(ctx: &egui::Context) {
-    let Some(drag) = ctx.data(|d| d.get_temp::<UnderWay>(UnderWay::slot())) else {
-        return;
-    };
+    if let Some(drag) = take_escape_of_drag(ctx) {
+        give_focus_back(ctx, drag.focused);
+        let held = HeldEscape {
+            focused: drag.focused,
+        };
+        ctx.data_mut(|d| d.insert_temp(HeldEscape::slot(), held));
+    }
+    take_repeats(ctx);
+}
+
+/// Give the focus that egui took on Escape back to `focused`.
+fn give_focus_back(ctx: &egui::Context, focused: Option<Id>) {
+    if let Some(focused) = focused {
+        ctx.memory_mut(|m| m.request_focus(focused));
+    }
+}
+
+/// Take the Escape that ends a drag in this frame. Returns the drag.
+fn take_escape_of_drag(ctx: &egui::Context) -> Option<UnderWay> {
+    let drag = ctx.data(|d| d.get_temp::<UnderWay>(UnderWay::slot()))?;
     // A record of an earlier frame is of a drag that has ended, or of a pane that
     // was closed. egui has already ended a drag that ends in this frame.
     let is_held = ctx.is_being_dragged(drag.widget) || ctx.drag_stopped_id() == Some(drag.widget);
     if drag.frame + 1 < ctx.cumulative_frame_nr() || !is_held {
-        return;
+        return None;
     }
     let is_taken = ctx.input_mut(|input| {
         // After a release the key has nothing to do with the drag.
@@ -771,9 +803,48 @@ pub(crate) fn take_escape(ctx: &egui::Context) {
         input.events.remove(at);
         true
     });
-    if is_taken && let Some(focused) = drag.focused {
-        ctx.memory_mut(|m| m.request_focus(focused));
+    is_taken.then_some(drag)
+}
+
+/// Take the repeats of an Escape that ended a drag: the drag has ended when they
+/// arrive, but the person still holds the key for it.
+fn take_repeats(ctx: &egui::Context) {
+    let slot = HeldEscape::slot();
+    let Some(held) = ctx.data(|d| d.get_temp::<HeldEscape>(slot)) else {
+        return;
+    };
+    let (mut is_held, mut is_taken) = (true, false);
+    ctx.input_mut(|input| {
+        input.events.retain(|event| match event {
+            Event::Key {
+                key: Key::Escape,
+                pressed,
+                repeat,
+                ..
+            } => {
+                is_held &= *pressed && *repeat;
+                is_taken |= is_held;
+                !is_held
+            }
+            // The release can go to another window.
+            Event::WindowFocused(false) => {
+                is_held = false;
+                true
+            }
+            _ => true,
+        });
+    });
+    if is_taken && ctx.memory(|m| m.focused()).is_none() {
+        give_focus_back(ctx, held.focused);
     }
+    let focused = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| {
+        if is_held {
+            d.insert_temp(slot, HeldEscape { focused });
+        } else {
+            d.remove::<HeldEscape>(slot);
+        }
+    });
 }
 
 impl View {
