@@ -197,8 +197,10 @@ copies and each redirect. There is no option to turn it off.
 - agents.txt is not a standard: there are competing individual drafts, one of them
   expired. It can therefore only add restrictions. It never allows what robots.txt
   disallows, and a file that cannot be understood restricts nothing.
-- A missing robots.txt (4xx) means no limits. When it cannot be fetched (5xx, timeout), the
-  site is not read in this run, as RFC 9309 says.
+- No site has to have either file. One that cannot be read, for any reason (4xx, 5xx,
+  timeout, failed connection), is ignored and restricts nothing. This is the user's
+  decision of 2026-12-23. RFC 9309 differs for 5xx and network errors: it says to treat the
+  whole site as disallowed.
 - A web page sent in place of either file (`text/html`) counts as no file.
 - Rules are read once for each site and run, count as part of the web time, and go through
   the same address checks as pages.
