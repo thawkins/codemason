@@ -753,20 +753,23 @@ fn statement(finding: &str) -> String {
 /// The text is read line by line, and a sentence never goes on over the end of
 /// its line. A line of a fenced code block and a table row stay as they are.
 /// In every other line, each sentence that names "source support" is judged on
-/// its own, by its plain text:
+/// its own, by its plain text. It is a cited one when a citation is in it or
+/// later on its line:
 ///
 /// - with a score out of ten and no citation, it goes;
 /// - with both, it goes only when it is no more than a label and its score;
 /// - without a score, it goes when it opens with a bold label and a colon or a
-///   dash, or, if it has no citation, when a bold label opens its line. A label
+///   dash, or, if it has no citation, when a bold label opens its line. A cited
+///   one loses the label only, unless the rest is the label's value. A label
 ///   alone on its line takes its value along: the next line that is not blank,
-///   when that is a few words without a citation;
+///   when that is a score, a word such as "high" or a count of sites;
 /// - without a score and a citation, it goes from a bold label with a word in
 ///   brackets on, such as `**Source support (high)**`.
 ///
-/// Every other sentence stays whole, and a text that does not name source
-/// support comes back as it is: to lose what a finding says is worse than to
-/// show an odd phrase. The time grows with the length of `text`.
+/// After a score that goes, the sentences of a real support line go too. Every
+/// other sentence stays whole, and a text that does not name source support
+/// comes back as it is: to lose what a finding says is worse than to show an
+/// odd phrase. The time grows with the length of `text`.
 ///
 /// Public so that the rule can be tested from the crate's `tests/` tree.
 #[doc(hidden)]
@@ -789,11 +792,13 @@ pub fn without_support_lines(text: &str) -> String {
             continue;
         }
         let is_value = std::mem::take(&mut value_is_next);
-        if is_fixed(line, &mut fence) {
+        if words.is_fixed(line, &mut fence) {
             kept.push(Cow::Borrowed(full));
             continue;
         }
+        let is_last = at + 1 == lines.len();
         if is_value && words.is_value(line) {
+            drop_line(&mut kept, is_last);
             continue;
         }
         if !words.names_support(&words.plain(line)) {
@@ -806,35 +811,19 @@ pub fn without_support_lines(text: &str) -> String {
         match left {
             Some(left) if left.len() == line.len() => kept.push(Cow::Borrowed(full)),
             Some(left) => kept.push(Cow::Owned(format!("{left}{line_end}"))),
-            None => {}
+            None => drop_line(&mut kept, is_last),
         }
     }
     kept.join("\n")
 }
 
-/// Whether `line` is one that is never changed: a line of a fenced code block,
-/// with its fences, or a table row. `fence` is the sign of the block that is
-/// open, and is kept up to date.
-///
-/// Every line with a `|` counts as a table row: a row needs no `|` at its
-/// start, and to keep a line is the safe side.
-fn is_fixed(line: &str, fence: &mut Option<char>) -> bool {
-    let marks = |c: char| c.is_whitespace() || c == '>';
-    let sign = ['`', '~'].into_iter().find(|sign| {
-        let rest = line.trim_start_matches(marks);
-        rest.len() - rest.trim_start_matches(*sign).len() >= 3
-    });
-    match (*fence, sign) {
-        (None, Some(sign)) => {
-            *fence = Some(sign);
-            true
-        }
-        (Some(open), Some(sign)) if open == sign => {
-            *fence = None;
-            true
-        }
-        (Some(_), _) => true,
-        (None, None) => line.contains('|'),
+/// Takes a line out of a text of which `kept` is left so far. The last line of
+/// a text has no line end of its own, and takes the one before it along.
+fn drop_line(kept: &mut [Cow<'_, str>], is_last: bool) {
+    if let (true, Some(above)) = (is_last, kept.last_mut())
+        && let Some(without) = above.strip_suffix('\r')
+    {
+        *above = Cow::Owned(without.to_string());
     }
 }
 
@@ -847,6 +836,8 @@ enum Claim {
     Score,
     /// A made-up label without a score.
     Label,
+    /// The same, of this length, before words of the finding.
+    LabelOnly(usize),
     /// A made-up rating from this place of the sentence on.
     From(usize),
 }
@@ -873,29 +864,45 @@ struct ClaimWords {
     name: Regex,
     /// Plain: the words as a label and nothing else.
     alone: Regex,
+    /// Plain: the same, also with a word for how strong it is.
+    label: Regex,
+    /// Plain: the value of a label and nothing else.
+    value: Regex,
+    /// Raw: the fence that opens a code block, also after quote and list marks.
+    fence: Regex,
     /// Plain: a score out of ten, in the group `score`.
     score: Regex,
     /// Plain: a citation.
     citation: Regex,
-    /// Plain: what a support line says after its score.
-    sites: Regex,
+    /// Plain: a sentence that a support line has after its score.
+    after_score: Regex,
 }
 
 impl ClaimWords {
-    /// The most words that the value under a label has.
-    const VALUE_WORDS: usize = 5;
-    /// How far after a full stop the next sentence is looked at, in bytes.
+    /// How far after a full stop the next sentence is looked at, in bytes, and
+    /// how long a label with its value is at most.
     const AHEAD: usize = 96;
 
     fn get() -> &'static Self {
         const NAME: &str = r"source[\s-]+support";
         const QUALIFIERS: &str = r"(?:\s*(?:score|rating|level|\([^()]*\)))*";
-        const BOLD_NAME: &str = r"(?P<mark>\*\*|__|<b>|<strong>)(?:[*_\s]|&nbsp;|<[a-z]+>)*source(?:[\s*_-]|&nbsp;)+support";
+        const BOLD_NAME: &str = concat!(
+            r"(?P<mark>\*\*|__|<b>|<strong>)(?:[*_\s]|&nbsp;|<[a-z]+>)*",
+            r"source(?:[\s*_-]|&nbsp;)+support"
+        );
+        const STRENGTH: &str = "(?:high|strong|medium|moderate|low|weak|good|excellent|poor)";
+        const SCORE: &str = r"(?:10(?:\.0+)?|\d(?:\.\d+)?)\s*(?:/|out\s+of)\s*10";
+        const SITES: &str = r"\d+\s+(?:independent\s+)?(?:sites?|sources?)(?:\s+agree)?";
+        // The words of `SiteType::label_for`.
+        const TYPES: &str = "(?:government|academic|standards bod(?:y|ies)|news|specialist\
+                             |compan(?:y|ies)|blogs?|forums?|unknown)";
         const DASH: &str = r"(?:-(?:\W|$)|[\x{2013}\x{2014}])";
+        // The end of bold text straight after the colon of a label.
+        const CLOSERS: &str = r"(?:\*+|_+|</[a-z]+>)*";
         // These end a sentence without a space after them too.
         const WIDE_STOPS: &str = r"[\x{3002}\x{ff01}\x{ff1f}]+";
         const AFTER_STOP: &str =
-            r#"(?:[*_)\]"'`]|</[a-z]+>)*(?:[ \t]*\[#\d+\??\][.!?]?)*(?:[*_)]|</[a-z]+>)*"#;
+            r#"(?:[*_)\]"'`]|</[a-z]+>)*(?:[ \t]*\[#[^\]]*\][.!?]?)*(?:[*_)]|</[a-z]+>)*"#;
         static WORDS: OnceLock<ClaimWords> = OnceLock::new();
         let regex = |pattern: &str| {
             let regex = Regex::new(&format!("(?i){pattern}"));
@@ -911,7 +918,7 @@ impl ClaimWords {
                 r"^[*_\s]*?{BOLD_NAME}{QUALIFIERS}\s*(?:$|:|{DASH}|[*_]|</)"
             )),
             bold_label_with_value: regex(&format!(
-                r"^[*_\s]*?{BOLD_NAME}{QUALIFIERS}\s*(?:[*_]|</[a-z]+>)*\s*(?::|{DASH})"
+                r"^[*_\s]*?{BOLD_NAME}{QUALIFIERS}\s*(?:[*_]|</[a-z]+>)*\s*(?::|{DASH}){CLOSERS}"
             )),
             bold_rating: regex(&format!(
                 r"{BOLD_NAME}{QUALIFIERS}\s*\([^()]*\)\s*(?:[*_:]|</)"
@@ -919,13 +926,19 @@ impl ClaimWords {
             marks: regex(r"^\W*(?:\d+[.)])?\W*$"),
             name: regex(&format!(r"(?P<open>\bopen[\s-]+)?\b{NAME}\b")),
             alone: regex(&format!(r"^\W*{NAME}{QUALIFIERS}\W*$")),
+            label: regex(&format!(r"^\W*{NAME}{QUALIFIERS}\W*(?:{STRENGTH}\W*)?$")),
+            value: regex(&format!(
+                r"^\W*(?:(?:{STRENGTH}\W+)?{SCORE}|{STRENGTH}|{SITES})\W*$"
+            )),
+            fence: regex(r"^(?:\s|>|[-+*]\s|\d+[.)]\s)*(?P<run>`{3,}|~{3,})(?P<info>.*)$"),
             // A number from 0 to 10 that is no part of a longer number or of a
             // date, out of 10.
-            score: regex(
-                r"(?:^|[^\d./])(?P<score>(?:10(?:\.0+)?|\d(?:\.\d+)?)\s*(?:/|out\s+of)\s*10)",
-            ),
-            citation: regex(r"\[#\d+\??\]"),
-            sites: regex(r"^\W*(?:\d+ independent sites?|(?:no|a) conflicting source)\b"),
+            score: regex(&format!(r"(?:^|[^\d./])(?P<score>{SCORE})")),
+            citation: regex(r"\[#[^\]]*\]"),
+            after_score: regex(&format!(
+                r"^\W*(?:{}|no conflicting source found\.|a conflicting source was found\.)\W*$",
+                format_args!(r"\d+ independent sites?: \d+ {TYPES}(?:, \d+ {TYPES})*\.")
+            )),
         })
     }
 
@@ -970,12 +983,43 @@ impl ClaimWords {
             })
     }
 
-    /// Whether `plain` is the label with a score and nothing else but citations.
-    fn is_scored_label(&self, plain: &str) -> bool {
-        self.score_in(plain).is_some_and(|score| {
-            let rest = self.citation.replace_all(&plain[score.end()..], "");
-            self.alone.is_match(&plain[..score.start()]) && !rest.contains(char::is_alphanumeric)
-        })
+    /// Whether `plain` is the label with its value, a score or a word such as
+    /// "high", and nothing else but citations.
+    fn is_label_value(&self, plain: &str) -> bool {
+        let plain = self.citation.replace_all(plain, "");
+        match self.score_in(&plain) {
+            Some(score) => {
+                self.label.is_match(&plain[..score.start()])
+                    && !plain[score.end()..].contains(char::is_alphanumeric)
+            }
+            None => self.label.is_match(&plain),
+        }
+    }
+
+    /// Whether `line` is one that is never changed: a line of a fenced code
+    /// block, with its fences, or a table row. `fence` is the sign and the
+    /// length of the fence of the open block, and is kept up to date.
+    ///
+    /// Every line with a `|` counts as a table row: a row needs no `|` at its
+    /// start, and to keep a line is the safe side.
+    fn is_fixed(&self, line: &str, fence: &mut Option<(char, usize)>) -> bool {
+        let Some((sign, length)) = *fence else {
+            *fence = self.fence.captures(line).and_then(|found| {
+                let (run, info) = (found.name("run")?.as_str(), found.name("info")?.as_str());
+                let sign = run.chars().next()?;
+                // The word after a fence of backticks has none of them.
+                (!info.contains(sign) || sign == '~').then_some((sign, run.len()))
+            });
+            return fence.is_some() || line.contains('|');
+        };
+        // The closing fence is as long as the opening one or longer, and has
+        // nothing after it.
+        let rest = line.trim_start_matches(|c: char| c.is_whitespace() || c == '>');
+        let closing = rest.trim_end().trim_start_matches(sign);
+        if closing.is_empty() && rest.trim_end().len() >= length {
+            *fence = None;
+        }
+        true
     }
 
     /// Where a made-up rating without a score starts in `raw`.
@@ -1003,25 +1047,32 @@ impl ClaimWords {
     }
 
     /// What the sentence `raw` is. `opens` says that it is the first of its
-    /// line, and `cited_under` that it has no full stop and goes on, with a
-    /// citation, in the line under it.
-    fn judge(&self, raw: &str, plain: &str, opens: bool, cited_under: bool) -> Claim {
-        let cited = self.citation.is_match(plain);
-        let scored = self.score_in(plain).is_some();
-        let made_up = match (scored, cited) {
-            (true, false) => !cited_under || self.is_scored_label(plain),
-            (true, true) => self.is_scored_label(plain),
-            (false, true) => self.bold_label_with_value.is_match(raw),
-            (false, false) => {
-                self.bold_label_with_value.is_match(raw) || (opens && self.bold_label.is_match(raw))
-            }
-        };
-        match (made_up, scored) {
-            (true, true) => Claim::Score,
-            (true, false) => Claim::Label,
-            (false, true) => Claim::No,
-            (false, false) if cited => Claim::No,
-            (false, false) => self.rating_in(raw).map_or(Claim::No, Claim::From),
+    /// line, and `cited` that a citation is in it, later on its line, or in
+    /// the line under it when it goes on there.
+    fn judge(&self, raw: &str, plain: &str, opens: bool, cited: bool) -> Claim {
+        if self.score_in(plain).is_some() {
+            return if !cited || self.is_label_value(plain) {
+                Claim::Score
+            } else {
+                Claim::No
+            };
+        }
+        if let Some(label) = self.bold_label_with_value.find(raw) {
+            let rest = self.plain(&raw[label.end()..]);
+            let rest = self.citation.replace_all(&rest, "");
+            let is_value = self.value.is_match(&rest) || !rest.contains(char::is_alphanumeric);
+            return if !cited || is_value {
+                Claim::Label
+            } else {
+                Claim::LabelOnly(label.end())
+            };
+        }
+        if cited {
+            Claim::No
+        } else if opens && self.bold_label.is_match(raw) {
+            Claim::Label
+        } else {
+            self.rating_in(raw).map_or(Claim::No, Claim::From)
         }
     }
 
@@ -1045,6 +1096,7 @@ impl ClaimWords {
             });
             kept_to = to;
         };
+        let last_citation = body.rfind("[#");
         let mut label_alone = false;
         let mut after_score = false;
         for (at, &(start, end)) in sentences.iter().enumerate() {
@@ -1052,15 +1104,16 @@ impl ClaimWords {
             let plain = self.plain(raw);
             if !self.names_support(&plain) {
                 // The rest of a copied support line.
-                after_score &= !self.citation.is_match(&plain) && self.sites.is_match(&plain);
+                after_score &= self.after_score.is_match(&plain);
                 if after_score {
                     cut(&mut left, start, end);
                 }
                 continue;
             }
             let is_last = at + 1 == sentences.len();
-            let cited_under = is_last && under.is_some_and(|under| self.goes_on(&plain, under));
-            let claim = self.judge(raw, &plain, at == 0, cited_under);
+            let cited = last_citation.is_some_and(|citation| citation >= start)
+                || (is_last && under.is_some_and(|under| self.goes_on(&plain, under)));
+            let claim = self.judge(raw, &plain, at == 0, cited);
             after_score = claim == Claim::Score;
             match claim {
                 Claim::No => {}
@@ -1069,6 +1122,7 @@ impl ClaimWords {
                     cut(&mut left, start, end);
                     label_alone = sentences.len() == 1 && self.alone.is_match(&plain);
                 }
+                Claim::LabelOnly(length) => cut(&mut left, start, start + length),
                 Claim::From(rating) => cut(&mut left, start + rating, end),
             }
         }
@@ -1083,8 +1137,8 @@ impl ClaimWords {
     }
 
     /// Whether the sentence `plain` has no full stop and goes on in the line
-    /// `under` it, which has a citation. Its score is then one of a cited
-    /// sentence, and such a sentence is never cut in part.
+    /// `under` it, which has a citation. It is then part of a cited sentence,
+    /// and such a sentence is never cut in part.
     fn goes_on(&self, plain: &str, under: &str) -> bool {
         let ends = plain
             .trim_end()
@@ -1093,17 +1147,15 @@ impl ClaimWords {
         !ends
             && first.is_some_and(char::is_lowercase)
             && !under.contains('|')
-            && self.citation.is_match(under)
+            && under.contains("[#")
     }
 
-    /// Whether `line` is no more than the value of the label above it: a few
-    /// words without a citation, and no list item, quote, heading or label.
+    /// Whether `line` is no more than the value of the label above it: a
+    /// score, a word such as "high" or a count of sites, without a list, quote
+    /// or heading mark.
     fn is_value(&self, line: &str) -> bool {
         let lead = self.lead.find(line).map_or(0, |lead| lead.end());
-        let plain = self.plain(line);
-        line[..lead].trim().is_empty()
-            && !self.citation.is_match(&plain)
-            && plain.split_whitespace().count() <= Self::VALUE_WORDS
+        line[..lead].trim().is_empty() && self.value.is_match(&self.plain(line))
     }
 
     /// The sentences of `body`, a line without its lead, as the places where
@@ -1127,8 +1179,14 @@ impl ClaimWords {
     /// The length of the marks and the paragraph label that `line` starts with.
     fn lead_of(&self, line: &str) -> usize {
         let lead = self.lead.find(line).map_or(0, |lead| lead.end());
-        if self.names_support(&self.plain(&line[..lead])) {
-            // The label is the claim itself: only the marks before it count.
+        let label = self.plain(&line[..lead]);
+        let label = label.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let names = self.name.captures(label).is_some_and(|found| {
+            found.name("open").is_none() && found.get(0).is_some_and(|name| name.start() == 0)
+        });
+        if names {
+            // The label is the claim itself: only the marks before it count. A
+            // label with other words before these is one of the finding.
             let label = line[..lead]
                 .rfind("**")
                 .and_then(|end| line[..end].rfind("**"));
@@ -1147,6 +1205,10 @@ impl ClaimWords {
         // Not inside a number, a name or an address.
         if !after.starts_with(char::is_whitespace) {
             return false;
+        }
+        // A label with its value is a sentence, whatever comes after it.
+        if before.len() <= Self::AHEAD && self.is_label_value(&self.plain(before)) {
+            return true;
         }
         let mut ahead = after.len().min(Self::AHEAD);
         while !after.is_char_boundary(ahead) {

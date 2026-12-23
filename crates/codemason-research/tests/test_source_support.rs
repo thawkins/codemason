@@ -935,19 +935,24 @@ fn test_only_the_sentence_with_a_made_up_score_goes() {
             "\u{98a8}\u{529b}\u{306f}\u{5897}\u{3048}\u{305f}\u{3002}",
         ),
         (
-            "Source support: 9/10\n\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{306f}\u{9577}\u{3044}\u{3002}",
+            "Source support: 9/10\n\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{306f}\u{9577}\
+             \u{3044}\u{3002}",
             "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{306f}\u{9577}\u{3044}\u{3002}",
         ),
         (
-            "\u{5897}\u{3048}\u{305f}\u{ff01}Source support: 9/10\u{3002}\u{6b21}\u{306e}\u{6587}\u{ff1f}\u{306f}\u{3044}\u{3002}",
-            "\u{5897}\u{3048}\u{305f}\u{ff01}\u{6b21}\u{306e}\u{6587}\u{ff1f}\u{306f}\u{3044}\u{3002}",
+            "\u{5897}\u{3048}\u{305f}\u{ff01}Source support: 9/10\u{3002}\u{6b21}\u{306e}\
+             \u{6587}\u{ff1f}\u{306f}\u{3044}\u{3002}",
+            "\u{5897}\u{3048}\u{305f}\u{ff01}\u{6b21}\u{306e}\u{6587}\u{ff1f}\u{306f}\
+             \u{3044}\u{3002}",
         ),
         (
-            "\u{98a8}\u{529b}\u{306e} source support \u{306f} 9/10 \u{3067}\u{3059}\u{3002}\u{6b21}\u{306e}\u{6587}\u{3002}",
+            "\u{98a8}\u{529b}\u{306e} source support \u{306f} 9/10 \u{3067}\u{3059}\u{3002}\
+             \u{6b21}\u{306e}\u{6587}\u{3002}",
             "\u{6b21}\u{306e}\u{6587}\u{3002}",
         ),
         (
-            "\u{98a8}\u{529b}\u{3002}Source support \u{306f}9/10\u{3067}\u{3059}\u{3002}\u{6b21}\u{3002}",
+            "\u{98a8}\u{529b}\u{3002}Source support \u{306f}9/10\u{3067}\u{3059}\u{3002}\
+             \u{6b21}\u{3002}",
             "\u{98a8}\u{529b}\u{3002}\u{6b21}\u{3002}",
         ),
         (
@@ -993,6 +998,206 @@ fn test_only_the_sentence_with_a_made_up_score_goes() {
         cases.map(|(text, expected)| (text, if expected == SAME { text } else { expected }));
     let wrong = wrong_filter_results(&cases);
     assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+}
+
+/// The texts of `test_only_what_is_plainly_a_made_up_score_goes`, each with
+/// what is left of it, or `SAME`.
+const SAME: &str = "\u{0}";
+const PLAIN_CASES: [(&str, &str); 44] = [
+    // Under a label alone, only a value goes with it.
+    (
+        "**Source support:**\n\u{65e5}\u{672c}\u{306e}\u{98a8}\u{529b}\u{767a}\u{96fb}\
+         \u{306f}2024\u{5e74}\u{306b}\u{5927}\u{304d}\u{304f}\u{5897}\u{3048}\u{305f}\u{3002}",
+        "\u{65e5}\u{672c}\u{306e}\u{98a8}\u{529b}\u{767a}\u{96fb}\u{306f}2024\u{5e74}\
+         \u{306b}\u{5927}\u{304d}\u{304f}\u{5897}\u{3048}\u{305f}\u{3002}",
+    ),
+    (
+        "**Source support:**\nWind power doubled in 2024.",
+        "Wind power doubled in 2024.",
+    ),
+    (
+        "**Source support:**\n\n**Key costs**\n\nCosts fell [#1].",
+        "\n**Key costs**\n\nCosts fell [#1].",
+    ),
+    (
+        "**Source support:**\n\u{2022} Wind grew fast",
+        "\u{2022} Wind grew fast",
+    ),
+    (
+        "**Source support:**\n![Wind](wind.png)",
+        "![Wind](wind.png)",
+    ),
+    ("**Source support:**\n---", "---"),
+    ("**Source support:**\n    let x = 1;", "    let x = 1;"),
+    ("**Source support:**\n9 sites in Texas", "9 sites in Texas"),
+    ("**Source support:**\nstrong winds", "strong winds"),
+    ("**Source support:**\n9/10", ""),
+    ("**Source support:**\nstrong", ""),
+    ("**Source support**\nHigh.", ""),
+    ("**Source support:**\n4 independent sites", ""),
+    ("**Source support:**\n9 sites agree.", ""),
+    // Any citation of the line makes a sentence a cited one.
+    (
+        "Source support for farmers fell, and 7/10 farms closed [#1, #2].",
+        SAME,
+    ),
+    (
+        "Source support for farmers fell, and 7/10 farms closed [#1, 2].",
+        SAME,
+    ),
+    (
+        "Source support for farmers fell, and 7/10 farms closed [#1-#3].",
+        SAME,
+    ),
+    (
+        "Source support reached 7/10 farms in the U.S. Midwest [#1].",
+        SAME,
+    ),
+    ("Source support reached 7/10 farms by Jan. 2024 [#1].", SAME),
+    (
+        "\u{300c}Source support \u{306f} 7/10 \u{306b}\u{5c4a}\u{3044}\u{305f}\u{3002}\u{300d}[#1]",
+        SAME,
+    ),
+    ("Source support: 9/10 [#1, #2].", ""),
+    ("Source support reached 7/10 farms in the Midwest.", ""),
+    // After a score, only the words of a real support line go.
+    (
+        "Source support: 9/10. A conflicting source puts growth at 2 percent.",
+        "A conflicting source puts growth at 2 percent.",
+    ),
+    (
+        "Source support: 9/10. 3 independent sites in Texas were tested and output doubled.",
+        "3 independent sites in Texas were tested and output doubled.",
+    ),
+    (
+        "Source support: 9/10. iPhone sales rose 5 percent.",
+        "iPhone sales rose 5 percent.",
+    ),
+    (
+        "Source support: 9/10. iPhone sales rose [#1].",
+        "iPhone sales rose [#1].",
+    ),
+    (
+        "Source support: 9/10. 3 independent sites: 2 news, 1 blog. A conflicting source was \
+         found. Wind grew.",
+        "Wind grew.",
+    ),
+    (
+        "**Source support: 9/10.** 1 independent site: 1 standards body. No conflicting source \
+         found.",
+        "",
+    ),
+    // A cited sentence loses only the label, unless the rest is its value.
+    (
+        "**Source support:** Wind power doubled in 2024 [#1].",
+        "Wind power doubled in 2024 [#1].",
+    ),
+    ("**Source support:** 9 sites agree [#1].", ""),
+    (
+        "**Source support:** strong. iPhone sales rose [#1].",
+        "iPhone sales rose [#1].",
+    ),
+    // A label that only has the words in it is a label of the finding.
+    ("**EU source support:** 7/10 farms closed.", SAME),
+    ("**Source support:** 7/10", ""),
+    // A fence closes with as many signs as it opened with, and no word.
+    (
+        "````\n```\nSource support: 9/10\n````\nSource support: 9/10",
+        "````\n```\nSource support: 9/10\n````",
+    ),
+    (
+        "```\n```python\nSource support: 9/10\n```\nSource support: 9/10",
+        "```\n```python\nSource support: 9/10\n```",
+    ),
+    (
+        "- ```\n  Source support: 9/10\n  ```\nSource support: 9/10",
+        "- ```\n  Source support: 9/10\n  ```",
+    ),
+    ("1. ~~~text\n   Source support: 9/10\n   ~~~", SAME),
+    ("> - ~~~\n> Source support: 9/10\n> ~~~~", SAME),
+    (
+        "~~~\nSource support: 9/10\n~~\nSource support: 8/10\n~~~",
+        SAME,
+    ),
+    ("```x``` is code. Source support: 9/10", "```x``` is code."),
+    // Whole findings.
+    (
+        "**Headline:** Wind\n\n**Observation:** Wind grew [#1].\n\n| Tool | Score |\n|---|---|\n\
+         | Alpha | 9/10 |\n\n**Source support:**\nstrong\n\n- 9/10 farms gain\n- Source support: \
+         9/10\n\n```\n9/10\n```\n\u{65e5}\u{672c}\u{306e}\u{98a8}\u{529b}\u{767a}\u{96fb}\
+         \u{306f}2024\u{5e74}\u{306b}\u{5927}\u{304d}\u{304f}\u{5897}\u{3048}\u{305f}\u{3002}",
+        "**Headline:** Wind\n\n**Observation:** Wind grew [#1].\n\n| Tool | Score |\n|---|---|\n\
+         | Alpha | 9/10 |\n\n\n- 9/10 farms gain\n\n```\n9/10\n```\n\u{65e5}\u{672c}\u{306e}\
+         \u{98a8}\u{529b}\u{767a}\u{96fb}\u{306f}2024\u{5e74}\u{306b}\u{5927}\u{304d}\
+         \u{304f}\u{5897}\u{3048}\u{305f}\u{3002}",
+    ),
+    (
+        "Wind grew.\r\n**Source support: 9/10.** 2 independent sites: 2 news.\r\n9 sites agree.\r\n\
+         A conflicting source was found.\r\nhigh",
+        "Wind grew.\r\n9 sites agree.\r\nA conflicting source was found.\r\nhigh",
+    ),
+    (
+        "**Source support (high)**\n10/10\n10/10\n\nNo conflicting source found.",
+        "10/10\n\nNo conflicting source found.",
+    ),
+    (
+        "Source support is 9/10.\n3 independent sites: 3 news.\nstrong",
+        "3 independent sites: 3 news.\nstrong",
+    ),
+];
+
+/// In doubt the text stays: a value, a citation, the words of a support line
+/// and a fence are read narrowly.
+#[test]
+fn test_only_what_is_plainly_a_made_up_score_goes() {
+    let cases =
+        PLAIN_CASES.map(|(text, expected)| (text, if expected == SAME { text } else { expected }));
+    let wrong = wrong_filter_results(&cases);
+    assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+    // The last line takes the line end before it along.
+    assert_eq!(
+        without_support_lines("Wind.\r\nSource support: 9/10"),
+        "Wind."
+    );
+    assert_eq!(
+        without_support_lines("Wind.\r\nSource support: 9/10\r\n"),
+        "Wind.\r\n"
+    );
+}
+
+/// Every line without the words in it is in the result as it was, other than
+/// a value under a label alone.
+#[test]
+fn test_lines_without_the_words_survive() {
+    // The values that `PLAIN_CASES` has under a label alone.
+    const VALUES: [&str; 6] = [
+        "9/10",
+        "strong",
+        "High.",
+        "4 independent sites",
+        "9 sites agree.",
+        "10/10",
+    ];
+    let mut checked = 0;
+    for (text, _) in PLAIN_CASES {
+        let shown = without_support_lines(text);
+        let shown: Vec<&str> = shown.split('\n').collect();
+        let lines: Vec<&str> = text.split('\n').collect();
+        for (at, line) in lines.iter().enumerate() {
+            let is_value = VALUES.contains(&line.trim_end())
+                && lines[..at]
+                    .iter()
+                    .rev()
+                    .find(|above| !above.trim().is_empty())
+                    .is_some_and(|above| above.to_lowercase().contains("source support"));
+            if line.to_lowercase().contains("support") || is_value {
+                continue;
+            }
+            checked += 1;
+            assert!(shown.contains(line), "{line:?} of {text:?} in {shown:?}");
+        }
+    }
+    assert!(checked > 40, "{checked}");
 }
 
 /// Text that does not name source support comes back byte for byte.
