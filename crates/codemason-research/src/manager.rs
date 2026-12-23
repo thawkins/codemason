@@ -20,6 +20,7 @@
 //! background tasks.
 
 use crate::deck::{DeckElement, ReportSeries};
+use crate::document::without_escapes;
 use crate::document::{
     AssembledDocument, ResearchDocument, assemble_document, assemble_recipe_document,
     mark_in_progress, render_corpa_skeleton, render_skeleton, render_supporting_file,
@@ -187,7 +188,8 @@ pub struct SearchIndexEntry {
     pub modified_at: DateTime<Utc>,
     /// Full body text (after frontmatter) of the research report. Used by
     /// [`ResearchManager::search`] to match queries against the complete
-    /// document content without re-reading each file from disk.
+    /// document content without re-reading each file from disk. Marks that the
+    /// report escapes are as a reader sees them.
     #[serde(default)]
     pub search_text: String,
     /// When this entry was built from the report (UTC). A report modified
@@ -625,7 +627,7 @@ impl ResearchManager {
                         )
                     });
             let body = match tokio::fs::read_to_string(&path).await {
-                Ok(b) => b,
+                Ok(b) => without_escapes(&b),
                 Err(_) => continue,
             };
             if let Some((byte_idx, match_len)) = find_case_insensitive(&body, &q_lower) {
@@ -1615,7 +1617,7 @@ impl ResearchManager {
         };
         let (_, body_after_fm) = ResearchIo::split_frontmatter(&body);
         let summary = if readable {
-            extract_one_line_summary(&body_after_fm)
+            without_escapes(&extract_one_line_summary(&body_after_fm))
         } else {
             format!("[unreadable: {}]", research_md.display())
         };
@@ -1629,7 +1631,7 @@ impl ResearchManager {
             summary,
             created_at: i.created_at,
             modified_at: i.modified_at,
-            search_text: body_after_fm,
+            search_text: without_escapes(&body_after_fm),
             indexed_at: Some(indexed_at),
         }
     }

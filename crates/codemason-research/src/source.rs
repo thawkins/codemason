@@ -223,7 +223,7 @@ impl Source {
     /// Media-type classifier used in the References Index table.
     ///
     /// Only [`Source::Web`] carries a meaningful media type (`"page"`, `"pdf"`,
-    /// or `"youtube"`). Local, spec, and other sources do not have a media
+    /// `"youtube"`, `"text"`, `"word"` or `"slides"`). Local, spec, and other sources do not have a media
     /// classifier and return `"-"`.
     #[must_use]
     pub fn media_type(&self) -> &str {

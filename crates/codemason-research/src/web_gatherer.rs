@@ -1072,7 +1072,7 @@ pub enum GatherEvent {
         /// (FR-015).
         oa_recovery: Option<Box<crate::open_access::RecoveredOpenAccess>>,
         /// Classified content type of the captured page (`"page"`, `"pdf"`,
-        /// or `"youtube"`) so the UI can aggregate captures by file type
+        /// `"youtube"`, `"text"`, `"word"` or `"slides"`) so the UI can aggregate captures by file type
         /// without re-classifying the URL.
         media_type: String,
     },

@@ -245,25 +245,10 @@ fn extract_headline_for_diagram(finding: &str, finding_number: usize) -> String 
         )
     });
 
-    escape_mermaid_label(&without_markdown_escapes(&headline))
-}
-
-/// `text` without the backslashes that keep the words of a page from being
-/// Markdown: a label is none. Its escaped angle brackets become round ones, as
-/// Mermaid can show HTML.
-fn without_markdown_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        let escaped = chars.next_if(|next| ch == '\\' && next.is_ascii_punctuation());
-        out.push(match escaped {
-            Some('<') => '(',
-            Some('>') => ')',
-            Some(other) => other,
-            None => ch,
-        });
-    }
-    out
+    // A label is no Markdown. Mermaid can show HTML in one, so that the angle
+    // brackets of a page become round ones.
+    let headline = headline.replace(r"\<", "(").replace(r"\>", ")");
+    escape_mermaid_label(&crate::document::without_escapes(&headline))
 }
 
 /// Return just the body of the **Cross-reference / Dependencies:** paragraph.

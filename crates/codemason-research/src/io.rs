@@ -540,7 +540,8 @@ impl ResearchIo {
     ///   be parsed from the page's embedded metadata, and `-` otherwise.
     ///   Non-web sources have no publication date and always show `-`.
     /// - **Media** shows the classified media type for web sources (`page`,
-    ///   `pdf`, or `youtube`), and `-` for non-web sources.
+    ///   `pdf`, `youtube`, `text`, `word` or `slides`), and `-` for non-web
+    ///   sources.
     /// - **Language** shows the human language detected from each web source's
     ///   extracted text (e.g. `English`, `French`), and `-` for non-web
     ///   sources or when detection was inconclusive.

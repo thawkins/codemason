@@ -35,9 +35,9 @@ use crate::digest::{EvidenceDigest, TripleDraft};
 use crate::io::{ResearchIo, cloak_url};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
+use crate::recipe::markdown::{is_escape, web_address};
 #[doc(hidden)]
-pub use crate::recipe::markdown::page_text;
-use crate::recipe::markdown::web_address;
+pub use crate::recipe::markdown::{page_text, without_escapes};
 use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};
@@ -275,10 +275,21 @@ fn extract_headline(finding: &str, finding_number: usize) -> (String, String) {
 /// and trims trailing punctuation. If there is no Observation paragraph, the
 /// entire finding body is used as a last resort.
 pub fn make_headline_from_observation(observation: &str) -> String {
-    let cleaned = observation
-        .replace("[#", " ")
-        .replace([']', '`'], " ")
-        .replace("**", " ");
+    // What is escaped is a word of a page, no mark to take out.
+    let mut cleaned = String::with_capacity(observation.len());
+    let mut chars = observation.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(escaped) = chars.next_if(|next| is_escape(ch, *next)) {
+            cleaned.extend([ch, escaped]);
+        } else if matches!(ch, ']' | '`')
+            || (ch == '[' && chars.next_if_eq(&'#').is_some())
+            || (ch == '*' && chars.next_if_eq(&'*').is_some())
+        {
+            cleaned.push(' ');
+        } else {
+            cleaned.push(ch);
+        }
+    }
     let words: Vec<&str> = cleaned.split_whitespace().take(15).collect();
     if words.is_empty() {
         return String::from("(no headline available)");
@@ -2924,7 +2935,7 @@ fn normalize_finding_labels(finding: &str) -> String {
 ///
 /// Each [`Source::Web`] carries a comma-separated `search_engine` field (e.g.
 /// `"openalex, wikipedia"`). This function splits that field, counts the
-/// `media_type` (`"page"`, `"pdf"`, `"youtube"`) per engine, and emits a
+/// `media_type` per engine (all but `"pdf"` and `"youtube"` as pages), and emits a
 /// Markdown table:
 ///
 /// ```text

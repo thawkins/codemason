@@ -6,6 +6,10 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{TimeZone, Utc};
 use codemason_research::cli::COMPLETION_FLAGS;
+use codemason_research::deck::{
+    DeckElement, DeckRenderOptions, ParsedReport, diff_reports, parse_report, render_deck,
+};
+use codemason_research::deck_pptx::{DeckSlide, slides_from_diff};
 use codemason_research::extract::quote_found;
 use codemason_research::recipe::evidence::Evidence;
 use codemason_research::source_vault::{NewVaultSource, SourceVault};
@@ -258,6 +262,12 @@ fn outside_blocks(markdown: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
+/// Whether the mark after `before` is escaped: an escaped backslash escapes nothing.
+fn is_escaped(before: &str) -> bool {
+    let bare = before.trim_end_matches('\\');
+    (before.len() - bare.len()) % 2 == 1
+}
+
 /// Titles, headings, links, images, HTML and code fences of a file, in the places
 /// of the three types where its text is shown.
 #[tokio::test]
@@ -299,11 +309,25 @@ async fn test_document_text_cannot_add_live_markdown_to_a_report() {
     for kind in TYPES {
         let (report, corpa) = run(kind, &pages).await;
         assert!(corpa.contains("| web | word |"), "{kind}");
-        for text in [outside_blocks(&report), outside_blocks(&corpa)] {
+        let mut texts = vec![outside_blocks(&report), outside_blocks(&corpa)];
+        if kind == "report" {
+            let headings = report
+                .lines()
+                .filter(|line| line.starts_with("### **Finding"));
+            let headings: Vec<&str> = headings.collect();
+            assert_eq!(headings.len(), 2, "{report}");
+            assert!(
+                headings[0].contains(r"\<img src=x\> !\[i"),
+                "{}",
+                headings[0]
+            );
+            texts.push(deck(&report).0);
+        }
+        for text in texts {
             for live in ["<img", "](https://evil.example", "#### Source [#1] (web)"] {
                 let at = text.lines().find(|line| {
                     line.match_indices(live)
-                        .any(|(at, _)| !line[..at].ends_with('\\'))
+                        .any(|(at, _)| !is_escaped(&line[..at]))
                 });
                 assert_eq!(at, None, "{kind}: {live}");
             }
@@ -314,6 +338,162 @@ async fn test_document_text_cannot_add_live_markdown_to_a_report() {
             });
             assert_eq!(injected, None, "{kind}");
         }
+    }
+}
+
+/// The deck of a first report, as Markdown and as PowerPoint slides.
+fn deck(report: &str) -> (String, Vec<DeckSlide>) {
+    let newer = parse_report(report).unwrap();
+    let diff = diff_reports(&ParsedReport::default(), &newer);
+    let options = DeckRenderOptions {
+        name: "cars".into(),
+        generated_on: chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        from: "2026-11-01".into(),
+        to: "2026-12-01".into(),
+        title: Some("Small cars".into()),
+        include_old: true,
+        findings: Vec::new(),
+        enrichment: Default::default(),
+        diffed_findings: Vec::new(),
+    };
+    let document = render_deck(&diff, &options);
+    let slides = slides_from_diff(&document, &diff, true);
+    (document.markdown, slides)
+}
+
+/// What a reader sees of `markdown`, and whether any of it is emphasis, a picture
+/// or HTML.
+fn seen(markdown: &str) -> (String, bool) {
+    use pulldown_cmark::{Event, Tag};
+    let mut text = String::new();
+    let mut is_live = false;
+    for event in pulldown_cmark::Parser::new(markdown) {
+        match event {
+            Event::Text(part) | Event::Code(part) => text.push_str(&part),
+            Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::Start(Tag::Emphasis | Tag::Image { .. }) => is_live = true,
+            _ => {}
+        }
+    }
+    (text, is_live)
+}
+
+const TITLES: [&str; 2] = [
+    "[PDF] C# foo_bar_baz <T> guide: https://x.example/a_b *new*",
+    "<img src=x> A | B",
+];
+
+/// A report on pages with these titles.
+async fn report_on_titles() -> String {
+    let facts = "The Ford Puma price is 20 USD.";
+    let pages = [
+        page("https://a.example/word", WORD, TITLES[0], facts),
+        page("https://b.example/show", SLIDES, TITLES[1], facts),
+    ];
+    run("report", &pages).await.0
+}
+
+#[tokio::test]
+async fn test_finding_headlines_show_titles_as_they_are() {
+    let report = report_on_titles().await;
+    let headings = report
+        .lines()
+        .filter(|line| line.starts_with("### **Finding"));
+    let headings: Vec<_> = headings.map(seen).collect();
+    assert_eq!(headings.len(), 2);
+    for (heading, title) in headings.iter().zip(TITLES) {
+        assert!(heading.0.contains(title), "{heading:?}");
+        assert!(!heading.1 && !heading.0.contains('\\'), "{heading:?}");
+    }
+}
+
+/// A label of the diagram has no square brackets, no HTML and no `#`.
+#[tokio::test]
+async fn test_the_findings_diagram_shows_titles_as_they_are() {
+    let report = report_on_titles().await;
+    let (_, diagram) = report.split_once("```mermaid").unwrap();
+    let (diagram, _) = diagram.split_once("```").unwrap();
+    let label = "(PDF) C foo_bar_baz (T) guide: https://x.example/a_b *new*";
+    assert!(diagram.contains(label), "{diagram}");
+    assert!(diagram.contains("(img src=x)"), "{diagram}");
+}
+
+#[tokio::test]
+async fn test_a_deck_shows_titles_as_they_are() {
+    let report = report_on_titles().await;
+    let findings = parse_report(&report).unwrap();
+    assert_eq!(findings.items(DeckElement::References).len(), 2);
+    let (markdown, _) = deck(&report);
+    for title in TITLES {
+        let lines = markdown.lines().filter(|line| line.starts_with("- "));
+        let lines: Vec<_> = lines
+            .map(seen)
+            .filter(|line| line.0.contains(title))
+            .collect();
+        assert!(lines.len() >= 2, "{title}: {markdown}");
+        for line in lines {
+            assert!(!line.1 && !line.0.contains('\\'), "{line:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_powerpoint_slides_show_titles_as_they_are() {
+    let (_, slides) = deck(&report_on_titles().await);
+    let slides: Vec<String> = slides.iter().map(|slide| format!("{slide:?}")).collect();
+    for title in TITLES {
+        let on_slides = slides.iter().filter(|slide| slide.contains(title)).count();
+        assert!(on_slides >= 2, "{title}: {slides:#?}");
+    }
+    for slide in &slides {
+        // `{:?}` writes a quote as `\"`.
+        assert!(!slide.replace("\\\"", "").contains('\\'), "{slide}");
+    }
+}
+
+#[test]
+fn test_a_concept_slide_shows_its_definition_as_it_is() {
+    let report = "## Concepts\n\n### 1. Search\n\n**Definition:** Finds foo\\_bar \\<T\\>.\n";
+    let (_, slides) = deck(report);
+    let leads: Vec<&str> = slides.iter().map(|slide| slide.lead.as_str()).collect();
+    assert!(leads.contains(&"Finds foo_bar <T>."), "{leads:?}");
+}
+
+/// An item is the same in a report from before titles were escaped.
+#[test]
+fn test_an_escaped_headline_matches_the_one_of_an_older_report() {
+    let parsed = |headline: &str| {
+        let text = format!("## Findings\n\n### **Finding 1** - {headline}\n\nText. [#1]\n");
+        parse_report(&text).unwrap()
+    };
+    let key = |report: &ParsedReport| report.items(DeckElement::Findings)[0].key.clone();
+    let title = "The page foo_bar <T> says so";
+    let escaped = codemason_research::document::page_text(title, false);
+    assert_ne!(escaped, title);
+    assert_eq!(key(&parsed(title)), key(&parsed(&escaped)));
+}
+
+/// Search finds and shows the words of a page as a reader sees them.
+#[tokio::test]
+async fn test_search_reads_escaped_text() {
+    let dir = crate::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(dir.path());
+    manager.create("cars", "Cars", "cars").await.unwrap();
+    let title = codemason_research::document::page_text("The foo_bar [PDF]", false);
+    let name = codemason_research::ResearchName::try_new("cars").unwrap();
+    let report = codemason_research::ResearchIo::find_research_md(dir.path(), &name);
+    let report = report.await.unwrap();
+    let mut text = std::fs::read_to_string(&report).unwrap();
+    text.push_str(&format!("\n## More\n\n{title}\n"));
+    std::fs::write(&report, text).unwrap();
+    for from_index in [false, true] {
+        if from_index {
+            manager.refresh_index().await.unwrap();
+        }
+        let hits = manager.search("foo_bar [pdf]", 5).await.unwrap();
+        assert_eq!(hits.len(), 1, "from the index: {from_index}");
+        assert!(hits[0].snippet.contains("The foo_bar [PDF]"), "{hits:?}");
     }
 }
 

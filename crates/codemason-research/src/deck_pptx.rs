@@ -422,7 +422,7 @@ fn finding_slides(element: DeckElement, items: &[&DiffedItem]) -> Vec<DeckSlide>
                 .find(|paragraph| !paragraph.trim().is_empty())
                 .map_or_else(
                     || observation(&item.item.text, 340),
-                    |paragraph| truncate_words(paragraph.trim(), 340),
+                    |paragraph| truncate_words(&crate::deck::strip_markdown_noise(paragraph), 340),
                 );
             let mut slide =
                 DeckSlide::new(SlideKind::Finding, title.clone()).with_status(item.status);

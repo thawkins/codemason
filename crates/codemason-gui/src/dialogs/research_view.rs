@@ -45,7 +45,9 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_ask::WebSourceMeta;
-use codemason_app_core::app::research_menu::{ResearchViewMeta, research_view_meta};
+use codemason_app_core::app::research_menu::{
+    ResearchViewMeta, research_view_meta, without_escapes,
+};
 use codemason_app_core::input_event::Key;
 use egui::Id;
 use egui_commonmark::CommonMarkCache;
@@ -190,8 +192,12 @@ pub fn outline(sections: &[String]) -> Vec<(usize, usize, String)> {
             let line = line.trim_start();
             let level = line.chars().take_while(|c| *c == '#').count();
             let title = line[level..].trim();
-            ((1..=2).contains(&level) && !title.is_empty())
-                .then(|| (index, level, title.trim_end_matches('#').trim().to_string()))
+            ((1..=2).contains(&level) && !title.is_empty()).then(|| {
+                let title = title.trim_end_matches('#').trim();
+                // The rows are plain text, and the heading is Markdown.
+                let title = without_escapes(title);
+                (index, level, title)
+            })
         })
         .collect()
 }
@@ -211,7 +217,10 @@ pub fn find_sections(sections: &[String], query: &str) -> Vec<usize> {
     sections
         .iter()
         .enumerate()
-        .filter(|(_, section)| section.to_lowercase().contains(&query))
+        .filter(|(_, section)| {
+            let shown = without_escapes(section);
+            shown.to_lowercase().contains(&query)
+        })
         .map(|(index, _)| index)
         .collect()
 }

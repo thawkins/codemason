@@ -2248,6 +2248,39 @@ async fn multiple_from_files_all_captured_as_sources() {
     );
 }
 
+/// A PDF of one page with these lines.
+fn text_pdf(lines: &[&str]) -> Vec<u8> {
+    let lines: String = lines
+        .iter()
+        .map(|line| format!("({line}) Tj T* "))
+        .collect();
+    let content = format!("BT /F1 12 Tf 14 TL 50 700 Td {lines}ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+         /Resources << /Font << /F1 4 0 R >> >> >>"
+            .to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    let mut pdf = "%PDF-1.4\n".to_string();
+    let mut table = "xref\n0 6\n0000000000 65535 f \n".to_string();
+    for (index, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let start = pdf.len();
+    pdf.push_str(&format!(
+        "{table}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    ));
+    pdf.into_bytes()
+}
+
 /// D-007: a run seeded with a PDF via `--from-file` needs no flag for it: it ends
 /// well, or says that the text of this one could not be extracted.
 #[tokio::test]
@@ -2255,21 +2288,14 @@ async fn from_file_pdf_needs_no_flag() {
     let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
-
-    // Create a minimal valid PDF bytestream so the extension check
-    // passes without needing the full PDF parser in this unit test.
+    let text = "The price of a small car went up in the spring.";
     let pdf = tmp.path().join("report.pdf");
-    tokio::fs::write(
-        &pdf,
-        b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-    )
-    .await
-    .unwrap();
+    let bytes = text_pdf(&[text; 12]);
+    tokio::fs::write(&pdf, bytes).await.unwrap();
 
-    let manager = ResearchManager::new(&research_root);
     let web = WebGatherer::new(Arc::new(NoSearch), Arc::new(NoFetch));
     let session = ResearchSession::new(
-        manager,
+        ResearchManager::new(&research_root),
         Some(web),
         None,
         Arc::new(crate::analysis::NoopAnalysisEngine),
@@ -2282,16 +2308,14 @@ async fn from_file_pdf_needs_no_flag() {
         },
         ..SessionConfig::default()
     };
-
-    // The actual extraction may fail due to the stub PDF content, so we allow
-    // either success or a FromFileExtractFailed error.
-    let result = session
+    let outcome = session
         .run("pdf-flag-test", "PDF Flag", &cfg, Arc::new(NoopObserver))
         .await;
-    match result {
-        Ok(_) | Err(ResearchError::FromFileExtractFailed { .. }) => {}
-        Err(e) => panic!("unexpected error: {e:?}"),
-    }
+    outcome.expect("the PDF is read");
+    let name = ResearchName::try_new("pdf-flag-test").unwrap();
+    let report = ResearchIo::find_research_md(&research_root, &name).await;
+    let report = tokio::fs::read_to_string(report.unwrap()).await.unwrap();
+    assert!(report.contains("price of a small car"), "{report}");
 }
 
 #[test]

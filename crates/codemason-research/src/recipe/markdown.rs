@@ -89,6 +89,26 @@ pub(super) fn escaped(text: &str, opens_line: bool) -> String {
     out
 }
 
+/// `text` as a reader sees it, without the backslashes that [`page_text`] and
+/// other writers of Markdown put before a mark. What reads a line of a report back
+/// uses it to show or compare the line as plain text.
+pub fn without_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        out.push(match chars.next_if(|next| is_escape(ch, *next)) {
+            Some(escaped) => escaped,
+            None => ch,
+        });
+    }
+    out
+}
+
+/// Whether `ch` is a backslash that makes the mark `next` after it plain text.
+pub fn is_escape(ch: char, next: char) -> bool {
+    ch == '\\' && next.is_ascii_punctuation()
+}
+
 /// The address of a web page, safe inside a Markdown link in a table cell, or
 /// `None` for anything that is not http or https.
 ///

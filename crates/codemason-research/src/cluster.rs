@@ -5,6 +5,7 @@
 //! the active LLM provider's context window (FR-003, FR-004, NFR-002).
 
 use crate::io::{ResearchIo, ResearchIoError};
+use crate::recipe::markdown::page_text;
 use crate::research_name::ResearchName;
 use std::path::{Path, PathBuf};
 
@@ -403,14 +404,15 @@ fn parse_web_source_header(body: &str, index: usize, filename: &str) -> WebSourc
 /// author and published segments omitted when unknown. Mirrors
 /// `crate::document::render_finding_sources`.
 fn render_web_source_bullet(meta: &WebSourceMeta) -> String {
+    // The file of a source has them as the page does.
     let title = if meta.title.is_empty() {
-        meta.url.as_str()
+        meta.url.clone()
     } else {
-        meta.title.as_str()
+        page_text(&meta.title, false)
     };
     let mut out = format!("- [{}] {}", meta.index, title);
     if !meta.author.is_empty() {
-        out.push_str(&format!(" [{}]", meta.author));
+        out.push_str(&format!(" [{}]", page_text(&meta.author, false)));
     }
     out.push_str(" - ");
     out.push_str(&meta.url);

@@ -137,3 +137,14 @@ fn test_research_view_outline_and_find() {
     assert_eq!(find_sections(&document.sections, "gamma"), vec![second]);
     assert_eq!(find_sections(&document.sections, "  "), Vec::<usize>::new());
 }
+
+/// Words of a page are escaped in a report. The outline and find have them as they
+/// are shown.
+#[test]
+fn test_research_view_outline_and_find_read_escaped_text() {
+    use codemason_gui::dialogs::research_view::{find_sections, outline};
+    let document = prepare_document("# \\[PDF\\] foo\\_bar\n\nText.\n\n## Other\n\nMore.\n");
+    let rows = outline(&document.sections);
+    assert_eq!(rows[0].2, "[PDF] foo_bar");
+    assert_eq!(find_sections(&document.sections, "[pdf] foo_bar"), vec![0]);
+}

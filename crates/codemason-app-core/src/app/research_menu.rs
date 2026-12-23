@@ -44,6 +44,9 @@
 
 /// The research export formats, re-exported for the GUI's Export menus.
 pub use codemason_research::ExportFormat;
+/// The viewer of a report shows headings as plain text with it.
+pub use codemason_research::document::without_escapes;
+
 use std::collections::BTreeMap;
 
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};

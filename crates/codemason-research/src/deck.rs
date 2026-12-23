@@ -86,9 +86,10 @@
 //! ([`DeckParseError`], FR-019).
 
 use crate::deck_pptx::DeckPptxOutcome;
-use crate::document::make_headline_from_observation;
+use crate::document::{make_headline_from_observation, without_escapes};
 use crate::io::{LEGACY_RESEARCH_FILE_NAME, dated_research_file_name, is_dated_research_file_name};
 use crate::item::strip_control_chars;
+use crate::recipe::markdown::is_escape;
 use chrono::NaiveDate;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -596,10 +597,15 @@ fn make_item(element: DeckElement, text: &str) -> Option<DeckItem> {
     if element == DeckElement::Findings {
         return make_finding_item(text);
     }
+    let shown = match element {
+        // It names a file of the project, as the report spells it.
+        DeckElement::CrossReferences => text.to_string(),
+        _ => with_plain_pipes(text),
+    };
     Some(DeckItem {
         element,
         key: item_key(element, text),
-        text: text.to_string(),
+        text: shown,
         source_url: None,
         sources: citation_markers(text),
         detail: Vec::new(),
@@ -724,7 +730,8 @@ pub fn normalize_identity(element: DeckElement, text: &str) -> String {
         DeckElement::Findings | DeckElement::Concepts | DeckElement::References => text.to_string(),
         DeckElement::ExecutiveSummary | DeckElement::CrossReferences => strip_citations(&text),
     };
-    let text = collapse_whitespace(&strip_markdown_noise(&text));
+    // A report escapes the words of a page, and an older one did not.
+    let text = collapse_whitespace(&strip_markdown_noise(&without_escapes(&text)));
     text.to_lowercase()
 }
 
@@ -771,6 +778,8 @@ fn strip_citations(text: &str) -> String {
 /// Emphasis inside a word (`foo_bar_baz`) loses its underscore too: the identity
 /// is a matching key, not the rendered text, so a stricter rule buys nothing.
 ///
+/// A mark that is escaped is part of the text: it stays, without its backslash.
+///
 /// `pub(crate)` because the PowerPoint plan renders item text straight to a
 /// slide, where a literal `###` or a backticked tag is exactly the noise this
 /// removes.
@@ -778,6 +787,10 @@ pub(crate) fn strip_markdown_noise(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
+        if let Some(escaped) = chars.next_if(|next| is_escape(ch, *next)) {
+            out.push(escaped);
+            continue;
+        }
         if matches!(ch, '*' | '`' | '~') {
             // A doubled marker (`**`, `~~`) is consumed as a pair.
             if chars.peek() == Some(&ch) {
@@ -1712,14 +1725,41 @@ fn is_table_header(line: &str) -> bool {
     })
 }
 
-/// Split a Markdown table row into its trimmed cells (outer pipes removed).
+/// Split a Markdown table row into its trimmed cells (outer pipes removed). An
+/// escaped pipe is part of its cell.
 fn table_cells(line: &str) -> Vec<&str> {
-    line.trim()
-        .trim_start_matches('|')
-        .trim_end_matches('|')
-        .split('|')
-        .map(str::trim)
-        .collect()
+    let line = line.trim();
+    let row = line.strip_prefix('|').unwrap_or(line);
+    let mut cells = Vec::new();
+    let mut start = 0;
+    let mut chars = row.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        if chars.next_if(|(_, next)| is_escape(ch, *next)).is_none() && ch == '|' {
+            cells.push(row[start..at].trim());
+            start = at + 1;
+        }
+    }
+    // What is after the last pipe is a cell only in a row that leaves that out.
+    let last = row[start..].trim();
+    if !last.is_empty() || cells.is_empty() {
+        cells.push(last);
+    }
+    cells
+}
+
+/// `text` with each `\|` as a plain pipe. A report writes a pipe of a page that
+/// way, and a slide escapes it on its own.
+fn with_plain_pipes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match chars.next_if(|next| is_escape(ch, *next)) {
+            Some('|') => out.push('|'),
+            Some(escaped) => out.extend([ch, escaped]),
+            None => out.push(ch),
+        }
+    }
+    out
 }
 
 /// A cross-reference table row rendered as `path - relevance`.
@@ -1973,7 +2013,7 @@ fn make_finding_item(block: &str) -> Option<DeckItem> {
     Some(DeckItem {
         element: DeckElement::Findings,
         key: normalize_identity(DeckElement::Findings, headline),
-        text: headline.to_string(),
+        text: with_plain_pipes(headline),
         source_url: None,
         // The finding's own `**Sources:**` block, which the FR-004 `ADDED`
         // promotion compares against the older report's source set.
@@ -1981,7 +2021,10 @@ fn make_finding_item(block: &str) -> Option<DeckItem> {
         // The `**Observation:**` / `**Analysis:**` / `**Implication:**`
         // paragraphs the report renders under the heading, which the finding
         // slide condenses into one paragraph.
-        detail: labelled_blocks(rest),
+        detail: labelled_blocks(rest)
+            .iter()
+            .map(|block| with_plain_pipes(block))
+            .collect(),
     })
 }
 
@@ -2332,9 +2375,20 @@ fn closes_initialism(chars: &[char], end: usize) -> bool {
 /// leading `#` would turn the bullet into a heading; `\` is escaped because it is
 /// the escape character itself. Nothing else is escaped, so ordinary prose keeps
 /// its emphasis and inline code markup intact.
+///
+/// The text is a line of a report, which can have escapes already. Those stay as
+/// they are: to escape their backslash would make the mark after it live. Only
+/// `\|` is escaped again, so that a slide shows it as the report spells it; what
+/// a report writes itself goes through [`with_plain_pipes`] before.
 pub(crate) fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
-    for (idx, ch) in text.chars().enumerate() {
+    let mut chars = text.chars().enumerate().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if let Some((_, escaped)) = chars.next_if(|(_, next)| *next != '|' && is_escape(ch, *next))
+        {
+            out.extend([ch, escaped]);
+            continue;
+        }
         match ch {
             '\\' | '`' | '|' => {
                 out.push('\\');

@@ -77,7 +77,8 @@
   web, in all three types. The sources list shows the format of each. Word files keep
   their headings, lists and tables, and slides come in the order of the show with their
   notes. A file in the old `.doc` or `.ppt` format, with a password, damaged, too large
-  or without text is skipped with that reason. `mf_fetch` reads these files too.
+  or without text is skipped with that reason. Hidden text and hidden slides are left
+  out. `mf_fetch` reads these files too.
 
 ### Changed
 
@@ -121,7 +122,9 @@
   is, and a page whose type is written unusually, such as `text/html charset=utf-8`,
   keeps its date.
 - Research: titles and excerpts of sources in a report are shown as plain text. Links,
-  images and HTML in them were live.
+  images and HTML in them were live. Decks, the search over research and the outline
+  of the viewer show them without the escapes.
+- Research: a pipe in the title of a source no longer cuts it off in a deck.
 - robots.txt rules are matched as RFC 9309 says, for `mf_fetch` and `mf_crawl` with
   `respect_robots` and for `/spec` crawls. Several groups for one agent count together,
   percent-encoded and plain characters compare as the same, a `*` or `$` written as
