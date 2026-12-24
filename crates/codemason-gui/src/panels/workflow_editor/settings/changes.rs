@@ -1,0 +1,208 @@
+//! The changes that the settings of the workflow editor ask for, and the edits
+//! that make them.
+//!
+//! Dependencies: `codemason-app-core` for the document and its edits.
+
+use codemason_app_core::workflow_editor::{
+    Document, Edit, Field, Input, Limits, Named, Owner, Repeat, Role, Step, Workflow, free_id,
+};
+
+use super::ATTEMPTS;
+
+/// One changed setting. It is made on the document as it is by then, so that two
+/// changes in one frame both count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::panels::workflow_editor) enum Change {
+    Description(String),
+    AgentStarts(u32),
+    Minutes(u32),
+    Parallel(u32),
+    InputRequired(String, bool),
+    InputDefault(String, Option<String>),
+    RoleAgent(String, String),
+    RoleModel(String, Option<String>),
+    /// The change of a step.
+    Step(String, StepChange),
+}
+
+/// One changed setting of a step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::panels::workflow_editor) enum StepChange {
+    Role(String),
+    Prompt(String),
+    Run(String),
+    Message(String),
+    Timeout(Option<u64>),
+    Repeat(Option<Repeat>),
+    RepeatFrom(String),
+    Attempts(u32),
+}
+
+impl Change {
+    /// The field that is no longer shown once it is made.
+    pub(in crate::panels::workflow_editor) fn field_that_goes(&self) -> Option<Field> {
+        match self {
+            Self::Step(id, StepChange::Repeat(None)) => Some(step_field(id, ATTEMPTS)),
+            Self::Step(..)
+            | Self::Description(_)
+            | Self::AgentStarts(_)
+            | Self::Minutes(_)
+            | Self::Parallel(_)
+            | Self::InputRequired(..)
+            | Self::InputDefault(..)
+            | Self::RoleAgent(..)
+            | Self::RoleModel(..) => None,
+        }
+    }
+
+    /// The edit that makes it in `workflow`, or `None` when what it is about is
+    /// gone.
+    pub(in crate::panels::workflow_editor) fn edit(self, workflow: &Workflow) -> Option<Edit> {
+        let limits = workflow.limits;
+        Some(match self {
+            Self::Description(text) => Edit::SetDescription(text),
+            Self::AgentStarts(agent_starts) => Edit::SetLimits(Limits {
+                agent_starts,
+                ..limits
+            }),
+            Self::Minutes(minutes) => Edit::SetLimits(Limits { minutes, ..limits }),
+            Self::Parallel(parallel) => Edit::SetLimits(Limits { parallel, ..limits }),
+            Self::InputRequired(name, required) => {
+                let old = workflow.inputs.get(&name)?.clone();
+                let input = Input { required, ..old };
+                Edit::SetInput { name, input }
+            }
+            Self::InputDefault(name, default) => {
+                let old = workflow.inputs.get(&name)?.clone();
+                let input = Input { default, ..old };
+                Edit::SetInput { name, input }
+            }
+            Self::RoleAgent(name, agent) => {
+                let old = workflow.roles.get(&name)?.clone();
+                let role = Role { agent, ..old };
+                Edit::SetRole { name, role }
+            }
+            Self::RoleModel(name, model) => {
+                let old = workflow.roles.get(&name)?.clone();
+                let role = Role { model, ..old };
+                Edit::SetRole { name, role }
+            }
+            Self::Step(id, change) => {
+                let mut step = workflow.steps.get(&id)?.clone();
+                change.make(&mut step);
+                Edit::SetStep { id, step }
+            }
+        })
+    }
+}
+
+impl StepChange {
+    /// Make it in `step`. One that does not fit its type changes nothing.
+    fn make(self, step: &mut Step) {
+        match (self, step) {
+            (Self::Role(to), Step::Agent { role, .. }) => *role = to,
+            (Self::Role(to), Step::Check { role, .. }) => *role = Some(to),
+            (Self::Prompt(to), Step::Agent { prompt, .. }) => *prompt = to,
+            (Self::Prompt(to), Step::Check { prompt, .. }) => *prompt = Some(to),
+            (Self::Run(to), Step::Command { run, .. }) => *run = to,
+            (Self::Run(to), Step::Check { run, .. }) => *run = Some(to),
+            (Self::Message(to), Step::Approval { message }) => *message = to,
+            (
+                Self::Timeout(to),
+                Step::Agent { timeout_secs, .. }
+                | Step::Command { timeout_secs, .. }
+                | Step::Check { timeout_secs, .. },
+            ) => *timeout_secs = to,
+            (Self::Repeat(to), Step::Check { repeat, .. }) => *repeat = to,
+            (
+                Self::RepeatFrom(to),
+                Step::Check {
+                    repeat: Some(repeat),
+                    ..
+                },
+            ) => repeat.from = to,
+            (
+                Self::Attempts(to),
+                Step::Check {
+                    repeat: Some(repeat),
+                    ..
+                },
+            ) => repeat.max_attempts = to,
+            (
+                Self::Role(_)
+                | Self::Prompt(_)
+                | Self::Run(_)
+                | Self::Message(_)
+                | Self::Timeout(_)
+                | Self::Repeat(_)
+                | Self::RepeatFrom(_)
+                | Self::Attempts(_),
+                Step::Agent { .. }
+                | Step::Command { .. }
+                | Step::Check { .. }
+                | Step::Approval { .. },
+            ) => {}
+        }
+    }
+}
+
+/// The edit that has the check `id` made by an agent, or by a command.
+pub(in crate::panels::workflow_editor) fn switch_check(
+    workflow: &Workflow,
+    id: &str,
+    by_agent: bool,
+) -> Option<Edit> {
+    let mut step = workflow.steps.get(id)?.clone();
+    let Step::Check {
+        role, prompt, run, ..
+    } = &mut step
+    else {
+        return None;
+    };
+    if by_agent {
+        // As in a new check. Without a role the problems say what to do.
+        let first = || workflow.roles.keys().next().cloned().unwrap_or_default();
+        *role = Some(role.take().unwrap_or_else(first));
+        *prompt = Some(prompt.take().unwrap_or_default());
+        *run = None;
+    } else {
+        *role = None;
+        *prompt = None;
+        *run = Some(run.take().unwrap_or_default());
+    }
+    let id = id.to_string();
+    Some(Edit::SetStep { id, step })
+}
+
+/// A new input, or a new role, and the edit that adds it.
+pub(in crate::panels::workflow_editor) fn new_entry(
+    document: &Document,
+    is_role: bool,
+) -> (Named, Edit) {
+    let workflow = document.workflow();
+    // Not one that is being typed, which would be refused as taken then.
+    let typed = document.typed_name().map(|(_, text)| text).into_iter();
+    if is_role {
+        let used = workflow.roles.keys().map(String::as_str);
+        let name = free_id("role", used.chain(typed));
+        let agent = "general".to_string();
+        let role = Role { agent, model: None };
+        (Named::Role(name.clone()), Edit::SetRole { name, role })
+    } else {
+        let used = workflow.inputs.keys().map(String::as_str);
+        let name = free_id("input", used.chain(typed));
+        let input = Input {
+            required: true,
+            default: None,
+        };
+        (Named::Input(name.clone()), Edit::SetInput { name, input })
+    }
+}
+
+/// A field of step `id`.
+pub(in crate::panels::workflow_editor) fn step_field(id: &str, name: &str) -> Field {
+    Field {
+        owner: Owner::Step(id.to_string()),
+        name: name.to_string(),
+    }
+}

@@ -1,0 +1,180 @@
+//! The Workflow tab ([`crate::dock::PaneId::Workflow`]), beside the transcript:
+//! the workflow editor ([`super::workflow_editor`]) or a run
+//! ([`super::workflow`]).
+//!
+//! Both sides begin with the same `header`: what is open, the switch between
+//! the sides, and the button that closes the open file. It does not scroll away,
+//! so the way to the other side is always in sight. Each side keeps its state
+//! while the other one is shown.
+//!
+//! Who has the keyboard is decided in `keyboard`, for both sides.
+//!
+//! Dependencies: `egui`, `codemason-app-core` for what is shown, and
+//! [`crate::material`].
+
+pub(crate) mod keyboard;
+
+use codemason_app_core::app::App;
+use codemason_app_core::workflow_pane::WorkflowSide;
+use egui::{Id, Vec2};
+
+use crate::material::button::{ButtonKind, button};
+use crate::material::segmented::{HEIGHT, segment_id, segmented_buttons};
+use crate::material::strip::{Weight, line};
+use crate::metrics::{space, text_size};
+use crate::palette::{Palette, rgb};
+
+/// The segment that shows the editor.
+pub const EDIT: &str = "Edit";
+
+/// The segment that shows a run.
+pub const RUN: &str = "Run";
+
+/// The button that closes the open file.
+pub const CLOSE: &str = "Close";
+
+/// Said in the middle of a side that has nothing to show.
+pub const NO_ACTIVE_WORKFLOW: &str = "No active workflow";
+
+/// The least room for what is open, in points, beside the switch and
+/// [`CLOSE`]. With less it gets a line of its own.
+const MIN_TITLE: f32 = 100.0;
+
+/// The width of the switch and of [`CLOSE`] beside it, in points.
+const CONTROLS_WIDTH: f32 = 250.0;
+
+/// Draw the side of the Workflow tab that is chosen, filling `ui`.
+///
+/// # Arguments
+///
+/// * `ui` - the tab's ui.
+/// * `app` - the App whose workflow is shown.
+/// * `palette` - the colours.
+pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    match app.workflow_side {
+        WorkflowSide::Edit => super::workflow_editor::workflow_editor_ui(ui, app, palette),
+        WorkflowSide::Run => super::workflow::workflow_ui(ui, app, palette),
+    }
+}
+
+/// What was pressed in the [`header`], to be done once the side is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(super) enum Pressed {
+    /// The segment of this side.
+    Side(WorkflowSide),
+    /// [`CLOSE`].
+    Close,
+}
+
+impl Pressed {
+    /// Do it.
+    pub(super) fn perform(self, ctx: &egui::Context, app: &mut App) {
+        match self {
+            Self::Side(side) => app.workflow_side = side,
+            Self::Close => app.close_workflow_editor(),
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// What [`header`] drew.
+#[derive(Debug)]
+pub(super) struct Header {
+    /// What was pressed in it.
+    pub(super) pressed: Option<Pressed>,
+    /// The id of the chosen segment.
+    pub(super) segment: Id,
+}
+
+/// Draw the top of a side: `title`, the switch and [`CLOSE`].
+pub(super) fn header(ui: &mut egui::Ui, app: &App, palette: &Palette, title: &str) -> Header {
+    let ink = rgb(palette.m3.on_surface);
+    let margin = egui::Margin {
+        // For the focus ring of the controls.
+        bottom: space::XS as i8,
+        ..egui::Margin::same(space::SM as i8)
+    };
+    let name = |ui: &mut egui::Ui| {
+        line(ui, palette, title, text_size::LARGE, ink, Weight::Strong);
+    };
+    // The controls keep their ids, and so the focus, when the side changes.
+    let controls = |ui: &mut egui::Ui| {
+        ui.push_id("workflow_tab_header", |ui| {
+            header_controls(ui, app, palette)
+        })
+        .inner
+    };
+    egui::Frame::new()
+        .inner_margin(margin)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+            let is_narrow = ui.available_width() < CONTROLS_WIDTH + MIN_TITLE;
+            if is_narrow && !title.is_empty() {
+                name(ui);
+            }
+            let size = Vec2::new(ui.available_width(), HEIGHT);
+            let row = egui::Layout::right_to_left(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, row, |ui| {
+                let header = controls(ui);
+                if !is_narrow && !title.is_empty() {
+                    let row = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.with_layout(row, name);
+                }
+                header
+            })
+            .inner
+        })
+        .inner
+}
+
+/// The switch and [`CLOSE`], from the right.
+fn header_controls(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Header {
+    let mut pressed = None;
+    let is_open = app.workflow_editor.document.is_some();
+    let can_close = is_open && !app.workflow_editor_blocked();
+    let close = |ui: &mut egui::Ui| button(ui, palette, ButtonKind::Text, None, CLOSE);
+    match app.workflow_side {
+        WorkflowSide::Edit => {
+            let close = ui.add_enabled(can_close, close);
+            keyboard::takes_keyboard(ui, &close);
+            if close.clicked() {
+                pressed = Some(Pressed::Close);
+            }
+        }
+        // Its place stays free, so that the switch does not jump.
+        WorkflowSide::Run => {
+            ui.add_visible(false, close);
+        }
+    }
+    let sides = [WorkflowSide::Edit, WorkflowSide::Run];
+    let mut at = match app.workflow_side {
+        WorkflowSide::Edit => 0,
+        WorkflowSide::Run => 1,
+    };
+    if segmented_buttons(ui, palette, &[EDIT, RUN], &mut at).changed() {
+        pressed = Some(Pressed::Side(sides[at]));
+    }
+    for index in 0..sides.len() {
+        if let Some(segment) = ui.ctx().read_response(segment_id(ui, index)) {
+            keyboard::takes_keyboard(ui, &segment);
+        }
+    }
+    let segment = segment_id(ui, at);
+    Header { pressed, segment }
+}
+
+/// Say [`NO_ACTIVE_WORKFLOW`] in the middle of the tab, or below what `ui`
+/// already holds when that reaches further.
+///
+/// `ui` begins at `top`, and `middle` is the height of the middle of the tab.
+/// Both are given as if nothing was scrolled.
+pub(super) fn no_active_workflow(ui: &mut egui::Ui, palette: &Palette, top: f32, middle: f32) {
+    let used = ui.cursor().top() - ui.max_rect().top();
+    let text = egui::RichText::new(NO_ACTIVE_WORKFLOW)
+        .size(text_size::LARGE)
+        .color(rgb(palette.m3.on_surface_variant));
+    let height = ui.fonts_mut(|f| f.row_height(&egui::FontId::proportional(text_size::LARGE)));
+    ui.add_space((middle - height / 2.0 - top - used).max(0.0));
+    ui.vertical_centered(|ui| ui.label(text));
+}

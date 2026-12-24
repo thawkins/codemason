@@ -769,10 +769,12 @@ async fn view_command_does_not_wait_for_a_turn() {
 }
 
 #[tokio::test]
-async fn starting_a_run_does_not_open_the_pane() {
+async fn starting_a_run_shows_it() {
     let mut f = Fixture::new();
-    f.start_and_park(&approvals(&["accept"])).await;
-    assert!(!f.app.workflow_pane.shown);
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    let pane = &f.app.workflow_pane;
+    assert!(pane.shown && pane.raise && pane.asked_for);
+    assert_eq!(pane.selected_run.as_deref(), Some(&*id));
 }
 
 #[tokio::test]

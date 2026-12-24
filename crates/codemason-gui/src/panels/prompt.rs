@@ -343,6 +343,18 @@ pub struct PromptInput {
 }
 
 impl PromptInput {
+    /// Whether input of the last frame waits for the next
+    /// [`PromptInput::prepare`].
+    pub(crate) const fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
+    /// Forget the input of the last frame that waits for the next
+    /// [`PromptInput::prepare`].
+    pub(crate) fn drop_deferred(&mut self) {
+        self.deferred.clear();
+    }
+
     /// Prepare this frame's input for the prompt and tell the router where
     /// the keyboard is (see the module docs, "Before routing").
     ///
@@ -447,13 +459,14 @@ impl PromptInput {
             || crate::panels::plan_widget::holds_keyboard(ctx)
             || crate::panels::keyboard_owner::holds_keyboard(ctx);
         // Typing takes the focus only from nobody: never from another widget
-        // or from under a modal.
+        // or from under a modal, nor from a pane that keeps what is typed.
         // A focused button or slider keeps its own navigation keys (a slider
         // steps with the arrows); typing still moves to the prompt.
         let navigation = focused_id.is_none();
         if !focused
             && !other_focused
             && !modal_open
+            && !crate::panels::keyboard_owner::holds_all_keys(ctx)
             && ctx.input(|i| types_into_prompt(&i.events, navigation, widget_owns_keys))
         {
             ctx.memory_mut(|m| m.request_focus(id));
@@ -785,7 +798,9 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .context_menu
         .as_ref()
         .is_some_and(|menu| menu.pane == SelectionPane::Input);
-    let editable = !crate::dialogs::locks_prompt(app) || own_menu_open;
+    let editable = !crate::dialogs::locks_prompt(app)
+        || own_menu_open
+        || crate::dialogs::workflow_editor::has_just_come_up(ui.ctx(), app);
     let queued = app.session.input_queue.len();
     // egui's editor moves its cursor on any button press and drag, so a
     // right-click would drop the selection the context menu's Cut and Copy

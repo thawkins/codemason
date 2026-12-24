@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Step, Workflow, is_valid_id};
+use crate::model::{ParseError, Step, Workflow, is_valid_id};
 use crate::template::{Reference, scan};
 
 /// How serious an [`Issue`] is.
@@ -42,9 +42,15 @@ fn error(step: Option<&str>, message: String) -> Issue {
 /// skipped when the links contain a cycle, since paths are not meaningful then.
 pub fn validate(workflow: &Workflow) -> Vec<Issue> {
     let mut issues = Vec::new();
+    // A workflow built or edited in code never went through `Workflow::parse`.
+    if workflow.version != 1 {
+        let unsupported = ParseError::UnsupportedVersion(workflow.version);
+        issues.push(error(None, unsupported.to_string()));
+    }
     check_names(workflow, &mut issues);
     check_limits_and_timeouts(workflow, &mut issues);
     check_steps(workflow, &mut issues);
+    check_empty_text(workflow, &mut issues);
     check_links(workflow, &mut issues);
     check_templates(workflow, &mut issues);
     match find_cycle(workflow) {
@@ -169,6 +175,28 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
     }
 }
 
+/// A blank prompt, command or message is a warning, so existing files still run.
+fn check_empty_text(wf: &Workflow, issues: &mut Vec<Issue>) {
+    for (id, step) in &wf.steps {
+        let (field, text) = match step {
+            Step::Agent { prompt, .. } => ("prompt", Some(prompt)),
+            Step::Command { run, .. } => ("run", Some(run)),
+            Step::Approval { message } => ("message", Some(message)),
+            Step::Check { prompt, run, .. } => match run {
+                Some(run) => ("run", Some(run)),
+                None => ("prompt", prompt.as_ref()),
+            },
+        };
+        if text.is_some_and(|text| text.trim().is_empty()) {
+            issues.push(Issue {
+                step: Some(id.clone()),
+                severity: Severity::Warning,
+                message: format!("{field} is empty"),
+            });
+        }
+    }
+}
+
 fn check_role(wf: &Workflow, step: &str, role: &str, issues: &mut Vec<Issue>) {
     if !wf.roles.contains_key(role) {
         issues.push(error(Some(step), format!("unknown role `{role}`")));
@@ -179,9 +207,13 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
     let mut seen = BTreeSet::new();
     for link in &wf.links {
         let source = wf.steps.get(&link.from);
+        // An issue names a step that exists: the source, else the target.
+        let shown = [link.from.as_str(), link.to.as_str()]
+            .into_iter()
+            .find(|id| wf.steps.contains_key(*id));
         match source {
             None => issues.push(error(
-                None,
+                shown,
                 format!("link from unknown step `{}` to `{}`", link.from, link.to),
             )),
             Some(step) if !step.exits().contains(&link.on) => issues.push(error(
@@ -196,14 +228,11 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
             Some(_) => {}
         }
         if !wf.steps.contains_key(&link.to) {
-            issues.push(error(
-                Some(&link.from),
-                format!("link to unknown step `{}`", link.to),
-            ));
+            issues.push(error(shown, format!("link to unknown step `{}`", link.to)));
         }
         if !seen.insert((&link.from, link.on, &link.to)) {
             issues.push(error(
-                Some(&link.from),
+                shown,
                 format!("duplicate link on `{}` to `{}`", link.on.as_str(), link.to),
             ));
         }

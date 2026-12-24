@@ -1,11 +1,11 @@
-//! The Workflow pane ([`crate::dock::PaneId::Workflow`]): one workflow run,
-//! live.
+//! The `Run` side of the Workflow tab ([`super::workflow_tab`]): one workflow
+//! run, live.
 //!
-//! From top to bottom: the run picker with the run's status and what can be
-//! done with the run, the graph (`graph`), the list of steps, and the details
-//! of the selected step with the decision an approval waits for. The list shows
-//! what the graph shows and is the way to a step by keyboard: it is one Tab
-//! stop, and the arrow keys move its selection.
+//! From top to bottom, below the tab's own header: the run picker with the run's
+//! status and what can be done with the run, the graph (`workflow_canvas`), the
+//! list of steps, and the details of the selected step with the decision an
+//! approval waits for. The list shows what the graph shows and is the way to a
+//! step by keyboard: it is one Tab stop, and the arrow keys move its selection.
 //!
 //! Everything drawn is what `App::refresh_workflow_pane` keeps in
 //! `App::workflow_pane`; a frame reads no storage and arranges no steps.
@@ -13,8 +13,8 @@
 //!
 //! Only a person decides about a step: `App::request_workflow_action` is called
 //! here for a click or key press on one of the pane's buttons, and by the
-//! question that [`CANCEL_RUN`] opens. The pane starts no run and writes no
-//! workflow file.
+//! question that [`CANCEL_RUN`] opens. [`SHOW_APPROVAL`] only goes to a step that
+//! waits. The pane starts no run and writes no workflow file.
 //!
 //! Names, messages and output come from a workflow file, a model or a command.
 //! They are drawn literally: no Markdown, no links, no images.
@@ -31,12 +31,14 @@ use codemason_app_core::workflow_pane::{
 use codemason_storage::WorkflowStepRow;
 use egui::{EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, WidgetInfo};
 
-use super::item_card::empty_state;
 use super::keyboard_owner;
-use crate::dialogs::workflow_cancel;
+use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use super::workflow_tab::keyboard::{self, Home, pane_id, takes_keyboard};
+use super::workflow_tab::{header, no_active_workflow};
+use crate::dialogs::{is_multiple_click, workflow_cancel};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
-use crate::material::feedback::error_banner;
+use crate::material::feedback::{card_divider, error_banner};
 use crate::material::select::select;
 use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone, step_row};
 use crate::material::strip::{Weight, line, paragraph};
@@ -45,7 +47,8 @@ use crate::material::{one_line, paint_focus_ring};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 
-mod graph;
+/// The name under which the graph keeps its view.
+const CANVAS: &str = "run";
 
 /// The button that shows the whole graph.
 pub const FIT: &str = "Fit";
@@ -65,6 +68,10 @@ pub const RESUME: &str = "Resume";
 /// The button that shows the session of the selected step.
 pub const OPEN_SESSION: &str = "Open session";
 
+/// The button that goes to the next step that waits for a decision. It only
+/// selects the step: it never decides.
+pub const SHOW_APPROVAL: &str = "Show";
+
 /// Accessible name of the list of steps.
 pub const STEPS_LABEL: &str = "Workflow steps";
 
@@ -74,14 +81,8 @@ pub const RUN_LABEL: &str = "Workflow run";
 /// Label of the note that goes with a decision.
 pub const NOTE_LABEL: &str = "Note (optional)";
 
-/// Shown when there is no run to show.
-pub const NO_RUNS: &str = "No workflow run in this folder yet";
-
-/// The line under [`NO_RUNS`].
-const NO_RUNS_HINT: &str = "A run that you start with /workflow run can be watched here.";
-
 /// Shown until the first read of a run has landed.
-const READING: &str = "Reading the run...";
+pub const READING: &str = "Reading the run...";
 
 /// Shown over a run that could not be read again.
 pub const STALE: &str = "The run could not be read again. What is shown can be out of date.";
@@ -124,13 +125,104 @@ const ERROR_CHARS: usize = 600;
 enum Request {
     SelectRun(String),
     SelectStep(String),
+    /// Select this step, which waits for a decision, and bring that into view.
+    ShowApproval(String),
     Act(WorkflowPaneAction),
     /// Ask whether to cancel the run with this id.
     AskCancel(String),
     OpenSession(String),
 }
 
-/// Draw the Workflow pane, filling `ui`, and do what was asked for in it.
+/// The approval whose details scroll into view when they are drawn next.
+#[derive(Debug, Clone, Default)]
+struct Reveal {
+    run: String,
+    step: String,
+    /// The pass in which it was asked for. It counts only in the next one, which can
+    /// belong to the same frame.
+    pass: u64,
+}
+
+/// The egui memory slot of the [`Reveal`].
+fn reveal_slot() -> Id {
+    Id::unique("codemason_workflow_reveal")
+}
+
+/// The egui memory slot of the rectangle that [`SHOW_APPROVAL`] had when the pointer
+/// pressed it, for as long as the pointer stays in it.
+fn pressed_show_slot() -> Id {
+    Id::unique("codemason_workflow_pressed_show")
+}
+
+/// Whether the pointer was in `rect` in all of `events`. A pointer that is gone has
+/// not been elsewhere: a finger is gone after each tap.
+fn stays_in(rect: egui::Rect, events: &[egui::Event]) -> bool {
+    events.iter().all(|event| match event {
+        egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } => {
+            rect.contains(*at)
+        }
+        _ => true,
+    })
+}
+
+/// Remember that a click of the pointer pressed [`SHOW_APPROVAL`], which is at `rect`,
+/// in this frame.
+fn note_pressed_show(ctx: &egui::Context, mut rect: egui::Rect) {
+    let events = ctx.input(|i| i.events.clone());
+    let released = events.iter().enumerate().rev().find_map(|(index, event)| {
+        let egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        Some((index, *pos))
+    });
+    if let Some((index, at)) = released {
+        // egui also takes a click just beside a button.
+        rect.extend_with(at);
+        if stays_in(rect, &events[index..]) {
+            ctx.data_mut(|d| d.insert_temp(pressed_show_slot(), rect));
+        }
+    }
+}
+
+/// Forget that the pointer pressed [`SHOW_APPROVAL`] once it has left the place where
+/// that was.
+///
+/// Until then a click does not approve or reject: the scroll after the press can
+/// have brought that button under the pointer, and the person can mean `Show`. Call
+/// it in every frame, before the pane is drawn, also when it is hidden.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn follow_pointer(ctx: &egui::Context) {
+    let slot = pressed_show_slot();
+    let Some(rect) = ctx.data(|d| d.get_temp::<egui::Rect>(slot)) else {
+        return;
+    };
+    let has_left = ctx.input(|i| !stays_in(rect, &i.events));
+    if has_left {
+        ctx.data_mut(|d| d.remove::<egui::Rect>(slot));
+    }
+}
+
+/// The place of the pane in the window, as if nothing was scrolled.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    /// The height of the whole pane, so that a message that comes and goes does
+    /// not resize the graph.
+    height: f32,
+    /// Where its contents begin, and where the middle of the tab is.
+    top: f32,
+    middle: f32,
+}
+
+/// Draw the `Run` side of the Workflow tab, filling `ui`, and do what was asked for in it.
 ///
 /// # Arguments
 ///
@@ -138,11 +230,27 @@ enum Request {
 /// * `app` - the App whose `workflow_pane` is shown.
 /// * `palette` - the colours.
 pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
-    forget_keyboard_while_hidden(ui.ctx());
+    let pane = &app.workflow_pane;
+    let is_reading = pane.run.is_none()
+        && pane.is_reading()
+        && (pane.selected_run.is_some() || !pane.has_looked());
+    if is_reading {
+        // Nothing else may have the keyboard yet, and it must not go to the prompt.
+        let whole = ui.interact(ui.max_rect(), pane_id(), Sense::click());
+        takes_keyboard(ui, &whole);
+    }
+    let middle = ui.max_rect().center().y;
+    let run = pane.run.as_ref().map(|run| &run.report.run);
+    let title = run.map_or_else(String::new, |run| one_line(&run.name));
+    let header = header(ui, app, palette, &title);
     let blocked = app.workflow_actions_blocked();
     let pane = &mut app.workflow_pane;
     let mut request = None;
-    let height = ui.available_height();
+    let place = Place {
+        height: ui.available_height(),
+        top: ui.cursor().top() + space::SM,
+        middle,
+    };
     ScrollArea::vertical()
         .id_salt("workflow_pane")
         .auto_shrink(false)
@@ -151,17 +259,46 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 .inner_margin(egui::Margin::same(space::SM as i8))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-                    pane_body(ui, pane, palette, height, blocked, &mut request);
+                    pane_body(ui, pane, palette, place, is_reading, blocked, &mut request);
                 });
         });
-    keep_keyboard(ui.ctx());
+    let picker = ui.data(|d| d.get_temp::<Id>(picker_slot()));
+    let drawn = |id| keyboard_owner::registered_now(ui.ctx(), id);
+    let first = [Some(list_id()), picker]
+        .into_iter()
+        .flatten()
+        .find(|id| drawn(*id));
+    let nothing = if is_reading {
+        pane_id()
+    } else {
+        header.segment
+    };
+    let home = Home {
+        control: first.unwrap_or(nothing),
+        is_ready: !is_reading,
+    };
+    keyboard::keep(ui, app, home);
 
+    if let Some(pressed) = header.pressed {
+        pressed.perform(ui.ctx(), app);
+    }
     let Some(request) = request else {
         return;
     };
     match request {
         Request::SelectRun(id) => app.select_workflow_run(id),
         Request::SelectStep(id) => app.workflow_pane.select_step(Some(id)),
+        Request::ShowApproval(step) => {
+            if let Some(run) = &app.workflow_pane.run {
+                let reveal = Reveal {
+                    run: run.report.run.id.clone(),
+                    step: step.clone(),
+                    pass: ui.ctx().cumulative_pass_nr(),
+                };
+                ui.data_mut(|d| d.insert_temp(reveal_slot(), reveal));
+            }
+            app.workflow_pane.select_step(Some(step));
+        }
         Request::Act(action) => app.request_workflow_action(action),
         Request::AskCancel(id) => workflow_cancel::open(ui.ctx(), &id),
         Request::OpenSession(id) => app.open_workflow_step_session(&id),
@@ -170,16 +307,18 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     ui.ctx().request_repaint();
 }
 
-/// The pane from top to bottom. `height` is the height of the whole pane, so
-/// that a message that comes and goes does not resize the graph.
+/// The pane from top to bottom, below the header.
 fn pane_body(
     ui: &mut egui::Ui,
     pane: &mut WorkflowPane,
     palette: &Palette,
-    height: f32,
+    place: Place,
+    is_reading: bool,
     blocked: bool,
     request: &mut Option<Request>,
 ) {
+    // Taken in any case, so that it never scrolls to something drawn later.
+    let reveal = ui.data_mut(|d| d.remove_temp::<Reveal>(reveal_slot()));
     if !pane.runs.is_empty() || pane.run.is_some() {
         run_picker(ui, pane, palette, request);
     }
@@ -197,13 +336,8 @@ fn pane_body(
         error_line(ui, palette, "The last action failed.", error);
     }
 
-    // Reads go on while there is no run, so only the first one is announced.
-    let looked = Id::unique("codemason_workflow_looked");
     let Some(run) = &pane.run else {
-        let reading = pane.is_reading();
-        let first =
-            pane.selected_run.is_some() || !ui.data(|d| d.get_temp(looked).unwrap_or(false));
-        if reading && first {
+        if is_reading {
             paragraph(
                 ui,
                 READING,
@@ -211,9 +345,8 @@ fn pane_body(
                 rgb(palette.m3.on_surface_variant),
             );
         } else if pane.error.is_none() {
-            empty_state(ui, palette, NO_RUNS, NO_RUNS_HINT);
+            no_active_workflow(ui, palette, place.top, place.middle);
         }
-        ui.data_mut(|d| d.insert_temp(looked, !reading || !first));
         return;
     };
 
@@ -222,17 +355,40 @@ fn pane_body(
     match &run.graph {
         Ok(graph) => {
             let width = ui.available_width();
-            let share = (height * GRAPH_SHARE).min(width * GRAPH_ASPECT);
+            let share = (place.height * GRAPH_SHARE).min(width * GRAPH_ASPECT);
             let size = Vec2::new(width, share.max(GRAPH_MIN_HEIGHT));
             let selected = pane.selected_step();
-            let clicked = ui
+            let cards = run.steps.iter().map(|step| {
+                let id = step.id.as_str();
+                (id, card_of(step, selected == Some(id)))
+            });
+            let shown = Canvas {
+                slot: CANVAS,
+                shown: &run.report.run.id,
+                graph,
+                cards: cards.collect(),
+                selected,
+                selected_link: None,
+                fit,
+                reveal: false,
+                exits: None,
+            };
+            let event = ui
                 .allocate_ui(size, |ui| {
                     ui.set_min_size(size);
-                    graph::graph_ui(ui, palette, run, graph, selected, fit)
+                    canvas(ui, palette, &shown)
                 })
                 .inner;
-            if let Some(step) = clicked {
-                *request = Some(Request::SelectStep(step));
+            match event {
+                Some(CanvasEvent::Select(step)) => *request = Some(Request::SelectStep(step)),
+                // A view-only canvas reports nothing else.
+                Some(
+                    CanvasEvent::SelectLink(_)
+                    | CanvasEvent::SelectNothing
+                    | CanvasEvent::Move { .. }
+                    | CanvasEvent::Connect { .. },
+                )
+                | None => {}
             }
         }
         Err(reason) => plain_text(
@@ -248,109 +404,27 @@ fn pane_body(
     let selected = selected.as_deref();
     step_list(ui, palette, run, selected, request);
     if let Some(step) = run.steps.iter().find(|s| Some(s.id.as_str()) == selected) {
-        details(ui, palette, run, step, &mut pane.note, blocked, request);
+        let asked = details(ui, palette, run, step, &mut pane.note, blocked, request);
+        let pass = ui.ctx().cumulative_pass_nr();
+        if reveal.is_some_and(|it| {
+            it.run == run.report.run.id && it.step == step.id && it.pass + 1 == pass
+        }) {
+            bring_into_view(ui, asked);
+        }
     }
+}
+
+/// Scroll the pane to `rect`, or to its top if it is higher than the visible part.
+fn bring_into_view(ui: &egui::Ui, rect: egui::Rect) {
+    let needed = rect.expand(ui.spacing().item_spacing.y).height();
+    let is_higher = needed > ui.clip_rect().height();
+    ui.scroll_to_rect(rect, is_higher.then_some(egui::Align::TOP));
 }
 
 /// An error under `what`, in the pane's banner.
 fn error_line(ui: &mut egui::Ui, palette: &Palette, what: &str, error: &str) {
     let error: String = error.chars().take(ERROR_CHARS).collect();
     error_banner(ui, palette, &format!("{what}\n{error}"), |_| ());
-}
-
-/// The egui memory slot of the pane's control that has the keyboard.
-fn keyboard_slot() -> Id {
-    Id::unique("codemason_workflow_keyboard")
-}
-
-/// The egui memory slot that says that [`take_keyboard`] was called.
-fn taken_slot() -> Id {
-    Id::unique("codemason_workflow_keyboard_taken")
-}
-
-/// Forget which control had the keyboard when the pane was not drawn in the
-/// frame before this one, for example behind another tab. The person has left
-/// it, so [`keep_keyboard`] must not claim the keyboard when it is shown again.
-/// Call it before the pane is drawn.
-fn forget_keyboard_while_hidden(ctx: &egui::Context) {
-    let frame = ctx.cumulative_frame_nr();
-    let slot = Id::unique("codemason_workflow_drawn");
-    ctx.data_mut(|d| {
-        let drawn: Option<u64> = d.get_temp(slot);
-        // A frame can have more than one pass.
-        if !drawn.is_some_and(|drawn| drawn == frame || drawn + 1 == frame) {
-            d.remove::<Id>(keyboard_slot());
-            d.remove::<bool>(taken_slot());
-        }
-        d.insert_temp(slot, frame);
-    });
-}
-
-/// Give the keyboard to the step list, or to what the pane has instead of it
-/// ([`keep_keyboard`]).
-///
-/// # Arguments
-///
-/// * `ctx` - the window's context.
-pub(crate) fn take_keyboard(ctx: &egui::Context) {
-    ctx.memory_mut(|m| m.request_focus(list_id()));
-    ctx.data_mut(|d| {
-        d.insert_temp(keyboard_slot(), list_id());
-        d.insert_temp(taken_slot(), true);
-    });
-}
-
-/// Pass the keyboard on when the control that had it was disabled or is gone.
-///
-/// Nothing in the window would have the focus then, and the next `Enter` would
-/// send the prompt's draft. The step list takes it; without a list, the run
-/// picker. Call it when the pane is drawn.
-fn keep_keyboard(ctx: &egui::Context) {
-    let Some(owner) = ctx.data(|d| d.get_temp::<Id>(keyboard_slot())) else {
-        return;
-    };
-    let focused = ctx.memory(|m| m.focused());
-    let elsewhere = focused.is_some_and(|id| id != owner);
-    // For one more frame after a dialog closes, egui takes the focus from
-    // everything that was behind it.
-    let taken = ctx.data_mut(|d| d.remove_temp::<bool>(taken_slot()).is_some());
-    let refused = taken && focused.is_none();
-    if !elsewhere && (refused || !keyboard_owner::registered_now(ctx, owner)) {
-        let picker = ctx.data(|d| d.get_temp::<Id>(picker_slot()));
-        let next = [Some(list_id()), picker]
-            .into_iter()
-            .flatten()
-            .find(|id| keyboard_owner::registered_now(ctx, *id));
-        if let Some(next) = next {
-            ctx.memory_mut(|m| m.request_focus(next));
-            ctx.data_mut(|d| d.insert_temp(keyboard_slot(), next));
-            return;
-        }
-    }
-    // It moved on, or a person gave it up with Esc or a click.
-    if focused != Some(owner) {
-        ctx.data_mut(|d| d.remove::<Id>(keyboard_slot()));
-    }
-}
-
-/// Let `control` keep the keyboard while it has the focus.
-fn owns_keys(ui: &egui::Ui, control: &Response) {
-    if !control.enabled() {
-        return;
-    }
-    keyboard_owner::register(ui.ctx(), control.id);
-    if control.has_focus() {
-        ui.data_mut(|d| d.insert_temp(keyboard_slot(), control.id));
-    }
-}
-
-/// Let `control` keep the keyboard while it has the focus, and bring it into
-/// view when it gets the focus: Tab also reaches what is scrolled away.
-fn takes_keyboard(ui: &egui::Ui, control: &Response) {
-    owns_keys(ui, control);
-    if control.gained_focus() {
-        control.scroll_to_me(None);
-    }
 }
 
 /// A button of the pane.
@@ -405,8 +479,8 @@ fn run_picker(
     ui.add_space(space::XS);
     let id = Id::unique("codemason_workflow_run_picker");
     let response = select(ui, palette, id, RUN_LABEL, &labels, &mut chosen);
-    takes_keyboard(ui, &response);
     ui.data_mut(|d| d.insert_temp(picker_slot(), response.id));
+    takes_keyboard(ui, &response);
     if response.changed()
         && let Some((id, _)) = runs.get(chosen)
     {
@@ -529,7 +603,16 @@ fn list_id() -> Id {
     Id::unique("codemason_workflow_steps")
 }
 
-/// Every step as a row, under a line that says how many approvals wait.
+/// The first step that waits for a decision after the row `at`, going round to
+/// the start of the list.
+fn next_waiting(run: &RunView, at: Option<usize>) -> Option<&StepView> {
+    let (before, after) = run.steps.split_at(at.map_or(0, |at| at + 1));
+    let mut steps = after.iter().chain(before);
+    steps.find(|step| step.state == StepState::Waiting)
+}
+
+/// Every step as a row, under a line that says how many approvals wait and has
+/// the button to the next of them.
 fn step_list(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -537,6 +620,10 @@ fn step_list(
     selected: Option<&str>,
     request: &mut Option<Request>,
 ) {
+    let at = run
+        .steps
+        .iter()
+        .position(|s| Some(s.id.as_str()) == selected);
     let waiting = run
         .steps
         .iter()
@@ -549,53 +636,117 @@ fn step_list(
         } else {
             format!("{waiting} approvals wait for {who}")
         };
-        icon_line(ui, palette, Icon::Warning, &text);
+        // The button keeps the focus when a message comes or goes above it.
+        ui.push_id("waiting", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.set_row_height(HEIGHT);
+                icon_line(ui, palette, Icon::Warning, &text);
+                let show = pane_button(ui, palette, ButtonKind::Text, None, SHOW_APPROVAL);
+                if show.clicked()
+                    && let Some(step) = next_waiting(run, at)
+                {
+                    // Also after a click, so that a key goes on from here.
+                    show.request_focus();
+                    if show.clicked_by(egui::PointerButton::Primary) {
+                        note_pressed_show(ui.ctx(), show.rect.intersect(ui.clip_rect()));
+                    }
+                    *request = Some(Request::ShowApproval(step.id.clone()));
+                }
+            });
+        });
     }
     if run.steps.is_empty() {
         return;
     }
 
-    let height = ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32;
-    let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), height));
-    let list = ui.interact(rect, list_id(), Sense::click());
-    list.widget_info(|| WidgetInfo::labeled(Role::ListBox, true, STEPS_LABEL));
-    takes_keyboard(ui, &list);
-    let at = run
-        .steps
-        .iter()
-        .position(|s| Some(s.id.as_str()) == selected);
-    if let Some(to) = list_key(ui, &list, at, run.steps.len()) {
+    let rows = run.steps.iter().enumerate();
+    let list = StepList {
+        id: list_id(),
+        label: STEPS_LABEL,
+        shown: &run.report.run.id,
+        rows: rows
+            .map(|(index, step)| card_of(step, at == Some(index)))
+            .collect(),
+        at,
+        first_is_apart: false,
+        height: ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32,
+    };
+    let (response, to) = list.show(ui, palette);
+    takes_keyboard(ui, &response);
+    if let Some(to) = to {
         *request = Some(Request::SelectStep(run.steps[to].id.clone()));
     }
+}
 
-    // The row of a newly selected step scrolls into view, once, so that a
-    // person can still scroll away from it.
-    let slot = list_id().with("in_view");
-    let current = selected.map(|step| (run.report.run.id.clone(), step.to_string()));
-    let moved = ui.data(|d| d.get_temp::<Option<(String, String)>>(slot)) != Some(current.clone());
-    let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    ScrollArea::vertical()
-        .id_salt("workflow_steps")
-        .auto_shrink(false)
-        .show(&mut rows, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (index, step) in run.steps.iter().enumerate() {
-                let row = ui
-                    .push_id(&step.id, |ui| {
-                        step_row(ui, palette, &card_of(step, at == Some(index)))
-                    })
-                    .inner;
-                if row.clicked() {
-                    list.request_focus();
-                    *request = Some(Request::SelectStep(step.id.clone()));
+/// The height of the line under a first row that is set apart, with its margins.
+pub(super) const APART_HEIGHT: f32 = space::XS + 1.0 + space::XS;
+
+/// A list box of steps: one Tab stop, in which the arrow keys move the
+/// selection. The workflow editor draws its list with it as well.
+pub(super) struct StepList<'a> {
+    /// The egui id of the list, which takes the keyboard for all its rows.
+    pub id: Id,
+    /// Its accessible name.
+    pub label: &'a str,
+    /// What it is a list of: a run id or a file path.
+    pub shown: &'a str,
+    pub rows: Vec<StepCard<'a>>,
+    /// The selected row.
+    pub at: Option<usize>,
+    /// Whether the first row is no step: a line sets it apart from the steps.
+    pub first_is_apart: bool,
+    /// Its height in points; more rows scroll.
+    pub height: f32,
+}
+
+impl StepList<'_> {
+    /// Draw the list over the available width.
+    ///
+    /// Returns its response and the row that the person selected. The caller
+    /// registers the list with [`keyboard_owner`].
+    pub(super) fn show(&self, ui: &mut egui::Ui, palette: &Palette) -> (Response, Option<usize>) {
+        let size = Vec2::new(ui.available_width(), self.height);
+        let (_, rect) = ui.allocate_space(size);
+        let list = ui.interact(rect, self.id, Sense::click());
+        list.widget_info(|| WidgetInfo::labeled(Role::ListBox, ui.is_enabled(), self.label));
+        let mut to = list_key(ui, &list, self.at, self.rows.len());
+
+        // The row of a newly selected step scrolls into view, once, so that a
+        // person can still scroll away from it.
+        let slot = self.id.with("in_view");
+        let title = self
+            .at
+            .and_then(|at| self.rows.get(at))
+            .map(|row| row.title);
+        let current = title.map(|title| (self.shown.to_string(), title.to_string()));
+        let moved =
+            ui.data(|d| d.get_temp::<Option<(String, String)>>(slot)) != Some(current.clone());
+        let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        ScrollArea::vertical()
+            .id_salt(self.id.with("rows"))
+            .auto_shrink(false)
+            .show(&mut rows, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (index, card) in self.rows.iter().enumerate() {
+                    let row = ui.push_id(index, |ui| step_row(ui, palette, card)).inner;
+                    if self.first_is_apart && index == 0 {
+                        ui.add_space(space::XS);
+                        card_divider(ui, palette);
+                        ui.add_space(space::XS);
+                    }
+                    if row.clicked() {
+                        list.request_focus();
+                        to = Some(index);
+                    }
+                    if moved && self.at == Some(index) {
+                        row.scroll_to_me(None);
+                    }
                 }
-                if moved && at == Some(index) {
-                    row.scroll_to_me(None);
-                }
-            }
-        });
-    ui.data_mut(|d| d.insert_temp(slot, current));
-    paint_focus_ring(ui, &list, egui::CornerRadius::same(radius::XS), palette);
+            });
+        ui.data_mut(|d| d.insert_temp(slot, current));
+        paint_focus_ring(ui, &list, egui::CornerRadius::same(radius::XS), palette);
+        (list, to)
+    }
 }
 
 /// The row that a key press moves the selection to, while the list has the
@@ -629,7 +780,8 @@ fn list_key(ui: &egui::Ui, list: &Response, at: Option<usize>, rows: usize) -> O
     (Some(to) != at).then_some(to)
 }
 
-/// Everything about the selected step.
+/// Everything about the selected step. Returns the part from its name down to the
+/// decision.
 fn details(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -638,12 +790,13 @@ fn details(
     note: &mut String,
     blocked: bool,
     request: &mut Option<Request>,
-) {
+) -> egui::Rect {
     let m3 = &palette.m3;
     // The state of the details (what is open or scrolled) and their buttons
     // belong to one attempt: a press never lands on a step drawn later.
     ui.push_id((&run.report.run.id, &step.id, step.attempts.len()), |ui| {
         ui.separator();
+        let mut asked = ui.cursor();
         paragraph(ui, &step.id, text_size::LARGE, rgb(m3.on_surface));
         let mut about = format!("{}, {}", kind_of(step), step.state.as_str());
         if step.attempts.len() > 1 {
@@ -654,6 +807,7 @@ fn details(
         let latest = step.attempts.last();
         session_button(ui, palette, latest, OPEN_SESSION, request);
         decision(ui, palette, run, step, note, blocked, request);
+        *asked.bottom_mut() = ui.min_rect().bottom();
         if let Some(attempt) = latest {
             attempt_texts(ui, palette, step, attempt);
         }
@@ -663,7 +817,9 @@ fn details(
                 earlier_attempt(ui, palette, step, attempt, request);
             });
         }
-    });
+        asked
+    })
+    .inner
 }
 
 /// The question of an approval and, while it waits, the note and the buttons
@@ -715,14 +871,25 @@ fn decision(
         }
         let approve = pane_button(ui, palette, ButtonKind::Filled, None, APPROVE);
         let reject = pane_button(ui, palette, ButtonKind::Outlined, None, REJECT);
+        if is_multiple_click(ui.ctx()) {
+            // The first click was for what was here before, such as `Show`,
+            // which scrolls these buttons under the pointer.
+            return;
+        }
+        let slot = pressed_show_slot();
+        let is_at_show = ui.data(|d| d.get_temp::<egui::Rect>(slot)).is_some();
+        // A key decides wherever the pointer is.
+        let is_pressed = |button: &Response| {
+            button.clicked() && !(is_at_show && button.clicked_by(egui::PointerButton::Primary))
+        };
         let (step, text) = (step.id.clone(), note.clone());
-        let action = if approve.clicked() {
+        let action = if is_pressed(&approve) {
             WorkflowPaneAction::Approve {
                 step,
                 attempt,
                 note: text,
             }
-        } else if reject.clicked() {
+        } else if is_pressed(&reject) {
             WorkflowPaneAction::Reject {
                 step,
                 attempt,

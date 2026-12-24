@@ -3,9 +3,12 @@
 //! Every file the tests write lives under `target/temp/` resolved from
 //! `CARGO_MANIFEST_DIR`, so a run leaves the working tree untouched.
 
+#[path = "support/mod.rs"]
+mod support;
+
 use std::path::PathBuf;
 
-use craft_ui::docking::PanelState;
+use craft_ui::docking::{Layout, PanelState};
 
 use codemason_gui::dock::{
     HiddenPanes, PaneId, default_layout, fit_prompt, load_layout, pin_left_tabs, save_layout,
@@ -200,7 +203,7 @@ fn test_dock_log_and_tasks_leave_the_right_column() {
     let root = layout.root.as_ref().expect("root");
     assert_eq!(
         group_of(root, PaneId::Queue),
-        Some(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow])
+        Some(vec![PaneId::Queue, PaneId::Diff])
     );
     for pane in [PaneId::Log, PaneId::Tasks] {
         assert_eq!(
@@ -277,7 +280,7 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
     );
     assert_eq!(
         group_of(root, PaneId::Queue),
-        Some(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow]),
+        Some(vec![PaneId::Queue, PaneId::Diff]),
         "the right column keeps only its own panes"
     );
     assert_eq!(
@@ -338,7 +341,7 @@ fn test_dock_layout_saved_with_removed_panes_still_loads() {
     // agents and Teams panes in the right column (Teams in front) and
     // hidden.
     let current = serde_json::to_string(&default_layout()).expect("encode layout");
-    let right = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":0}}"#;
+    let right = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
     assert!(current.contains(right), "right column: {current}");
     let old = current.replace(
         right,
@@ -355,76 +358,278 @@ fn test_dock_layout_saved_with_removed_panes_still_loads() {
     assert_eq!(layout.panel_state(&PaneId::Diff), PanelState::Front);
 }
 
-/// A layout file from before the Workflow pane existed: the default layout
-/// without it, with the queue hidden.
-fn layout_without_workflow(name: &str) -> PathBuf {
+/// The panes of the group that `pane` is a tab of, wherever that is.
+fn tabs_beside(layout: &Layout<PaneId>, pane: PaneId) -> Option<Vec<PaneId>> {
+    let docked = layout.root.iter();
+    let mut roots = docked.chain(layout.floating.iter().map(|window| &window.root));
+    roots.find_map(|root| group_of(root, pane))
+}
+
+const CHAT_TABS: [PaneId; 2] = [PaneId::Messages, PaneId::Workflow];
+
+/// Writes `layout` as an older version did, with `hidden` as JSON.
+fn write_older(name: &str, layout: &serde_json::Value, hidden: &str) -> PathBuf {
     let path = scratch_dir(name).join("gui-layout.json");
-    let current = serde_json::to_string(&default_layout()).expect("encode layout");
-    let right = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":0}}"#;
-    assert!(current.contains(right), "right column: {current}");
-    let old = current.replace(right, r#"{"Tabs":{"panels":["Diff"],"active":0}}"#);
-    let hidden = r#"{"Queue":{"floating":null,"anchor":"Diff",
-        "placement":{"Tab":{"before":"Diff"}},"size":null,"stack":null}}"#;
-    std::fs::write(&path, format!(r#"{{"layout":{old},"hidden":{hidden}}}"#))
-        .expect("write layout");
+    let file = format!(r#"{{"layout":{layout},"hidden":{hidden}}}"#);
+    std::fs::write(&path, file).expect("write layout");
     path
 }
 
-#[test]
-fn workflow_pane_opens_beside_diff() {
-    let mut layout = default_layout();
-    let mut hidden = HiddenPanes::new();
-    // As at startup: neither the queue nor a run is shown.
-    let start = |pane| !matches!(pane, PaneId::Queue | PaneId::Workflow);
-    sync_visibility(&mut layout, &mut hidden, start).expect("hide");
-    assert!(!layout.contains(&PaneId::Workflow));
+/// A width of the left column that the default layout does not have, so that a
+/// test sees whether a file was used or the default took its place.
+const OWN_WIDTH: SplitSize = SplitSize::Ratio(0.4375);
 
-    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Queue).expect("open");
-    let root = layout.root.as_ref().expect("root");
-    assert_eq!(
-        group_of(root, PaneId::Diff),
-        Some(vec![PaneId::Diff, PaneId::Workflow])
+/// `layout` with [`OWN_WIDTH`].
+fn with_own_width(mut layout: Layout<PaneId>) -> Layout<PaneId> {
+    let Some(Node::Split { size, .. }) = &mut layout.root else {
+        panic!("not split: {layout:?}");
+    };
+    assert_ne!(*size, OWN_WIDTH);
+    *size = OWN_WIDTH;
+    layout
+}
+
+/// Whether `layout` came from [`with_own_width`].
+fn has_own_width(layout: &Layout<PaneId>) -> bool {
+    matches!(&layout.root, Some(Node::Split { size, .. }) if *size == OWN_WIDTH)
+}
+
+/// The default layout [`with_own_width`] as JSON, with the group of the
+/// transcript and that of the right column replaced by these nodes.
+fn older_layout(chat: &str, right: &str) -> serde_json::Value {
+    let current = serde_json::to_string(&with_own_width(default_layout())).expect("encode layout");
+    let tabs = |panels: &str| format!(r#"{{"Tabs":{{"panels":[{panels}],"active":0}}}}"#);
+    let (now_chat, now_right) = (tabs(r#""Messages","Workflow""#), tabs(r#""Queue","Diff""#));
+    assert!(
+        current.contains(&now_chat) && current.contains(&now_right),
+        "{current}"
     );
-    assert_eq!(layout.panel_state(&PaneId::Workflow), PanelState::Front);
-    let permissions = PaneId::Workflow.permissions();
-    assert!(permissions.closable && permissions.movable && permissions.floatable);
+    let old = current.replace(&now_chat, chat).replace(&now_right, right);
+    serde_json::from_str(&old).expect("decode layout")
+}
+
+/// The place of a hidden pane as an older version saved it.
+fn place(pane: &str, anchor: &str, before: &str) -> String {
+    format!(
+        r#""{pane}":{{"floating":null,"anchor":"{anchor}",
+        "placement":{{"Tab":{{"before":{before}}}}},"size":null,"stack":null}}"#
+    )
 }
 
 #[test]
-fn workflow_pane_reopens_where_it_was() {
+fn the_workflow_is_a_tab_beside_the_transcript() {
+    let layout = default_layout();
+    assert_eq!(
+        tabs_beside(&layout, PaneId::Messages),
+        Some(CHAT_TABS.to_vec())
+    );
+    assert_eq!(layout.panel_state(&PaneId::Messages), PanelState::Front);
+    assert_eq!(PaneId::Messages.label(), "Transcript");
+    assert_eq!(
+        serde_json::to_string(&PaneId::Messages).expect("encode"),
+        r#""Messages""#,
+        "the stored name stays"
+    );
+    let transcript = PaneId::Messages.permissions();
+    assert!(transcript.accepts_tabs);
+    assert!(!transcript.closable && !transcript.movable && !transcript.floatable);
+    let workflow = PaneId::Workflow.permissions();
+    assert!(!workflow.closable && workflow.movable && workflow.floatable);
+    assert!(workflow.accepts_tabs);
+
+    // Nothing closes or hides either.
+    let mut app = support::make_app();
+    for pane in CHAT_TABS {
+        assert!(codemason_gui::dock::pane_wanted(&app, pane), "{pane:?}");
+        assert_eq!(codemason_gui::dock::close_in_app(&mut app, pane), None);
+        assert!(codemason_gui::dock::pane_wanted(&app, pane), "{pane:?}");
+    }
+}
+
+#[test]
+fn older_layouts_get_the_tab_beside_the_transcript_once() {
+    let chat = r#"{"Tabs":{"panels":["Messages"],"active":0}}"#;
+    let with_teams = r#"{"Split":{"axis":"Horizontal","size":{"Ratio":0.4},
+        "first":{"Tabs":{"panels":["Messages"],"active":0}},
+        "second":{"Tabs":{"panels":["Teams"],"active":0}}}}"#;
+    let shown = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":2}}"#;
+    let not_shown = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
+    let hidden = format!("{{{}}}", place("Workflow", "Diff", "null"));
+    let both_hidden = format!(
+        "{{{},{}}}",
+        place("Workflow", "Diff", "null"),
+        place("Teams", "Messages", "null")
+    );
+    for (name, layout, hidden) in [
+        ("shown", older_layout(chat, shown), "{}"),
+        ("hidden", older_layout(chat, not_shown), &*hidden),
+        ("unknown", older_layout(chat, not_shown), "{}"),
+        ("teams_shown", older_layout(with_teams, shown), "{}"),
+        ("teams_hidden", older_layout(chat, not_shown), &both_hidden),
+    ] {
+        let path = write_older(&format!("older_{name}"), &layout, hidden);
+        let (loaded, places) = codemason_gui::dock::load_dock(&path);
+        assert_eq!(loaded.validate(), Ok(()), "{name}");
+        assert!(has_own_width(&loaded), "{name}: the file was used");
+        assert_eq!(
+            tabs_beside(&loaded, PaneId::Messages),
+            Some(CHAT_TABS.to_vec()),
+            "{name}"
+        );
+        assert_eq!(
+            loaded.panel_state(&PaneId::Messages),
+            PanelState::Front,
+            "{name}: the transcript stays in front"
+        );
+        assert_eq!(
+            tabs_beside(&loaded, PaneId::Diff),
+            Some(vec![PaneId::Queue, PaneId::Diff]),
+            "{name}: the file was read"
+        );
+        assert!(!places.contains_key(&PaneId::Workflow), "{name}");
+    }
+
+    // Written by this version, then by an older one, which has the workflow
+    // elsewhere and does not know what else the file says.
+    let path = write_older("older_again", &older_layout(chat, shown), "{}");
+    let (loaded, places) = codemason_gui::dock::load_dock(&path);
+    codemason_gui::dock::save_dock(&path, &loaded, &places).expect("save");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("decode");
+    let file = value.as_object_mut().expect("a file");
+    file.retain(|key, _| key == "layout" || key == "hidden");
+    file.insert("layout".to_string(), older_layout(chat, shown));
+    std::fs::write(&path, value.to_string()).expect("write");
+    let (loaded, _) = codemason_gui::dock::load_dock(&path);
+    assert_eq!(
+        tabs_beside(&loaded, PaneId::Messages),
+        Some(CHAT_TABS.to_vec())
+    );
+}
+
+#[test]
+fn a_hidden_pane_does_not_come_back_beside_the_moved_workflow() {
+    let chat = r#"{"Tabs":{"panels":["Messages"],"active":0}}"#;
+    let right = r#"{"Tabs":{"panels":["Diff","Workflow"],"active":0}}"#;
+    let queue = format!("{{{}}}", place("Queue", "Workflow", r#""Workflow""#));
+    let path = write_older("older_queue", &older_layout(chat, right), &queue);
+    let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show the queue");
+    let beside = tabs_beside(&layout, PaneId::Queue).expect("shown");
+    assert!(!beside.contains(&PaneId::Messages), "{beside:?}");
+}
+
+#[test]
+fn a_window_that_held_only_a_removed_pane_is_gone() {
+    let mut layout = with_own_width(default_layout());
+    layout
+        .apply(craft_ui::docking::Action::Float {
+            panel: PaneId::Workflow,
+            rect: [50.0, 50.0, 600.0, 400.0],
+        })
+        .expect("move out");
+    let text = serde_json::to_string(&layout).expect("encode");
+    let text = text.replace(r#"["Workflow"]"#, r#"["Teams"]"#);
+    let value = serde_json::from_str(&text).expect("decode");
+    let path = write_older("teams_window", &value, "{}");
+    let (loaded, _) = codemason_gui::dock::load_dock(&path);
+    assert!(has_own_width(&loaded), "the file was used");
+    assert_eq!(loaded.floating.len(), 0);
+    assert_eq!(
+        tabs_beside(&loaded, PaneId::Messages),
+        Some(CHAT_TABS.to_vec())
+    );
+    assert_eq!(
+        tabs_beside(&loaded, PaneId::Diff),
+        Some(vec![PaneId::Queue, PaneId::Diff])
+    );
+}
+
+#[test]
+fn the_place_that_a_person_gave_the_workflow_is_kept() {
+    use craft_ui::docking::{Action, Placement, Zone};
+    let (panel, anchor) = (PaneId::Workflow, PaneId::Messages);
+    let rect = [50.0, 50.0, 600.0, 400.0];
+    let placement = Placement::Split(Zone::Right);
+    for (name, action) in [
+        ("front", Action::Activate { panel }),
+        (
+            "beside",
+            Action::Move {
+                panel,
+                anchor,
+                placement,
+            },
+        ),
+        ("window", Action::Float { panel, rect }),
+    ] {
+        let path = scratch_dir(&format!("workflow_{name}")).join("gui-layout.json");
+        let mut layout = default_layout();
+        layout.apply(action).expect("move");
+        for _ in 0..2 {
+            codemason_gui::dock::save_dock(&path, &layout, &HiddenPanes::new()).expect("save");
+            let (loaded, _) = codemason_gui::dock::load_dock(&path);
+            assert_eq!(loaded, layout, "{name}");
+            assert_eq!(
+                loaded.panel_state(&panel),
+                PanelState::Front,
+                "{name}: also what is in front"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hidden_pane_that_was_moved_reopens_where_it_was() {
+    use craft_ui::docking::{Action, Placement, Zone};
+    let (panel, anchor) = (PaneId::Diff, PaneId::Messages);
+    let placement = Placement::Split(Zone::Bottom);
     let mut layout = default_layout();
     layout
-        .apply(craft_ui::docking::Action::Move {
-            panel: PaneId::Workflow,
-            anchor: PaneId::Messages,
-            placement: craft_ui::docking::Placement::Split(craft_ui::docking::Zone::Bottom),
+        .apply(Action::Move {
+            panel,
+            anchor,
+            placement,
         })
         .expect("move below the transcript");
-    let before = layout.location(&PaneId::Workflow).expect("docked");
+    let before = layout.location(&panel).expect("docked");
     let mut hidden = HiddenPanes::new();
-    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Workflow).expect("hide");
+    sync_visibility(&mut layout, &mut hidden, |pane| pane != panel).expect("hide");
 
     // Also after a restart.
-    let path = scratch_dir("workflow_reopens").join("gui-layout.json");
+    let path = scratch_dir("diff_reopens").join("gui-layout.json");
     codemason_gui::dock::save_dock(&path, &layout, &hidden).expect("save");
     let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+    assert!(!layout.contains(&panel));
     sync_visibility(&mut layout, &mut hidden, |_| true).expect("show");
-    assert_eq!(layout.location(&PaneId::Workflow).expect("docked"), before);
+    assert_eq!(layout.location(&panel).expect("docked"), before);
 }
 
 #[test]
-fn older_layout_without_the_workflow_pane_loads() {
-    let (mut layout, mut hidden) =
-        codemason_gui::dock::load_dock(&layout_without_workflow("before_workflow"));
-    assert!(!layout.contains(&PaneId::Workflow));
-    assert!(
-        hidden.contains_key(&PaneId::Queue),
-        "the file was read, not replaced by the default"
-    );
-    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Queue).expect("open");
-    let root = layout.root.as_ref().expect("root");
-    assert_eq!(
-        group_of(root, PaneId::Diff),
-        Some(vec![PaneId::Diff, PaneId::Workflow])
-    );
+fn a_layout_without_the_transcript_starts_with_it_in_front() {
+    let right = r#"{"Tabs":{"panels":["Diff"],"active":0}}"#;
+    let queue = r#"{"Tabs":{"panels":["Queue"],"active":0}}"#;
+    let workflow = r#"{"Tabs":{"panels":["Workflow"],"active":0}}"#;
+    for (name, chat, marker) in [
+        ("neither", queue, false),
+        ("neither_new", queue, true),
+        ("workflow", workflow, false),
+        ("workflow_new", workflow, true),
+    ] {
+        let layout = older_layout(chat, right);
+        let path = scratch_dir(&format!("no_transcript_{name}")).join("gui-layout.json");
+        let file = format!(r#"{{"layout":{layout},"hidden":{{}},"workflow_tab":{marker}}}"#);
+        std::fs::write(&path, file).expect("write layout");
+        let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+        assert!(
+            !layout.contains(&PaneId::Messages),
+            "{name}: the file was read"
+        );
+        sync_visibility(&mut layout, &mut hidden, |_| true).expect("show");
+        assert_eq!(
+            layout.panel_state(&PaneId::Messages),
+            PanelState::Front,
+            "{name}: {layout:?}"
+        );
+    }
 }

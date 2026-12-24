@@ -114,6 +114,10 @@ impl App {
             // Re-read the Auto-fix panel's watched requests and watcher state.
             self.refresh_autofix_panel();
 
+            // Adopt what the workflow editor did in the background. A run that
+            // it started asks the workflow pane for a read.
+            self.poll_workflow_editor().await;
+
             // Adopt the workflow pane's action, which asks for a read.
             self.poll_workflow_action().await;
 

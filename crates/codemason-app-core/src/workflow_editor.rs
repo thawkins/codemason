@@ -1,0 +1,986 @@
+//! The workflow that is open in the visual editor.
+//!
+//! A [`Document`] holds the text of one workflow file and what follows from it:
+//! the parsed workflow, its drawing and its problems, together with undo, the
+//! selection and the fields that hold something unusable. It is pure state: the
+//! `App` reads and saves the file, a frontend draws the document.
+//!
+//! Dependencies: `codemason-workflow` (edits to the text, step positions),
+//! `codemason-agent` (the file's identity and the checks before a run).
+
+use std::collections::BTreeMap;
+
+use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
+use codemason_workflow::{COLUMN, Edited, Link, ParseError, ROW, SpliceError, apply, new_text};
+pub use codemason_workflow::{
+    Edit, EditError, Input, Issue, Limits, Repeat, Role, Severity, Step, Workflow, free_id,
+    is_valid_id,
+};
+
+use crate::workflow_pane::Graph;
+
+/// The most steps that can be undone.
+const UNDO_LIMIT: usize = 200;
+
+/// What the settings panel shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    /// The workflow itself: nothing on the canvas is selected.
+    Workflow,
+    /// The step with this id.
+    Step(String),
+    /// This link.
+    Link(Link),
+}
+
+impl Selection {
+    /// Whether `workflow` has what is selected.
+    fn exists_in(&self, workflow: &Workflow) -> bool {
+        match self {
+            Self::Workflow => true,
+            Self::Step(id) => workflow.steps.contains_key(id),
+            Self::Link(link) => workflow.links.contains(link),
+        }
+    }
+
+    /// Stay on the same thing when step `from` becomes `to`.
+    fn rename_step(&mut self, from: &str, to: &str) {
+        let ids = match self {
+            Self::Workflow => vec![],
+            Self::Step(id) => vec![id],
+            Self::Link(link) => vec![&mut link.from, &mut link.to],
+        };
+        for id in ids.into_iter().filter(|id| *id == from) {
+            *id = to.to_string();
+        }
+    }
+}
+
+/// The kinds of step that can be added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    /// An agent with a prompt.
+    Agent,
+    /// A shell command.
+    Command,
+    /// A check, at first by an agent.
+    Check,
+    /// A question to a person.
+    Approval,
+}
+
+/// Whose settings a field belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owner {
+    /// The workflow as a whole.
+    Workflow,
+    /// The step with this id.
+    Step(String),
+}
+
+impl Owner {
+    /// Whether `workflow` has this owner.
+    fn exists_in(&self, workflow: &Workflow) -> bool {
+        match self {
+            Self::Workflow => true,
+            Self::Step(id) => workflow.steps.contains_key(id),
+        }
+    }
+}
+
+/// A text field in the settings.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Field {
+    /// Whose settings it is in.
+    pub owner: Owner,
+    /// Its name, as shown to a person and unique for its owner.
+    pub name: String,
+}
+
+impl Field {
+    /// Stay the same field when step `from` becomes `to`.
+    fn rename_step(&mut self, from: &str, to: &str) {
+        match &mut self.owner {
+            Owner::Step(id) if id == from => *id = to.to_string(),
+            Owner::Step(_) | Owner::Workflow => {}
+        }
+    }
+}
+
+/// Something with a name that the settings can change. Its name is used only when
+/// it is complete ([`Document::finish_name`]): links, templates and steps refer to
+/// it, and half a name could be that of something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    /// The step with this id.
+    Step(String),
+    /// The input of this name.
+    Input(String),
+    /// The role of this name.
+    Role(String),
+}
+
+impl Named {
+    /// Its present name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Step(name) | Self::Input(name) | Self::Role(name) => name,
+        }
+    }
+
+    /// The same thing under another name.
+    #[must_use]
+    pub fn renamed(&self, to: &str) -> Self {
+        let to = to.to_string();
+        match self {
+            Self::Step(_) => Self::Step(to),
+            Self::Input(_) => Self::Input(to),
+            Self::Role(_) => Self::Role(to),
+        }
+    }
+
+    /// The field that its name is typed in.
+    #[must_use]
+    pub fn field(&self) -> Field {
+        let (owner, name) = match self {
+            Self::Step(id) => (Owner::Step(id.clone()), "Id".to_string()),
+            Self::Input(name) => (Owner::Workflow, format!("Name of input {name}")),
+            Self::Role(name) => (Owner::Workflow, format!("Name of role {name}")),
+        };
+        Field { owner, name }
+    }
+
+    /// The edit that gives it the name `to`.
+    fn rename(&self, to: &str) -> Edit {
+        let (from, to) = (self.name().to_string(), to.to_string());
+        match self {
+            Self::Step(_) => Edit::RenameStep { from, to },
+            Self::Input(_) => Edit::RenameInput { from, to },
+            Self::Role(_) => Edit::RenameRole { from, to },
+        }
+    }
+
+    /// What `edit` renames, under the old and the new name.
+    fn renamed_by(edit: &Edit) -> Option<(Self, Self)> {
+        let (named, to) = match edit {
+            Edit::RenameStep { from, to } => (Self::Step(from.clone()), to),
+            Edit::RenameInput { from, to } => (Self::Input(from.clone()), to),
+            Edit::RenameRole { from, to } => (Self::Role(from.clone()), to),
+            Edit::AddStep { .. }
+            | Edit::DeleteStep { .. }
+            | Edit::SetStep { .. }
+            | Edit::AddLink(_)
+            | Edit::DeleteLink(_)
+            | Edit::MoveSteps(_)
+            | Edit::Arrange
+            | Edit::SetName(_)
+            | Edit::SetDescription(_)
+            | Edit::SetLimits(_)
+            | Edit::SetInput { .. }
+            | Edit::DeleteInput { .. }
+            | Edit::SetRole { .. }
+            | Edit::DeleteRole { .. } => return None,
+        };
+        let to = named.renamed(to);
+        Some((named, to))
+    }
+
+    /// Whether `workflow` has it.
+    fn exists_in(&self, workflow: &Workflow) -> bool {
+        match self {
+            Self::Step(id) => workflow.steps.contains_key(id),
+            Self::Input(name) => workflow.inputs.contains_key(name),
+            Self::Role(name) => workflow.roles.contains_key(name),
+        }
+    }
+}
+
+/// What a field holds that the file cannot store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    /// The text as typed.
+    pub text: String,
+    /// Why it cannot be stored, for a person.
+    pub why: String,
+}
+
+/// What closing a document would lose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Contents {
+    text: String,
+    unfinished: BTreeMap<Field, Unfinished>,
+    naming: Option<(Named, String)>,
+}
+
+/// A text that undo or redo goes to.
+#[derive(Debug)]
+struct Past {
+    text: String,
+    /// What the step between it and the text after it renamed, under the old and
+    /// the new name.
+    renamed: Option<(Named, Named)>,
+}
+
+/// One workflow open in the editor.
+#[derive(Debug)]
+pub struct Document {
+    file: WorkflowFile,
+    /// The agent names that a role can use.
+    agents: Vec<String>,
+    text: String,
+    /// What the file holds, or `None` before a new file's first save.
+    saved: Option<String>,
+    /// What `text` parses to, and what is worked out from that.
+    workflow: Workflow,
+    graph: Graph,
+    issues: Vec<Issue>,
+    /// Texts to go back to, the latest last.
+    undo: Vec<Past>,
+    /// Texts to go forward to, the nearest last.
+    redo: Vec<Past>,
+    /// The field whose presses still belong to the latest undo step.
+    typing: Option<Field>,
+    selection: Selection,
+    unfinished: BTreeMap<Field, Unfinished>,
+    /// The name that is being typed, and for what.
+    naming: Option<(Named, String)>,
+    /// What was renamed, for [`Self::take_renames`].
+    renames: Vec<(Named, Named)>,
+}
+
+impl Document {
+    /// Open an existing file.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the file, from `WorkflowService::open_file`.
+    /// * `text` - its text, which counts as saved.
+    /// * `agents` - the names from `WorkflowService::agent_names`.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError`] when `text` is not a workflow.
+    pub fn open(file: WorkflowFile, text: String, agents: Vec<String>) -> Result<Self, ParseError> {
+        let workflow = Workflow::parse(&text)?;
+        let saved = Some(text.clone());
+        Ok(Self::new(file, agents, text, workflow, saved))
+    }
+
+    /// Start a workflow without steps, unsaved until its first save.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the file to create, from `WorkflowService::new_file`.
+    /// * `agents` - the names from `WorkflowService::agent_names`.
+    #[must_use]
+    pub fn create(file: WorkflowFile, agents: Vec<String>) -> Self {
+        let text = new_text(&file.name);
+        // What `text` parses to, without a parse error that cannot happen.
+        let workflow = Workflow {
+            version: 1,
+            name: file.name.clone(),
+            description: String::new(),
+            inputs: BTreeMap::new(),
+            roles: BTreeMap::new(),
+            limits: Limits::default(),
+            steps: BTreeMap::new(),
+            links: Vec::new(),
+            layout: BTreeMap::new(),
+        };
+        Self::new(file, agents, text, workflow, None)
+    }
+
+    fn new(
+        file: WorkflowFile,
+        agents: Vec<String>,
+        text: String,
+        workflow: Workflow,
+        saved: Option<String>,
+    ) -> Self {
+        let graph = Graph::new(&workflow);
+        let issues = problems(&workflow, &file, &agents);
+        Self {
+            file,
+            agents,
+            text,
+            saved,
+            workflow,
+            graph,
+            issues,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            typing: None,
+            selection: Selection::Workflow,
+            unfinished: BTreeMap::new(),
+            naming: None,
+            renames: Vec::new(),
+        }
+    }
+
+    /// The file this is, or will be, saved to.
+    #[must_use]
+    pub const fn file(&self) -> &WorkflowFile {
+        &self.file
+    }
+
+    /// The text as it would be saved.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// What the text holds.
+    #[must_use]
+    pub const fn workflow(&self) -> &Workflow {
+        &self.workflow
+    }
+
+    /// How the workflow is drawn.
+    #[must_use]
+    pub const fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    /// The names that a role can use as its agent.
+    #[must_use]
+    pub fn agents(&self) -> &[String] {
+        &self.agents
+    }
+
+    /// Everything that is wrong with the workflow, as a run would find it.
+    #[must_use]
+    pub fn issues(&self) -> &[Issue] {
+        &self.issues
+    }
+
+    /// What is selected; it always exists.
+    #[must_use]
+    pub const fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    /// Select something, or the workflow when it does not exist.
+    ///
+    /// Selecting something else ends typing, so that coming back to a field
+    /// starts a new undo step.
+    pub fn select(&mut self, selection: Selection) {
+        if selection != self.selection {
+            self.end_typing();
+            self.selection = selection;
+            self.drop_missing();
+        }
+    }
+
+    /// Make an edit, as one undo step.
+    ///
+    /// An edit that leaves the text as it is adds no undo step.
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - the edit.
+    /// * `field` - the text field typed in, or `None`. Edits from one field
+    ///   that follow each other are one undo step.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the edit is refused; nothing has changed then. Show
+    /// it with [`Self::explain`].
+    pub fn edit(&mut self, edit: &Edit, field: Option<&Field>) -> Result<(), EditError> {
+        let Edited { text, workflow } = apply(&self.text, edit)?;
+        let same_field = field.is_some() && self.typing.as_ref() == field;
+        if !same_field {
+            self.end_typing();
+        }
+        if text == self.text {
+            return Ok(());
+        }
+        let renamed = Named::renamed_by(edit);
+        if !same_field {
+            self.push_undo(None);
+        }
+        if let (Some((from, to)), Some(step)) = (&renamed, self.undo.last_mut()) {
+            // Typing on in one field renames the same thing again.
+            let first = step.renamed.take().map_or_else(|| from.clone(), |it| it.0);
+            step.renamed = Some((first, to.clone()));
+        }
+        self.redo.clear();
+        self.typing = field.cloned();
+        // Typed back to where it began: undoing that would do nothing visible.
+        if self.undo.last().is_some_and(|past| past.text == text) {
+            self.undo.pop();
+            self.end_typing();
+        }
+
+        if let Some((from, to)) = renamed {
+            self.follow(from, to);
+        }
+        if let Edit::RenameStep { from, to } = edit {
+            if let Some(field) = &mut self.typing {
+                field.rename_step(from, to);
+            }
+            let unfinished = std::mem::take(&mut self.unfinished).into_iter();
+            self.unfinished = unfinished
+                .map(|(mut field, what)| {
+                    field.rename_step(from, to);
+                    (field, what)
+                })
+                .collect();
+        }
+        // Their name fields are gone, or are other fields now.
+        match edit {
+            Edit::RenameInput { from: name, .. } | Edit::DeleteInput { name } => {
+                self.unfinished.remove(&Named::Input(name.clone()).field());
+            }
+            Edit::RenameRole { from: name, .. } | Edit::DeleteRole { name } => {
+                self.unfinished.remove(&Named::Role(name.clone()).field());
+            }
+            Edit::AddStep { .. }
+            | Edit::DeleteStep { .. }
+            | Edit::RenameStep { .. }
+            | Edit::SetStep { .. }
+            | Edit::AddLink(_)
+            | Edit::DeleteLink(_)
+            | Edit::MoveSteps(_)
+            | Edit::Arrange
+            | Edit::SetName(_)
+            | Edit::SetDescription(_)
+            | Edit::SetLimits(_)
+            | Edit::SetInput { .. }
+            | Edit::SetRole { .. } => {}
+        }
+        self.show(text, workflow);
+        Ok(())
+    }
+
+    /// Record what was typed as the name of `named`, without using it yet.
+    ///
+    /// Until [`Self::finish_name`] it counts as unsaved.
+    ///
+    /// # Arguments
+    ///
+    /// * `named` - what gets the name.
+    /// * `text` - the text in its field. Its present name ends the typing.
+    pub fn type_name(&mut self, named: Named, text: String) {
+        self.end_typing();
+        self.set_unfinished(&named.field(), None);
+        let is_other = named.name() != text && named.exists_in(&self.workflow);
+        self.naming = is_other.then_some((named, text));
+    }
+
+    /// The name that is being typed, and for what.
+    #[must_use]
+    pub fn typed_name(&self) -> Option<(&Named, &str)> {
+        let (named, text) = self.naming.as_ref()?;
+        Some((named, text))
+    }
+
+    /// Use the name that is being typed, if there is one, as one undo step. One
+    /// that cannot be used stays in its field, which is unfinished then.
+    ///
+    /// # Returns
+    ///
+    /// What was renamed, under its new name.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the reason is not the name. The old one is back then.
+    pub fn finish_name(&mut self) -> Result<Option<Named>, EditError> {
+        let Some((named, text)) = self.naming.take() else {
+            return Ok(None);
+        };
+        match self.edit(&named.rename(&text), None) {
+            Ok(()) => Ok(Some(named.renamed(&text))),
+            Err(e @ (EditError::InvalidId(_) | EditError::Taken(_))) => {
+                let why = if text.is_empty() {
+                    "it cannot be empty".to_string()
+                } else {
+                    e.to_string()
+                };
+                self.set_unfinished(&named.field(), Some(Unfinished { text, why }));
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// What was renamed since the last call, in order, each under its old and its
+    /// new name. For whoever keeps something by name, such as which control has
+    /// the keyboard: a save, undo and redo rename too.
+    pub fn take_renames(&mut self) -> Vec<(Named, Named)> {
+        std::mem::take(&mut self.renames)
+    }
+
+    /// Stay on `from`, which is `to` now.
+    fn follow(&mut self, from: Named, to: Named) {
+        if let (Named::Step(from), Named::Step(to)) = (&from, &to) {
+            self.selection.rename_step(from, to);
+        }
+        self.renames.push((from, to));
+    }
+
+    /// A sentence for a person about an edit that this document refused.
+    #[must_use]
+    pub fn explain(&self, error: &EditError) -> String {
+        match error {
+            // Only `layout` can be read with a repeated key.
+            EditError::Splice(SpliceError::Duplicate(id))
+                if self.workflow.layout.contains_key(id) =>
+            {
+                format!("The file lists the position of `{id}` twice. `Arrange` repairs it.")
+            }
+            EditError::Splice(_)
+            | EditError::Parse(_)
+            | EditError::Unknown(_)
+            | EditError::Taken(_)
+            | EditError::InvalidId(_)
+            | EditError::DuplicateLink
+            | EditError::NotFinite(_)
+            | EditError::Mismatch => error.to_string(),
+        }
+    }
+
+    /// Make the next edit a new undo step, whatever field it comes from.
+    pub fn end_typing(&mut self) {
+        self.typing = None;
+    }
+
+    /// Whether there is a step to go back.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.naming.is_some() || self.refused_name().is_some()
+    }
+
+    /// Whether there is an undone step to go forward. Not while a name is typed
+    /// or was refused: that is a new change, which redo would drop.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty() && self.naming.is_none() && self.refused_name().is_none()
+    }
+
+    /// The field that still has a name that cannot be used. Of several, one that
+    /// the settings show now.
+    fn refused_name(&self) -> Option<&Field> {
+        let shown = match &self.selection {
+            Selection::Workflow => Some(Owner::Workflow),
+            Selection::Step(id) => Some(Owner::Step(id.clone())),
+            Selection::Link(_) => None,
+        };
+        let mut refused = self.unfinished.keys().filter(|field| self.is_name(field));
+        let first = refused.clone().next();
+        refused
+            .find(|field| Some(&field.owner) == shown.as_ref())
+            .or(first)
+    }
+
+    /// Whether `field` is one that a name is typed in.
+    fn is_name(&self, field: &Field) -> bool {
+        let Workflow { inputs, roles, .. } = &self.workflow;
+        match &field.owner {
+            Owner::Step(id) => *field == Named::Step(id.clone()).field(),
+            Owner::Workflow => {
+                let mut inputs = inputs.keys().map(|name| Named::Input(name.clone()));
+                let mut roles = roles.keys().map(|name| Named::Role(name.clone()));
+                inputs.any(|it| it.field() == *field) || roles.any(|it| it.field() == *field)
+            }
+        }
+    }
+
+    /// Go back one step; false when there is none. A name that is being typed, or
+    /// was refused and is still in its field, is a step of its own.
+    ///
+    /// Going back in the text drops unfinished fields, which belonged to the text
+    /// before.
+    pub fn undo(&mut self) -> bool {
+        self.end_typing();
+        if self.naming.take().is_some() {
+            return true;
+        }
+        if let Some(field) = self.refused_name().cloned() {
+            self.unfinished.remove(&field);
+            return true;
+        }
+        let Some((text, workflow)) = latest(&self.undo) else {
+            return false;
+        };
+        let renamed = self.undo.pop().and_then(|past| past.renamed);
+        self.redo.push(Past {
+            text: self.text.clone(),
+            renamed: renamed.clone(),
+        });
+        if let Some((from, to)) = renamed {
+            self.follow(to, from);
+        }
+        self.restore(text, workflow);
+        true
+    }
+
+    /// Go forward one step that was undone; false when [`Self::can_redo`] is.
+    ///
+    /// Drops unfinished fields, which belonged to the text before.
+    pub fn redo(&mut self) -> bool {
+        if !self.can_redo() {
+            return false;
+        }
+        self.end_typing();
+        let Some((text, workflow)) = latest(&self.redo) else {
+            return false;
+        };
+        let renamed = self.redo.pop().and_then(|past| past.renamed);
+        self.push_undo(renamed.clone());
+        if let Some((from, to)) = renamed {
+            self.follow(from, to);
+        }
+        self.restore(text, workflow);
+        true
+    }
+
+    /// The text that the file was last known to hold, or `None` for a new
+    /// workflow that was never saved.
+    #[must_use]
+    pub fn saved_text(&self) -> Option<&str> {
+        self.saved.as_deref()
+    }
+
+    /// Whether closing would lose something: the text differs from the saved
+    /// text, a field is unfinished, or a name is being typed.
+    #[must_use]
+    pub fn is_unsaved(&self) -> bool {
+        self.saved.as_ref() != Some(&self.text)
+            || !self.unfinished.is_empty()
+            || self.naming.is_some()
+    }
+
+    /// What closing would lose, to tell later whether more was typed.
+    pub(crate) fn contents(&self) -> Contents {
+        Contents {
+            text: self.text.clone(),
+            unfinished: self.unfinished.clone(),
+            naming: self.naming.clone(),
+        }
+    }
+
+    /// Record that the file holds `text`.
+    ///
+    /// That can be an older text than the present one, because a person can
+    /// type during a save. Ends typing, so that undo can stop at a saved text.
+    pub fn mark_saved(&mut self, text: String) {
+        self.end_typing();
+        self.saved = Some(text);
+    }
+
+    /// Replace the whole text, as one undo step.
+    ///
+    /// Drops unfinished fields. The text counts as unsaved until
+    /// [`Self::mark_saved`] says that the file holds it.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError`] when `text` is not a workflow; nothing has changed then.
+    pub fn replace_text(&mut self, text: String) -> Result<(), ParseError> {
+        let workflow = Workflow::parse(&text)?;
+        self.end_typing();
+        self.unfinished.clear();
+        self.naming = None;
+        if text != self.text {
+            self.push_undo(None);
+            self.redo.clear();
+            self.show(text, workflow);
+        }
+        Ok(())
+    }
+
+    /// Add a step with a free id, and select it.
+    ///
+    /// An agent or a check gets the first role, or a new role `worker`. The
+    /// step gets a stored position only when the file stores positions.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::edit`].
+    pub fn add_step(&mut self, kind: StepKind) -> Result<(), EditError> {
+        let mut new_role = None;
+        let mut role = || {
+            self.workflow
+                .roles
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| {
+                    let name = "worker".to_string();
+                    let agent = "general".to_string();
+                    new_role = Some((name.clone(), Role { agent, model: None }));
+                    name
+                })
+        };
+        let step = match kind {
+            StepKind::Agent => Step::Agent {
+                role: role(),
+                prompt: String::new(),
+                timeout_secs: None,
+            },
+            StepKind::Command => Step::Command {
+                run: String::new(),
+                timeout_secs: None,
+            },
+            StepKind::Check => Step::Check {
+                role: Some(role()),
+                prompt: Some(String::new()),
+                run: None,
+                repeat: None,
+                timeout_secs: None,
+            },
+            StepKind::Approval => Step::Approval {
+                message: String::new(),
+            },
+        };
+        let id = self.new_id(step.kind());
+        let add = Edit::AddStep {
+            id: id.clone(),
+            step,
+            role: new_role,
+            at: (!self.workflow.layout.is_empty()).then(|| self.free_place()),
+        };
+        self.edit(&add, None)?;
+        self.select(Selection::Step(id));
+        Ok(())
+    }
+
+    /// Move a step's card, to whole points.
+    ///
+    /// Also stores the position of every step that has none, so that no other
+    /// card jumps when the steps are arranged again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::edit`].
+    pub fn move_step(&mut self, id: &str, to: [f64; 2]) -> Result<(), EditError> {
+        let positions = self.positions_with(id, to);
+        self.edit(&Edit::MoveSteps(positions), None)
+    }
+
+    /// Move a step's card by a key, from where it is drawn.
+    ///
+    /// Everything that one held key does is one undo step.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the step. Without such a step nothing happens.
+    /// * `by` - how far to move it, in points.
+    /// * `is_repeat` - whether the key was already held, so that this goes on
+    ///   with the move before it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::edit`].
+    pub fn nudge_step(&mut self, id: &str, by: [f64; 2], is_repeat: bool) -> Result<(), EditError> {
+        let Some([x, y]) = self.graph.positions.get(id).copied() else {
+            return Ok(());
+        };
+        if !is_repeat {
+            self.end_typing();
+        }
+        // A held key goes on like the typing in one field.
+        let held = Field {
+            owner: Owner::Step(id.to_string()),
+            name: "position".to_string(),
+        };
+        let positions = self.positions_with(id, [x + by[0], y + by[1]]);
+        self.edit(&Edit::MoveSteps(positions), Some(&held))
+    }
+
+    /// Every position to store when the step `id` moves to `to`.
+    fn positions_with(&self, id: &str, to: [f64; 2]) -> BTreeMap<String, [f64; 2]> {
+        // A stored position that is not drawn is unusable, so it counts as none.
+        let mut positions = self.graph.positions.clone();
+        positions.retain(|id, at| self.workflow.layout.get(id) != Some(at));
+        positions.insert(id.to_string(), to);
+        positions
+    }
+
+    /// Record that a field holds something that cannot be stored, or no longer.
+    ///
+    /// Such a field blocks saving and running, so that what it holds is not
+    /// dropped unseen. It follows its step when that is renamed, and is dropped
+    /// when that is deleted. A field of a step that does not exist is ignored.
+    ///
+    /// # Arguments
+    ///
+    /// * `field` - the field, whatever is selected.
+    /// * `unfinished` - what it holds, or `None` when it is fine.
+    pub fn set_unfinished(&mut self, field: &Field, unfinished: Option<Unfinished>) {
+        match unfinished {
+            Some(what) if field.owner.exists_in(&self.workflow) => {
+                self.unfinished.insert(field.clone(), what);
+            }
+            Some(_) | None => {
+                self.unfinished.remove(field);
+            }
+        }
+    }
+
+    /// What `field` holds that cannot be stored, to show it again.
+    #[must_use]
+    pub fn unfinished_in(&self, field: &Field) -> Option<&Unfinished> {
+        self.unfinished.get(field)
+    }
+
+    /// A field that cannot be stored yet, and what it holds. Nothing may be
+    /// saved while there is one.
+    #[must_use]
+    pub fn unfinished(&self) -> Option<(&Field, &Unfinished)> {
+        self.unfinished.first_key_value()
+    }
+
+    /// What a person typed that [`Self::text`] does not have: each field, and
+    /// what it holds.
+    #[must_use]
+    pub fn left_out(&self) -> Vec<String> {
+        let typed = self.naming.as_ref();
+        let typed = typed.map(|(named, text)| (named.field(), text));
+        let unfinished = self.unfinished.iter();
+        let unfinished = unfinished.map(|(field, it)| (field.clone(), &it.text));
+        typed
+            .into_iter()
+            .chain(unfinished)
+            .map(|(Field { owner, name }, text)| match owner {
+                Owner::Workflow => format!("`{name}`: {text}"),
+                Owner::Step(id) => format!("Step `{id}`, `{name}`: {text}"),
+            })
+            .collect()
+    }
+
+    /// Whether the document can be saved. One with errors can.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person: a field is unfinished.
+    pub fn can_save(&self) -> Result<(), String> {
+        if let Some((Field { owner, name }, Unfinished { why, .. })) = self.unfinished() {
+            return Err(match owner {
+                Owner::Workflow => format!("Finish `{name}` first: {why}"),
+                Owner::Step(id) => format!("Step `{id}`: finish `{name}` first: {why}"),
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether the document is ready to run.
+    ///
+    /// # Errors
+    ///
+    /// Why not, for a person: an unfinished field, an error or unsaved changes.
+    pub fn can_run(&self) -> Result<(), String> {
+        self.can_save()?;
+        let mut issues = self.issues.iter();
+        if let Some(issue) = issues.find(|issue| issue.severity == Severity::Error) {
+            let what = issue.step.as_ref().map(|step| format!("`{step}`"));
+            let what = what.as_deref().unwrap_or("this");
+            return Err(format!("Fix {what} first: {}", issue.message));
+        }
+        if self.is_unsaved() {
+            return Err("Save the changes first".to_string());
+        }
+        Ok(())
+    }
+
+    /// Make the present text the one that undo goes back to. `renamed` is what
+    /// the step from it renames.
+    fn push_undo(&mut self, renamed: Option<(Named, Named)>) {
+        if self.undo.len() == UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        let text = self.text.clone();
+        self.undo.push(Past { text, renamed });
+    }
+
+    /// Show a text from undo or redo.
+    fn restore(&mut self, text: String, workflow: Workflow) {
+        self.unfinished.clear();
+        self.naming = None;
+        self.show(text, workflow);
+    }
+
+    /// Make `text`, which holds `workflow`, the present text.
+    fn show(&mut self, text: String, workflow: Workflow) {
+        let before = std::mem::replace(&mut self.workflow, workflow);
+        let now = &self.workflow;
+        if before.steps != now.steps || before.links != now.links || before.layout != now.layout {
+            self.graph = Graph::new(now);
+        }
+        self.issues = problems(now, &self.file, &self.agents);
+        self.text = text;
+        self.drop_missing();
+    }
+
+    /// Let go of what the workflow no longer has.
+    fn drop_missing(&mut self) {
+        if !self.selection.exists_in(&self.workflow) {
+            self.selection = Selection::Workflow;
+        }
+        self.unfinished
+            .retain(|field, _| field.owner.exists_in(&self.workflow));
+        let naming = self.naming.take();
+        self.naming = naming.filter(|(named, _)| named.exists_in(&self.workflow));
+    }
+
+    /// A free id for a new step, that nothing left from a deleted step names:
+    /// a `repeat` or a template would silently take the new step for it.
+    fn new_id(&self, kind: &str) -> String {
+        let mut used: Vec<String> = self.workflow.steps.keys().cloned().collect();
+        // Nor one that is being typed, which would be refused as taken then.
+        if let Some((Named::Step(_), typed)) = &self.naming {
+            used.push(typed.clone());
+        }
+        loop {
+            let id = free_id(kind, used.iter().map(String::as_str));
+            if !is_named(&self.workflow, &id) {
+                return id;
+            }
+            used.push(id);
+        }
+    }
+
+    /// A place in the leftmost column that is clear of every card.
+    fn free_place(&self) -> [f64; 2] {
+        let cards = || self.graph.positions.values();
+        // Whole points, because that is what is stored.
+        let least = |axis: usize| cards().map(|at| at[axis].floor()).reduce(f64::min);
+        let (x, mut y) = (least(0).unwrap_or(0.0), least(1).unwrap_or(0.0));
+        while cards().any(|at| (at[0] - x).abs() < COLUMN && (at[1] - y).abs() < ROW) {
+            y += ROW;
+        }
+        [x, y]
+    }
+}
+
+/// The last of `texts` and what it holds. Each was shown before, so it parses.
+fn latest(texts: &[Past]) -> Option<(String, Workflow)> {
+    let text = &texts.last()?.text;
+    let Ok(workflow) = Workflow::parse(text) else {
+        return None;
+    };
+    Some((text.clone(), workflow))
+}
+
+/// The checks before a run, without I/O.
+fn problems(workflow: &Workflow, file: &WorkflowFile, agents: &[String]) -> Vec<Issue> {
+    check(workflow, &file.name, |agent| {
+        WorkflowService::is_agent_name(agents, agent)
+    })
+}
+
+/// Whether a link, a `repeat` or a template names step `id`.
+fn is_named(workflow: &Workflow, id: &str) -> bool {
+    let template = format!("{{{{steps.{id}.output}}}}");
+    workflow.links.iter().any(|l| l.from == id || l.to == id)
+        || workflow.steps.values().any(|step| match step {
+            Step::Agent { prompt, .. } => prompt.contains(&template),
+            Step::Command { .. } => false,
+            Step::Check { prompt, repeat, .. } => {
+                prompt.as_ref().is_some_and(|p| p.contains(&template))
+                    || repeat.as_ref().is_some_and(|r| r.from == id)
+            }
+            Step::Approval { message } => message.contains(&template),
+        })
+}

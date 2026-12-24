@@ -1018,9 +1018,11 @@ impl App {
             // Mirrors the subcommands the `/review` arm handles (spec `prreview`).
             "review" => &["on", "off", "model", "status", "help"],
             "drift" => &["on", "off", "label", "export", "help"],
+            // Without `edit`, the old name of a tool (`uniformtools` FR-033).
+            // The help and the parameter hint name it.
             "workflow" => &[
-                "list", "show", "validate", "run", "runs", "status", "view", "approve", "reject",
-                "cancel", "resume", "help",
+                "list", "show", "validate", "run", "new", "runs", "status", "view", "approve",
+                "reject", "cancel", "resume", "help",
             ],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],

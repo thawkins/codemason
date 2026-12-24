@@ -18,7 +18,6 @@ use egui::Id;
 use crate::dialogs::command_confirm::Confirmation;
 use crate::material::one_line;
 use crate::palette::Palette;
-use crate::panels::workflow;
 
 /// Title of the dialog, also its accessible name.
 pub const CANCEL_RUN_TITLE: &str = "Cancel this workflow run?";
@@ -92,10 +91,6 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
     });
     let Some(run) = run.map(|view| &view.report.run) else {
         dialog("").close(ctx);
-        // A hidden pane would claim it only when it is shown again.
-        if pane.shown {
-            workflow::take_keyboard(ctx);
-        }
         return;
     };
     let body = format!(
@@ -106,8 +101,5 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
     if dialog(&body).show(ctx, palette) {
         app.request_workflow_action(WorkflowPaneAction::Cancel);
         ctx.request_repaint();
-    }
-    if !is_open(ctx) {
-        workflow::take_keyboard(ctx);
     }
 }

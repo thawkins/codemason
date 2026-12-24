@@ -41,7 +41,8 @@ use codemason_app_core::app::App;
 use codemason_app_core::input_event::{Key, KeyInput};
 
 use super::{
-    action_row, material_actions, material_hint, material_modal, material_modal_closable, plain,
+    action_row, answer_guard, material_actions, material_hint, material_modal,
+    material_modal_closable, plain,
 };
 use crate::material::button::ButtonKind;
 use crate::material::dialog::dialog_body;
@@ -401,6 +402,9 @@ pub fn quit_confirm_body(open: usize, running: usize) -> String {
 /// the buttons act through app-core's own arms (`ConfirmQuitApp`,
 /// `CancelQuitApp`) rather than deciding anything here.
 ///
+/// A click counts only when all of it was made with the dialog on the screen:
+/// `Quit` can lie where the button of another question was (`answer_guard`).
+///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
@@ -417,6 +421,7 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
     let (open, running) = app.quit_confirmation_counts();
     let body = quit_confirm_body(open, running);
     let palette = crate::palette::palette_for(app, ctx);
+    let takes_clicks = answer_guard::draw(ctx, quit_slot(), app.quit_confirm_number()).takes_clicks;
     material_modal(
         ctx,
         &palette,
@@ -425,7 +430,8 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
         WIDTH,
         |ui| {
             dialog_body(ui, &palette, &body);
-            two_option_actions(ui, &palette, QUIT_ACTION, QUIT_CANCEL, quit_selected);
+            let labels = (QUIT_ACTION, QUIT_CANCEL);
+            two_option_actions(ui, &palette, labels, quit_selected, takes_clicks);
             ui.add_space(space::LG);
             material_hint(
                 ui,
@@ -435,6 +441,35 @@ pub fn show_quit(ctx: &egui::Context, app: &mut App) -> bool {
         },
     );
     true
+}
+
+/// The memory slot of the quit confirmation for [`answer_guard`].
+fn quit_slot() -> egui::Id {
+    egui::Id::unique("codemason_quit_confirm_shown")
+}
+
+/// Forget the quit confirmation, which is not drawn now.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub(super) fn reset_quit(ctx: &egui::Context) {
+    answer_guard::forget(ctx, quit_slot());
+}
+
+/// Whether `key` would move to `Quit` in a quit confirmation that nobody has
+/// seen yet. Without it, `Cancel` is selected, so that Enter cannot quit.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the dialogs are drawn.
+/// * `app` - the App whose quit confirmation is read.
+/// * `key` - the key that is about to be handled.
+#[must_use]
+pub(crate) fn is_unseen_quit_move(ctx: &egui::Context, app: &App, key: KeyInput) -> bool {
+    app.quit_confirm_open
+        && matches!(key.key, Key::Left | Key::Right | Key::Tab | Key::BackTab)
+        && answer_guard::shown(ctx, quit_slot()) != Some(app.quit_confirm_number())
 }
 
 /// Title of the `/memory clear` confirmation (the TUI's title).
@@ -520,7 +555,7 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// * `confirm` - the confirming button's label.
 /// * `yes_selected` - whether the App's cursor is on the confirming option.
 fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selected: bool) {
-    two_option_actions(ui, palette, confirm, CANCEL, yes_selected);
+    two_option_actions(ui, palette, (confirm, CANCEL), yes_selected, true);
 }
 
 /// [`yes_no_actions`] with the cancelling button's label chosen by the caller:
@@ -534,24 +569,28 @@ fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selec
 ///
 /// * `ui` - the dialog's ui.
 /// * `palette` - the colours.
-/// * `confirm` - the confirming button's label.
-/// * `cancel` - the cancelling button's label.
+/// * `labels` - the labels of the confirming and the cancelling button.
 /// * `yes_selected` - whether the App's cursor is on the confirming option.
+/// * `takes_clicks` - whether a click counts in this frame.
 fn two_option_actions(
     ui: &mut egui::Ui,
     palette: &Palette,
-    confirm: &str,
-    cancel: &str,
+    (confirm, cancel): (&str, &str),
     yes_selected: bool,
+    takes_clicks: bool,
 ) {
     let enter = plain(Key::Enter);
     let right_then_enter = [plain(Key::Right), enter];
-    let yes_keys: &[KeyInput] = if yes_selected {
+    let yes_keys: &[KeyInput] = if !takes_clicks {
+        &[]
+    } else if yes_selected {
         &[enter]
     } else {
         &right_then_enter
     };
-    let no_keys: &[KeyInput] = if yes_selected {
+    let no_keys: &[KeyInput] = if !takes_clicks {
+        &[]
+    } else if yes_selected {
         &right_then_enter
     } else {
         &[enter]

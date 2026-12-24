@@ -1,6 +1,7 @@
 //! A step card: one workflow step on the live-view graph, a fixed-size
 //! outlined card naming the step, its kind and its state. [`step_row`] is the
-//! same step as one row of a list.
+//! same step as one row of a list, and [`exit_port`] is one of the ways a step
+//! can finish, for a person to drag a link from.
 //!
 //! [`step_card`] draws into a rectangle of the caller's choosing, such as a
 //! place on a pan-and-zoom canvas, and takes every size from that rectangle
@@ -47,6 +48,12 @@ const ROW_ICON_SIZE: f32 = 16.0;
 
 /// Height of the state pill in a [`step_row`], in points.
 const PILL_HEIGHT: f32 = 18.0;
+
+/// Height of an [`exit_port`], in points.
+pub const PORT_HEIGHT: f32 = 20.0;
+
+/// Padding beside the name of an [`exit_port`], in points.
+const PORT_PADDING: f32 = 6.0;
 
 /// The colour family of a step card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,11 +212,16 @@ pub fn step_card(
 ///
 /// # Returns
 ///
-/// The row's response, a list box option named `title, kind, state`.
+/// The row's response, a list box option named `title, kind, state`, without a
+/// kind that is empty.
 pub fn step_row(ui: &mut egui::Ui, palette: &Palette, card: &StepCard<'_>) -> Response {
     let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-    let name = format!("{}, {}, {}", card.title, card.kind, card.state);
+    let name = if card.kind.is_empty() {
+        format!("{}, {}", card.title, card.state)
+    } else {
+        format!("{}, {}, {}", card.title, card.kind, card.state)
+    };
     response.widget_info(|| {
         WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), card.selected, &name)
     });
@@ -273,4 +285,64 @@ pub fn step_row(ui: &mut egui::Ui, palette: &Palette, card: &StepCard<'_>) -> Re
         return response.on_hover_text(title);
     }
     response
+}
+
+/// The size an [`exit_port`] needs to show all of its name.
+///
+/// # Arguments
+///
+/// * `ui` - the ui it will be drawn in.
+/// * `exit` - the name of the exit.
+///
+/// # Returns
+///
+/// The size, in points.
+#[must_use]
+pub fn exit_port_size(ui: &egui::Ui, exit: &str) -> Vec2 {
+    let font = label_font(ui.ctx(), text_size::SMALL);
+    // Only measured here, so it needs no colour.
+    let name = text_galley(ui, exit, font, Color32::TRANSPARENT);
+    Vec2::new(2.0f32.mul_add(PORT_PADDING, name.size().x), PORT_HEIGHT)
+}
+
+/// Draw an exit of a step into `rect`, as a pill that a person drags a link
+/// from.
+///
+/// It takes no keyboard focus, as a key press on it does nothing: by keyboard a
+/// step is linked elsewhere.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `rect` - where the port goes, normally [`exit_port_size`] large.
+/// * `exit` - the name of the exit.
+///
+/// # Returns
+///
+/// The port's response, named `exit, exit`, such as `done, exit`. It senses
+/// drags, and clicks so that they do not reach what is behind it.
+pub fn exit_port(ui: &mut egui::Ui, palette: &Palette, rect: Rect, exit: &str) -> Response {
+    let response = ui.allocate_rect(rect, Sense::CLICK | Sense::DRAG);
+    let name = format!("{exit}, exit");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &name));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let m3 = &palette.m3;
+    let radius = CornerRadius::same((PORT_HEIGHT / 2.0) as u8);
+    let ink = rgb(m3.on_secondary_container);
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        radius,
+        rgb(m3.secondary_container),
+        Stroke::new(1.0, rgb(m3.outline)),
+        StrokeKind::Inside,
+    );
+    paint_state_layer(ui, &response, radius, ink);
+    let font = label_font(ui.ctx(), text_size::SMALL);
+    let name = elided_galley(ui, exit, font, ink, rect.width());
+    painter.galley(rect.center() - name.size() / 2.0, name, ink);
+    response.on_hover_cursor(egui::CursorIcon::Crosshair)
 }

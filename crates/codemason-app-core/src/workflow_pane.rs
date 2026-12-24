@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::workflow::{DisplayStatus, RunHandle, RunHead, RunReport, WorkflowError};
 use codemason_storage::{WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
 use codemason_types::strutil::floor_char_boundary;
-pub use codemason_workflow::Exit;
+pub use codemason_workflow::{Exit, Link};
 use codemason_workflow::{Step, Workflow, layout};
 use tokio::task::JoinHandle;
 
@@ -27,6 +27,17 @@ pub(crate) const WORKFLOW_PANE_REFRESH: Duration = Duration::from_secs(3);
 
 /// The most bytes of a step's output that are shown.
 const SHOWN_TEXT: usize = 32 * 1024;
+
+/// What the Workflow tab shows. Each side keeps its state while the other one is
+/// shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkflowSide {
+    /// The workflow editor.
+    #[default]
+    Edit,
+    /// A run.
+    Run,
+}
 
 /// Where a step of a run stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +128,7 @@ pub struct Graph {
 
 impl Graph {
     /// The graph of `workflow`. Slow for a file with very many steps.
-    fn new(workflow: &Workflow) -> Self {
+    pub(crate) fn new(workflow: &Workflow) -> Self {
         let links = workflow.links.iter().map(|link| GraphLink {
             from: link.from.clone(),
             to: link.to.clone(),
@@ -296,6 +307,8 @@ pub fn shown_text(text: &str) -> (&str, bool) {
 pub(crate) struct PaneRead {
     /// The run that was asked for; `None` for the newest of `folder`.
     pub(crate) asked: Option<String>,
+    /// [`WorkflowPane::is_opened`] when the read started.
+    pub(crate) is_opened: bool,
     /// The folder of the session that was focused.
     pub(crate) folder: PathBuf,
     /// The newest runs, or why they could not be read.
@@ -347,16 +360,26 @@ pub(crate) struct EndedAction {
 /// The state of the workflow pane.
 #[derive(Debug, Default)]
 pub struct WorkflowPane {
-    /// Whether the pane is on screen. A hidden pane reads nothing.
+    /// Whether the run is on screen: the Workflow tab is in front and shows it.
+    /// A hidden pane reads nothing.
     pub shown: bool,
     /// Set when someone asks for the pane, which can be shown behind another
-    /// one. The frontend brings it to the front and clears this.
+    /// one. Taken with [`App::take_workflow_tab_request`].
+    ///
+    /// [`App::take_workflow_tab_request`]: crate::app::App::take_workflow_tab_request
     pub raise: bool,
+    /// Set as well when a person has just asked, so that it gets the keyboard.
+    pub asked_for: bool,
     /// The 20 newest runs of every folder, newest first.
     pub runs: Vec<RunHead>,
-    /// The run to show. `None` until the first read has picked the newest run
-    /// of the focused session's folder.
+    /// The run to show. `None` until a read has picked one of the focused
+    /// session's folder: the newest one, or as long as nobody has opened a run
+    /// the newest one in progress.
     pub selected_run: Option<String>,
+    /// Whether a run was opened or chosen since the app has started.
+    pub(crate) is_opened: bool,
+    /// Whether a read has landed since then.
+    has_looked: bool,
     /// The selected run as last read.
     pub run: Option<RunView>,
     /// Id of the selected step. Private, so that every change of it goes
@@ -409,6 +432,13 @@ impl WorkflowPane {
             self.note.clear();
         }
         self.selected_step = step;
+    }
+
+    /// Whether a read has looked for the run to show, so that without one there
+    /// is none.
+    #[must_use]
+    pub const fn has_looked(&self) -> bool {
+        self.has_looked
     }
 
     /// Whether a read is on its way or waits to be adopted by
@@ -475,6 +505,8 @@ impl WorkflowPane {
     /// Forget the shown run and select `run` instead.
     pub(crate) fn select(&mut self, run: Option<String>) {
         self.selected_run = run;
+        self.is_opened = true;
+        self.has_looked = false;
         self.run = None;
         self.selected_step = None;
         self.note.clear();
@@ -486,10 +518,12 @@ impl WorkflowPane {
     /// Show what `read` found, unless something else was selected since it
     /// started or a session of another `folder` is focused now.
     pub(crate) fn adopt(&mut self, read: PaneRead, folder: &Path) {
-        if read.asked != self.selected_run || read.folder != folder {
+        let is_same_run = read.asked == self.selected_run;
+        if !is_same_run || read.is_opened != self.is_opened || read.folder != folder {
             self.read_again = true;
             return;
         }
+        self.has_looked = true;
         self.list_error = match read.runs {
             Ok(runs) => {
                 self.runs = runs;

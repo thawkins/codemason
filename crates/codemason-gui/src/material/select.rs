@@ -10,7 +10,11 @@
 //! choices. Pressing it (or `Enter`/`Space` while it holds the keyboard) opens a
 //! [`menu_frame`] of
 //! [`menu_item`]s with the current one drawn selected; a
-//! click on an option is the choice and closes the menu.
+//! click on an option is the choice and closes the menu. A long menu scrolls.
+//!
+//! The keyboard goes with the menu: the chosen option has it at first, `Up`
+//! and `Down` move it, as does `Tab`, which begins again after the last option.
+//! A choice or `Esc` gives it back to the field.
 //!
 //! The menu is an egui popup, so the dialog that holds the field keeps its own
 //! keys: while a menu is open the first `Esc` closes the menu and the dialog
@@ -24,7 +28,8 @@ use egui::{CornerRadius, Id, Rect, Response, Role, Sense, Stroke, StrokeKind, Ve
 use super::menu::{menu_frame, menu_item, menu_item_selected};
 use super::text_field::HEIGHT;
 use super::{
-    content_colour, elided_galley, icon_galley, paint_focus_ring, paint_state_layer, text_galley,
+    FOCUS_RING_GAP, FOCUS_RING_WIDTH, content_colour, elided_galley, icon_galley, paint_focus_ring,
+    paint_state_layer, text_galley,
 };
 use crate::icons::Icon;
 use crate::metrics::radius;
@@ -44,6 +49,11 @@ const LABEL_GAP: f32 = 4.0;
 
 /// Size of the trailing chevron, in points.
 const CHEVRON_SIZE: f32 = 20.0;
+
+/// The most height of the menu's options, in points, and how far they stay from
+/// the field and the edge of the window.
+const MENU_HEIGHT: f32 = 288.0;
+const MENU_MARGIN: f32 = 24.0;
 
 /// Corner radius of the field, in points (M3 extra small, as the text field).
 fn corner() -> CornerRadius {
@@ -112,32 +122,51 @@ pub fn select_sized(
         None
     };
     let menu_id = id.with("menu");
-    let mut chosen_by_key = false;
+    let opens = open.is_some() && !egui::Popup::is_id_open(ui.ctx(), menu_id);
+    let window = ui.ctx().content_rect();
+    let room = (window.bottom() - rect.bottom()).max(rect.top() - window.top());
+    let menu_height = MENU_HEIGHT.min((room - MENU_MARGIN).max(HEIGHT));
+    let mut leads_back = false;
     let shown = egui::Popup::menu(&response)
         .id(menu_id)
         .open_memory(open)
         .frame(menu_frame(palette))
         .show(|ui| {
             ui.set_width(width);
-            let mut clicked = None;
-            for (index, option) in options.iter().enumerate() {
-                let item = if index == *selected {
-                    menu_item_selected(ui, palette, None, option, None)
-                } else {
-                    menu_item(ui, palette, None, option, None)
-                };
-                // In a panel, `Enter` on an option must not also send the draft.
-                crate::panels::keyboard_owner::register(ui.ctx(), item.id);
-                if item.clicked() {
-                    clicked = Some(index);
-                    chosen_by_key |= item.has_focus();
-                    // Only a click of the pointer closes the menu by itself.
-                    ui.close();
-                }
-            }
-            clicked
+            egui::ScrollArea::vertical()
+                .max_height(menu_height)
+                .show(ui, |ui| {
+                    let mut clicked = None;
+                    let mut items = Vec::with_capacity(options.len());
+                    for (index, option) in options.iter().enumerate() {
+                        let item = if index == *selected {
+                            menu_item_selected(ui, palette, None, option, None)
+                        } else {
+                            menu_item(ui, palette, None, option, None)
+                        };
+                        // In a panel, `Enter` on an option must not also send the draft.
+                        crate::panels::keyboard_owner::register(ui.ctx(), item.id);
+                        if item.clicked() {
+                            clicked = Some(index);
+                            leads_back |= item.has_focus();
+                            // Only a click of the pointer closes the menu by itself.
+                            ui.close();
+                        }
+                        items.push(item);
+                    }
+                    if opens && let Some(item) = items.get(*selected).or_else(|| items.first()) {
+                        item.request_focus();
+                        item.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if leaves_menu(ui, &items) {
+                        leads_back = true;
+                        ui.close();
+                    }
+                    clicked
+                })
+                .inner
         });
-    if chosen_by_key {
+    if leads_back {
         // The option that had the keyboard is gone. The field takes it back, or
         // the next `Enter` would go to whatever listens to the whole window.
         response.request_focus();
@@ -166,6 +195,45 @@ pub fn select_sized(
         &response,
     );
     response
+}
+
+/// Move the focus among the `items` of the open menu with the arrows and Tab.
+///
+/// Returns whether the person leaves the menu with a key.
+fn leaves_menu(ui: &egui::Ui, items: &[Response]) -> bool {
+    let Some(at) = items.iter().position(Response::has_focus) else {
+        return false;
+    };
+    // egui would also go to what the menu covers.
+    let own_keys = egui::EventFilter {
+        tab: true,
+        vertical_arrows: true,
+        horizontal_arrows: true,
+        escape: true,
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(items[at].id, own_keys));
+    let pressed = |key| ui.input(|i| i.key_pressed(key));
+    let to = if pressed(egui::Key::ArrowDown) {
+        at + 1
+    } else if pressed(egui::Key::ArrowUp) {
+        at.saturating_sub(1)
+    } else if pressed(egui::Key::Tab) {
+        let step = if ui.input(|i| i.modifiers.shift) {
+            items.len() - 1
+        } else {
+            1
+        };
+        (at + step) % items.len()
+    } else {
+        at
+    };
+    if to != at
+        && let Some(item) = items.get(to)
+    {
+        item.request_focus();
+        item.scroll_to_me(None);
+    }
+    pressed(egui::Key::Escape)
 }
 
 /// Paint the field over `rect`: the outline, the floating label, the value and
@@ -202,6 +270,8 @@ fn paint_field(
         Stroke::new(border_width, accent),
         StrokeKind::Inside,
     );
+    // Under the label, which the ring would cut in half.
+    paint_focus_ring(ui, response, corner(), palette);
     // A select always carries a value, so its label always floats.
     let small = text_galley(
         ui,
@@ -210,10 +280,18 @@ fn paint_field(
         label_colour,
     );
     let pos = egui::pos2(rect.left() + PADDING, rect.top() - small.size().y / 2.0);
-    let gap = Rect::from_min_size(
+    // At a scale such as 150 % the border covers part of one more row of pixels.
+    let pixel = 1.0 / ui.ctx().pixels_per_point();
+    let mut gap = Rect::from_min_size(
         egui::pos2(pos.x - LABEL_GAP, rect.top() - border_width),
-        Vec2::new(LABEL_GAP.mul_add(2.0, small.size().x), 2.0 * border_width),
+        Vec2::new(
+            LABEL_GAP.mul_add(2.0, small.size().x),
+            2.0_f32.mul_add(border_width, pixel),
+        ),
     );
+    if response.has_focus() {
+        gap.min.y = rect.top() - FOCUS_RING_GAP - FOCUS_RING_WIDTH;
+    }
     ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
     ui.painter().galley(pos, small, label_colour);
     let chevron = icon_galley(ui, Icon::ChevronDown, CHEVRON_SIZE, label_colour);
@@ -239,5 +317,4 @@ fn paint_field(
         value,
         on_surface,
     );
-    paint_focus_ring(ui, response, corner(), palette);
 }

@@ -218,7 +218,24 @@ const ACTIONS: &[ActionSpec] = &[
     keyless("session.undo", "Undo Last Turn", Some('u')),
     keyless("session.redo", "Redo Turn", Some('r')),
     keyless("prompt.editor", "Edit Prompt in External Editor", Some('e')),
+    keyless("workflow.edit", "Edit Workflow", None),
     keyless("workflow.view", "Show Workflow Run", None),
+    ActionSpec {
+        id: "view.transcript",
+        title: "Go to Transcript",
+        default_key: Some("Alt+1"),
+        mac_key: Some("Cmd+1"),
+        key: None,
+        leader_key: None,
+    },
+    ActionSpec {
+        id: "view.workflow",
+        title: "Go to Workflow",
+        default_key: Some("Alt+2"),
+        mac_key: Some("Cmd+2"),
+        key: None,
+        leader_key: None,
+    },
     keyless("help.shortcuts", "Show Keyboard Shortcuts", None),
 ];
 
@@ -265,6 +282,10 @@ pub const KEYBINDINGS: &[(&str, &str)] = &[
     ("Ctrl+W", "Delete previous word"),
     ("Ctrl+K", "Delete to end of line"),
     ("Alt+V", "Paste image from clipboard as attachment"),
+    (
+        "Alt+1 / Alt+2",
+        "Go to the Transcript / Workflow tab (Cmd+1 / Cmd+2 on macOS)",
+    ),
     ("Alt+L", "Toggle log panel visibility"),
     ("Alt+I", "Toggle Tasks panel visibility"),
     ("Alt+O", "Toggle autopilot mode (autonomous operation)"),

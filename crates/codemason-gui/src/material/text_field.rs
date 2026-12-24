@@ -1848,6 +1848,22 @@ pub fn value_caret(input: Rect, text_width: f32) -> Rect {
     )
 }
 
+/// Whether `text` can be read in full in a single-line field as wide as `ui`.
+///
+/// # Arguments
+///
+/// * `ui` - the ui that the field would be drawn in.
+/// * `text` - what the field would hold.
+#[must_use]
+pub fn fits_in_field(ui: &egui::Ui, text: &str) -> bool {
+    let font = egui::FontId::proportional(INPUT_SIZE);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, egui::Color32::TRANSPARENT);
+    galley.rows.len() == 1
+        && galley.size().x <= PADDING.mul_add(-2.0, ui.available_width()) - CARET_WIDTH
+}
+
 /// Where the input text sits inside a field's `rect`.
 fn input_rect(rect: Rect) -> Rect {
     Rect::from_center_size(
@@ -1919,9 +1935,14 @@ fn decorate(
             label_colour,
         );
         let pos = egui::pos2(rect.left() + PADDING, rect.top() - small.size().y / 2.0);
+        // At a scale such as 150 % the border covers part of one more row of pixels.
+        let pixel = 1.0 / ui.ctx().pixels_per_point();
         let gap = Rect::from_min_size(
             egui::pos2(pos.x - LABEL_GAP, rect.top() - border_width),
-            Vec2::new(LABEL_GAP.mul_add(2.0, small.size().x), 2.0 * border_width),
+            Vec2::new(
+                LABEL_GAP.mul_add(2.0, small.size().x),
+                2.0_f32.mul_add(border_width, pixel),
+            ),
         );
         ui.painter().rect_filled(gap, 0.0, ui.visuals().panel_fill);
         ui.painter().galley(pos, small, label_colour);

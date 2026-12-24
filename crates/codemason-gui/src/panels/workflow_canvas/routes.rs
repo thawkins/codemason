@@ -1,13 +1,6 @@
-//! The graph of the Workflow pane: every step as a card, and the links between
-//! them.
+//! How the links of a graph run ([`Routes`]), and drawing them.
 //!
-//! A person pans and zooms it in an [`egui::Scene`]. It is fitted into the pane
-//! when a run is first shown and on request, never because the run was read
-//! again, so reading the run does not move what someone looks at. Selecting a
-//! step whose card is out of view moves the view just enough to show it.
-//!
-//! How the links run is worked out once per graph ([`Routes`]) and kept in egui
-//! memory with the view. A link is a curve from the right edge of a card to the
+//! A link is a curve from the right edge of a card to the
 //! left edge of the next one. When another card is in its way it runs around
 //! it instead ([`Lanes`]): out of its card, along a lane, and down or up into
 //! the other card. A repeat link is dashed and runs below.
@@ -23,36 +16,27 @@
 //! a link always finds a way around. With saved positions the ways that are
 //! tried can all be blocked; only then does a link stay a curve behind cards.
 //!
-//! Dependencies: `egui`, `codemason-app-core` for the run, and
-//! [`crate::material::step_card`].
+//! Dependencies: `egui`, and `codemason-app-core` for the graph.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use codemason_app_core::workflow_pane::{Graph, GraphLink, RunView};
-use egui::accesskit::Affine;
+use codemason_app_core::workflow_pane::{Exit, Graph, GraphLink, Link};
 use egui::epaint::CubicBezierShape;
-use egui::{Color32, FontId, Id, Pos2, Rangef, Rect, Scene, Shape, Stroke, Vec2};
+use egui::{Color32, FontId, Pos2, Rangef, Rect, Shape, Stroke, Vec2};
 
-use super::{card_of, owns_keys};
-use crate::material::step_card::{SIZE, step_card};
+use super::{ARROW, LINE, MARGIN, PORT_GAP, SELECTED_LINE, draw_arrow, exits_below};
+use crate::material::step_card::{PORT_HEIGHT, SIZE};
 use crate::material::text_galley;
-use crate::metrics::{radius, space, text_size};
+use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
-
-/// The zoom a person can choose. A graph that does not fit at the lower end
-/// can be zoomed out until it does.
-const ZOOM: Rangef = Rangef { min: 0.1, max: 1.5 };
-
-/// Room kept around the graph when it is fitted, and around a card that is
-/// brought into view.
-const MARGIN: f32 = 24.0;
-
-/// Length and half width of an arrow head.
-const ARROW: Vec2 = Vec2::new(8.0, 4.0);
 
 /// How far a lane is from the cards, and from the next lane.
 const LANE: f32 = 20.0;
+
+/// How far below its card a repeat link runs where that is free: its label, which
+/// is on the line, is then below the exits that the card has while it is selected.
+const BELOW_EXITS: f32 = PORT_GAP + PORT_HEIGHT + 10.0;
 
 /// How far beside its card a link that runs around others can turn. All of it
 /// fits between two columns.
@@ -93,6 +77,9 @@ const LABEL_TRIES: i16 = 60;
 /// How far along its lane the label of a link can be.
 const LABEL_REACH: f32 = 200.0;
 
+/// How much nearer one line must be than another, to not count as shared.
+const SAME_LINE: f32 = 0.1;
+
 /// How a link runs.
 #[derive(Debug, Clone)]
 enum Path {
@@ -104,197 +91,30 @@ enum Path {
     Lane(Vec<Pos2>),
 }
 
-/// A link with its label.
+/// How a link of the graph runs, with its label.
 #[derive(Debug, Clone)]
 struct Route {
     path: Path,
-    label: String,
+    link: GraphLink,
     /// Where the label is; `None` when a link with the same start has it.
     label_rect: Option<Rect>,
 }
 
 /// Where everything of one graph is, in the graph's own points.
 #[derive(Debug)]
-struct Routes {
+pub(super) struct Routes {
     /// The graph this was worked out for.
-    graph: Graph,
+    pub(super) graph: Graph,
     /// The cards, by step id.
-    cards: BTreeMap<String, Rect>,
+    pub(super) cards: BTreeMap<String, Rect>,
     links: Vec<Route>,
     /// Everything that is drawn.
-    bounds: Rect,
-}
-
-/// What stays between frames.
-#[derive(Debug, Clone)]
-struct View {
-    run_id: String,
-    routes: Arc<Routes>,
-    /// The part of the graph that is shown.
-    scene: Rect,
-    /// The size of the area it is shown in.
-    outer: Vec2,
-    /// Whether nobody has moved the view since it was fitted.
-    fitted: bool,
-    /// The selected step the view was last moved for.
-    revealed: Option<String>,
-}
-
-/// Draw the graph of `run`, filling `ui`.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to fill.
-/// * `palette` - the colours.
-/// * `run` - the run, for the state of each step.
-/// * `graph` - the run's graph.
-/// * `selected` - id of the selected step.
-/// * `fit` - whether the person asked to see the whole graph.
-///
-/// # Returns
-///
-/// The id of the step whose card was pressed.
-pub(super) fn graph_ui(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    run: &RunView,
-    graph: &Graph,
-    selected: Option<&str>,
-    fit: bool,
-) -> Option<String> {
-    let area = ui.available_rect_before_wrap();
-    let outer = area.size().max(Vec2::splat(1.0));
-    let background = rgb(palette.m3.surface);
-    ui.painter().rect(
-        area,
-        f32::from(radius::MD),
-        background,
-        Stroke::new(1.0, rgb(palette.m3.outline_variant)),
-        egui::StrokeKind::Inside,
-    );
-
-    let slot = Id::unique("codemason_workflow_graph_view");
-    let kept = ui
-        .data(|d| d.get_temp::<View>(slot))
-        .filter(|view| view.run_id == run.report.run.id && view.routes.graph == *graph);
-    let mut view = kept.unwrap_or_else(|| View {
-        run_id: run.report.run.id.clone(),
-        routes: Arc::new(Routes::new(ui, graph)),
-        scene: Rect::ZERO,
-        outer,
-        fitted: true,
-        revealed: None,
-    });
-    let routes = Arc::clone(&view.routes);
-    let whole = Rect::from_center_size(routes.bounds.center(), routes.bounds.size().max(outer));
-    view.fitted |= fit;
-    if view.fitted {
-        view.scene = whole;
-    } else if view.outer != outer {
-        // A pane of another size shows more or less at the same zoom.
-        let size = view.scene.size() * outer / view.outer;
-        view.scene = Rect::from_center_size(view.scene.center(), size);
-    }
-    view.outer = outer;
-    if view.revealed.as_deref() != selected {
-        view.revealed = selected.map(str::to_string);
-        if let Some(card) = selected.and_then(|id| routes.cards.get(id)) {
-            view.reveal(*card);
-        }
-    }
-
-    let fitting = (outer / whole.size()).min_elem();
-    let zoom = Rangef::new(ZOOM.min.min(fitting), ZOOM.max);
-    let before = view.scene;
-    let drawn = Scene::new()
-        .zoom_range(zoom)
-        .show(ui, &mut view.scene, |ui| {
-            for link in &routes.links {
-                link.draw(ui, palette);
-            }
-            // After every line, as links that share one would strike it through.
-            for link in &routes.links {
-                link.draw_label(ui, palette, background);
-            }
-            let to_window = ui.ctx().layer_transform_to_global(ui.layer_id());
-            let mut clicked = None;
-            let mut focused = None;
-            for step in &run.steps {
-                let Some(rect) = routes.cards.get(&step.id) else {
-                    continue;
-                };
-                let card = card_of(step, selected == Some(step.id.as_str()));
-                let response = ui
-                    .push_id(&step.id, |ui| step_card(ui, palette, *rect, &card))
-                    .inner;
-                owns_keys(ui, &response);
-                // egui leaves the zoom and pan of a scene out of what it tells
-                // assistive technology, which would look for the card elsewhere.
-                if let Some(at) = to_window {
-                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                        let zoom = f64::from(at.scaling);
-                        node.set_transform(Affine::new([
-                            zoom,
-                            0.0,
-                            0.0,
-                            zoom,
-                            f64::from(at.translation.x),
-                            f64::from(at.translation.y),
-                        ]));
-                    });
-                }
-                if response.clicked() {
-                    clicked = Some(step.id.clone());
-                }
-                if response.gained_focus() {
-                    focused = Some(*rect);
-                }
-            }
-            (clicked, focused)
-        });
-    view.fitted &= view.scene == before;
-    let (clicked, focused) = drawn.inner;
-    if let Some(card) = focused {
-        ui.scroll_to_rect(area, None);
-        if view.reveal(card) {
-            ui.ctx().request_repaint();
-        }
-    }
-    // The wheel has moved the graph; it must not scroll the pane as well.
-    if drawn.response.contains_pointer() {
-        ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-    }
-    ui.data_mut(|d| d.insert_temp(slot, view));
-    clicked
-}
-
-impl View {
-    /// Move the view so that `card` is in it. Returns whether it moved.
-    fn reveal(&mut self, card: Rect) -> bool {
-        let card = card.expand(MARGIN);
-        if self.scene.contains_rect(card.shrink(MARGIN)) {
-            return false;
-        }
-        // The near edge wins when the card is larger than the view.
-        let shift = |view: Rangef, card: Rangef| {
-            if card.min < view.min || card.span() > view.span() {
-                card.min - view.min
-            } else {
-                (card.max - view.max).max(0.0)
-            }
-        };
-        self.scene = self.scene.translate(Vec2::new(
-            shift(self.scene.x_range(), card.x_range()),
-            shift(self.scene.y_range(), card.y_range()),
-        ));
-        self.fitted = false;
-        true
-    }
+    pub(super) bounds: Rect,
 }
 
 impl Routes {
     /// Work out how the links of `graph` run and where their labels go.
-    fn new(ui: &egui::Ui, graph: &Graph) -> Self {
+    pub(super) fn new(ui: &egui::Ui, graph: &Graph) -> Self {
         let cards: BTreeMap<String, Rect> = graph
             .positions
             .iter()
@@ -307,9 +127,7 @@ impl Routes {
         let ends = |link: &GraphLink| Some((*cards.get(&link.from)?, *cards.get(&link.to)?));
         let curve = |ports: &Ports, index: usize, (from, to): (Rect, Rect)| {
             let start = Pos2::new(from.right(), ports.leave[&index]);
-            let end = Pos2::new(to.left(), ports.arrive[&index]);
-            let bend = Vec2::new(((end.x - start.x).abs() / 2.0).max(MARGIN), 0.0);
-            [start, start + bend, end - bend, end]
+            curve_between(start, Pos2::new(to.left(), ports.arrive[&index]))
         };
         // The links that need a way around go to the top of a card's edge, where
         // they cross no other link of that card on their way up. That moves the
@@ -358,6 +176,11 @@ impl Routes {
             paths.push((path, link));
         }
 
+        // The exits of a card while it is selected. The longest row, as a card can
+        // become another kind of step without a new graph.
+        let row = [Exit::Confirmed, Exit::Contradicted, Exit::Uncertain];
+        let exits = cards.values().flat_map(|card| exits_below(ui, *card, &row));
+        let exits: Vec<Rect> = exits.map(|(_, exit)| exit).collect();
         let mut labels: Vec<Rect> = Vec::new();
         let mut links = Vec::new();
         // Where a line that already has its label leaves its card and turns
@@ -377,7 +200,13 @@ impl Routes {
             let label_rect = shown.then(|| {
                 // Only measured here, so it needs no colour.
                 let size = label_galley(ui, &link.label, Color32::TRANSPARENT).size();
-                let solid: Vec<Rect> = cards.values().chain(&labels).copied().collect();
+                // The other links keep their labels beside the cards.
+                let below = match &path {
+                    Path::Lane(_) => exits.as_slice(),
+                    Path::Curve(_) | Path::Around(_) => &[],
+                };
+                let solid = cards.values().chain(&labels).chain(below);
+                let solid: Vec<Rect> = solid.copied().collect();
                 let lines = lanes.others(&path);
                 place_label(&path, size + Vec2::new(space::XS, 0.0), &solid, &lines)
             });
@@ -392,7 +221,7 @@ impl Routes {
             };
             links.push(Route {
                 path,
-                label: link.label.clone(),
+                link: link.clone(),
                 label_rect,
             });
         }
@@ -406,6 +235,110 @@ impl Routes {
             bounds: bounds.expand(MARGIN),
         }
     }
+
+    /// Draw the links, the `selected` one over the others. Those of the card
+    /// that is `moved` lead to its new place, without their labels.
+    pub(super) fn draw(
+        &self,
+        ui: &egui::Ui,
+        palette: &Palette,
+        selected: Option<&Link>,
+        moved: Option<(&str, Rect)>,
+    ) {
+        let is_selected = |route: &Route| selected.is_some() && route.link().as_ref() == selected;
+        let following = |route: &Route| moved.and_then(|card| self.following(&route.link, card));
+        for on_top in [false, true] {
+            for route in self.links.iter().filter(|r| is_selected(r) == on_top) {
+                let path = following(route);
+                path.as_ref()
+                    .unwrap_or(&route.path)
+                    .draw(ui, palette, on_top);
+            }
+        }
+        // After every line, as links that share one would strike it through.
+        for route in &self.links {
+            if following(route).is_none() {
+                route.draw_label(ui, palette);
+            }
+        }
+    }
+
+    /// The plain curve of `link` while the card of one of its steps is `moved`;
+    /// `None` when it has no end there.
+    fn following(&self, link: &GraphLink, moved: (&str, Rect)) -> Option<Path> {
+        let (step, rect) = moved;
+        if link.from != step && link.to != step {
+            return None;
+        }
+        let place = |id: &String| {
+            if id == step {
+                Some(rect)
+            } else {
+                self.cards.get(id).copied()
+            }
+        };
+        let (from, to) = (place(&link.from)?, place(&link.to)?);
+        if link.repeat {
+            let (start, end) = (from.center_bottom(), to.center_bottom());
+            let drop = Vec2::new(0.0, 2.0 * LANE);
+            return Some(Path::Lane(sampled(&[start, start + drop, end + drop, end])));
+        }
+        let ends = curve_between(from.right_center(), to.left_center());
+        Some(Path::Curve(ends))
+    }
+
+    /// The link that a click at `at` means: the one whose label is there, else
+    /// the nearest within `reach`. `None` when that is a repeat. Where links share
+    /// a line, it is the one after the `selected` one, so that each of them can be
+    /// reached.
+    pub(super) fn link_at(&self, at: Pos2, reach: f32, selected: Option<&Link>) -> Option<Link> {
+        let labelled = (self.links.iter())
+            .find(|route| route.label_rect.is_some_and(|label| label.contains(at)));
+        let found: Vec<Link> = if let Some(label) = labelled {
+            // Links that leave on one line have one label.
+            let shares = |route: &&Route| {
+                std::ptr::eq(*route, label)
+                    || (route.label_rect.is_none()
+                        && route.link.from == label.link.from
+                        && route.link.label == label.link.label)
+            };
+            self.links
+                .iter()
+                .filter(shares)
+                .filter_map(Route::link)
+                .collect()
+        } else {
+            let away = |route: &Route| route.path.distance(at);
+            let nearest = (self.links.iter())
+                .map(|route| (away(route), route))
+                .filter(|(away, _)| *away <= reach)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let (least, _) = nearest.filter(|(_, route)| !route.link.repeat)?;
+            let shares = |route: &&Route| away(route) <= least + SAME_LINE;
+            self.links
+                .iter()
+                .filter(shares)
+                .filter_map(Route::link)
+                .collect()
+        };
+        let after = (found.iter().position(|link| Some(link) == selected))
+            .map_or(0, |selected| (selected + 1) % found.len());
+        found.into_iter().nth(after)
+    }
+}
+
+/// The points of the curve from `start` on the right edge of a card to `end` on
+/// the left edge of another.
+fn curve_between(start: Pos2, end: Pos2) -> [Pos2; 4] {
+    let bend = Vec2::new(((end.x - start.x).abs() / 2.0).max(MARGIN), 0.0);
+    [start, start + bend, end - bend, end]
+}
+
+/// A curve as straight pieces.
+fn sampled(curve: &[Pos2; 4]) -> Vec<Pos2> {
+    let shape = bezier(curve);
+    let at = |n: u8| shape.sample(f32::from(n) / f32::from(PIECES));
+    (0..=PIECES).map(at).collect()
 }
 
 /// The height at which each link leaves and reaches its cards, by the link's
@@ -517,10 +450,8 @@ fn crosses(curve: &[Pos2; 4], ends: (Rect, Rect), cards: &BTreeMap<String, Rect>
     if near.is_empty() {
         return false;
     }
-    let shape = bezier(curve);
-    let at = |n: u8| shape.sample(f32::from(n) / f32::from(PIECES));
-    (0..PIECES).any(|n| {
-        let piece = Rect::from_two_pos(at(n), at(n + 1));
+    sampled(curve).windows(2).any(|piece| {
+        let piece = Rect::from_two_pos(piece[0], piece[1]);
         near.iter().any(|card| card.intersects(piece))
     })
 }
@@ -850,9 +781,9 @@ impl<'a> Lanes<'a> {
     /// `ends`: down from the first, along a lane and up to the second, which it
     /// reaches at `arrive`.
     ///
-    /// The lane is right below the two cards when it is free there, else below
-    /// every card. When cards of another row are in the way, the link changes
-    /// rows beside the card it leads to.
+    /// The lane is right below the exits of the two cards when it is free there,
+    /// else below every card. When cards of another row are in the way, the link
+    /// changes rows beside the card it leads to.
     fn below(&mut self, index: usize, ends: (Rect, Rect), arrive: f32) -> Vec<Pos2> {
         let whose = Shared::Alone(index);
         let (from, to) = ends;
@@ -873,7 +804,7 @@ impl<'a> Lanes<'a> {
             })
         };
         let bottom = start.y.max(end.y);
-        let near = Some(bottom + LANE).filter(|y| self.is_free(*y, span, LANE - 1.0));
+        let near = Some(bottom + BELOW_EXITS).filter(|y| self.is_free(*y, span, LANE - 1.0));
         let outside = self.outside(self.room.bottom(), LANE, span);
         let simple = [near, Some(outside), self.beside(bottom, 1.0, span)];
         let way = (simple.into_iter().flatten())
@@ -1024,57 +955,77 @@ impl Path {
             Self::Around(points) | Self::Lane(points) => points,
         }
     }
-}
 
-impl Route {
-    /// Draw the link without its label.
-    fn draw(&self, ui: &egui::Ui, palette: &Palette) {
-        let colour = rgb(palette.m3.outline);
+    /// How far `at` is from the line.
+    fn distance(&self, at: Pos2) -> f32 {
+        let pieces = match self {
+            Self::Curve(points) => &sampled(points),
+            Self::Around(points) | Self::Lane(points) => points,
+        };
+        let to_piece = |piece: &[Pos2]| {
+            let (start, along) = (piece[0], piece[1] - piece[0]);
+            let length = along.length_sq().max(f32::MIN_POSITIVE);
+            let part = ((at - start).dot(along) / length).clamp(0.0, 1.0);
+            at.distance(start + along * part)
+        };
+        let distances = pieces.windows(2).map(to_piece);
+        distances.fold(f32::INFINITY, f32::min)
+    }
+
+    /// Draw the line with its arrow. A selected one is wider, not only of
+    /// another colour.
+    fn draw(&self, ui: &egui::Ui, palette: &Palette, selected: bool) {
+        let line = if selected {
+            Stroke::new(SELECTED_LINE, rgb(palette.m3.primary))
+        } else {
+            Stroke::new(LINE, rgb(palette.m3.outline))
+        };
         let painter = ui.painter();
-        let (tip, back) = match &self.path {
-            Path::Curve(points) => {
+        let (tip, back) = match self {
+            Self::Curve(points) => {
                 painter.add(CubicBezierShape::from_points_stroke(
                     *points,
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(1.5, colour),
+                    line,
                 ));
                 (points[3], Vec2::new(-1.0, 0.0))
             }
-            Path::Around(points) => {
-                painter.add(Shape::line(points.clone(), Stroke::new(1.5, colour)));
+            Self::Around(points) => {
+                painter.add(Shape::line(points.clone(), line));
                 (points[points.len() - 1], Vec2::new(-1.0, 0.0))
             }
-            Path::Lane(points) => {
+            Self::Lane(points) => {
                 let length: f32 = points.windows(2).map(|leg| leg[0].distance(leg[1])).sum();
                 let dash = DASH.max(length / (2.0 * MAX_DASHES));
-                painter.extend(Shape::dashed_line(
-                    points,
-                    Stroke::new(1.5, colour),
-                    dash,
-                    dash,
-                ));
+                painter.extend(Shape::dashed_line(points, line, dash, dash));
                 (points[points.len() - 1], Vec2::new(0.0, 1.0))
             }
         };
-        let base = tip + back * ARROW.x;
-        let side = back.rot90() * ARROW.y;
-        painter.add(Shape::convex_polygon(
-            vec![tip, base + side, base - side],
-            colour,
-            Stroke::NONE,
-        ));
+        draw_arrow(ui, tip, back, line);
+    }
+}
+
+impl Route {
+    /// The link of the workflow; `None` for a repeat, which is none.
+    fn link(&self) -> Option<Link> {
+        let on = Exit::parse(&self.link.label).filter(|_| !self.link.repeat)?;
+        Some(Link {
+            from: self.link.from.clone(),
+            on,
+            to: self.link.to.clone(),
+        })
     }
 
     /// Draw the link's label over the lines.
-    fn draw_label(&self, ui: &egui::Ui, palette: &Palette, background: Color32) {
+    fn draw_label(&self, ui: &egui::Ui, palette: &Palette) {
         let painter = ui.painter();
         if let Some(rect) = self.label_rect
             && ui.is_rect_visible(rect)
         {
             let ink = rgb(palette.m3.on_surface_variant);
-            let label = label_galley(ui, &self.label, ink);
-            painter.rect_filled(rect, 0.0, background);
+            let label = label_galley(ui, &self.link.label, ink);
+            painter.rect_filled(rect, 0.0, rgb(palette.m3.surface));
             painter.galley(rect.center() - label.size() / 2.0, label, ink);
         }
     }

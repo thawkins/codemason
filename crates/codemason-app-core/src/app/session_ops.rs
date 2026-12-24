@@ -1906,6 +1906,9 @@ impl App {
             // key while it asks, so no character may reach the input buffer
             // behind it.
             || self.quit_confirm_open
+            // A question of the workflow editor is a dialog too, also while its
+            // answer is carried out.
+            || self.workflow_question().is_some()
             // The queue-entry panel (ALT-Q `Show` row) is a modal overlay too:
             // every key is routed to it, so no character may reach the input
             // buffer while it is open.
@@ -4773,7 +4776,8 @@ impl App {
             "status" => Some("[clear]".to_string()),
             "drift" => Some("[on|off|label <value>|export <path>|help]".to_string()),
             "workflow" => Some(
-                "[list|show <name>|validate <name>|run <name> [key=value ...]|runs|status [run]|view [run]|\
+                "[list|show <name>|validate <name>|run <name> [key=value ...]|\
+                 edit [name]|new <name>|runs|status [run]|view [run]|\
                  approve <run> [step] [note]|reject <run> [step] [note]|cancel <run>|resume <run>|help]"
                     .to_string(),
             ),
@@ -6629,8 +6633,13 @@ impl App {
                 self.open_palette_scoped(PaletteScope::Session);
                 true
             }
+            "workflow.edit" => {
+                self.open_workflow_editor();
+                true
+            }
             "workflow.view" => {
                 self.open_workflow_pane(None);
+                self.workflow_pane.asked_for = true;
                 true
             }
             "model.cycle_recent" => {

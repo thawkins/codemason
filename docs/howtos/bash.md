@@ -136,9 +136,15 @@ file-modifying `mkdir`, `touch`, `cp` and `mv`, is prefix-matched and skips the
 permission prompt (`validate_shell_command` just logs
 `"Safe bash command auto-approved"` and still runs every later layer). A command is safe if
 it **equals** an entry or **starts with the entry followed by a space**, so `ls` matches
-`ls -la`. A command that contains a shell separator or redirection (`;`, `|`, `&`, a
-backtick, `$(`, a newline, `>` or `<`) is never treated as safe, because the whitelist
-only inspects the first token.
+`ls -la`.
+
+The permission check first splits a command line at `;`, `|`, `||`, `&`, `&&` and
+newlines (outside quotes and `$(...)`) and looks at each part. When every part is safe,
+the line runs without a prompt: `cat notes.txt | sort` is not asked about, and neither
+is `cd docs; mv a.md b.md`. When one part is not safe, the line goes through the normal
+permission check. A part is never safe when it still contains one of these characters
+in quotes, a redirection (`>` or `<`), a backtick or `$(`, because the whitelist only
+looks at how the part begins.
 
 ```rust
 const SAFE_COMMANDS: &[&str] = &[

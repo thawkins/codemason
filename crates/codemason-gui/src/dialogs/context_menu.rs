@@ -271,6 +271,21 @@ pub fn set_transcript_area(ctx: &egui::Context, layer: egui::LayerId, rect: egui
     ctx.with_plugin::<TranscriptSelection, _>(|s| s.area = Some((layer, rect)));
 }
 
+/// Say that the transcript is not drawn, for example behind another tab. No
+/// right-click is kept for it, and what was selected in it is no longer in sight.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn clear_transcript_area(ctx: &egui::Context) {
+    let was_drawn = ctx
+        .with_plugin::<TranscriptSelection, _>(|s| s.area.take().is_some())
+        .unwrap_or(false);
+    if was_drawn {
+        ctx.with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.clear_selection());
+    }
+}
+
 /// Take the right-click on the transcript that [`TranscriptSelection`] kept
 /// from egui, if one completed.
 ///

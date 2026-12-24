@@ -20,13 +20,29 @@
   Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
-- Workflow pane: watch a workflow run as a graph while it happens. Open it with
+- Workflow editor: make and change a workflow in the app, by mouse or by keyboard only.
+  `/workflow new <name>`, `/workflow edit [name]` or `Edit Workflow` in the command
+  palette open the `Edit` side of the Workflow tab, with a graph, a step list, settings,
+  the problems found, and undo and redo. A save changes only the edited part of the file.
+  If the file has changed on disk, the editor shows the difference and asks. `Run` lists
+  the inputs, steps and warnings and starts nothing until you press `Start`. Closing,
+  opening another workflow and quitting ask first when there are unsaved changes. An empty
+  prompt, command or message is now a warning, also in `validate` and `run`. See
+  SPEC.md section 19H.8 and the Workflows section of QUICKSTART.md.
+- Transcript and Workflow are two tabs above the prompt. `Alt+1` and `Alt+2`
+  (`Cmd+1` and `Cmd+2` on macOS) go to one and give it the keyboard. The live view
+  of a run is now in the Workflow tab, and starting a run shows it. The tab can be
+  moved but not closed, and a saved layout gets it beside the transcript once.
+  Opening or selecting a session goes to the transcript.
+- Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
   output and earlier attempts, opens a step's session, and has buttons to
   approve, reject, resume and cancel; cancel asks first. It also follows a run
   started with `cdmn workflow` in a shell. A run of another folder can only be
-  viewed. Every step can also be reached by keyboard from the step list.
+  viewed. Every step can also be reached by keyboard from the step list. `Show`
+  beside "1 approval waits for you" goes to the step that waits and never
+  decides.
 - Plugin tools work in chat sessions. The JavaScript of enabled plugins used to
   run only inside `/plugins` commands, so the agent never saw the tools. Each
   open project now runs its plugins in a host of its own, in the app,
@@ -186,6 +202,10 @@
   the work had ended. It now returns to `ready`.
 - `Enter` on a focused divider between two panes sent the prompt's draft. It now
   does nothing; the arrow keys still move the divider.
+- The ring around a select with the keyboard cut its label in half.
+- At a zoom such as 150 % the outline of a text field or select ran through its label
+  as a faint line.
+- A click on the research chip whose session is gone now says so in the status line.
 - A sub-agent whose caller was stopped or crashed, such as the agent of a
   cancelled workflow step, stayed listed as running until the app was closed. It
   is now listed as cancelled or failed.

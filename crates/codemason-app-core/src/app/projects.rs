@@ -18,6 +18,7 @@ use codemason_config::ExecutionBackendKind;
 use super::backend_panel::stored_backend;
 use super::helpers::{from_cmd, short_session_id};
 use super::state::App;
+use super::workflow_tab::TranscriptRequest;
 
 /// How often the poll loop looks for projects whose request counts are due.
 pub(super) const REQUEST_SWEEP_INTERVAL: Duration = Duration::from_secs(20);
@@ -331,6 +332,9 @@ impl App {
                 .create_session(&sessions, &project.id, None, &root)
                 .map_err(|e| e.to_string())?;
             self.focus_created_session(&created, project, title);
+            self.transcript_request = Some(TranscriptRequest {
+                gets_keyboard: true,
+            });
             return Ok(());
         };
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
@@ -365,6 +369,10 @@ impl App {
             match result {
                 Ok((created, project, title)) => {
                     self.focus_created_session(&created, &project, title.as_deref());
+                    // Some seconds after the person asked for it.
+                    self.transcript_request.get_or_insert(TranscriptRequest {
+                        gets_keyboard: false,
+                    });
                 }
                 Err(message) => {
                     tracing::warn!("branch session was not created: {message}");
