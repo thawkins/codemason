@@ -7047,7 +7047,8 @@ Active initiatives are injected into the system prompt on every turn under
 `## Active Initiatives`, listing id, progress, and the next pending milestones
 so the agent stays aware of long-term goals across turns and sessions.
 
-Registered under the `storage:write` permission category.
+Registered under the `storage:write` permission category. User guide:
+[`docs/howtos/initiatives.md`](docs/howtos/initiatives.md).
 
 ### 19B.2 Skill Management Tool (`Skill`)
 

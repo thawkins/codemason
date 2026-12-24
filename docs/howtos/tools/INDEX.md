@@ -52,6 +52,7 @@ All documents are also available as PDFs under `pdf/`.
 |----------|--------|
 | `docs/howtos/tutorial.md` | End-to-end GUI workflow tutorial |
 | `docs/howtos/teams.md` | Multi-agent team coordination |
+| `docs/howtos/initiatives.md` | Setting up and tracking long-term goals |
 | `docs/howtos/spec.md` | Spec management and SDD workflow |
 | `docs/howtos/reverse.md` | Repository reverse-engineering |
 | `docs/howtos/research.md` | Research system and report synthesis |

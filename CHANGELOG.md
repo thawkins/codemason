@@ -66,6 +66,10 @@
   of a failed or skipped run.
 - Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
   spaces is refused, and reopening the dialog starts from an empty field.
+- A how-to manual for initiatives, the long-term goals the agent keeps between
+  sessions: `docs/howtos/initiatives.md` covers setting one up, tracking it and
+  closing it. The tool reference now shows that a checkpoint names a milestone by
+  its id (`ms-1`), not by its title.
 
 ### Changed
 
@@ -328,6 +332,8 @@
 - Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
+- Removed the unused `Storage::delete_initiative`. Nothing in the app called
+  it; a finished initiative is closed, which keeps its history.
 
 ### Security
 
