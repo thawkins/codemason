@@ -13,8 +13,9 @@
 //! shared with the pickers); a click moves the highlight (the state the
 //! arrows move), and the action row sends the key that does the same thing:
 //! Toggle sends Space, Switch sends Enter, and the headline's close ("X")
-//! button sends Esc. The `/backend` rows carry a `badge` on the active
-//! backend.
+//! button sends Esc. The `/backend` dialog's Sandboxes button opens the
+//! Sandboxes dialog (`super::sandboxes`) in its place. The `/backend` rows carry
+//! a `badge` on the active backend.
 //!
 //! Dependencies: `codemason-app-core`, `codemason-agent`, `egui` and this
 //! crate's Material list, badge and palette.
@@ -55,6 +56,9 @@ pub const TOGGLE: &str = "Toggle";
 
 /// The button that switches to the highlighted backend (Enter).
 pub const SWITCH: &str = "Switch";
+
+/// The button that opens the Sandboxes dialog instead.
+pub const SANDBOXES: &str = "Sandboxes";
 
 /// The accessible name (and hover text) of each dialog's close button (Esc).
 pub const CLOSE: &str = "Close";
@@ -314,6 +318,7 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
     let title = backend_title(active_kind);
     let palette = palette_for(app, ctx);
     let mut clicked = None;
+    let mut sandboxes = false;
     let (_, close) = material_modal_closable(
         ctx,
         &palette,
@@ -345,11 +350,16 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
                 dialog_error(ui, &palette, reason);
             }
             ui.add_space(space::LG);
-            action_row(
+            // No key stands for Sandboxes, so it sends none.
+            let buttons = action_row(
                 ui,
                 &palette,
-                &[(SWITCH, ButtonKind::Filled, &[plain(Key::Enter)], selectable)],
+                &[
+                    (SWITCH, ButtonKind::Filled, &[plain(Key::Enter)], selectable),
+                    (SANDBOXES, ButtonKind::Text, &[], true),
+                ],
             );
+            sandboxes = buttons.last().is_some_and(egui::Response::clicked);
             ui.add_space(space::MD);
             material_hint(ui, &palette, "Up/Down move  Enter switch  Esc close");
         },
@@ -362,6 +372,11 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
         && let Some(state) = app.backend_panel.as_mut()
     {
         state.cursor = i;
+    }
+    if sandboxes {
+        app.close_backend_panel();
+        app.open_sandbox_panel();
+        ctx.request_repaint();
     }
     true
 }

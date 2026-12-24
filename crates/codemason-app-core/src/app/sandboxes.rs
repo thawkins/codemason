@@ -36,6 +36,10 @@ use text::{Command, Previews};
 pub const SANDBOX_DELETE_WARNING: &str = "Files in these workspaces that were not pushed or \
      copied elsewhere are lost. This cannot be undone.";
 
+/// What the check for running turns does not cover; told beside
+/// [`SANDBOX_DELETE_WARNING`].
+pub const SANDBOX_OTHER_PROCESSES: &str = "Turns in another running codemason are not seen.";
+
 /// Why a sandbox cannot be changed while its session works.
 const BUSY: &str = "in use: a turn, a sub-agent or a workflow of its session is running";
 
@@ -109,6 +113,12 @@ impl SandboxPanelRow {
     #[must_use]
     pub fn is_other(&self) -> bool {
         self.row.usage == SandboxUse::OtherInstallation
+    }
+
+    /// Whether its session is open, so that it can be shown.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.row.usage == SandboxUse::Open
     }
 
     /// Whether nobody needs it any more, as far as this installation knows.
@@ -268,6 +278,15 @@ impl SandboxPanel {
         self.rows
             .iter()
             .filter(|row| self.selected.contains(&row.row.sandbox.name))
+    }
+
+    /// How the ticked sandboxes are named before they are deleted: each by its
+    /// title and the start of its session's id, because titles repeat.
+    #[must_use]
+    pub fn selected_labels(&self) -> Vec<String> {
+        let ids = self.rows.iter().map(|row| &*row.row.sandbox.session_id);
+        let ids: BTreeSet<&str> = ids.collect();
+        self.selected_rows().map(|row| label(row, &ids)).collect()
     }
 
     /// Shows `listing`. A ticked sandbox that is not what it was when it was
@@ -439,6 +458,31 @@ impl App {
                 .filter(|row| row.is_unused() && row.blocked().is_none())
                 .map(|row| row.row.sandbox.name.clone());
             panel.selected.extend(unused);
+        }
+    }
+
+    /// Closes the panel and shows the session of the sandbox called `name`, when it
+    /// is an open one. If that fails, the panel stays and says why.
+    pub fn sandbox_open_session(&mut self, name: &str) {
+        let Some(panel) = self.sandbox_panel.as_ref() else {
+            return;
+        };
+        let mut rows = panel.rows.iter();
+        let Some(row) = rows.find(|row| row.row.sandbox.name == name && row.is_open()) else {
+            return;
+        };
+        let session = row.row.sandbox.session_id.clone();
+        match self.switch_to_session(&session) {
+            Ok(()) => {
+                self.sidebar.focused = false;
+                self.close_sandbox_panel();
+            }
+            Err(reason) => {
+                if let Some(panel) = self.sandbox_panel.as_mut() {
+                    let reason = clean(&reason);
+                    panel.notice = Some(format!("The session could not be opened: {reason}"));
+                }
+            }
         }
     }
 

@@ -1467,3 +1467,51 @@ fn an_ended_sandbox_says_when_its_workspace_goes() {
     assert_eq!(note(hours(-1)), "Workspace is deleted at the next cleanup");
     assert!(note(None).contains("not deleted by itself"));
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_session_of_an_open_row_can_be_shown() {
+    let storage = storage();
+    let Setup { mut app, _env, .. } = setup(Arc::clone(&storage), &all(&storage));
+    app.session.session_id = None;
+    opened(&mut app).await;
+    for session in [ARCHIVED, DELETED, UNKNOWN, OTHER] {
+        app.sandbox_open_session(&name(session));
+        assert_eq!(app.session.session_id, None, "{session}");
+        assert!(panel(&app).notice.is_none(), "{session}");
+    }
+    app.sandbox_open_session(&name(OPEN));
+    assert_eq!(app.session.session_id.as_deref(), Some(OPEN));
+    assert!(app.sandbox_panel.is_none());
+
+    // One that is gone since the list was read.
+    app.session.session_id = None;
+    opened(&mut app).await;
+    let mut rows = panel(&app).rows.clone();
+    rows.retain(|row| row.is_open());
+    rows[0].row.sandbox.session_id = "nobody".to_string();
+    app.sandbox_panel.as_mut().unwrap().rows = rows;
+    app.sandbox_open_session(&name(OPEN));
+    let notice = panel(&app).notice.clone().unwrap();
+    assert!(notice.contains("could not be opened"), "{notice}");
+}
+
+/// Titles repeat, so the question before a deletion tells them apart.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_ticked_sandboxes_are_named_with_their_ids() {
+    let storage = storage();
+    storage
+        .update_session(ARCHIVED, "Fix login redirect")
+        .unwrap();
+    let Setup { mut app, _env, .. } = setup(Arc::clone(&storage), &all(&storage));
+    opened(&mut app).await;
+    assert_eq!(panel(&app).selected_labels(), [""; 0]);
+    app.sandbox_set_selected(&name(OPEN), true);
+    app.sandbox_set_selected(&name(ARCHIVED), true);
+    let mut labels = panel(&app).selected_labels();
+    labels.sort();
+    // Another installation's session begins like the archived one's.
+    let archived = "Fix login redirect (a4c1d2e3)";
+    assert_eq!(labels, ["Fix login redirect (0be9c1f2)", archived]);
+}

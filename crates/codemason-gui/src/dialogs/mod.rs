@@ -73,6 +73,7 @@ pub mod research_view_tabs;
 pub mod review_it;
 pub mod reviews;
 pub mod router;
+pub mod sandboxes;
 pub mod session_menu;
 pub mod shortcuts;
 pub mod spec_create;
@@ -118,6 +119,8 @@ pub enum ActiveDialog {
     ConnectorStore,
     /// The `/backend` switcher (`App::backend_panel`).
     BackendPanel,
+    /// The Sandboxes panel (`App::sandbox_panel`).
+    Sandboxes,
     /// The right-click Cut/Copy/Paste menu (`App::context_menu`).
     ContextMenu,
     /// The `?` keyboard shortcuts panel (`App::show_shortcuts`).
@@ -239,6 +242,9 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     }
     if app.backend_panel.is_some() {
         return Some(ActiveDialog::BackendPanel);
+    }
+    if app.sandbox_panel.is_some() {
+        return Some(ActiveDialog::Sandboxes);
     }
     // The queue panel draws the queue entry panel and the queue menu.
     if app.queue_show_open || app.queue_menu_open {
@@ -459,6 +465,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::PluginStore) => stores::show_plugin_store(ctx, app),
         Some(ActiveDialog::ConnectorStore) => stores::show_connector_store(ctx, app),
         Some(ActiveDialog::BackendPanel) => lists::show_backend_panel(ctx, app),
+        Some(ActiveDialog::Sandboxes) => sandboxes::show(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::show(ctx, app),
         Some(ActiveDialog::Shortcuts) => shortcuts::show(ctx, app),
         Some(ActiveDialog::Provider) => provider::show(ctx, app),
@@ -534,6 +541,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),
+        Some(ActiveDialog::Sandboxes) => sandboxes::prepare(ctx),
         Some(ActiveDialog::ConnectorStore) => {
             stores::prepare_connector_store(ctx, app);
             // The catalogue's search field is painted over an App-owned query,
@@ -870,6 +878,7 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::RowAction
             | ActiveDialog::ContextMenu
             | ActiveDialog::Palette
+            | ActiveDialog::Sandboxes
             | ActiveDialog::MemoryDelete
             | ActiveDialog::MemoryClear
             | ActiveDialog::QueueClear

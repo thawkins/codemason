@@ -40,6 +40,10 @@ pub const ROW_HEIGHT: f32 = 48.0;
 /// its one line.
 pub const DENSE_ROW_HEIGHT: f32 = 22.0;
 
+/// Height of a noted row's cells, in points; its note takes the rest of
+/// [`ROW_HEIGHT`] (see [`noted_table_row`]).
+const NOTED_CELL_HEIGHT: f32 = 27.0;
+
 /// Gap between two columns, in points.
 pub const COLUMN_GAP: f32 = 8.0;
 
@@ -224,7 +228,38 @@ pub fn table_row(
     selected: bool,
     cell: impl FnMut(&mut egui::Ui, usize),
 ) -> Response {
-    row_with_height(ui, palette, widths, ROW_HEIGHT, selected, cell)
+    row_with_height(ui, palette, widths, ROW_HEIGHT, selected, None, cell)
+}
+
+/// Draw one row with a line of small text under its cells, from the second column
+/// to the row's end.
+///
+/// The row is as tall as [`table_row`]'s, so both can stand in one table. The
+/// first column is for the row's checkbox and keeps the whole height; the cells
+/// of the others get one line of text. A note that is too long is cut, with the
+/// whole of it on hover.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `widths` - the columns' widths, from [`column_widths`].
+/// * `selected` - whether the row is selected.
+/// * `note` - the line under the cells.
+/// * `cell` - draws cell `column` into the ui it is given.
+///
+/// # Returns
+///
+/// The row's response, hovered while the pointer is over it.
+pub fn noted_table_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    widths: &[f32],
+    selected: bool,
+    note: &str,
+    cell: impl FnMut(&mut egui::Ui, usize),
+) -> Response {
+    row_with_height(ui, palette, widths, ROW_HEIGHT, selected, Some(note), cell)
 }
 
 /// Draw one dense row: [`table_row`] at [`DENSE_ROW_HEIGHT`].
@@ -251,17 +286,19 @@ pub fn dense_table_row(
     cell: impl FnMut(&mut egui::Ui, usize),
 ) -> Response {
     ROWS_LAID_OUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    row_with_height(ui, palette, widths, DENSE_ROW_HEIGHT, selected, cell)
+    row_with_height(ui, palette, widths, DENSE_ROW_HEIGHT, selected, None, cell)
 }
 
-/// Draw one row `height` points tall: its state layer, its divider and its
-/// cells.
+/// Draw one row `height` points tall: its state layer, its divider, its cells
+/// and the note under them.
+#[allow(clippy::too_many_arguments)]
 fn row_with_height(
     ui: &mut egui::Ui,
     palette: &Palette,
     widths: &[f32],
     height: f32,
     selected: bool,
+    note: Option<&str>,
     mut cell: impl FnMut(&mut egui::Ui, usize),
 ) -> Response {
     let m3 = &palette.m3;
@@ -287,6 +324,11 @@ fn row_with_height(
     );
     let mut x = rect.left();
     for (index, width) in widths.iter().enumerate() {
+        let height = if note.is_some() && index > 0 {
+            NOTED_CELL_HEIGHT
+        } else {
+            height
+        };
         let cell_rect = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(*width, height));
         x += width + COLUMN_GAP;
         let mut cell_ui = ui.new_child(
@@ -296,6 +338,16 @@ fn row_with_height(
         );
         cell_ui.set_clip_rect(cell_rect.intersect(ui.clip_rect()));
         cell(&mut cell_ui, index);
+    }
+    if let Some(note) = note {
+        let left = rect.left() + widths.first().map_or(0.0, |width| width + COLUMN_GAP);
+        let top = rect.top() + NOTED_CELL_HEIGHT;
+        let place = Rect::from_min_max(egui::pos2(left, top), rect.max);
+        let mut note_ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+        let text = egui::RichText::new(note)
+            .size(text_size::SMALL)
+            .color(rgb(m3.on_surface_variant));
+        note_ui.add(egui::Label::new(text).truncate());
     }
     response
 }

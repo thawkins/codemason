@@ -12,14 +12,12 @@ use futures::future::join_all;
 
 use super::jobs::{Access, Configured, Outcome};
 use super::{
-    SANDBOX_DELETE_WARNING, SandboxAction, SandboxPanelRow, clean, short, unreadable_text,
+    SANDBOX_DELETE_WARNING, SANDBOX_OTHER_PROCESSES, SandboxAction, SandboxPanelRow, clean, short,
+    unreadable_text,
 };
 
 /// The shortest prefix of a session id that is accepted.
 const MIN_PREFIX: usize = 6;
-
-/// What the check for running turns cannot see.
-const OTHER_PROCESSES: &str = "Turns in another running codemason are not seen.";
 
 /// What `/sandboxes` was asked to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -474,8 +472,8 @@ fn preview(form: &str, command: &str, chosen: &[Placed], sites: &[Site]) -> Repl
         }
         let _ = write!(
             text,
-            "\n{SANDBOX_DELETE_WARNING} {OTHER_PROCESSES}\n\nNothing was deleted. To do it, run \
-             `/sandboxes {command} --yes`.\n"
+            "\n{SANDBOX_DELETE_WARNING} {SANDBOX_OTHER_PROCESSES}\n\nNothing was deleted. To do \
+             it, run `/sandboxes {command} --yes`.\n"
         ); // INTENTIONAL: writing to a String cannot fail
     }
     if !blocked.is_empty() {
@@ -571,7 +569,7 @@ async fn change(
         }
     }
     if action == SandboxAction::Stop {
-        let _ = write!(text, "\n{OTHER_PROCESSES}\n"); // INTENTIONAL: writing to a String cannot fail
+        let _ = write!(text, "\n{SANDBOX_OTHER_PROCESSES}\n"); // INTENTIONAL: writing to a String cannot fail
     }
     text.push_str(&unlisted(sites));
     ((text, status), rest)

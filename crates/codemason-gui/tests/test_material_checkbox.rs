@@ -3,7 +3,9 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::checkbox::{HEIGHT, TWO_LINE_HEIGHT, checkbox, checkbox_row};
+use codemason_gui::material::checkbox::{
+    HEIGHT, TWO_LINE_HEIGHT, checkbox, checkbox_box, checkbox_row,
+};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
@@ -98,4 +100,37 @@ fn test_material_checkbox_grows_to_hold_a_wrapped_label() {
     harness.run();
     let response_rect = harness.get_by_label(label).rect();
     assert!(response_rect.height() > TWO_LINE_HEIGHT + 0.5, "{rect:?}");
+}
+
+#[test]
+fn test_material_checkbox_box_is_a_named_square_that_toggles() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder().build_ui_state(
+        move |ui, checked: &mut bool| {
+            if checkbox_box(ui, &palette, *checked, "Select this row").clicked() {
+                *checked = !*checked;
+            }
+            ui.add_enabled_ui(false, |ui| {
+                checkbox_box(ui, &palette, false, "Not this one");
+            });
+        },
+        false,
+    );
+    let node = harness.get_by_label("Select this row");
+    assert_eq!(node.rect().size(), egui::Vec2::splat(HEIGHT));
+    let state = node.accesskit_node().toggled();
+    assert_eq!(state, Some(egui::accesskit::Toggled::False));
+    node.click();
+    harness.run();
+    assert!(*harness.state());
+    let state = harness.get_by_label("Select this row").accesskit_node();
+    assert_eq!(state.toggled(), Some(egui::accesskit::Toggled::True));
+    // Its name is not drawn, and a disabled one says so.
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Label, "Select this row")
+            .is_none()
+    );
+    let disabled = harness.get_by_label("Not this one").accesskit_node();
+    assert!(disabled.is_disabled());
 }

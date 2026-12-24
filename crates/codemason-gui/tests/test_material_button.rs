@@ -4,7 +4,7 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::button::{ButtonKind, HEIGHT, button};
+use codemason_gui::material::button::{ButtonKind, HEIGHT, button, link};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
@@ -133,4 +133,29 @@ fn test_material_focusable_small_button_takes_the_keyboard_and_presses_on_enter(
     harness.key_press(egui::Key::Space);
     harness.run();
     assert_eq!(*harness.state(), 2, "Space presses it too");
+}
+
+#[test]
+fn test_material_link_is_pressed_by_pointer_and_keyboard_and_stays_in_its_room() {
+    let palette = support_material::palette();
+    let long = "A title that is far too long for its cell";
+    let mut harness = support_material::builder().build_ui_state(
+        move |ui, clicks: &mut u32| {
+            ui.set_max_width(80.0);
+            if link(ui, &palette, long).clicked() {
+                *clicks += 1;
+            }
+        },
+        0,
+    );
+    let node = harness.get_by_role_and_label(egui::accesskit::Role::Link, long);
+    assert!(node.rect().width() <= 80.5, "{:?}", node.rect());
+    node.click();
+    harness.run();
+    assert_eq!(*harness.state(), 1);
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*harness.state(), 2);
 }

@@ -2,7 +2,8 @@
 //!
 //! [`button`] draws one: 40 points high, fully rounded, a label in the
 //! "label large" font and an optional leading icon. A disabled ui draws it
-//! in the disabled colours and does not report clicks.
+//! in the disabled colours and does not report clicks. [`link`] draws a line of
+//! text that opens what it names.
 //!
 //! Dependencies: `egui`, and this crate's palette and icons.
 
@@ -256,4 +257,42 @@ fn small_button_in(
     // focusable variant.
     paint_focus_ring(ui, &response, radius, palette);
     response
+}
+
+/// Draw a link: `primary` text on one line that opens what it names.
+///
+/// It is underlined while the pointer is over it or it has the keyboard. A label
+/// longer than the ui's width is cut, with the whole of it on hover and as the
+/// accessible name.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; a disabled ui draws a disabled link.
+/// * `palette` - the colours.
+/// * `label` - the link's text, also its accessible name.
+///
+/// # Returns
+///
+/// The link's response; `clicked()` is true when it was pressed.
+pub fn link(ui: &mut egui::Ui, palette: &Palette, label: &str) -> Response {
+    let colour = content_colour(ui, palette, rgb(palette.m3.primary));
+    let font = egui::FontId::proportional(crate::metrics::text_size::BODY);
+    let text = super::elided_galley(ui, label, font, colour, ui.available_width());
+    let elided = text.elided;
+    let (rect, response) = ui.allocate_exact_size(text.size(), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), label));
+    if ui.is_rect_visible(rect) {
+        if response.hovered() || response.has_focus() {
+            let line = Stroke::new(1.0, colour);
+            ui.painter().hline(rect.x_range(), rect.bottom(), line);
+        }
+        ui.painter().galley(rect.min, text, colour);
+        paint_focus_ring(ui, &response, CornerRadius::same(2), palette);
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if elided {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }

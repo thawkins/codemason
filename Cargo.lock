@@ -1604,6 +1604,7 @@ name = "codemason-gui"
 version = "1.0.196"
 dependencies = [
  "anyhow",
+ "async-trait",
  "chrono",
  "codemason-agent",
  "codemason-app-core",
