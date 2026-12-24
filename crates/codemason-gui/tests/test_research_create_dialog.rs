@@ -673,3 +673,29 @@ fn test_the_focus_ring_of_a_card_is_not_cut() {
     let (ring, clip) = rings.first().expect("the ring is drawn");
     assert!(clip.contains_rect(*ring), "{ring:?} in {clip:?}");
 }
+
+/// Tab brings the field it reaches into view in the smallest window.
+#[test]
+fn test_research_create_focus_stays_in_view() {
+    let size = egui::vec2(640.0, 420.0);
+    let (mut harness, _, _) = dialog_at(CreateContext::default(), size);
+    choose(&mut harness, "Comparison");
+    harness.get_by_label(TOPIC_LABEL).focus();
+    harness.run();
+    let mut reached = 0;
+    loop {
+        harness.key_press(Key::Tab);
+        harness.run();
+        let cancel = harness.get_by_label(CANCEL_CREATE);
+        if cancel.is_focused() {
+            break;
+        }
+        let bottom = cancel.rect().top();
+        let id = harness.ctx.memory(|m| m.focused()).expect("a focus");
+        let rect = harness.ctx.read_response(id).expect("drawn").rect;
+        let inside = rect.top() > 60.0 && rect.bottom() <= bottom;
+        assert!(inside, "{reached}: {rect:?} above {bottom}");
+        reached += 1;
+    }
+    assert!(reached >= 5, "{reached}");
+}

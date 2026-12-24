@@ -46,7 +46,7 @@ use codemason_app_core::app::research_menu::{
 };
 use egui::{Align, Id, Layout, Vec2};
 
-use crate::dialogs::material_modal_framed;
+use crate::dialogs::{Headline, material_modal_framed};
 use crate::material::FOCUS_RING_ROOM;
 use crate::material::button::{self, ButtonKind, button, focusable_small_button};
 use crate::material::checkbox::checkbox;
@@ -180,6 +180,9 @@ const PUBLISHED_WIDTH: f32 = 240.0;
 
 /// Room of the scroll bar in the padding beside the fields, in points.
 const BAR_ROOM: f32 = 16.0;
+
+/// Opacity of a scroll bar that nobody points at: it says that there is more.
+const DORMANT_BAR: f32 = 0.6;
 
 /// Indent of a supporting line, in points: that of a field's supporting text.
 const SUPPORTING_INDENT: f32 = 16.0;
@@ -389,7 +392,7 @@ pub fn show_at(
         "codemason_research_create_modal",
         RESEARCH_CREATE_TITLE,
         WIDTH,
-        None,
+        Headline::Plain,
         &mut frame,
         |ui, frame| {
             scrolled(ui, FIELDS, |ui| body(ui, palette, frame.form, now));
@@ -419,7 +422,8 @@ pub fn show_at(
 
 /// Draw `add` in a scroll area whose bar has the dialog's padding for itself, so
 /// that the fields end where the footer's buttons do, with a bar or without.
-/// `id_salt` keeps the place scrolled to.
+/// `id_salt` keeps the place scrolled to. The bar shows whenever there is more
+/// than fits, and a widget that the keyboard moves to scrolls into view.
 pub(super) fn scrolled(ui: &mut egui::Ui, id_salt: &str, add: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
     let mut rect = ui.available_rect_before_wrap();
@@ -428,7 +432,9 @@ pub(super) fn scrolled(ui: &mut egui::Ui, id_salt: &str, add: impl FnOnce(&mut e
     let mut clip = wide.clip_rect();
     clip.max.x = clip.max.x.max(rect.right());
     wide.set_clip_rect(clip);
-    wide.spacing_mut().scroll.floating_allocated_width = 0.0;
+    let scroll = &mut wide.spacing_mut().scroll;
+    scroll.floating_allocated_width = 0.0;
+    scroll.dormant_handle_opacity = DORMANT_BAR;
     egui::ScrollArea::vertical()
         .id_salt(id_salt)
         .max_height(rect.height())
@@ -436,10 +442,36 @@ pub(super) fn scrolled(ui: &mut egui::Ui, id_salt: &str, add: impl FnOnce(&mut e
         .auto_shrink([false, true])
         .show(&mut wide, |ui| {
             ui.set_max_width(width);
-            add(ui);
+            follow_focus(ui, add);
         });
     let drawn = Vec2::new(width, wide.min_rect().height());
     ui.allocate_exact_size(drawn, egui::Sense::hover());
+}
+
+/// Draw `add`, and when the keyboard has moved to one of its widgets, scroll
+/// that into view. One that the pointer went to is in view already.
+fn follow_focus(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let ctx = ui.ctx().clone();
+    let drawn = |id| ctx.viewport(|v| v.this_pass.widgets.get(id).map(|widget| widget.rect));
+    let focused = || ctx.memory(egui::Memory::focused);
+    // The headline's button is drawn before these widgets, the footer's after.
+    let headline = focused().filter(|id| drawn(*id).is_some());
+    add(ui);
+    let now = focused();
+    let last = ui.scope_id().with("last_focus");
+    let before = ctx.data_mut(|d| {
+        let before = d.get_temp::<Option<egui::Id>>(last).flatten();
+        d.insert_temp(last, now);
+        before
+    });
+    let by_pointer = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    if now != before
+        && now != headline
+        && !by_pointer
+        && let Some(rect) = now.and_then(drawn)
+    {
+        ui.scroll_to_rect(rect.expand(space::MD), None);
+    }
 }
 
 /// What the dialog's body and footer both change in a frame.

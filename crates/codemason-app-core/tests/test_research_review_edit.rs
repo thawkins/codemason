@@ -3,7 +3,7 @@
 
 use codemason_app_core::app::research_review_edit::{
     Added, Alternative, Better, MAX_ALTERNATIVES, MAX_DETAILS, Property, RecipePlan, ResearchKind,
-    add_alternative, add_property, plain_name, remove_alternative,
+    add_alternative, add_property, add_property_again, plain_name, remove_alternative,
 };
 use codemason_research::recipe::plan_problem;
 
@@ -123,4 +123,31 @@ fn test_a_new_property_has_the_run_s_defaults() {
 fn test_a_name_is_shown_plainly() {
     let shown = plain_name("A \\| B\u{202e}\u{7}\n  C\u{200b}");
     assert_eq!(shown, "A | B C");
+}
+
+/// A property that was removed comes back as it was; another gets the run's
+/// defaults.
+#[test]
+fn test_a_removed_property_comes_back_as_it_was() {
+    let mut plan = plan(ResearchKind::Compare);
+    let price = Property {
+        better: Better::Lower,
+        weight: 5,
+        look_for: "the lowest list price".to_string(),
+        ..Property::named("Price from")
+    };
+    let mut removed = vec![Property::named("Warranty"), price.clone()];
+    let added = add_property_again(&mut plan, &mut removed, "price-from");
+    assert_eq!(added, Ok(Added::Yes));
+    assert_eq!(removed, [Property::named("Warranty")]);
+    add_property_again(&mut plan, &mut removed, "Comfort").expect("room");
+    assert_eq!(plan.properties, [price, Property::named("Comfort")]);
+
+    // One that is refused stays among the removed.
+    let mut plan = self::plan(ResearchKind::Track);
+    plan.properties = (0..MAX_DETAILS)
+        .map(|n| Property::named(&format!("Fact {n}")))
+        .collect();
+    assert!(add_property_again(&mut plan, &mut removed, "Warranty").is_err());
+    assert_eq!(removed.len(), 1);
 }

@@ -799,16 +799,17 @@ Before a comparison or a new tracker reads its pages, the window shows the list 
 will work from, **Check the comparison** or **Check what to track**:
 
 - Remove an alternative with its **x**; one that a site named moves to **Also
-  seen**, where a press takes it back. **Add alternative** adds your own, several
-  with commas between them, up to 12.
+  seen**, where a press takes it back. **Add alternative** adds your own, one name
+  per Enter, up to 12; a comma is part of the name.
 - For each property, say whether higher or lower is better or the run should judge,
-  and set its importance with the stars (click, or the arrow keys or 1 to 5).
+  and set its importance with the stars (click, or the arrow keys or 1 to 5). One
+  you removed is offered under **Removed** and comes back as it was.
 - For a tracker, change what one entry is and which details to record, up to 5.
 
 The run goes on by itself after 5 minutes. The first change, also a letter typed in
 an add field, stops that clock, and the run then waits for **Continue** or **Stop
-run**. Esc or the **x** at the top only hides the screen: the run's card says
-**Waiting for your check**, and its **Review list** button opens the list again. The
+run**. Esc, the **x** at the top or a click outside only hides the screen: the run's
+card says **Waiting for your check**, and its **Review list** button opens the list again. The
 screen does not come up while you are writing a message; the card offers it
 meanwhile. `--no-review` skips the check.
 

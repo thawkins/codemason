@@ -491,6 +491,37 @@ pub fn outlined_text_field_with_id(
     field(ui, palette, id, label, text, false, None, supporting, error)
 }
 
+/// [`outlined_text_field_with_id`] that takes no more than `char_limit`
+/// characters.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `char_limit` - the most characters the field may hold.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+pub fn outlined_text_field_limited(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    supporting: Option<&str>,
+    char_limit: usize,
+) -> Response {
+    let limit = Some(char_limit);
+    field_with_placeholder(
+        ui, palette, id, label, text, false, None, supporting, false, None, limit,
+    )
+}
+
 /// [`outlined_text_field_with_id`] with placeholder text: what the field
 /// means when left blank (R-36), drawn in the empty editor while it has the
 /// focus.
@@ -531,6 +562,7 @@ pub fn outlined_text_field_placeholder(
         supporting,
         error,
         Some(placeholder),
+        None,
     )
 }
 
@@ -1168,11 +1200,11 @@ fn field(
     error: bool,
 ) -> Response {
     field_with_placeholder(
-        ui, palette, id, label, text, password, reveal, supporting, error, None,
+        ui, palette, id, label, text, password, reveal, supporting, error, None, None,
     )
 }
 
-/// [`field`] with placeholder text, drawn in the empty editor while it has the
+/// [`field`] with an optional limit in characters, and placeholder text, drawn in the empty editor while it has the
 /// focus (M3: the label sits in the box while the field is empty and idle, so a
 /// placeholder there would be drawn over it).
 #[allow(clippy::too_many_arguments)]
@@ -1187,6 +1219,7 @@ fn field_with_placeholder(
     supporting: Option<&str>,
     error: bool,
     placeholder: Option<&str>,
+    char_limit: Option<usize>,
 ) -> Response {
     let m3 = &palette.m3;
     let focused = ui.memory(|m| m.has_focus(id));
@@ -1218,6 +1251,9 @@ fn field_with_placeholder(
         .desired_width(edit_area.width());
     if focused && let Some(placeholder) = placeholder {
         edit = edit.hint_text(egui::RichText::new(placeholder).color(rgb(m3.on_surface_variant)));
+    }
+    if let Some(limit) = char_limit {
+        edit = edit.char_limit(limit);
     }
     save_state_before_right_press(ui.ctx(), id, edit_area);
     let response = ui.place(edit_area, edit);

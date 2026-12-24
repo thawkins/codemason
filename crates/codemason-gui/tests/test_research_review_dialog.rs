@@ -229,6 +229,8 @@ impl Rig {
                 break;
             }
         }
+        let arrived = |r: &PendingReview| r.name == name;
+        assert!(app.research_reviews.iter().any(arrived), "{name} waits");
         self.settle();
         run
     }
@@ -288,11 +290,12 @@ fn test_countdown_asks_for_a_frame_within_a_second() {
         let output = rig.harness.output();
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
     };
-    assert!(
-        delay(&rig) <= Duration::from_millis(601),
-        "{:?}",
-        delay(&rig)
-    );
+    let soon = Duration::from_millis(500)..=Duration::from_millis(601);
+    assert!(soon.contains(&delay(&rig)), "{:?}", delay(&rig));
+    // A list that waits for good has nothing to count.
+    rig.click(&remove_label("Kia Stonic"));
+    rig.settle();
+    assert!(delay(&rig) > Duration::from_secs(60), "{:?}", delay(&rig));
 }
 
 #[test]
@@ -418,11 +421,14 @@ fn test_continue_is_disabled_with_no_options() {
         rig.click(&remove_label(name));
     }
     assert!(rig.blocked());
-    assert!(rig.says("no option to compare"), "the reason is on screen");
+    assert!(
+        rig.says("no alternative to compare"),
+        "the reason is on screen"
+    );
     rig.click(CONTINUE_RUN);
     assert!(rig.shows(COMPARE_TITLE));
     rig.click(&add_seen_label("Ford Puma"));
-    assert!(!rig.blocked() && !rig.says("no option to compare"));
+    assert!(!rig.blocked() && !rig.says("no alternative to compare"));
     for name in ["Price from", "Boot space"] {
         rig.click(&remove_label(name));
     }
@@ -556,7 +562,8 @@ fn test_the_end_of_the_time_closes_the_screen_and_takes_the_clicks() {
     rig.harness.state_mut().research_reviews.remove(0);
     let other = rig.harness.state().research_reviews.clone();
     rig.harness.run_steps(1);
-    assert!(rig.says("The run goes on"), "it says what happened");
+    let message = rig.harness.get_by_label_contains("The run goes on");
+    assert!(!message.accesskit_node().is_disabled(), "in full contrast");
     for pressed in [true, false, true, false] {
         rig.harness.event(egui::Event::PointerButton {
             pos: place,
@@ -566,7 +573,7 @@ fn test_the_end_of_the_time_closes_the_screen_and_takes_the_clicks() {
         });
         rig.harness.run_steps(1);
     }
-    rig.harness.run_steps(4);
+    rig.harness.run_steps(9);
     assert_eq!(rig.harness.state().research_reviews, other);
     assert!(!rig.shows(COMPARE_TITLE), "the screen is closed");
     assert!(!rig.shows(TRACK_TITLE), "and no other has taken its place");
@@ -718,6 +725,292 @@ fn test_a_row_can_be_removed_while_the_list_scrolls() {
     rig.add("suvs", comparison());
     rig.click(&remove_label("Ford Puma"));
     assert_eq!(rig.names(), ["Nissan Juke", "Kia Stonic"]);
+}
+
+/// A comparison with other names, for a second run.
+fn vans() -> RecipePlan {
+    let mut plan = comparison();
+    plan.alternatives = vec![found("Example Van", 4), found("Example Bus", 2)];
+    plan
+}
+
+const SMALL: egui::Vec2 = egui::vec2(640.0, 420.0);
+
+impl Rig {
+    /// Press and release at `pos` within one frame.
+    fn press_at(&mut self, pos: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Not `Harness::event`, which draws a frame for each.
+        let events = [egui::Event::PointerMoved(pos), button(true), button(false)];
+        self.harness.input_mut().events.extend(events);
+        self.harness.run_steps(1);
+    }
+
+    fn rect(&self, label: &str) -> egui::Rect {
+        self.harness.get_by_label(label).rect()
+    }
+
+    fn rect_of(&self, part: &str) -> egui::Rect {
+        self.harness.get_by_label_contains(part).rect()
+    }
+}
+
+/// The second list opens at its top, whatever was done with the first, and each
+/// says which run it is wherever it is scrolled to.
+#[test]
+fn test_two_lists_do_not_share_their_scroll_position() {
+    let mut rig = Rig::sized(SMALL);
+    rig.add("suvs", comparison());
+    rig.add("vans", vans());
+    rig.harness.get_by_label(ADD_PROPERTY).scroll_to_me();
+    rig.settle();
+    let shown = rig.rect_of("the topic of suvs");
+    assert!(rig.rect("Ford Puma").top() < shown.top(), "it is scrolled");
+    assert!((40.0..120.0).contains(&shown.center().y), "{shown:?}");
+    rig.key(Key::Escape);
+    open(&rig.harness.ctx, "vans");
+    rig.settle();
+    let shown = rig.rect_of("the topic of vans");
+    assert!(rig.rect("Example Van").top() > shown.bottom());
+}
+
+/// Undo in the second list's field does not bring back the first one's text.
+#[test]
+fn test_undo_does_not_reach_into_another_list() {
+    let mut rig = Rig::new(comparison());
+    rig.add("vans", vans());
+    rig.click(ADD_ALTERNATIVE);
+    for text in ["Kia", " Niro"] {
+        rig.type_into(NEW_ALTERNATIVE, text);
+        rig.settle();
+    }
+    rig.key(Key::Escape);
+    open(&rig.harness.ctx, "vans");
+    rig.settle();
+    rig.click(ADD_ALTERNATIVE);
+    rig.focus(NEW_ALTERNATIVE);
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    rig.settle();
+    let field = rig.harness.get_by_label(NEW_ALTERNATIVE);
+    assert_eq!(field.value().as_deref().unwrap_or_default(), "");
+}
+
+/// A click that was on its way when the screen came up does nothing at all.
+#[test]
+fn test_a_click_in_flight_changes_and_hides_nothing() {
+    for target in ["outside", "remove", "close", "menu"] {
+        let mut rig = Rig::new(comparison());
+        let place = match target {
+            "outside" => egui::pos2(5.0, 5.0),
+            "remove" => rig.rect(&remove_label("Boot space")).center(),
+            "close" => rig.rect(HIDE).center(),
+            _ => rig.rect(&better_label("Boot space")).center(),
+        };
+        rig.key(Key::Escape);
+        open(&rig.harness.ctx, "suvs");
+        rig.harness.run_steps(1);
+        rig.press_at(place);
+        rig.settle();
+        assert!(rig.shows(COMPARE_TITLE), "{target}: still there");
+        assert_eq!(rig.plan(), &comparison(), "{target}");
+        assert!(rig.deadline().is_some(), "{target}");
+        // The same click a little later counts.
+        rig.press_at(place);
+        rig.harness.run_steps(2);
+        let counted = !rig.shows(COMPARE_TITLE) || rig.deadline().is_none();
+        assert!(counted, "{target}");
+    }
+}
+
+/// Nor does one meant for a list whose place another has just taken.
+#[test]
+fn test_a_click_in_flight_does_not_reach_the_next_list() {
+    let mut rig = Rig::new(comparison());
+    rig.add("vans", vans());
+    rig.harness.state_mut().research_reviews.remove(0);
+    // The first list says that it has ended, and the second comes up.
+    for _ in 0..60 {
+        rig.harness.run_steps(1);
+        if rig.shows("Example Van") {
+            break;
+        }
+    }
+    rig.press_at(egui::pos2(5.0, 5.0));
+    rig.settle();
+    assert!(rig.shows("Example Van"));
+    assert!(rig.deadline().is_some());
+}
+
+#[test]
+fn test_a_comma_is_part_of_a_name() {
+    let mut rig = Rig::new(comparison());
+    rig.click(ADD_ALTERNATIVE);
+    rig.type_into(NEW_ALTERNATIVE, "Smith, Jones and Co");
+    rig.key(Key::Enter);
+    assert_eq!(rig.names().last(), Some(&"Smith, Jones and Co"));
+    assert_eq!(rig.names().len(), 4);
+}
+
+/// Tab brings what it reaches into view.
+#[test]
+fn test_the_focus_stays_in_view_in_the_smallest_window() {
+    let mut rig = Rig::sized(SMALL);
+    rig.add("suvs", comparison());
+    let mut reached = 0;
+    loop {
+        rig.key(Key::Tab);
+        rig.harness.run_steps(6);
+        if rig.harness.get_by_label(STOP_RUN).is_focused() {
+            break;
+        }
+        if rig.harness.get_by_label(HIDE).is_focused() {
+            continue;
+        }
+        let id = rig.harness.ctx.memory(|m| m.focused()).expect("a focus");
+        let rect = rig.harness.ctx.read_response(id).expect("drawn").rect;
+        let top = rig.rect_of("the topic of suvs").bottom();
+        let bottom = rig.rect(STOP_RUN).top();
+        let inside = rect.top() >= top && rect.bottom() <= bottom;
+        assert!(inside, "{reached}: {rect:?} in {top}..{bottom}");
+        reached += 1;
+    }
+    assert_eq!(reached, 13);
+}
+
+/// The second press of a double-click does not take the row that moved up.
+#[test]
+fn test_a_double_click_removes_one_row() {
+    let mut rig = Rig::new(comparison());
+    for name in ["Ford Puma", "Price from"] {
+        let place = rig.rect(&remove_label(name)).center();
+        rig.press_at(place);
+        rig.press_at(place);
+        rig.settle();
+    }
+    assert_eq!(rig.names(), ["Nissan Juke", "Kia Stonic"]);
+    assert_eq!(rig.plan().properties.len(), 1);
+    // Nor does it add the chip that moved up.
+    let place = rig.rect(&add_seen_label("Ford Puma")).center();
+    rig.press_at(place);
+    rig.press_at(place);
+    rig.settle();
+    assert_eq!(rig.names(), ["Nissan Juke", "Kia Stonic", "Ford Puma"]);
+}
+
+/// A removed property comes back as it was, by its chip or by its name.
+#[test]
+fn test_a_removed_property_can_be_taken_back() {
+    let mut plan = comparison();
+    plan.properties[0].look_for = "the lowest list price in GBP".to_string();
+    let price = plan.properties[0].clone();
+    let mut rig = Rig::new(plan);
+    rig.click(&remove_label("Price from"));
+    rig.click(&add_seen_label("Price from"));
+    assert_eq!(rig.plan().properties.last(), Some(&price));
+    rig.settle();
+    rig.click(&remove_label("Price from"));
+    rig.click(ADD_PROPERTY);
+    rig.type_into(NEW_PROPERTY, "price from");
+    rig.key(Key::Enter);
+    assert_eq!(rig.plan().properties.last(), Some(&price));
+    assert!(!rig.shows(&add_seen_label("Price from")));
+}
+
+/// How the alternatives were picked is said when the run picked them, in the
+/// words of the topic.
+#[test]
+fn test_the_basis_of_the_choice_is_said_when_there_was_one() {
+    let mut rig = Rig::new(comparison());
+    let basis = "best-selling in the UK, 2026";
+    for (topic, said) in [
+        ("top 3 small SUVs", "'Top' here means: "),
+        ("the best small SUVs", "'Best' here means: "),
+        ("laptop stands", "Chosen by: "),
+    ] {
+        rig.harness.state_mut().research_reviews[0].topic = topic.to_string();
+        rig.harness.run_steps(2);
+        assert!(rig.shows(&format!("{said}{basis}")), "{topic}");
+    }
+    // The topic named them all.
+    let plan = &mut rig.harness.state_mut().research_reviews[0].plan;
+    plan.also_seen.clear();
+    for option in &mut plan.alternatives {
+        option.yours = true;
+    }
+    rig.harness.run_steps(2);
+    assert!(!rig.says(basis));
+}
+
+/// What a property looks for and what Judgement means are on the screen, for
+/// those who cannot hover.
+#[test]
+fn test_what_a_property_means_can_be_read_without_hovering() {
+    let mut plan = comparison();
+    plan.properties[1].look_for = "the volume behind the rear seats".to_string();
+    let mut rig = Rig::new(plan);
+    assert!(rig.shows("Looks for: the volume behind the rear seats"));
+    assert!(!rig.says("Judgement: "));
+    rig.harness.state_mut().research_reviews[0].plan.properties[0].better = Better::Judgement;
+    rig.harness.run_steps(2);
+    assert!(rig.says("Judgement: "));
+}
+
+/// Nor is a long one cut where there is little room.
+#[test]
+fn test_a_long_look_for_is_shown_whole_in_the_smallest_window() {
+    let height = |look_for: &str| {
+        let mut plan = comparison();
+        plan.properties[0].look_for = look_for.to_string();
+        let mut rig = Rig::sized(SMALL);
+        rig.add("suvs", plan);
+        rig.rect_of("Looks for: ").height()
+    };
+    let line = height("a price");
+    // As long as the run keeps it: 200 characters.
+    let long = height(&"the list price ".repeat(13));
+    assert!(long > 3.5 * line, "{long} at {line} a line");
+}
+
+#[test]
+fn test_the_footer_and_the_title_line_up() {
+    let mut rig = Rig::new(comparison());
+    assert!(rig.shows("3 of 12"));
+    let title = rig
+        .harness
+        .get_by_role_and_label(Role::Label, COMPARE_TITLE);
+    let run = rig.rect_of("the topic of suvs");
+    assert!((title.rect().left() - run.left()).abs() < 1.0);
+    for name in ["Ford Puma", "Nissan Juke", "Kia Stonic"] {
+        rig.click(&remove_label(name));
+        rig.settle();
+    }
+    // The clock and why the list cannot be used, together.
+    let said = rig.rect(WAITING).union(rig.rect_of("cannot be used"));
+    let button = rig.rect(CONTINUE_RUN);
+    let off = (said.center().y - button.center().y).abs();
+    assert!(off < 1.5, "{said:?} {button:?}");
+}
+
+/// The site count stands by the name it belongs to.
+#[test]
+fn test_the_site_count_is_next_to_its_name() {
+    let rig = Rig::new(comparison());
+    let gap = rig.rect("named by 6 sites").left() - rig.rect("Ford Puma").right();
+    assert!((0.0..24.0).contains(&gap), "{gap}");
+}
+
+/// The run keeps 80 characters of an item kind, and so does the field.
+#[test]
+fn test_the_item_kind_is_no_longer_than_the_run_keeps() {
+    let mut rig = Rig::new(tracker());
+    rig.type_into(ITEM_KIND_LABEL, &"x".repeat(200));
+    assert_eq!(rig.plan().item_kind.chars().count(), 80);
 }
 
 // -- In the window -----------------------------------------------------------

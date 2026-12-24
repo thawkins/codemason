@@ -243,15 +243,16 @@ to work on and then waits up to 5 minutes for you to check it. The window shows 
 list on one screen.
 
 1. Remove what does not belong. An alternative that a site named moves to **Also
-   seen**, where a press takes it back.
-2. Add what is missing: up to 12 alternatives, any number of properties, or up to 5
+   seen**, where a press takes it back; a removed property or detail moves to
+   **Removed**.
+2. Add what is missing, one name per Enter: up to 12 alternatives, any number of properties, or up to 5
    details of a tracker.
 3. For a comparison, set per property what is better (higher, lower or the run's
    judgement) and its importance from 1 to 5. For a tracker, say what one entry is.
 4. Press **Continue**, or **Stop run**.
 
-The first change stops the clock; without one the run goes on by itself. Esc hides
-the screen and the run keeps waiting: **Review list** on its card opens it again.
+The first change stops the clock; without one the run goes on by itself. Esc, the
+**x** at the top or a click outside hides the screen and the run keeps waiting: **Review list** on its card opens it again.
 `--no-review` skips the check, and schedules and the command line never wait.
 
 **Re-running a research item:** `/research update <name>` replays the item's

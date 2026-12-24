@@ -16,7 +16,7 @@ use codemason_app_core::app::research_review_edit::{
 use codemason_app_core::research_progress::ResearchProgress;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::dialogs::research_review::{
-    ADD_ALTERNATIVE, NEW_ALTERNATIVE, add_seen_label, open, show_at,
+    ADD_ALTERNATIVE, ADD_PROPERTY, NEW_ALTERNATIVE, add_seen_label, better_label, open, show_at,
 };
 use codemason_gui::material::editable::remove_label;
 use codemason_gui::panels::research_widget::run_ui;
@@ -36,9 +36,15 @@ fn found(name: &str, sites: usize) -> Alternative {
 }
 
 fn property(name: &str, better: Better, weight: u8) -> Property {
+    let look_for = match name {
+        "Price from" => "the lowest list price in GBP",
+        "Boot space" => "litres behind the rear seats with the seats up, not folded",
+        _ => name,
+    };
     Property {
         better,
         weight,
+        look_for: look_for.to_string(),
         ..Property::named(name)
     }
 }
@@ -118,9 +124,29 @@ fn app(theme: Theme) -> App {
     app
 }
 
+/// What else happens while the picture is taken.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Also {
+    Nothing,
+    /// A second list waits.
+    Another,
+    /// The time runs out after some frames.
+    TimeUp,
+}
+
+/// [`pictures_with`] nothing else going on.
+fn pictures(state: &str, plan: &RecipePlan, steps: impl Fn(&mut Harness<'static>)) {
+    pictures_with(state, plan, Also::Nothing, steps);
+}
+
 /// Picture `plan` as `state` after `steps`, in every theme at the normal size
 /// and in the dark one at the smallest.
-fn pictures(state: &str, plan: &RecipePlan, steps: impl Fn(&mut Harness<'static>)) {
+fn pictures_with(
+    state: &str,
+    plan: &RecipePlan,
+    also: Also,
+    steps: impl Fn(&mut Harness<'static>),
+) {
     for (size, theme, suffix) in [
         (NORMAL, Theme::Dark, ""),
         (NORMAL, Theme::Light, ""),
@@ -129,14 +155,23 @@ fn pictures(state: &str, plan: &RecipePlan, steps: impl Fn(&mut Harness<'static>
         let mut app = app(theme);
         let now = Instant::now();
         let mut review = review(plan.clone());
-        review.deadline = Some(now + Duration::from_secs(272));
+        let left = if also == Also::TimeUp { 0 } else { 272 };
+        review.deadline = Some(now + Duration::from_secs(left));
         let item = review.name.clone();
         app.research_reviews.push(review);
+        if also == Also::Another {
+            app.research_reviews.push(self::review(tracker()));
+        }
         let mut opened = false;
+        let mut frames = 0;
         let draw = move |ui: &mut egui::Ui, _: &codemason_gui::palette::Palette| {
             if !opened {
                 opened = true;
                 open(ui.ctx(), &item);
+            }
+            frames += 1;
+            if also == Also::TimeUp && frames > 6 {
+                app.research_reviews.clear();
             }
             show_at(ui.ctx(), &mut app, now);
         };
@@ -205,6 +240,45 @@ fn test_picture_review_full() {
 #[test]
 fn test_picture_review_tracker() {
     pictures("tracker", &tracker(), |_| {});
+}
+
+/// The menu of what is better, open.
+#[test]
+fn test_picture_review_menu() {
+    pictures("menu", &comparison(), |harness| {
+        let label = better_label("Boot space");
+        harness.get_by_label(&label).scroll_to_me();
+        harness.run_steps(4);
+        harness.get_by_label(&label).click();
+        harness.run_steps(4);
+    });
+}
+
+/// The moment after the time ran out.
+#[test]
+fn test_picture_review_closing() {
+    pictures_with("closing", &comparison(), Also::TimeUp, |harness| {
+        harness.run_steps(4);
+    });
+}
+
+/// Two lists wait, and this one is scrolled.
+#[test]
+fn test_picture_review_two_waiting() {
+    pictures_with("two-waiting", &comparison(), Also::Another, |harness| {
+        harness.get_by_label(ADD_PROPERTY).scroll_to_me();
+        harness.run_steps(4);
+    });
+}
+
+/// A property and an alternative that were removed can be taken back.
+#[test]
+fn test_picture_review_removed() {
+    pictures("removed", &comparison(), |harness| {
+        click(harness, &remove_label("Warranty"));
+        harness.get_by_label(ADD_PROPERTY).scroll_to_me();
+        harness.run_steps(4);
+    });
 }
 
 /// The run's card while its list waits and the screen is hidden.

@@ -27,7 +27,16 @@
 //! **When the time runs out** the screen stays for [`CLOSING_SECS`], inert, and
 //! says so. A click in that moment lands on it and does nothing.
 //!
-//! What has been typed and not added, and which reviews are hidden, is GUI state
+//! **Stray clicks.** A click that was on its way when the screen came up was not
+//! meant for it, so for half a second the pointer does nothing on it, hiding
+//! included. After a press that takes a row or chip away, the same goes for its
+//! place, where the next one now is.
+//!
+//! **Several lists.** Every id carries the name of the run, so that scroll
+//! position, undo and open menus of one list never show in another.
+//!
+//! What has been typed and not added, the properties taken off a list, to offer
+//! them again, and which reviews are hidden, is GUI state
 //! (egui memory). The plan review of a report
 //! ([`research_plan`](super::research_plan)) is another screen, and comes first.
 //!
@@ -41,14 +50,14 @@ use std::time::{Duration, Instant};
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::app::research_review_edit::{
-    Added, Alternative, Better, MAX_ALTERNATIVES, MAX_DETAILS, Property, RecipePlan, ResearchKind,
-    ReviewDecision, add_alternative, add_property, is_typed, plain_name, plain_text, plan_problem,
-    remove_alternative,
+    Added, Alternative, Better, MAX_ALTERNATIVES, MAX_DETAILS, NAME_CHARS, Property, RecipePlan,
+    ResearchKind, ReviewDecision, add_alternative, add_property_again, is_typed, plain_name,
+    plain_text, plan_problem, remove_alternative,
 };
 use egui::{Align, Id, Layout, Vec2};
 
 use super::research_create::{line, scrolled, wrapped};
-use crate::dialogs::material_modal_framed;
+use crate::dialogs::{Headline, material_modal_framed};
 use crate::icons::Icon;
 use crate::material::button::{self, ButtonKind, button, focusable_small_button};
 use crate::material::chip::chip_capped;
@@ -57,7 +66,7 @@ use crate::material::icon_button::{INLINE_SIZE, IconButtonKind, icon_button_inli
 use crate::material::rating::{STAR_WIDTH, rating};
 use crate::material::select::{is_menu_open, select_dense};
 use crate::material::strip::{self, Weight};
-use crate::material::text_field::{self, outlined_text_field_with_id};
+use crate::material::text_field::{self, outlined_text_field_limited, outlined_text_field_with_id};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 use crate::panels::prompt::prompt_id;
@@ -109,10 +118,10 @@ pub const ITEM_KIND_LABEL: &str = "What to track";
 pub const QUIET_SECS: f64 = 2.0;
 
 /// How long the inert screen of an ended review stays, in seconds.
-pub const CLOSING_SECS: f64 = 1.5;
+pub const CLOSING_SECS: f64 = 3.0;
 
-/// How long after opening Stop and Continue take no click, in seconds: one that
-/// was already on its way was not meant for them.
+/// How long the pointer does nothing on a screen that has just opened, or where
+/// a row has just gone, in seconds.
 const GRACE_SECS: f64 = 0.5;
 
 /// Width of the screen, in points.
@@ -120,6 +129,12 @@ const WIDTH: f32 = 640.0;
 
 /// Height of a row of a list, in points.
 const ROW: f32 = 30.0;
+
+/// Height of the line that says which run it is, in points.
+const LINE: f32 = 24.0;
+
+/// Side of the square around a press that takes no second one, in points.
+const PRESSED_PLACE: f32 = 32.0;
 
 /// Width of a property's "better" menu, in points.
 const BETTER_WIDTH: f32 = 116.0;
@@ -135,6 +150,9 @@ const ADD_WIDTH: f32 = 56.0;
 
 /// Widest chip of an alternative that was also seen, in points.
 const CHIP_WIDTH: f32 = 220.0;
+
+/// What the choice "Judgement" means, under the properties when one has it.
+const JUDGEMENT_MEANS: &str = "Judgement: not a matter of more or less, so the run weighs it up.";
 
 /// The choices of "better", with what each means.
 const BETTERS: [(Better, &str, &str); 3] = [
@@ -172,6 +190,8 @@ struct Drafts {
     alternative: Option<String>,
     /// The property or detail being typed; `None` while its field is not open.
     property: Option<String>,
+    /// The properties or details taken off the list, the last one first.
+    removed: Vec<Property>,
     /// The field to put the keyboard on in the next frame.
     focus: Option<Id>,
     /// What the last press had to say, until the next change.
@@ -184,6 +204,9 @@ struct Shown {
     review: PendingReview,
     /// The frame time it opened at.
     since: f64,
+    /// Where a row or chip went away under the pointer, and the frame time until
+    /// which that place takes no press.
+    gone: Option<(egui::Pos2, f64)>,
 }
 
 /// A review that ended while it was on screen.
@@ -320,6 +343,8 @@ pub fn show_at(ctx: &egui::Context, app: &mut App, now: Instant) -> bool {
             ctx.request_repaint_after(Duration::from_secs_f64(closing.until - time));
         } else {
             screen.closing = None;
+            // The next list waits as after a key press.
+            screen.pressed = time;
         }
     } else if screen.shown.is_some() {
         screen.drawn = true;
@@ -434,6 +459,7 @@ impl Screen {
         self.shown = review.map(|review| Shown {
             review: review.clone(),
             since: time,
+            gone: None,
         });
     }
 }
@@ -444,8 +470,22 @@ struct Frame {
     drafts: Drafts,
     /// Whether something other than the plan says that the reader is at work.
     busy: bool,
+    /// Whether a row or chip that was pressed is gone.
+    gone: bool,
     stop: bool,
     go: bool,
+}
+
+/// Take the pointer away from `place`, over everything drawn there.
+fn shield(ctx: &egui::Context, place: egui::Rect) {
+    egui::Area::new(Id::unique("codemason_research_review_shield"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(place.min)
+        .constrain(false)
+        .show(ctx, |ui| {
+            // Not for the Tab key.
+            ui.allocate_exact_size(place.size(), egui::Sense::CLICK | egui::Sense::DRAG);
+        });
 }
 
 /// Draw the review on screen and do what was pressed.
@@ -457,7 +497,7 @@ fn draw_review(
     time: f64,
     now: Instant,
 ) {
-    let Some(shown) = &screen.shown else {
+    let Some(shown) = &mut screen.shown else {
         return;
     };
     let review = shown.review.clone();
@@ -472,11 +512,28 @@ fn draw_review(
         plan: review.plan.clone(),
         drafts: screen.drafts.remove(&name).unwrap_or_default(),
         busy: false,
+        gone: false,
         stop: false,
         go: false,
     };
     let clock = clock_text(&review, now);
     let hide = draw(ctx, palette, &review, others, &clock, true, &mut frame);
+    if frame.gone
+        && ctx.input(|i| i.pointer.any_released())
+        && let Some(place) = ctx.pointer_interact_pos()
+    {
+        shown.gone = Some((place, time + GRACE_SECS));
+    }
+    if !ready {
+        shield(ctx, ctx.content_rect());
+        ctx.request_repaint_after(Duration::from_secs_f64(shown.since + GRACE_SECS - time));
+    } else if let Some((place, until)) = shown.gone
+        && time < until
+    {
+        let size = Vec2::splat(PRESSED_PLACE);
+        shield(ctx, egui::Rect::from_center_size(place, size));
+        ctx.request_repaint_after(Duration::from_secs_f64(until - time));
+    }
     if let Some(deadline) = review.deadline {
         ctx.request_repaint_after(until_next_second(deadline, now));
     }
@@ -552,6 +609,7 @@ fn draw_closing(ctx: &egui::Context, palette: &Palette, closing: &Closing) {
         plan: closing.review.plan.clone(),
         drafts: Drafts::default(),
         busy: false,
+        gone: false,
         stop: false,
         go: false,
     };
@@ -577,51 +635,83 @@ fn draw(
         ResearchKind::Track => TRACK_TITLE,
         ResearchKind::Compare | ResearchKind::Report => COMPARE_TITLE,
     };
+    let name = review.name.as_str();
     let (modal, closed) = material_modal_framed(
         ctx,
         palette,
-        "codemason_research_review_modal",
+        &format!("codemason_research_review_modal {name}"),
         title,
         WIDTH,
-        Some(HIDE),
+        Headline::CloseLeft(HIDE),
         frame,
         |ui, frame| {
+            identity(ui, palette, review, others);
             ui.add_enabled_ui(enabled, |ui| {
-                scrolled(ui, "codemason_research_review_list", |ui| {
+                let salt = format!("codemason_research_review_list {name}");
+                scrolled(ui, &salt, |ui| {
                     ui.spacing_mut().item_spacing.y = space::XS;
-                    identity(ui, palette, review, others);
                     match frame.plan.kind {
-                        ResearchKind::Track => tracker(ui, palette, frame),
+                        ResearchKind::Track => tracker(ui, palette, name, frame),
                         ResearchKind::Compare | ResearchKind::Report => {
-                            comparison(ui, palette, frame);
+                            comparison(ui, palette, review, frame);
                         }
                     }
                 });
             });
         },
-        |ui, frame| {
-            ui.add_enabled_ui(enabled, |ui| footer(ui, palette, clock, enabled, frame));
-        },
+        |ui, frame| footer(ui, palette, clock, enabled, frame),
     );
     modal.should_close() || closed
 }
 
-/// Say which run the list is for, and how many more wait.
+/// The id of `widget` on the list of the run `name`.
+fn id_of(name: &str, widget: &str) -> Id {
+    Id::unique("codemason_research_review")
+        .with(name)
+        .with(widget)
+}
+
+/// Say on one line which run the list is for, and how many more wait.
 fn identity(ui: &mut egui::Ui, palette: &Palette, review: &PendingReview, others: usize) {
     let text = format!("{}: {}", review.name, plain_text(&review.topic));
+    let more = match others {
+        0 => String::new(),
+        1 => "1 more list waits.".to_string(),
+        _ => format!("{others} more lists wait."),
+    };
+    let size = Vec2::new(ui.available_width(), LINE);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(size);
+        name_and_note(ui, palette, &text, &more, &text);
+    });
+}
+
+/// Draw `name` with `note` in smaller type beside it. The name is cut where the
+/// note needs the room; `about` is said on hover.
+fn name_and_note(ui: &mut egui::Ui, palette: &Palette, name: &str, note: &str, about: &str) {
+    ui.spacing_mut().item_spacing.x = space::SM;
+    let small = egui::FontId::proportional(text_size::SMALL);
     let colour = rgb(palette.m3.on_surface);
-    strip::line(ui, palette, &text, text_size::BODY, colour, Weight::Regular);
-    if others > 0 {
-        let (lists, wait) = if others == 1 {
-            ("list", "waits")
-        } else {
-            ("lists", "wait")
-        };
-        line(
-            ui,
-            palette,
-            &format!("{others} more {lists} {wait} for your check."),
-        );
+    let note_width = if note.is_empty() {
+        0.0
+    } else {
+        let note = ui.painter().layout_no_wrap(note.to_string(), small, colour);
+        // A point more, so that rounding does not cut it.
+        note.size().x + space::SM + 1.0
+    };
+    let room = (ui.available_width() - note_width).max(0.0);
+    let text = egui::RichText::new(name)
+        .size(text_size::BODY)
+        .color(colour);
+    ui.scope(|ui| {
+        ui.set_max_width(room);
+        let label = egui::Label::new(text)
+            .truncate()
+            .show_tooltip_when_elided(false);
+        ui.add(label).on_hover_text(about);
+    });
+    if !note.is_empty() {
+        line(ui, palette, note);
     }
 }
 
@@ -647,15 +737,35 @@ fn heading(ui: &mut egui::Ui, palette: &Palette, text: &str, beside: &str) -> eg
     .with_max_x(ui.min_rect().left() + width)
 }
 
+/// The words of a topic that ask for a choice, which the basis explains.
+const CHOICE_WORDS: [&str; 6] = ["top", "best", "leading", "popular", "main", "recommended"];
+
+/// How the run picked the alternatives, in a word of `topic` if it has one.
+/// `None` when it did not: the topic named them all, or the run does not say.
+fn basis(topic: &str, plan: &RecipePlan) -> Option<String> {
+    let ranked_by = plain_text(&plan.ranked_by);
+    let mut found = plan.alternatives.iter().chain(&plan.also_seen);
+    if ranked_by.is_empty() || !found.any(|option| !option.yours) {
+        return None;
+    }
+    let topic = topic.to_lowercase();
+    let mut words = topic.split(|c: char| !c.is_alphanumeric());
+    let Some(word) = words.find(|word| CHOICE_WORDS.contains(word)) else {
+        return Some(format!("Chosen by: {ranked_by}"));
+    };
+    let (first, rest) = word.split_at(1);
+    let first = first.to_uppercase();
+    Some(format!("'{first}{rest}' here means: {ranked_by}"))
+}
+
 /// Draw a comparison's alternatives and properties.
-fn comparison(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
-    let ranked_by = plain_text(&frame.plan.ranked_by);
-    if !ranked_by.is_empty() {
-        let text = format!("'Top' here means: {ranked_by}");
+fn comparison(ui: &mut egui::Ui, palette: &Palette, review: &PendingReview, frame: &mut Frame) {
+    let name = review.name.as_str();
+    if let Some(text) = basis(&review.topic, &frame.plan) {
         wrapped(ui, palette, &text, false);
     }
     let count = frame.plan.alternatives.len();
-    let limit = format!("{count} of at most {MAX_ALTERNATIVES}");
+    let limit = format!("{count} of {MAX_ALTERNATIVES}");
     heading(ui, palette, "Alternatives", &limit);
     let removed = rows(ui, "alternatives", count, |ui, index| {
         alternative(ui, palette, &frame.plan.alternatives[index])
@@ -663,8 +773,9 @@ fn comparison(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
     if let Some(index) = removed {
         remove_alternative(&mut frame.plan, index);
         frame.drafts.notice = None;
+        frame.gone = true;
     }
-    add_field(ui, palette, frame, List::Alternatives);
+    add_field(ui, palette, name, frame, List::Alternatives);
     also_seen(ui, palette, frame);
 
     let count = frame.plan.properties.len();
@@ -672,14 +783,19 @@ fn comparison(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
     let properties = &mut frame.plan.properties;
     let busy = &mut frame.busy;
     let removed = rows(ui, "properties", count, |ui, index| {
-        property(ui, palette, index, &mut properties[index], busy)
+        let id = id_of(name, "property").with(index);
+        property(ui, palette, id, &mut properties[index], busy)
     });
+    if properties.iter().any(|p| p.better == Better::Judgement) {
+        wrapped(ui, palette, JUDGEMENT_MEANS, false);
+    }
     remove_property(frame, removed);
-    add_field(ui, palette, frame, List::Properties);
+    add_field(ui, palette, name, frame, List::Properties);
+    removed_properties(ui, palette, frame);
 }
 
 /// Draw a tracker's item kind and details.
-fn tracker(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
+fn tracker(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame) {
     // Room for the label in the field's border.
     ui.add_space(space::MD);
     let kind = &mut frame.plan.item_kind;
@@ -690,16 +806,16 @@ fn tracker(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
     } else {
         plain
     };
-    let id = Id::unique("codemason_research_review_item_kind");
+    let id = id_of(name, "item_kind");
     let hint = "One kind of thing, such as a model release or a job opening";
-    if outlined_text_field_with_id(
+    if outlined_text_field_limited(
         ui,
         palette,
         id,
         ITEM_KIND_LABEL,
         &mut text,
         Some(hint),
-        false,
+        NAME_CHARS,
     )
     .changed()
     {
@@ -707,22 +823,32 @@ fn tracker(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
         frame.drafts.notice = None;
     }
     let count = frame.plan.properties.len();
-    let limit = format!("{count} of at most {MAX_DETAILS}");
+    let limit = format!("{count} of {MAX_DETAILS}");
     heading(ui, palette, "Details to record", &limit);
     let removed = rows(ui, "details", count, |ui, index| {
         let property = &frame.plan.properties[index];
         let name = plain_name(&property.name);
-        row(ui, palette, &name, 0.0, &looks_for(property), |_| {})
+        let texts = Texts {
+            name: &name,
+            note: "",
+            about: &name,
+            below: &looks_for(property),
+        };
+        row(ui, palette, &texts, 0.0, |_| {})
     });
     remove_property(frame, removed);
-    add_field(ui, palette, frame, List::Details);
+    add_field(ui, palette, name, frame, List::Details);
+    removed_properties(ui, palette, frame);
 }
 
-/// Take the property at `index` off the list, if one was removed.
+/// Take the property at `index` off the list, if one was removed, and keep it to
+/// offer it again.
 fn remove_property(frame: &mut Frame, index: Option<usize>) {
     if let Some(index) = index {
-        frame.plan.properties.remove(index);
+        let removed = frame.plan.properties.remove(index);
+        frame.drafts.removed.insert(0, removed);
         frame.drafts.notice = None;
+        frame.gone = true;
     }
 }
 
@@ -759,31 +885,35 @@ fn rows(
     removed
 }
 
-/// Draw one row: the name, what `add` draws in `width` points, and the button
-/// that removes it, whose response is returned. `about` is said on hover.
+/// What a row says.
+struct Texts<'a> {
+    name: &'a str,
+    /// Beside the name.
+    note: &'a str,
+    /// On hover over the name.
+    about: &'a str,
+    /// On its own lines under the name; none when empty.
+    below: &'a str,
+}
+
+/// Draw one row: its texts, what `add` draws in `width` points, and the button
+/// that removes it, whose response is returned.
 fn row(
     ui: &mut egui::Ui,
     palette: &Palette,
-    name: &str,
+    texts: &Texts<'_>,
     width: f32,
-    about: &str,
     add: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let size = Vec2::new(ui.available_width(), ROW);
-    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+    let remove = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_size(size);
         ui.spacing_mut().item_spacing.x = space::SM;
         let gaps = if width > 0.0 { 2.0 } else { 1.0 } * space::SM;
         let room = Vec2::new((size.x - width - INLINE_SIZE - gaps).max(0.0), ROW);
         ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(room);
-            let text = egui::RichText::new(name)
-                .size(text_size::BODY)
-                .color(rgb(palette.m3.on_surface));
-            let label = egui::Label::new(text)
-                .truncate()
-                .show_tooltip_when_elided(false);
-            ui.add(label).on_hover_text(about);
+            name_and_note(ui, palette, texts.name, texts.note, texts.about);
         });
         if width > 0.0 {
             let room = Vec2::new(width, ROW);
@@ -792,11 +922,22 @@ fn row(
                 add(ui);
             });
         }
-        let label = remove_label(name);
+        let label = remove_label(texts.name);
         let kind = IconButtonKind::Standard;
         icon_button_inline(ui, palette, kind, Icon::Cross, &label, None)
-    })
-    .inner
+    });
+    if !texts.below.is_empty() {
+        // As wide as the name's column, so that it does not run under the controls.
+        let room = size.x - width - INLINE_SIZE - space::SM - space::SM;
+        ui.scope(|ui| {
+            ui.set_max_width(room.max(0.0));
+            // Whole, over as many lines as it takes.
+            let colour = rgb(palette.m3.on_surface_variant);
+            strip::paragraph(ui, texts.below, text_size::SMALL, colour);
+        });
+        ui.add_space(space::XS);
+    }
+    remove.inner
 }
 
 /// How `count` sites are said.
@@ -829,37 +970,79 @@ fn about_alternative(option: &Alternative) -> String {
 fn alternative(ui: &mut egui::Ui, palette: &Palette, option: &Alternative) -> egui::Response {
     let name = plain_name(&option.name);
     let about = about_alternative(option);
-    // As wide as its widest text: "named by you and 12 sites".
-    row(ui, palette, &name, 150.0, &about, |ui| {
-        line(ui, palette, &named_by(option));
-    })
+    let texts = Texts {
+        name: &name,
+        note: &named_by(option),
+        about: &about,
+        below: "",
+    };
+    row(ui, palette, &texts, 0.0, |_| {})
+}
+
+/// Draw `head` over a chip for each of `offers`, a name and what a hover says.
+///
+/// # Returns
+///
+/// The place in `offers` of the one that was pressed.
+fn chips(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    head: &str,
+    offers: impl Iterator<Item = (String, String)>,
+) -> Option<usize> {
+    let mut chosen = None;
+    ui.add_space(space::XS);
+    line(ui, palette, head);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+        let widest = CHIP_WIDTH.min(ui.available_width());
+        for (index, (name, about)) in offers.enumerate() {
+            let chip = chip_capped(ui, palette, &format!("+ {name}"), widest);
+            ui.ctx()
+                .accesskit_node_builder(chip.id, |node| node.set_label(add_seen_label(&name)));
+            if chip.on_hover_text(about).clicked() {
+                chosen = Some(index);
+            }
+        }
+    });
+    chosen
 }
 
 /// Draw the alternatives the run saw and did not pick, to add with a press.
 fn also_seen(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
-    if frame.plan.also_seen.is_empty() {
+    let seen = &frame.plan.also_seen;
+    if seen.is_empty() {
         return;
     }
-    let mut chosen = None;
-    ui.add_space(space::XS);
-    line(ui, palette, "Also seen - press one to add it");
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-        let widest = CHIP_WIDTH.min(ui.available_width());
-        for option in &frame.plan.also_seen {
-            let name = plain_name(&option.name);
-            let chip = chip_capped(ui, palette, &format!("+ {name}"), widest);
-            ui.ctx()
-                .accesskit_node_builder(chip.id, |node| node.set_label(add_seen_label(&name)));
-            let about = format!("{}\n{}", named_by(option), about_alternative(option));
-            if chip.on_hover_text(about).clicked() {
-                chosen = Some(option.name.clone());
-            }
-        }
+    let offers = seen.iter().map(|option| {
+        let about = format!("{}\n{}", named_by(option), about_alternative(option));
+        (plain_name(&option.name), about)
     });
-    if let Some(name) = chosen {
+    let chosen = chips(ui, palette, "Also seen - press one to add it", offers);
+    if let Some(index) = chosen {
+        let name = seen[index].name.clone();
         frame.drafts.notice = add_alternative(&mut frame.plan, &name).err();
         frame.busy = true;
+        frame.gone = true;
+    }
+}
+
+/// Draw the properties or details that were removed, to take back with a press.
+fn removed_properties(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame) {
+    let removed = &mut frame.drafts.removed;
+    if removed.is_empty() {
+        return;
+    }
+    let offers = removed.iter().map(|property| {
+        let name = plain_name(&property.name);
+        (name.clone(), name)
+    });
+    let chosen = chips(ui, palette, "Removed - press one to take it back", offers);
+    if let Some(index) = chosen {
+        let name = removed[index].name.clone();
+        frame.drafts.notice = add_property_again(&mut frame.plan, removed, &name).err();
+        frame.busy = true;
+        frame.gone = true;
     }
 }
 
@@ -888,15 +1071,14 @@ fn property_heading(ui: &mut egui::Ui, palette: &Palette, heads: bool) {
     }
 }
 
-/// What a hover over `property` says: its whole name, and what is looked for
-/// when that says more.
+/// What is looked for under `property`, when that says more than its name.
 fn looks_for(property: &Property) -> String {
     let name = plain_name(&property.name);
     let look_for = plain_name(&property.look_for);
     if look_for.is_empty() || look_for == name {
-        name
+        String::new()
     } else {
-        format!("{name}\nLooks for: {look_for}")
+        format!("Looks for: {look_for}")
     }
 }
 
@@ -904,15 +1086,19 @@ fn looks_for(property: &Property) -> String {
 fn property(
     ui: &mut egui::Ui,
     palette: &Palette,
-    index: usize,
+    id: Id,
     property: &mut Property,
     busy: &mut bool,
 ) -> egui::Response {
     let name = plain_name(&property.name);
-    let about = looks_for(property);
-    row(ui, palette, &name, CONTROLS, &about, |ui| {
+    let texts = Texts {
+        name: &name,
+        note: "",
+        about: &name,
+        below: &looks_for(property),
+    };
+    row(ui, palette, &texts, CONTROLS, |ui| {
         ui.spacing_mut().item_spacing.x = space::MD;
-        let id = Id::unique("codemason_research_review_property").with(index);
         let better = id.with("better");
         let mut chosen = BETTERS
             .iter()
@@ -970,37 +1156,17 @@ impl List {
         }
     }
 
-    /// Put `name` on this list of `plan`.
-    fn add(self, plan: &mut RecipePlan, name: &str) -> Result<Added, String> {
-        match self {
-            Self::Alternatives => add_alternative(plan, name),
-            Self::Properties | Self::Details => add_property(plan, name),
-        }
-    }
-
-    /// Put each name of `text`, between commas, on this list of `plan`.
-    ///
-    /// # Returns
-    ///
-    /// A name the list had already, or why one was refused, with the names from
-    /// there on.
-    fn add_all(
+    /// Put `name` on this list of `plan`, as it was if it is among `removed`.
+    fn add(
         self,
         plan: &mut RecipePlan,
-        text: &str,
-    ) -> Result<Option<String>, (String, String)> {
-        let mut double = None;
-        let mut rest = text;
-        while !rest.is_empty() {
-            let (name, after) = rest.split_once(',').unwrap_or((rest, ""));
-            match self.add(plan, name) {
-                Ok(Added::Yes | Added::Blank) => {}
-                Ok(Added::AlreadyThere) => double = Some(plain_name(name)),
-                Err(reason) => return Err((reason, rest.to_string())),
-            }
-            rest = after;
+        removed: &mut Vec<Property>,
+        name: &str,
+    ) -> Result<Added, String> {
+        match self {
+            Self::Alternatives => add_alternative(plan, name),
+            Self::Properties | Self::Details => add_property_again(plan, removed, name),
         }
-        Ok(double)
     }
 }
 
@@ -1008,23 +1174,23 @@ impl List {
 /// sees on the screen and so expects to count.
 fn with_drafts(plan: &RecipePlan, drafts: &Drafts) -> Result<RecipePlan, String> {
     let mut plan = plan.clone();
-    let refused = |(reason, _): (String, String)| reason;
-    if let Some(text) = &drafts.alternative {
-        List::Alternatives
-            .add_all(&mut plan, text)
-            .map_err(refused)?;
-    }
-    if let Some(text) = &drafts.property {
-        List::Properties.add_all(&mut plan, text).map_err(refused)?;
+    let mut removed = drafts.removed.clone();
+    for (list, text) in [
+        (List::Alternatives, &drafts.alternative),
+        (List::Properties, &drafts.property),
+    ] {
+        if let Some(text) = text {
+            list.add(&mut plan, &mut removed, text)?;
+        }
     }
     Ok(plan)
 }
 
 /// Draw the button that adds to `list`, or once it was pressed the field, which
 /// stays for the next name. Enter adds.
-fn add_field(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame, list: List) {
+fn add_field(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame, list: List) {
     let (add, label) = list.labels();
-    let id = Id::unique("codemason_research_review_add").with(label);
+    let id = id_of(name, label);
     let Some(mut text) = list.draft(&mut frame.drafts).take() else {
         ui.add_space(space::XS);
         if focusable_small_button(ui, palette, add, None).clicked() {
@@ -1070,26 +1236,36 @@ fn add_field(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame, list: List
     if commit {
         frame.drafts.focus = Some(id);
         frame.busy |= !text.trim().is_empty();
-        let (notice, rest) = match list.add_all(&mut frame.plan, &text) {
-            Ok(double) => (
-                double.map(|name| format!("{name} is already on the list.")),
-                String::new(),
-            ),
-            // Why is said as long as it stays in the field.
-            Err((_, rest)) => (None, rest),
-        };
-        frame.drafts.notice = notice;
-        text = rest;
+        let removed = &mut frame.drafts.removed;
+        // Why it is refused is said as long as it stays in the field.
+        frame.drafts.notice = None;
+        if let Ok(added) = list.add(&mut frame.plan, removed, &text) {
+            if added == Added::AlreadyThere {
+                let notice = format!("{} is already on the list.", plain_name(&text));
+                frame.drafts.notice = Some(notice);
+            }
+            text.clear();
+        }
         ui.ctx().request_repaint();
     }
     *list.draft(&mut frame.drafts) = Some(text);
+}
+
+/// Why the run could not work from `plan`, in the words of this screen: the
+/// engine calls an alternative an option.
+fn problem_of(plan: &RecipePlan) -> Option<String> {
+    let problem = plan_problem(plan)?;
+    if plan.kind == ResearchKind::Compare && plan.alternatives.is_empty() {
+        return Some("it has no alternative to compare".to_string());
+    }
+    Some(problem)
 }
 
 /// Draw the footer: the clock over why Continue is disabled or what the last
 /// press had to say, and the buttons.
 fn footer(ui: &mut egui::Ui, palette: &Palette, clock: &str, enabled: bool, frame: &mut Frame) {
     let problem = match with_drafts(&frame.plan, &frame.drafts) {
-        Ok(plan) => plan_problem(&plan).map(|why| format!("This list cannot be used: {why}.")),
+        Ok(plan) => problem_of(&plan).map(|why| format!("This list cannot be used: {why}.")),
         Err(refusal) => Some(refusal),
     };
     ui.add_space(space::MD);
@@ -1105,25 +1281,32 @@ fn footer(ui: &mut egui::Ui, palette: &Palette, clock: &str, enabled: bool, fram
             (None, Some(notice)) => Some((notice, false)),
             (None, None) => None,
         };
-        // The clock alone is level with the buttons.
+        // Level with the buttons as one block.
         ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(size);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let colour = rgb(palette.m3.on_surface);
-                if message.is_none() {
-                    let font = egui::FontId::proportional(text_size::BODY);
-                    let row = ui.fonts_mut(|fonts| fonts.row_height(&font));
-                    ui.add_space(((MESSAGE_HEIGHT - row) / 2.0).max(0.0));
-                }
+                let last = ui.scope_id().with("message_height");
+                let height = ui.data(|d| d.get_temp::<f32>(last).unwrap_or(0.0));
+                ui.add_space(((MESSAGE_HEIGHT - height) / 2.0).max(0.0));
+                let top = ui.cursor().top();
                 strip::line(ui, palette, clock, text_size::BODY, colour, Weight::Regular);
                 if let Some((text, error)) = message {
                     wrapped(ui, palette, text, error);
                 }
+                let drawn = ui.cursor().top() - top;
+                if (drawn - height).abs() > 0.5 {
+                    ui.data_mut(|d| d.insert_temp(last, drawn));
+                    ui.ctx().request_discard("review message height changed");
+                }
             });
         });
-        frame.stop = button(ui, palette, ButtonKind::Text, None, STOP_RUN).clicked();
-        let go = ui.add_enabled_ui(problem.is_none(), |ui| {
+        let stop = ui.add_enabled_ui(enabled, |ui| {
+            button(ui, palette, ButtonKind::Text, None, STOP_RUN)
+        });
+        frame.stop = stop.inner.clicked();
+        let go = ui.add_enabled_ui(enabled && problem.is_none(), |ui| {
             button(ui, palette, ButtonKind::Filled, None, CONTINUE_RUN)
         });
         frame.go = go.inner.clicked();

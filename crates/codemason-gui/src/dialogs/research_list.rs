@@ -77,7 +77,7 @@ use crate::dialogs::research_collections::{
     drawer, editor, move_picker,
 };
 
-use crate::dialogs::{material_hint, material_modal_framed};
+use crate::dialogs::{Headline, material_hint, material_modal_framed};
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
@@ -502,7 +502,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
         "codemason_research_list_modal",
         RESEARCH_LIST_TITLE,
         WIDTH,
-        Some(CLOSE_LIST),
+        Headline::Close(CLOSE_LIST),
         &mut (),
         |ui, ()| {
             let collections = ctx

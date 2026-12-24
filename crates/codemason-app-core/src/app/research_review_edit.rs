@@ -10,6 +10,7 @@
 //!
 //! Dependencies: `codemason-research` (the plan, its limits and name rules).
 
+pub use codemason_research::recipe::evidence::NAME_CHARS;
 pub use codemason_research::recipe::track::MAX_DETAILS;
 pub use codemason_research::recipe::{
     Alternative, Better, MAX_ALTERNATIVES, Property, plan_problem,
@@ -114,6 +115,32 @@ pub fn add_property(plan: &mut RecipePlan, name: &str) -> Result<Added, String> 
     }
     plan.properties.push(Property::named(&name));
     Ok(Added::Yes)
+}
+
+/// [`add_property`], but a property that was taken off the list comes back as it
+/// was, with its direction, its weight and what it looks for.
+///
+/// # Arguments
+/// * `plan` - the plan.
+/// * `removed` - the properties taken off the list; one that is back leaves it.
+/// * `name` - the name as typed or pressed.
+///
+/// # Errors
+/// As [`add_property`].
+pub fn add_property_again(
+    plan: &mut RecipePlan,
+    removed: &mut Vec<Property>,
+    name: &str,
+) -> Result<Added, String> {
+    let added = add_property(plan, name)?;
+    let key = name_key(&clean_name(name));
+    if added == Added::Yes
+        && let Some(index) = removed.iter().position(|p| name_key(&p.name) == key)
+        && let Some(last) = plan.properties.last_mut()
+    {
+        *last = removed.remove(index);
+    }
+    Ok(added)
 }
 
 /// A name or value of the plan as a reader sees it: without the escapes it is

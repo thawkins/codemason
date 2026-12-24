@@ -1138,6 +1138,17 @@ fn modal_response<R>(
     (modal, closed)
 }
 
+/// The headline of a [`material_modal_framed`] dialog.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Headline<'a> {
+    /// The title alone.
+    Plain,
+    /// The title in the middle, and a close button of this name.
+    Close(&'a str),
+    /// The title at the left edge, and a close button of this name.
+    CloseLeft(&'a str),
+}
+
 /// A Material dialog laid out as a fixed headline and footer around a body
 /// that takes the room between them (R-43).
 ///
@@ -1156,7 +1167,7 @@ fn modal_response<R>(
 /// * `id` - the dialog's id, unique in the window.
 /// * `title` - the headline and the dialog's accessible name.
 /// * `width` - the dialog's width, in points, kept inside the window.
-/// * `close_label` - the headline's close button's name; `None` draws none.
+/// * `headline` - whether the headline has a close button, and where its title is.
 /// * `state` - what the body and the footer both edit.
 /// * `body` - draws the body.
 /// * `footer` - draws the footer, under the body.
@@ -1172,12 +1183,14 @@ pub(crate) fn material_modal_framed<S, R>(
     id: &str,
     title: &str,
     width: f32,
-    close_label: Option<&str>,
+    headline: Headline<'_>,
     state: &mut S,
     body: impl FnOnce(&mut egui::Ui, &mut S) -> R,
     footer: impl FnOnce(&mut egui::Ui, &mut S),
 ) -> (egui::ModalResponse<R>, bool) {
-    use crate::material::dialog::{dialog_frame, dialog_headline, dialog_headline_close};
+    use crate::material::dialog::{
+        dialog_frame, dialog_headline, dialog_headline_close, dialog_headline_close_left,
+    };
     let footer_id = Id::unique(id).with("footer_height");
     let mut closed = false;
     let modal = egui::Modal::new(Id::unique(id))
@@ -1189,11 +1202,14 @@ pub(crate) fn material_modal_framed<S, R>(
             ui.set_max_height(max_height);
             ui.visuals_mut().panel_fill = crate::palette::rgb(palette.m3.surface_container_high);
             let shown = ui.scope(|ui| {
-                match close_label {
-                    Some(label) => {
+                match headline {
+                    Headline::Plain => dialog_headline(ui, palette, title),
+                    Headline::Close(label) => {
                         closed = dialog_headline_close(ui, palette, title, label);
                     }
-                    None => dialog_headline(ui, palette, title),
+                    Headline::CloseLeft(label) => {
+                        closed = dialog_headline_close_left(ui, palette, title, label);
+                    }
                 }
                 let footer_height = ctx.data(|d| d.get_temp::<f32>(footer_id).unwrap_or(0.0));
                 // No floor: a floor would push the footer's actions out of a
