@@ -30,6 +30,10 @@ const INSTALLATION_LABEL: &str = "codemason.dev/installation";
 const SESSION_ANNOTATION: &str = "codemason.dev/session-id";
 const BACKEND_ANNOTATION: &str = "codemason.dev/backend-id";
 const HASH_ANNOTATION: &str = "codemason.dev/spec-hash";
+/// On the volume: when the session ended.
+pub(super) const ENDED_AT_ANNOTATION: &str = "codemason.dev/ended-at";
+/// Name of the pod's one container.
+pub(super) const CONTAINER: &str = "sandbox";
 /// Name of the workspace volume inside the pod.
 const WORKSPACE_VOLUME: &str = "workspace";
 /// The non-root user and group the pod runs as.
@@ -229,7 +233,7 @@ fn container(spec: &SandboxSpec) -> Container {
         ("memory".to_string(), Quantity(limits.memory.clone())),
     ]);
     Container {
-        name: "sandbox".to_string(),
+        name: CONTAINER.to_string(),
         image: Some(spec.image.clone()),
         command: Some(vec![
             "sh".to_string(),

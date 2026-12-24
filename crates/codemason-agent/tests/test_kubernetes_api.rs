@@ -1,0 +1,555 @@
+//! The Kubernetes cluster client without a cluster: reading a kubeconfig, what
+//! errors say, how a command's streams and result are handled, and the
+//! in-memory cluster (spec `k8sspec` sections 7.1, 7.5, 9 and 10).
+//!
+//! `test_kubernetes_live.rs` holds the tests that need a real cluster.
+
+#![allow(unsafe_code)] // `std::env::set_var` is unsafe in edition 2024.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use chrono::{TimeZone as _, Utc};
+use codemason_agent::backend::kubernetes::fake::FakeCluster;
+use codemason_agent::backend::kubernetes::{
+    ClusterApi, ClusterError, SandboxSpec, check_config, client_config, connect, exchange,
+    exit_code, pod, secret, selector, volume,
+};
+use codemason_agent::backend::{ResolvedSecret, SandboxCommand, SandboxOutput};
+use codemason_config::KubernetesBackendConfig;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
+use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const TOKEN: &str = "s3cr3t-token";
+/// Ends a test that would otherwise wait forever.
+const HANG: Duration = Duration::from_secs(20);
+
+/// Writes a kubeconfig with the contexts `prod` (current) and `dev`. `user` is
+/// the `dev` user's block, in YAML flow style.
+fn kubeconfig(dir: &Path, server: &str, user: &str) -> PathBuf {
+    let file = dir.join("kubeconfig");
+    let text = format!(
+        "apiVersion: v1\nkind: Config\ncurrent-context: prod\n\
+         clusters:\n\
+         - {{name: prod, cluster: {{server: 'https://prod.example:6443'}}}}\n\
+         - {{name: dev, cluster: {{server: '{server}'}}}}\n\
+         contexts:\n\
+         - {{name: prod, context: {{cluster: prod, user: prod}}}}\n\
+         - {{name: dev, context: {{cluster: dev, user: dev}}}}\n\
+         users:\n\
+         - {{name: prod, user: {{}}}}\n\
+         - {{name: dev, user: {user}}}\n"
+    );
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+fn settings(file: &Path, context: &str) -> KubernetesBackendConfig {
+    KubernetesBackendConfig {
+        context: context.to_string(),
+        namespace: "sandboxes".to_string(),
+        kubeconfig: Some(file.display().to_string()),
+        ..KubernetesBackendConfig::default()
+    }
+}
+
+/// A client of `server`, a plain HTTP stand-in for the cluster.
+async fn client(server: &str) -> std::sync::Arc<dyn ClusterApi> {
+    let dir = crate::test_temp_dir().unwrap();
+    let file = kubeconfig(dir.path(), server, "{}");
+    connect(&settings(&file, "dev")).await.unwrap()
+}
+
+fn command(script: &str) -> SandboxCommand<'_> {
+    SandboxCommand {
+        script,
+        stdin: None,
+        timeout: Duration::from_secs(10),
+    }
+}
+
+fn spec(session: &str) -> SandboxSpec {
+    SandboxSpec {
+        installation: "inst-1".to_string(),
+        backend_id: "dev".to_string(),
+        session_id: session.to_string(),
+        image: "alpine".to_string(),
+        workspace: "/projects".to_string(),
+        credential_names: vec![],
+        cluster: KubernetesBackendConfig::default(),
+    }
+}
+
+fn status(value: serde_json::Value) -> Status {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn the_current_context_is_ignored() {
+    let dir = crate::test_temp_dir().unwrap();
+    let file = kubeconfig(dir.path(), "https://dev.example:6443", "{}");
+    let settings = settings(&file, "dev");
+    let config = client_config(&settings).unwrap();
+    assert_eq!(config.cluster_url.host(), Some("dev.example"));
+    assert_eq!(check_config(&settings), Ok(()));
+}
+
+#[test]
+fn an_unknown_context_is_named() {
+    let dir = crate::test_temp_dir().unwrap();
+    let file = kubeconfig(dir.path(), "https://dev.example:6443", "{}");
+    let error = check_config(&settings(&file, "staging")).unwrap_err();
+    assert!(error.contains("staging"), "{error}");
+    assert!(error.contains(&file.display().to_string()), "{error}");
+}
+
+#[test]
+fn a_missing_file_and_a_missing_field_are_named() {
+    let dir = crate::test_temp_dir().unwrap();
+    let missing = dir.path().join("nowhere");
+    let error = check_config(&settings(&missing, "dev")).unwrap_err();
+    assert!(error.contains(&missing.display().to_string()), "{error}");
+    let error = check_config(&settings(&missing, "")).unwrap_err();
+    assert!(error.contains("`context`"), "{error}");
+}
+
+#[test]
+fn a_tilde_path_is_the_home_folder() {
+    let _guard = crate::global_env_lock();
+    let dir = crate::test_temp_dir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    kubeconfig(&home, "https://dev.example:6443", "{}");
+    let saved = std::env::var_os("HOME");
+    // SAFETY: the binary-wide env lock is held.
+    unsafe { std::env::set_var("HOME", &home) };
+    let config = client_config(&settings(Path::new("~/kubeconfig"), "dev"));
+    // SAFETY: as above.
+    unsafe {
+        match saved {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+    assert_eq!(config.unwrap().cluster_url.host(), Some("dev.example"));
+}
+
+/// Spec 7.1: `$KUBECONFIG`, else `~/.kube/config`.
+#[test]
+fn the_default_file_is_kubeconfig_then_the_home_folder() {
+    let _guard = crate::global_env_lock();
+    let dir = crate::test_temp_dir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(home.join(".kube")).unwrap();
+    let in_home = kubeconfig(&home.join(".kube"), "https://home.example:6443", "{}");
+    std::fs::rename(in_home, home.join(".kube/config")).unwrap();
+    let named = kubeconfig(&home, "https://named.example:6443", "{}");
+    let settings = KubernetesBackendConfig {
+        kubeconfig: None,
+        ..settings(&named, "dev")
+    };
+    let saved = ["HOME", "KUBECONFIG"].map(|name| (name, std::env::var_os(name)));
+    // SAFETY: the binary-wide env lock is held.
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::set_var("KUBECONFIG", &named);
+    }
+    let from_variable = client_config(&settings);
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("KUBECONFIG") };
+    let from_home = client_config(&settings);
+    for (name, value) in saved {
+        // SAFETY: as above.
+        unsafe {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+    assert_eq!(
+        from_variable.unwrap().cluster_url.host(),
+        Some("named.example")
+    );
+    assert_eq!(from_home.unwrap().cluster_url.host(), Some("home.example"));
+}
+
+/// Every way a kubeconfig holding [`TOKEN`] can fail.
+#[tokio::test]
+async fn errors_carry_no_credentials() {
+    let print = |exit: u8| {
+        format!(
+            "{{exec: {{apiVersion: client.authentication.k8s.io/v1, command: sh, \
+             args: ['-c', 'echo {TOKEN}; echo {TOKEN} >&2; exit {exit}']}}}}"
+        )
+    };
+    let server = "https://127.0.0.1:1";
+    let proxy = format!("{server}', proxy-url: 'http://me:{TOKEN}@proxy.example:3128");
+    let cases = [
+        ("unreachable", server, format!("{{token: {TOKEN}}}")),
+        ("not yaml", server, format!("{{token: [{TOKEN}}}")),
+        ("wrong type", server, format!("{{exec: {TOKEN}}}")),
+        ("not a header", server, format!("{{token: \"{TOKEN}\\n\"}}")),
+        (
+            "key is not base64",
+            server,
+            format!("{{client-certificate-data: {TOKEN}, client-key-data: {TOKEN}}}"),
+        ),
+        (
+            "key is not a key",
+            server,
+            // "-----BEGIN " + TOKEN, as certificate and as key
+            "{client-certificate-data: LS0tLS1CRUdJTiBzM2NyM3QtdG9rZW4=, \
+             client-key-data: LS0tLS1CRUdJTiBzM2NyM3QtdG9rZW4=}"
+                .to_string(),
+        ),
+        ("login fails", server, print(1)),
+        ("login prints no credential", server, print(0)),
+        ("proxy", proxy.as_str(), "{}".to_string()),
+    ];
+    for (name, server, user) in cases {
+        let dir = crate::test_temp_dir().unwrap();
+        let file = kubeconfig(dir.path(), server, &user);
+        let settings = settings(&file, "dev");
+        let checked = check_config(&settings).err();
+        let error = match connect(&settings).await {
+            Ok(cluster) => cluster.pod("x").await.unwrap_err(),
+            Err(error) => error,
+        };
+        let text = format!("{checked:?} {error} {error:?}");
+        assert!(!text.contains(TOKEN), "{name}: {text}");
+        // "-----BEGIN s3cr3t-token" as bytes, which is how a PEM error shows it.
+        assert!(!text.contains("115, 51, 99, 114"), "{name}: {text}");
+    }
+}
+
+/// The cluster's own message may quote the object it was sent.
+#[tokio::test]
+async fn a_refused_secret_does_not_show_its_values() {
+    let server = MockServer::start().await;
+    let encoded = "czNjcjN0LXRva2Vu"; // TOKEN in base64
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "kind": "Status", "status": "Failure", "reason": "Forbidden", "code": 403,
+            "message": format!("exceeded quota: {TOKEN} {encoded}"),
+        })))
+        .mount(&server)
+        .await;
+    // A secret the client cannot parse: a parse error quotes what it found.
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(format!("{{\"data\": \"{TOKEN}\"}}")),
+        )
+        .mount(&server)
+        .await;
+    let cluster = client(&server.uri()).await;
+    let values = [ResolvedSecret {
+        name: "GITHUB_TOKEN".to_string(),
+        value: TOKEN.to_string(),
+    }];
+    let created = cluster
+        .create_secret(&secret(&spec("s"), "uid", &values))
+        .await;
+    let error = created.unwrap_err();
+    assert!(matches!(error, ClusterError::Denied(_)), "{error:?}");
+    let text = format!("{error:?}");
+    assert!(text.contains("exceeded quota"), "{text}");
+    assert!(!text.contains(TOKEN) && !text.contains(encoded), "{text}");
+    let text = format!("{:?}", cluster.secret("x").await.unwrap_err());
+    assert!(!text.contains(TOKEN), "{text}");
+}
+
+#[test]
+fn exit_codes_are_read() {
+    let failed = |details: serde_json::Value| {
+        status(json!({
+            "metadata": {}, "status": "Failure", "reason": "NonZeroExitCode", "details": details,
+        }))
+    };
+    assert_eq!(
+        exit_code(&status(json!({"metadata": {}, "status": "Success"}))),
+        Some(0)
+    );
+    let causes = json!({"causes": [{"reason": "ExitCode", "message": "3"}]});
+    assert_eq!(exit_code(&failed(causes)), Some(3));
+    assert_eq!(exit_code(&failed(json!({}))), None);
+}
+
+/// What an answer to the request itself proves about the command.
+#[tokio::test]
+async fn a_refused_exec_was_not_started() {
+    for (code, started) in [
+        (400, false),
+        (403, false),
+        (404, false),
+        (500, false),
+        (502, true),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/v1/namespaces/sandboxes/pods/box/exec"))
+            .respond_with(ResponseTemplate::new(code).set_body_string("no such container"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let result = client(&server.uri()).await.exec("box", command("id")).await;
+        match result.unwrap_err() {
+            ClusterError::NotStarted(text) => {
+                assert!(!started, "{code}: {text}");
+                assert!(text.contains("no such container"), "{code}: {text}");
+            }
+            // A gateway lost the answer; the cluster may have run the command.
+            ClusterError::OutcomeUnknown(_) => assert!(started, "{code}"),
+            other => panic!("{code}: {other:?}"),
+        }
+    }
+}
+
+/// `kube` repeats a request answered with 503 or 504 unless told not to.
+#[tokio::test]
+async fn an_exec_is_never_repeated() {
+    for code in [503, 504] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(code))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let cluster = client(&server.uri()).await;
+        cluster.exec("box", command("id")).await.unwrap_err();
+    }
+}
+
+/// No connection at all proves that nothing ran; one that ends after the
+/// request was sent does not.
+#[tokio::test]
+async fn a_lost_exec_request_may_have_started() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let cluster = client(&address).await;
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 64];
+        stream.read_exact(&mut request).await.unwrap();
+        // Both the connection and the listener end here.
+    });
+    let error = cluster.exec("box", command("id")).await.unwrap_err();
+    assert!(
+        matches!(error, ClusterError::OutcomeUnknown(_)),
+        "{error:?}"
+    );
+    server.await.unwrap();
+    let error = cluster.exec("box", command("id")).await.unwrap_err();
+    assert!(matches!(error, ClusterError::NotStarted(_)), "{error:?}");
+    let error = cluster.pod("box").await.unwrap_err();
+    assert!(matches!(error, ClusterError::Unreachable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn a_silent_cluster_does_not_hang_an_exec() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let command = SandboxCommand {
+        timeout: Duration::from_secs(1),
+        ..command("id")
+    };
+    let cluster = client(&address).await;
+    let result = tokio::time::timeout(HANG, cluster.exec("box", command)).await;
+    assert_eq!(result.unwrap(), Err(ClusterError::Timeout(1)));
+}
+
+/// A command that ends without reading its input: the writer never learns of
+/// it, so the end of the output has to stop the write.
+#[tokio::test]
+async fn unread_input_does_not_hang_a_finished_command() {
+    let (_unread, stdin) = tokio::io::duplex(16);
+    let input = "x".repeat(1024);
+    let ended = async { Some(status(json!({"metadata": {}, "status": "Success"}))) };
+    let result = exchange(
+        Some((stdin, input.as_str())),
+        &b"out"[..],
+        &b"err"[..],
+        ended,
+    );
+    let output = tokio::time::timeout(HANG, result).await.unwrap().unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(
+        (&output.stdout[..], &output.stderr[..]),
+        (&b"out"[..], &b"err"[..])
+    );
+}
+
+/// Input is written, and closed, while output is still arriving.
+#[tokio::test]
+async fn input_is_sent_to_its_end() {
+    // The pipe `kube` uses, which dropping the writer does not close.
+    let (mut remote, stdin) = tokio::io::simplex(16);
+    let (mut remote_out, stdout) = tokio::io::duplex(16);
+    let echo = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        remote.read_to_end(&mut seen).await.unwrap();
+        remote_out.write_all(&seen).await.unwrap();
+    });
+    let input = "0123456789".repeat(100);
+    let ended = async { Some(status(json!({"metadata": {}, "status": "Success"}))) };
+    let result = exchange(Some((stdin, input.as_str())), stdout, &b""[..], ended);
+    let output = tokio::time::timeout(HANG, result).await.unwrap().unwrap();
+    assert_eq!(output.stdout, input.as_bytes());
+    echo.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_command_without_a_result_has_an_unknown_outcome() {
+    let none = None::<(tokio::io::DuplexStream, &str)>;
+    let result = exchange(none, &b"partial"[..], &b""[..], async { None }).await;
+    assert!(
+        matches!(result, Err(ClusterError::OutcomeUnknown(_))),
+        "{result:?}"
+    );
+}
+
+/// The answers of Kubernetes 1.31 with containerd, and which of them prove
+/// that nothing ran.
+#[tokio::test]
+async fn a_result_without_an_exit_code_is_judged_by_its_text() {
+    let no_sh = "Internal error occurred: error executing command in container: failed to exec in \
+                 container: failed to start exec \"4b62\": OCI runtime exec failed: exec failed: \
+                 unable to start container process: exec: \"sh\": executable file not found in \
+                 $PATH: unknown";
+    let cases = [
+        (
+            "unable to upgrade connection: container not found (\"sandbox\")",
+            true,
+        ),
+        (no_sh, true),
+        ("error reading from error stream: next reader: EOF", false),
+        (
+            "exec failed: unable to start container process: said the script",
+            false,
+        ),
+    ];
+    for (text, not_started) in cases {
+        let result = status(json!({
+            "metadata": {}, "status": "Failure", "reason": "InternalError", "code": 500,
+            "message": format!("Internal error occurred: {text}"),
+            "details": {"causes": [{"message": text}]},
+        }));
+        let none = None::<(tokio::io::DuplexStream, &str)>;
+        let error = exchange(none, &b""[..], &b""[..], async { Some(result) })
+            .await
+            .unwrap_err();
+        let expected = if not_started {
+            ClusterError::NotStarted(text.to_string())
+        } else {
+            ClusterError::OutcomeUnknown(text.to_string())
+        };
+        assert_eq!(error, expected);
+    }
+}
+
+/// Endless output is read to its end but not kept.
+#[tokio::test]
+async fn kept_output_is_limited() {
+    let written = 5 * 1024 * 1024;
+    let none = None::<(tokio::io::DuplexStream, &str)>;
+    let ended = async { Some(status(json!({"metadata": {}, "status": "Success"}))) };
+    let long = tokio::io::repeat(b'x').take(written);
+    let output = exchange(none, long, &b"kept"[..], ended).await.unwrap();
+    assert!(output.stdout.len() < 2 * 1024 * 1024 + 100);
+    let end = String::from_utf8_lossy(&output.stdout[2 * 1024 * 1024..]).into_owned();
+    assert!(end.contains("3145728 bytes omitted"), "{end}");
+    assert_eq!(output.stderr, b"kept");
+}
+
+#[tokio::test]
+async fn the_fake_deletes_only_the_named_uid() {
+    let cluster = FakeCluster::default();
+    let first = cluster.create_pod(&pod(&spec("a"))).await.unwrap();
+    let name = first.metadata.name.unwrap();
+    let old_uid = first.metadata.uid.unwrap();
+    let values = [ResolvedSecret {
+        name: "T".to_string(),
+        value: "v".to_string(),
+    }];
+    let owned = secret(&spec("a"), &old_uid, &values);
+    cluster.create_secret(&owned).await.unwrap();
+    assert!(cluster.create_pod(&pod(&spec("a"))).await.is_err());
+
+    cluster.delete_pod(&name, &old_uid).await.unwrap();
+    assert_eq!(cluster.pod(&name).await, Ok(None));
+    // The cluster removes a secret with the pod that owns it.
+    assert_eq!(cluster.secret(&name).await, Ok(None));
+    cluster.delete_pod(&name, &old_uid).await.unwrap();
+
+    cluster.create_pod(&pod(&spec("a"))).await.unwrap();
+    cluster.delete_pod(&name, &old_uid).await.unwrap();
+    assert!(cluster.pod(&name).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn the_fake_lists_marks_fails_and_records() {
+    let cluster = FakeCluster::default();
+    let claim = volume(&spec("a"));
+    let name = claim.metadata.name.clone().unwrap();
+    cluster.create_volume(&claim).await.unwrap();
+    assert_eq!(
+        cluster
+            .volumes(&selector(Some("inst-1")))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(cluster.volumes(&selector(None)).await.unwrap().len(), 1);
+    assert_eq!(
+        cluster
+            .volumes(&selector(Some("other")))
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let at = Utc.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap();
+    cluster.set_ended_at(&name, Some(at)).await.unwrap();
+    let marks = |claim: Option<k8s_openapi::api::core::v1::PersistentVolumeClaim>| {
+        let annotations = claim.unwrap().metadata.annotations.unwrap();
+        annotations.get("codemason.dev/ended-at").cloned()
+    };
+    let marked = marks(cluster.volume(&name).await.unwrap());
+    assert_eq!(marked.as_deref(), Some("2026-12-24T10:00:00Z"));
+    cluster.set_ended_at(&name, None).await.unwrap();
+    assert_eq!(marks(cluster.volume(&name).await.unwrap()), None);
+
+    let refused = ClusterError::Denied("no".to_string());
+    cluster.fail("volume", refused.clone());
+    assert_eq!(cluster.volume(&name).await, Err(refused));
+    cluster.recover("volume");
+    assert!(cluster.volume(&name).await.is_ok());
+    assert!(cluster.calls().contains(&format!("create_volume {name}")));
+}
+
+#[tokio::test]
+async fn the_fake_runs_scripted_commands() {
+    let cluster = FakeCluster::default();
+    let missing = cluster.exec("none", command("id")).await;
+    assert!(matches!(missing, Err(ClusterError::NotStarted(_))));
+    let made = cluster.create_pod(&pod(&spec("a"))).await.unwrap();
+    let name = made.metadata.name.unwrap();
+    let lost = ClusterError::OutcomeUnknown("gone".to_string());
+    cluster.next_exec(Err(lost.clone()));
+    assert_eq!(cluster.exec(&name, command("one")).await, Err(lost));
+    let empty = SandboxOutput {
+        exit_code: Some(0),
+        stdout: vec![],
+        stderr: vec![],
+    };
+    assert_eq!(cluster.exec(&name, command("two")).await, Ok(empty));
+    let scripts: Vec<String> = cluster
+        .execs()
+        .into_iter()
+        .map(|exec| exec.script)
+        .collect();
+    assert_eq!(scripts, ["id", "one", "two"]);
+}

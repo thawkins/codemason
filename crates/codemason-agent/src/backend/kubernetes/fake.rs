@@ -1,0 +1,288 @@
+//! An in-memory cluster for tests.
+//!
+//! [`FakeCluster`] keeps objects in maps and follows the rules of a real
+//! cluster that the backend relies on: a new UID for every object, a refusal
+//! to create a name twice, deletes by UID, and removal of a secret with the pod
+//! that owns it. A created pod runs at once.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod, PodStatus, Secret};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use kube::ResourceExt as _;
+use parking_lot::Mutex;
+
+use super::api::{ClusterApi, ClusterError, ended_at_value};
+use super::manifest::ENDED_AT_ANNOTATION;
+use crate::backend::{SandboxCommand, SandboxOutput};
+
+/// A command [`FakeCluster`] was asked to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeExec {
+    /// The pod's name.
+    pub pod: String,
+    /// The script.
+    pub script: String,
+    /// The input, if any.
+    pub stdin: Option<String>,
+    /// The time limit.
+    pub timeout: Duration,
+}
+
+/// An in-memory [`ClusterApi`].
+#[derive(Default)]
+pub struct FakeCluster {
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    pods: BTreeMap<String, Pod>,
+    volumes: BTreeMap<String, PersistentVolumeClaim>,
+    secrets: BTreeMap<String, Secret>,
+    missing: Vec<String>,
+    created: usize,
+    calls: Vec<String>,
+    failures: BTreeMap<String, ClusterError>,
+    execs: Vec<FakeExec>,
+    results: VecDeque<Result<SandboxOutput, ClusterError>>,
+}
+
+impl State {
+    /// Records a call and returns the failure set for it.
+    fn enter(&mut self, call: &str, argument: &str) -> Result<(), ClusterError> {
+        self.calls
+            .push(format!("{call} {argument}").trim_end().to_string());
+        self.failures.get(call).cloned().map_or(Ok(()), Err)
+    }
+
+    /// The metadata of a newly stored object.
+    fn stored(&mut self, metadata: &ObjectMeta) -> ObjectMeta {
+        self.created += 1;
+        ObjectMeta {
+            uid: Some(format!("uid-{}", self.created)),
+            ..metadata.clone()
+        }
+    }
+}
+
+impl FakeCluster {
+    /// Every call so far: the method's name and its object or selector, such
+    /// as `create_pod cdmn-1234`.
+    #[must_use]
+    pub fn calls(&self) -> Vec<String> {
+        self.state.lock().calls.clone()
+    }
+
+    /// The commands so far, including failed ones.
+    #[must_use]
+    pub fn execs(&self) -> Vec<FakeExec> {
+        self.state.lock().execs.clone()
+    }
+
+    /// Makes every call of the method `call` fail with `error`.
+    pub fn fail(&self, call: &str, error: ClusterError) {
+        self.state.lock().failures.insert(call.to_string(), error);
+    }
+
+    /// Ends [`FakeCluster::fail`] for `call`.
+    pub fn recover(&self, call: &str) {
+        self.state.lock().failures.remove(call);
+    }
+
+    /// Queues the result of a coming command on an existing pod. Without one,
+    /// a command succeeds and prints nothing.
+    pub fn next_exec(&self, result: Result<SandboxOutput, ClusterError>) {
+        self.state.lock().results.push_back(result);
+    }
+
+    /// Sets the permissions the user lacks.
+    pub fn set_missing_permissions(&self, missing: Vec<String>) {
+        self.state.lock().missing = missing;
+    }
+
+    /// Replaces the status of the pod called `name`, if there is one.
+    pub fn set_pod_status(&self, name: &str, status: PodStatus) {
+        if let Some(pod) = self.state.lock().pods.get_mut(name) {
+            pod.status = Some(status);
+        }
+    }
+}
+
+#[async_trait]
+impl ClusterApi for FakeCluster {
+    async fn missing_permissions(&self) -> Result<Vec<String>, ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("missing_permissions", "")?;
+        Ok(state.missing.clone())
+    }
+
+    async fn pod(&self, name: &str) -> Result<Option<Pod>, ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("pod", name)?;
+        Ok(state.pods.get(name).cloned())
+    }
+
+    async fn pods(&self, selector: &str) -> Result<Vec<Pod>, ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("pods", selector)?;
+        Ok(selected(&state.pods, selector))
+    }
+
+    async fn create_pod(&self, pod: &Pod) -> Result<Pod, ClusterError> {
+        let mut state = self.state.lock();
+        let name = pod.name_any();
+        state.enter("create_pod", &name)?;
+        refuse_existing(&state.pods, &name)?;
+        let pod = Pod {
+            metadata: state.stored(&pod.metadata),
+            spec: pod.spec.clone(),
+            status: Some(PodStatus {
+                phase: Some("Running".to_string()),
+                ..PodStatus::default()
+            }),
+        };
+        state.pods.insert(name, pod.clone());
+        Ok(pod)
+    }
+
+    async fn delete_pod(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("delete_pod", name)?;
+        remove(&mut state.pods, name, uid);
+        let owned = |secret: &Secret| secret.owner_references().iter().any(|o| o.uid == uid);
+        state.secrets.retain(|_, secret| !owned(secret));
+        Ok(())
+    }
+
+    async fn volume(&self, name: &str) -> Result<Option<PersistentVolumeClaim>, ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("volume", name)?;
+        Ok(state.volumes.get(name).cloned())
+    }
+
+    async fn volumes(&self, selector: &str) -> Result<Vec<PersistentVolumeClaim>, ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("volumes", selector)?;
+        Ok(selected(&state.volumes, selector))
+    }
+
+    async fn create_volume(&self, volume: &PersistentVolumeClaim) -> Result<(), ClusterError> {
+        let mut state = self.state.lock();
+        let name = volume.name_any();
+        state.enter("create_volume", &name)?;
+        refuse_existing(&state.volumes, &name)?;
+        let metadata = state.stored(&volume.metadata);
+        let volume = PersistentVolumeClaim {
+            metadata,
+            ..volume.clone()
+        };
+        state.volumes.insert(name, volume);
+        Ok(())
+    }
+
+    async fn set_ended_at(
+        &self,
+        volume: &str,
+        at: Option<DateTime<Utc>>,
+    ) -> Result<(), ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("set_ended_at", volume)?;
+        let Some(claim) = state.volumes.get_mut(volume) else {
+            return Err(ClusterError::Rejected(format!("`{volume}` not found")));
+        };
+        let annotations = claim.annotations_mut();
+        match at {
+            Some(at) => annotations.insert(ENDED_AT_ANNOTATION.to_string(), ended_at_value(at)),
+            None => annotations.remove(ENDED_AT_ANNOTATION),
+        };
+        Ok(())
+    }
+
+    async fn delete_volume(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("delete_volume", name)?;
+        remove(&mut state.volumes, name, uid);
+        Ok(())
+    }
+
+    async fn secret(&self, name: &str) -> Result<Option<Secret>, ClusterError> {
+        let mut state = self.state.lock();
+        state.enter("secret", name)?;
+        Ok(state.secrets.get(name).cloned())
+    }
+
+    async fn create_secret(&self, secret: &Secret) -> Result<(), ClusterError> {
+        let mut state = self.state.lock();
+        let name = secret.name_any();
+        state.enter("create_secret", &name)?;
+        refuse_existing(&state.secrets, &name)?;
+        let metadata = state.stored(&secret.metadata);
+        let secret = Secret {
+            metadata,
+            ..secret.clone()
+        };
+        state.secrets.insert(name, secret);
+        Ok(())
+    }
+
+    async fn exec(
+        &self,
+        pod: &str,
+        command: SandboxCommand<'_>,
+    ) -> Result<SandboxOutput, ClusterError> {
+        let mut state = self.state.lock();
+        state.execs.push(FakeExec {
+            pod: pod.to_string(),
+            script: command.script.to_string(),
+            stdin: command.stdin.map(str::to_string),
+            timeout: command.timeout,
+        });
+        state.enter("exec", pod)?;
+        if !state.pods.contains_key(pod) {
+            return Err(ClusterError::NotStarted(format!("pod `{pod}` not found")));
+        }
+        state.results.pop_front().unwrap_or_else(|| {
+            Ok(SandboxOutput {
+                exit_code: Some(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        })
+    }
+}
+
+/// Fails when `name` is taken, as a cluster does.
+fn refuse_existing<K>(objects: &BTreeMap<String, K>, name: &str) -> Result<(), ClusterError> {
+    if objects.contains_key(name) {
+        return Err(ClusterError::Rejected(format!("`{name}` already exists")));
+    }
+    Ok(())
+}
+
+/// Removes the object called `name` if its UID is `uid`.
+fn remove<K: kube::Resource>(objects: &mut BTreeMap<String, K>, name: &str, uid: &str) {
+    if objects
+        .get(name)
+        .is_some_and(|object| object.meta().uid.as_deref() == Some(uid))
+    {
+        objects.remove(name);
+    }
+}
+
+/// The objects that have every `key=value` label of `selector`.
+fn selected<K: kube::Resource + Clone>(objects: &BTreeMap<String, K>, selector: &str) -> Vec<K> {
+    let wanted: Vec<(&str, &str)> = selector
+        .split(',')
+        .filter_map(|label| label.split_once('='))
+        .collect();
+    let matches = |object: &&K| {
+        wanted
+            .iter()
+            .all(|(key, value)| object.labels().get(*key).map(String::as_str) == Some(*value))
+    };
+    objects.values().filter(matches).cloned().collect()
+}

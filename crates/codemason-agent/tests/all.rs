@@ -1004,6 +1004,10 @@ mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
 
+#[path = "test_kubernetes_api.rs"]
+mod test_kubernetes_api;
+#[path = "test_kubernetes_live.rs"]
+mod test_kubernetes_live;
 #[path = "test_kubernetes_manifest.rs"]
 mod test_kubernetes_manifest;
 #[path = "test_sandbox_dispatch.rs"]

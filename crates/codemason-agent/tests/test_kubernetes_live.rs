@@ -1,0 +1,424 @@
+//! The Kubernetes cluster client against a real cluster made with `kind`
+//! (`docs/k8splan.md`, Task 4).
+//!
+//! The tests are ignored by default. They need `KUBECONFIG` and
+//! `CODEMASON_TEST_KUBE_CONTEXT`, refuse a context that does not start with
+//! `kind-`, and work in a namespace of their own that is deleted at the end,
+//! also when the test fails. They need `kubectl` for that namespace.
+
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use codemason_agent::backend::kubernetes::{
+    ClusterApi, ClusterError, SandboxSpec, connect, secret, volume,
+};
+use codemason_agent::backend::{ResolvedSecret, SandboxCommand};
+use codemason_config::KubernetesBackendConfig;
+use k8s_openapi::api::core::v1::Pod;
+use serde_json::json;
+
+const IMAGE: &str = "docker.io/library/alpine:3.22";
+const START_LIMIT: Duration = Duration::from_secs(120);
+
+/// The test context, which must belong to a `kind` cluster.
+fn context() -> String {
+    let context = std::env::var("CODEMASON_TEST_KUBE_CONTEXT")
+        .expect("set CODEMASON_TEST_KUBE_CONTEXT and KUBECONFIG");
+    assert!(context.starts_with("kind-"), "refusing context {context}");
+    context
+}
+
+fn kubectl(args: &[&str]) {
+    let output = Command::new("kubectl")
+        .args(["--context", &context()])
+        .args(args)
+        .output()
+        .expect("run kubectl");
+    assert!(
+        output.status.success(),
+        "kubectl {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A namespace that is deleted when dropped.
+struct Namespace {
+    name: String,
+}
+
+impl Namespace {
+    fn new() -> Self {
+        let name = format!("cdmn-test-{}", uuid::Uuid::new_v4().simple());
+        kubectl(&["create", "namespace", &name]);
+        // The API server refuses pods until the account controller has run.
+        let deadline = Instant::now() + START_LIMIT;
+        let namespace = Self { name };
+        while !Command::new("kubectl")
+            .args(["--context", &context(), "-n", &namespace.name])
+            .args(["get", "serviceaccount", "default"])
+            .output()
+            .expect("run kubectl")
+            .status
+            .success()
+        {
+            assert!(Instant::now() < deadline, "no default service account");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        namespace
+    }
+
+    fn settings(&self) -> KubernetesBackendConfig {
+        KubernetesBackendConfig {
+            context: context(),
+            namespace: self.name.clone(),
+            ..KubernetesBackendConfig::default()
+        }
+    }
+
+    async fn client(&self) -> Arc<dyn ClusterApi> {
+        connect(&self.settings()).await.unwrap()
+    }
+}
+
+impl Drop for Namespace {
+    fn drop(&mut self) {
+        // Not `kubectl()`: a panic while a failed test unwinds would abort.
+        let deleted = Command::new("kubectl")
+            .args(["--context", &context()])
+            .args(["delete", "namespace", &self.name, "--wait=false"])
+            .output();
+        if !deleted.is_ok_and(|output| output.status.success()) {
+            eprintln!("namespace {} was not deleted", self.name);
+        }
+    }
+}
+
+/// A pod with one container `sandbox` that runs `command`.
+fn pod(name: &str, image: &str, command: &[&str]) -> Pod {
+    serde_json::from_value(json!({
+        "metadata": {"name": name, "labels": {"test": name}},
+        "spec": {
+            "restartPolicy": "Never",
+            "terminationGracePeriodSeconds": 0,
+            "containers": [{"name": "sandbox", "image": image, "command": command}],
+        },
+    }))
+    .unwrap()
+}
+
+fn phase(pod: &Pod) -> Option<&str> {
+    pod.status.as_ref()?.phase.as_deref()
+}
+
+async fn wait_for(cluster: &dyn ClusterApi, name: &str, wanted: &str) {
+    let deadline = Instant::now() + START_LIMIT;
+    loop {
+        let pod = cluster.pod(name).await.unwrap().expect("the pod exists");
+        if phase(&pod) == Some(wanted) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{name}: {:?}", pod.status);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+async fn running_pod(cluster: &dyn ClusterApi, name: &str) -> Pod {
+    let made = cluster
+        .create_pod(&pod(name, IMAGE, &["sleep", "600"]))
+        .await
+        .unwrap();
+    wait_for(cluster, name, "Running").await;
+    made
+}
+
+fn command(script: &str) -> SandboxCommand<'_> {
+    SandboxCommand {
+        script,
+        stdin: None,
+        timeout: Duration::from_secs(60),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_exec() {
+    let namespace = Namespace::new();
+    let cluster = namespace.client().await;
+    running_pod(&*cluster, "box").await;
+
+    let output = cluster
+        .exec("box", command("echo out; echo err >&2; exit 3"))
+        .await
+        .unwrap();
+    assert_eq!(output.exit_code, Some(3));
+    assert_eq!(output.stdout, b"out\n");
+    assert_eq!(output.stderr, b"err\n");
+
+    let input = "0123456789abcdef".repeat(64 * 1024);
+    let echoed = SandboxCommand {
+        stdin: Some(&input),
+        ..command("cat")
+    };
+    let started = Instant::now();
+    let output = cluster.exec("box", echoed).await.unwrap();
+    eprintln!("1 MiB there and back: {:?}", started.elapsed());
+    assert_eq!(output.exit_code, Some(0));
+    assert!(
+        output.stdout == input.as_bytes(),
+        "{} bytes",
+        output.stdout.len()
+    );
+
+    // The end of the input reaches the command, or `base64` never finishes.
+    let written = SandboxCommand {
+        stdin: Some("aGVsbG8="),
+        ..command("base64 -d > /tmp/f && cat /tmp/f")
+    };
+    assert_eq!(cluster.exec("box", written).await.unwrap().stdout, b"hello");
+
+    // A command that never reads its input ends all the same.
+    let unread = SandboxCommand {
+        stdin: Some(&input),
+        ..command("exit 4")
+    };
+    assert_eq!(
+        cluster.exec("box", unread).await.unwrap().exit_code,
+        Some(4)
+    );
+
+    // A script travels in the address of the request, so its length matters.
+    let script = |kib: usize| format!("true {}; echo end", "x".repeat(kib * 1024));
+    let output = cluster.exec("box", command(&script(60))).await.unwrap();
+    assert_eq!(output.stdout, b"end\n");
+    let refused = cluster.exec("box", command(&script(70))).await.unwrap_err();
+    assert!(refused.to_string().contains("too long"), "{refused}");
+}
+
+/// The time limit holds while input is still being written.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_exec_times_out() {
+    let namespace = Namespace::new();
+    let cluster = namespace.client().await;
+    running_pod(&*cluster, "box").await;
+    let input = "x".repeat(64 * 1024 * 1024);
+    let stalled = SandboxCommand {
+        script: "sleep 60",
+        stdin: Some(&input),
+        timeout: Duration::from_secs(3),
+    };
+    let started = Instant::now();
+    let result = cluster.exec("box", stalled).await;
+    assert_eq!(result, Err(ClusterError::Timeout(3)));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Which failures prove that the command never began.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_exec_failures() {
+    let namespace = Namespace::new();
+    let cluster = namespace.client().await;
+
+    let result = cluster.exec("nobody", command("id")).await;
+    eprintln!("no pod: {result:?}");
+    assert!(matches!(result, Err(ClusterError::NotStarted(_))));
+
+    let never = pod("pending", "localhost/no/such:1", &["sleep", "600"]);
+    cluster.create_pod(&never).await.unwrap();
+    let result = cluster.exec("pending", command("id")).await;
+    eprintln!("pending pod: {result:?}");
+    assert!(matches!(result, Err(ClusterError::NotStarted(_))));
+
+    cluster
+        .create_pod(&pod("done", IMAGE, &["true"]))
+        .await
+        .unwrap();
+    wait_for(&*cluster, "done", "Succeeded").await;
+    let result = cluster.exec("done", command("id")).await;
+    eprintln!("finished pod: {result:?}");
+    assert!(matches!(result, Err(ClusterError::NotStarted(_))));
+
+    // The pause image holds one program and no shell.
+    let bare = pod("bare", "registry.k8s.io/pause:3.10", &["/pause"]);
+    cluster.create_pod(&bare).await.unwrap();
+    wait_for(&*cluster, "bare", "Running").await;
+    let result = cluster.exec("bare", command("id")).await;
+    eprintln!("no sh: {result:?}");
+    assert!(matches!(result, Err(ClusterError::NotStarted(_))));
+
+    let doomed = running_pod(&*cluster, "doomed").await;
+    let uid = doomed.metadata.uid.unwrap();
+    let kill = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        cluster.delete_pod("doomed", &uid).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(cluster.exec("doomed", command("echo hi; sleep 60")), kill);
+    eprintln!("killed during the command: {result:?}");
+    let output = result.unwrap();
+    assert_eq!(
+        (output.exit_code, &output.stdout[..]),
+        (Some(137), &b"hi\n"[..])
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_objects() {
+    let namespace = Namespace::new();
+    let cluster = namespace.client().await;
+    assert_eq!(cluster.missing_permissions().await, Ok(vec![]));
+
+    assert_eq!(cluster.pod("box").await, Ok(None));
+    let first = pod("box", IMAGE, &["sleep", "600"]);
+    let first = cluster.create_pod(&first).await.unwrap();
+    let uid = first.metadata.uid.unwrap();
+    assert_eq!(cluster.pods("test=box").await.unwrap().len(), 1);
+    assert_eq!(cluster.pods("test=other").await.unwrap().len(), 0);
+
+    // Another object of the same name survives, and that is no error.
+    cluster.delete_pod("box", "another-uid").await.unwrap();
+    let kept = cluster.pod("box").await.unwrap().unwrap();
+    assert_eq!(kept.metadata.deletion_timestamp, None);
+
+    let spec = SandboxSpec {
+        installation: "inst-1".to_string(),
+        backend_id: "dev".to_string(),
+        session_id: "s".to_string(),
+        image: IMAGE.to_string(),
+        workspace: "/projects".to_string(),
+        credential_names: vec![],
+        cluster: namespace.settings(),
+    };
+    let values = [ResolvedSecret {
+        name: "T".to_string(),
+        value: "v".to_string(),
+    }];
+    let made = secret(&spec, &uid, &values);
+    let name = made.metadata.name.clone().unwrap();
+    assert!(cluster.secret(&name).await.unwrap().is_none());
+    cluster.create_secret(&made).await.unwrap();
+    let found = cluster.secret(&name).await.unwrap().unwrap();
+    assert_eq!(found.data, made.data);
+
+    cluster.create_volume(&volume(&spec)).await.unwrap();
+    let ended_at = async || {
+        let claim = cluster.volume(&name).await.unwrap().unwrap();
+        let annotations = claim.metadata.annotations.unwrap();
+        assert!(annotations.contains_key("codemason.dev/session-id"));
+        annotations.get("codemason.dev/ended-at").cloned()
+    };
+    cluster.set_ended_at(&name, None).await.unwrap();
+    assert_eq!(ended_at().await, None);
+    let now = chrono::Utc::now();
+    cluster.set_ended_at(&name, Some(now)).await.unwrap();
+    let mark = ended_at().await.unwrap();
+    assert_eq!(
+        mark.parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            .timestamp(),
+        now.timestamp()
+    );
+    cluster.set_ended_at(&name, None).await.unwrap();
+    assert_eq!(ended_at().await, None);
+
+    let claim = cluster
+        .volumes("codemason.dev/installation=inst-1")
+        .await
+        .unwrap();
+    let claim_uid = claim[0].metadata.uid.clone().unwrap();
+    cluster.delete_volume(&name, "another-uid").await.unwrap();
+    let kept = cluster.volume(&name).await.unwrap().unwrap();
+    assert_eq!(kept.metadata.deletion_timestamp, None);
+    cluster.delete_volume(&name, &claim_uid).await.unwrap();
+    cluster.delete_volume("nothing", &claim_uid).await.unwrap();
+
+    cluster.delete_pod("box", &uid).await.unwrap();
+    let deadline = Instant::now() + START_LIMIT;
+    while cluster.pod("box").await.unwrap().is_some() {
+        assert!(Instant::now() < deadline, "the pod was not deleted");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// An account that may only read pods lacks the rest of spec section 8.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_missing_permissions_and_login_program() {
+    let namespace = Namespace::new();
+    let name = namespace.name.as_str();
+    kubectl(&["-n", name, "create", "serviceaccount", "reader"]);
+    kubectl(&[
+        "-n",
+        name,
+        "create",
+        "role",
+        "reader",
+        "--verb=get,list",
+        "--resource=pods",
+    ]);
+    let account = format!("--serviceaccount={name}:reader");
+    kubectl(&[
+        "-n",
+        name,
+        "create",
+        "rolebinding",
+        "reader",
+        "--role=reader",
+        &account,
+    ]);
+
+    // The login program asks the cluster for a short-lived token itself.
+    let dir = crate::test_temp_dir().unwrap();
+    let program = dir.path().join("login.sh");
+    let context = context();
+    std::fs::write(
+        &program,
+        format!(
+            "token=$(kubectl --context {context} -n {name} create token reader --duration=10m) || exit 1\n\
+             printf '{{\"apiVersion\":\"client.authentication.k8s.io/v1\",\
+             \"kind\":\"ExecCredential\",\"status\":{{\"token\":\"%s\"}}}}' \"$token\"\n"
+        ),
+    )
+    .unwrap();
+    let view = Command::new("kubectl")
+        .args([
+            "--context",
+            &context,
+            "config",
+            "view",
+            "--raw",
+            "--minify",
+            "-o",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    let mut config: serde_json::Value = serde_json::from_slice(&view.stdout).unwrap();
+    config["users"][0]["user"] = json!({"exec": {
+        "apiVersion": "client.authentication.k8s.io/v1",
+        "command": "sh",
+        "args": [program],
+        "interactiveMode": "IfAvailable",
+    }});
+    let file = dir.path().join("kubeconfig");
+    std::fs::write(&file, config.to_string()).unwrap();
+
+    let settings = KubernetesBackendConfig {
+        kubeconfig: Some(file.display().to_string()),
+        ..namespace.settings()
+    };
+    let cluster = connect(&settings).await.unwrap();
+    assert_eq!(cluster.pods("").await.unwrap().len(), 0);
+    let missing = cluster.missing_permissions().await.unwrap();
+    eprintln!("missing: {missing:?}");
+    assert_eq!(missing.len(), 11);
+    assert!(missing.contains(&"create pods/exec".to_string()));
+    assert!(!missing.contains(&"get pods".to_string()));
+    let refused = cluster.create_pod(&pod("box", IMAGE, &["true"])).await;
+    assert!(
+        matches!(refused, Err(ClusterError::Denied(_))),
+        "{refused:?}"
+    );
+}
