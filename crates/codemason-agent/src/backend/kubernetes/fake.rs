@@ -11,14 +11,18 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod, PodStatus, Secret};
+use k8s_openapi::api::core::v1::{
+    ContainerState, ContainerStateRunning, ContainerStatus, PersistentVolumeClaim, Pod, PodStatus,
+    Secret,
+};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
 use k8s_openapi::jiff::Timestamp;
 use kube::ResourceExt as _;
 use parking_lot::Mutex;
 
 use super::api::{ClusterApi, ClusterError, ended_at_value};
-use super::manifest::ENDED_AT_ANNOTATION;
+use super::manifest::{CONTAINER, ENDED_AT_ANNOTATION};
+use super::start::{Progress, progress};
 use crate::backend::{SandboxCommand, SandboxOutput};
 
 /// A command [`FakeCluster`] was asked to run.
@@ -46,6 +50,9 @@ struct State {
     volumes: BTreeMap<String, PersistentVolumeClaim>,
     secrets: BTreeMap<String, Secret>,
     new_pod_status: Option<PodStatus>,
+    delays: BTreeMap<String, Duration>,
+    panics: Option<String>,
+    lost_answer: Option<ClusterError>,
     kept_reads: usize,
     /// Reads left before a deleted object is gone, by method and name.
     leaving: BTreeMap<(&'static str, String), usize>,
@@ -62,6 +69,7 @@ impl State {
     fn enter(&mut self, call: &str, argument: &str) -> Result<(), ClusterError> {
         self.calls
             .push(format!("{call} {argument}").trim_end().to_string());
+        assert!(self.panics.as_deref() != Some(call), "asked to panic");
         self.failures.get(call).cloned().map_or(Ok(()), Err)
     }
 
@@ -110,6 +118,30 @@ impl FakeCluster {
     /// Ends [`FakeCluster::fail`] for `call`.
     pub fn recover(&self, call: &str) {
         self.state.lock().failures.remove(call);
+    }
+
+    /// Makes the next call of `create_pod` or `create_secret` take `delay`
+    /// before it does anything.
+    pub fn delay_next(&self, call: &str, delay: Duration) {
+        self.state.lock().delays.insert(call.to_string(), delay);
+    }
+
+    /// Makes every call of the method `call` panic.
+    pub fn panic_in(&self, call: &str) {
+        self.state.lock().panics = Some(call.to_string());
+    }
+
+    /// Makes `create_pod` create its pod and yet fail with `error`.
+    pub fn lose_created_pod(&self, error: ClusterError) {
+        self.state.lock().lost_answer = Some(error);
+    }
+
+    /// Waits as long as [`FakeCluster::delay_next`] asked for `call`.
+    async fn delay(&self, call: &str) {
+        let delay = self.state.lock().delays.remove(call);
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
     }
 
     /// Queues the result of a coming command on an existing pod. Without one,
@@ -166,12 +198,21 @@ impl ClusterApi for FakeCluster {
     }
 
     async fn create_pod(&self, pod: &Pod) -> Result<Pod, ClusterError> {
+        self.delay("create_pod").await;
         let mut state = self.state.lock();
         let name = pod.name_any();
         state.enter("create_pod", &name)?;
         refuse_existing(&state.pods, &name)?;
         let running = PodStatus {
             phase: Some("Running".to_string()),
+            container_statuses: Some(vec![ContainerStatus {
+                name: CONTAINER.to_string(),
+                state: Some(ContainerState {
+                    running: Some(ContainerStateRunning::default()),
+                    ..ContainerState::default()
+                }),
+                ..ContainerStatus::default()
+            }]),
             ..PodStatus::default()
         };
         let pod = Pod {
@@ -180,7 +221,7 @@ impl ClusterApi for FakeCluster {
             status: Some(state.new_pod_status.clone().unwrap_or(running)),
         };
         state.pods.insert(name, pod.clone());
-        Ok(pod)
+        state.lost_answer.clone().map_or(Ok(pod), Err)
     }
 
     async fn delete_pod(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
@@ -264,6 +305,7 @@ impl ClusterApi for FakeCluster {
     }
 
     async fn create_secret(&self, secret: &Secret) -> Result<(), ClusterError> {
+        self.delay("create_secret").await;
         let mut state = self.state.lock();
         let name = secret.name_any();
         state.enter("create_secret", &name)?;
@@ -290,8 +332,8 @@ impl ClusterApi for FakeCluster {
             timeout: command.timeout,
         });
         state.enter("exec", pod)?;
-        let status = state.pods.get(pod).and_then(|pod| pod.status.as_ref());
-        if status.and_then(|status| status.phase.as_deref()) != Some("Running") {
+        let found = state.pods.get(pod);
+        if !found.is_some_and(|pod| matches!(progress(pod), Progress::Running)) {
             let reason = format!("pod `{pod}` does not run");
             return Err(ClusterError::NotStarted(reason));
         }

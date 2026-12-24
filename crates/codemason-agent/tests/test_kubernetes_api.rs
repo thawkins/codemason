@@ -462,6 +462,22 @@ async fn a_refused_exec_was_not_started() {
     }
 }
 
+/// A gateway that lost the cluster's answer says nothing about the request.
+#[tokio::test]
+async fn a_gateway_error_is_no_refusal() {
+    for (code, lost) in [(502, true), (504, true), (409, false), (500, false)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(code).set_body_string("closed"))
+            .mount(&server)
+            .await;
+        let cluster = client(&server.uri()).await;
+        let error = cluster.create_pod(&pod(&spec("s"))).await.unwrap_err();
+        let unreachable = matches!(error, ClusterError::Unreachable(_));
+        assert_eq!(unreachable, lost, "{code}: {error:?}");
+    }
+}
+
 /// `kube` repeats a request answered with 503 or 504 unless told not to. A
 /// gateway also sends such codes when it lost the cluster's answer, so only
 /// the cluster's own refusal proves that nothing ran.

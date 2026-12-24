@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use codemason_agent::backend::hosted::object_name;
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
-use codemason_agent::backend::kubernetes::{ClusterApi, ClusterError, KubernetesBackend};
+use codemason_agent::backend::kubernetes::{
+    ClusterApi, ClusterError, KubernetesBackend, SandboxSpec, pod,
+};
 use codemason_agent::backend::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, MapSecretResolver,
     SandboxOutput,
@@ -132,7 +134,31 @@ fn waiting(reason: &str, message: &str) -> PodStatus {
 }
 
 fn running() -> PodStatus {
-    status(json!({"phase": "Running"}))
+    status(json!({"phase": "Running", "containerStatuses": [
+        container("sandbox", json!({"running": {}})),
+    ]}))
+}
+
+fn container(name: &str, state: Value) -> Value {
+    json!({
+        "name": name, "image": "alpine", "imageID": "", "ready": false, "restartCount": 0,
+        "state": state,
+    })
+}
+
+/// Whether the pod and the secret of session `one` exist.
+async fn left(cluster: &FakeCluster) -> (bool, bool) {
+    let name = pod_name("one");
+    let pod = cluster.pod(&name).await.unwrap();
+    let secret = cluster.secret(&name).await.unwrap();
+    (pod.is_some(), secret.is_some())
+}
+
+/// Calls a tool and drops the call after `seconds`, as cancelling a turn does.
+async fn cancelled_after(backend: &Backend, seconds: u64) {
+    let limit = Duration::from_secs(seconds);
+    let dropped = tokio::time::timeout(limit, list(backend, "one")).await;
+    assert!(dropped.is_err(), "the call ended by itself");
 }
 
 #[tokio::test(start_paused = true)]
@@ -424,6 +450,148 @@ async fn the_clusters_reason_is_reported() {
     }
 }
 
+/// A pod whose container never starts has no idle timeout to end it.
+#[tokio::test(start_paused = true)]
+async fn a_pod_that_cannot_run_is_deleted() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("InvalidImageName", ""));
+    list_error(&backend, "one").await;
+    assert_eq!(left(&cluster).await, (false, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pod_that_does_not_run_in_time_is_deleted() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("within 300 s"), "{error}");
+    assert_eq!(left(&cluster).await, (false, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_delete_does_not_hide_the_reason() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("InvalidImageName", ""));
+    cluster.fail("delete_pod", ClusterError::Denied("no right".to_string()));
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("InvalidImageName"), "{error}");
+    assert!(!error.contains("no right"), "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_dropped_before_the_secret_still_makes_it() {
+    let (cluster, backend) = new();
+    cluster.delay_next("create_secret", Duration::from_secs(5));
+    cancelled_after(&backend, 2).await;
+    assert_eq!(left(&cluster).await, (true, false));
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(left(&cluster).await, (true, true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_start_that_fails_leaves_no_pod() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("ImagePullBackOff", ""));
+    cancelled_after(&backend, 5).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(left(&cluster).await, (false, false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_after_a_dropped_one_waits_for_its_pod() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+    cancelled_after(&backend, 5).await;
+    let start = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        cluster.set_pod_status(&pod_name("one"), running());
+    };
+    let (result, ()) = tokio::join!(list(&backend, "one"), start);
+    result.unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panic_during_a_start_is_an_error() {
+    let (cluster, backend) = new();
+    cluster.panic_in("create_volume");
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("internal error"), "{error}");
+    // The session is not blocked by it.
+    list_error(&backend, "one").await;
+    assert_eq!(count(&cluster, "create_volume"), 2);
+}
+
+/// The cluster accepted the pod, but its answer was lost.
+#[tokio::test(start_paused = true)]
+async fn a_pod_whose_creation_is_unknown_is_deleted() {
+    for lost in [
+        ClusterError::Timeout(30),
+        ClusterError::Unreachable("connection reset".to_string()),
+    ] {
+        let (cluster, backend) = new();
+        cluster.lose_created_pod(lost.clone());
+        let error = list_error(&backend, "one").await;
+        assert!(error.contains(&lost.to_string()), "{error}");
+        assert_eq!(count(&cluster, "create_pod"), 1);
+        assert_eq!(left(&cluster).await, (false, false));
+    }
+}
+
+/// Another codemason made a different pod for the session in the meantime.
+#[tokio::test(start_paused = true)]
+async fn a_pod_of_another_make_is_not_deleted() {
+    let (cluster, backend) = new();
+    cluster.delay_next("create_pod", Duration::from_secs(5));
+    let other = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let spec = SandboxSpec {
+            installation: "inst-1".to_string(),
+            backend_id: "dev".to_string(),
+            session_id: "one".to_string(),
+            image: "debian".to_string(),
+            workspace: "/projects".to_string(),
+            credential_names: vec![],
+            cluster: KubernetesBackendConfig::default(),
+        };
+        cluster.create_pod(&pod(&spec)).await.unwrap();
+        cluster.fail("create_pod", ClusterError::Timeout(30));
+    };
+    let (error, ()) = tokio::join!(list_error(&backend, "one"), other);
+    assert!(error.contains("within 30 s"), "{error}");
+    assert_eq!(left(&cluster).await, (true, false));
+}
+
+/// Some clusters add a container of their own to every pod.
+#[tokio::test(start_paused = true)]
+async fn only_the_sandbox_container_counts() {
+    let sidecar = || container("proxy", json!({"running": {}}));
+    for (phase, state, reason) in [
+        (
+            "Pending",
+            json!({"waiting": {"reason": "InvalidImageName"}}),
+            "InvalidImageName",
+        ),
+        (
+            "Running",
+            json!({"waiting": {"reason": "ContainerCreating"}}),
+            "ContainerCreating",
+        ),
+        (
+            "Running",
+            json!({"terminated": {"exitCode": 128, "reason": "StartError"}}),
+            "StartError",
+        ),
+    ] {
+        let (cluster, backend) = new();
+        let containers = [sidecar(), container("sandbox", state)];
+        let status = status(json!({"phase": phase, "containerStatuses": containers}));
+        cluster.set_new_pod_status(status);
+        let error = list_error(&backend, "one").await;
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
 /// The pod waits for its secret, which is created after it.
 #[tokio::test(start_paused = true)]
 async fn a_pod_waiting_for_its_secret_is_waited_for() {
@@ -476,6 +644,22 @@ async fn a_vanished_pod_is_replaced_once() {
     assert!(error.contains("no container"), "{error}");
     assert_eq!(count(&cluster, "create_pod"), 3);
     assert_eq!(cluster.execs().len(), 5);
+}
+
+/// For a moment the cluster still calls a pod running that has just ended.
+#[tokio::test(start_paused = true)]
+async fn a_pod_that_has_just_ended_is_replaced() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    cluster.next_exec(Err(ClusterError::NotStarted("no container".to_string())));
+    let end = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+    };
+    let (result, ()) = tokio::join!(list(&backend, "one"), end);
+    result.unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 2);
+    assert_eq!(cluster.execs().len(), 3);
 }
 
 /// The pods of parallel calls vanish together, and one new pod serves them.
@@ -566,6 +750,25 @@ async fn a_refused_login_connects_again() {
         list(&backend, "one").await.unwrap();
         assert_eq!(connected.load(Ordering::SeqCst), connects);
     }
+}
+
+/// The time may have gone into a login program, which gets more of it when the
+/// client is made. The command is not repeated.
+#[tokio::test(start_paused = true)]
+async fn a_command_without_an_answer_connects_again() {
+    let cluster = Arc::new(FakeCluster::default());
+    let connected = Arc::new(AtomicUsize::new(0));
+    let (shared, counter) = (Arc::clone(&cluster), Arc::clone(&connected));
+    let backend = backend_with(&cluster, &descriptor(), TOKEN).with_connector(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::clone(&shared) as Arc<dyn ClusterApi>)
+    });
+    cluster.next_exec(Err(ClusterError::Timeout(120)));
+    list_error(&backend, "one").await;
+    assert_eq!(cluster.execs().len(), 1);
+    assert_eq!(connected.load(Ordering::SeqCst), 1);
+    list(&backend, "one").await.unwrap();
+    assert_eq!(connected.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

@@ -29,15 +29,15 @@ use tokio::time::Instant;
 
 use codemason_config::{BackendConfig, ExecutionBackendKind, KubernetesBackendConfig};
 
-use self::start::{StartError, start_pod};
+use self::start::{POLL_INTERVAL, StartError, start_pod};
 use super::container::{container_image, container_workspace};
 use super::hosted::lease::POD_LEASE;
 use super::hosted::object_name;
 use super::registry::stable_id;
 use super::secrets::resolve_secret_names;
 use super::{
-    BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, Sandbox, SandboxCommand,
-    SandboxOutput, SecretResolver, credential_names, execute_in_sandbox,
+    BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, ResolvedSecret, Sandbox,
+    SandboxCommand, SandboxOutput, SecretResolver, credential_names, execute_in_sandbox,
 };
 use crate::storage::Storage;
 use crate::tool::ToolOutput;
@@ -48,6 +48,9 @@ const FAILURE_REPLAY: Duration = Duration::from_secs(60);
 /// Makes the client of the cluster, in tests.
 type Connector = Box<dyn Fn() -> Result<Arc<dyn ClusterApi>, ClusterError> + Send + Sync>;
 
+/// The client of the cluster, once connected.
+type Client = Arc<tokio::sync::Mutex<Option<Arc<dyn ClusterApi>>>>;
+
 /// What is known of one root session's pod.
 #[derive(Default)]
 struct Slot {
@@ -55,6 +58,31 @@ struct Slot {
     pod_uid: Option<String>,
     /// When the last start failed, and why.
     failure: Option<(Instant, String)>,
+}
+
+impl Slot {
+    /// Records how a start ended.
+    fn record(&mut self, started: Result<String, StartError>) -> Result<String, BackendError> {
+        match started {
+            Ok(uid) => {
+                self.pod_uid = Some(uid.clone());
+                Ok(uid)
+            }
+            Err(error) => {
+                let reason = error.to_string();
+                let failure = start_failure(&reason);
+                self.failure = Some((Instant::now(), reason));
+                Err(failure)
+            }
+        }
+    }
+}
+
+/// All a pod is started from.
+struct Prepared {
+    cluster: Arc<dyn ClusterApi>,
+    spec: SandboxSpec,
+    secrets: Vec<ResolvedSecret>,
 }
 
 /// The `kubernetes` execution backend: runs a session's tools in its own pod.
@@ -79,9 +107,8 @@ pub struct KubernetesBackend {
     resolver: Arc<dyn SecretResolver>,
     /// Replaces [`connect`] in tests.
     connector: Option<Connector>,
-    /// The client, once connected. Held while connecting, so that parallel
-    /// calls start one login program.
-    client: tokio::sync::Mutex<Option<Arc<dyn ClusterApi>>>,
+    /// Held while connecting, so that parallel calls start one login program.
+    client: Client,
     /// One slot per root session. A slot stays locked while its pod starts, so
     /// parallel calls start one pod and other sessions do not wait.
     slots: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Slot>>>>,
@@ -112,7 +139,7 @@ impl KubernetesBackend {
             storage,
             resolver,
             connector: None,
-            client: tokio::sync::Mutex::default(),
+            client: Client::default(),
             slots: Mutex::default(),
         }
     }
@@ -167,21 +194,17 @@ impl KubernetesBackend {
         Ok(cluster)
     }
 
-    /// Makes the next call connect again, unless another one already did.
-    async fn forget(&self, cluster: &Arc<dyn ClusterApi>) {
-        let mut client = self.client.lock().await;
-        if client.as_ref().is_some_and(|c| Arc::ptr_eq(c, cluster)) {
-            *client = None;
-        }
-    }
-
     /// The UID of `root`'s running pod, starting it when needed.
     ///
     /// A pod seen running is trusted without asking the cluster, except when it
     /// is `stale`: the UID of a pod that did not start a command.
+    ///
+    /// The start goes on when this future is dropped, because it must make the
+    /// secret of its pod or delete the pod. It holds the slot, so the next call
+    /// waits for it.
     async fn ready_pod(&self, root: &str, stale: Option<&str>) -> Result<String, BackendError> {
         let slot = Arc::clone(self.slots.lock().entry(root.to_string()).or_default());
-        let mut slot = slot.lock().await;
+        let mut slot = slot.lock_owned().await;
         if let Some(uid) = &slot.pod_uid
             && stale != Some(uid.as_str())
         {
@@ -193,22 +216,35 @@ impl KubernetesBackend {
             return Err(start_failure(reason));
         }
         *slot = Slot::default();
-        match self.start(root).await {
-            Ok(uid) => {
-                slot.pod_uid = Some(uid.clone());
-                Ok(uid)
+        let Prepared {
+            cluster,
+            spec,
+            secrets,
+        } = match self.prepare(root).await {
+            Ok(prepared) => prepared,
+            Err(error) => return slot.record(Err(error)),
+        };
+        let name = self.object_name(root);
+        let client = Arc::clone(&self.client);
+        let start = tokio::spawn(async move {
+            let started = start_pod(cluster.as_ref(), &name, &spec, &secrets).await;
+            // `kube` never renews a client certificate from a login program,
+            // and a token renewal gets less time than a login needs.
+            if let Err(StartError::Cluster(ClusterError::Denied(_) | ClusterError::Timeout(_))) =
+                &started
+            {
+                forget(&client, &cluster).await;
             }
-            Err(error) => {
-                let reason = error.to_string();
-                let failure = start_failure(&reason);
-                slot.failure = Some((Instant::now(), reason));
-                Err(failure)
-            }
-        }
+            slot.record(started)
+        });
+        // The task ends without a result only when it panicked.
+        start
+            .await
+            .unwrap_or_else(|_| Err(start_failure("an internal error ended its start")))
     }
 
-    /// Resolves what the sandbox of `root` needs, then starts it.
-    async fn start(&self, root: &str) -> Result<String, StartError> {
+    /// Resolves what the sandbox of `root` needs. Creates nothing.
+    async fn prepare(&self, root: &str) -> Result<Prepared, StartError> {
         let image = self.image.clone().ok_or_else(|| {
             StartError::Other("the backend has no `image` configured".to_string())
         })?;
@@ -231,17 +267,11 @@ impl KubernetesBackend {
         .flatten()
         .map_err(|error| StartError::Other(error.to_string()))?;
 
-        let cluster = self.cluster().await?;
-        let name = self.object_name(root);
-        let started = start_pod(cluster.as_ref(), &name, &spec, &secrets).await;
-        // `kube` never renews a client certificate from a login program, and a
-        // token renewal gets less time than a login needs.
-        if let Err(StartError::Cluster(ClusterError::Denied(_) | ClusterError::Timeout(_))) =
-            &started
-        {
-            self.forget(&cluster).await;
-        }
-        started
+        Ok(Prepared {
+            cluster: self.cluster().await?,
+            spec,
+            secrets,
+        })
     }
 
     /// Runs `command` in the pod of `root`, and once more in a pod that is
@@ -249,15 +279,21 @@ impl KubernetesBackend {
     async fn run(&self, root: &str, command: SandboxCommand<'_>) -> anyhow::Result<SandboxOutput> {
         let name = self.object_name(root);
         let uid = self.ready_pod(root, None).await?;
-        let cluster = self.cluster().await.map_err(|error| run_failure(&error))?;
+        let mut cluster = self.cluster().await.map_err(|error| run_failure(&error))?;
         let mut result = cluster.exec(&name, command).await;
         if let Err(ClusterError::NotStarted(reason)) = &result {
             tracing::info!(pod = %name, %reason, "command not started; checking the pod");
+            // For a moment the cluster still calls a pod running that has ended.
+            tokio::time::sleep(POLL_INTERVAL).await;
             // This keeps a pod that still runs: after a short loss of the
             // connection, deleting it would end the other commands in it.
             self.ready_pod(root, Some(&uid)).await?;
-            let cluster = self.cluster().await.map_err(|error| run_failure(&error))?;
+            cluster = self.cluster().await.map_err(|error| run_failure(&error))?;
             result = cluster.exec(&name, command).await;
+        }
+        if matches!(result, Err(ClusterError::Timeout(_))) {
+            // The login may have taken the time; a new client gives it more.
+            forget(&self.client, &cluster).await;
         }
         result.map_err(|error| run_failure(&error).into())
     }
@@ -303,6 +339,14 @@ impl Sandbox for KubernetesBackend {
             ..command
         };
         self.run(&root, command).await
+    }
+}
+
+/// Makes the next call connect again, unless another one already did.
+async fn forget(client: &Client, cluster: &Arc<dyn ClusterApi>) {
+    let mut client = client.lock().await;
+    if client.as_ref().is_some_and(|c| Arc::ptr_eq(c, cluster)) {
+        *client = None;
     }
 }
 

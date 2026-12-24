@@ -11,14 +11,16 @@ use tokio::time::Instant;
 
 use super::api::{ClusterApi, ClusterError};
 use super::errors::message_text;
-use super::manifest::{ENDED_AT_ANNOTATION, HASH_ANNOTATION, SandboxSpec, pod, secret, volume};
+use super::manifest::{
+    CONTAINER, ENDED_AT_ANNOTATION, HASH_ANNOTATION, SandboxSpec, pod, secret, volume,
+};
 use crate::backend::ResolvedSecret;
 
 /// How long the old pod may take to go and the new one to run, together.
 const START_LIMIT: Duration = Duration::from_secs(300);
 
 /// How often a pod is looked at while waiting for it.
-const POLL_INTERVAL: Duration = Duration::from_secs(1);
+pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How long the image may fail to pull before that is final. A registry can
 /// fail for a moment.
@@ -37,6 +39,10 @@ pub(super) enum StartError {
 
 /// Brings up the objects called `name` (spec 7.4, steps 3 to 6) and returns the
 /// UID of the running pod.
+///
+/// A pod it made does not outlive a failure: the idle timeout is the pod's own
+/// main process, so a pod that never runs would keep its resources for good.
+/// Dropping the future skips that, so run it in a task of its own.
 pub(super) async fn start_pod(
     cluster: &dyn ClusterApi,
     name: &str,
@@ -69,18 +75,56 @@ pub(super) async fn start_pod(
     }
     wait_until_gone(cluster, name, !secrets.is_empty(), deadline).await?;
 
-    let uid = uid_of(&cluster.create_pod(&wanted).await?)?;
-    if !secrets.is_empty()
-        && let Err(error) = cluster.create_secret(&secret(spec, &uid, secrets)).await
-    {
-        if let Err(left) = cluster.delete_pod(name, &uid).await {
-            tracing::warn!(pod = %name, error = %left, "a pod without its secret was not deleted");
+    let made = match cluster.create_pod(&wanted).await {
+        Ok(made) => made,
+        Err(error) => {
+            if matches!(
+                error,
+                ClusterError::Timeout(_) | ClusterError::Unreachable(_)
+            ) {
+                delete_unconfirmed(cluster, name, &wanted).await;
+            }
+            return Err(error.into());
         }
-        return Err(error.into());
+    };
+    let uid = uid_of(&made)?;
+    let run = async {
+        if !secrets.is_empty() {
+            let secret = secret(spec, &uid, secrets);
+            cluster.create_secret(&secret).await?;
+        }
+        wait_until_running(cluster, name, &uid, deadline).await
+    };
+    if let Err(error) = run.await {
+        delete_failed(cluster, name, &uid).await;
+        return Err(error);
     }
-    wait_until_running(cluster, name, &uid, deadline).await?;
     tracing::info!(pod = %name, credentials = secrets.len(), "sandbox pod started");
     Ok(uid)
+}
+
+/// Deletes the pod of a failed start. Its own failure is only logged, because
+/// the caller reports why the start failed.
+async fn delete_failed(cluster: &dyn ClusterApi, name: &str, uid: &str) {
+    if let Err(error) = cluster.delete_pod(name, uid).await {
+        tracing::warn!(pod = %name, %error, "the pod of a failed start was not deleted");
+    }
+}
+
+/// Deletes the pod that `create_pod` may have made although it failed. There was
+/// none by this name before, so one that was made like `wanted` is ours.
+async fn delete_unconfirmed(cluster: &dyn ClusterApi, name: &str, wanted: &Pod) {
+    match cluster.pod(name).await {
+        Ok(Some(pod)) if hash_of(&pod) == hash_of(wanted) => {
+            if let Some(uid) = &pod.metadata.uid {
+                delete_failed(cluster, name, uid).await;
+            }
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(pod = %name, %error, "cannot tell whether a pod was created");
+        }
+    }
 }
 
 fn uid_of(pod: &Pod) -> Result<String, StartError> {
@@ -88,15 +132,16 @@ fn uid_of(pod: &Pod) -> Result<String, StartError> {
     uid.ok_or_else(|| StartError::Other("the cluster returned a pod without a UID".to_string()))
 }
 
+/// The digest `pod` was made with.
+fn hash_of(pod: &Pod) -> Option<&String> {
+    pod.metadata.annotations.as_ref()?.get(HASH_ANNOTATION)
+}
+
 /// Whether `pod` runs, is not being deleted, and was made like `wanted`.
 fn is_running(pod: &Pod, wanted: &Pod) -> bool {
-    let hash = |pod: &Pod| {
-        let annotations = pod.metadata.annotations.as_ref()?;
-        annotations.get(HASH_ANNOTATION).cloned()
-    };
     pod.metadata.deletion_timestamp.is_none()
         && matches!(progress(pod), Progress::Running)
-        && hash(pod) == hash(wanted)
+        && hash_of(pod) == hash_of(wanted)
 }
 
 /// Whether the pod was started with the values in `secrets`.
@@ -177,8 +222,8 @@ async fn wait_until_running(
 }
 
 /// How far a pod is, with the cluster's reason where it does not run.
-enum Progress {
-    /// Its container was started.
+pub(super) enum Progress {
+    /// The sandbox container runs.
     Running,
     /// It will never run.
     Failed(String),
@@ -188,25 +233,23 @@ enum Progress {
     Waiting(String),
 }
 
-/// Reads the status of `pod`.
-fn progress(pod: &Pod) -> Progress {
+/// Reads the status of `pod`. Only the sandbox container counts: a cluster may
+/// add others, and the phase is `Running` as soon as one of them runs.
+pub(super) fn progress(pod: &Pod) -> Progress {
     let status = pod.status.clone().unwrap_or_default();
     let states = status.container_statuses.unwrap_or_default();
-    let state = states
-        .into_iter()
-        .next()
-        .and_then(|container| container.state);
-    let state = state.unwrap_or_default();
-    match status.phase.as_deref() {
-        Some("Running") => return Progress::Running,
-        Some("Succeeded" | "Failed") => {
-            let (reason, message) = match state.terminated {
-                Some(end) => (end.reason, end.message),
-                None => (status.reason, status.message),
-            };
-            return Progress::Failed(format!("its pod ended: {}", reason_text(reason, message)));
-        }
-        _ => {}
+    let sandbox = states.into_iter().find(|status| status.name == CONTAINER);
+    let state = sandbox.and_then(|status| status.state).unwrap_or_default();
+    let ended = matches!(status.phase.as_deref(), Some("Succeeded" | "Failed"));
+    if ended || state.terminated.is_some() {
+        let (reason, message) = match state.terminated {
+            Some(end) => (end.reason, end.message),
+            None => (status.reason, status.message),
+        };
+        return Progress::Failed(format!("its pod ended: {}", reason_text(reason, message)));
+    }
+    if state.running.is_some() {
+        return Progress::Running;
     }
     if let Some(waiting) = state.waiting {
         let reason = waiting.reason.clone().unwrap_or_default();
