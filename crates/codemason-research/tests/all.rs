@@ -111,6 +111,8 @@ mod test_dissertation_chapters;
 mod test_documented_commands;
 #[path = "test_domain_filter.rs"]
 mod test_domain_filter;
+#[path = "test_finding_numbers.rs"]
+mod test_finding_numbers;
 #[path = "test_findings_diagram_section.rs"]
 mod test_findings_diagram_section;
 #[path = "test_findings_diagram_section_skeleton.rs"]

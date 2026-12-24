@@ -181,6 +181,11 @@
 
 ### Fixed
 
+- Research: `Finding N` in the text of a report, in its implications and in its open
+  questions is the finding that has that number in the report. The numbers were those
+  from before the findings were put in order and cut to the limit, so they named another
+  finding, one that was dropped, or the finding itself. The words around a reference to a
+  dropped finding stay, without a number.
 - Research: names such as "GOV.UK" are no longer cut in two at the point, in the analysis
   of a finding, a topic taken from a page, a comparison table or a chapter title.
 - Research: a comparison no longer calls one value in other words a conflict. "4-star"

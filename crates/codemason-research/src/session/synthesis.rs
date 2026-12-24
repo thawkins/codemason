@@ -757,12 +757,17 @@ impl ResearchSession {
         // The patcher and polish steps above may reorder or rewrite findings,
         // so the cap runs last: order by reverse relevance against the same
         // sources the References Index uses, truncate to the effective limit,
-        // and renumber the survivors contiguously.
-        synth.analysis.findings = crate::analysis::cap_findings_to_limit(
-            std::mem::take(&mut synth.analysis.findings),
-            config.analysis.max_findings,
-            sources,
-        );
+        // and renumber the survivors contiguously. What the steps above wrote
+        // about a finding names it by its old number.
+        let max_findings = config.analysis.max_findings;
+        let numbers = crate::analysis::cap_findings(&mut synth.analysis, max_findings, sources);
+        let audits = synth.synthesis_audit.critic_reports.iter_mut();
+        numbers.apply_to_texts(audits.flat_map(|r| r.issues.iter_mut().chain(&mut r.gaps)));
+        let patches = synth.patch_result.patches.iter_mut();
+        numbers.apply_to_texts(patches.map(|patch| &mut patch.reason));
+        numbers.apply_to_texts(&mut synth.cite_check.failed_claims);
+        numbers.apply_to_texts(&mut synth.cite_check.issues);
+        numbers.apply_to_texts(&mut synth.readability_audit.issues);
     }
 
     /// Build the `RESEARCH.md` document from the run state and every stage

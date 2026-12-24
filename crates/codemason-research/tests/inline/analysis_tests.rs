@@ -102,6 +102,25 @@ fn reorder_breaks_cycles_without_dropping_findings() {
     );
 }
 
+/// The sections around the findings follow a new order too.
+#[test]
+fn parse_analysis_response_renumbers_every_section() {
+    let text = "## Executive Summary\n\nFinding 1 rests on Finding 2.\n\n## Findings\n\n\
+                1. The child builds on Finding 2.\n2. The root.\n\n\
+                ## Top 10 Implications\n\n1. Act on Finding 2.\n\n\
+                ## In-Project Cross-References\n\n* `src/lib.rs` - backs Finding 1\n\n\
+                ## Open Questions\n\n* Is Finding 1 right?\n";
+    let result = parse_analysis_response(text);
+    assert_eq!(
+        result.findings,
+        ["The root.", "The child builds on Finding 1."]
+    );
+    assert_eq!(result.summary, "Finding 2 rests on Finding 1.");
+    assert_eq!(result.top_implications, ["Act on Finding 1."]);
+    assert_eq!(result.cross_references[0].relevance, "backs Finding 2");
+    assert_eq!(result.open_questions, ["Is Finding 2 right?"]);
+}
+
 #[test]
 fn reorder_is_noop_for_empty_or_single_finding() {
     assert_eq!(

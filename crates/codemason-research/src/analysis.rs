@@ -27,9 +27,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
+mod numbering;
 mod parser;
 mod prompt;
 
+pub(crate) use numbering::FindingNumbers;
 use parser::parse_analysis_response_with_outcome;
 use prompt::SynthesisPromptBuilder;
 
@@ -1307,7 +1309,8 @@ pub fn chunk_source_bodies(
 ///   per-chunk overviews are preserved.
 /// - **Findings**: all findings from all chunks are concatenated and
 ///   renumbered sequentially (the `1.`, `2.` prefixes are rewritten so the
-///   final document has a contiguous numbering).
+///   final document has a contiguous numbering). A `Finding N` in any section
+///   of a chunk still means the finding of that chunk.
 /// - **Cross-references**: deduplicated by path (first occurrence wins).
 /// - **Open questions**: concatenated, removing exact duplicates.
 pub fn merge_chunk_results(parts: &[AnalysisResult]) -> AnalysisResult {
@@ -1317,6 +1320,21 @@ pub fn merge_chunk_results(parts: &[AnalysisResult]) -> AnalysisResult {
     if parts.len() == 1 {
         return parts[0].clone();
     }
+
+    // A `Finding N` counts within its own part.
+    let mut before = 0;
+    let parts: Vec<AnalysisResult> = parts
+        .iter()
+        .map(|part| {
+            let count = part.findings.len();
+            let numbers = FindingNumbers::after(before, count);
+            before += count;
+            let mut part = part.clone();
+            part.findings = numbers.apply_to_findings(&part.findings);
+            numbers.apply_to_sections(&mut part);
+            part
+        })
+        .collect();
 
     // Merge summaries: collect non-empty ones and join.
     let summaries: Vec<&str> = parts
@@ -1332,12 +1350,9 @@ pub fn merge_chunk_results(parts: &[AnalysisResult]) -> AnalysisResult {
         summaries.join("\n\n---\n\n")
     };
 
-    // Merge findings: concatenate, then renumber. `parts` is consumed by
-    // reference only, but the findings are moved out via `clone()` on the
-    // per-part vectors - the previous double clone (`clone()` + `extend`)
-    // collapsed into a single clone per part.
+    // Merge findings: concatenate, then renumber.
     let mut all_findings: Vec<String> = Vec::new();
-    for part in parts {
+    for part in &parts {
         all_findings.extend(part.findings.iter().cloned());
     }
     let findings = renumber_findings(&all_findings);
@@ -1345,7 +1360,7 @@ pub fn merge_chunk_results(parts: &[AnalysisResult]) -> AnalysisResult {
     // Merge cross-references: dedup by path.
     let mut seen_paths: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut cross_references = Vec::new();
-    for part in parts {
+    for part in &parts {
         for cr in &part.cross_references {
             if seen_paths.insert(cr.path.as_str()) {
                 cross_references.push(cr.clone());
@@ -1356,7 +1371,7 @@ pub fn merge_chunk_results(parts: &[AnalysisResult]) -> AnalysisResult {
     // Merge top implications: concatenate, dedup exact matches, preserve rank.
     let mut seen_implications: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut top_implications = Vec::new();
-    for part in parts {
+    for part in &parts {
         for imp in &part.top_implications {
             if seen_implications.insert(imp.as_str()) {
                 top_implications.push(imp.clone());
@@ -1367,7 +1382,7 @@ pub fn merge_chunk_results(parts: &[AnalysisResult]) -> AnalysisResult {
     // Merge open questions: concatenate, dedup exact matches.
     let mut seen_questions: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut open_questions = Vec::new();
-    for part in parts {
+    for part in &parts {
         for q in &part.open_questions {
             if seen_questions.insert(q.as_str()) {
                 open_questions.push(q.clone());
@@ -1432,27 +1447,53 @@ fn renumber_findings(findings: &[String]) -> Vec<String> {
 /// `max_findings == 0` means "unbounded" (FR-016) and applies no truncation. At
 /// least one finding is always retained when any were supplied (FR-020), and
 /// the list is never padded when fewer are available (FR-022).
+///
+/// A `Finding N` in the text of a finding follows the new numbers. One that names
+/// a dropped finding keeps no number.
 #[must_use]
 pub fn cap_findings_to_limit(
     findings: Vec<String>,
     max_findings: usize,
     sources: &[Source],
 ) -> Vec<String> {
-    if findings.is_empty() {
-        return findings;
-    }
-    let mut ordered = crate::limits::rank_entries_by_reverse_relevance(
-        findings,
-        String::as_str,
+    let numbers = capped_numbers(&findings, max_findings, sources);
+    renumber_findings(&numbers.apply_to_findings(&findings))
+}
+
+/// As [`cap_findings_to_limit`] for the findings of `analysis`, whose other
+/// sections follow the new numbers too.
+///
+/// # Returns
+/// The new numbers, for other texts that name the findings.
+pub(crate) fn cap_findings(
+    analysis: &mut AnalysisResult,
+    max_findings: usize,
+    sources: &[Source],
+) -> FindingNumbers {
+    let numbers = capped_numbers(&analysis.findings, max_findings, sources);
+    analysis.findings = renumber_findings(&numbers.apply_to_findings(&analysis.findings));
+    numbers.apply_to_sections(analysis);
+    numbers
+}
+
+/// The numbers of `findings` once they are ordered most-relevant-first and
+/// capped to `max_findings`.
+fn capped_numbers(findings: &[String], max_findings: usize, sources: &[Source]) -> FindingNumbers {
+    let mut order: Vec<usize> = crate::limits::rank_entries_by_reverse_relevance(
+        findings.iter().enumerate().collect(),
+        |(_, finding)| finding.as_str(),
         crate::limits::source_rank_lookup(sources),
-    );
+    )
+    .into_iter()
+    .map(|(old, _)| old)
+    .collect();
     if let Some(cap) = crate::limits::effective_limit(max_findings) {
         // A positive limit truncates to at least one entry (never zero) when
         // findings exist (FR-020); `0` resolves to `None` and applies no
         // truncation because it means "unbounded" (FR-016).
-        ordered.truncate(cap);
+        order.truncate(cap);
     }
-    renumber_findings(&ordered)
+    FindingNumbers::of_order(order, findings.len())
 }
 
 #[cfg(test)]

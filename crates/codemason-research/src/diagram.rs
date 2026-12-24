@@ -261,15 +261,17 @@ fn extract_headline_for_diagram(finding: &str, finding_number: usize) -> String 
 /// If the paragraph cannot be located, an empty string is returned so no
 /// edges are extracted for this finding.
 fn extract_dependency_paragraph(finding: &str) -> String {
-    const LABEL: &str = "**Cross-reference / Dependencies:**";
-    finding
-        .find(LABEL)
-        .map(|start| {
-            let after = &finding[start + LABEL.len()..];
-            let end = find_label_boundary(after);
-            after[..end].trim().to_string()
-        })
+    dependency_range(finding)
+        .map(|range| finding[range].trim().to_string())
         .unwrap_or_default()
+}
+
+/// Where the body of the **Cross-reference / Dependencies:** paragraph of
+/// `finding` is, or `None` when it has none.
+pub(crate) fn dependency_range(finding: &str) -> Option<std::ops::Range<usize>> {
+    const LABEL: &str = "**Cross-reference / Dependencies:**";
+    let start = finding.find(LABEL)? + LABEL.len();
+    Some(start..start + find_label_boundary(&finding[start..]))
 }
 
 /// Escape characters that would break a Mermaid quoted node label.

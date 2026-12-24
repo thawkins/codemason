@@ -9,7 +9,7 @@
 //! drops empty paragraphs. The audit step scores the polished draft on
 //! structure and paragraph length and flags missing required labels.
 
-use crate::analysis::AnalysisResult;
+use crate::analysis::{AnalysisResult, FindingNumbers};
 use crate::item::strip_control_chars;
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +119,8 @@ pub fn polish_analysis(analysis: &mut AnalysisResult) -> PolishResult {
     }
 
     // Findings: drop empties and polish the rest.
-    let mut kept_findings = Vec::new();
+    let mut polished_findings = Vec::new();
+    let mut kept = Vec::new();
     for (idx, finding) in analysis.findings.iter().enumerate() {
         let polished = polish_text(finding);
         if polished.trim().is_empty() {
@@ -128,6 +129,7 @@ pub fn polish_analysis(analysis: &mut AnalysisResult) -> PolishResult {
                 field: format!("finding_{idx}"),
                 description: "removed empty finding".to_string(),
             });
+            polished_findings.push(polished);
             continue;
         }
         if polished != *finding {
@@ -138,9 +140,16 @@ pub fn polish_analysis(analysis: &mut AnalysisResult) -> PolishResult {
                 description: "normalized control chars and whitespace".to_string(),
             });
         }
-        kept_findings.push(polished);
+        polished_findings.push(polished);
+        kept.push(idx);
     }
-    analysis.findings = kept_findings;
+    if kept.len() < polished_findings.len() {
+        let numbers = FindingNumbers::of_order(kept, polished_findings.len());
+        analysis.findings = numbers.apply_to_findings(&polished_findings);
+        numbers.apply_to_sections(analysis);
+    } else {
+        analysis.findings = polished_findings;
+    }
 
     // Implications: drop empties and polish the rest.
     let mut kept_implications = Vec::new();
@@ -287,7 +296,8 @@ pub fn audit_readability(analysis: &AnalysisResult) -> ReadabilityAudit {
         if !missing.is_empty() {
             missing_label_count += 1;
             issues.push(format!(
-                "Finding {idx} is missing required labels: {}",
+                "Finding {} is missing required labels: {}",
+                idx + 1,
                 missing.join(", ")
             ));
         }
@@ -296,7 +306,8 @@ pub fn audit_readability(analysis: &AnalysisResult) -> ReadabilityAudit {
             if p.len() > 1200 {
                 long_paragraph_count += 1;
                 issues.push(format!(
-                    "Finding {idx} contains a paragraph longer than 1200 characters"
+                    "Finding {} contains a paragraph longer than 1200 characters",
+                    idx + 1
                 ));
                 break;
             }

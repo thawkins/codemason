@@ -950,8 +950,7 @@ impl ResearchSession {
         // Order the findings by reverse relevance and truncate to the effective
         // limit before the document is assembled, so the retained count and
         // `Finding N` numbering are contiguous and stable across modes.
-        analysis.findings =
-            crate::analysis::cap_findings_to_limit(analysis.findings, max_findings, &sources);
+        crate::analysis::cap_findings(&mut analysis, max_findings, &sources);
 
         // This path does not look for contradictions.
         let support = self

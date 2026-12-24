@@ -4,7 +4,7 @@
 //!
 //! These helpers were previously inline in `analysis.rs`.
 
-use super::{AnalysisOutcome, AnalysisResult, SourceBody};
+use super::{AnalysisOutcome, AnalysisResult, FindingNumbers, SourceBody};
 use crate::document::CrossReference;
 use crate::item::strip_control_chars;
 use regex::Regex;
@@ -41,6 +41,7 @@ fn finding_re() -> &'static Regex {
 
 pub(super) fn parse_analysis_response(text: &str) -> AnalysisResult {
     let mut result = AnalysisResult::default();
+    let mut numbers = None;
     let sections = split_sections(text);
     for (title, body) in sections {
         let lower = title.to_lowercase();
@@ -48,7 +49,9 @@ pub(super) fn parse_analysis_response(text: &str) -> AnalysisResult {
             "summary" | "executive summary" => result.summary = body.trim().to_string(),
             "findings" => {
                 let raw = parse_numbered_list(&body);
-                result.findings = reorder_findings_by_dependency(&raw);
+                let ordered = dependency_numbers(&raw);
+                result.findings = ordered.apply_to_findings(&raw);
+                numbers = (!raw.is_empty()).then_some(ordered);
             }
             "top 10 implications"
             | "top ten implications"
@@ -66,6 +69,9 @@ pub(super) fn parse_analysis_response(text: &str) -> AnalysisResult {
             }
             _ => {}
         }
+    }
+    if let Some(numbers) = numbers {
+        numbers.apply_to_sections(&mut result);
     }
     result
 }
@@ -445,24 +451,18 @@ pub(super) fn parse_numbered_list(body: &str) -> Vec<String> {
     items
 }
 
-/// Reorder findings so any finding that depends on another appears after its
-/// dependency, then renumber all internal `Finding N` references consistently.
+/// The numbers of `findings` when any finding that depends on another comes after
+/// its dependency.
 ///
 /// The parser receives the raw numbered list in the order the LLM produced it.
 /// Often the model lists a child finding before its prerequisite, which makes
 /// the final document harder to read. This helper builds a directed graph from
-/// the **Cross-reference / Dependencies** paragraph of each finding, topologically
-/// sorts it, and rewrites dependency references so they point to the new
-/// positions.
+/// the `Finding N` references of each finding and topologically sorts it.
 ///
 /// Cycles (e.g. Finding 2 depends on Finding 3 and Finding 3 depends on
 /// Finding 2) are broken by falling back to the original order for the involved
 /// items.
-pub(super) fn reorder_findings_by_dependency(findings: &[String]) -> Vec<String> {
-    if findings.len() <= 1 {
-        return findings.to_vec();
-    }
-
+fn dependency_numbers(findings: &[String]) -> FindingNumbers {
     // Build an adjacency list: edge i -> j means finding i depends on finding j,
     // so j must come before i.
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); findings.len()];
@@ -528,35 +528,14 @@ pub(super) fn reorder_findings_by_dependency(findings: &[String]) -> Vec<String>
         }
     }
 
-    // Remap old numbers (1-based, index+1) to new numbers.
-    let mut old_to_new = vec![0usize; findings.len()];
-    for (new_pos, &old_idx) in order.iter().enumerate() {
-        old_to_new[old_idx] = new_pos + 1;
-    }
+    FindingNumbers::of_order(order, findings.len())
+}
 
-    // Rewrite each finding's Finding N references.
-    order
-        .into_iter()
-        .map(|old_idx| {
-            let text = &findings[old_idx];
-            let mut out = String::with_capacity(text.len());
-            let mut last_end = 0;
-            for cap in finding_re.captures_iter(text) {
-                // Regex group 0 is always present; skip defensively if it is not.
-                let Some(m) = cap.get(0) else { continue };
-                out.push_str(&text[last_end..m.start()]);
-                let old_num: usize = cap[1].parse().unwrap_or(0);
-                if old_num > 0 && old_num <= findings.len() {
-                    out.push_str(&format!("Finding {}", old_to_new[old_num - 1]));
-                } else {
-                    out.push_str(m.as_str());
-                }
-                last_end = m.end();
-            }
-            out.push_str(&text[last_end..]);
-            out
-        })
-        .collect()
+/// Reorder findings so any finding that depends on another appears after its
+/// dependency, with every `Finding N` in them changed to the new number.
+#[cfg(test)]
+pub(super) fn reorder_findings_by_dependency(findings: &[String]) -> Vec<String> {
+    dependency_numbers(findings).apply_to_findings(findings)
 }
 
 /// Parse a bullet list (`* ...` or `- ...`) into plain item strings.
