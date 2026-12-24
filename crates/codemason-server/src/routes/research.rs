@@ -1303,9 +1303,12 @@ struct CreateResearchRequest {
 impl CreateResearchRequest {
     /// Reconstruct an equivalent `POST /research` invocation summary from the
     /// parsed JSON body. Used to populate the `invocation` frontmatter field
-    /// so a future `/research update` command can replay the run. Free-text
-    /// values are written with [`quote_recorded_value`] so spaces and quotes
-    /// survive the replay tokenizer.
+    /// so a future `/research update` command can replay the run.
+    ///
+    /// Every text value is written with [`quote_recorded_value`], also one that
+    /// should be a single word: nothing here has checked it, and a bare
+    /// `deep --mode competitive` would replay as two options. The name is the
+    /// exception, which the route has validated.
     fn invocation_summary(&self) -> String {
         let mut parts = vec![format!("POST /research {}", self.name)];
         parts.push(quote_recorded_value(&self.topic));
@@ -1322,22 +1325,22 @@ impl CreateResearchRequest {
             parts.push(format!("--template {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.depth {
-            parts.push(format!("--depth {v}"));
+            parts.push(format!("--depth {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.tier {
-            parts.push(format!("--tier {v}"));
+            parts.push(format!("--tier {}", quote_recorded_value(v)));
         }
         if let Some(v) = self.chapter_count {
             parts.push(format!("--chapter-count {v}"));
         }
         if let Some(v) = &self.mode {
-            parts.push(format!("--mode {v}"));
+            parts.push(format!("--mode {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.iterations {
             parts.push(format!("--iterations {v}"));
         }
         if let Some(v) = &self.format {
-            parts.push(format!("--format {v}"));
+            parts.push(format!("--format {}", quote_recorded_value(v)));
         }
         if self.use_local {
             parts.push("--use-local".to_string());
@@ -1404,19 +1407,19 @@ impl CreateResearchRequest {
             parts.push(format!("--max-findings {v}"));
         }
         if let Some(v) = &self.summarization_model {
-            parts.push(format!("--summarization-model {v}"));
+            parts.push(format!("--summarization-model {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.brief {
             parts.push(format!("--brief {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.research_model {
-            parts.push(format!("--research-model {v}"));
+            parts.push(format!("--research-model {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.compression_model {
-            parts.push(format!("--compression-model {v}"));
+            parts.push(format!("--compression-model {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.final_report_model {
-            parts.push(format!("--final-report-model {v}"));
+            parts.push(format!("--final-report-model {}", quote_recorded_value(v)));
         }
         if let Some(v) = self.max_concurrent_research_units {
             parts.push(format!("--max-concurrent-research-units {v}"));
@@ -1432,30 +1435,52 @@ impl CreateResearchRequest {
         }
         let filter = self.domain_filter();
         if !filter.include.is_empty() {
-            parts.push(format!("--site {}", filter.include.join(",")));
+            let sites = filter.include.join(",");
+            parts.push(format!("--site {}", quote_recorded_value(&sites)));
         }
         if !filter.exclude.is_empty() {
-            parts.push(format!("--exclude-site {}", filter.exclude.join(",")));
+            let sites = filter.exclude.join(",");
+            parts.push(format!("--exclude-site {}", quote_recorded_value(&sites)));
         }
         if filter.prefer {
             parts.push("--prefer-sites".to_string());
         }
         if let Some(c) = &self.collection {
-            parts.push(format!("--collection {c}"));
+            parts.push(format!("--collection {}", quote_recorded_value(c)));
         }
-        for tag in &self.tags {
-            // Quoted like the other free-text fields: `--tag machine
-            // learning` would replay as the tag `machine` and add `learning`
-            // to the topic.
-            parts.push(format!("--tag {}", quote_recorded_value(tag)));
+        for tag in self.tag_list() {
+            parts.push(format!("--tag {}", quote_recorded_value(&tag)));
         }
         parts.join(" ")
     }
 
     /// The normalised site filter the body names (`sites`, `exclude_sites`,
-    /// `prefer_sites`).
+    /// `prefer_sites`). An entry can hold several sites, as `--site` can, so that
+    /// the run has the sites its replay has.
     fn domain_filter(&self) -> codemason_research::DomainFilter {
-        codemason_research::DomainFilter::new(&self.sites, &self.exclude_sites, self.prefer_sites)
+        let split = |sites: &[String]| -> Vec<String> {
+            sites
+                .iter()
+                .flat_map(|entry| codemason_research::domain_filter::split_site_list(entry))
+                .collect()
+        };
+        codemason_research::DomainFilter::new(
+            split(&self.sites),
+            split(&self.exclude_sites),
+            self.prefer_sites,
+        )
+    }
+
+    /// The tags the body names. An entry can hold several with commas between
+    /// them, as `--tag` can, so that the run has the tags its replay has.
+    fn tag_list(&self) -> Vec<String> {
+        self.tags
+            .iter()
+            .flat_map(|entry| entry.split(','))
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect()
     }
 
     /// Convert this HTTP request into the shared [`ResearchRunRequest`].
@@ -1478,7 +1503,7 @@ impl CreateResearchRequest {
             // No plan gate is attached to a server run, so it never pauses.
             review_plan: false,
             collection: self.collection.clone(),
-            tags: self.tags.clone(),
+            tags: self.tag_list(),
             iterations: self.iterations,
             output_format: self.format.clone(),
             use_local: self.use_local,

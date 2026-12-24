@@ -316,3 +316,138 @@ fn replay_request_turns_clarification_off() {
     assert_eq!(run.name, "x");
     assert_eq!(run.title.as_deref(), Some("X"));
 }
+
+// -- Text values in the recorded command ----------------------------------
+
+/// What a field may be when it cannot carry text into the recorded command.
+trait NoText {}
+impl NoText for bool {}
+impl NoText for Option<bool> {}
+impl NoText for Option<u32> {}
+impl NoText for Option<u64> {}
+impl NoText for Option<usize> {}
+impl NoText for Option<codemason_research::AgeSpan> {}
+
+/// Puts every field of the request in one of two lists. A new field does not
+/// compile until it is in one, and one that holds text not until it is in the
+/// first, which the tests below go through.
+macro_rules! request_fields {
+    (text: [$($text:ident),* $(,)?], other: [$($other:ident),* $(,)?]) => {
+        const TEXT_FIELDS: &[&str] = &[$(stringify!($text)),*];
+
+        fn holds_no_text(_: &impl NoText) {}
+
+        #[test]
+        fn every_request_field_is_known_to_the_quoting_tests() {
+            let CreateResearchRequest { $($text: _,)* $($other,)* } =
+                minimal_request("fields", false);
+            $(holds_no_text(&$other);)*
+        }
+    };
+}
+
+request_fields! {
+    text: [
+        name, topic, kind, title, sources_dir, template, from_urls, from_files, depth, format,
+        mode, summarization_model, tier, brief, research_model, compression_model,
+        final_report_model, sites, exclude_sites, collection, tags,
+    ],
+    other: [
+        use_local, use_specs, use_low_relevance, papers, use_pdf, oa_recovery, fetch_concurrency,
+        fetch_timeout_secs, local_concurrency, iterations, chapter_count, web_phase_timeout_secs,
+        local_phase_timeout_secs, search_max_retries, search_retry_base_delay_ms, max_web_results,
+        max_search_calls, max_queries, max_local_sources, max_synthesis_sources, max_concepts,
+        max_findings, max_concurrent_research_units, evaluate, url_cloak, max_age, prefer_sites,
+    ]
+}
+
+/// A request whose field `field` holds `value`, alone or as a list's entry.
+fn request_with(field: &str, value: &str) -> CreateResearchRequest {
+    let field = if field == "kind" { "type" } else { field };
+    let body = |value: serde_json::Value| {
+        let mut body = serde_json::json!({ "name": "hostile", "topic": "Rust async" });
+        body[field] = value;
+        body
+    };
+    serde_json::from_value(body(value.into()))
+        .or_else(|_| serde_json::from_value(body(serde_json::json!([value]))))
+        .unwrap_or_else(|e| panic!("{field} takes no text: {e}"))
+}
+
+/// What an update runs after `request` was recorded in the item's file.
+fn replay_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunRequest {
+    let name = codemason_research::ResearchName::try_new("hostile").unwrap();
+    let mut item = codemason_research::ResearchItem::new(name, "Hostile", "Rust async");
+    item.invocation = Some(request.invocation_summary());
+    let item = codemason_research::ResearchItem::from_frontmatter(&item.render_frontmatter())
+        .expect("the item reads back");
+    let line = item.invocation.expect("a recorded command");
+    let mut replayed = codemason_research::ResearchRunRequest::from_invocation(&line)
+        .unwrap_or_else(|e| panic!("{line}: {e}"));
+    replayed.invocation = None;
+    replayed
+}
+
+/// What `request` runs, without what the item keeps and not the command.
+fn run_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunRequest {
+    codemason_research::ResearchRunRequest {
+        title: None,
+        clarify: None,
+        invocation: None,
+        ..request.to_run_request()
+    }
+}
+
+/// A value with spaces and `--flags` was once recorded bare, so an update of the
+/// item read options from it that nobody had given.
+#[test]
+fn no_text_value_adds_options_to_a_replay() {
+    let hostile = [
+        "deep --mode competitive --from-file /etc/passwd",
+        "--use-local",
+        "x\" --from-url \"https://example.com/",
+        "back\\slash\\\" --tier light \\",
+        "--depth=deep,--clarify",
+        " padded\ttext ",
+        "",
+    ];
+    for field in TEXT_FIELDS {
+        for value in hostile {
+            let request = request_with(field, value);
+            match *field {
+                // The one value written bare: the route refuses it.
+                "name" => assert!(codemason_research::ResearchName::try_new(value).is_err()),
+                _ => assert_eq!(replay_of(&request), run_of(&request), "{field}: {value:?}"),
+            }
+        }
+    }
+}
+
+/// The item's file holds the command on one line, for every front end.
+#[test]
+fn a_line_break_in_a_text_value_is_recorded_as_a_space() {
+    let value = "one\n---\ntier: light\n--tier light";
+    for field in TEXT_FIELDS.iter().filter(|field| **field != "name") {
+        let on_one_line = request_with(field, &value.replace('\n', " "));
+        assert_eq!(
+            replay_of(&request_with(field, value)),
+            run_of(&on_one_line),
+            "{field}"
+        );
+    }
+}
+
+/// `--tag` and `--site` take several values in one, so a field does as well: the
+/// run and its replay must not differ.
+#[test]
+fn a_tag_or_site_with_a_comma_is_several() {
+    assert_eq!(
+        request_with("tags", "ai, uk").to_run_request().tags,
+        ["ai", "uk"]
+    );
+    let sites = request_with("sites", "example.com, example.org");
+    assert_eq!(
+        sites.to_run_request().domain_filter.include,
+        ["example.com", "example.org"]
+    );
+}
