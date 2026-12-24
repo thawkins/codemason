@@ -777,3 +777,62 @@ fn test_truncation_keeps_exactly_max_chars() {
         assert_eq!(kept, unit.repeat(500));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Words of neighbouring elements
+// ---------------------------------------------------------------------------
+
+/// The text of an article with `inner` in it.
+fn article_text(inner: &str) -> String {
+    let filler = "A long sentence, with a comma, so that the article is found. ".repeat(12);
+    let html = format!(
+        "<html><head><title>T</title></head><body><article><p>{filler}</p>{inner}\
+         <p>{filler}</p></article></body></html>"
+    );
+    let result = extract(
+        &html,
+        "https://example.com/a",
+        "text/html",
+        &ExtractOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(result.method, ExtractMethod::Readability);
+    result.content
+}
+
+#[test]
+fn test_words_of_block_elements_do_not_run_together() {
+    for inner in [
+        "<ul><li>one</li><li>two</li></ul>",
+        // As pages write it.
+        "<ul>\n<li>one</li>\n<li>two</li>\n</ul>",
+        "<p>one<br>two</p>",
+        "<p>one<br/>two</p>",
+        "<table><tr><td>one</td><td>two</td></tr></table>",
+        "<div>one</div><div>two</div>",
+        "<div><p>one</p></div><div>two</div>",
+        "<ul><li><b>one</b></li><li><i>two</i></li></ul>",
+        "<p><b>one</b> <i>two</i></p>",
+        "<p><b>one</b>&nbsp;<i>two</i></p>",
+        "<p>1 < 2, one<br>two</p>",
+    ] {
+        // Long enough for the extractor to keep it.
+        let long = "words, and more of them, that fill the element, ".repeat(3);
+        let inner = inner
+            .replace("one", &format!("{long} one"))
+            .replace("two", &format!("two {long}"));
+        let text = article_text(&inner);
+        assert!(!text.contains("onetwo"), "{inner}: {text}");
+        let words: Vec<&str> = text.split_whitespace().collect();
+        assert!(
+            words.windows(2).any(|w| w == ["one", "two"]),
+            "{inner}: {text}"
+        );
+    }
+}
+
+#[test]
+fn test_inline_elements_do_not_cut_a_word() {
+    let text = article_text("<p>H<sub>2</sub>O and on<b>e</b></p>");
+    assert!(text.contains("H2O and one"), "{text}");
+}

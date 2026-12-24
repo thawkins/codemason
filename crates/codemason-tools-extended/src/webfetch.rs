@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
+use crate::masterfetch::extractor::separate_blocks;
 use crate::masterfetch::http::DEFAULT_TIMEOUT_SECS;
 use crate::masterfetch::security::validate_url;
 
@@ -27,7 +28,7 @@ const USER_AGENT: &str = "codemason/0.1 (https://github.com/thawkins/codemason)"
 /// main content to plain text.
 fn extract_article_text(html: &str, url: &str) -> Option<(String, String)> {
     let parsed_url = url::Url::parse(url).ok()?;
-    let mut input = std::io::Cursor::new(html.as_bytes());
+    let mut input = std::io::Cursor::new(separate_blocks(html));
     let readable = readability::extract(
         &mut input,
         &parsed_url,

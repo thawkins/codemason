@@ -181,6 +181,9 @@
 
 ### Fixed
 
+- Web pages: the words of neighbouring list items, table cells and lines no longer run
+  together in the text of a page, as in "competentthe". It applies to `/research`,
+  `webfetch` and the other tools that read pages.
 - Research: a tracker no longer reports a detail as changed when the new value only says
   more, less or another part of it, such as "March 2027" and "31 March 2027". A change is
   one where the earlier value is wrong now.
