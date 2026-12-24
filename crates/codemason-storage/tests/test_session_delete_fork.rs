@@ -236,10 +236,10 @@ fn the_presence_of_sessions_is_told_from_a_failure() {
     let expected = [
         SessionPresence::Open,
         SessionPresence::Archived,
-        SessionPresence::Missing,
-        SessionPresence::Missing,
-        SessionPresence::Missing,
-        SessionPresence::Missing,
+        SessionPresence::Deleted,
+        SessionPresence::Unknown,
+        SessionPresence::Unknown,
+        SessionPresence::Unknown,
     ];
     assert_eq!(found.len(), ids.len(), "every id has an answer");
     for (id, presence) in ids.iter().zip(expected) {
@@ -249,12 +249,16 @@ fn the_presence_of_sessions_is_told_from_a_failure() {
     assert_eq!(storage.session_presence(&many).expect("many").len(), 50_000);
     assert!(storage.session_presence(&[]).expect("none").is_empty());
 
-    storage
-        .conn_lock_for_test()
-        .expect("lock")
-        .execute_batch("ALTER TABLE sessions RENAME TO unreadable")
-        .expect("rename");
-    assert!(storage.session_presence(&ids).is_err());
+    for table in ["deleted_sessions", "sessions"] {
+        let rename = |from: &str, to: &str| {
+            let conn = storage.conn_lock_for_test().expect("lock");
+            conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+                .expect("rename");
+        };
+        rename(table, "unreadable");
+        assert!(storage.session_presence(&ids).is_err(), "{table}");
+        rename("unreadable", table);
+    }
 }
 
 /// A turn stores its message before it runs a tool, so a session is stored

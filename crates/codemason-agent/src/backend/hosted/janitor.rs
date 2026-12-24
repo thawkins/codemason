@@ -6,8 +6,9 @@
 //! `tokio` and the session database.
 //!
 //! A pass deletes files for good, so any doubt keeps them: a database that
-//! cannot be read ends the pass, and each session is looked up again right
-//! before its sandbox is changed. Several processes may run a pass at once,
+//! cannot be read ends the pass, a session must be on record as deleted, the
+//! backend that made the sandbox must be configured, and each session is looked
+//! up again right before its sandbox is changed. Several processes may run a pass at once,
 //! because the host refuses a change to an object that is no longer as listed.
 
 use std::collections::{BTreeMap, HashMap};
@@ -24,11 +25,15 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use super::inventory::{
-    Owner, SandboxRow, SandboxUse, delete_sandbox, later, list_sandboxes, presence_of,
-    session_presence, stop_sandbox,
+    CleanupLimits, Owner, SandboxRow, SandboxUse, delete_sandbox, later, list_sandboxes,
+    presence_of, session_presence, stop_sandbox,
 };
-use super::{LoginRefused, SandboxHost, SandboxState, connect_host, host_access};
+use super::{
+    LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState, connect_host,
+    host_access,
+};
 use crate::backend::StorageSecretResolver;
+use crate::backend::registry::stable_id;
 use crate::storage::Storage;
 
 /// The time between two passes.
@@ -63,7 +68,8 @@ pub struct CleanupReport {
     pub stopped: usize,
     /// Sandboxes deleted with their workspaces.
     pub deleted: usize,
-    /// What failed, each with the name of its sandbox.
+    /// What failed, each with the name of its sandbox. A sandbox that changed
+    /// since it was listed is none: the next pass sees it as it is then.
     pub errors: Vec<String>,
 }
 
@@ -91,15 +97,18 @@ impl Chore {
     /// What spec 7.7 asks for `row` at `now`; `None` for nothing.
     fn of(row: &SandboxRow, owner: &Owner<'_>, now: DateTime<Utc>) -> Option<Self> {
         let sandbox = &row.sandbox;
+        let limits = owner.limits_of(sandbox)?;
         // The days count from the later end if the session ends again.
         let unmark = match sandbox.ended_at {
             Some(_) => Mark::Remove,
             None => Mark::Keep,
         };
         let (stop, mark) = match row.usage {
-            SandboxUse::OtherInstallation => return None,
-            SandboxUse::Ended { delete_after } if delete_after <= now => return Some(Self::Delete),
-            SandboxUse::Ended { .. } => {
+            SandboxUse::OtherInstallation | SandboxUse::Unknown => return None,
+            SandboxUse::Ended { delete_after } => {
+                if delete_after? <= now {
+                    return Some(Self::Delete);
+                }
                 let mark = match sandbox.ended_at {
                     Some(_) => Mark::Keep,
                     None => Mark::Write(now),
@@ -115,7 +124,7 @@ impl Chore {
                     // for ever. A start gives up long before this.
                     SandboxState::Starting | SandboxState::Failed(_) => sandbox
                         .created
-                        .is_some_and(|created| later(created, owner.idle) <= now),
+                        .is_some_and(|created| later(created, limits.idle) <= now),
                 };
                 (stop, unmark)
             }
@@ -132,7 +141,7 @@ impl Chore {
 /// # Errors
 ///
 /// Returns an error, and changes nothing from then on, when the session database
-/// cannot be read, the host cannot be listed, or its login is refused.
+/// cannot be read, the host cannot be listed, or its login failed.
 pub async fn cleanup_pass(
     host: &dyn SandboxHost,
     owner: &Owner<'_>,
@@ -150,12 +159,20 @@ pub async fn cleanup_pass(
         let unchanged = match presence_of(&sessions, &row.sandbox)? {
             SessionPresence::Open => row.usage == SandboxUse::Open,
             SessionPresence::Archived => row.usage == SandboxUse::Archived,
-            SessionPresence::Missing => matches!(row.usage, SandboxUse::Ended { .. }),
+            SessionPresence::Deleted => matches!(row.usage, SandboxUse::Ended { .. }),
+            SessionPresence::Unknown => row.usage == SandboxUse::Unknown,
         };
         if !unchanged {
             continue;
         }
         for error in carry_out(host, &row, chore, &mut report).await {
+            if error.is::<SandboxChanged>() {
+                tracing::debug!(sandbox = %row.sandbox.name, "{error}");
+                continue;
+            }
+            if error.is::<LoginUnanswered>() {
+                return Err(error);
+            }
             report
                 .errors
                 .push(format!("{}: {error:#}", row.sandbox.name));
@@ -267,10 +284,10 @@ impl SandboxJanitor {
             loop {
                 let (read, source) = (Arc::clone(&config), Arc::clone(&hosts));
                 // Reads the config files, and those that name the hosts.
-                let targets =
-                    tokio::task::spawn_blocking(move || targets(&read(), source.as_ref())).await;
-                match targets {
-                    Ok(targets) => visit_all(&mut sites, targets, hosts.as_ref(), &storage).await,
+                let plan =
+                    tokio::task::spawn_blocking(move || Plan::of(&read(), source.as_ref())).await;
+                match plan {
+                    Ok(plan) => visit_all(&mut sites, plan, hosts.as_ref(), &storage).await,
                     Err(error) => tracing::warn!(%error, "cannot tell which hosts to clean up"),
                 }
                 tokio::select! {
@@ -285,50 +302,61 @@ impl SandboxJanitor {
     }
 }
 
-/// A host to visit, from the entries that name it.
+/// A host to visit.
 struct Target {
-    /// The first entry, which the host is reached with.
+    /// The first entry that names it, which it is reached with.
     descriptor: BackendConfig,
-    /// The longest time any of them keeps a workspace.
-    keep: Duration,
-    /// The longest idle timeout of any of them.
-    idle: Duration,
     /// Why the host cannot be told from the entry.
     problem: Option<anyhow::Error>,
 }
 
-/// The hosts that `config` names, by place. Entries for one place make one
-/// target, with the more careful limits of all: nobody's workspace may go before
-/// its own entry allows it.
-fn targets(config: &Config, hosts: &dyn HostSource) -> BTreeMap<String, Target> {
-    let mut targets = BTreeMap::<String, Target>::new();
-    // The selected backend need not be one of the entries.
-    let entries = config
-        .backends
-        .iter()
-        .chain(config.effective_backend_config());
-    for descriptor in entries {
-        let (place, problem) = match hosts.place(descriptor) {
-            None => continue,
-            Some(Ok(place)) => (place, None),
-            Some(Err(error)) => (format!("entry {}", descriptor.id), Some(error)),
+/// What a pass goes by, read from the config when it starts.
+struct Plan {
+    /// The hosts, by place, so that one that several entries name is asked once.
+    targets: BTreeMap<String, Target>,
+    /// The limits of every entry, by its id, also of one whose host cannot be
+    /// told. A host can hold the sandboxes of any of them.
+    limits: HashMap<String, CleanupLimits>,
+}
+
+impl Plan {
+    fn of(config: &Config, hosts: &dyn HostSource) -> Self {
+        let mut plan = Self {
+            targets: BTreeMap::new(),
+            limits: HashMap::new(),
         };
-        let limits = descriptor.sandbox_limits().cloned().unwrap_or_default();
-        let (keep, idle) = (limits.keep_workspace(), limits.idle_timeout());
-        targets
-            .entry(place)
-            .and_modify(|target| {
-                target.keep = target.keep.max(keep);
-                target.idle = target.idle.max(idle);
-            })
-            .or_insert_with(|| Target {
+        // The selected backend need not be one of the entries.
+        let entries = config
+            .backends
+            .iter()
+            .chain(config.effective_backend_config());
+        for descriptor in entries {
+            let Some(kind) = descriptor.kind_parsed() else {
+                continue;
+            };
+            let (place, problem) = match hosts.place(descriptor) {
+                None => continue,
+                Some(Ok(place)) => (place, None),
+                Some(Err(error)) => (format!("entry {}", descriptor.id), Some(error)),
+            };
+            let limits = descriptor.sandbox_limits().cloned().unwrap_or_default();
+            let (keep, idle) = (limits.keep_workspace(), limits.idle_timeout());
+            // Nothing keeps two entries from having one id. Which of them made a
+            // sandbox cannot be told then, so the longer limits hold.
+            plan.limits
+                .entry(stable_id(descriptor, kind))
+                .and_modify(|known| {
+                    known.keep = known.keep.max(keep);
+                    known.idle = known.idle.max(idle);
+                })
+                .or_insert(CleanupLimits { keep, idle });
+            plan.targets.entry(place).or_insert_with(|| Target {
                 descriptor: descriptor.clone(),
-                keep,
-                idle,
                 problem,
             });
+        }
+        plan
     }
-    targets
 }
 
 /// What the loop remembers of a host between passes.
@@ -338,27 +366,30 @@ struct Site {
     entry: String,
     /// The connection, kept so that a pass needs no login.
     host: Option<Arc<dyn SandboxHost>>,
-    /// Until when it is left alone, after a refused login.
+    /// Until when it is left alone, after a failed login.
     paused_until: Option<Instant>,
+    /// Whether the last pass ended in [`LoginUnanswered`].
+    unanswered: bool,
     /// Whether the last pass failed, which is logged once.
     failing: bool,
     /// The failures of the last pass that ended, which are logged once.
     errors: Vec<String>,
 }
 
-/// Visits all `targets` at the same time, so that none holds up another, and
+/// Visits all hosts of `plan` at the same time, so that none holds up another, and
 /// forgets the sites that are no longer named.
 async fn visit_all(
     sites: &mut HashMap<String, Site>,
-    targets: BTreeMap<String, Target>,
+    plan: Plan,
     hosts: &dyn HostSource,
     storage: &Arc<Storage>,
 ) {
     let mut known = std::mem::take(sites);
-    let visits = targets.into_iter().map(|(place, target)| {
+    let limits = &plan.limits;
+    let visits = plan.targets.into_iter().map(|(place, target)| {
         let mut site = known.remove(&place).unwrap_or_default();
         async move {
-            site.visit(target, hosts, storage).await;
+            site.visit(target, limits, hosts, storage).await;
             (place, site)
         }
     });
@@ -367,7 +398,13 @@ async fn visit_all(
 
 impl Site {
     /// One pass over this host, and what is logged about it.
-    async fn visit(&mut self, target: Target, hosts: &dyn HostSource, storage: &Arc<Storage>) {
+    async fn visit(
+        &mut self,
+        target: Target,
+        limits: &HashMap<String, CleanupLimits>,
+        hosts: &dyn HostSource,
+        storage: &Arc<Storage>,
+    ) {
         // An entry that cannot be written as text is not compared.
         let entry = serde_json::to_string(&target.descriptor).unwrap_or_default(); // no-error-ok: it only decides when to log in again
         if self.entry != entry {
@@ -384,24 +421,28 @@ impl Site {
         }
         self.paused_until = None;
         let id = target.descriptor.id.clone();
-        let result = tokio::time::timeout(HOST_LIMIT, self.clean(target, hosts, storage)).await;
+        let result =
+            tokio::time::timeout(HOST_LIMIT, self.clean(target, limits, hosts, storage)).await;
         let error = match result {
             Ok(Ok(report)) => return self.succeeded(&id, report),
             Ok(Err(error)) => error,
             // Without a connection it was the login that took the time.
-            Err(_) if self.host.is_none() => LoginRefused(format!(
+            Err(_) if self.host.is_none() => LoginUnanswered(format!(
                 "the login took more than {} s",
                 HOST_LIMIT.as_secs()
             ))
             .into(),
             Err(_) => anyhow::anyhow!("not done within {} s", HOST_LIMIT.as_secs()),
         };
-        let login = error.is::<LoginRefused>();
+        let unanswered = error.is::<LoginUnanswered>();
+        let again = std::mem::replace(&mut self.unanswered, unanswered);
+        let login = error.is::<LoginRefused>() || (unanswered && again);
         if login {
             self.host = None;
             self.paused_until = Some(Instant::now() + LOGIN_PAUSE);
         }
-        if self.failing {
+        // The pause is news, also when the pass before it failed too.
+        if self.failing && !(login && again) {
             tracing::debug!(backend = %id, "still cannot clean up sandboxes: {error:#}");
         } else {
             let hours = LOGIN_PAUSE.as_secs() / 3600;
@@ -416,6 +457,7 @@ impl Site {
     }
 
     fn succeeded(&mut self, id: &str, report: CleanupReport) {
+        self.unanswered = false;
         if std::mem::take(&mut self.failing) {
             tracing::info!(backend = %id, "sandboxes are cleaned up again");
         }
@@ -435,6 +477,7 @@ impl Site {
     async fn clean(
         &mut self,
         target: Target,
+        limits: &HashMap<String, CleanupLimits>,
         hosts: &dyn HostSource,
         storage: &Arc<Storage>,
     ) -> anyhow::Result<CleanupReport> {
@@ -456,8 +499,7 @@ impl Site {
         let owner = Owner {
             storage,
             installation: &installation,
-            keep: target.keep,
-            idle: target.idle,
+            limits,
         };
         cleanup_pass(host.as_ref(), &owner, Utc::now()).await
     }

@@ -30,7 +30,8 @@ const MANAGED_BY: &str = "codemason";
 pub(super) const INSTALLATION_LABEL: &str = "codemason.dev/installation";
 /// The root session an object belongs to.
 pub(super) const SESSION_ANNOTATION: &str = "codemason.dev/session-id";
-const BACKEND_ANNOTATION: &str = "codemason.dev/backend-id";
+/// The configured backend that made an object.
+pub(super) const BACKEND_ANNOTATION: &str = "codemason.dev/backend-id";
 /// On the pod: the [`spec_hash`] it was made with.
 pub(super) const HASH_ANNOTATION: &str = "codemason.dev/spec-hash";
 /// On the volume: when the session ended.

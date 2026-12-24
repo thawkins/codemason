@@ -332,6 +332,7 @@ impl KubernetesBackend {
                 error @ (ClusterError::Config(_)
                 | ClusterError::Unreachable(_)
                 | ClusterError::Rejected(_)
+                | ClusterError::Changed
                 | ClusterError::Unclear(_)
                 | ClusterError::Busy(_)
                 | ClusterError::NotStarted(_)
@@ -489,6 +490,7 @@ fn run_failure(error: &ClusterError) -> BackendError {
         | ClusterError::Unreachable(_)
         | ClusterError::Denied(_)
         | ClusterError::Rejected(_)
+        | ClusterError::Changed
         | ClusterError::Busy(_)
         | ClusterError::NotStarted(_)
         | ClusterError::TooLong => error.to_string(),

@@ -12,12 +12,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone as _, Utc};
 use codemason_agent::backend::hosted::inventory::{
-    Owner, SandboxUse, delete_sandbox, list_sandboxes, stop_sandbox,
+    CleanupLimits, Owner, SandboxUse, delete_sandbox, list_sandboxes, stop_sandbox,
 };
 use codemason_agent::backend::hosted::janitor::{
     CleanupReport, HostSource, SandboxJanitor, cleanup_pass,
 };
-use codemason_agent::backend::hosted::{HostedSandbox, LoginRefused, SandboxHost, SandboxState};
+use codemason_agent::backend::hosted::{
+    HostedSandbox, LoginRefused, SandboxChanged, SandboxHost, SandboxState,
+};
 use codemason_agent::event::EventBus;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
@@ -35,12 +37,13 @@ fn day(day: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
 }
 
-/// A running sandbox of `session`, made on 1 December.
+/// A running sandbox of `session` and the backend `a`, made on 1 December.
 fn sandbox(session: &str) -> HostedSandbox {
     HostedSandbox {
         name: format!("sb-{session}"),
         installation: OURS.to_string(),
         session_id: session.to_string(),
+        backend_id: Some("a".to_string()),
         state: SandboxState::Running,
         has_container: true,
         created: Some(day(1)),
@@ -58,22 +61,28 @@ type Hook = Box<dyn Fn(&str) + Send + Sync>;
 struct Recorder {
     sandboxes: Mutex<Vec<HostedSandbox>>,
     changes: Mutex<Vec<String>>,
-    /// Changes that fail, such as `delete sb-one`, and whether with a refused
-    /// login.
-    failures: Mutex<HashMap<String, bool>>,
-    /// The error of every list, and whether it is a refused login.
-    unlisted: Mutex<Option<bool>>,
+    /// Changes that fail, such as `delete sb-one`.
+    failures: Mutex<HashMap<String, Failure>>,
+    /// The error of every list.
+    unlisted: Mutex<Option<Failure>>,
     hangs: bool,
     hook: Mutex<Option<Hook>>,
     /// Told of every list.
     passes: Option<mpsc::UnboundedSender<Instant>>,
 }
 
-fn failure(login: bool) -> anyhow::Error {
-    if login {
-        LoginRefused("no".to_string()).into()
-    } else {
-        anyhow::anyhow!("broken")
+#[derive(Clone, Copy)]
+enum Failure {
+    Broken,
+    Login,
+    Changed,
+}
+
+fn failure(failure: Failure) -> anyhow::Error {
+    match failure {
+        Failure::Broken => anyhow::anyhow!("broken"),
+        Failure::Login => LoginRefused("no".to_string()).into(),
+        Failure::Changed => SandboxChanged.into(),
     }
 }
 
@@ -100,8 +109,8 @@ impl Recorder {
             hook(&change);
         }
         self.changes.lock().push(change.clone());
-        if let Some(login) = self.failures.lock().get(&change) {
-            return Err(failure(*login));
+        if let Some(why) = self.failures.lock().get(&change) {
+            return Err(failure(*why));
         }
         let mut sandboxes = self.sandboxes.lock();
         let at = sandboxes.iter().position(|s| s.guard == sandbox.guard);
@@ -129,7 +138,7 @@ impl SandboxHost for Recorder {
         }
         let unlisted = *self.unlisted.lock();
         match unlisted {
-            Some(login) => Err(failure(login)),
+            Some(why) => Err(failure(why)),
             None => Ok(self.sandboxes.lock().clone()),
         }
     }
@@ -155,12 +164,17 @@ impl SandboxHost for Recorder {
     }
 }
 
-/// A database with the sessions `open` and `archived`; every other one is gone.
+/// A database with the sessions `open` and `archived`, from which `gone`, `a`,
+/// `b` and `c` were deleted. It never had another.
 fn storage() -> Arc<Storage> {
     let storage = Storage::open_in_memory().unwrap();
     storage.create_session("open", "/work").unwrap();
     storage.create_session("archived", "/work").unwrap();
     storage.archive_session("archived").unwrap();
+    for session in ["gone", "a", "b", "c"] {
+        storage.create_session(session, "/work").unwrap();
+        storage.delete_session(session).unwrap();
+    }
     Arc::new(storage)
 }
 
@@ -171,17 +185,21 @@ fn break_sessions(storage: &Storage) {
         .unwrap();
 }
 
-fn owner(storage: &Arc<Storage>, keep: Duration) -> Owner<'_> {
+/// The backend `a` keeps workspaces this long, and is the only one.
+fn keeping(keep: Duration) -> HashMap<String, CleanupLimits> {
+    HashMap::from([("a".to_string(), CleanupLimits { keep, idle: HOUR })])
+}
+
+fn owner<'a>(storage: &'a Arc<Storage>, limits: &'a HashMap<String, CleanupLimits>) -> Owner<'a> {
     Owner {
         storage,
         installation: OURS,
-        keep,
-        idle: HOUR,
+        limits,
     }
 }
 
 async fn pass(host: &Recorder, storage: &Arc<Storage>, now: DateTime<Utc>) -> CleanupReport {
-    cleanup_pass(host, &owner(storage, 7 * DAY), now)
+    cleanup_pass(host, &owner(storage, &keeping(7 * DAY)), now)
         .await
         .unwrap()
 }
@@ -196,7 +214,7 @@ async fn an_unreadable_database_deletes_nothing() {
     let host = Recorder::with(vec![ended, sandbox("open"), sandbox("archived")]);
     break_sessions(&storage);
     for keep in [Duration::ZERO, 7 * DAY] {
-        let result = cleanup_pass(&host, &owner(&storage, keep), day(24)).await;
+        let result = cleanup_pass(&host, &owner(&storage, &keeping(keep)), day(24)).await;
         assert!(result.is_err(), "{result:?}");
     }
     assert_eq!(host.changes(), [""; 0]);
@@ -212,7 +230,7 @@ async fn a_database_that_breaks_midway_ends_the_pass() {
     *host.hook.lock() = Some(Box::new(move |_| {
         once.call_once(|| break_sessions(&broken))
     }));
-    let result = cleanup_pass(&host, &owner(&storage, Duration::ZERO), day(24)).await;
+    let result = cleanup_pass(&host, &owner(&storage, &keeping(Duration::ZERO)), day(24)).await;
     assert!(result.is_err(), "{result:?}");
     assert_eq!(host.changes(), ["delete sb-a"]);
 }
@@ -236,7 +254,8 @@ async fn another_installation_is_never_touched() {
             ..sandbox("unlabelled")
         },
     ]);
-    let owner = owner(&storage, Duration::ZERO);
+    let limits = keeping(Duration::ZERO);
+    let owner = owner(&storage, &limits);
     let report = cleanup_pass(&host, &owner, day(24)).await.unwrap();
     assert_eq!(report, CleanupReport::default());
 
@@ -307,7 +326,12 @@ async fn an_archived_session_keeps_its_workspace() {
     let storage = storage();
     let host = Recorder::with(vec![sandbox("archived")]);
     pass(&host, &storage, day(1)).await;
-    let later = cleanup_pass(&host, &owner(&storage, Duration::ZERO), day(1) + 400 * DAY).await;
+    let later = cleanup_pass(
+        &host,
+        &owner(&storage, &keeping(Duration::ZERO)),
+        day(1) + 400 * DAY,
+    )
+    .await;
     assert_eq!(later.unwrap(), CleanupReport::default());
     assert_eq!(host.changes(), ["stop sb-archived"]);
 }
@@ -320,8 +344,8 @@ async fn an_ended_session_is_marked_then_deleted() {
     assert_eq!((first.stopped, first.deleted), (1, 0));
     assert_eq!(host.changes(), ["stop sb-gone", "mark sb-gone"]);
 
-    let row = list_sandboxes(&host, &owner(&storage, 7 * DAY), day(7)).await;
-    let delete_after = day(8);
+    let row = list_sandboxes(&host, &owner(&storage, &keeping(7 * DAY)), day(7)).await;
+    let delete_after = Some(day(8));
     assert_eq!(row.unwrap()[0].usage, SandboxUse::Ended { delete_after });
 
     pass(&host, &storage, day(7)).await;
@@ -336,13 +360,13 @@ async fn an_unmarked_ended_row_counts_from_now() {
     let storage = storage();
     let host = Recorder::with(vec![sandbox("gone")]);
     let use_with = async |keep: Duration| {
-        let rows = list_sandboxes(&host, &owner(&storage, keep), day(1)).await;
+        let rows = list_sandboxes(&host, &owner(&storage, &keeping(keep)), day(1)).await;
         rows.unwrap().remove(0).usage
     };
-    let delete_after = day(8);
+    let delete_after = Some(day(8));
     assert_eq!(use_with(7 * DAY).await, SandboxUse::Ended { delete_after });
     // More days than a date can hold is for ever, not a panic or the past.
-    let delete_after = DateTime::<Utc>::MAX_UTC;
+    let delete_after = Some(DateTime::<Utc>::MAX_UTC);
     let endless = SandboxUse::Ended { delete_after };
     assert_eq!(use_with(DAY * u32::MAX).await, endless);
 }
@@ -351,7 +375,7 @@ async fn an_unmarked_ended_row_counts_from_now() {
 async fn keep_zero_deletes_at_once() {
     let storage = storage();
     let host = Recorder::with(vec![sandbox("gone")]);
-    let report = cleanup_pass(&host, &owner(&storage, Duration::ZERO), day(1)).await;
+    let report = cleanup_pass(&host, &owner(&storage, &keeping(Duration::ZERO)), day(1)).await;
     assert_eq!(report.unwrap().deleted, 1);
     assert_eq!(host.changes(), ["delete sb-gone"]);
 }
@@ -368,7 +392,7 @@ async fn a_session_that_returns_keeps_its_workspace() {
             restored.create_session("b", "/work").unwrap();
         }
     }));
-    let report = cleanup_pass(&host, &owner(&storage, Duration::ZERO), day(1)).await;
+    let report = cleanup_pass(&host, &owner(&storage, &keeping(Duration::ZERO)), day(1)).await;
     assert_eq!(report.unwrap().deleted, 2);
     assert_eq!(host.changes(), ["delete sb-a", "delete sb-c"]);
 }
@@ -399,12 +423,12 @@ async fn the_mark_of_a_returned_session_is_removed() {
 #[tokio::test]
 async fn one_failure_does_not_stop_the_rest() {
     // A missing permission reads like a refused login, but lists still work.
-    for login in [false, true] {
+    for why in [Failure::Broken, Failure::Login] {
         let storage = storage();
         let host = Recorder::with(vec![sandbox("a"), sandbox("b")]);
-        let failing = ("delete sb-a".to_string(), login);
+        let failing = ("delete sb-a".to_string(), why);
         host.failures.lock().extend([failing]);
-        let report = cleanup_pass(&host, &owner(&storage, Duration::ZERO), day(1)).await;
+        let report = cleanup_pass(&host, &owner(&storage, &keeping(Duration::ZERO)), day(1)).await;
         let report = report.unwrap();
         assert_eq!(report.deleted, 1);
         assert_eq!(report.errors.len(), 1);
@@ -413,18 +437,88 @@ async fn one_failure_does_not_stop_the_rest() {
     }
 }
 
+/// Another process was faster, or the sandbox is in use again.
+#[tokio::test]
+async fn a_sandbox_that_changed_is_no_failure() {
+    let storage = storage();
+    let host = Recorder::with(vec![sandbox("a"), sandbox("b")]);
+    let changed = ("delete sb-a".to_string(), Failure::Changed);
+    host.failures.lock().extend([changed]);
+    let limits = keeping(Duration::ZERO);
+    let report = cleanup_pass(&host, &owner(&storage, &limits), day(1)).await;
+    let expected = CleanupReport {
+        deleted: 1,
+        ..CleanupReport::default()
+    };
+    assert_eq!(report.unwrap(), expected);
+    // A person who asked for it is told.
+    let rows = list_sandboxes(&host, &owner(&storage, &limits), day(1)).await;
+    let error = delete_sandbox(&host, &rows.unwrap()[0]).await.unwrap_err();
+    assert_eq!(error.to_string(), "it has changed since it was listed");
+}
+
+/// Neither a session row nor a record of its deletion: only a person may act.
+#[tokio::test]
+async fn the_sandbox_of_an_unknown_session_is_only_changed_by_hand() {
+    let storage = storage();
+    let marked = |session: &str, state: SandboxState| HostedSandbox {
+        ended_at: Some(day(1)),
+        state,
+        ..sandbox(session)
+    };
+    let host = Recorder::with(vec![
+        marked("x", SandboxState::Running),
+        marked("y", SandboxState::Stopped),
+        marked("z", SandboxState::Starting),
+    ]);
+    let limits = keeping(Duration::ZERO);
+    let owner = owner(&storage, &limits);
+    let report = cleanup_pass(&host, &owner, day(24)).await.unwrap();
+    assert_eq!(report, CleanupReport::default());
+    assert_eq!(host.changes(), [""; 0]);
+
+    let rows = list_sandboxes(&host, &owner, day(24)).await.unwrap();
+    assert!(rows.iter().all(|row| row.usage == SandboxUse::Unknown));
+    stop_sandbox(&host, &rows[0]).await.unwrap();
+    delete_sandbox(&host, &rows[1]).await.unwrap();
+    assert_eq!(host.changes(), ["stop sb-x", "delete sb-y"]);
+}
+
+/// Whatever became of the session, nobody says how long to wait.
+#[tokio::test]
+async fn a_sandbox_without_a_configured_backend_is_left_alone() {
+    let storage = storage();
+    for backend in [None, Some("b"), Some("A")] {
+        let all = ["open", "archived", "gone"].map(|session| HostedSandbox {
+            backend_id: backend.map(str::to_string),
+            state: SandboxState::Stopped,
+            ended_at: Some(day(1)),
+            ..sandbox(session)
+        });
+        let host = Recorder::with(all.to_vec());
+        let limits = keeping(Duration::ZERO);
+        let owner = owner(&storage, &limits);
+        let report = cleanup_pass(&host, &owner, day(24)).await.unwrap();
+        assert_eq!(report, CleanupReport::default());
+        assert_eq!(host.changes(), [""; 0], "{backend:?}");
+        let rows = list_sandboxes(&host, &owner, day(24)).await.unwrap();
+        let never = SandboxUse::Ended { delete_after: None };
+        assert_eq!(rows[2].usage, never);
+    }
+}
+
 /// A login that is refused in the middle is not sent again for every sandbox.
 #[tokio::test]
 async fn a_login_refused_midway_ends_the_pass() {
     let storage = storage();
     let host = Arc::new(Recorder::with(vec![sandbox("a"), sandbox("b")]));
-    let failing = ("delete sb-a".to_string(), true);
+    let failing = ("delete sb-a".to_string(), Failure::Login);
     host.failures.lock().extend([failing]);
     let refusing = Arc::downgrade(&host);
     *host.hook.lock() = Some(Box::new(move |_| {
-        *refusing.upgrade().unwrap().unlisted.lock() = Some(true);
+        *refusing.upgrade().unwrap().unlisted.lock() = Some(Failure::Login);
     }));
-    let error = cleanup_pass(&*host, &owner(&storage, Duration::ZERO), day(1)).await;
+    let error = cleanup_pass(&*host, &owner(&storage, &keeping(Duration::ZERO)), day(1)).await;
     assert!(error.unwrap_err().is::<LoginRefused>());
     assert_eq!(host.changes(), ["delete sb-a"]);
 }
@@ -458,7 +552,7 @@ impl HostSource for Hosts {
             std::future::pending::<()>().await;
         }
         if self.refused.lock().contains(id) {
-            return Err(failure(true));
+            return Err(failure(Failure::Login));
         }
         Ok(Arc::clone(&self.places[id]) as Arc<dyn SandboxHost>)
     }
@@ -477,7 +571,7 @@ fn config(entries: &[(&str, &str, u32)]) -> Arc<Config> {
     Arc::new(serde_json::from_value(json!({"backends": entries})).unwrap())
 }
 
-/// A sandbox of this database whose session is gone.
+/// A sandbox of this database whose session was deleted.
 fn ended_in(storage: &Storage) -> HostedSandbox {
     HostedSandbox {
         installation: storage.installation_id().unwrap(),
@@ -508,7 +602,11 @@ async fn minutes(minutes: u64) {
 #[tokio::test(start_paused = true)]
 async fn an_unreachable_host_does_not_hold_up_another() {
     let storage = storage();
-    let good = Arc::new(Recorder::with(vec![ended_in(&storage)]));
+    let ended = HostedSandbox {
+        backend_id: Some("b".to_string()),
+        ..ended_in(&storage)
+    };
+    let good = Arc::new(Recorder::with(vec![ended.clone()]));
     let hosts = Arc::new(Hosts {
         places: HashMap::from([
             (
@@ -527,7 +625,7 @@ async fn an_unreachable_host_does_not_hold_up_another() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(good.changes(), ["delete sb-gone"]);
     // The first one is given up, so the next pass comes.
-    good.sandboxes.lock().push(ended_in(&storage));
+    good.sandboxes.lock().push(ended);
     minutes(7).await;
     assert_eq!(good.changes().len(), 2);
 }
@@ -561,11 +659,17 @@ async fn the_loop_reads_the_config_at_each_pass() {
     assert_eq!(host.changes().len(), 3, "the loop ended with its handle");
 }
 
-/// Two entries for one place are one visit, with the more careful limits.
+/// Two entries for one place are one visit, and each keeps its own limits.
 #[tokio::test(start_paused = true)]
 async fn one_place_is_visited_once() {
     let storage = storage();
-    let host = Arc::new(Recorder::with(vec![ended_in(&storage)]));
+    let of_b = HostedSandbox {
+        name: "sb-b".to_string(),
+        guard: "guard-b".to_string(),
+        backend_id: Some("b".to_string()),
+        ..ended_in(&storage)
+    };
+    let host = Arc::new(Recorder::with(vec![ended_in(&storage), of_b]));
     let hosts = Arc::new(Hosts {
         places: HashMap::from([
             ("a".to_string(), Arc::clone(&host)),
@@ -577,7 +681,7 @@ async fn one_place_is_visited_once() {
     let (_janitor, _) = start(entries, &storage, &hosts);
     minutes(1).await;
     assert_eq!(*hosts.connections.lock(), ["a"]);
-    assert_eq!(host.changes(), ["stop sb-gone", "mark sb-gone"]);
+    assert_eq!(host.changes(), ["delete sb-gone", "stop sb-b", "mark sb-b"]);
 }
 
 /// An entry given only as `execution_backend` has sandboxes too.
@@ -600,10 +704,11 @@ async fn the_selected_backend_is_covered() {
 }
 
 /// A login program may open a browser, so a login that failed is not tried at
-/// every pass. A changed entry is a new attempt.
+/// every pass. One that does not end gets a second attempt, once. A changed
+/// entry is a new start.
 #[tokio::test(start_paused = true)]
 async fn a_refused_login_is_not_repeated_at_every_pass() {
-    for waits in [false, true] {
+    for (waits, attempts) in [(false, [1, 2, 3]), (true, [2, 4, 5])] {
         let storage = storage();
         let host = Arc::new(Recorder::default());
         let hosts = Arc::new(Hosts {
@@ -614,12 +719,24 @@ async fn a_refused_login_is_not_repeated_at_every_pass() {
         });
         let (_janitor, live) = start(config(&[("a", "one", 7)]), &storage, &hosts);
         minutes(5 * 60).await;
-        assert_eq!(hosts.connections.lock().len(), 1, "waits: {waits}");
+        assert_eq!(
+            hosts.connections.lock().len(),
+            attempts[0],
+            "waits: {waits}"
+        );
         *live.lock() = config(&[("a", "one", 6)]);
-        minutes(7).await;
-        assert_eq!(hosts.connections.lock().len(), 2, "waits: {waits}");
+        minutes(20).await;
+        assert_eq!(
+            hosts.connections.lock().len(),
+            attempts[1],
+            "waits: {waits}"
+        );
         minutes(7 * 60).await;
-        assert_eq!(hosts.connections.lock().len(), 3, "waits: {waits}");
+        assert_eq!(
+            hosts.connections.lock().len(),
+            attempts[2],
+            "waits: {waits}"
+        );
     }
 }
 
@@ -629,7 +746,7 @@ async fn a_login_that_runs_out_is_made_anew_later() {
     let storage = storage();
     let (passes, mut seen) = mpsc::unbounded_channel();
     let host = Arc::new(Recorder {
-        unlisted: Mutex::new(Some(true)),
+        unlisted: Mutex::new(Some(Failure::Login)),
         passes: Some(passes),
         ..Recorder::default()
     });

@@ -68,6 +68,8 @@ mod test_cron_storage_round_trip;
 mod test_dead_tables_dropped;
 #[path = "test_delete_messages_by_id.rs"]
 mod test_delete_messages_by_id;
+#[path = "test_deleted_sessions.rs"]
+mod test_deleted_sessions;
 #[path = "test_discovered_models.rs"]
 mod test_discovered_models;
 #[path = "test_drift_checks.rs"]

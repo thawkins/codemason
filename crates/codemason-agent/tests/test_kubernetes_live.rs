@@ -6,12 +6,13 @@
 //! `kind-`, and work in a namespace of their own that is deleted at the end,
 //! also when the test fails. They need `kubectl` for that namespace.
 
+use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use codemason_agent::backend::hosted::inventory::Owner;
+use codemason_agent::backend::hosted::inventory::{CleanupLimits, Owner};
 use codemason_agent::backend::hosted::janitor::{CleanupReport, cleanup_pass};
 use codemason_agent::backend::hosted::{connect_host, object_name};
 use codemason_agent::backend::kubernetes::{
@@ -410,12 +411,16 @@ async fn live_objects() {
     assert!(matches!(refused, Err(ClusterError::Rejected(_))));
     let refused = mark(&claim_uid, Some(&old_version), None).await;
     eprintln!("mark, old version: {refused:?}");
-    assert!(matches!(refused, Err(ClusterError::Rejected(_))));
+    assert_eq!(refused, Err(ClusterError::Changed));
     let refused = cluster
         .delete_volume(&name, &claim_uid, Some(&old_version))
         .await;
     eprintln!("delete, old version: {refused:?}");
-    assert!(matches!(refused, Err(ClusterError::Rejected(_))));
+    assert_eq!(refused, Err(ClusterError::Changed));
+    let gone = cluster
+        .set_ended_at("nothing", &claim_uid, None, None)
+        .await;
+    assert_eq!(gone, Err(ClusterError::Changed));
     assert_eq!(ended_at().await, Some(mark_text));
     mark(&claim_uid, None, None).await.unwrap();
     assert_eq!(ended_at().await, None);
@@ -741,7 +746,8 @@ async fn live_session() {
 }
 
 /// Spec 7.7 with `keep_workspace_days` 0: what one pass leaves of an open, an
-/// archived and a deleted session, and of another installation.
+/// archived, a deleted and an unknown session, of a backend that is not
+/// configured, and of another installation.
 #[tokio::test]
 #[ignore = "needs a kind cluster"]
 async fn live_cleanup() {
@@ -753,15 +759,17 @@ async fn live_cleanup() {
     let ours = storage.installation_id().unwrap();
     let cluster = namespace.client().await;
     let sandboxes = [
-        (ours.as_str(), "open"),
-        (&ours, "archived"),
-        (&ours, "deleted"),
-        ("another", "deleted"),
+        (ours.as_str(), "dev", "open"),
+        (&ours, "dev", "archived"),
+        (&ours, "dev", "deleted"),
+        (&ours, "dev", "unknown"),
+        (&ours, "removed", "deleted"),
+        ("another", "dev", "deleted"),
     ];
-    for (installation, session) in sandboxes {
+    for (installation, backend, session) in sandboxes {
         let spec = SandboxSpec {
             installation: installation.to_string(),
-            backend_id: "dev".to_string(),
+            backend_id: backend.to_string(),
             session_id: session.to_string(),
             image: IMAGE.to_string(),
             workspace: "/projects".to_string(),
@@ -771,8 +779,8 @@ async fn live_cleanup() {
         cluster.create_volume(&volume(&spec)).await.unwrap();
         cluster.create_pod(&sandbox_pod(&spec)).await.unwrap();
     }
-    for (installation, session) in sandboxes {
-        let name = object_name(installation, "dev", session);
+    for (installation, backend, session) in sandboxes {
+        let name = object_name(installation, backend, session);
         wait_for(&*cluster, &name, "Running").await;
     }
     storage.archive_session("archived").unwrap();
@@ -788,11 +796,14 @@ async fn live_cleanup() {
         .await
         .unwrap();
     let storage = Arc::new(storage);
+    let limits = CleanupLimits {
+        keep: Duration::ZERO,
+        idle: Duration::from_hours(1),
+    };
     let owner = Owner {
         storage: &storage,
         installation: &ours,
-        keep: Duration::ZERO,
-        idle: Duration::from_secs(3600),
+        limits: &HashMap::from([("dev".to_string(), limits)]),
     };
     let report = cleanup_pass(&*host, &owner, chrono::Utc::now())
         .await
@@ -808,8 +819,8 @@ async fn live_cleanup() {
     // Pod and volume, once the cluster has removed what it was told to.
     let left = async || {
         let mut left = Vec::new();
-        for (installation, session) in sandboxes {
-            let name = object_name(installation, "dev", session);
+        for (installation, backend, session) in sandboxes {
+            let name = object_name(installation, backend, session);
             let pod = cluster.pod(&name).await.unwrap();
             let volume = cluster.volume(&name).await.unwrap();
             let kept = volume.as_ref().is_some_and(|volume| {
@@ -830,6 +841,8 @@ async fn live_cleanup() {
         all,
         (false, true, false, true),
         (false, false, false, false),
+        all,
+        all,
         all,
     ];
     let deadline = Instant::now() + START_LIMIT;

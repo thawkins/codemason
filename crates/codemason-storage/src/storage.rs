@@ -163,7 +163,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// them stored: its `automation_runs` table, and the sessions of those runs.
 /// `tests/test_scheduled_migration.rs` holds a version-28 database to that, and
 /// to keeping every other session.
-pub const SCHEMA_VERSION: u32 = 29;
+///
+/// Version 30 adds the `deleted_sessions` table, the ids of deleted sessions. A
+/// version-29 database takes the fast path and would never create it, and then
+/// no session could be deleted. `tests/test_deleted_sessions.rs` holds a
+/// version-29 database to the repair.
+pub const SCHEMA_VERSION: u32 = 30;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1115,6 +1120,17 @@ const SCHEMA_DDL: &str = "
             CREATE INDEX IF NOT EXISTS idx_drift_checks_session
             ON drift_checks(session_id, id);
 
+            -- The sessions deleted from this database (spec k8sspec 7.7).
+            -- Their files on other systems are deleted on this record alone:
+            -- an id that is merely not in `sessions` may belong to a session
+            -- of the database this one was copied or restored from. Rows are
+            -- never removed: a host can be out of reach for any time, and one
+            -- row is about 100 bytes.
+            CREATE TABLE IF NOT EXISTS deleted_sessions (
+            id TEXT PRIMARY KEY,
+            deleted_at TEXT NOT NULL
+            ) WITHOUT ROWID;
+
             -- Agent cron system (spec agentchron): scheduled agent runs.
             -- Stores one-shot and repeating events with their schedule
             -- definition, enabled flag, and computed next-due timestamp.
@@ -1985,9 +2001,9 @@ fn remove_old_automation_data(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the sessions `ids` with everything stored for them, inside the
-/// caller's transaction; see [`Storage::delete_session`]. Their descendants are
-/// not looked up, so `ids` must name them too.
+/// Deletes the sessions `ids` with everything stored for them and records that
+/// it did, inside the caller's transaction; see [`Storage::delete_session`].
+/// Their descendants are not looked up, so `ids` must name them too.
 ///
 /// Each table is cleared with one statement for all sessions, because every
 /// `DELETE FROM sessions` is slow after search index entries were deleted: its
@@ -1999,6 +2015,12 @@ fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
         return Ok(());
     }
     let ids = serde_json::to_string(ids)?;
+    // `session_presence` reads it. An id can have been deleted before.
+    tx.execute(
+        "INSERT OR REPLACE INTO deleted_sessions (id, deleted_at) \
+         SELECT value, ?2 FROM json_each(?1)",
+        params![ids, Utc::now().to_rfc3339()],
+    )?;
     // Same cascade as `delete_messages`: the index entries, whose rowids only the
     // keys know, then the keys, then the messages.
     tx.execute(
@@ -3094,8 +3116,9 @@ impl Storage {
     /// Permanently deletes a session and all its descendants (SESSIONMENU
     /// FR-13): their messages and search index entries, run cost summaries,
     /// background task rows and todos, then the session rows. Memories and
-    /// initiatives are project knowledge and are kept. One transaction, so a
-    /// failure deletes nothing.
+    /// initiatives are project knowledge and are kept. The ids stay on record as
+    /// [`SessionPresence::Deleted`]. One transaction, so a failure deletes and
+    /// records nothing.
     ///
     /// # Returns
     ///
@@ -3130,11 +3153,12 @@ impl Storage {
         Ok(ids)
     }
 
-    /// Whether each session of `ids` is stored, and archived.
+    /// What this database knows of each session of `ids`.
     ///
     /// Files on other systems are deleted once their session is
-    /// [`Missing`](SessionPresence::Missing), so a failure to look is always an
-    /// error and never an answer.
+    /// [`Deleted`](SessionPresence::Deleted), so a failure to look is always an
+    /// error and never an answer. A session that is stored counts, whatever the
+    /// record of deleted sessions says.
     ///
     /// # Returns
     ///
@@ -3148,14 +3172,16 @@ impl Storage {
         // One JSON array, so the number of ids has no limit.
         let wanted = serde_json::to_string(ids)?;
         let mut stmt = conn.prepare_cached(
-            "SELECT w.value, s.id IS NOT NULL, s.archived_at IS NOT NULL \
-             FROM json_each(?1) w LEFT JOIN sessions s ON s.id = w.value",
+            "SELECT w.value, s.id IS NOT NULL, s.archived_at IS NOT NULL, d.id IS NOT NULL \
+             FROM json_each(?1) w LEFT JOIN sessions s ON s.id = w.value \
+             LEFT JOIN deleted_sessions d ON d.id = w.value",
         )?;
         let rows = stmt.query_map(params![wanted], |row| {
-            let presence = match (row.get(1)?, row.get(2)?) {
-                (false, _) => SessionPresence::Missing,
-                (true, true) => SessionPresence::Archived,
-                (true, false) => SessionPresence::Open,
+            let presence = match (row.get(1)?, row.get(2)?, row.get(3)?) {
+                (true, true, _) => SessionPresence::Archived,
+                (true, false, _) => SessionPresence::Open,
+                (false, _, true) => SessionPresence::Deleted,
+                (false, _, false) => SessionPresence::Unknown,
             };
             Ok((row.get(0)?, presence))
         })?;
@@ -10200,8 +10226,11 @@ pub enum SessionPresence {
     Open,
     /// It is stored and archived, so it can be restored.
     Archived,
-    /// It is not stored.
-    Missing,
+    /// It was deleted from this database.
+    Deleted,
+    /// This database never had it, or an older codemason deleted it. A copy or a
+    /// restored backup does not have the sessions made after it.
+    Unknown,
 }
 
 /// What created a session (spec MULTISESSION).

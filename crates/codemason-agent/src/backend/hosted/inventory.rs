@@ -21,11 +21,15 @@ pub enum SandboxUse {
     Open,
     /// The session is archived and can be restored.
     Archived,
-    /// The session is gone.
+    /// The session was deleted here.
     Ended {
-        /// When the workspace may be deleted.
-        delete_after: DateTime<Utc>,
+        /// When the workspace may be deleted; `None` for never, because the
+        /// backend that made it is not configured.
+        delete_after: Option<DateTime<Utc>>,
     },
+    /// This database never had the session, for example because it was copied or
+    /// restored from a backup. Only a person may change the sandbox.
+    Unknown,
     /// Another codemason installation made it. It is only shown.
     OtherInstallation,
 }
@@ -39,6 +43,15 @@ pub struct SandboxRow {
     pub usage: SandboxUse,
 }
 
+/// What a configured backend says about the cleanup of its sandboxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CleanupLimits {
+    /// How long a workspace is kept after its session ended.
+    pub keep: Duration,
+    /// How long a container may take to run at all.
+    pub idle: Duration,
+}
+
 /// Whose sandboxes are looked after, and for how long.
 #[derive(Clone, Copy)]
 pub struct Owner<'a> {
@@ -46,10 +59,17 @@ pub struct Owner<'a> {
     pub storage: &'a Arc<Storage>,
     /// The installation id of that database.
     pub installation: &'a str,
-    /// How long a workspace is kept after its session ended.
-    pub keep: Duration,
-    /// How long a container may take to run at all.
-    pub idle: Duration,
+    /// The limits of every configured backend, by its id. They hold for the
+    /// sandboxes that name it, on whichever host those are.
+    pub limits: &'a HashMap<String, CleanupLimits>,
+}
+
+impl Owner<'_> {
+    /// The limits for `sandbox`; `None` when its backend is not configured or it
+    /// names none. A cleanup leaves it alone then.
+    pub(super) fn limits_of(&self, sandbox: &HostedSandbox) -> Option<CleanupLimits> {
+        self.limits.get(sandbox.backend_id.as_ref()?).copied()
+    }
 }
 
 /// Every sandbox on `host`, of every installation, with its use at `now`.
@@ -63,7 +83,7 @@ pub async fn list_sandboxes(
     now: DateTime<Utc>,
 ) -> anyhow::Result<Vec<SandboxRow>> {
     // Before the sessions: a session is stored before it gets a sandbox, so
-    // that of every sandbox listed here is stored by now.
+    // that none made in between shows as unknown.
     let sandboxes = host.list().await?;
     let ids = sandboxes
         .iter()
@@ -78,9 +98,12 @@ pub async fn list_sandboxes(
                 match presence_of(&sessions, &sandbox)? {
                     SessionPresence::Open => SandboxUse::Open,
                     SessionPresence::Archived => SandboxUse::Archived,
-                    SessionPresence::Missing => SandboxUse::Ended {
-                        delete_after: later(sandbox.ended_at.unwrap_or(now), owner.keep),
+                    SessionPresence::Deleted => SandboxUse::Ended {
+                        delete_after: owner
+                            .limits_of(&sandbox)
+                            .map(|limits| later(sandbox.ended_at.unwrap_or(now), limits.keep)),
                     },
+                    SessionPresence::Unknown => SandboxUse::Unknown,
                 }
             } else {
                 SandboxUse::OtherInstallation
@@ -122,7 +145,10 @@ pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow:
 
 fn refuse_others(row: &SandboxRow) -> anyhow::Result<()> {
     match row.usage {
-        SandboxUse::Open | SandboxUse::Archived | SandboxUse::Ended { .. } => Ok(()),
+        SandboxUse::Open
+        | SandboxUse::Archived
+        | SandboxUse::Ended { .. }
+        | SandboxUse::Unknown => Ok(()),
         SandboxUse::OtherInstallation => anyhow::bail!(
             "sandbox `{}` belongs to another codemason installation",
             row.sandbox.name
@@ -144,7 +170,7 @@ pub(super) async fn session_presence(
 }
 
 /// The session of `sandbox` in `sessions`. No answer is an error, never a
-/// session that ended.
+/// session that was deleted.
 pub(super) fn presence_of(
     sessions: &HashMap<String, SessionPresence>,
     sandbox: &HostedSandbox,

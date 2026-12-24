@@ -40,6 +40,9 @@ pub struct HostedSandbox {
     pub installation: String,
     /// The root session it belongs to.
     pub session_id: String,
+    /// The configured backend that made it, whose limits apply to it; `None`
+    /// when it does not say.
+    pub backend_id: Option<String>,
     /// How far its container is.
     pub state: SandboxState,
     /// Whether there is a container to stop. False once only a workspace is
@@ -48,7 +51,8 @@ pub struct HostedSandbox {
     /// When the container was made, or without one the workspace. A workspace
     /// can be much older than the container that starts on it.
     pub created: Option<DateTime<Utc>>,
-    /// When a cleanup first saw that the session had ended.
+    /// When a cleanup first saw that the session had been deleted. `None` also
+    /// for a record that cannot be right, because the workspace is newer.
     pub ended_at: Option<DateTime<Utc>>,
     /// The size of the workspace; `None` when there is none or it is unknown.
     pub workspace_size: Option<String>,
@@ -74,19 +78,21 @@ pub trait SandboxHost: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`LoginRefused`] when the login failed, here and below.
+    /// Returns [`LoginRefused`] or [`LoginUnanswered`] when the login failed,
+    /// here and below.
     async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>>;
 
     /// Ends the container and keeps the workspace.
     async fn stop(&self, sandbox: &HostedSandbox) -> anyhow::Result<()>;
 
-    /// Removes the container and the workspace. Fails when the workspace has
-    /// changed since it was listed, because it may be in use again.
+    /// Removes the container and the workspace. Fails with [`SandboxChanged`]
+    /// when the workspace has changed since it was listed, because it may be in
+    /// use again.
     async fn delete(&self, sandbox: &HostedSandbox) -> anyhow::Result<()>;
 
     /// Records when the session ended, or removes that record. Does nothing when
-    /// there is no workspace. Fails when the workspace has changed since it was
-    /// listed.
+    /// there is no workspace. Fails with [`SandboxChanged`] when the workspace has
+    /// changed since it was listed.
     async fn set_ended_at(
         &self,
         sandbox: &HostedSandbox,
@@ -94,11 +100,22 @@ pub trait SandboxHost: Send + Sync {
     ) -> anyhow::Result<()>;
 }
 
-/// The host refused the login or a permission, or the login did not end. The
-/// cleanup does not try again soon, because each attempt may open a browser.
+/// The host refused the login or a permission. The cleanup does not try again
+/// soon, because each attempt may open a browser.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct LoginRefused(pub String);
+
+/// No answer in time where a login may have waited for the user. The host may
+/// also just be slow, so the cleanup takes only two in a row for a failed login.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct LoginUnanswered(pub String);
+
+/// The sandbox is gone or in use again, so nothing was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("it has changed since it was listed")]
+pub struct SandboxChanged;
 
 /// How one kind of host is found and reached.
 #[async_trait]
@@ -131,8 +148,8 @@ fn host_access(descriptor: &BackendConfig) -> Option<&'static dyn HostAccess> {
 ///
 /// # Errors
 ///
-/// Returns [`LoginRefused`] when the login failed, and another error when
-/// `descriptor` has no such system or cannot be used.
+/// Returns [`LoginRefused`] or [`LoginUnanswered`] when the login failed, and
+/// another error when `descriptor` has no such system or cannot be used.
 pub async fn connect_host(
     descriptor: &BackendConfig,
     resolver: &dyn SecretResolver,

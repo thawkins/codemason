@@ -321,12 +321,12 @@ impl ClusterApi for FakeCluster {
         let mut state = self.state.lock();
         state.enter("set_ended_at", name)?;
         let Some(claim) = state.volumes.get_mut(name) else {
-            return Err(ClusterError::Rejected(format!("`{name}` not found")));
+            return Err(ClusterError::Changed);
         };
+        refuse_changed(claim, version)?;
         if claim.metadata.uid.as_deref() != Some(uid) {
             return Err(ClusterError::Rejected(format!("`{name}` has another UID")));
         }
-        refuse_changed(claim, version)?;
         let changed = claim.resource_version().and_then(|old| old.parse().ok());
         claim.metadata.resource_version = Some((changed.unwrap_or(0) + 1).to_string());
         let annotations = claim.annotations_mut();
@@ -419,8 +419,7 @@ fn refuse_changed(
     version: Option<&str>,
 ) -> Result<(), ClusterError> {
     if version.is_some() && claim.metadata.resource_version.as_deref() != version {
-        let name = claim.name_any();
-        return Err(ClusterError::Rejected(format!("`{name}` has changed")));
+        return Err(ClusterError::Changed);
     }
     Ok(())
 }

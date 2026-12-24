@@ -16,10 +16,15 @@ use serde::{Deserialize, Serialize};
 use codemason_config::{BackendConfig, KubernetesBackendConfig};
 
 use super::api::{ClusterApi, ClusterError, client_config, connect};
-use super::manifest::{ENDED_AT_ANNOTATION, INSTALLATION_LABEL, SESSION_ANNOTATION, selector};
+use super::manifest::{
+    BACKEND_ANNOTATION, ENDED_AT_ANNOTATION, INSTALLATION_LABEL, SESSION_ANNOTATION, selector,
+};
 use super::start::{Progress, has_run, progress};
 use crate::backend::SecretResolver;
-use crate::backend::hosted::{HostAccess, HostedSandbox, LoginRefused, SandboxHost, SandboxState};
+use crate::backend::hosted::{
+    HostAccess, HostedSandbox, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost,
+    SandboxState,
+};
 
 /// Finds and reaches clusters for the code all kinds of host share.
 pub(in crate::backend) struct KubernetesAccess;
@@ -56,13 +61,14 @@ impl HostAccess for KubernetesAccess {
     }
 }
 
-/// `error` as [`LoginRefused`] when the login may be its cause. With
-/// `login_program`, that includes no answer in time: the program may have waited
+/// `error` as the errors that all hosts share, where one fits. No answer in time
+/// is a matter of the login only with a `login_program`, which may have waited
 /// for the user.
 fn host_error(error: ClusterError, login_program: bool) -> anyhow::Error {
-    let login = match &error {
-        ClusterError::Denied(_) => true,
-        ClusterError::Timeout(_) => login_program,
+    match &error {
+        ClusterError::Denied(_) => LoginRefused(error.to_string()).into(),
+        ClusterError::Timeout(_) if login_program => LoginUnanswered(error.to_string()).into(),
+        ClusterError::Changed => SandboxChanged.into(),
         ClusterError::Config(_)
         | ClusterError::Unreachable(_)
         | ClusterError::Rejected(_)
@@ -70,12 +76,8 @@ fn host_error(error: ClusterError, login_program: bool) -> anyhow::Error {
         | ClusterError::Busy(_)
         | ClusterError::NotStarted(_)
         | ClusterError::TooLong
-        | ClusterError::OutcomeUnknown(_) => false,
-    };
-    if login {
-        LoginRefused(error.to_string()).into()
-    } else {
-        error.into()
+        | ClusterError::OutcomeUnknown(_)
+        | ClusterError::Timeout(_) => error.into(),
     }
 }
 
@@ -184,21 +186,32 @@ impl SandboxHost for KubernetesHost {
     }
 }
 
-/// Name, installation and session: what a pod and a volume of one sandbox share.
-type Key = (String, String, String);
+/// What a pod and a volume of one sandbox share.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    name: String,
+    installation: String,
+    session: String,
+    /// `None` when the object does not say.
+    backend: Option<String>,
+}
 
 /// Whose sandbox an object is; `None`, and logged, when it does not say.
 fn key(metadata: &ObjectMeta) -> Option<Key> {
     let name = metadata.name.clone()?;
     let value = |map: &Option<BTreeMap<String, String>>, key: &str| map.as_ref()?.get(key).cloned();
-    let session = value(&metadata.annotations, SESSION_ANNOTATION)
-        .filter(|session| !session.trim().is_empty());
-    let Some(session) = session else {
+    let id = |key| value(&metadata.annotations, key).filter(|id| !id.trim().is_empty());
+    let Some(session) = id(SESSION_ANNOTATION) else {
         tracing::debug!(object = %name, "names no session; left alone");
         return None;
     };
     let installation = value(&metadata.labels, INSTALLATION_LABEL).unwrap_or_default();
-    Some((name, installation, session))
+    Some(Key {
+        name,
+        installation,
+        session,
+        backend: id(BACKEND_ANNOTATION),
+    })
 }
 
 /// The two halves of a sandbox.
@@ -242,6 +255,12 @@ fn joined(
         let annotations = volume.metadata.annotations.as_ref();
         let mark = annotations.and_then(|all| all.get(ENDED_AT_ANNOTATION));
         let ended_at = mark.map(|at| at.parse::<DateTime<Utc>>()).transpose();
+        // One from before the volume was made comes from a clock that was
+        // behind, and does not tell when the session ended.
+        let made = volume.metadata.creation_timestamp.as_ref();
+        let ended_at = ended_at.map(|mark| {
+            mark.filter(|at| made.is_none_or(|made| at.timestamp() >= made.0.as_second()))
+        });
         let ids = (
             volume.metadata.uid.clone(),
             volume.metadata.resource_version.clone(),
@@ -258,7 +277,7 @@ fn joined(
         }
     }
     for key in &unreadable {
-        tracing::warn!(object = %key.0, "a sandbox cannot be read; left alone");
+        tracing::warn!(object = %key.name, "a sandbox cannot be read; left alone");
         found.remove(key);
     }
     found
@@ -267,7 +286,7 @@ fn joined(
         .collect()
 }
 
-fn sandbox((name, installation, session_id): Key, parts: Parts) -> anyhow::Result<HostedSandbox> {
+fn sandbox(key: Key, parts: Parts) -> anyhow::Result<HostedSandbox> {
     let (pod_uid, pod) = parts.pod.unzip();
     let (volume_guard, volume) = parts.volume.unzip();
     // The pod's own age tells whether it is still starting.
@@ -284,9 +303,10 @@ fn sandbox((name, installation, session_id): Key, parts: Parts) -> anyhow::Resul
         .and_then(|requests| requests.get("storage"))
         .map(|size| size.0.clone());
     Ok(HostedSandbox {
-        name,
-        installation,
-        session_id,
+        name: key.name,
+        installation: key.installation,
+        session_id: key.session,
+        backend_id: key.backend,
         state: pod.as_ref().map_or(SandboxState::Stopped, state),
         has_container: pod.is_some(),
         created,

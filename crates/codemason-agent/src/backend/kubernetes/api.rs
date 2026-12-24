@@ -92,6 +92,9 @@ pub enum ClusterError {
     /// The cluster answered with another error.
     #[error("the cluster rejected the request: {0}")]
     Rejected(String),
+    /// The object is gone or no longer as it was read, so nothing was done.
+    #[error("the object has changed since it was read")]
+    Changed,
     /// A server error, or an answer that cannot be read. The cluster may have
     /// done what was asked.
     #[error("the cluster gave no clear answer: {0}")]
@@ -184,8 +187,8 @@ pub trait ClusterApi: Send + Sync {
     async fn create_volume(&self, volume: &PersistentVolumeClaim) -> Result<(), ClusterError>;
 
     /// Sets the time the session of the volume called `name` ended, or removes
-    /// it. Fails when its UID is not `uid`, or when a `version` is given and is
-    /// not its resource version.
+    /// it. Fails when its UID is not `uid`, and with [`ClusterError::Changed`]
+    /// when it is gone or a `version` is given and is not its resource version.
     async fn set_ended_at(
         &self,
         name: &str,
@@ -195,7 +198,8 @@ pub trait ClusterApi: Send + Sync {
     ) -> Result<(), ClusterError>;
 
     /// Deletes a volume claim, under the rules of [`ClusterApi::delete_pod`].
-    /// Fails when a `version` is given and is not its resource version.
+    /// Fails with [`ClusterError::Changed`] when a `version` is given and is not
+    /// its resource version.
     async fn delete_volume(
         &self,
         name: &str,
@@ -419,10 +423,17 @@ impl KubeCluster {
                 // Most likely another object has the name now. Look, because a
                 // conflict can have other causes.
                 let current = request(api.get_opt(name)).await?;
-                if current.is_some_and(|object| object.meta().uid.as_deref() == Some(uid)) {
-                    return Err(api_error(&status));
+                let current = current.filter(|now| now.meta().uid.as_deref() == Some(uid));
+                match current {
+                    None => Ok(()),
+                    Some(now)
+                        if version.is_some()
+                            && now.meta().resource_version.as_deref() != version =>
+                    {
+                        Err(ClusterError::Changed)
+                    }
+                    Some(_) => Err(api_error(&status)),
                 }
-                Ok(())
             }
             Err(error) => Err(request_error(&error)),
         }
@@ -585,9 +596,13 @@ impl ClusterApi for KubeCluster {
         }
         let patch = serde_json::json!({"metadata": metadata});
         let api = self.api::<PersistentVolumeClaim>();
-        request(api.patch(name, &PatchParams::default(), &Patch::Merge(patch)))
-            .await
-            .map(drop)
+        match limited(api.patch(name, &PatchParams::default(), &Patch::Merge(patch))).await? {
+            Ok(_) => Ok(()),
+            Err(kube::Error::Api(status)) if matches!(status.code, 404 | 409) => {
+                Err(ClusterError::Changed)
+            }
+            Err(error) => Err(request_error(&error)),
+        }
     }
 
     async fn delete_volume(

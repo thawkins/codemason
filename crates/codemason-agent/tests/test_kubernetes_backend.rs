@@ -1,14 +1,18 @@
 //! `KubernetesBackend` on the in-memory cluster (spec `k8sspec` sections 7.4 to
 //! 7.6, 9 and 10). Waits run on paused time.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use codemason_agent::backend::hosted::inventory::{Owner, SandboxUse, list_sandboxes};
+use codemason_agent::backend::hosted::inventory::{
+    CleanupLimits, Owner, SandboxUse, list_sandboxes,
+};
 use codemason_agent::backend::hosted::janitor::cleanup_pass;
 use codemason_agent::backend::hosted::{
-    HostedSandbox, LoginRefused, SandboxHost, SandboxState, object_name,
+    HostedSandbox, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState,
+    object_name,
 };
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
 use codemason_agent::backend::kubernetes::{
@@ -1549,13 +1553,25 @@ async fn hosted(cluster: &Arc<FakeCluster>, session: &str) -> Option<HostedSandb
     all.into_iter().find(|found| found.session_id == session)
 }
 
-/// Runs one pass for the sessions of [`storage`], keeping workspaces `days`.
-async fn clean(cluster: &Arc<FakeCluster>, days: u64) -> anyhow::Result<usize> {
-    let owner = Owner {
-        storage: &storage(),
-        installation: "inst-1",
+/// The backend `dev` keeps workspaces `days`.
+fn keeping(days: u64) -> HashMap<String, CleanupLimits> {
+    let limits = CleanupLimits {
         keep: Duration::from_secs(days * 86_400),
-        idle: Duration::from_secs(3600),
+        idle: Duration::from_hours(1),
+    };
+    HashMap::from([("dev".to_string(), limits)])
+}
+
+/// Runs one pass for the sessions of [`storage`], from which `gone` was deleted,
+/// keeping workspaces `days`.
+async fn clean(cluster: &Arc<FakeCluster>, days: u64) -> anyhow::Result<usize> {
+    let storage = storage();
+    storage.create_session("gone", "/work").unwrap();
+    storage.delete_session("gone").unwrap();
+    let owner = Owner {
+        storage: &storage,
+        installation: "inst-1",
+        limits: &keeping(days),
     };
     let report = cleanup_pass(&host_of(cluster), &owner, chrono::Utc::now()).await?;
     assert_eq!(report.errors, [""; 0]);
@@ -1589,6 +1605,7 @@ async fn pods_and_volumes_are_joined() {
         let found = hosted(&cluster, session).await.unwrap();
         assert_eq!(found.name, pod_name(session));
         assert_eq!(found.installation, "inst-1");
+        assert_eq!(found.backend_id.as_deref(), Some("dev"));
         assert_eq!((found.state, found.has_container), (state, has_container));
         assert_eq!(found.workspace_size.as_deref(), size, "{session}");
         assert!(found.created.is_some(), "{session}");
@@ -1792,8 +1809,10 @@ async fn a_volume_that_changed_since_the_list_is_kept() {
     assert!(listed.ended_at.is_some());
 
     list(&backend, "one").await.unwrap();
-    host.delete(&listed).await.unwrap_err();
-    host.set_ended_at(&listed, Some(now)).await.unwrap_err();
+    let refused = host.delete(&listed).await.unwrap_err();
+    assert!(refused.is::<SandboxChanged>(), "{refused}");
+    let refused = host.set_ended_at(&listed, Some(now)).await.unwrap_err();
+    assert!(refused.is::<SandboxChanged>(), "{refused}");
     assert_eq!(left(&cluster).await, (true, true));
     let kept = hosted(&cluster, "one").await.unwrap();
     assert_eq!(kept.ended_at, None);
@@ -1832,8 +1851,7 @@ async fn a_sub_agent_uses_the_sandbox_of_its_open_root() {
     let owner = Owner {
         storage: &storage(),
         installation: "inst-1",
-        keep: Duration::ZERO,
-        idle: Duration::from_secs(3600),
+        limits: &keeping(0),
     };
     let rows = list_sandboxes(&host_of(&cluster), &owner, chrono::Utc::now()).await;
     let rows = rows.unwrap();
@@ -1862,6 +1880,7 @@ async fn a_pass_lists_each_kind_once_and_stops_at_a_refused_login() {
         let api = Arc::clone(&cluster) as Arc<dyn ClusterApi>;
         let host = KubernetesHost::new(api, &KubernetesBackendConfig::default(), login_program);
         let error = host.list().await.unwrap_err();
-        assert_eq!(error.is::<LoginRefused>(), login_program);
+        assert!(!error.is::<LoginRefused>(), "{error}");
+        assert_eq!(error.is::<LoginUnanswered>(), login_program);
     }
 }

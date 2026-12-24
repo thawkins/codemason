@@ -243,6 +243,7 @@ fn is_brief(error: &ClusterError) -> bool {
         ClusterError::Config(_)
         | ClusterError::Denied(_)
         | ClusterError::Rejected(_)
+        | ClusterError::Changed
         | ClusterError::NotStarted(_)
         | ClusterError::TooLong
         | ClusterError::OutcomeUnknown(_) => false,
