@@ -290,7 +290,7 @@ A delete succeeds when the object is already gone or has another UID. `FakeClust
 
 The cluster is made with `kind` on `podman`. It gets a kubeconfig of its own, because `kind` otherwise edits `~/.kube/config` and switches its current context.
 
-Run: `KIND_EXPERIMENTAL_PROVIDER=podman kind create cluster --name codemason-test --kubeconfig target/temp/kind-kubeconfig`, then `KUBECONFIG=$PWD/target/temp/kind-kubeconfig CODEMASON_TEST_KUBE_CONTEXT=kind-codemason-test cargo nextest run -p codemason-agent --run-ignored only -E 'test(test_kubernetes_live::)'`. Expected: PASS. If the exit code is not in the `ExitCode` cause, correct `exit_code` and its test to what the cluster sends.
+Run: `KIND_EXPERIMENTAL_PROVIDER=podman kind create cluster --name codemason-test --image docker.io/kindest/node:v1.31.2 --kubeconfig target/temp/kind-kubeconfig`, then `KUBECONFIG=$PWD/target/temp/kind-kubeconfig CODEMASON_TEST_KUBE_CONTEXT=kind-codemason-test cargo nextest run -p codemason-agent --run-ignored only -E 'test(test_kubernetes_live::)'`. Expected: PASS. If the exit code is not in the `ExitCode` cause, correct `exit_code` and its test to what the cluster sends.
 
 - [ ] **Step 6: Commit** `feat(backend): add the kubernetes cluster client`
 
@@ -536,7 +536,7 @@ This task is repeated at the end of pull requests 3 and 4, for what each one add
 - [ ] **Step 2: Run every acceptance point of spec 13** on the `kind` cluster and note each result in the pull request text. Points 3 and 5 use `idle_timeout_minutes: 10` and `keep_workspace_days: 0`.
 - [ ] **Step 3: Run the guards:** `cargo fmt --check`, `cargo clippy --workspace --all-targets`, `cargo deny check`, `cargo audit`, and every `scripts/check-*.sh`. Expected: all pass.
 - [ ] **Step 4: Run the workspace tests once:** `timeout 1500 cargo nextest run --workspace --no-fail-fast > target/temp/sandbox-tests.log 2>&1`, then `cargo test --doc`. Read the log rather than running again. Expected: no failure.
-- [ ] **Step 5: Delete the test cluster:** `KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name codemason-test --kubeconfig target/temp/kind-kubeconfig`.
+- [ ] **Step 5: Delete the test cluster:** `KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name codemason-test --image docker.io/kindest/node:v1.31.2 --kubeconfig target/temp/kind-kubeconfig`.
 - [ ] **Step 6: Commit** `docs: describe the kubernetes backend`
 
 ---
