@@ -32,6 +32,8 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 async-trait = { workspace = true }
 reqwest = { workspace = true }
+# Kubernetes sandbox backend: the object types.
+k8s-openapi = { workspace = true }
 globset = { workspace = true }
 html2text = { workspace = true }
 similar = { workspace = true }

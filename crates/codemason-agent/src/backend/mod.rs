@@ -33,6 +33,8 @@
 
 pub mod container;
 pub mod detection;
+pub mod hosted;
+pub mod kubernetes;
 pub mod registry;
 pub mod remote;
 pub mod sandbox;

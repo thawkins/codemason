@@ -556,7 +556,7 @@ fn required_str<'a>(input: &'a Value, key: &str) -> anyhow::Result<&'a str> {
 }
 
 /// POSIX single-quote a string so it survives `sh -lc`.
-fn sq(value: &str) -> String {
+pub(crate) fn sq(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('\'');
     for ch in value.chars() {
