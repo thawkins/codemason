@@ -887,6 +887,8 @@ fn check_a_double_click_on_delete_only_asks(size: egui::Vec2) {
             rig.clicks(at, times, pause, by);
             rig.assert_untouched(&why);
             assert!(rig.panel().confirm_delete, "still asked: {why}");
+            // egui takes the keyboard from a button when the pointer goes elsewhere.
+            assert_eq!(rig.focused().as_deref(), Some(CANCEL), "{why}");
             if size == egui::Vec2::from(MIN_SIZE) {
                 let delete = control(&rig.harness, DELETE).rect();
                 assert!(delete.contains(at), "{delete:?} is not at {at:?}");

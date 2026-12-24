@@ -646,14 +646,14 @@ impl App {
         let job = runtime.spawn(async move {
             let tell = |answer| lock(&inbox).push(Message::Panel(generation, answer));
             let listing = guarded(async {
-                let configured = access.configured().await?;
+                let configured = access.read_config().await?;
                 let found = configured.find(wanted.as_ref());
                 // Now, so that another backend can be chosen while this one is
-                // slow, cannot be reached or is gone.
+                // slow, cannot be reached or is gone, and none when all are gone.
                 let ids = configured.ids();
                 let shown = found.as_ref().map_or(ids.len(), |index| *index);
                 tell(Answer::Backends(ids, shown));
-                access.list(&configured, found?).await
+                access.list(&configured.not_empty()?, found?).await
             });
             let listing = listing.await.flatten();
             tell(Answer::Listed(listing));

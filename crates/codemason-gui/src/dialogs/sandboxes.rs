@@ -279,6 +279,11 @@ impl Settling {
         act.filter(|_| self.pressed_ready || !ctx.input(|i| i.pointer.any_click()))
     }
 
+    /// Whether the pointer has just pressed something too soon.
+    fn refused(self, ctx: &egui::Context) -> bool {
+        !self.pressed_ready && ctx.input(|i| i.pointer.any_pressed() || i.pointer.any_click())
+    }
+
     /// Dims what is drawn next in `ui` while the pointer cannot press it.
     fn dim(self, ui: &mut egui::Ui) {
         if !self.ready {
@@ -412,10 +417,14 @@ fn question(
                     *act = Some(Act::Delete);
                 }
                 let cancel = button(ui, palette, ButtonKind::Text, None, CANCEL);
-                match shown {
-                    // An Enter too many must not delete anything.
-                    Shown::New | Shown::AfterQuestion => cancel.request_focus(),
-                    Shown::Still => {}
+                let is_new = match shown {
+                    Shown::New | Shown::AfterQuestion => true,
+                    Shown::Still => false,
+                };
+                // An Enter too many must not delete anything. egui takes the focus
+                // away for a click elsewhere, also for one that does not count.
+                if is_new || settling.refused(ui.ctx()) {
+                    cancel.request_focus();
                 }
                 if cancel.clicked() {
                     *act = Some(Act::Cancel);

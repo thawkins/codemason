@@ -52,8 +52,7 @@ pub(super) struct Access {
     pub(super) connections: Connections,
 }
 
-/// What the config and the session database say about hosted backends. There is at
-/// least one.
+/// What the config and the session database say about hosted backends.
 pub(super) struct Configured {
     pub(super) backends: Vec<HostedBackend>,
     /// The one that new sessions use, or the first.
@@ -63,6 +62,23 @@ pub(super) struct Configured {
 }
 
 impl Configured {
+    /// These backends, of which there is at least one.
+    ///
+    /// # Errors
+    ///
+    /// Returns a reason to show when there is none.
+    pub(super) fn not_empty(self) -> Result<Self, String> {
+        if self.backends.is_empty() {
+            let kinds: Vec<_> = hosted_kinds().iter().map(|kind| kind.as_str()).collect();
+            return Err(format!(
+                "No backend with sandboxes on another system is configured. Add an entry to \
+                 `backends` in `codemason.json` with one of these kinds: {}.",
+                kinds.join(", ")
+            ));
+        }
+        Ok(self)
+    }
+
     pub(super) fn ids(&self) -> Vec<String> {
         let backends = self.backends.iter();
         backends.map(|backend| clean(&backend.id)).collect()
@@ -221,12 +237,21 @@ async fn within<T>(
 }
 
 impl Access {
-    /// The hosted backends of the config in force.
+    /// The hosted backends of the config in force, of which there is at least one.
     ///
     /// # Errors
     ///
     /// Returns a reason to show when there is none, or it cannot be told.
     pub(super) async fn configured(&self) -> Result<Configured, String> {
+        self.read_config().await?.not_empty()
+    }
+
+    /// The hosted backends of the config in force; there can be none.
+    ///
+    /// # Errors
+    ///
+    /// Returns a reason to show when it cannot be told.
+    pub(super) async fn read_config(&self) -> Result<Configured, String> {
         let (processor, storage) = (Arc::clone(&self.processor), Arc::clone(&self.storage));
         let read = blocking(move || {
             // Another config could name other hosts and shorter limits.
@@ -242,16 +267,7 @@ impl Access {
                 installation: storage.installation_id()?,
             })
         });
-        let configured = within(LIST_LIMIT, read).await?;
-        if configured.backends.is_empty() {
-            let kinds: Vec<_> = hosted_kinds().iter().map(|kind| kind.as_str()).collect();
-            return Err(format!(
-                "No backend with sandboxes on another system is configured. Add an entry to \
-                 `backends` in `codemason.json` with one of these kinds: {}.",
-                kinds.join(", ")
-            ));
-        }
-        Ok(configured)
+        within(LIST_LIMIT, read).await
     }
 
     /// Lists the backend at `index`, with the permissions the user lacks there.

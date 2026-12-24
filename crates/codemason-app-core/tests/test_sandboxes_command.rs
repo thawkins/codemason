@@ -482,6 +482,26 @@ async fn a_backend_that_is_gone_leaves_the_others_to_choose() {
     assert_eq!(panel(&app).backend, 0);
 }
 
+/// The names of backends that are all gone lead nowhere.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn no_backend_is_offered_when_the_last_one_is_gone() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    opened(&mut app).await;
+    assert_eq!(panel(&app).backends.len(), 1);
+    configure(&app, Vec::new(), None);
+    app.sandbox_refresh();
+    until(&mut app, "the failure", |app| {
+        matches!(panel(app).load, SandboxLoad::Failed(_))
+    })
+    .await;
+    let why = format!("{:?}", panel(&app).load);
+    assert!(why.contains("No backend with sandboxes"), "{why}");
+    assert_eq!(panel(&app).backends, [""; 0]);
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn no_hosted_backend_is_explained() {
