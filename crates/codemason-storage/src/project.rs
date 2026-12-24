@@ -54,7 +54,7 @@ pub struct ProjectRow {
     pub model_id: Option<String>,
     /// Friendly description shown after the name in the sidebar, if set.
     pub description: Option<String>,
-    /// Execution backend kind (`local`, `podman`, `docker`, `remote`) new
+    /// Execution backend kind (`local`, `podman`, `docker`, `remote`, `kubernetes`) new
     /// sessions use; `None` means the global `execution_backend`.
     pub execution_backend: Option<String>,
     /// The remote the worktree was checked out from, if recognised.

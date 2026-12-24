@@ -9,6 +9,7 @@ use crate::compaction::CompactionConfig;
 use crate::drift_watch::DriftWatchConfig;
 use crate::formatter::FormatterConfig;
 use crate::gcf::GcfConfig;
+use crate::hosted::{KubernetesBackendConfig, SandboxLimits};
 use crate::i18n::I18nConfig;
 use crate::openai::OpenAiConfig;
 use crate::retention::StorageConfig;
@@ -1632,12 +1633,14 @@ pub enum ExecutionBackendKind {
     Podman,
     /// Drive a remote codemason server over its REST+SSE API (T-003).
     Remote,
+    /// Run tools in a pod on a Kubernetes cluster (spec `k8sspec`).
+    Kubernetes,
 }
 
 impl ExecutionBackendKind {
     /// The config/log label for this kind (`local`, `docker`, `podman`,
-    /// `remote`), matching serde's lowercase names so config, logs, and the
-    /// TUI cannot drift.
+    /// `remote`, `kubernetes`), matching serde's lowercase names so config,
+    /// logs, and the TUI cannot drift.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1645,6 +1648,7 @@ impl ExecutionBackendKind {
             Self::Docker => "docker",
             Self::Podman => "podman",
             Self::Remote => "remote",
+            Self::Kubernetes => "kubernetes",
         }
     }
 
@@ -1661,6 +1665,7 @@ impl ExecutionBackendKind {
             "docker" => Some(Self::Docker),
             "podman" => Some(Self::Podman),
             "remote" => Some(Self::Remote),
+            "kubernetes" => Some(Self::Kubernetes),
             _ => None,
         }
     }
@@ -1674,7 +1679,7 @@ impl ExecutionBackendKind {
 }
 
 impl std::fmt::Display for ExecutionBackendKind {
-    /// Render the config/wire label (`local`, `docker`, `podman`, `remote`).
+    /// Render the config/wire label, as [`ExecutionBackendKind::as_str`] does.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
@@ -1710,7 +1715,7 @@ pub struct BackendConfig {
     /// omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Kind label (`local`, `docker`, `podman`, `remote`).
+    /// Kind label (`local`, `docker`, `podman`, `remote`, `kubernetes`).
     #[serde(default)]
     pub kind: String,
     /// Container image reference (`docker`/`podman` kinds; T-002).
@@ -1736,6 +1741,9 @@ pub struct BackendConfig {
     /// (FR-010, FR-035).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credentials: Vec<String>,
+    /// Cluster settings (`kubernetes` kind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubernetes: Option<KubernetesBackendConfig>,
 }
 
 redacted_debug_impl!(BackendConfig);
@@ -1752,6 +1760,12 @@ impl BackendConfig {
     #[must_use]
     pub fn kind_parsed(&self) -> Option<ExecutionBackendKind> {
         ExecutionBackendKind::from_label(&self.kind)
+    }
+
+    /// The limits of whichever hosted block is set.
+    #[must_use]
+    pub fn sandbox_limits(&self) -> Option<&SandboxLimits> {
+        self.kubernetes.as_ref().map(|block| &block.limits)
     }
 }
 
@@ -1771,8 +1785,12 @@ impl BackendConfig {
 /// [`Config::effective_backend_config`] resolves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
+// One value per config and matched by value everywhere; boxing the descriptor
+// would cost every construction site more than the bytes it saves.
+#[allow(clippy::large_enum_variant)]
 pub enum ExecutionBackend {
-    /// A bare backend-kind label (`local`, `docker`, `podman`, `remote`).
+    /// A bare backend-kind label (`local`, `docker`, `podman`, `remote`,
+    /// `kubernetes`).
     Kind(String),
     /// An inline backend descriptor.
     Config(BackendConfig),
@@ -3021,8 +3039,8 @@ impl Config {
             (label, _) => label,
         };
         Some(format!(
-            "execution_backend `{name}` is not local, docker, podman, remote or the id of a \
-             usable `backends` entry; tools run on the host"
+            "execution_backend `{name}` is not local, docker, podman, remote, kubernetes or \
+             the id of a usable `backends` entry; tools run on the host"
         ))
     }
 

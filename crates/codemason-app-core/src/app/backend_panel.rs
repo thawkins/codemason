@@ -39,7 +39,7 @@ pub struct BackendPanelRow {
     pub id: String,
     /// The display name.
     pub name: String,
-    /// The backend kind label (`local`, `docker`, `podman`, `remote`).
+    /// The backend kind label (`local`, `docker`, `podman`, `remote`, `kubernetes`).
     pub kind: &'static str,
     /// Whether this row is the active backend.
     pub active: bool,

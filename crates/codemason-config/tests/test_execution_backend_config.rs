@@ -81,7 +81,7 @@ fn unknown_label_resolves_to_local_and_is_flagged() {
     // A typo must not silently select a more capable backend: resolution stays
     // on `local` (FR-019) and the config reports the unknown value.
     let config: Config =
-        serde_json::from_str(r#"{ "execution_backend": "kubernetes" }"#).expect("parse config");
+        serde_json::from_str(r#"{ "execution_backend": "nomad" }"#).expect("parse config");
     assert_eq!(
         config.effective_execution_backend(),
         ExecutionBackendKind::Local

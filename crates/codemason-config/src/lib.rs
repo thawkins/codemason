@@ -22,6 +22,7 @@ pub mod edit_log;
 pub mod formatter;
 pub mod gcf;
 pub mod github;
+pub mod hosted;
 pub mod i18n;
 pub mod list_config;
 pub mod openai;
@@ -60,6 +61,7 @@ pub use connectors::{
 };
 pub use formatter::{FormatterConfig, FormatterEntry};
 pub use gcf::GcfConfig;
+pub use hosted::{KubernetesBackendConfig, SandboxLimits};
 pub use i18n::{I18nConfig, LocaleCatalog, MessageKey};
 pub use openai::OpenAiConfig;
 pub use permission::{

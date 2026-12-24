@@ -36,7 +36,7 @@ this directory and register it |\n\
 | `/project model clear` | Remove the base model |\n\
 | `/project describe <text>` | Set the description shown after the name in the sidebar \
 (`clear` removes it) |\n\
-| `/project backend <local\\|podman\\|docker\\|remote>` | Set the execution backend new \
+| `/project backend <local\\|podman\\|docker\\|remote\\|kubernetes>` | Set the execution backend new \
 sessions in the project use (`global` uses the global one; existing sessions keep theirs) |\n\
 | `/project refresh` | Re-read the remote and refresh pull/merge request counts |\n\
 | `/project prune` | Remove clean worktrees of archived sessions |\n\
@@ -699,7 +699,7 @@ impl App {
         }
     }
 
-    /// `/project backend [--project <id>] [<local|podman|docker|remote> |
+    /// `/project backend [--project <id>] [<local|podman|docker|remote|kubernetes> |
     /// global]`: the execution backend sessions created in the project from
     /// now on use. Existing sessions keep theirs.
     fn project_backend(&self, project: &Project, kind: &str) -> Result<String, String> {
@@ -736,7 +736,10 @@ impl App {
             }
             label => {
                 let kind = ExecutionBackendKind::from_label(label).ok_or_else(|| {
-                    format!("unknown backend `{label}`: local, podman, docker, remote or global")
+                    format!(
+                        "unknown backend `{label}`: local, podman, docker, remote, kubernetes \
+                         or global"
+                    )
                 })?;
                 if let Some((_, Some(why))) = self
                     .project_backend_choices(&project.worktree)
@@ -772,6 +775,7 @@ impl App {
             ExecutionBackendKind::Podman,
             ExecutionBackendKind::Docker,
             ExecutionBackendKind::Remote,
+            ExecutionBackendKind::Kubernetes,
         ]
         .into_iter()
         .map(|kind| {

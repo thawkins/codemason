@@ -269,16 +269,17 @@ pub fn local_backend() -> Arc<dyn ExecutionBackend> {
 ///
 /// `Local` resolves to the host adapter, `Docker`/`Podman` to a
 /// [`PendingBackend`] because a container needs a descriptor (image, workspace),
-/// and `Remote` to a [`RemoteBackend`] with no URL, which fails at provisioning.
+/// `Kubernetes` to a [`PendingBackend`] because it has no adapter yet, and
+/// `Remote` to a [`RemoteBackend`] with no URL, which fails at provisioning.
 /// Use [`resolve_backend_for_config`] on a dispatch path so the descriptor's
 /// image, workspace, URL, and key are honoured.
 #[must_use]
 pub fn resolve_backend(kind: ExecutionBackendKind) -> Arc<dyn ExecutionBackend> {
     match kind {
         ExecutionBackendKind::Local => local_backend(),
-        ExecutionBackendKind::Docker | ExecutionBackendKind::Podman => {
-            Arc::new(PendingBackend::new(kind))
-        }
+        ExecutionBackendKind::Docker
+        | ExecutionBackendKind::Podman
+        | ExecutionBackendKind::Kubernetes => Arc::new(PendingBackend::new(kind)),
         ExecutionBackendKind::Remote => Arc::new(RemoteBackend::from_descriptor(
             &codemason_config::BackendConfig::default(),
         )),
@@ -330,6 +331,7 @@ pub fn resolve_backend_with_secrets(
     };
     match kind {
         ExecutionBackendKind::Local => local_backend(),
+        ExecutionBackendKind::Kubernetes => Arc::new(PendingBackend::new(kind)),
         ExecutionBackendKind::Docker | ExecutionBackendKind::Podman => {
             let descriptor = config
                 .effective_backend_config()

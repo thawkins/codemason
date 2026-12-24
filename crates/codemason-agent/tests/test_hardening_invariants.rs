@@ -127,6 +127,7 @@ fn container_descriptor() -> BackendConfig {
         url: None,
         api_key: None,
         credentials: Vec::new(),
+        kubernetes: None,
     }
 }
 

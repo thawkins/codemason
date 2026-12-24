@@ -309,7 +309,7 @@ impl Storage {
     }
 
     /// Sets or clears (`None`: the global one) the execution backend kind
-    /// (`local`, `podman`, `docker`, `remote`) that sessions created in the
+    /// (`local`, `podman`, `docker`, `remote`, `kubernetes`) that sessions created in the
     /// project from now on use. Existing sessions keep theirs.
     ///
     /// # Errors

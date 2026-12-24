@@ -98,7 +98,15 @@ const PROJECT_SUBS: &[&str] = &[
     "show", "list", "add", "rename", "model", "refresh", "prune", "remove", "help",
 ];
 const HELP_ONLY: &[&str] = &["help"];
-const BACKEND_SUBS: &[&str] = &["show", "local", "docker", "podman", "remote", "help"];
+const BACKEND_SUBS: &[&str] = &[
+    "show",
+    "local",
+    "docker",
+    "podman",
+    "remote",
+    "kubernetes",
+    "help",
+];
 const AUTOMATION_SUBS: &[&str] = &["list", "runs", "run", "help"];
 const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];

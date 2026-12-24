@@ -981,6 +981,8 @@ mod test_pr_review_prompt;
 #[path = "test_pr_review_reviewer.rs"]
 mod test_pr_review_reviewer;
 
+#[path = "test_kubernetes_kind.rs"]
+mod test_kubernetes_kind;
 #[path = "test_plugin_host.rs"]
 mod test_plugin_host;
 #[path = "test_pr_review_worktree.rs"]

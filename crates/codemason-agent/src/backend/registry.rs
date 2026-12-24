@@ -113,6 +113,15 @@ pub enum ConnectionDescriptor {
         /// Credential names resolved at spawn time (never values).
         credential_names: Vec<String>,
     },
+    /// A Kubernetes cluster.
+    Kubernetes {
+        /// The kubeconfig context, when configured.
+        context: Option<String>,
+        /// The namespace, when configured.
+        namespace: Option<String>,
+        /// Names of the credentials to inject.
+        credential_names: Vec<String>,
+    },
 }
 
 impl ConnectionDescriptor {
@@ -151,6 +160,15 @@ impl ConnectionDescriptor {
                     credential_names: names,
                 })
             }
+            ExecutionBackendKind::Kubernetes => {
+                let block = descriptor.kubernetes.as_ref();
+                let set = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
+                Some(Self::Kubernetes {
+                    context: block.and_then(|b| set(&b.context)),
+                    namespace: block.and_then(|b| set(&b.namespace)),
+                    credential_names: credential_names(descriptor),
+                })
+            }
         }
     }
 
@@ -181,6 +199,16 @@ impl ConnectionDescriptor {
                 if *has_api_key { "set" } else { "absent" },
                 credential_suffix(credential_names),
             ),
+            Self::Kubernetes {
+                context,
+                namespace,
+                credential_names,
+            } => format!(
+                "context={} namespace={}{}",
+                context.as_deref().unwrap_or("<no context>"),
+                namespace.as_deref().unwrap_or("<no namespace>"),
+                credential_suffix(credential_names),
+            ),
         }
     }
 
@@ -193,6 +221,9 @@ impl ConnectionDescriptor {
                 credential_names, ..
             }
             | Self::Remote {
+                credential_names, ..
+            }
+            | Self::Kubernetes {
                 credential_names, ..
             } => credential_names,
         }
@@ -324,6 +355,10 @@ impl BackendRegistryEntry {
                     _ => None,
                 };
                 let (health, detail) = probe_remote(url.as_deref()).await;
+                self.set_health(health, detail);
+            }
+            ExecutionBackendKind::Kubernetes => {
+                let (health, detail) = not_available_yet();
                 self.set_health(health, detail);
             }
         }
@@ -533,6 +568,14 @@ fn container_health(kind: ExecutionBackendKind) -> (HealthState, Option<String>)
     }
 }
 
+/// The health of a kind that is configurable but has no adapter yet.
+fn not_available_yet() -> (HealthState, Option<String>) {
+    (
+        HealthState::Unavailable,
+        Some("not available yet".to_string()),
+    )
+}
+
 /// The initial health of an entry, before any live probe (FR-004, FR-026,
 /// FR-030).
 fn initial_health(
@@ -542,6 +585,7 @@ fn initial_health(
     match kind {
         ExecutionBackendKind::Local => (HealthState::Ok, None),
         ExecutionBackendKind::Docker | ExecutionBackendKind::Podman => container_health(kind),
+        ExecutionBackendKind::Kubernetes => not_available_yet(),
         ExecutionBackendKind::Remote => match connection {
             ConnectionDescriptor::Remote {
                 url: Some(_),

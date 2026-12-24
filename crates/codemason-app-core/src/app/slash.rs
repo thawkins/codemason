@@ -1023,7 +1023,15 @@ impl App {
                 "cancel", "resume", "help",
             ],
             "skill" => &["list", "help"],
-            "backend" => &["show", "local", "docker", "podman", "remote", "help"],
+            "backend" => &[
+                "show",
+                "local",
+                "docker",
+                "podman",
+                "remote",
+                "kubernetes",
+                "help",
+            ],
             "automation" => &["list", "runs", "run", "help"],
             // FR-033: the one `/tools` table `commands_info` publishes, the
             // parameter hint and the handler all read. A hand-written copy here
@@ -1313,12 +1321,13 @@ impl App {
                      invocations run (spec `openhands` FR-001). `local` runs tools on \
                      the host as before; `docker`/`podman` run them inside a sandbox \
                      container; `remote` drives a second codemason server over its REST+SSE \
-                     API.\n\n\
+                     API; `kubernetes` is for a pod on a cluster and is not available \
+                     yet.\n\n\
                      | Subcommand | Description |\n\
                      |---|---|\n\
                      | `/backend` | Open the switcher panel (active backend + health of every registered backend) |\n\
                      | `/backend show` | Alias of `/backend` |\n\
-                     | `/backend <kind>` | Switch to a backend kind: `local`, `docker`, `podman`, `remote` |\n\
+                     | `/backend <kind>` | Switch to a backend kind: `local`, `docker`, `podman`, `remote`, `kubernetes` |\n\
                      | `/backend <id>` | Switch to a backend by its registered id |\n\
                      | `/backend help` | Show this help |\n\n\
                      Panel keys: `Up`/`Down` move the cursor, `Enter` switches to the \
