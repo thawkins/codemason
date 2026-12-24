@@ -60,6 +60,8 @@ struct State {
     created: usize,
     calls: Vec<String>,
     failures: BTreeMap<String, ClusterError>,
+    /// The one coming call that fails, counted from 1, by method.
+    single_failures: BTreeMap<String, (usize, ClusterError)>,
     execs: Vec<FakeExec>,
     results: VecDeque<Result<SandboxOutput, ClusterError>>,
 }
@@ -70,6 +72,14 @@ impl State {
         self.calls
             .push(format!("{call} {argument}").trim_end().to_string());
         assert!(self.panics.as_deref() != Some(call), "asked to panic");
+        if let Some((left, error)) = self.single_failures.get_mut(call) {
+            *left -= 1;
+            if *left == 0 {
+                let error = error.clone();
+                self.single_failures.remove(call);
+                return Err(error);
+            }
+        }
         self.failures.get(call).cloned().map_or(Ok(()), Err)
     }
 
@@ -120,7 +130,16 @@ impl FakeCluster {
         self.state.lock().failures.remove(call);
     }
 
-    /// Makes the next call of `create_pod` or `create_secret` take `delay`
+    /// Makes only the `nth` coming call of the method `call` fail with `error`.
+    /// The next one is number 1.
+    pub fn fail_nth(&self, call: &str, nth: usize, error: ClusterError) {
+        let mut state = self.state.lock();
+        state
+            .single_failures
+            .insert(call.to_string(), (nth.max(1), error));
+    }
+
+    /// Makes the next call of `pod`, `create_pod` or `create_secret` take `delay`
     /// before it does anything.
     pub fn delay_next(&self, call: &str, delay: Duration) {
         self.state.lock().delays.insert(call.to_string(), delay);
@@ -183,6 +202,7 @@ impl ClusterApi for FakeCluster {
     }
 
     async fn pod(&self, name: &str) -> Result<Option<Pod>, ClusterError> {
+        self.delay("pod").await;
         let mut state = self.state.lock();
         state.enter("pod", name)?;
         if state.has_left("pod", name) {

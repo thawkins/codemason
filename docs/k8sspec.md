@@ -298,7 +298,8 @@ a start that fails. Without it everything works, with a less exact reason.
 
 | Condition | Result |
 | --- | --- |
-| Cluster unreachable, login expired | The call fails with the reason; nothing runs on the host |
+| Login expired | The call fails with the reason; nothing runs on the host |
+| Cluster unreachable | A start keeps trying within its 300 s, then fails with the reason; nothing runs on the host |
 | A proxy is set (`proxy-url`, `HTTPS_PROXY`) | It is used, except for the hosts in `NO_PROXY`. HTTP proxies only; another kind is reported as unsupported |
 | Kubeconfig or context missing | Backend is `unavailable`; the message names the file and context |
 | Image cannot be pulled, no room, quota reached | Fails with the cluster's reason, at once where the cluster reports a final state, else after 300 s |

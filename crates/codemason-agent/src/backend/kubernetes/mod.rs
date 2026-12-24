@@ -63,7 +63,7 @@ struct Slot {
     pod_uid: Option<String>,
     /// When it was seen running.
     seen_at: Option<Instant>,
-    /// When the last look at it ended, whatever the look showed.
+    /// When the last look at it ended, unless the login was refused.
     looked_at: Option<Instant>,
     /// When the last start failed, and why.
     failure: Option<(Instant, String)>,
@@ -288,14 +288,17 @@ impl KubernetesBackend {
         let cluster = self.cluster().await.map_err(|error| not_sent(&error))?;
         let seen = slot.seen_at.is_some_and(|at| at.elapsed() < SEEN_RECENTLY);
         // Calls that waited for this look share it, or each would in turn wait
-        // for a cluster that does not answer.
+        // for a cluster that does not answer. A refused look is not shared: the
+        // next call logs in again, and then sees the pod.
         let shared = slot.looked_at.is_some_and(|at| at > arrived);
         if seen || shared {
             return Ok(true);
         }
         let name = self.object_name(root);
         let look = cluster.pod(&name).await;
-        slot.looked_at = Some(Instant::now());
+        if !matches!(look, Err(ClusterError::Denied(_))) {
+            slot.looked_at = Some(Instant::now());
+        }
         match look {
             Ok(pod) => {
                 let runs = pod.is_some_and(|pod| {

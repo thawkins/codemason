@@ -51,7 +51,7 @@ pub(super) async fn start_pod(
 ) -> Result<String, StartError> {
     let deadline = Instant::now() + START_LIMIT;
     // Its storage may not be made before a pod uses it, so nothing waits here.
-    match cluster.volume(name).await? {
+    match repeated(name, deadline, || cluster.volume(name)).await? {
         None => cluster.create_volume(&volume(spec)).await?,
         Some(claim) if claim.metadata.deletion_timestamp.is_some() => {
             let reason = "its old workspace is still being deleted";
@@ -66,11 +66,11 @@ pub(super) async fn start_pod(
     }
 
     let wanted = pod(spec);
-    if let Some(old) = cluster.pod(name).await? {
+    if let Some(old) = repeated(name, deadline, || cluster.pod(name)).await? {
         let uid = uid_of(&old)?;
         if is_running(&old)
             && hash_of(&old) == hash_of(&wanted)
-            && has_values(cluster, name, spec, secrets).await?
+            && has_values(cluster, name, spec, secrets, deadline).await?
         {
             return Ok(uid);
         }
@@ -151,13 +151,52 @@ async fn has_values(
     name: &str,
     spec: &SandboxSpec,
     secrets: &[ResolvedSecret],
+    deadline: Instant,
 ) -> Result<bool, StartError> {
     if secrets.is_empty() {
         return Ok(true);
     }
     let wanted = secret(spec, "", secrets).data;
-    let found = cluster.secret(name).await?;
+    let found = repeated(name, deadline, || cluster.secret(name)).await?;
     Ok(found.is_some_and(|found| found.data == wanted))
+}
+
+/// Whether `error` says nothing about the object that was read, so that reading
+/// it again may work.
+fn is_brief(error: &ClusterError) -> bool {
+    match error {
+        ClusterError::Unreachable(_)
+        | ClusterError::Timeout(_)
+        | ClusterError::Unclear(_)
+        | ClusterError::Busy(_) => true,
+        ClusterError::Config(_)
+        | ClusterError::Denied(_)
+        | ClusterError::Rejected(_)
+        | ClusterError::NotStarted(_)
+        | ClusterError::TooLong
+        | ClusterError::OutcomeUnknown(_) => false,
+    }
+}
+
+/// The result of `read`, which is called again after a brief error until
+/// `deadline`. Only for calls that change nothing.
+async fn repeated<T, F>(
+    name: &str,
+    deadline: Instant,
+    read: impl Fn() -> F,
+) -> Result<T, ClusterError>
+where
+    F: Future<Output = Result<T, ClusterError>>,
+{
+    loop {
+        match read().await {
+            Err(error) if is_brief(&error) && Instant::now() < deadline => {
+                tracing::debug!(object = %name, %error, "reading again after a brief error");
+                tokio::time::sleep(POLL_INTERVAL).await;
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Waits until no pod is called `name`, and no secret when one is needed: the
@@ -169,9 +208,14 @@ async fn wait_until_gone(
     deadline: Instant,
 ) -> Result<(), StartError> {
     loop {
-        let left = if cluster.pod(name).await?.is_some() {
+        let pod = repeated(name, deadline, || cluster.pod(name)).await?;
+        let left = if pod.is_some() {
             "pod"
-        } else if with_secret && cluster.secret(name).await?.is_some() {
+        } else if with_secret
+            && repeated(name, deadline, || cluster.secret(name))
+                .await?
+                .is_some()
+        {
             "secret"
         } else {
             return Ok(());
@@ -217,23 +261,11 @@ async fn wait_until_running(
                     }
                 }
             }
-            Err(
-                error @ (ClusterError::Unreachable(_)
-                | ClusterError::Timeout(_)
-                | ClusterError::Unclear(_)
-                | ClusterError::Busy(_)),
-            ) => {
+            Err(error) if is_brief(&error) => {
                 tracing::debug!(pod = %name, %error, "cannot look at the starting pod");
                 error.to_string()
             }
-            Err(
-                error @ (ClusterError::Config(_)
-                | ClusterError::Denied(_)
-                | ClusterError::Rejected(_)
-                | ClusterError::NotStarted(_)
-                | ClusterError::TooLong
-                | ClusterError::OutcomeUnknown(_)),
-            ) => return Err(error.into()),
+            Err(error) => return Err(error.into()),
         };
         if Instant::now() >= deadline {
             let limit = START_LIMIT.as_secs();

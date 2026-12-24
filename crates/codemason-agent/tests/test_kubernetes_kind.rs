@@ -146,7 +146,25 @@ async fn an_unreachable_cluster_runs_nothing_on_the_host() {
     let file = kubeconfig(dir.path(), "http://127.0.0.1:9", "{}");
     let mut entry = entry();
     entry["kubernetes"]["kubeconfig"] = json!(file);
-    let texts = refusals(&entry, Some(database())).await;
+    let storage = database();
+    // A start keeps trying for 300 s, which paused time skips. `Bash` cannot run
+    // on it, so this start fails first, and the calls below are told of it.
+    let mut ctx = ctx();
+    ctx.session_id = "one".to_string();
+    let backend = resolve_backend_with_secrets(
+        &config(&entry),
+        &ctx.working_dir,
+        Some(Arc::clone(&storage)),
+    );
+    let call = BackendToolCall {
+        tool: &NamedTool::new("read"),
+        input: json!({"path": "a.txt"}),
+        ctx: &ctx,
+    };
+    tokio::time::pause();
+    backend.prepare(&call).await.expect_err("must fail");
+    tokio::time::resume();
+    let texts = refusals(&entry, Some(storage)).await;
     assert!(texts[0].contains("cannot reach the cluster"), "{texts:?}");
     assert!(texts[0].contains("not executed on the host"), "{texts:?}");
 }

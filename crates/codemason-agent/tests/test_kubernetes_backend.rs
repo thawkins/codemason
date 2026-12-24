@@ -288,6 +288,41 @@ async fn calls_after_an_ended_pod_hold_no_permit_while_it_restarts() {
     assert_eq!(cluster.execs().len(), 1 + MAX_CONCURRENT_TOOLS);
 }
 
+/// The login has expired and the pod has ended. Only the call that was refused
+/// fails; the others look for themselves instead of trusting its look.
+#[tokio::test(start_paused = true)]
+async fn a_refused_look_is_not_shared() {
+    use codemason_types::resource::{
+        MAX_CONCURRENT_TOOLS, acquire_tool_permit, available_tool_permits,
+    };
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+    cluster.fail_nth("pod", 1, ClusterError::Denied("Unauthorized".to_string()));
+    // The other calls arrive while the first one looks.
+    cluster.delay_next("pod", Duration::from_secs(1));
+    cluster.delay_next("create_pod", Duration::from_secs(200));
+    let calls = futures::future::join_all((0..5).map(|_| async {
+        prepare(&backend, "list", json!({})).await?;
+        let _permit = acquire_tool_permit().await.unwrap();
+        list(&backend, "one").await
+    }));
+    let look = async {
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        (available_tool_permits(), cluster.execs().len())
+    };
+    let (results, seen) = tokio::join!(calls, look);
+    assert_eq!(seen, (MAX_CONCURRENT_TOOLS, 1), "free permits, commands");
+    let refused: Vec<String> = results
+        .into_iter()
+        .filter_map(|result| result.err().map(|error| error.to_string()))
+        .collect();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("Unauthorized"), "{refused:?}");
+    assert_eq!(count(&cluster, "create_pod"), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_failed_look_in_prepare_replaces_nothing() {
     for brief in brief_errors() {
@@ -806,6 +841,80 @@ async fn a_failed_look_at_a_starting_pod_does_not_end_the_start() {
     }
 }
 
+/// The reads of a start before it creates its pod: the method, and which of its
+/// calls. The second look for a pod, and the secret, are the wait for the old
+/// ones to go.
+const FIRST_READS: [(&str, usize); 4] = [("volume", 1), ("pod", 1), ("pod", 2), ("secret", 1)];
+
+#[tokio::test(start_paused = true)]
+async fn a_brief_error_does_not_end_a_start() {
+    for brief in brief_errors() {
+        for (read, nth) in FIRST_READS {
+            let (cluster, backend) = new();
+            cluster.fail_nth(read, nth, brief.clone());
+            let result = list(&backend, "one").await;
+            assert!(result.is_ok(), "{read} {nth}: {result:?}");
+            let created = ["create_volume", "create_pod", "create_secret"];
+            assert_eq!(changes(&cluster), created, "{read} {nth}");
+        }
+        // A restarted codemason compares the secret of the pod it finds.
+        let (cluster, backend) = new();
+        list(&backend, "one").await.unwrap();
+        cluster.fail_nth("secret", 1, brief);
+        let restarted = backend_with(&cluster, &descriptor(), TOKEN);
+        list(&restarted, "one").await.unwrap();
+        assert_eq!(count(&cluster, "create_pod"), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_keeps_failing_ends_the_start_at_the_limit() {
+    for brief in brief_errors() {
+        for read in ["volume", "pod", "secret"] {
+            let (cluster, backend) = new();
+            cluster.fail(read, brief.clone());
+            let started = Instant::now();
+            let error = list_error(&backend, "one").await;
+            assert!(error.contains(&brief.to_string()), "{read}: {error}");
+            let elapsed = started.elapsed().as_secs();
+            assert!((300..305).contains(&elapsed), "{read}: {elapsed} s");
+            assert_eq!(count(&cluster, "create_pod"), 0);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_read_ends_the_start_at_once() {
+    for (read, nth) in FIRST_READS {
+        let (cluster, backend) = new();
+        let refusal = ClusterError::Denied("Unauthorized".to_string());
+        cluster.fail_nth(read, nth, refusal);
+        let started = Instant::now();
+        let error = list_error(&backend, "one").await;
+        assert!(error.contains("Unauthorized"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{read} {nth}");
+        assert_eq!(count(&cluster, "create_pod"), 0);
+    }
+}
+
+/// The cluster may have done what was asked.
+#[tokio::test(start_paused = true)]
+async fn a_change_without_a_clear_answer_is_not_repeated() {
+    for brief in brief_errors() {
+        for change in ["create_volume", "delete_pod"] {
+            let (cluster, backend) = new();
+            if change == "delete_pod" {
+                list(&backend, "one").await.unwrap();
+                cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+            }
+            cluster.fail(change, brief.clone());
+            let restarted = backend_with(&cluster, &descriptor(), TOKEN);
+            list_error(&restarted, "one").await;
+            assert_eq!(count(&cluster, change), 1, "{brief:?}");
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_cluster_that_stays_away_ends_the_start_at_the_limit() {
     for brief in brief_errors() {
@@ -1077,10 +1186,19 @@ async fn nothing_runs_on_the_host() {
         for step in steps {
             let (cluster, backend) = new();
             cluster.fail(step, error.clone());
-            for tool in ["Bash", "read"] {
+            for tool in ["read", "Bash"] {
+                // A start waits up to 300 s for a cluster that is away. `Bash`
+                // cannot run on paused time, and is told of that same failure.
+                let paused = tool == "read";
+                if paused {
+                    tokio::time::pause();
+                }
                 let tool = NamedTool::new(tool);
                 let input = json!({"command": "ls", "path": "a.txt"});
                 let result = call(&backend, "one", &tool, input).await;
+                if paused {
+                    tokio::time::resume();
+                }
                 let text = format!("{:#}", result.unwrap_err());
                 assert!(text.contains(&error.to_string()), "{step}: {text}");
                 assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "{step}: {error:?}");
