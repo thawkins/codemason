@@ -1142,3 +1142,49 @@ fn test_a_low_window_opens_on_the_first_rank() {
     assert!(row.bottom() < legend.top(), "{row} above {legend}");
     assert!(reasons > row.bottom(), "the reasons are still there, below");
 }
+
+/// Two files that are asked for one after the other each open on the tab that was
+/// asked for, whichever is read first.
+#[test]
+fn test_two_quick_openings_keep_their_tabs() {
+    use codemason_gui::dialogs::research_view::open_on;
+    use codemason_gui::dialogs::research_view_tabs::ViewerTab;
+    const NAMES: [&str; 2] = ["topic-a", "topic-b"];
+    for order in [[0, 1], [1, 0]] {
+        let mut window = Window::new();
+        let files = NAMES.map(|name| {
+            let folder = window.folder(name);
+            std::fs::create_dir_all(&folder).expect("item");
+            items::write_comparison(&folder, "2026-12-22", &items::small_suvs());
+            // An item has the name of its folder, or it cannot be opened by name.
+            let file = folder.join("RESEARCH-2026-12-22.md");
+            let text = std::fs::read_to_string(&file).expect("report");
+            let text = text.replace("name: small-suvs", &format!("name: {name}"));
+            std::fs::write(&file, text).expect("report");
+            file
+        });
+        let ctx = window.harness.ctx.clone();
+        // One names its file, as a card does, and one only the item.
+        {
+            let _enter = window.runtime.enter();
+            let app = window.harness.state_mut().app_mut();
+            app.research_open_deck_from_menu(NAMES[0], &files[0]);
+            let path = Some(files[0].clone());
+            open_on(&ctx, app, NAMES[0], path, ViewerTab::Report);
+            app.research_open_from_menu(NAMES[1]);
+            open_on(&ctx, app, NAMES[1], None, ViewerTab::Report);
+        }
+        for at in order {
+            window.open_of(NAMES[at], "RESEARCH-2026-12-22.md");
+            assert!(
+                !window.says(comparison_tab::IMPORTANCE_LABEL),
+                "{} in the order {order:?} opens on its Report tab",
+                NAMES[at]
+            );
+        }
+        // What was asked for is used once.
+        window.close();
+        window.open_of(NAMES[order[0]], "RESEARCH-2026-12-22.md");
+        assert!(window.says(comparison_tab::IMPORTANCE_LABEL));
+    }
+}

@@ -230,7 +230,25 @@ struct OpenOn {
     opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// The egui memory slot of the tab to open the next item on.
+impl OpenOn {
+    /// Whether the file that was asked for can still come.
+    fn is_awaited(&self) -> bool {
+        self.opening.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Whether it is `path` of the item `name`. An item's newest report is a report
+    /// and never one of its newsletters.
+    fn is_for(&self, name: &str, path: &std::path::Path, is_report: bool) -> bool {
+        self.name == name
+            && match &self.path {
+                Some(asked) => asked == path,
+                None => is_report,
+            }
+    }
+}
+
+/// The egui memory slot of the tabs to open the next items on: a `Vec<OpenOn>`, the
+/// last asked for at its end.
 fn open_on_id() -> Id {
     Id::unique("codemason_research_view_open_on")
 }
@@ -258,7 +276,12 @@ pub fn open_on(
         tab,
         opening: std::sync::Arc::clone(&app.research_opening),
     };
-    ctx.data_mut(|d| d.insert_temp(open_on_id(), asked));
+    ctx.data_mut(|d| {
+        // A second item can be asked for before the first is there.
+        let waiting = d.get_temp_mut_or_default::<Vec<OpenOn>>(open_on_id());
+        waiting.retain(OpenOn::is_awaited);
+        waiting.push(asked);
+    });
 }
 
 /// The egui memory slot of the keys kept from the App.
@@ -353,12 +376,15 @@ fn open_file(
     if !awaits_report && newest.as_ref() != Some(&path) {
         state.go_to(ViewerTab::Report);
     }
-    let asked = ctx.data_mut(|d| d.remove_temp::<OpenOn>(open_on_id()));
-    if let Some(asked) = asked
-        && asked.opening.load(std::sync::atomic::Ordering::Acquire)
-        && asked.name == item.1
-        && asked.path.as_ref().is_none_or(|asked| *asked == path)
-    {
+    let asked = ctx.data_mut(|d| {
+        let waiting = d.get_temp_mut_or_default::<Vec<OpenOn>>(open_on_id());
+        waiting.retain(OpenOn::is_awaited);
+        // Those of other files are still to come. Of two for this one, the last counts.
+        let mut found =
+            waiting.extract_if(.., |asked| asked.is_for(&item.1, &path, !awaits_report));
+        found.by_ref().last()
+    });
+    if let Some(asked) = asked {
         state.go_to(asked.tab);
     }
     let wanted = Wanted {
