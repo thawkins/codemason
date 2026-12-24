@@ -959,6 +959,36 @@ async fn a_sub_agent_fails_when_the_backend_of_the_job_is_gone() {
 }
 
 #[tokio::test]
+async fn a_sub_agent_of_a_deleted_session_is_refused() {
+    // The backend of the job was stored with the session that is gone.
+    let (f, _dir, marker) = confined("studio", STUDIO);
+    let run = f.engine.run_to_end("confined", f.path()).await;
+    let session = run.expect("run").run.session_id.expect("session");
+    f.storage.delete_session(&session).expect("delete");
+
+    let spawned = f
+        .manager
+        .spawn_background(&session, "general", "help", None, f.path(), None)
+        .await;
+    if let Ok(task) = &spawned {
+        // Let it end, so that the marker shows what it did.
+        for _ in 0..1000 {
+            let now = f.manager.get_task(&task.id).await.expect("task").status;
+            if matches!(now, TaskStatus::Completed | TaskStatus::Failed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    assert!(!marker.exists(), "a tool of the sub-agent ran on the host");
+    let error = spawned.expect_err("refused").to_string();
+    assert!(error.contains(&session), "{error}");
+    let left = f.storage.list_child_sessions(&session).expect("children");
+    assert!(left.is_empty(), "the refused child is not kept");
+}
+
+#[tokio::test]
 async fn a_sub_agent_works_in_the_same_entry_as_the_job() {
     // The general setting is another entry of the same kind.
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

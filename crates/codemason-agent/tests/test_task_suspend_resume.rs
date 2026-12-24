@@ -79,6 +79,8 @@ async fn make_suspension_fixture(
         processor.agent_manager.set(Arc::clone(&mgr)).is_ok(),
         "agent_manager slot is empty"
     );
+    // The parent that `spawn_turn` names.
+    crate::store_session(&processor, "parent-session");
     (mgr, captured)
 }
 

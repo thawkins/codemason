@@ -457,6 +457,7 @@ async fn test_cancel_all_reaches_suspended_task() {
 #[tokio::test]
 async fn test_finished_foreground_task_is_reaped_by_next_drain() {
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "parent");
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/temp/fg-reap");
     std::fs::create_dir_all(&dir).expect("scratch dir");
 
