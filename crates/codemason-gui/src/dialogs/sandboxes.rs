@@ -28,7 +28,7 @@ use codemason_app_core::app::{
 use egui::{Align, Id, Layout, RichText, Vec2};
 
 use super::{material_hint, material_modal_framed};
-use crate::material::button::{self, ButtonKind, button, link};
+use crate::material::button::{self, ButtonKind, button, focusable_small_button, link};
 use crate::material::checkbox::{checkbox, checkbox_box};
 use crate::material::dialog::{dialog_actions, dialog_error};
 use crate::material::feedback::{circular_progress, circular_progress_sized, error_banner};
@@ -74,12 +74,24 @@ pub const DELETE: &str = "Delete";
 /// The button that withdraws the question.
 pub const CANCEL: &str = "Cancel";
 
+/// The button that unfolds messages that are too long for the window.
+pub const SHOW_ALL: &str = "Show all";
+
+/// The button that folds them again.
+pub const SHOW_LESS: &str = "Show less";
+
+/// The accessible name of the unfolded messages.
+pub const MESSAGES: &str = "Messages";
+
 /// The least time for which buttons are in view before a click on them counts, in
 /// seconds. It covers a slow double click; egui's own limit is respected as well.
 const SETTLE_SECONDS: f64 = 0.5;
 
 /// Opacity of buttons that the pointer cannot press yet.
 const SETTLING_OPACITY: f32 = crate::material::DISABLED_CONTENT_OPACITY;
+
+/// How far an arrow key scrolls the unfolded messages, in points.
+const SCROLL_LINE: f32 = 20.0;
 
 /// Width of the dialog's content, in points.
 const WIDTH: f32 = 760.0;
@@ -170,6 +182,16 @@ fn select_id() -> Id {
 /// The egui memory slot of [`Settling`].
 fn settling_id() -> Id {
     Id::unique("codemason_sandboxes_settling")
+}
+
+/// The id of the unfolded messages, and the egui memory slot of [`Scroll`].
+fn messages_id() -> Id {
+    Id::unique("codemason_sandboxes_messages")
+}
+
+/// The egui memory slot of [`Fold`].
+fn fold_id() -> Id {
+    Id::unique("codemason_sandboxes_fold")
 }
 
 /// Whether the buttons in view have been there long enough for the pointer.
@@ -266,9 +288,9 @@ impl Settling {
 }
 
 /// Take the keys that must not reach egui's focus or the App: `Esc` while the
-/// backend menu is open, which the App would close the panel with; and the repeats
-/// of a held Enter or Space, which would press whatever has the keyboard by then,
-/// such as Delete.
+/// backend menu is open, which the App would close the panel with; the repeats of
+/// a held Enter or Space, which would press whatever has the keyboard by then, such
+/// as Delete; and those that scroll the unfolded messages.
 ///
 /// # Arguments
 ///
@@ -287,6 +309,9 @@ pub fn prepare(ctx: &egui::Context) {
             )
         });
     });
+    if ctx.memory(|memory| memory.has_focus(messages_id())) {
+        scroll_keys(ctx);
+    }
     let menu = select_id().with("menu");
     if egui::Popup::is_id_open(ctx, menu)
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -424,8 +449,9 @@ fn list(
             ui.add_space(space::SM);
             source_row(ui, palette, panel, act);
             ui.add_space(space::SM);
-            messages(ui, palette, panel);
-            content(ui, palette, panel, act);
+            if !messages(ui, palette, panel) {
+                content(ui, palette, panel, act);
+            }
         },
         |ui, act| {
             let mut wanted = None;
@@ -470,24 +496,186 @@ fn source_row(ui: &mut egui::Ui, palette: &Palette, panel: &SandboxPanel, act: &
     });
 }
 
-/// How the last action ended, and what is known to be wrong there.
-fn messages(ui: &mut egui::Ui, palette: &Palette, panel: &SandboxPanel) {
-    if let Some(notice) = &panel.notice {
-        paragraph(ui, notice, text_size::BODY, rgb(palette.m3.on_surface));
-        ui.add_space(space::MD);
-    }
+/// A text above the table: how the last action ended, or what is known to be wrong.
+#[derive(Debug, Hash)]
+struct Message {
+    text: String,
+    is_problem: bool,
+}
+
+/// Whether the messages are folded, because all of them would leave no room for a
+/// row.
+#[derive(Clone, Copy)]
+struct Fold {
+    /// Which messages this is about, at which width.
+    key: u64,
+    /// The height of all of them, in points.
+    height: f32,
+    /// Whether the user has unfolded them.
+    open: bool,
+}
+
+/// How far the unfolded messages are scrolled, in points.
+#[derive(Clone, Copy, Default)]
+struct Scroll {
+    offset: f32,
+    /// The offset that shows the end.
+    end: f32,
+    /// The height in view.
+    page: f32,
+    /// Where a key wants to go.
+    wanted: Option<f32>,
+}
+
+/// Draw the messages: all of them where a row still fits below, and else one line
+/// with a button that shows all of them in place of the table.
+///
+/// # Returns
+///
+/// Whether they stand in place of the table.
+fn messages(ui: &mut egui::Ui, palette: &Palette, panel: &SandboxPanel) -> bool {
     let missing = &panel.missing_permissions;
-    let missing = (!missing.is_empty()).then(|| permissions_text(missing));
     let failed = match &panel.load {
         SandboxLoad::Failed(reason) => Some(reason.clone()),
         SandboxLoad::Loading | SandboxLoad::Ready => None,
     };
-    for text in [missing, panel.unreadable_text(), failed]
+    let problems = [
+        (!missing.is_empty()).then(|| permissions_text(missing)),
+        panel.unreadable_text(),
+        failed,
+    ];
+    let notice = panel.notice.clone().map(|text| (text, false));
+    let problems = problems.into_iter().flatten().map(|text| (text, true));
+    let all: Vec<Message> = notice
         .into_iter()
-        .flatten()
-    {
-        error_banner(ui, palette, &text, |_| {});
-        ui.add_space(space::MD);
+        .chain(problems)
+        .map(|(text, is_problem)| Message { text, is_problem })
+        .collect();
+    if all.is_empty() {
+        return false;
+    }
+    let below = if panel.visible_rows().next().is_some() {
+        HEADER_HEIGHT + ROW_HEIGHT
+    } else {
+        0.0
+    };
+    let room = ui.available_height() - below;
+    let key = Id::unique((&all, ui.available_width().to_bits())).value();
+    let known = ui
+        .data(|d| d.get_temp::<Fold>(fold_id()))
+        .filter(|fold| fold.key == key);
+    let Some(mut fold) = known.filter(|fold| fold.height > room) else {
+        let top = ui.cursor().top();
+        all_messages(ui, palette, &all);
+        let height = ui.cursor().top() - top;
+        let open = false;
+        ui.data_mut(|d| d.insert_temp(fold_id(), Fold { key, height, open }));
+        if height > room {
+            ui.ctx().request_discard("the messages must be folded");
+        }
+        return false;
+    };
+    let line = Vec2::new(ui.available_width(), button::SMALL_HEIGHT);
+    ui.allocate_ui_with_layout(line, Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = space::SM;
+        let label = if fold.open { SHOW_LESS } else { SHOW_ALL };
+        if focusable_small_button(ui, palette, label, None).clicked() {
+            fold.open = !fold.open;
+            ui.data_mut(|d| {
+                d.insert_temp(fold_id(), fold);
+                d.remove::<Scroll>(messages_id());
+            });
+            ui.ctx().request_repaint();
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            if fold.open {
+                material_hint(ui, palette, "Up/Down scroll");
+                return;
+            }
+            let texts: Vec<&str> = all.iter().map(|one| one.text.as_str()).collect();
+            let colour = if all.iter().any(|one| one.is_problem) {
+                palette.m3.error
+            } else {
+                palette.m3.on_surface
+            };
+            cell_text(ui, &texts.join("  "), rgb(colour));
+        });
+    });
+    if fold.open {
+        unfolded(ui, palette, &all);
+    }
+    fold.open
+}
+
+fn all_messages(ui: &mut egui::Ui, palette: &Palette, all: &[Message]) {
+    for message in all {
+        if message.is_problem {
+            error_banner(ui, palette, &message.text, |_| {});
+            ui.add_space(space::SM);
+        } else {
+            let colour = rgb(palette.m3.on_surface);
+            paragraph(ui, &message.text, text_size::BODY, colour);
+            // The table's header has room of its own.
+            ui.add_space(space::XS);
+        }
+    }
+}
+
+/// Draw all messages in the room that is left. They take the keyboard, so that they
+/// can be scrolled without a pointer.
+fn unfolded(ui: &mut egui::Ui, palette: &Palette, all: &[Message]) {
+    let id = messages_id();
+    let last = ui.data(|d| d.get_temp::<Scroll>(id)).unwrap_or_default();
+    // Room for the focus ring, which is drawn around the text.
+    ui.add_space(space::XS);
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("codemason_sandboxes_unfolded")
+        .max_height(ui.available_height() - space::XS);
+    if let Some(wanted) = last.wanted {
+        area = area.vertical_scroll_offset(wanted);
+    }
+    let output = area.show(ui, |ui| all_messages(ui, palette, all));
+    // The footer follows the end of a text that is shorter than its room.
+    let mut view = output.inner_rect;
+    view.set_height(view.height().min(output.content_size.y));
+    let scroll = Scroll {
+        offset: output.state.clamped_offset().y,
+        end: (output.content_size.y - view.height()).max(0.0),
+        page: view.height(),
+        wanted: None,
+    };
+    ui.data_mut(|d| d.insert_temp(id, scroll));
+    let response = ui.interact(view, id, egui::Sense::focusable_noninteractive());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollView, true, MESSAGES));
+    if response.has_focus() {
+        let filter = egui::EventFilter {
+            vertical_arrows: true,
+            ..egui::EventFilter::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
+    }
+    let corners = egui::CornerRadius::same(crate::metrics::radius::XS);
+    crate::material::paint_focus_ring(ui, &response, corners, palette);
+}
+
+/// Take the keys that scroll the unfolded messages, which have the keyboard.
+fn scroll_keys(ctx: &egui::Context) {
+    let Some(mut scroll) = ctx.data(|d| d.get_temp::<Scroll>(messages_id())) else {
+        return;
+    };
+    let keys = [
+        (egui::Key::ArrowUp, scroll.offset - SCROLL_LINE),
+        (egui::Key::ArrowDown, scroll.offset + SCROLL_LINE),
+        (egui::Key::PageUp, scroll.offset - scroll.page),
+        (egui::Key::PageDown, scroll.offset + scroll.page),
+        (egui::Key::Home, 0.0),
+        (egui::Key::End, scroll.end),
+    ];
+    for (key, wanted) in keys {
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+            scroll.wanted = Some(wanted.clamp(0.0, scroll.end));
+            ctx.data_mut(|d| d.insert_temp(messages_id(), scroll));
+        }
     }
 }
 
@@ -526,8 +714,8 @@ fn table(
 ) {
     let now = Utc::now();
     let widths = column_widths(&COLUMNS, ui.available_width());
-    // Where the messages leave less than two rows, the whole body scrolls.
-    let height = (ui.available_height() - HEADER_HEIGHT - space::SM).max(2.0 * ROW_HEIGHT);
+    // The messages leave this much; in a still shorter window the whole body scrolls.
+    let height = (ui.available_height() - HEADER_HEIGHT).max(ROW_HEIGHT);
     egui::ScrollArea::horizontal()
         .id_salt("codemason_sandboxes_columns")
         .show(ui, |ui| {
@@ -537,19 +725,22 @@ fn table(
                 if let Some(row) = rows.get(index) {
                     // By name, so that the keyboard stays on its row in a new list.
                     ui.push_id(&row.row.sandbox.name, |ui| {
-                        table_line(ui, palette, panel, row, &widths, now, act);
+                        table_line(ui, palette, panel, row, &widths, height, now, act);
                     });
                 }
             });
         });
 }
 
+/// Draw one row of a table that shows rows in `height` points.
+#[allow(clippy::too_many_arguments)]
 fn table_line(
     ui: &mut egui::Ui,
     palette: &Palette,
     panel: &SandboxPanel,
     row: &SandboxPanelRow,
     widths: &[f32],
+    height: f32,
     now: DateTime<Utc>,
     act: &mut Option<Act>,
 ) {
@@ -565,14 +756,14 @@ fn table_line(
             let tick = ui
                 .add_enabled_ui(enabled, |ui| checkbox_box(ui, palette, selected, &label))
                 .inner;
-            keep_neighbours(ui, &tick);
+            keep_neighbours(ui, &tick, height);
             if tick.clicked() {
                 *act = Some(Act::Select(name.clone(), !selected));
             }
         }
         1 if row.is_open() => {
             let title = link(ui, palette, &row.title);
-            keep_neighbours(ui, &title);
+            keep_neighbours(ui, &title, height);
             if title.clicked() {
                 *act = Some(Act::Open(name.clone()));
             }
@@ -589,13 +780,22 @@ fn table_line(
     };
 }
 
-/// Scrolls the rows above and below a control that got the keyboard into view.
-/// Only rows in view are laid out, so Tab would not find the next one otherwise.
-fn keep_neighbours(ui: &egui::Ui, response: &egui::Response) {
-    if response.gained_focus() {
-        let rows = response.rect.expand2(Vec2::new(0.0, ROW_HEIGHT));
-        ui.scroll_to_rect_animation(rows, None, egui::style::ScrollAnimation::none());
+/// Scrolls the rows above and below the cell `ui` into view when its control
+/// `response` got the keyboard. Only rows in view are laid out, so Tab would not
+/// find the next one otherwise. `height` is the height of the rows in view.
+fn keep_neighbours(ui: &egui::Ui, response: &egui::Response, height: f32) {
+    if !response.gained_focus() {
+        return;
     }
+    let row = egui::Rect::from_min_size(ui.max_rect().min, Vec2::new(1.0, ROW_HEIGHT));
+    let (wanted, align) = if height < 3.0 * ROW_HEIGHT {
+        // Not all three fit. The edge of the one above is enough for it to be laid
+        // out, and the one below always is.
+        (row.translate(Vec2::new(0.0, -space::XS)), Some(Align::TOP))
+    } else {
+        (row.expand2(Vec2::new(0.0, ROW_HEIGHT)), None)
+    };
+    ui.scroll_to_rect_animation(wanted, align, egui::style::ScrollAnimation::none());
 }
 
 /// `text` on one line, cut at the cell's edge with the whole of it on hover.

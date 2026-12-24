@@ -32,9 +32,9 @@ use codemason_config::{BackendConfig, Config};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::lists::{SANDBOXES, SWITCH, backend_title};
 use codemason_gui::dialogs::sandboxes::{
-    BACKEND_LABEL, CANCEL, CLOSE, DELETE, DELETE_ASK, LOADING, NO_SANDBOXES, REFRESH,
-    SANDBOXES_TITLE, SELECT_UNUSED, STOP, others_label, permissions_text, question_title,
-    select_label, show,
+    BACKEND_LABEL, CANCEL, CLOSE, DELETE, DELETE_ASK, LOADING, MESSAGES, NO_SANDBOXES, REFRESH,
+    SANDBOXES_TITLE, SELECT_UNUSED, SHOW_ALL, SHOW_LESS, STOP, others_label, permissions_text,
+    prepare, question_title, select_label, show,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::window::MIN_SIZE;
@@ -116,6 +116,7 @@ fn drawn(size: egui::Vec2, panel: SandboxPanel) -> Harness<'static, App> {
         })
         .build_ui_state(
             |ui, app: &mut App| {
+                prepare(ui.ctx());
                 show(ui.ctx(), app);
             },
             app,
@@ -380,22 +381,159 @@ fn every_control_stays_in_the_window() {
     }
 }
 
+/// A result of several sentences.
+const LONG_RESULT: &str = "1 deleted, 1 deleted in part: Fix login (0be9c1f2): pod is stuck. The \
+                           files are lost. The container may still be there; the next cleanup or \
+                           another delete removes it. 1 not deleted: Old experiment (a4c1d2e3): \
+                           in use: a turn, a sub-agent or a workflow of its session is running";
+
 /// A result can be several sentences; all of it is there to read.
 #[test]
 fn a_long_result_is_wrapped() {
-    let notice = "1 deleted, 1 deleted in part: Fix login (0be9c1f2): pod is stuck. The files are \
-                  lost. The container may still be there; the next cleanup or another delete \
-                  removes it. 1 not deleted: Old experiment (a4c1d2e3): in use: a turn, a \
-                  sub-agent or a workflow of its session is running";
+    let notice = LONG_RESULT;
     let told = SandboxPanel {
         notice: Some(notice.to_string()),
         ..panel(vec![row(OPEN, SandboxUse::Open)])
     };
-    let harness = drawn(egui::Vec2::from(MIN_SIZE), told);
+    let mut harness = drawn(egui::Vec2::from(MIN_SIZE), told);
+    // It is folded there, or no row would be in view.
+    harness.get_by_label(SHOW_ALL).click();
+    harness.run_steps(4);
     let text = harness.get_by_label(notice).rect();
     let dialog = harness.get_by_role_and_label(Role::Dialog, SANDBOXES_TITLE);
     assert!(dialog.rect().x_range().contains(text.right()), "{text:?}");
     assert!(text.height() > 40.0, "not wrapped: {text:?}");
+}
+
+/// Whatever there is to say, a row can be seen while something can be ticked, and
+/// all of the text can be read, with the keyboard as well.
+#[test]
+fn long_messages_leave_room_for_a_row() {
+    let window = egui::Vec2::from(MIN_SIZE);
+    let long = |failed: usize| {
+        let which = (0..failed).map(|i| format!("Session {i}: pod is stuck"));
+        format!(
+            "0 deleted, {failed} not deleted: {}",
+            which.collect::<Vec<_>>().join("; ")
+        )
+    };
+    let shown = || {
+        let rows = (0..9).map(|i| row(&format!("Old {i}"), SandboxUse::Archived));
+        let mut shown = panel(rows.collect());
+        shown.rows.push(row(OTHER, SandboxUse::OtherInstallation));
+        shown
+    };
+    let two_banners = SandboxPanel {
+        missing_permissions: vec!["create pods/exec".to_string()],
+        unreadable: BTreeSet::from(["sb-odd".to_string()]),
+        ..shown()
+    };
+    let all = SandboxPanel {
+        notice: Some(long(40)),
+        ..two_banners.clone()
+    };
+    let result = SandboxPanel {
+        notice: Some(LONG_RESULT.to_string()),
+        ..shown()
+    };
+    for (what, told) in [("banners", two_banners), ("result", result), ("all", all)] {
+        let texts: Vec<_> = [
+            told.notice.clone(),
+            (!told.missing_permissions.is_empty())
+                .then(|| permissions_text(&told.missing_permissions)),
+            told.unreadable_text(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut harness = drawn(window, told);
+        // The checkbox of a row is 40 of its 48 points high.
+        let first = harness.get_by_label(&select_label("Old 0")).rect();
+        let footer = harness.get_by_label(&others_label(1)).rect();
+        assert!(
+            first.bottom() <= footer.top(),
+            "{what}: {first:?} {footer:?}"
+        );
+        let fold = harness.get_by_label(SHOW_ALL).rect();
+        assert!(fold.bottom() <= first.top(), "{what}: {fold:?} {first:?}");
+
+        let focused = |harness: &Harness<'_, App>| {
+            let mut nodes = harness.query_all(By::new().predicate(|node| node.is_focused()));
+            nodes.find_map(|node| node.accesskit_node().label())
+        };
+        let tab_to = |harness: &mut Harness<'_, App>, name: &str| {
+            for _ in 0..40 {
+                if focused(harness).as_deref() == Some(name) {
+                    return;
+                }
+                harness.key_press(egui::Key::Tab);
+                harness.run_steps(2);
+            }
+            panic!("{what}: Tab does not reach {name}");
+        };
+        tab_to(&mut harness, SHOW_ALL);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        for text in &texts {
+            assert!(has(&harness, text), "{what}: {text}");
+        }
+        tab_to(&mut harness, MESSAGES);
+        let view = harness.get_by_label(MESSAGES).rect();
+        // The dialog is centred, so its footer moves with its height.
+        let footer = harness.get_by_label(&others_label(1)).rect();
+        assert!(view.bottom() <= footer.top() + 0.5, "{view:?} {footer:?}");
+        // A banner has the name of its text.
+        let text_at = |harness: &Harness<'_, App>, text: &str| {
+            harness.get_by_role_and_label(Role::Label, text).rect()
+        };
+        let last = texts.last().unwrap();
+        harness.key_press(egui::Key::End);
+        harness.run_steps(4);
+        let end = text_at(&harness, last).bottom();
+        assert!(
+            end <= view.bottom() + 0.5,
+            "{what}: ends at {end}, {view:?}"
+        );
+        harness.key_press(egui::Key::Home);
+        harness.run_steps(4);
+        let start = text_at(&harness, &texts[0]).top();
+        assert!(
+            start >= view.top() - 0.5,
+            "{what}: starts at {start}, {view:?}"
+        );
+        harness.key_press(egui::Key::PageDown);
+        harness.run_steps(4);
+        let paged = text_at(&harness, &texts[0]).top();
+        harness.key_press(egui::Key::ArrowUp);
+        harness.run_steps(4);
+        let back = text_at(&harness, &texts[0]).top();
+        if what == "all" {
+            assert!(paged < start - 20.0, "{what}: {start} {paged}");
+            assert!(back > paged, "{what}: {paged} {back}");
+        }
+        assert_eq!(focused(&harness).as_deref(), Some(MESSAGES), "{what}");
+
+        harness.get_by_label(SHOW_LESS).click();
+        harness.run_steps(4);
+        assert!(has(&harness, &select_label("Old 0")), "{what}");
+    }
+
+    // Short ones are not folded, and nothing is where there is room.
+    let short = SandboxPanel {
+        notice: Some("2 deleted.".to_string()),
+        ..shown()
+    };
+    let harness = drawn(window, short);
+    assert!(has(&harness, "2 deleted.") && !has(&harness, SHOW_ALL));
+    let first = harness.get_by_label(&select_label("Old 0")).rect();
+    let footer = harness.get_by_label(&others_label(1)).rect();
+    assert!(first.bottom() <= footer.top(), "{first:?} {footer:?}");
+    let roomy = SandboxPanel {
+        notice: Some(LONG_RESULT.to_string()),
+        ..shown()
+    };
+    let harness = drawn(NORMAL, roomy);
+    assert!(has(&harness, LONG_RESULT) && !has(&harness, SHOW_ALL));
 }
 
 // ---------------------------------------------------------------------------
@@ -887,6 +1025,31 @@ fn check_a_held_key_deletes_nothing(size: egui::Vec2) {
 
 /// The window gives its keys to the App before a dialog is drawn.
 #[test]
+fn long_messages_scroll_by_keyboard_in_the_window() {
+    let mut rig = Rig::closed_in(egui::Vec2::from(MIN_SIZE), 0.25);
+    rig.open();
+    let text = LONG_RESULT.repeat(5);
+    rig.app().sandbox_panel.as_mut().unwrap().notice = Some(text.clone());
+    rig.harness.run_steps(3);
+    rig.click(SHOW_ALL);
+    for _ in 0..12 {
+        if rig.focused().as_deref() == Some(MESSAGES) {
+            break;
+        }
+        rig.press(egui::Key::Tab);
+    }
+    assert_eq!(rig.focused().as_deref(), Some(MESSAGES));
+    let top = |rig: &Rig| rig.harness.get_by_label(&text).rect().top();
+    let before = top(&rig);
+    rig.press(egui::Key::ArrowDown);
+    let line = top(&rig);
+    assert!(line < before, "{before} {line}");
+    rig.press(egui::Key::End);
+    assert!(top(&rig) < line - 20.0);
+    assert_eq!(rig.focused().as_deref(), Some(MESSAGES));
+}
+
+#[test]
 fn delete_asks_first() {
     let mut rig = Rig::new();
     rig.click(&select_label(OPEN));
@@ -1010,6 +1173,17 @@ fn tab_reaches_every_row_of_a_long_list() {
     let mut rig = Rig::closed();
     many(&rig.host);
     rig.open();
+    tab_reaches_every_row(&mut rig);
+}
+
+/// In the smallest window with a long result, where one row is in view.
+#[test]
+fn tab_reaches_every_row_of_a_very_short_list() {
+    let mut rig = Rig::closed_in(egui::Vec2::from(MIN_SIZE), 0.25);
+    many(&rig.host);
+    rig.open();
+    rig.app().sandbox_panel.as_mut().unwrap().notice = Some(LONG_RESULT.to_string());
+    rig.harness.run_steps(3);
     tab_reaches_every_row(&mut rig);
 }
 

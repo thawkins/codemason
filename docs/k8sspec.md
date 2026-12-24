@@ -293,6 +293,8 @@ Safety rules:
   - **Deleted in part:** the workspace is deleted and its files are lost, but the
     container may still be there. The next cleanup or another delete removes it.
   - **Possibly deleted:** the sandbox host gave no clear answer.
+- Messages that would leave no room for a row are folded into one line. **Show all**
+  shows them in place of the table, where they scroll by pointer and by keyboard.
 - A sandbox that could not be read has no row. The dialog and the text forms name it
   instead, and it is never called deleted or gone.
 - After a failed login, no connection, no answer in time, or an internal error, the
