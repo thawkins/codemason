@@ -1,0 +1,239 @@
+//! Starting the pod of a sandbox, and reading how far it is (spec `k8sspec`
+//! section 7.4).
+//!
+//! Every wait ends: with a running pod, a reason the cluster gives, or a time
+//! limit. Depends on `k8s-openapi` and `tokio`.
+
+use std::time::Duration;
+
+use k8s_openapi::api::core::v1::Pod;
+use tokio::time::Instant;
+
+use super::api::{ClusterApi, ClusterError};
+use super::errors::message_text;
+use super::manifest::{ENDED_AT_ANNOTATION, HASH_ANNOTATION, SandboxSpec, pod, secret, volume};
+use crate::backend::ResolvedSecret;
+
+/// How long the old pod may take to go and the new one to run, together.
+const START_LIMIT: Duration = Duration::from_secs(300);
+
+/// How often a pod is looked at while waiting for it.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long the image may fail to pull before that is final. A registry can
+/// fail for a moment.
+const PULL_LIMIT: Duration = Duration::from_secs(30);
+
+/// Why a sandbox did not start.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum StartError {
+    /// A call to the cluster failed.
+    #[error("{0}")]
+    Cluster(#[from] ClusterError),
+    /// Anything else, such as a pod that does not run.
+    #[error("{0}")]
+    Other(String),
+}
+
+/// Brings up the objects called `name` (spec 7.4, steps 3 to 6) and returns the
+/// UID of the running pod.
+pub(super) async fn start_pod(
+    cluster: &dyn ClusterApi,
+    name: &str,
+    spec: &SandboxSpec,
+    secrets: &[ResolvedSecret],
+) -> Result<String, StartError> {
+    let deadline = Instant::now() + START_LIMIT;
+    // Its storage may not be made before a pod uses it, so nothing waits here.
+    match cluster.volume(name).await? {
+        None => cluster.create_volume(&volume(spec)).await?,
+        Some(claim) if claim.metadata.deletion_timestamp.is_some() => {
+            let reason = "its old workspace is still being deleted";
+            return Err(StartError::Other(reason.to_string()));
+        }
+        Some(claim) => {
+            let annotations = claim.metadata.annotations.unwrap_or_default();
+            if annotations.contains_key(ENDED_AT_ANNOTATION) {
+                cluster.set_ended_at(name, None).await?;
+            }
+        }
+    }
+
+    let wanted = pod(spec);
+    if let Some(old) = cluster.pod(name).await? {
+        let uid = uid_of(&old)?;
+        if is_running(&old, &wanted) && has_values(cluster, name, spec, secrets).await? {
+            return Ok(uid);
+        }
+        cluster.delete_pod(name, &uid).await?;
+    }
+    wait_until_gone(cluster, name, !secrets.is_empty(), deadline).await?;
+
+    let uid = uid_of(&cluster.create_pod(&wanted).await?)?;
+    if !secrets.is_empty()
+        && let Err(error) = cluster.create_secret(&secret(spec, &uid, secrets)).await
+    {
+        if let Err(left) = cluster.delete_pod(name, &uid).await {
+            tracing::warn!(pod = %name, error = %left, "a pod without its secret was not deleted");
+        }
+        return Err(error.into());
+    }
+    wait_until_running(cluster, name, &uid, deadline).await?;
+    tracing::info!(pod = %name, credentials = secrets.len(), "sandbox pod started");
+    Ok(uid)
+}
+
+fn uid_of(pod: &Pod) -> Result<String, StartError> {
+    let uid = pod.metadata.uid.clone();
+    uid.ok_or_else(|| StartError::Other("the cluster returned a pod without a UID".to_string()))
+}
+
+/// Whether `pod` runs, is not being deleted, and was made like `wanted`.
+fn is_running(pod: &Pod, wanted: &Pod) -> bool {
+    let hash = |pod: &Pod| {
+        let annotations = pod.metadata.annotations.as_ref()?;
+        annotations.get(HASH_ANNOTATION).cloned()
+    };
+    pod.metadata.deletion_timestamp.is_none()
+        && matches!(progress(pod), Progress::Running)
+        && hash(pod) == hash(wanted)
+}
+
+/// Whether the pod was started with the values in `secrets`.
+async fn has_values(
+    cluster: &dyn ClusterApi,
+    name: &str,
+    spec: &SandboxSpec,
+    secrets: &[ResolvedSecret],
+) -> Result<bool, StartError> {
+    if secrets.is_empty() {
+        return Ok(true);
+    }
+    let wanted = secret(spec, "", secrets).data;
+    let found = cluster.secret(name).await?;
+    Ok(found.is_some_and(|found| found.data == wanted))
+}
+
+/// Waits until no pod is called `name`, and no secret when one is needed: the
+/// cluster removes it some time after the pod that owns it.
+async fn wait_until_gone(
+    cluster: &dyn ClusterApi,
+    name: &str,
+    with_secret: bool,
+    deadline: Instant,
+) -> Result<(), StartError> {
+    loop {
+        let left = if cluster.pod(name).await?.is_some() {
+            "pod"
+        } else if with_secret && cluster.secret(name).await?.is_some() {
+            "secret"
+        } else {
+            return Ok(());
+        };
+        if Instant::now() >= deadline {
+            let limit = START_LIMIT.as_secs();
+            let reason = format!("the old {left} was not removed within {limit} s");
+            return Err(StartError::Other(reason));
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// Waits until the pod with `uid` runs. Fails at once when it never will.
+async fn wait_until_running(
+    cluster: &dyn ClusterApi,
+    name: &str,
+    uid: &str,
+    deadline: Instant,
+) -> Result<(), StartError> {
+    let mut pull_failing = None;
+    loop {
+        let pod = cluster.pod(name).await?;
+        let Some(pod) = pod.filter(|pod| pod.metadata.uid.as_deref() == Some(uid)) else {
+            return Err(StartError::Other("its pod was deleted".to_string()));
+        };
+        let reason = match progress(&pod) {
+            Progress::Running => return Ok(()),
+            Progress::Failed(reason) => return Err(StartError::Other(reason)),
+            Progress::PullFailing(reason) => {
+                let since = *pull_failing.get_or_insert_with(Instant::now);
+                if since.elapsed() >= PULL_LIMIT {
+                    return Err(StartError::Other(reason));
+                }
+                reason
+            }
+            Progress::Waiting(reason) => {
+                pull_failing = None;
+                reason
+            }
+        };
+        if Instant::now() >= deadline {
+            let limit = START_LIMIT.as_secs();
+            let reason = format!("its pod did not run within {limit} s: {reason}");
+            return Err(StartError::Other(reason));
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// How far a pod is, with the cluster's reason where it does not run.
+enum Progress {
+    /// Its container was started.
+    Running,
+    /// It will never run.
+    Failed(String),
+    /// Its image cannot be pulled at the moment.
+    PullFailing(String),
+    /// It may still run.
+    Waiting(String),
+}
+
+/// Reads the status of `pod`.
+fn progress(pod: &Pod) -> Progress {
+    let status = pod.status.clone().unwrap_or_default();
+    let states = status.container_statuses.unwrap_or_default();
+    let state = states
+        .into_iter()
+        .next()
+        .and_then(|container| container.state);
+    let state = state.unwrap_or_default();
+    match status.phase.as_deref() {
+        Some("Running") => return Progress::Running,
+        Some("Succeeded" | "Failed") => {
+            let (reason, message) = match state.terminated {
+                Some(end) => (end.reason, end.message),
+                None => (status.reason, status.message),
+            };
+            return Progress::Failed(format!("its pod ended: {}", reason_text(reason, message)));
+        }
+        _ => {}
+    }
+    if let Some(waiting) = state.waiting {
+        let reason = waiting.reason.clone().unwrap_or_default();
+        let text = reason_text(waiting.reason, waiting.message);
+        return match reason.as_str() {
+            "InvalidImageName" | "CreateContainerError" => Progress::Failed(text),
+            "ErrImagePull" | "ImagePullBackOff" => Progress::PullFailing(text),
+            // Also `CreateContainerConfigError`: the secret comes after the pod.
+            _ => Progress::Waiting(text),
+        };
+    }
+    let conditions = status.conditions.unwrap_or_default();
+    let unmet = conditions
+        .into_iter()
+        .find(|condition| condition.type_ == "PodScheduled" && condition.status == "False");
+    Progress::Waiting(match unmet {
+        Some(condition) => reason_text(condition.reason, condition.message),
+        None => "no reason given".to_string(),
+    })
+}
+
+/// The cluster's own `reason` and `message`, short and without credentials.
+fn reason_text(reason: Option<String>, message: Option<String>) -> String {
+    let parts = [reason, message].into_iter().flatten();
+    let parts: Vec<String> = parts.filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return "no reason given".to_string();
+    }
+    message_text(&parts.join(": "), "", 0)
+}
