@@ -1321,8 +1321,7 @@ impl App {
                      invocations run (spec `openhands` FR-001). `local` runs tools on \
                      the host as before; `docker`/`podman` run them inside a sandbox \
                      container; `remote` drives a second codemason server over its REST+SSE \
-                     API; `kubernetes` is for a pod on a cluster and is not available \
-                     yet.\n\n\
+                     API; `kubernetes` runs them in a pod on a cluster.\n\n\
                      | Subcommand | Description |\n\
                      |---|---|\n\
                      | `/backend` | Open the switcher panel (active backend + health of every registered backend) |\n\

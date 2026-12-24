@@ -11,9 +11,11 @@
 //!
 //! The panel never executes a tool and never re-probes health: a `local` row is
 //! always `ok`, a `docker`/`podman` row is `ok` when its runtime resolves on
-//! `PATH` (FR-026), and a `remote` row is `ok` when a URL and key are configured
-//! (FR-030). Selecting an `unavailable` row is refused so the switcher cannot
-//! leave the session on a backend that cannot run a tool.
+//! `PATH` (FR-026), a `remote` row is `ok` when a URL and key are configured
+//! (FR-030), and a `kubernetes` row is `ok` when its settings and kubeconfig are
+//! complete, without connecting (spec `k8sspec` section 7.9). Selecting an
+//! `unavailable` row is refused so the switcher cannot leave the session on a
+//! backend that cannot run a tool.
 
 use std::path::{Path, PathBuf};
 

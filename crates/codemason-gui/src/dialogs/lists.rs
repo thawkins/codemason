@@ -27,6 +27,7 @@ use super::pickers::entry_list_with;
 use super::{action_row, material_hint, material_modal_closable, plain, send_key};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::ButtonKind;
+use crate::material::dialog::dialog_error;
 use crate::material::feedback::error_banner;
 use crate::metrics::space;
 use crate::palette::palette_for;
@@ -306,6 +307,8 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
         .get(state.cursor)
         .is_some_and(|row| row.is_selectable());
     let cursor = state.cursor;
+    // The row has one line, which is often too short for it.
+    let reason = state.rows.get(cursor).and_then(|row| row.detail.clone());
     let warning = state.warning.clone();
     let title = backend_title(active_kind);
     let palette = palette_for(app, ctx);
@@ -336,6 +339,10 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
                     }
                 },
             );
+            if let Some(reason) = &reason {
+                ui.add_space(space::MD);
+                dialog_error(ui, &palette, reason);
+            }
             ui.add_space(space::LG);
             action_row(
                 ui,

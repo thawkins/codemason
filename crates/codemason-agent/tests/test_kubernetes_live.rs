@@ -8,16 +8,19 @@
 
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use codemason_agent::backend::kubernetes::{
     ClusterApi, ClusterError, KubernetesBackend, SandboxSpec, connect, secret, volume,
 };
 use codemason_agent::backend::{
-    BackendToolCall, ExecutionBackend, MapSecretResolver, ResolvedSecret, SandboxCommand,
+    BackendRegistry, BackendToolCall, ExecutionBackend, HealthState, MapSecretResolver,
+    ResolvedSecret, SandboxCommand, resolve_backend_with_secrets,
 };
 use codemason_agent::storage::Storage;
-use codemason_config::{BackendConfig, KubernetesBackendConfig};
+use codemason_config::{BackendConfig, Config, KubernetesBackendConfig};
+use codemason_storage::storage::SessionKind;
 use k8s_openapi::api::core::v1::Pod;
 use serde_json::{Value, json};
 
@@ -515,4 +518,88 @@ async fn live_backend() {
     }
     let output = run(&second, "Bash", json!({"command": "cat notes/a.txt"})).await;
     assert!(output.content.contains(text), "{}", output.content);
+}
+
+/// The backend as the app selects it, in a namespace with the strictest pod
+/// standard: points 1, 2 and 8 of spec section 13.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_session() {
+    let namespace = Namespace::new();
+    kubectl(&[
+        "label",
+        "namespace",
+        &namespace.name,
+        "pod-security.kubernetes.io/enforce=restricted",
+    ]);
+    let project = crate::test_temp_dir().unwrap();
+    std::fs::write(project.path().join("a.txt"), "host file").unwrap();
+    let directory = project.path().display().to_string();
+    let storage = Storage::open_in_memory().unwrap();
+    storage.create_session("one", &directory).unwrap();
+    storage.create_session("two", &directory).unwrap();
+    storage
+        .create_session_with("child", &directory, Some("one"), SessionKind::Subagent)
+        .unwrap();
+    let storage = Arc::new(storage);
+    let config: Config = serde_json::from_value(json!({
+        "execution_backend": "kubernetes",
+        "backends": [{
+            "id": "dev", "kind": "kubernetes", "image": IMAGE,
+            "kubernetes": {"context": context(), "namespace": namespace.name},
+        }],
+    }))
+    .unwrap();
+
+    let mut registry = BackendRegistry::from_config(&config, project.path());
+    registry.refresh_health().await;
+    let entry = registry.get("dev").unwrap();
+    assert_eq!(entry.health(), HealthState::Ok, "{:?}", entry.detail());
+
+    let run = async |session: &str, tool: &'static str, input: Value| {
+        let mut ctx = ctx();
+        ctx.session_id = session.to_string();
+        ctx.working_dir = project.path().to_path_buf();
+        let tool = NamedTool::new(tool);
+        let backend =
+            resolve_backend_with_secrets(&config, &ctx.working_dir, Some(Arc::clone(&storage)));
+        let call = BackendToolCall {
+            tool: &tool,
+            input,
+            ctx: &ctx,
+        };
+        backend.prepare(&call).await.unwrap();
+        let output = backend.execute_tool(call).await.unwrap();
+        assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "ran on the host");
+        output
+    };
+    // The pod of `session`, which `hostname` must print.
+    let pod_of = async |session: &str| {
+        let output = run(session, "Bash", json!({"command": "hostname"})).await;
+        let pod = output.metadata.unwrap()["container"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(output.content.contains(&pod), "{}", output.content);
+        pod
+    };
+    let one = pod_of("one").await;
+    let two = pod_of("two").await;
+    let child = pod_of("child").await;
+    eprintln!("one: {one}\ntwo: {two}\nchild of one: {child}");
+    assert_ne!(one, two, "two sessions of one project");
+    assert_eq!(one, child, "a sub-agent uses its parent's");
+    let client = namespace.client().await;
+    assert_eq!(client.pods("").await.unwrap().len(), 2);
+
+    let file = json!({"path": "a.txt", "content": "sandbox file"});
+    run("one", "Write", file).await;
+    run("one", "Bash", json!({"command": "touch made.txt"})).await;
+    let read = run("child", "read", json!({"path": "a.txt"})).await;
+    assert!(read.content.contains("sandbox file"), "{}", read.content);
+    let host = std::fs::read_dir(project.path()).unwrap();
+    let names: Vec<_> = host.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, ["a.txt"], "the host project changed");
+    let kept = std::fs::read_to_string(project.path().join("a.txt")).unwrap();
+    assert_eq!(kept, "host file");
 }

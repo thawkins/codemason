@@ -38,6 +38,7 @@ use super::secrets::resolve_secret_names;
 use super::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, ResolvedSecret, Sandbox,
     SandboxCommand, SandboxOutput, SecretResolver, credential_names, execute_in_sandbox,
+    prepare_sandbox,
 };
 use crate::storage::Storage;
 use crate::tool::ToolOutput;
@@ -220,7 +221,7 @@ impl KubernetesBackend {
             cluster,
             spec,
             secrets,
-        } = match self.prepare(root).await {
+        } = match self.gather(root).await {
             Ok(prepared) => prepared,
             Err(error) => return slot.record(Err(error)),
         };
@@ -244,7 +245,7 @@ impl KubernetesBackend {
     }
 
     /// Resolves what the sandbox of `root` needs. Creates nothing.
-    async fn prepare(&self, root: &str) -> Result<Prepared, StartError> {
+    async fn gather(&self, root: &str) -> Result<Prepared, StartError> {
         let image = self.image.clone().ok_or_else(|| {
             StartError::Other("the backend has no `image` configured".to_string())
         })?;
@@ -303,6 +304,11 @@ impl KubernetesBackend {
 impl ExecutionBackend for KubernetesBackend {
     fn kind(&self) -> ExecutionBackendKind {
         ExecutionBackendKind::Kubernetes
+    }
+
+    /// Starts the pod of the session, which can take minutes.
+    async fn prepare(&self, call: &BackendToolCall<'_>) -> anyhow::Result<()> {
+        prepare_sandbox(self, call).await
     }
 
     async fn execute_tool(&self, call: BackendToolCall<'_>) -> anyhow::Result<ToolOutput> {

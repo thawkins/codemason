@@ -26,14 +26,19 @@
 //! - `remote` is `ok` when a base URL and a key are configured (FR-030), then
 //!   refined by a live `/health` probe ([`BackendRegistry::refresh_health`],
 //!   FR-004).
+//! - `kubernetes` is `ok` when its image, context and namespace are set and the
+//!   kubeconfig has the context, which only reads files. A live
+//!   [`BackendRegistry::refresh_health`] also asks the cluster for the rights
+//!   that are missing (spec `k8sspec` sections 7.9 and 8).
 
 use std::path::Path;
 use std::time::Duration;
 
-use codemason_config::{BackendConfig, Config, ExecutionBackendKind};
+use codemason_config::{BackendConfig, Config, ExecutionBackendKind, KubernetesBackendConfig};
 
-use super::container::ContainerBackend;
+use super::container::{ContainerBackend, container_image};
 use super::detection::{ContainerRuntime, command_on_path};
+use super::kubernetes::{check_config, connect};
 use super::remote::RemoteBackend;
 use super::secrets::credential_names;
 
@@ -115,10 +120,12 @@ pub enum ConnectionDescriptor {
     },
     /// A Kubernetes cluster.
     Kubernetes {
-        /// The kubeconfig context, when configured.
-        context: Option<String>,
-        /// The namespace, when configured.
-        namespace: Option<String>,
+        /// The kubeconfig context; empty when none is configured.
+        context: String,
+        /// The namespace; empty when none is configured.
+        namespace: String,
+        /// The container image, when one was configured.
+        image: Option<String>,
         /// Names of the credentials to inject.
         credential_names: Vec<String>,
     },
@@ -161,11 +168,11 @@ impl ConnectionDescriptor {
                 })
             }
             ExecutionBackendKind::Kubernetes => {
-                let block = descriptor.kubernetes.as_ref();
-                let set = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
+                let cluster = descriptor.kubernetes.clone().unwrap_or_default();
                 Some(Self::Kubernetes {
-                    context: block.and_then(|b| set(&b.context)),
-                    namespace: block.and_then(|b| set(&b.namespace)),
+                    context: cluster.context.trim().to_string(),
+                    namespace: cluster.namespace.trim().to_string(),
+                    image: container_image(descriptor),
                     credential_names: credential_names(descriptor),
                 })
             }
@@ -202,13 +209,21 @@ impl ConnectionDescriptor {
             Self::Kubernetes {
                 context,
                 namespace,
+                image,
                 credential_names,
-            } => format!(
-                "context={} namespace={}{}",
-                context.as_deref().unwrap_or("<no context>"),
-                namespace.as_deref().unwrap_or("<no namespace>"),
-                credential_suffix(credential_names),
-            ),
+            } => {
+                let or = |value: &str, missing: &str| match value {
+                    "" => missing.to_string(),
+                    value => value.to_string(),
+                };
+                format!(
+                    "context={} namespace={} image={}{}",
+                    or(context, "<no context>"),
+                    or(namespace, "<no namespace>"),
+                    image.as_deref().unwrap_or("<no image>"),
+                    credential_suffix(credential_names),
+                )
+            }
         }
     }
 
@@ -246,12 +261,17 @@ pub struct BackendRegistryEntry {
     name: String,
     kind: ExecutionBackendKind,
     connection: ConnectionDescriptor,
+    /// The settings of a `kubernetes` entry, for its health checks.
+    cluster: Option<KubernetesBackendConfig>,
     health: HealthState,
     detail: Option<String>,
 }
 
 impl BackendRegistryEntry {
     /// Build an entry, deriving its initial health from the kind and descriptor.
+    ///
+    /// A `kubernetes` entry stays `unknown`: its health depends on settings that
+    /// only [`BackendRegistryEntry::from_descriptor`] sees.
     #[must_use]
     pub fn new(
         id: impl Into<String>,
@@ -265,6 +285,7 @@ impl BackendRegistryEntry {
             name: name.into(),
             kind,
             connection,
+            cluster: None,
             health,
             detail,
         }
@@ -288,12 +309,19 @@ impl BackendRegistryEntry {
     pub fn from_descriptor(descriptor: &BackendConfig, host_working_dir: &Path) -> Option<Self> {
         let kind = descriptor.kind_parsed()?;
         let connection = ConnectionDescriptor::from_descriptor(descriptor, host_working_dir)?;
-        Some(Self::new(
+        let mut entry = Self::new(
             stable_id(descriptor, kind),
             descriptor.display_name().to_string(),
             kind,
             connection,
-        ))
+        );
+        if kind == ExecutionBackendKind::Kubernetes {
+            let cluster = descriptor.kubernetes.clone().unwrap_or_default();
+            let checked = check_config(&cluster).and_then(|()| entry.require_image());
+            entry.set_checked(checked);
+            entry.cluster = Some(cluster);
+        }
+        Some(entry)
     }
 
     /// The stable registry id.
@@ -338,10 +366,33 @@ impl BackendRegistryEntry {
         self.detail = detail;
     }
 
+    /// Record the result of a check: `ok`, or `unavailable` with the reason.
+    fn set_checked(&mut self, checked: Result<(), String>) {
+        match checked {
+            Ok(()) => self.set_health(HealthState::Ok, None),
+            Err(reason) => self.set_health(HealthState::Unavailable, Some(reason)),
+        }
+    }
+
+    /// Fails when a `kubernetes` entry has no image.
+    fn require_image(&self) -> Result<(), String> {
+        match &self.connection {
+            ConnectionDescriptor::Kubernetes { image: None, .. } => {
+                Err("no `image` set on the backend descriptor".to_string())
+            }
+            ConnectionDescriptor::Kubernetes { .. }
+            | ConnectionDescriptor::Local
+            | ConnectionDescriptor::Container { .. }
+            | ConnectionDescriptor::Remote { .. } => Ok(()),
+        }
+    }
+
     /// Re-probe this entry's live health (FR-004).
     ///
     /// `local` is always `ok`; a container checks its runtime on `PATH` (FR-026);
-    /// a remote probes the server's public `/health` endpoint (FR-030).
+    /// a remote probes the server's public `/health` endpoint (FR-030); a
+    /// Kubernetes cluster is connected to, which may start a login program, and
+    /// asked for missing rights.
     pub async fn refresh_health(&mut self) {
         match self.kind {
             ExecutionBackendKind::Local => self.set_health(HealthState::Ok, None),
@@ -358,8 +409,12 @@ impl BackendRegistryEntry {
                 self.set_health(health, detail);
             }
             ExecutionBackendKind::Kubernetes => {
-                let (health, detail) = not_available_yet();
-                self.set_health(health, detail);
+                let cluster = self.cluster.clone().unwrap_or_default();
+                let checked = match self.require_image() {
+                    Ok(()) => probe_cluster(&cluster).await,
+                    Err(reason) => Err(reason),
+                };
+                self.set_checked(checked);
             }
         }
     }
@@ -568,12 +623,22 @@ fn container_health(kind: ExecutionBackendKind) -> (HealthState, Option<String>)
     }
 }
 
-/// The health of a kind that is configurable but has no adapter yet.
-fn not_available_yet() -> (HealthState, Option<String>) {
-    (
-        HealthState::Unavailable,
-        Some("not available yet".to_string()),
-    )
+/// Connects to `cluster` and checks the rights of spec `k8sspec` section 8. The
+/// error is the reason why sandboxes cannot run there.
+async fn probe_cluster(cluster: &KubernetesBackendConfig) -> Result<(), String> {
+    let client = connect(cluster).await.map_err(|error| error.to_string())?;
+    let missing = client
+        .missing_permissions()
+        .await
+        .map_err(|error| error.to_string())?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "missing rights in namespace `{}`: {}",
+        cluster.namespace,
+        missing.join(", ")
+    ))
 }
 
 /// The initial health of an entry, before any live probe (FR-004, FR-026,
@@ -585,7 +650,7 @@ fn initial_health(
     match kind {
         ExecutionBackendKind::Local => (HealthState::Ok, None),
         ExecutionBackendKind::Docker | ExecutionBackendKind::Podman => container_health(kind),
-        ExecutionBackendKind::Kubernetes => not_available_yet(),
+        ExecutionBackendKind::Kubernetes => (HealthState::Unknown, None),
         ExecutionBackendKind::Remote => match connection {
             ConnectionDescriptor::Remote {
                 url: Some(_),

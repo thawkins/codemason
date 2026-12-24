@@ -36,6 +36,7 @@ use codemason_gui::dialogs::progress::{DOWNLOAD_LABEL, LOADING_LABEL};
 use codemason_gui::dialogs::stores::{CONNECTORS_TITLE, PLUGIN_STORE_TITLE, RESULTS_LABEL};
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
+use codemason_gui::metrics::text_size;
 use codemason_gui::panels::messages::MESSAGES_LABEL;
 use codemason_gui::panels::prompt::{PROMPT_LABEL, prompt_id};
 use codemason_plugins::{PluginListRow, PluginListView, StoreKind};
@@ -237,6 +238,45 @@ fn test_backend_panel_renders_and_down_moves_the_cursor() {
     harness.get_by_label(CLOSE).click();
     harness.run();
     assert!(harness.state().app().backend_panel.is_none());
+}
+
+/// The reason a backend cannot be used is shown whole, for every kind: the row
+/// itself is cut at the dialog's width.
+#[test]
+fn test_backend_panel_shows_the_whole_reason_of_the_highlighted_row() {
+    let reason = "kubeconfig /home/someone/a/rather/long/path/to/the/kubeconfig: No such file or \
+                  directory (os error 2), so the context `dev` cannot be looked up";
+    for kind in ["docker", "podman", "remote", "kubernetes"] {
+        let (_rt, _events, mut harness) = rig(|app| {
+            let mut broken = backend_row("dev", kind, false);
+            broken.health = "unavailable";
+            broken.health_ok = false;
+            broken.detail = Some(reason.to_string());
+            app.backend_panel = Some(BackendPanelState {
+                rows: vec![backend_row("local", "local", true), broken],
+                cursor: 0,
+                warning: None,
+            });
+        });
+        harness.run();
+        assert!(harness.query_by_label(reason).is_none(), "{kind}");
+
+        type_key(&mut harness, egui::Key::ArrowDown, None);
+        let shown = harness.get_by_label(reason).rect();
+        let dialog = harness
+            .get_by_role_and_label(Role::Dialog, &backend_title("local"))
+            .rect();
+        assert!(dialog.contains_rect(shown), "{shown:?} in {dialog:?}");
+        assert!(
+            shown.height() > 2.0 * text_size::BODY,
+            "not wrapped: {shown:?}"
+        );
+        // The rows stay a list of two, and the reason is not one of them.
+        assert_eq!(harness.query_all_by_role(Role::ListItem).count(), 2);
+
+        type_key(&mut harness, egui::Key::ArrowUp, None);
+        assert!(harness.query_by_label(reason).is_none(), "{kind}");
+    }
 }
 
 #[test]

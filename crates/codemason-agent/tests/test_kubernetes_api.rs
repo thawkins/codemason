@@ -33,14 +33,14 @@ const HANG: Duration = Duration::from_secs(20);
 
 /// Holds the environment lock with no proxy set, so that the machine's own
 /// proxy does not decide a test, and puts every variable back when dropped.
-struct Env {
+pub struct Env {
     saved: Vec<(&'static str, Option<OsString>)>,
     _lock: MutexGuard<'static, ()>,
 }
 
 impl Env {
     /// Sets each variable to its value, or removes it.
-    fn with(values: &[(&'static str, Option<&OsStr>)]) -> Self {
+    pub fn with(values: &[(&'static str, Option<&OsStr>)]) -> Self {
         let lock = crate::global_env_lock();
         let values = [&[("HTTPS_PROXY", None), ("https_proxy", None)], values].concat();
         let saved = values
@@ -78,7 +78,7 @@ fn set_or_remove(name: &str, value: Option<&OsStr>) {
 
 /// Writes a kubeconfig with the contexts `prod` (current) and `dev`. `user` is
 /// the `dev` user's block, in YAML flow style.
-fn kubeconfig(dir: &Path, server: &str, user: &str) -> PathBuf {
+pub fn kubeconfig(dir: &Path, server: &str, user: &str) -> PathBuf {
     let file = dir.join("kubeconfig");
     let text = format!(
         "apiVersion: v1\nkind: Config\ncurrent-context: prod\n\

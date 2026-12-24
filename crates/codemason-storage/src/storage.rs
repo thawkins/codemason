@@ -6914,6 +6914,36 @@ impl Storage {
 
     // -- Settings (key-value) --------------------------------------
 
+    /// The id of this codemason installation: 12 lower-case hex digits, made on
+    /// first use and kept in this database. It marks what codemason creates on
+    /// other systems, so it is safe in a Kubernetes label.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read or written.
+    pub fn installation_id(&self) -> Result<String> {
+        const KEY: &str = "installation_id";
+        if let Some(id) = self.get_setting(KEY)? {
+            return Ok(id);
+        }
+        // The first 12 digits of a version 4 UUID are all random.
+        let mut id = uuid::Uuid::new_v4().simple().to_string();
+        id.truncate(12);
+        let conn = lock_conn!(self)?;
+        // Another process may have been faster. Its id stays, and is read back.
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO NOTHING",
+            params![KEY, id, Utc::now().to_rfc3339()],
+        )?;
+        let kept = conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![KEY],
+            |row| row.get(0),
+        )?;
+        Ok(kept)
+    }
+
     /// Stores or replaces a setting value.
     ///
     /// # Errors

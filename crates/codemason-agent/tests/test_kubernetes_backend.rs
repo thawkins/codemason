@@ -172,6 +172,64 @@ async fn the_first_call_starts_one_sandbox() {
     assert_eq!(changes(&cluster), created);
 }
 
+/// Runs only [`ExecutionBackend::prepare`] of a call.
+async fn prepare(backend: &Backend, tool: &'static str, input: Value) -> anyhow::Result<()> {
+    let tool = NamedTool::new(tool);
+    let mut ctx = ctx();
+    ctx.session_id = "one".to_string();
+    let call = BackendToolCall {
+        tool: &tool,
+        input,
+        ctx: &ctx,
+    };
+    let prepared = backend.prepare(&call).await;
+    assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "ran on the host");
+    prepared
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_prepared_call_finds_its_pod() {
+    let (cluster, backend) = new();
+    prepare(&backend, "list", json!({})).await.unwrap();
+    assert_eq!(left(&cluster).await, (true, true));
+    assert_eq!(cluster.execs().len(), 0);
+    let calls = cluster.calls().len();
+    list(&backend, "one").await.unwrap();
+    // Only the command itself is left to do.
+    assert_eq!(cluster.calls().len(), calls + 1);
+    assert_eq!(cluster.execs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_call_prepares_nothing() {
+    for (tool, input) in [
+        ("webfetch", json!({"url": "https://example.com"})),
+        ("Bash", json!({"command": "rm -rf /"})),
+        ("Bash", json!({})),
+        ("read", json!({})),
+    ] {
+        let (cluster, backend) = new();
+        let prepared = prepare(&backend, tool, input.clone()).await.unwrap_err();
+        let result = call(&backend, "one", &NamedTool::new(tool), input).await;
+        assert_eq!(prepared.to_string(), result.unwrap_err().to_string());
+        assert_eq!(cluster.calls(), [""; 0], "{tool}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_prepare_reads_like_the_failed_call() {
+    let failing = || {
+        let (cluster, backend) = new();
+        let quota = ClusterError::Rejected("exceeded quota".to_string());
+        cluster.fail("create_pod", quota);
+        backend
+    };
+    let prepared = prepare(&failing(), "list", json!({})).await.unwrap_err();
+    let error = prepared.downcast_ref::<BackendError>().unwrap();
+    assert_eq!(error.error_kind(), BackendErrorKind::Provision);
+    assert_eq!(prepared.to_string(), list_error(&failing(), "one").await);
+}
+
 /// The lease is the call's own time limit (120 s, and 10 s for the backstop)
 /// plus the idle timeout of one hour.
 #[tokio::test]

@@ -324,11 +324,28 @@ pub fn result_is_appendable_for_test(
 /// The session's encrypted credential store is passed through so a container or
 /// remote sandbox resolves its credentials at spawn time (FR-010); the values are
 /// never read from the config.
+///
+/// The backend prepares itself before the call takes a tool permit, so a sandbox
+/// that needs minutes to start does not hold up the tools of other sessions. A
+/// failure to prepare is the result of the call.
 async fn dispatch_tool_leaf(
     tool: &std::sync::Arc<dyn crate::tool::Tool>,
     tool_input: Value,
     tool_ctx: &ToolContext,
 ) -> anyhow::Result<crate::tool::ToolOutput> {
+    let backend = backend_for_call(tool_ctx).await?;
+    // Kept for the shell-created request check below; only `Bash` needs it.
+    let command = (tool.name() == "Bash")
+        .then(|| tool_input["command"].as_str().map(str::to_string))
+        .flatten();
+    let call = crate::backend::BackendToolCall {
+        tool: tool.as_ref(),
+        input: tool_input,
+        ctx: tool_ctx,
+    };
+    // Starting a sandbox on another system can take minutes, and uses nothing
+    // of this computer that the permit protects.
+    backend.prepare(&call).await?;
     // The process-wide tool concurrency permit covers only the tool's
     // execution: never the security-analyzer request or the interactive
     // permission prompt, which can wait minutes for a human answer and
@@ -336,27 +353,7 @@ async fn dispatch_tool_leaf(
     let _permit = crate::resource::acquire_tool_permit()
         .await
         .map_err(|e| anyhow::anyhow!("tool permit acquisition failed: {e}"))?;
-    let backend = tool_ctx.config.as_ref().map_or_else(
-        || crate::backend::resolve_backend(codemason_config::ExecutionBackendKind::Local),
-        |config| {
-            crate::backend::resolve_backend_with_secrets(
-                config,
-                &tool_ctx.working_dir,
-                tool_ctx.storage.clone(),
-            )
-        },
-    );
-    // Kept for the shell-created request check below; only `Bash` needs it.
-    let command = (tool.name() == "Bash")
-        .then(|| tool_input["command"].as_str().map(str::to_string))
-        .flatten();
-    let output = backend
-        .execute_tool(crate::backend::BackendToolCall {
-            tool: tool.as_ref(),
-            input: tool_input,
-            ctx: tool_ctx,
-        })
-        .await;
+    let output = backend.execute_tool(call).await;
     // A pull/merge request opened with `gh pr create` / `glab mr create` is
     // bound to the session like one opened by `github_create_pr`. `Bash`
     // returns `Ok` for a nonzero exit too, so only a successful run counts.
@@ -370,6 +367,35 @@ async fn dispatch_tool_leaf(
         crate::tool::bind_shell_created_request(tool_ctx, command, &output.content);
     }
     output
+}
+
+/// The backend the call in `tool_ctx` runs on.
+///
+/// # Errors
+///
+/// Returns an error when resolving it panicked. The tool must not run then.
+async fn backend_for_call(
+    tool_ctx: &ToolContext,
+) -> anyhow::Result<Arc<dyn crate::backend::ExecutionBackend>> {
+    use codemason_config::ExecutionBackendKind;
+
+    let Some(config) = tool_ctx.config.clone() else {
+        return Ok(crate::backend::resolve_backend(ExecutionBackendKind::Local));
+    };
+    let storage = tool_ctx.storage.clone();
+    if config.effective_execution_backend() != ExecutionBackendKind::Kubernetes {
+        let dir = &tool_ctx.working_dir;
+        return Ok(crate::backend::resolve_backend_with_secrets(
+            &config, dir, storage,
+        ));
+    }
+    // This one reads the session database.
+    let dir = tool_ctx.working_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::backend::resolve_backend_with_secrets(&config, &dir, storage)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("the execution backend could not be resolved: {e}"))
 }
 
 /// B3: dispatches a validated tool call through the permission layer.

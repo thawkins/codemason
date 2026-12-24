@@ -95,21 +95,17 @@ pub trait Sandbox: Send + Sync {
     ) -> anyhow::Result<SandboxOutput>;
 }
 
-/// Run `call` in `sandbox`.
-///
-/// A command the validator denies and a tool with no sandbox adapter are refused
-/// before the sandbox is provisioned or touched.
-///
-/// # Errors
-///
-/// Returns a [`BackendError`] when the sandbox cannot be provisioned or has no
-/// adapter for the tool, and an ordinary error when the input is invalid, the
-/// command is rejected or times out, or a file tool fails.
-pub async fn execute_in_sandbox(
-    sandbox: &dyn Sandbox,
-    call: BackendToolCall<'_>,
-) -> anyhow::Result<ToolOutput> {
-    let tool_name = call.tool.name().to_string();
+/// A call that passed its checks, and what it runs.
+enum Checked {
+    /// The command of a `Bash` call.
+    Bash(String),
+    /// The script of a file or search tool.
+    Script(ContainerScript),
+}
+
+/// Checks `call` without touching the sandbox.
+async fn check(sandbox: &dyn Sandbox, call: &BackendToolCall<'_>) -> anyhow::Result<Checked> {
+    let tool_name = call.tool.name();
 
     // 1. `Bash`: validate against the host 7-layer model first (FR-002,
     //    FR-037), then run the command inside the sandbox.
@@ -130,66 +126,17 @@ pub async fn execute_in_sandbox(
         .map_err(|error| {
             anyhow::anyhow!("bash command rejected by the 7-layer validator: {error}")
         })?;
-        let name = sandbox.ensure_ready(&call.ctx.session_id).await?;
-
-        let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120).max(1);
-        let script = sandbox_timeout_script(
-            &format!("cd {} && {command}", sq(sandbox.workspace())),
-            timeout_secs,
-        );
-        let started = Instant::now();
-        // The in-sandbox watchdog enforces `timeout_secs`; the host deadline
-        // is only a backstop for a wedged runtime, so it gets a grace period.
-        let output = sandbox
-            .exec(
-                &call.ctx.session_id,
-                SandboxCommand {
-                    script: &script,
-                    stdin: None,
-                    timeout: Duration::from_secs(
-                        timeout_secs.saturating_add(SANDBOX_TIMEOUT_GRACE_SECS),
-                    ),
-                },
-            )
-            .await
-            .map_err(|error| exec_failure(sandbox.kind(), &name, "the command", error))?;
-        let elapsed = started.elapsed();
-        if output.exit_code == Some(SANDBOX_TIMEOUT_EXIT)
-            && elapsed >= Duration::from_secs(timeout_secs)
-        {
-            return Err(sandbox_timeout_error(&output, timeout_secs, &command));
-        }
-        return Ok(bash_output(
-            sandbox.kind(),
-            &name,
-            &output,
-            elapsed,
-            &command,
-        ));
+        return Ok(Checked::Bash(command));
     }
 
     // 2. The file/search subset the sandbox can serve through `exec`.
     if let Some(script) = container_script(
-        &tool_name,
+        tool_name,
         &call.input,
         sandbox.workspace(),
         noun(sandbox.kind()),
     )? {
-        let name = sandbox.ensure_ready(&call.ctx.session_id).await?;
-        let output = sandbox
-            .exec(
-                &call.ctx.session_id,
-                SandboxCommand {
-                    script: &script.script,
-                    stdin: script.stdin.as_deref(),
-                    timeout: Duration::from_secs(FILE_EXEC_TIMEOUT_SECS),
-                },
-            )
-            .await
-            .map_err(|error| {
-                exec_failure(sandbox.kind(), &name, &format!("'{tool_name}'"), error)
-            })?;
-        return file_output(output, &tool_name, sandbox.kind());
+        return Ok(Checked::Script(script));
     }
 
     // 3. No adapter: refuse. Never run the tool on the host (FR-031).
@@ -210,6 +157,96 @@ pub async fn execute_in_sandbox(
         ),
     )
     .into())
+}
+
+/// Provision `sandbox` for `call` without running it. A call that
+/// [`execute_in_sandbox`] would refuse provisions nothing.
+///
+/// # Errors
+///
+/// Returns the error [`execute_in_sandbox`] would return: the refusal, or why
+/// the sandbox cannot be provisioned.
+pub async fn prepare_sandbox(
+    sandbox: &dyn Sandbox,
+    call: &BackendToolCall<'_>,
+) -> anyhow::Result<()> {
+    check(sandbox, call).await?;
+    sandbox.ensure_ready(&call.ctx.session_id).await?;
+    Ok(())
+}
+
+/// Run `call` in `sandbox`.
+///
+/// A command the validator denies and a tool with no sandbox adapter are refused
+/// before the sandbox is provisioned or touched.
+///
+/// # Errors
+///
+/// Returns a [`BackendError`] when the sandbox cannot be provisioned or has no
+/// adapter for the tool, and an ordinary error when the input is invalid, the
+/// command is rejected or times out, or a file tool fails.
+pub async fn execute_in_sandbox(
+    sandbox: &dyn Sandbox,
+    call: BackendToolCall<'_>,
+) -> anyhow::Result<ToolOutput> {
+    let tool_name = call.tool.name().to_string();
+    match check(sandbox, &call).await? {
+        Checked::Bash(command) => {
+            let name = sandbox.ensure_ready(&call.ctx.session_id).await?;
+
+            let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120).max(1);
+            let script = sandbox_timeout_script(
+                &format!("cd {} && {command}", sq(sandbox.workspace())),
+                timeout_secs,
+            );
+            let started = Instant::now();
+            // The in-sandbox watchdog enforces `timeout_secs`; the host deadline
+            // is only a backstop for a wedged runtime, so it gets a grace period.
+            let output = sandbox
+                .exec(
+                    &call.ctx.session_id,
+                    SandboxCommand {
+                        script: &script,
+                        stdin: None,
+                        timeout: Duration::from_secs(
+                            timeout_secs.saturating_add(SANDBOX_TIMEOUT_GRACE_SECS),
+                        ),
+                    },
+                )
+                .await
+                .map_err(|error| exec_failure(sandbox.kind(), &name, "the command", error))?;
+            let elapsed = started.elapsed();
+            if output.exit_code == Some(SANDBOX_TIMEOUT_EXIT)
+                && elapsed >= Duration::from_secs(timeout_secs)
+            {
+                return Err(sandbox_timeout_error(&output, timeout_secs, &command));
+            }
+            Ok(bash_output(
+                sandbox.kind(),
+                &name,
+                &output,
+                elapsed,
+                &command,
+            ))
+        }
+        Checked::Script(script) => {
+            let name = sandbox.ensure_ready(&call.ctx.session_id).await?;
+            let output = sandbox
+                .exec(
+                    &call.ctx.session_id,
+                    SandboxCommand {
+                        script: &script.script,
+                        stdin: script.stdin.as_deref(),
+                        timeout: Duration::from_secs(FILE_EXEC_TIMEOUT_SECS),
+                    },
+                )
+                .await
+                .map_err(|error| {
+                    exec_failure(sandbox.kind(), &name, &format!("'{tool_name}'"), error)
+                })?;
+            file_output(output, &tool_name, sandbox.kind())
+        }
+    }
 }
 
 /// What messages call a sandbox of `kind`.
