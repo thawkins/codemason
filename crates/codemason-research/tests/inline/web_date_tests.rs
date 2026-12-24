@@ -139,6 +139,11 @@ fn test_only_later_dates_needs_a_date_and_all_of_them_later() {
         "closes 25.12.2026",
         "closes 12/25/2026",
         "closes 1/2/2027",
+        "closes 31-12-2026",
+        "closes 2026/12/31",
+        "closes 2026.12.31",
+        "closes 2026-12-31T23:59",
+        "closes 2026-12-31T23:59:00Z",
         "from 31 December 2026 to 5 January 2027",
     ] {
         assert!(only_later_dates(later, day), "{later}");
@@ -157,6 +162,10 @@ fn test_only_later_dates_needs_a_date_and_all_of_them_later() {
         "closes in 2027",
         "they marched 2027 miles",
         "phase 25 2027",
+        "closed 24-12-2026",
+        "closed 2026-12-24T23:59",
+        // Which part is the year?
+        "closes 31/12/26",
     ] {
         assert!(!only_later_dates(not_later, day), "{not_later}");
     }

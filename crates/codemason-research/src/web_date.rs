@@ -76,16 +76,17 @@ static LONG_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b").expect("valid long regex")
 });
 
-/// A date in a sentence: `YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY`,
-/// `Month D, YYYY` or `Month YYYY`, in this order.
+/// A date in a sentence: `YYYY-MM-DD`, also with a time, `D/M/YYYY`,
+/// `D Month YYYY`, `Month D, YYYY` or `Month YYYY`, in this order. A date in
+/// numbers can have `-`, `/` or `.` between them.
 static DATE_IN_TEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
     const MONTH: &str = r"((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?";
     const DAY: &str = r"(\d{1,2})(?:st|nd|rd|th)?";
     // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
     Regex::new(&format!(
         r"(?ix) \b (?:
-            (\d{{4}}) - (\d{{2}}) - (\d{{2}})
-            | (\d{{1,2}}) [/.] (\d{{1,2}}) [/.] (\d{{4}})
+            (\d{{4}}) [-/.] (\d{{1,2}}) [-/.] (\d{{1,2}}) (?: T [\d:]+ Z? )?
+            | (\d{{1,2}}) [-/.] (\d{{1,2}}) [-/.] (\d{{4}})
             | {DAY} [\s-]+ (?:of\s+)? {MONTH} [,\s-]+ (\d{{4}})
             | {MONTH} \s+ {DAY} ,? \s+ (\d{{4}})
             | {MONTH} ,? \s+ (\d{{4}})
