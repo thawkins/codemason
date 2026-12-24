@@ -91,7 +91,7 @@ static DATE_IN_TEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
             | {MONTH} ,? \s+ (\d{{4}})
         ) \b"
     ))
-    .expect("valid date regex")
+    .expect("valid date regex") // no-panic-ok: a constant pattern
 });
 
 /// Whether `text` names a date after `day`, and none on or before it.
