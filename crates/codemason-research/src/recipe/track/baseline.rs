@@ -40,7 +40,9 @@ use crate::status::ResearchStatus;
 
 /// The finished report that a run turns into a tracker.
 #[derive(Debug, Clone)]
-pub struct ReportOnDisk {
+// reason: the module is private, and CI refuses an unreachable `pub`.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) struct ReportOnDisk {
     /// Its day, as `YYYY-MM-DD`.
     pub(super) date: String,
     /// Its file name.

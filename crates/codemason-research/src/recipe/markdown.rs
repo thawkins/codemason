@@ -7,6 +7,9 @@
 //! Depends on [`crate::recipe::evidence`] for the cleaning, [`crate::io`] for
 //! defanging addresses and `pulldown-cmark` to find the code in a text.
 
+// reason: the module is private to the crate, and CI refuses an unreachable `pub`.
+#![allow(clippy::redundant_pub_crate)]
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -105,7 +108,7 @@ pub fn without_escapes(text: &str) -> String {
 
 /// `text` with every backslash of its code blocks doubled, for a reader that takes
 /// the lines one by one and so does not see that they are code.
-pub fn code_blocks_as_prose(text: &str) -> Cow<'_, str> {
+pub(crate) fn code_blocks_as_prose(text: &str) -> Cow<'_, str> {
     let code = code_in(text);
     if !code.iter().any(|(_, is_block)| *is_block) {
         return Cow::Borrowed(text);
@@ -123,7 +126,7 @@ pub fn code_blocks_as_prose(text: &str) -> Cow<'_, str> {
 
 /// A character of a Markdown text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mark {
+pub(crate) enum Mark {
     /// As it is written. It can be Markdown. A backslash is only itself.
     Plain(char),
     /// Written with a backslash before it, which makes it text.
@@ -132,7 +135,7 @@ pub enum Mark {
 
 /// The characters of `text`. A backslash in a code span or a code block escapes
 /// nothing, so it comes as a plain one.
-pub fn marks(text: &str) -> impl Iterator<Item = Mark> + '_ {
+pub(crate) fn marks(text: &str) -> impl Iterator<Item = Mark> + '_ {
     let mut code = code_in(text).into_iter().peekable();
     let mut chars = text.char_indices().peekable();
     std::iter::from_fn(move || {
@@ -164,7 +167,7 @@ fn code_in(text: &str) -> Vec<(Range<usize>, bool)> {
 
 /// Whether `ch` is a backslash that makes the mark `next` after it plain text,
 /// where the text is not code. [`marks`] knows where it is.
-pub fn is_escape(ch: char, next: char) -> bool {
+pub(crate) fn is_escape(ch: char, next: char) -> bool {
     ch == '\\' && next.is_ascii_punctuation()
 }
 
@@ -173,7 +176,7 @@ pub fn is_escape(ch: char, next: char) -> bool {
 ///
 /// Characters that would end the link or the cell are percent-encoded. The
 /// address leads to the same page.
-pub fn web_address(url: &str) -> Option<String> {
+pub(crate) fn web_address(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?; // INTENTIONAL: not an address
     if !matches!(url.scheme(), "http" | "https") {
         return None;

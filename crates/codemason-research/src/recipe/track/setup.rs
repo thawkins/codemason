@@ -172,7 +172,9 @@ async fn propose(
 ///
 /// # Errors
 /// [`RecipeError::Plan`] when it does not say what an item is.
-pub fn usable(
+// reason: the module is private, and CI refuses an unreachable `pub`.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn usable(
     plan: RecipePlan,
     source: &str,
     notes: &mut Vec<String>,
