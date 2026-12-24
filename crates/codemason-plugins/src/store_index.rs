@@ -285,10 +285,10 @@ impl std::fmt::Display for StoreEndpoint {
     }
 }
 
-impl TryFrom<&str> for StoreEndpoint {
-    type Error = StoreEndpointError;
+impl std::str::FromStr for StoreEndpoint {
+    type Err = StoreEndpointError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::parse(value)
     }
 }

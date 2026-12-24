@@ -11,7 +11,8 @@
 //!
 //! ## Why this is data and not a tool
 //!
-//! [`super::aliases`](crate::tool::aliases) holds *alias tools*: whole [`Tool`]
+//! [`super::aliases`](crate::tool::aliases) holds *alias tools*: whole
+//! [`Tool`](crate::tool::Tool)
 //! implementations registered under a second name (`update_file`, `run_code`).
 //! Each one is a real registry entry, so it is advertised to the model, counted
 //! by `tool_info`, listed by `/tools` and dispatched like any other. A table
