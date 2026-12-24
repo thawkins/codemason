@@ -1682,9 +1682,10 @@ impl std::fmt::Display for ExecutionBackendKind {
 
 /// Marks a backend that a sandboxed job stored with the session of its run.
 ///
-/// The value in `sessions.execution_backend` is otherwise the kind of the
-/// session's project. That one follows the general setting within its kind and
-/// may be switched; the backend of a job does neither.
+/// The value in `sessions.execution_backend` is otherwise the setting of the
+/// session's project, a kind or the id of a `backends` entry. That one may be
+/// switched, and a kind follows the general setting within its kind; the backend
+/// of a job does neither.
 pub const JOB_BACKEND_PREFIX: &str = "job:";
 
 /// The `backend` of the job (a kind or the id of a `backends` entry) in a
@@ -2996,6 +2997,29 @@ impl Config {
         config
     }
 
+    /// This config with the execution backend switched to the one a project or
+    /// session stores: a kind label ([`Config::with_backend_kind`]) or the id
+    /// of a `backends` entry.
+    ///
+    /// Returns `None` when `label` is neither, or the id starts with
+    /// [`JOB_BACKEND_PREFIX`]. The caller must not carry on
+    /// with this config then: its own backend may be the host.
+    #[must_use]
+    pub fn with_backend(&self, label: &str) -> Option<Self> {
+        if let Some(kind) = ExecutionBackendKind::from_label(label) {
+            return Some(self.with_backend_kind(kind));
+        }
+        let entry = self.backend_by_id(label)?;
+        entry.kind_parsed()?;
+        // Stored, such an id would read as the backend of a job.
+        if job_backend(&entry.id).is_some() {
+            return None;
+        }
+        let mut config = self.clone();
+        config.execution_backend = Some(ExecutionBackend::Kind(label.to_string()));
+        Some(config)
+    }
+
     /// Whether [`Config::execution_backend`] was set to a value that does not
     /// resolve to a known kind.
     ///
@@ -3066,7 +3090,8 @@ impl Config {
     }
 
     /// The kind of a session's stored backend (`sessions.execution_backend`): a
-    /// kind, or what [`job_backend`] reads. `None` when it is not usable.
+    /// kind, the id of a `backends` entry, or what [`job_backend`] reads. `None`
+    /// when it is not usable.
     #[must_use]
     pub fn stored_backend_kind(&self, stored: &str) -> Option<ExecutionBackendKind> {
         let label = job_backend(stored).unwrap_or(stored);
