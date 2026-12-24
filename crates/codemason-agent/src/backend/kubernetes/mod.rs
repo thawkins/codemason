@@ -390,8 +390,12 @@ impl KubernetesBackend {
             cluster = self.cluster().await.map_err(|error| not_sent(&error))?;
             result = cluster.exec(&name, command).await;
         }
-        if matches!(result, Err(ClusterError::Timeout(_))) {
-            // The login may have taken the time; a new client gives it more.
+        if matches!(
+            result,
+            Err(ClusterError::Timeout(_) | ClusterError::Denied(_))
+        ) {
+            // The login may have taken the time, and a new client gives it more;
+            // or a proxy refused it, and a new client reads its address again.
             forget(&self.client, &cluster).await;
         }
         result.map_err(|error| run_failure(&error).into())

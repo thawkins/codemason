@@ -304,7 +304,7 @@ a start that fails. Without it everything works, with a less exact reason.
 
 | Condition | Result |
 | --- | --- |
-| Login expired | The call fails with the reason; nothing runs on the host |
+| Login expired, or refused by the proxy | The call fails at once with the reason and does not send the login again; nothing runs on the host |
 | Cluster unreachable | A start gives up after 30 s without an answer, or at once when it holds a tool slot, and says so. Once a pod was created, it is waited for until the 300 s are over. Nothing runs on the host |
 | A proxy is set (`proxy-url`, `HTTPS_PROXY`) | It is used, except for the hosts in `NO_PROXY`. HTTP proxies only; another kind is reported as unsupported |
 | Kubeconfig or context missing | Backend is `unavailable`; the message names the file and context |

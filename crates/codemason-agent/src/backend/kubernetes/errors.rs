@@ -29,8 +29,22 @@ pub(super) const PROXY_UNSUPPORTED: &str = "the proxy for the cluster cannot be 
 /// Says no more, because the cause quotes the credential.
 pub(super) const LOGIN_UNUSABLE: &str = "the login in the kubeconfig cannot be used";
 
+/// How `hyper-util` words a proxy's answer 407. Its type is not public.
+const PROXY_REFUSED_LOGIN: &str = "tunnel error: proxy authorization required";
+
+/// Says that a proxy refused the login in its address, when it did. The request
+/// never reached the cluster. Sending the login again and again could lock the
+/// account, so this must not count as a brief loss of the connection.
+fn proxy_refusal(error: &kube::Error) -> Option<ClusterError> {
+    let refused = causes(error).any(|cause| cause.to_string() == PROXY_REFUSED_LOGIN);
+    refused.then(|| ClusterError::Denied("the proxy in front of it refused the login".to_string()))
+}
+
 /// The failure of a request other than starting a command.
 pub(super) fn request_error(error: &kube::Error) -> ClusterError {
+    if let Some(refusal) = proxy_refusal(error) {
+        return refusal;
+    }
     if let Some(login) = find::<AuthError>(error) {
         return ClusterError::Denied(login_text(login));
     }
@@ -79,8 +93,11 @@ pub(super) fn api_error(status: &kube::core::Status) -> ClusterError {
 
 /// The failure to start a command. It is [`ClusterError::NotStarted`] or
 /// [`ClusterError::TooLong`] only when the request was never sent or the cluster
-/// itself refused it.
+/// itself refused it, and [`ClusterError::Denied`] when a proxy refused the login.
 pub(super) fn start_error(error: &kube::Error) -> ClusterError {
+    if let Some(refusal) = proxy_refusal(error) {
+        return refusal;
+    }
     if let Some(login) = find::<AuthError>(error) {
         return ClusterError::NotStarted(login_text(login));
     }

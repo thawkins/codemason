@@ -207,8 +207,10 @@ pub trait ClusterApi: Send + Sync {
     /// # Errors
     ///
     /// [`ClusterError::NotStarted`] and [`ClusterError::TooLong`] only when the
-    /// command certainly never began. After [`ClusterError::OutcomeUnknown`] and
-    /// [`ClusterError::Timeout`] it may have run, or may still be running.
+    /// command certainly never began. Nor did it after [`ClusterError::Denied`],
+    /// but there it must not be sent again: a proxy refused the login. After
+    /// [`ClusterError::OutcomeUnknown`] and [`ClusterError::Timeout`] it may have
+    /// run, or may still be running.
     async fn exec(
         &self,
         pod: &str,
@@ -530,11 +532,14 @@ impl ClusterApi for KubeCluster {
             .iter()
             .flat_map(|(resource, verbs)| verbs.iter().map(move |verb| (*resource, *verb)))
             .collect();
-        let reviews = needed.iter().map(|(res, verb)| self.allowed(res, verb));
-        let allowed = try_join_all(reviews).await?;
+        // The first one goes alone, so that a proxy that refuses the login gets
+        // it once and not with every review.
+        let mut reviews = needed.iter().map(|(res, verb)| self.allowed(res, verb));
+        let first = try_join_all(reviews.by_ref().take(1)).await?;
+        let rest = try_join_all(reviews).await?;
         Ok(needed
             .iter()
-            .zip(allowed)
+            .zip(first.into_iter().chain(rest))
             .filter(|(_, allowed)| !allowed)
             .map(|((resource, verb), _)| format!("{verb} {resource}"))
             .collect())

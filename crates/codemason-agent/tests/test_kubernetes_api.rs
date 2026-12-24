@@ -284,7 +284,7 @@ async fn empty_cluster() -> MockServer {
 
 /// The settings of a cluster at `server` with the proxy `address`, and the
 /// environment to use them in: `variable` names it, else the kubeconfig does.
-fn proxied(
+pub fn proxied(
     dir: &Path,
     server: &str,
     variable: Option<&'static str>,
@@ -391,23 +391,46 @@ fn an_invalid_no_proxy_is_named() {
     }
 }
 
+/// What a proxy answers to a wrong login, here with [`TOKEN`] in it.
+pub const LOGIN_REFUSED: &str = "HTTP/1.1 407 Proxy Authentication Required\r\n\
+     Proxy-Authenticate: Basic realm=\"s3cr3t-token\"\r\n\r\n";
+
+/// Sending a wrong password many times can lock the account.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_login_that_the_proxy_refused_is_sent_once() {
+    let dir = crate::test_temp_dir().unwrap();
+    let proxy = Proxy::start(Some(LOGIN_REFUSED)).await;
+    let address = format!("http://me:{TOKEN}@{}", proxy.address);
+    let server = "https://dev.example:6443";
+    let (settings, _env) = proxied(dir.path(), server, None, &address, None);
+    let cluster = connect(&settings).await.unwrap();
+    let denied = |error| assert!(matches!(error, ClusterError::Denied(_)), "{error:?}");
+    denied(cluster.pod("box").await.unwrap_err());
+    assert_eq!(proxy.heads().len(), 1);
+    denied(cluster.exec("box", command("id")).await.unwrap_err());
+    assert_eq!(proxy.heads().len(), 2);
+    denied(cluster.missing_permissions().await.unwrap_err());
+    assert_eq!(proxy.heads().len(), 3);
+}
+
 /// A command certainly never began when there was no way to the cluster. Neither
 /// the errors nor the log, `kube`'s own included, tell the proxy's address.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // The environment must stay as it is.
 async fn a_failing_proxy_is_not_shown() {
     let dir = crate::test_temp_dir().unwrap();
-    let login = Some(
-        "HTTP/1.1 407 Proxy Authentication Required\r\n\
-         Proxy-Authenticate: Basic realm=\"s3cr3t-token\"\r\n\r\n",
-    );
-    let refusing = Proxy::start(login).await;
+    let refusing = Proxy::start(Some(LOGIN_REFUSED)).await;
     let failing = Proxy::start(Some("HTTP/1.1 502 s3cr3t-token\r\n\r\n")).await;
-    for (address, reason) in [
-        (refusing.address.as_str(), "proxy authorization required"),
-        (failing.address.as_str(), "tunnel error"),
-        ("127.0.0.1:1", "refused"),
-        ("proxy.invalid:3128", "tunnel error"),
+    for (address, reason, denied) in [
+        (
+            refusing.address.as_str(),
+            "the proxy in front of it refused the login",
+            true,
+        ),
+        (failing.address.as_str(), "tunnel error", false),
+        ("127.0.0.1:1", "refused", false),
+        ("proxy.invalid:3128", "tunnel error", false),
     ] {
         for server in ["https://dev.example:6443", "http://dev.example:8080"] {
             let log = Log::default();
@@ -424,8 +447,13 @@ async fn a_failing_proxy_is_not_shown() {
             let read = cluster.pod("box").await.unwrap_err();
             let run = cluster.exec("box", command("id")).await.unwrap_err();
             drop(guard);
-            assert!(matches!(read, ClusterError::Unreachable(_)), "{read:?}");
-            assert!(matches!(run, ClusterError::NotStarted(_)), "{run:?}");
+            if denied {
+                assert!(matches!(read, ClusterError::Denied(_)), "{read:?}");
+                assert_eq!(run, read);
+            } else {
+                assert!(matches!(read, ClusterError::Unreachable(_)), "{read:?}");
+                assert!(matches!(run, ClusterError::NotStarted(_)), "{run:?}");
+            }
             assert!(read.to_string().contains(reason), "{read}");
             let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
             assert!(log.contains("the log is captured"), "{log}");

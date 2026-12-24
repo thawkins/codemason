@@ -8,7 +8,7 @@ use std::time::Duration;
 use codemason_agent::backend::hosted::object_name;
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
 use codemason_agent::backend::kubernetes::{
-    ClusterApi, ClusterError, KubernetesBackend, PodEvent, SandboxSpec, pod,
+    ClusterApi, ClusterError, KubernetesBackend, PodEvent, SandboxSpec, connect, pod,
 };
 use codemason_agent::backend::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, MapSecretResolver,
@@ -22,6 +22,7 @@ use k8s_openapi::api::core::v1::PodStatus;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use crate::test_kubernetes_api::{LOGIN_REFUSED, Proxy, proxied};
 use crate::test_sandbox_dispatch::{NamedTool, ctx};
 
 const TOKEN: &str = "ghp_fixture_value";
@@ -1401,6 +1402,52 @@ async fn a_refused_login_connects_again() {
         list(&backend, "one").await.unwrap();
         assert_eq!(connected.load(Ordering::SeqCst), connects);
     }
+}
+
+/// Sending a wrong password many times can lock the account.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_login_that_the_proxy_refused_is_not_repeated() {
+    let dir = crate::test_temp_dir().unwrap();
+    let proxy = Proxy::start(Some(LOGIN_REFUSED)).await;
+    let address = format!("http://me:{TOKEN}@{}", proxy.address);
+    let server = "https://dev.example:6443";
+    let (settings, _env) = proxied(dir.path(), server, None, &address, None);
+    let real = connect(&settings).await.unwrap();
+    let reason = "the proxy in front of it refused the login";
+
+    // A start: calls that wait for it are told of the same failure.
+    let (cluster, _) = new();
+    let behind = Arc::clone(&real);
+    let backend = backend_with(&cluster, &descriptor(), TOKEN)
+        .with_connector(move || Ok(Arc::clone(&behind)));
+    let calls = (0..5).map(|_| prepare(&backend, "list", json!({})));
+    for prepared in futures::future::join_all(calls).await {
+        let error = prepared.unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    assert_eq!(proxy.heads().len(), 1);
+
+    // A command: the pod runs, and the proxy refuses the login from then on.
+    let connected = Arc::new(AtomicUsize::new(0));
+    let (shared, counter) = (Arc::clone(&cluster), Arc::clone(&connected));
+    let backend = backend_with(&cluster, &descriptor(), TOKEN).with_connector(move || {
+        Ok(match counter.fetch_add(1, Ordering::SeqCst) {
+            0 => Arc::clone(&shared) as Arc<dyn ClusterApi>,
+            _ => Arc::clone(&real),
+        })
+    });
+    cluster.next_exec(Err(ClusterError::Timeout(120)));
+    list_error(&backend, "one").await;
+    for sent in 2..4 {
+        let error = list_error(&backend, "one").await;
+        assert!(error.contains(reason), "{error}");
+        assert!(!error.contains("may have run"), "{error}");
+        assert_eq!(proxy.heads().len(), sent, "one for each call");
+        // The address of the proxy may have been corrected since.
+        assert_eq!(connected.load(Ordering::SeqCst), sent);
+    }
+    assert_eq!(count(&cluster, "create_pod"), 1);
 }
 
 /// The time may have gone into a login program, which gets more of it when the
