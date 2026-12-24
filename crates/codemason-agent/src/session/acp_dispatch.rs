@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
-use codemason_config::{AcpAgentConfig, Config, job_backend};
+use codemason_config::{AcpAgentConfig, Config, job_sandbox};
 
 use crate::acp::{self, AcpError, AcpUpdate};
 use crate::agent::AgentInfo;
@@ -149,7 +149,7 @@ impl SessionProcessor {
     ) -> anyhow::Result<()> {
         let id = session_id.to_string();
         let stored = self.storage_op(move |s| s.session_backend(&id)).await?;
-        if let Some(backend) = stored.as_deref().and_then(job_backend) {
+        if let Some(backend) = stored.as_deref().and_then(job_sandbox) {
             anyhow::bail!(
                 "agent `{}` is an external ACP agent, which works on this computer and not in \
                  backend `{backend}` of the job",
