@@ -56,7 +56,7 @@
 use std::cell::RefCell;
 
 use craft_ui::docking::{
-    DockContent, DockStyle, DropFeedback, DropRequest, Layout, Permissions, cancel_drag,
+    Action, DockContent, DockStyle, DropFeedback, DropRequest, Layout, Permissions, cancel_drag,
     is_dragging,
 };
 use egui::text::{LayoutJob, TextFormat};
@@ -234,11 +234,12 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
         request: &DropRequest<'_, PaneId>,
     ) -> Option<DropFeedback> {
         let pane = *request.panel;
+        // What is dragged is a tab, an icon of a collapsed column, or the bar of a
+        // group, each with an id of its own.
+        note_drag(ctx, ctx.dragged_id().unwrap_or_else(|| tab_id(pane)));
         if request.whole_group {
             return is_fixed_group(request).then(DropFeedback::default);
         }
-        // An icon of a collapsed column is dragged under another id than a tab.
-        note_drag(ctx, ctx.dragged_id().unwrap_or_else(|| tab_id(pane)));
         if !pane.can_tear_off() || !is_outside(ctx, request.pointer) {
             return pane.is_left_tab().then(DropFeedback::default);
         }
@@ -352,15 +353,45 @@ pub(crate) fn permissions(
     }
 }
 
+/// Whether a tab or a group is being dragged.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the main window.
+pub(crate) fn has_drag(ctx: &egui::Context) -> bool {
+    is_dragging::<PaneId>(ctx, dock_id())
+}
+
+/// Where the floating pane window with `pane` is.
+///
+/// # Arguments
+///
+/// * `layout` - the layout.
+/// * `pane` - a pane in the window.
+///
+/// # Returns
+///
+/// The action that puts the window there again, or `None` when the pane does not
+/// float.
+pub(crate) fn place_of_window(layout: &Layout<PaneId>, pane: PaneId) -> Option<Action<PaneId>> {
+    let mut windows = layout.floating.iter();
+    let window = windows.find(|window| window.contains(&pane))?;
+    Some(Action::MoveFloating {
+        panel: pane,
+        rect: window.rect,
+    })
+}
+
 /// End the drag of a tab or a group, which goes back to its place. Without one,
-/// nothing happens.
+/// nothing happens. A floating pane window moves while it is dragged and stays
+/// where it is ([`place_of_window`]).
 ///
 /// # Arguments
 ///
 /// * `ctx` - the context of the main window.
 pub(crate) fn end_drag(ctx: &egui::Context) {
     // `cancel_drag` alone would also end the resizing of a pane.
-    if is_dragging::<PaneId>(ctx, dock_id()) {
+    if has_drag(ctx) {
         cancel_drag::<PaneId>(ctx, dock_id());
     }
 }

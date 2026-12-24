@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_app_core::sessions_sidebar_state;
 use codemason_gui::dock::PaneId;
-use codemason_gui::dock_tabs::{LET_GO, MOVE_TO_WINDOW};
+use codemason_gui::dock_tabs::{LET_GO, MOVE_TO_WINDOW, dock_id};
 use codemason_gui::panel_windows::{WAITING, viewport_id};
 use codemason_gui::panels::diff::{MARK_REVIEWED, pane_focus_id};
 use codemason_gui::shell::PROMPT_LABEL;
-use craft_ui::docking::{Action, Layout, PanelState};
+use craft_ui::docking::{Action, Layout, PanelState, is_dragging};
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, ViewportId, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -528,6 +528,78 @@ fn escape_cancels_the_drag() {
         rig.type_text("a");
         assert_eq!(rig.app().session.input, "a", "{pane:?}");
     }
+}
+
+/// Drags from `from` to `to`, presses `Esc` there, holds it and lets go of the
+/// button. No turn is stopped, and the prompt keeps the keyboard.
+fn escape_a_group_drag(rig: &mut Rig, from: Pos2, to: Pos2) {
+    focus_prompt(rig);
+    let is_stopped = run_turn(rig);
+    rig.steps(2);
+    let before = layout(rig);
+    drag_from(rig, from, to);
+    let ctx = rig.harness.ctx.clone();
+    assert!(is_dragging::<PaneId>(&ctx, dock_id()), "{from}");
+    let held = Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: true,
+        modifiers: Modifiers::NONE,
+    };
+    frame(rig, [press(Modifiers::NONE, Key::Escape)]);
+    assert!(!is_dragging::<PaneId>(&ctx, dock_id()), "{from}");
+    frame(rig, [held]);
+    frame(rig, [button(to, false)]);
+    rig.steps(3);
+    assert!(!is_stopped.load(Ordering::Relaxed), "{from}");
+    assert_eq!(layout(rig), before, "{from}");
+    let rects = |layout: &Layout<PaneId>| layout.floating.first().map(|it| it.rect);
+    assert_eq!(rects(&layout(rig)), rects(&before), "{from}");
+    rig.type_text("a");
+    assert_eq!(rig.app().session.input, "a", "{from}");
+}
+
+#[test]
+fn escape_cancels_the_drag_of_a_group() {
+    let bars = |rig: &Rig| -> Vec<Pos2> {
+        let bars = rig.harness.query_all_by_label("Move tab group");
+        bars.map(|bar| bar.rect().center()).collect()
+    };
+    let to = pos2(700.0, 300.0);
+    let mut dragged = Vec::new();
+    let all = bars(&rig_with(&beside()));
+    for from in all {
+        // One rig at a time.
+        let is_draggable = {
+            let mut rig = rig_with(&beside());
+            drag_from(&mut rig, from, to);
+            is_dragging::<PaneId>(&rig.harness.ctx, dock_id())
+        };
+        // The bar of the transcript is not.
+        if is_draggable {
+            escape_a_group_drag(&mut rig_with(&beside()), from, to);
+            dragged.push(from.x);
+        }
+    }
+    // That of the left column, which stays fixed, and one that can be moved.
+    assert!(dragged.iter().any(|x| *x < 500.0), "{dragged:?}");
+    assert!(dragged.iter().any(|x| *x > 500.0), "{dragged:?}");
+}
+
+#[test]
+fn escape_puts_a_floating_pane_window_back() {
+    let mut floating = beside();
+    floating
+        .apply(Action::MoveGroup {
+            panel: PaneId::Workflow,
+            to: craft_ui::docking::Target::Float {
+                rect: Some([500.0, 200.0, 500.0, 400.0]),
+            },
+        })
+        .expect("float");
+    let mut rig = rig_with(&floating);
+    escape_a_group_drag(&mut rig, pos2(750.0, 210.0), pos2(850.0, 330.0));
 }
 
 #[test]

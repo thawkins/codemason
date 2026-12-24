@@ -166,8 +166,8 @@
 
 - The Log panel's entries were written to its log file again each time the panel was
   opened. Each entry is now written once.
-- `Esc` while a tab is dragged only cancels the drag. It could also stop the running
-  turn.
+- `Esc` while a tab or a whole group of tabs is dragged only cancels the drag. It could
+  also stop the running turn.
 - `/undo` snapshots no longer pile up on disk. Startup now removes the ones older
   than `storage.retention.snapshot_days` (default 14, `0` keeps them forever)
   and the snapshot stores of projects and worktrees not used since. This runs

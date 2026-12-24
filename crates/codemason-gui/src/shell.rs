@@ -147,6 +147,8 @@ pub struct Shell {
     window_actions: Vec<String>,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
+    /// Puts the floating pane window that is being dragged back where it was.
+    window_drag: Option<Action<PaneId>>,
     /// Toggle chords that close panes closed from the dock's chrome, run
     /// through `App::handle_key` after drawing.
     close_keys: Vec<KeyInput>,
@@ -238,6 +240,7 @@ impl Shell {
             workflow_call: None,
             window_actions: Vec::new(),
             blocked_windows: false,
+            window_drag: None,
             close_keys: Vec::new(),
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
@@ -1480,6 +1483,11 @@ impl Shell {
                         Action::Activate { panel } => Some(panel),
                         _ => None,
                     };
+                    if let Action::MoveFloating { panel, .. } = &other
+                        && self.window_drag.is_none()
+                    {
+                        self.window_drag = crate::dock_tabs::place_of_window(&self.layout, *panel);
+                    }
                     // The dock draws the fixed tabs as if they could be moved.
                     // With the real permissions, a drop on the top or bottom edge
                     // makes a row in the centre column only, as its preview shows.
@@ -1710,6 +1718,14 @@ impl Shell {
         // drag's: it must not also stop the running turn or close something.
         if crate::panels::workflow_canvas::take_escape(ui.ctx()) {
             crate::dock_tabs::end_drag(ui.ctx());
+            // craft-ui does this for an Esc that it sees.
+            if let Some(back) = self.window_drag.take()
+                && let Err(err) = self.layout.apply(back)
+            {
+                tracing::debug!(%err, "the pane window was not put back");
+            }
+        } else if !crate::dock_tabs::has_drag(ui.ctx()) {
+            self.window_drag = None;
         }
         // The Diff pane's own keys, while it holds the keyboard focus, before
         // the prompt or the App can take them.
