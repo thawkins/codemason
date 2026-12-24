@@ -409,7 +409,7 @@ async fn test_comparison_schedule_is_quiet_when_only_a_score_changed() {
     let alert = before.alert(Some(&path), None, true).await;
     assert_eq!(alert.expect("read").expect("an alert").changed, 0);
     let text = item.changes().expect("written");
-    assert!(text.contains("No value, option or ranking changed."));
+    assert!(text.contains("No value, alternative or ranking changed."));
 }
 
 /// Not knowing what changed is not the same as no change.
