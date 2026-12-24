@@ -207,7 +207,8 @@ impl SandboxPanelRow {
 pub struct SandboxPanel {
     /// The ids of the configured hosted backends; empty until they are read.
     pub backends: Vec<String>,
-    /// Which of [`Self::backends`] is shown.
+    /// Which of [`Self::backends`] is shown; their number when the one that was
+    /// shown is no longer among them.
     pub backend: usize,
     /// Where its rows were read, as [`HostSource::place`] says. An action is done
     /// only there.
@@ -267,6 +268,19 @@ impl SandboxPanel {
         self.rows.iter().filter(|row| row.is_other()).count()
     }
 
+    /// Whether [`App::sandbox_select_unused`] has something to tick.
+    #[must_use]
+    pub fn has_unused(&self) -> bool {
+        self.unused_rows().next().is_some()
+    }
+
+    /// The rows that nobody needs any more and that can be ticked.
+    fn unused_rows(&self) -> impl Iterator<Item = &SandboxPanelRow> {
+        self.rows
+            .iter()
+            .filter(|row| row.is_unused() && row.blocked().is_none())
+    }
+
     /// Which sandboxes there are without a row; `None` when there is none.
     #[must_use]
     pub fn unreadable_text(&self) -> Option<String> {
@@ -297,6 +311,7 @@ impl SandboxPanel {
             Err(reason) => {
                 self.rows.clear();
                 self.unreadable.clear();
+                self.missing_permissions.clear();
                 self.selected.clear();
                 self.confirm_delete = false;
                 self.load = SandboxLoad::Failed(reason);
@@ -452,11 +467,8 @@ impl App {
     /// Ticks the sandboxes of archived and deleted sessions as well.
     pub fn sandbox_select_unused(&mut self) {
         if let Some(panel) = self.sandbox_panel.as_mut() {
-            let unused = panel
-                .rows
-                .iter()
-                .filter(|row| row.is_unused() && row.blocked().is_none())
-                .map(|row| row.row.sandbox.name.clone());
+            let unused = panel.unused_rows().map(|row| row.row.sandbox.name.clone());
+            let unused: Vec<_> = unused.collect();
             panel.selected.extend(unused);
         }
     }
@@ -635,11 +647,13 @@ impl App {
             let tell = |answer| lock(&inbox).push(Message::Panel(generation, answer));
             let listing = guarded(async {
                 let configured = access.configured().await?;
-                let index = configured.find(wanted.as_ref())?;
+                let found = configured.find(wanted.as_ref());
                 // Now, so that another backend can be chosen while this one is
-                // slow or cannot be reached.
-                tell(Answer::Backends(configured.ids(), index));
-                access.list(&configured, index).await
+                // slow, cannot be reached or is gone.
+                let ids = configured.ids();
+                let shown = found.as_ref().map_or(ids.len(), |index| *index);
+                tell(Answer::Backends(ids, shown));
+                access.list(&configured, found?).await
             });
             let listing = listing.await.flatten();
             tell(Answer::Listed(listing));

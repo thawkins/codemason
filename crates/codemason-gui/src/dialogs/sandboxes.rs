@@ -491,10 +491,6 @@ fn footer(
     }
     let count = panel.selected.len();
     let idle = !is_busy(panel);
-    let unused = panel
-        .rows
-        .iter()
-        .any(|row| row.is_unused() && row.blocked().is_none());
     ui.add_space(space::SM);
     dialog_actions(ui, |ui| {
         let mut action = |enabled: bool, kind: ButtonKind, label: &str, wanted: Act| {
@@ -513,7 +509,7 @@ fn footer(
         }
         action(some, ButtonKind::Outlined, STOP, Act::Stop);
         action(
-            idle && unused,
+            idle && panel.has_unused(),
             ButtonKind::Text,
             SELECT_UNUSED,
             Act::SelectUnused,

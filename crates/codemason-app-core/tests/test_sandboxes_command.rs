@@ -437,6 +437,49 @@ async fn a_host_that_cannot_be_listed_is_explained() {
     })
     .await;
     assert_eq!(panel(&app).missing_permissions, ["list pods"]);
+
+    // They were known of the list that is gone now.
+    *host.unlisted.lock() = Some("away".into());
+    app.sandbox_refresh();
+    until(&mut app, "the second failure", |app| {
+        matches!(panel(app).load, SandboxLoad::Failed(_))
+    })
+    .await;
+    assert_eq!(panel(&app).missing_permissions, [""; 0]);
+}
+
+/// Another process can change the config while the panel is open.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_backend_that_is_gone_leaves_the_others_to_choose() {
+    let storage = storage();
+    let hosts = Hosts {
+        by_id: HashMap::from([
+            ("a".to_string(), all(&storage)),
+            ("b".to_string(), Arc::new(Host::default())),
+        ]),
+        ..Hosts::default()
+    };
+    let entries = vec![entry("a", "one"), entry("b", "two")];
+    let Setup { mut app, _env, .. } = setup_with(storage, hosts, entries);
+    opened(&mut app).await;
+    configure(&app, vec![entry("b", "two")], None);
+    app.sandbox_refresh();
+    until(&mut app, "the failure", |app| {
+        matches!(panel(app).load, SandboxLoad::Failed(_))
+    })
+    .await;
+    let why = format!("{:?}", panel(&app).load);
+    assert!(why.contains("backend `a` is no longer configured"), "{why}");
+    assert_eq!(panel(&app).backends, ["b"]);
+    let shown = panel(&app).backends.get(panel(&app).backend);
+    assert_eq!(shown, None, "none of them is the one that failed");
+    app.sandbox_show_backend(0);
+    until(&mut app, "the other list", |app| {
+        panel(app).load == SandboxLoad::Ready
+    })
+    .await;
+    assert_eq!(panel(&app).backend, 0);
 }
 
 #[tokio::test]
@@ -552,6 +595,7 @@ async fn select_unused_takes_archived_and_ended() {
     let host = all(&storage);
     let Setup { mut app, _env, .. } = setup(storage, &host);
     opened(&mut app).await;
+    assert!(panel(&app).has_unused());
     app.sandbox_select_unused();
     let unused = [name(ARCHIVED), name(DELETED)];
     assert!(panel(&app).selected.iter().eq(&unused));
@@ -1514,4 +1558,23 @@ async fn the_ticked_sandboxes_are_named_with_their_ids() {
     // Another installation's session begins like the archived one's.
     let archived = "Fix login redirect (a4c1d2e3)";
     assert_eq!(labels, ["Fix login redirect (0be9c1f2)", archived]);
+}
+
+/// Select unused has something to tick only among the rows that can be ticked.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn what_is_open_unknown_or_in_use_is_not_unused() {
+    let storage = storage();
+    let sessions = [OPEN, UNKNOWN, OTHER, ARCHIVED].map(|s| sandbox(&storage, s));
+    let host = Arc::new(Host::with(sessions.to_vec()));
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    opened(&mut app).await;
+    let mut panel = panel(&app).clone();
+    assert!(panel.has_unused());
+    for row in &mut panel.rows {
+        row.busy = row.row.sandbox.session_id == ARCHIVED;
+    }
+    assert!(!panel.has_unused());
+    panel.rows.clear();
+    assert!(!panel.has_unused());
 }
