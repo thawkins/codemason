@@ -12,6 +12,11 @@
 //! menu takes it before that ([`prepare`]). The question stands in place of the
 //! list, and the keyboard starts on Cancel there.
 //!
+//! The question and the list's footer lie at the same place, so what was meant for
+//! one could press the other. After such a change the pointer's clicks count only
+//! once the buttons have been in view for a while ([`Settling`]); until then they
+//! are dimmed. A held key presses once ([`prepare`]).
+//!
 //! Dependencies: `codemason-app-core`, `chrono` (ages), `egui` and this crate's
 //! Material components.
 
@@ -68,6 +73,13 @@ pub const DELETE: &str = "Delete";
 
 /// The button that withdraws the question.
 pub const CANCEL: &str = "Cancel";
+
+/// The least time for which buttons are in view before a click on them counts, in
+/// seconds. It covers a slow double click; egui's own limit is respected as well.
+const SETTLE_SECONDS: f64 = 0.5;
+
+/// Opacity of buttons that the pointer cannot press yet.
+const SETTLING_OPACITY: f32 = crate::material::DISABLED_CONTENT_OPACITY;
 
 /// Width of the dialog's content, in points.
 const WIDTH: f32 = 760.0;
@@ -155,18 +167,126 @@ fn select_id() -> Id {
     Id::unique("codemason_sandboxes_backend")
 }
 
-/// The egui memory slot of whether the question was drawn in the last frame.
-fn asked_id() -> Id {
-    Id::unique("codemason_sandboxes_asked")
+/// The egui memory slot of [`Settling`].
+fn settling_id() -> Id {
+    Id::unique("codemason_sandboxes_settling")
 }
 
-/// Let an open backend menu take `Esc`, before the key router gives it to the App
-/// and the App closes the panel.
+/// Whether the buttons in view have been there long enough for the pointer.
+///
+/// The question comes up under a pointer that has just clicked, and so does the
+/// footer when the question goes. A press counts only when the last frame before it
+/// showed the buttons as ready, which takes [`SETTLE_SECONDS`] in view without a
+/// click. A click that comes too soon starts that time again, so none of a series
+/// gets through. Being shown as ready also means that a window which stood
+/// still does not count that time as time to read.
+#[derive(Clone, Copy)]
+struct Settling {
+    /// Whether this is about the question, or else about the list.
+    asked: bool,
+    /// The last frame that drew it.
+    frame: u64,
+    /// Since when it is in view without a click, in egui's time.
+    since: f64,
+    /// Whether it is shown as ready.
+    ready: bool,
+    /// Whether the last press found it ready.
+    pressed_ready: bool,
+}
+
+/// How one of the two views came up.
+enum Shown {
+    /// It was there in the last frame.
+    Still,
+    /// It is new.
+    New,
+    /// It is the list, right after the question.
+    AfterQuestion,
+}
+
+impl Settling {
+    /// The state of this frame, which shows the question if `asked`.
+    fn update(ctx: &egui::Context, asked: bool) -> (Self, Shown) {
+        let (now, pressed, released) =
+            ctx.input(|i| (i.time, i.pointer.any_pressed(), i.pointer.any_released()));
+        let double_click = ctx.options(|o| o.input_options.max_double_click_delay);
+        let frame = ctx.cumulative_frame_nr();
+        // Another dialog can have been in its place for a while.
+        let last = ctx
+            .data(|d| d.get_temp::<Self>(settling_id()))
+            .filter(|last| frame <= last.frame + 1);
+        let (mut state, shown) = match last {
+            Some(last) if last.asked == asked => (last, Shown::Still),
+            before => {
+                let shown = if before.is_some_and(|last| last.asked) {
+                    Shown::AfterQuestion
+                } else {
+                    Shown::New
+                };
+                let new = Self {
+                    asked,
+                    frame,
+                    since: now,
+                    ready: false,
+                    pressed_ready: false,
+                };
+                (new, shown)
+            }
+        };
+        state.frame = frame;
+        if pressed {
+            state.pressed_ready = state.ready;
+        }
+        if (pressed || released) && !state.ready {
+            // From the release as well: a slow hand holds the button for a while.
+            state.since = now;
+        }
+        if !state.ready {
+            let seen = now - state.since;
+            state.ready = seen >= SETTLE_SECONDS && seen > double_click;
+            let left = (SETTLE_SECONDS.max(double_click) - seen).max(0.0);
+            ctx.request_repaint_after_secs(left as f32);
+        }
+        ctx.data_mut(|d| d.insert_temp(settling_id(), state));
+        (state, shown)
+    }
+
+    /// `act`, unless a click asked for it that came too soon. Keys and assistive
+    /// technology name the button they press, so they always count.
+    fn counted(self, ctx: &egui::Context, act: Option<Act>) -> Option<Act> {
+        act.filter(|_| self.pressed_ready || !ctx.input(|i| i.pointer.any_click()))
+    }
+
+    /// Dims what is drawn next in `ui` while the pointer cannot press it.
+    fn dim(self, ui: &mut egui::Ui) {
+        if !self.ready {
+            ui.multiply_opacity(SETTLING_OPACITY);
+        }
+    }
+}
+
+/// Take the keys that must not reach egui's focus or the App: `Esc` while the
+/// backend menu is open, which the App would close the panel with; and the repeats
+/// of a held Enter or Space, which would press whatever has the keyboard by then,
+/// such as Delete.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before the router reads input.
 pub fn prepare(ctx: &egui::Context) {
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Enter | egui::Key::Space,
+                    pressed: true,
+                    repeat: true,
+                    ..
+                }
+            )
+        });
+    });
     let menu = select_id().with("menu");
     if egui::Popup::is_id_open(ctx, menu)
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -191,12 +311,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     };
     let palette = palette_for(app, ctx);
-    let was_asked = ctx.data(|d| d.get_temp::<bool>(asked_id()).unwrap_or(false));
-    ctx.data_mut(|d| d.insert_temp(asked_id(), panel.confirm_delete));
+    let (settling, shown) = Settling::update(ctx, panel.confirm_delete);
     let act = if panel.confirm_delete {
-        question(ctx, &palette, panel, !was_asked)
+        question(ctx, &palette, panel, settling, &shown)
     } else {
-        list(ctx, &palette, panel, was_asked)
+        list(ctx, &palette, panel, settling, &shown)
     };
     if let Some(act) = act {
         run(app, act);
@@ -239,7 +358,8 @@ fn question(
     ctx: &egui::Context,
     palette: &Palette,
     panel: &SandboxPanel,
-    first_frame: bool,
+    settling: Settling,
+    shown: &Shown,
 ) -> Option<Act> {
     let labels = panel.selected_labels();
     let mut act = None;
@@ -262,13 +382,15 @@ fn question(
             material_hint(ui, palette, SANDBOX_OTHER_PROCESSES);
             ui.add_space(space::LG);
             dialog_actions(ui, |ui| {
+                settling.dim(ui);
                 if button(ui, palette, ButtonKind::Filled, None, DELETE).clicked() {
                     *act = Some(Act::Delete);
                 }
                 let cancel = button(ui, palette, ButtonKind::Text, None, CANCEL);
-                if first_frame {
+                match shown {
                     // An Enter too many must not delete anything.
-                    cancel.request_focus();
+                    Shown::New | Shown::AfterQuestion => cancel.request_focus(),
+                    Shown::Still => {}
                 }
                 if cancel.clicked() {
                     *act = Some(Act::Cancel);
@@ -276,16 +398,17 @@ fn question(
             });
         },
     );
-    act
+    settling.counted(ctx, act)
 }
 
-/// Draw the list with its controls. After the question (`was_asked`) the keyboard
-/// goes back to the button that asked it.
+/// Draw the list with its controls. After the question the keyboard goes back to
+/// the button that asked it.
 fn list(
     ctx: &egui::Context,
     palette: &Palette,
     panel: &SandboxPanel,
-    was_asked: bool,
+    settling: Settling,
+    shown: &Shown,
 ) -> Option<Act> {
     let mut act = None;
     let (_, close) = material_modal_framed(
@@ -304,7 +427,13 @@ fn list(
             messages(ui, palette, panel);
             content(ui, palette, panel, act);
         },
-        |ui, act| footer(ui, palette, panel, was_asked, act),
+        |ui, act| {
+            let mut wanted = None;
+            footer(ui, palette, panel, settling, shown, &mut wanted);
+            if let Some(wanted) = settling.counted(ui.ctx(), wanted) {
+                *act = Some(wanted);
+            }
+        },
     );
     if close { Some(Act::Close) } else { act }
 }
@@ -479,9 +608,12 @@ fn footer(
     ui: &mut egui::Ui,
     palette: &Palette,
     panel: &SandboxPanel,
-    was_asked: bool,
+    settling: Settling,
+    shown: &Shown,
     act: &mut Option<Act>,
 ) {
+    let opacity = ui.opacity();
+    settling.dim(ui);
     let others = panel.others();
     if others > 0 {
         let label = others_label(others);
@@ -504,8 +636,9 @@ fn footer(
         };
         let some = idle && count > 0;
         let delete = action(some, ButtonKind::Tonal, DELETE_ASK, Act::AskDelete);
-        if was_asked && some {
-            delete.request_focus();
+        match shown {
+            Shown::AfterQuestion if some => delete.request_focus(),
+            Shown::AfterQuestion | Shown::New | Shown::Still => {}
         }
         action(some, ButtonKind::Outlined, STOP, Act::Stop);
         action(
@@ -514,6 +647,8 @@ fn footer(
             SELECT_UNUSED,
             Act::SelectUnused,
         );
+        // What it says is true at once.
+        ui.set_opacity(opacity);
         let room = Vec2::new(ui.available_width(), button::HEIGHT);
         ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Center), |ui| {
             let text = status_text(panel);

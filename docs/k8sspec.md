@@ -280,6 +280,10 @@ Safety rules:
 - **Delete...** removes containers and workspaces. It first names the sessions and says:
   "Files in these workspaces that were not pushed or copied elsewhere are lost.
   This cannot be undone."
+- The question comes up where the pointer has just clicked. A click on it, or on the
+  buttons of the list after it, counts only after half a second (or egui's double-click
+  time, if longer) without another click; until then the buttons are dimmed. The
+  keyboard starts on Cancel, and a held key presses once.
 - A row in use by a running turn cannot be stopped or deleted. It says why.
 - Rows of other installations can be seen but not selected.
 - Listing and deleting never block the window. The dialog has loading, empty and

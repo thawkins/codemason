@@ -465,6 +465,32 @@ impl HostSource for Hosts {
     }
 }
 
+/// Seconds between two frames where the time between two clicks matters.
+const FRAME: f32 = 0.02;
+
+/// Pauses inside a double click: a quick one, one just under egui's own limit,
+/// and one just under the half second that a slow hand is given.
+const PAUSES: [f32; 3] = [0.05, 0.28, 0.45];
+
+/// What a click is made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pointer {
+    Mouse,
+    Touch,
+}
+
+/// Gives `host` 40 sandboxes of sessions that nobody knows.
+fn many(host: &Host) {
+    let mut all = host.sandboxes.lock();
+    let first = all[1].clone();
+    all.clear();
+    all.extend((0..40).map(|i| HostedSandbox {
+        name: format!("sb-{i:02}"),
+        session_id: format!("{i:06}-unknown"),
+        ..first.clone()
+    }));
+}
+
 /// A window whose panel shows an open and an archived sandbox.
 struct Rig {
     harness: Harness<'static, Shell>,
@@ -478,6 +504,11 @@ struct Rig {
 impl Rig {
     /// The window before the panel is opened.
     fn closed() -> Self {
+        Self::closed_in(NORMAL, 0.25)
+    }
+
+    /// The same in a window of `size` whose frames are `frame` seconds apart.
+    fn closed_in(size: egui::Vec2, frame: f32) -> Self {
         let env = crate::global_env_lock();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let host = Arc::new(Host {
@@ -521,7 +552,8 @@ impl Rig {
             .with_keymap(default_keymap(Platform::Linux))
             .with_sources(events, logs, runtime.handle().clone());
         let harness = Harness::builder()
-            .with_size(NORMAL)
+            .with_size(size)
+            .with_step_dt(frame)
             .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
         Self {
             harness,
@@ -592,6 +624,79 @@ impl Rig {
             panel.is_some_and(|panel| panel.working.is_none())
         });
     }
+
+    /// The open list in a window of `size` with 40 ticked rows, at 50 frames a
+    /// second and long enough after it opened for every control to count.
+    fn ticked(size: egui::Vec2) -> Self {
+        let mut rig = Self::closed_in(size, FRAME);
+        many(&rig.host);
+        rig.open();
+        let panel = rig.app().sandbox_panel.as_mut().unwrap();
+        let names = panel.rows.iter().map(|row| row.row.sandbox.name.clone());
+        panel.selected = names.collect();
+        rig.wait(0.6);
+        rig
+    }
+
+    /// Lets `seconds` pass without input.
+    fn wait(&mut self, seconds: f32) {
+        self.harness.run_steps((seconds / FRAME).round() as usize);
+    }
+
+    /// Presses and releases at `at`, `times` times with `pause` seconds between a
+    /// release and the next press.
+    fn clicks(&mut self, at: egui::Pos2, times: usize, pause: f32, by: Pointer) {
+        for time in 0..times {
+            if time > 0 {
+                self.wait(pause);
+            }
+            for (pressed, phase) in [
+                (true, egui::TouchPhase::Start),
+                (false, egui::TouchPhase::End),
+            ] {
+                if by == Pointer::Touch {
+                    // As the window sends it: the touch, then what it stands for.
+                    self.harness.event(egui::Event::Touch {
+                        device_id: egui::TouchDeviceId(1),
+                        id: egui::TouchId(1),
+                        phase,
+                        pos: at,
+                        force: None,
+                    });
+                }
+                self.harness.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            if by == Pointer::Touch {
+                self.harness.event(egui::Event::PointerGone);
+            }
+            self.harness.step();
+        }
+        self.harness.run_steps(3);
+    }
+
+    fn centre(&self, label: &str) -> egui::Pos2 {
+        control(&self.harness, label).rect().center()
+    }
+
+    /// The centre of the footer's Stop. A tall dialog covers the window's own.
+    fn centre_of_stop(&self) -> egui::Pos2 {
+        let row = self.centre(DELETE_ASK).y;
+        let all = self.harness.query_all_by_role_and_label(Role::Button, STOP);
+        let mut centres = all.map(|node| node.rect().center());
+        let stop = centres.find(|at| (at.y - row).abs() < 1.0);
+        stop.expect("Stop beside Delete...")
+    }
+
+    /// Nothing was asked of the host, and nothing is on its way.
+    fn assert_untouched(&self, why: &str) {
+        assert_eq!(self.panel().working, None, "{why}");
+        assert_eq!(*self.host.changes.lock(), [""; 0], "{why}");
+    }
 }
 
 #[test]
@@ -618,6 +723,169 @@ fn buttons_follow_the_selection() {
     assert!(has(&rig.harness, "1 stopped."));
 }
 
+/// The question comes up where the pointer has just clicked, so the rest of a
+/// double or triple click must not answer it.
+#[test]
+fn a_double_click_on_delete_only_asks() {
+    check_a_double_click_on_delete_only_asks(NORMAL);
+}
+
+#[test]
+fn a_double_click_on_delete_only_asks_in_the_smallest_window() {
+    check_a_double_click_on_delete_only_asks(egui::Vec2::from(MIN_SIZE));
+}
+
+fn check_a_double_click_on_delete_only_asks(size: egui::Vec2) {
+    for (times, by) in [
+        (2, Pointer::Mouse),
+        (3, Pointer::Mouse),
+        (2, Pointer::Touch),
+        (3, Pointer::Touch),
+    ] {
+        for pause in PAUSES {
+            let why = format!("{times} clicks by {by:?}, {pause} s apart, in {size}");
+            let mut rig = Rig::ticked(size);
+            let at = rig.centre(DELETE_ASK);
+            rig.clicks(at, times, pause, by);
+            rig.assert_untouched(&why);
+            assert!(rig.panel().confirm_delete, "still asked: {why}");
+            if size == egui::Vec2::from(MIN_SIZE) {
+                let delete = control(&rig.harness, DELETE).rect();
+                assert!(delete.contains(at), "{delete:?} is not at {at:?}");
+            }
+            // Once it could be read, one click is enough.
+            rig.wait(0.6);
+            rig.clicks(rig.centre(DELETE), 1, 0.0, by);
+            rig.done();
+            assert_eq!(rig.host.changes.lock().len(), 40, "{why}");
+        }
+    }
+}
+
+/// Stop asks nothing, so the rest of a double click on Cancel must not reach it,
+/// nor a click that was meant for a question that has just gone.
+#[test]
+fn a_double_click_on_cancel_stops_nothing() {
+    check_a_double_click_on_cancel_stops_nothing(NORMAL);
+}
+
+#[test]
+fn a_double_click_on_cancel_stops_nothing_in_the_smallest_window() {
+    check_a_double_click_on_cancel_stops_nothing(egui::Vec2::from(MIN_SIZE));
+}
+
+fn check_a_double_click_on_cancel_stops_nothing(size: egui::Vec2) {
+    for pause in PAUSES {
+        for times in [2, 3] {
+            let why = format!("{times} clicks {pause} s apart in {size}");
+            let mut rig = Rig::ticked(size);
+            rig.clicks(rig.centre(DELETE_ASK), 1, 0.0, Pointer::Mouse);
+            rig.wait(0.6);
+            rig.clicks(rig.centre(CANCEL), times, pause, Pointer::Mouse);
+            rig.assert_untouched(&why);
+            assert!(!rig.panel().confirm_delete, "{why}");
+        }
+    }
+    for button in [STOP, DELETE_ASK] {
+        let mut rig = Rig::ticked(size);
+        let at = if button == STOP {
+            rig.centre_of_stop()
+        } else {
+            rig.centre(button)
+        };
+        rig.clicks(rig.centre(DELETE_ASK), 1, 0.0, Pointer::Mouse);
+        rig.wait(0.6);
+        rig.press(egui::Key::Escape);
+        assert!(!rig.panel().confirm_delete);
+        rig.clicks(at, 2, 0.05, Pointer::Mouse);
+        rig.assert_untouched(button);
+        assert!(!rig.panel().confirm_delete, "{button}");
+        rig.wait(0.6);
+        rig.clicks(at, 1, 0.0, Pointer::Mouse);
+        // A stop can be done by now.
+        let panel = rig.panel();
+        assert!(panel.confirm_delete || panel.working.is_some() || panel.notice.is_some());
+    }
+}
+
+/// Time that passed while the window stood still was no time to read.
+#[test]
+fn a_click_after_a_standstill_answers_nothing() {
+    let mut rig = Rig::ticked(egui::Vec2::from(MIN_SIZE));
+    let at = rig.centre(DELETE_ASK);
+    rig.clicks(at, 1, 0.0, Pointer::Mouse);
+    let now = rig.harness.ctx.input(|i| i.time);
+    rig.harness.input_mut().time = Some(now + 5.0);
+    rig.clicks(at, 1, 0.0, Pointer::Mouse);
+    rig.assert_untouched("after a standstill");
+    assert!(rig.panel().confirm_delete);
+}
+
+/// The buttons come alive by themselves, without another event.
+#[test]
+fn the_question_wakes_the_window_when_it_can_be_answered() {
+    let mut rig = Rig::ticked(NORMAL);
+    rig.clicks(rig.centre(DELETE_ASK), 1, 0.0, Pointer::Mouse);
+    let delay = rig.harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(delay <= Duration::from_millis(500), "{delay:?}");
+}
+
+/// A held key repeats, and each repeat would press what has the keyboard then.
+#[test]
+fn a_held_key_deletes_nothing() {
+    check_a_held_key_deletes_nothing(NORMAL);
+}
+
+#[test]
+fn a_held_key_deletes_nothing_in_the_smallest_window() {
+    check_a_held_key_deletes_nothing(egui::Vec2::from(MIN_SIZE));
+}
+
+fn check_a_held_key_deletes_nothing(size: egui::Vec2) {
+    for key in [egui::Key::Enter, egui::Key::Space] {
+        for tab in [None, Some(1), Some(2), Some(20)] {
+            let why = format!("{key:?} held, Tab after {tab:?}, in {size}");
+            let mut rig = Rig::ticked(size);
+            // The footer is the end of the dialog.
+            for _ in 0..8 {
+                if rig.focused().as_deref() == Some(DELETE_ASK) {
+                    break;
+                }
+                let back = egui::Modifiers::SHIFT;
+                rig.harness.key_press_modifiers(back, egui::Key::Tab);
+                rig.harness.run_steps(3);
+            }
+            assert_eq!(rig.focused().as_deref(), Some(DELETE_ASK));
+            for repeat in 0..45 {
+                if tab == Some(repeat) {
+                    rig.harness.key_press(egui::Key::Tab);
+                }
+                rig.harness.key_down(key);
+                rig.harness.step();
+            }
+            rig.assert_untouched(&why);
+            assert!(rig.panel().confirm_delete, "one press, one question: {why}");
+            // Let go and pressed again, the key answers. A Tab before the
+            // question was there does not count for it.
+            rig.harness.key_up(key);
+            rig.harness.step();
+            let answer = rig.focused();
+            let on_delete = answer.as_deref() == Some(DELETE);
+            match tab {
+                None => assert_eq!(answer.as_deref(), Some(CANCEL), "{why}"),
+                Some(20) => assert!(on_delete, "{why}: {answer:?}"),
+                Some(_) => {}
+            }
+            rig.press(key);
+            assert!(!rig.panel().confirm_delete, "{why}");
+            rig.done();
+            let changes = rig.host.changes.lock().len();
+            assert_eq!(changes, if on_delete { 40 } else { 0 }, "{why}");
+        }
+    }
+}
+
+/// The window gives its keys to the App before a dialog is drawn.
 #[test]
 fn delete_asks_first() {
     let mut rig = Rig::new();
@@ -740,17 +1008,12 @@ fn the_dialog_works_by_keyboard() {
 #[test]
 fn tab_reaches_every_row_of_a_long_list() {
     let mut rig = Rig::closed();
-    {
-        let mut all = rig.host.sandboxes.lock();
-        let first = all[1].clone();
-        all.clear();
-        all.extend((0..40).map(|i| HostedSandbox {
-            name: format!("sb-{i:02}"),
-            session_id: format!("{i:06}-unknown"),
-            ..first.clone()
-        }));
-    }
+    many(&rig.host);
     rig.open();
+    tab_reaches_every_row(&mut rig);
+}
+
+fn tab_reaches_every_row(rig: &mut Rig) {
     let titles: BTreeSet<_> = rig.panel().rows.iter().map(|r| r.title.clone()).collect();
     assert_eq!(titles.len(), 40, "{titles:?}");
     let expected: BTreeSet<_> = titles.iter().map(|title| select_label(title)).collect();
@@ -874,6 +1137,11 @@ fn the_command_opens_it() {
     rig.harness.run_steps(3);
     rig.harness
         .get_by_role_and_label(Role::Dialog, SANDBOXES_TITLE);
+    // The dialog grows with the list, and Close moves.
+    rig.until("the list", |app| {
+        let panel = app.sandbox_panel.as_ref();
+        panel.is_some_and(|panel| panel.load == SandboxLoad::Ready)
+    });
     rig.click(CLOSE);
     assert!(rig.app().sandbox_panel.is_none());
 }
