@@ -231,12 +231,14 @@ impl ResearchItem {
             "title: \"{}\"\n",
             strip_control_chars(&self.title)
                 .replace(['\n', '\r'], " ")
+                .replace('\\', "\\\\")
                 .replace('\"', "\\\"")
         ));
         out.push_str(&format!(
             "topic: \"{}\"\n",
             strip_control_chars(&self.topic)
                 .replace(['\n', '\r'], " ")
+                .replace('\\', "\\\\")
                 .replace('\"', "\\\"")
         ));
         if let Some(model) = &self.model {

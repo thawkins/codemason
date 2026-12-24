@@ -114,3 +114,15 @@ fn invocation_field_is_public_for_front_ends() {
         Some("POST /research x \"topic\"")
     );
 }
+
+/// A title or topic was written with bare backslashes, and two in a row were read
+/// as an escaped one.
+#[test]
+fn test_backslashes_in_title_and_topic_round_trip() {
+    let name = ResearchName::try_new("paths").expect("a name");
+    for text in [r"C:\\share", r"a \d+ pattern", r#"ends in \""#, r"\"] {
+        let item = ResearchItem::new(name.clone(), text, text);
+        let read = ResearchItem::from_frontmatter(&item.render_frontmatter()).expect("the item");
+        assert_eq!((read.title.as_str(), read.topic.as_str()), (text, text));
+    }
+}
