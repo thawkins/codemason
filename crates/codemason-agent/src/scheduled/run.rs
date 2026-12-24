@@ -294,7 +294,7 @@ async fn open_session(
     engine: &JobEngine,
     job: &Job,
     run_id: &str,
-    backend: Option<String>,
+    backend: String,
 ) -> anyhow::Result<Option<String>> {
     let sessions = Arc::clone(&engine.processor.session_manager);
     let folder = job.directory.clone();
@@ -303,9 +303,7 @@ async fn open_session(
         .processor
         .storage_op(move |s| {
             let session = sessions.create_session_of_kind(folder, SessionKind::ScheduledRun)?;
-            if backend.is_some() {
-                s.set_session_backend(&session.id, backend.as_deref())?;
-            }
+            s.set_session_backend(&session.id, Some(&backend))?;
             let owned = s.set_scheduled_run_session(&run_id, &token, &session.id)?;
             Ok(owned.then_some(session.id))
         })

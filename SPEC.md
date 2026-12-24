@@ -7740,16 +7740,18 @@ its agent may still work.
 
 The override covers the session of the run. The rest follows from these rules:
 
-- **Sub-agents.** A backend other than `local` is also stored with the session of the
-  run (`sessions.execution_backend`), as `job:` and the job's `backend`. Every session
-  below it (sub-agent, teammate, forked skill, workflow) inherits the value when it is
-  created and keeps it after the run has ended. It resolves to the entry the job uses.
-  If it cannot be read or is no sandbox any more, the turn fails; it does not fall back
-  to the general setting (`SessionProcessor::session_config_for`). `/backend` does not
-  change it, and a fork of such a session keeps it.
-- **A `local` job** stores nothing, so its sub-agents use the general
-  `execution_backend` (or the backend of its project). Storing `local` would take them
-  out of a sandbox that the setting names.
+- **Sub-agents** work where the job works. The backend is also stored with the session
+  of the run (`sessions.execution_backend`), as `job:` and the job's `backend`. Every
+  session below it (sub-agent, teammate, forked skill, workflow) inherits the value when
+  it is created and keeps it after the run has ended, and so does a fork. The general
+  `execution_backend` and the backend of the project do not apply to these sessions
+  (`SessionProcessor::session_config_for`).
+- **Below a sandboxed job** the value resolves to the entry the job uses. If it cannot
+  be read or is no sandbox any more, the turn fails; it does not fall back to the
+  general setting. `/backend` does not change it.
+- **Below a `local` job**, one without `backend` included, the value is `job:local`
+  (also when the job names an entry of that kind), so these sessions work on the host
+  even when `execution_backend` names a sandbox. `/backend` can move one to a sandbox.
 - **External ACP agents** (19E) work on the host: their turn is relayed before the
   backend is looked at. If the job's agent is one, by its id or by `options.acp`
   (`acp_agent_for`), and the backend is not `local`, the run ends as `error` before a

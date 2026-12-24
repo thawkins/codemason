@@ -3120,13 +3120,12 @@ impl SessionProcessor {
     /// A scheduled run's override (FR-033) wins, so its confinement
     /// cannot be loosened by a project setting. Otherwise a session with a
     /// stored backend (`sessions.execution_backend`) runs on that: the kind its
-    /// project was set to, or the backend a sandboxed job handed down to its
-    /// sub-agents. With neither, `cfg` is returned as it is.
+    /// project was set to, or the backend a job handed down to its sub-agents. With neither, `cfg` is returned as it is.
     ///
     /// # Errors
     ///
     /// Returns an error when the stored backend cannot be read, or when that of
-    /// a job is not a sandbox any more. The global backend may be the host, so
+    /// a sandboxed job is not a sandbox any more. The global backend may be the host, so
     /// using it instead could take the session out of its sandbox (FR-031).
     pub(crate) async fn session_config_for(
         &self,

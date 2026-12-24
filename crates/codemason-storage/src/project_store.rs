@@ -341,7 +341,7 @@ impl Storage {
 
     /// The execution backend session `id` was created with; `None` means the
     /// global one. It is the kind from the setting of its project, or, below a
-    /// sandboxed job, `job:` and the backend of that job.
+    /// job, `job:` and the backend of that job.
     ///
     /// # Errors
     ///
