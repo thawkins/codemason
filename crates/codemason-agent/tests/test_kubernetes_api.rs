@@ -6,7 +6,9 @@
 
 #![allow(unsafe_code)] // `std::env::set_var` is unsafe in edition 2024.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::{TimeZone as _, Utc};
@@ -26,6 +28,51 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const TOKEN: &str = "s3cr3t-token";
 /// Ends a test that would otherwise wait forever.
 const HANG: Duration = Duration::from_secs(20);
+
+/// Holds the environment lock with no proxy set, so that the machine's own
+/// proxy does not decide a test, and puts every variable back when dropped.
+struct Env {
+    saved: Vec<(&'static str, Option<OsString>)>,
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Env {
+    /// Sets each variable to its value, or removes it.
+    fn with(values: &[(&'static str, Option<&OsStr>)]) -> Self {
+        let lock = crate::global_env_lock();
+        let values = [&[("HTTPS_PROXY", None), ("https_proxy", None)], values].concat();
+        let saved = values
+            .iter()
+            .map(|(name, _)| (*name, std::env::var_os(name)));
+        let env = Self {
+            saved: saved.collect(),
+            _lock: lock,
+        };
+        for (name, value) in values {
+            set_or_remove(name, value);
+        }
+        env
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        for (name, value) in &self.saved {
+            set_or_remove(name, value.as_deref());
+        }
+    }
+}
+
+/// Only for [`Env`], which holds the binary-wide lock.
+fn set_or_remove(name: &str, value: Option<&OsStr>) {
+    // SAFETY: the binary-wide env lock is held.
+    unsafe {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+}
 
 /// Writes a kubeconfig with the contexts `prod` (current) and `dev`. `user` is
 /// the `dev` user's block, in YAML flow style.
@@ -57,9 +104,11 @@ fn settings(file: &Path, context: &str) -> KubernetesBackendConfig {
 }
 
 /// A client of `server`, a plain HTTP stand-in for the cluster.
-async fn client(server: &str) -> std::sync::Arc<dyn ClusterApi> {
+#[allow(clippy::future_not_send)] // Holds the env lock; a test has one thread.
+async fn client(server: &str) -> Arc<dyn ClusterApi> {
     let dir = crate::test_temp_dir().unwrap();
     let file = kubeconfig(dir.path(), server, "{}");
+    let _env = Env::with(&[]);
     connect(&settings(&file, "dev")).await.unwrap()
 }
 
@@ -87,8 +136,17 @@ fn status(value: serde_json::Value) -> Status {
     serde_json::from_value(value).unwrap()
 }
 
+/// An error answer as the cluster itself writes it.
+fn cluster_status(code: u16, message: &str) -> serde_json::Value {
+    json!({
+        "kind": "Status", "apiVersion": "v1", "metadata": {}, "status": "Failure",
+        "message": message, "reason": "InternalError", "code": code,
+    })
+}
+
 #[test]
 fn the_current_context_is_ignored() {
+    let _env = Env::with(&[]);
     let dir = crate::test_temp_dir().unwrap();
     let file = kubeconfig(dir.path(), "https://dev.example:6443", "{}");
     let settings = settings(&file, "dev");
@@ -118,28 +176,17 @@ fn a_missing_file_and_a_missing_field_are_named() {
 
 #[test]
 fn a_tilde_path_is_the_home_folder() {
-    let _guard = crate::global_env_lock();
     let dir = crate::test_temp_dir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     kubeconfig(&home, "https://dev.example:6443", "{}");
-    let saved = std::env::var_os("HOME");
-    // SAFETY: the binary-wide env lock is held.
-    unsafe { std::env::set_var("HOME", &home) };
+    let _env = Env::with(&[("HOME", Some(home.as_os_str()))]);
     let config = client_config(&settings(Path::new("~/kubeconfig"), "dev"));
-    // SAFETY: as above.
-    unsafe {
-        match saved {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-    }
     assert_eq!(config.unwrap().cluster_url.host(), Some("dev.example"));
 }
 
 /// Spec 7.1: `$KUBECONFIG`, else `~/.kube/config`.
 #[test]
 fn the_default_file_is_kubeconfig_then_the_home_folder() {
-    let _guard = crate::global_env_lock();
     let dir = crate::test_temp_dir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     std::fs::create_dir(home.join(".kube")).unwrap();
@@ -150,35 +197,52 @@ fn the_default_file_is_kubeconfig_then_the_home_folder() {
         kubeconfig: None,
         ..settings(&named, "dev")
     };
-    let saved = ["HOME", "KUBECONFIG"].map(|name| (name, std::env::var_os(name)));
-    // SAFETY: the binary-wide env lock is held.
-    unsafe {
-        std::env::set_var("HOME", &home);
-        std::env::set_var("KUBECONFIG", &named);
+    for (variable, host) in [
+        (Some(named.as_os_str()), "named.example"),
+        (None, "home.example"),
+    ] {
+        let _env = Env::with(&[("HOME", Some(home.as_os_str())), ("KUBECONFIG", variable)]);
+        let config = client_config(&settings).unwrap();
+        assert_eq!(config.cluster_url.host(), Some(host));
     }
-    let from_variable = client_config(&settings);
-    // SAFETY: as above.
-    unsafe { std::env::remove_var("KUBECONFIG") };
-    let from_home = client_config(&settings);
-    for (name, value) in saved {
-        // SAFETY: as above.
-        unsafe {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
-            }
+}
+
+/// The client cannot use a proxy, so the check says so instead of the first
+/// tool call. The address may hold a password.
+#[tokio::test]
+async fn a_proxy_is_reported_as_unsupported() {
+    let dir = crate::test_temp_dir().unwrap();
+    let server = "https://dev.example:6443";
+    let address = format!("http://me:{TOKEN}@proxy.example:3128");
+    let invalid = format!("http://me:{TOKEN}@proxy example");
+    for (variable, value) in [
+        (None, address.as_str()),
+        (Some("HTTPS_PROXY"), address.as_str()),
+        (Some("https_proxy"), address.as_str()),
+        (Some("HTTPS_PROXY"), invalid.as_str()),
+    ] {
+        let (server, env) = match variable {
+            Some(name) => (server.to_string(), vec![(name, Some(OsStr::new(value)))]),
+            None => (format!("{server}', proxy-url: '{value}"), vec![]),
+        };
+        let settings = settings(&kubeconfig(dir.path(), &server, "{}"), "dev");
+        let _env = Env::with(&env);
+        let error = check_config(&settings).expect_err("a proxy is refused");
+        for part in ["proxy", "`proxy-url`", "HTTPS_PROXY", "remove"] {
+            assert!(error.contains(part), "{variable:?}: {error}");
         }
+        for part in [TOKEN, "proxy.example", "proxy example"] {
+            assert!(!error.contains(part), "{variable:?}: {error}");
+        }
+        let connected = connect(&settings).await.err();
+        assert_eq!(connected, Some(ClusterError::Config(error)));
     }
-    assert_eq!(
-        from_variable.unwrap().cluster_url.host(),
-        Some("named.example")
-    );
-    assert_eq!(from_home.unwrap().cluster_url.host(), Some("home.example"));
 }
 
 /// Every way a kubeconfig holding [`TOKEN`] can fail.
 #[tokio::test]
 async fn errors_carry_no_credentials() {
+    let _env = Env::with(&[]);
     let print = |exit: u8| {
         format!(
             "{{exec: {{apiVersion: client.authentication.k8s.io/v1, command: sh, \
@@ -261,6 +325,68 @@ async fn a_refused_secret_does_not_show_its_values() {
     assert!(!text.contains(TOKEN), "{text}");
 }
 
+/// Log output, collected in memory.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `--log-level trace` covers every crate, `kube` included.
+#[tokio::test]
+async fn secret_values_are_not_logged() {
+    let encoded = "czNjcjN0LXRva2Vu"; // TOKEN in base64
+    let text = format!("{{\"data\": \"{TOKEN} {encoded}\"}}");
+    let answers = [
+        ResponseTemplate::new(403).set_body_json(cluster_status(403, &text)),
+        ResponseTemplate::new(500).set_body_string(text.as_str()),
+        ResponseTemplate::new(500).set_body_string(format!("<p>{text}</p>")),
+        ResponseTemplate::new(200).set_body_string(text.as_str()),
+    ];
+    let values = [ResolvedSecret {
+        name: "GITHUB_TOKEN".to_string(),
+        value: TOKEN.to_string(),
+    }];
+    for answer in answers {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(answer)
+            .expect(2)
+            .mount(&server)
+            .await;
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        let cluster = client(&server.uri()).await;
+        let created = cluster
+            .create_secret(&secret(&spec("s"), "uid", &values))
+            .await;
+        let read = cluster.secret("x").await;
+        drop(guard);
+        assert!(read.is_err());
+        let error = format!("{created:?}");
+        assert!(
+            !error.contains(TOKEN) && !error.contains(encoded),
+            "{error}"
+        );
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("requesting"), "kube's log is captured: {log}");
+        assert!(!log.contains(TOKEN) && !log.contains(encoded), "{log}");
+    }
+}
+
 #[test]
 fn exit_codes_are_read() {
     let failed = |details: serde_json::Value| {
@@ -288,8 +414,13 @@ async fn a_refused_exec_was_not_started() {
         (502, true),
     ] {
         let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(code);
+        let answer = match code {
+            500 => answer.set_body_json(cluster_status(code, "no such container")),
+            _ => answer.set_body_string("no such container"),
+        };
         Mock::given(path("/api/v1/namespaces/sandboxes/pods/box/exec"))
-            .respond_with(ResponseTemplate::new(code).set_body_string("no such container"))
+            .respond_with(answer)
             .expect(1)
             .mount(&server)
             .await;
@@ -306,18 +437,38 @@ async fn a_refused_exec_was_not_started() {
     }
 }
 
-/// `kube` repeats a request answered with 503 or 504 unless told not to.
+/// `kube` repeats a request answered with 503 or 504 unless told not to. A
+/// gateway also sends such codes when it lost the cluster's answer, so only
+/// the cluster's own refusal proves that nothing ran.
 #[tokio::test]
 async fn an_exec_is_never_repeated() {
-    for code in [503, 504] {
+    let json = |code| cluster_status(code, "busy").to_string();
+    // What a gateway might send: JSON, but not the cluster's.
+    let other_json = r#"{"message": "upstream closed"}"#.to_string();
+    for (code, body, started) in [
+        (500, "upstream closed".to_string(), true),
+        (503, "upstream closed".to_string(), true),
+        (503, String::new(), true),
+        (503, other_json, true),
+        (503, json(503), false),
+        (504, String::new(), true),
+        (504, json(504), true),
+        (520, "upstream closed".to_string(), true),
+    ] {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(code))
+            .respond_with(ResponseTemplate::new(code).set_body_string(body.as_str()))
             .expect(1)
             .mount(&server)
             .await;
         let cluster = client(&server.uri()).await;
-        cluster.exec("box", command("id")).await.unwrap_err();
+        let error = cluster.exec("box", command("id")).await.unwrap_err();
+        let expected = if started {
+            matches!(error, ClusterError::OutcomeUnknown(_))
+        } else {
+            matches!(error, ClusterError::NotStarted(_))
+        };
+        assert!(expected, "{code} {body:?}: {error:?}");
     }
 }
 

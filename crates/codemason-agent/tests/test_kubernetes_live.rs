@@ -21,8 +21,13 @@ use serde_json::json;
 const IMAGE: &str = "docker.io/library/alpine:3.22";
 const START_LIMIT: Duration = Duration::from_secs(120);
 
-/// The test context, which must belong to a `kind` cluster.
+/// The test context, which must belong to a `kind` cluster. Without
+/// `KUBECONFIG` the tests would read the user's own `~/.kube/config`.
 fn context() -> String {
+    assert!(
+        std::env::var_os("KUBECONFIG").is_some_and(|files| !files.is_empty()),
+        "set KUBECONFIG to the kind cluster's own file"
+    );
     let context = std::env::var("CODEMASON_TEST_KUBE_CONTEXT")
         .expect("set CODEMASON_TEST_KUBE_CONTEXT and KUBECONFIG");
     assert!(context.starts_with("kind-"), "refusing context {context}");

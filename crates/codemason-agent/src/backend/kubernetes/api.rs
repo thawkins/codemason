@@ -26,8 +26,9 @@ use kube::api::{
     AttachParams, DeleteParams, GetParams, ListParams, Patch, PatchParams, PostParams,
     Preconditions,
 };
-use kube::client::{AuthError, UpgradeConnectionError};
+use kube::client::{AuthError, Body, UpgradeConnectionError};
 use kube::config::{ExecInteractiveMode, Kubeconfig, KubeconfigError, LoadDataError};
+use kube::core::response::StatusSummary;
 use kube::{Api, Client, Config, Resource};
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -58,6 +59,10 @@ const MAX_MESSAGE_CHARS: usize = 1000;
 /// for example because it cannot open the file to write, would otherwise be
 /// reported as a timeout.
 const WITH_INPUT: &str = r#"sh -c "$1"; rc=$?; cat > /dev/null; exit $rc"#;
+
+/// Never names the proxy: its address may hold a password.
+const PROXY_UNSUPPORTED: &str = "a proxy is set for the cluster, which is not supported: remove \
+     `proxy-url` from the kubeconfig, or start codemason without HTTPS_PROXY and https_proxy";
 
 /// What the backend needs in its namespace (spec section 8): a resource and
 /// the verbs on it.
@@ -163,7 +168,8 @@ pub trait ClusterApi: Send + Sync {
 ///
 /// # Errors
 ///
-/// Returns a message naming the missing field, or the file and context.
+/// Returns a message naming the missing field, or the file and context, or
+/// saying that a proxy is set, which is not supported.
 pub fn check_config(cluster: &KubernetesBackendConfig) -> Result<(), String> {
     client_config(cluster).map(drop)
 }
@@ -196,6 +202,10 @@ pub fn client_config(cluster: &KubernetesBackendConfig) -> Result<Config, String
             config_text(&error)
         )
     })?;
+    // `kube` took it from the kubeconfig or the environment.
+    if config.proxy_url.is_some() {
+        return Err(PROXY_UNSUPPORTED.to_string());
+    }
     // `kube` repeats a request after some errors. That could run a command
     // twice, and creating an object twice reports a false conflict.
     config.default_retry = false;
@@ -279,6 +289,14 @@ pub(super) fn ended_at_value(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+/// A request about a secret.
+enum SecretCall<'a> {
+    /// Reads the secret with this name.
+    Get(&'a str),
+    /// Creates the secret encoded here.
+    Create(Vec<u8>),
+}
+
 /// [`ClusterApi`] on a real cluster.
 struct KubeCluster {
     client: Client,
@@ -353,6 +371,25 @@ impl KubeCluster {
         let api = Api::<SelfSubjectAccessReview>::all(self.client.clone());
         let review = request(api.create(&PostParams::default(), &review)).await?;
         Ok(review.status.is_some_and(|status| status.allowed))
+    }
+
+    /// Sends a request about a secret and returns the HTTP code and body of the
+    /// answer. `kube`'s own calls log the body of an error, and of an answer
+    /// they cannot parse; these bodies can hold credential values.
+    async fn secret_call(&self, call: SecretCall<'_>) -> Result<(u16, Vec<u8>), ClusterError> {
+        let requests = kube::core::Request::new(Secret::url_path(&(), Some(&self.namespace)));
+        let built = match call {
+            SecretCall::Get(name) => requests.get(name, &GetParams::default()),
+            SecretCall::Create(body) => requests.create(&PostParams::default(), body),
+        };
+        request(async {
+            let sent = built.map_err(kube::Error::BuildRequest)?.map(Body::from);
+            let answer = self.client.send(sent).await?;
+            let code = answer.status().as_u16();
+            let body = answer.into_body().collect_bytes().await?;
+            Ok((code, body.to_vec()))
+        })
+        .await
     }
 
     /// [`ClusterApi::exec`] without its time limit.
@@ -452,36 +489,27 @@ impl ClusterApi for KubeCluster {
         self.delete::<PersistentVolumeClaim>(name, uid).await
     }
 
-    // Both secret calls read the answer as text: `kube` logs the whole answer
-    // when it cannot parse one, and this answer holds the credential values.
-
     async fn secret(&self, name: &str) -> Result<Option<Secret>, ClusterError> {
-        let get = secret_requests(&self.namespace)
-            .get(name, &GetParams::default())
-            .map_err(|error| request_error(&kube::Error::BuildRequest(error)))?;
-        match limited(self.client.request_text(get)).await? {
-            Ok(text) => serde_json::from_str(&text)
+        let (code, body) = self.secret_call(SecretCall::Get(name)).await?;
+        match code {
+            200..=299 => serde_json::from_slice(&body)
                 .map(Some)
                 .map_err(|_| unreadable_answer()),
-            Err(kube::Error::Api(status)) if status.code == 404 => Ok(None),
-            Err(error) => Err(request_error(&error)),
+            404 => Ok(None),
+            _ => Err(api_error(&error_answer(code, &body))),
         }
     }
 
     async fn create_secret(&self, secret: &Secret) -> Result<(), ClusterError> {
         let body = serde_json::to_vec(secret)
             .map_err(|_| ClusterError::Rejected("the secret cannot be encoded".to_string()))?;
-        let create = secret_requests(&self.namespace)
-            .create(&PostParams::default(), body)
-            .map_err(|error| request_error(&kube::Error::BuildRequest(error)))?;
-        match limited(self.client.request_text(create)).await? {
-            Ok(_) => Ok(()),
-            Err(kube::Error::Api(mut status)) => {
-                status.message = without_values(&status.message, secret);
-                Err(api_error(&status))
-            }
-            Err(error) => Err(request_error(&error)),
+        let (code, body) = self.secret_call(SecretCall::Create(body)).await?;
+        if (200..=299).contains(&code) {
+            return Ok(());
         }
+        let mut status = error_answer(code, &body);
+        status.message = without_values(&status.message, secret);
+        Err(api_error(&status))
     }
 
     async fn exec(
@@ -589,11 +617,6 @@ async fn capture(mut reader: impl AsyncRead + Unpin) -> Vec<u8> {
     kept
 }
 
-/// Builds requests for the secrets of `namespace`.
-fn secret_requests(namespace: &str) -> kube::core::Request {
-    kube::core::Request::new(Secret::url_path(&(), Some(namespace)))
-}
-
 /// Awaits a cluster call for at most [`REQUEST_TIMEOUT`].
 async fn limited<T>(
     call: impl Future<Output = kube::Result<T>>,
@@ -630,6 +653,16 @@ fn unreadable_answer() -> ClusterError {
     ClusterError::Rejected("its answer could not be read".to_string())
 }
 
+/// The error in `body`, answered with HTTP `code`.
+fn error_answer(code: u16, body: &[u8]) -> kube::core::Status {
+    let mut status = serde_json::from_slice(body).unwrap_or_else(|_| {
+        // Not from the cluster itself, but from something in between.
+        kube::core::Status::failure(&String::from_utf8_lossy(body), "")
+    });
+    status.code = code;
+    status
+}
+
 /// An error answer from the cluster.
 fn api_error(status: &kube::core::Status) -> ClusterError {
     let text = message_text(&status.message, &status.reason, status.code);
@@ -648,10 +681,16 @@ fn start_error(error: &kube::Error) -> ClusterError {
     match error {
         kube::Error::Api(status) => {
             let text = message_text(&status.message, &status.reason, status.code);
+            // `kube` also makes a status from the answer of a gateway, which
+            // may have lost the cluster's own after the command began.
+            // Other JSON parses as a status too, but does not say "Failure".
+            let is_status = status.status == Some(StatusSummary::Failure);
+            let from_cluster = is_status && status.reason != "Failed to parse error data";
             match status.code {
-                // A gateway in between lost the cluster's answer.
                 502 | 504 => ClusterError::OutcomeUnknown(text),
-                _ => ClusterError::NotStarted(text),
+                400..=499 if is_status => ClusterError::NotStarted(text),
+                _ if from_cluster => ClusterError::NotStarted(text),
+                _ => ClusterError::OutcomeUnknown(text),
             }
         }
         kube::Error::UpgradeConnection(UpgradeConnectionError::ProtocolSwitch(code)) => {
@@ -682,12 +721,6 @@ fn client_error(error: &kube::Error) -> ClusterError {
     }
     ClusterError::Config(match error {
         kube::Error::InferKubeconfig(error) => config_text(error),
-        // The proxy address may hold a password.
-        kube::Error::ProxyProtocolUnsupported { .. }
-        | kube::Error::ProxyProtocolDisabled { .. } => {
-            "the kubeconfig's `proxy-url` or HTTPS_PROXY names a proxy, which is not supported"
-                .to_string()
-        }
         // These errors quote the file's contents.
         kube::Error::RustlsTls(_) => {
             "a certificate or key in the kubeconfig cannot be used".to_string()
@@ -704,7 +737,7 @@ fn config_text(error: &KubeconfigError) -> String {
         KubeconfigError::LoadClusterOfContext(name) => format!("there is no cluster `{name}`"),
         KubeconfigError::MissingClusterUrl => "its cluster has no `server`".to_string(),
         KubeconfigError::ParseClusterUrl(_) => "its `server` is not a valid URL".to_string(),
-        KubeconfigError::ParseProxyUrl(_) => "the proxy is not a valid URL".to_string(),
+        KubeconfigError::ParseProxyUrl(_) => PROXY_UNSUPPORTED.to_string(),
         KubeconfigError::KindMismatch | KubeconfigError::ApiVersionMismatch => error.to_string(),
         KubeconfigError::LoadCertificateAuthority(error)
         | KubeconfigError::LoadClientCertificate(error)
