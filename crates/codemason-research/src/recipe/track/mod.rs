@@ -50,9 +50,10 @@
 //!    stays. When there is none, the first found is.
 //! 5. **An end without a date.** Rule 3 does not let a dated page outweigh an
 //!    undated one that says the item ended, unless the dated one reports it as
-//!    live and is from after the previous edition's day. The undated page is
-//!    then overruled. Undated pages that disagree about it are a tie by rule 4,
-//!    which overrules neither.
+//!    live and is from after the previous edition's day. When the undated page
+//!    gives the day of the end, the dated one must be from after that day too.
+//!    The undated page is then overruled. Undated pages that disagree about it
+//!    are a tie by rule 4, which overrules neither.
 //! 6. **Back.** An ended item is live again only when the page believed is
 //!    dated after the page that ended it, or after the day of the edition that
 //!    recorded the end when that page has no date. Every page without a date

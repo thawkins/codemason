@@ -185,13 +185,21 @@ impl Run<'_> {
     }
 
     /// Whether a page reports the item as live and is from after the last
-    /// edition's day, which is what an end without a date yields to. An announced
+    /// edition's day, which is what an end without a date yields to. It must also
+    /// be from after the day of that end, when the page gives one. An announced
     /// end is no such report.
     fn has_news(&self, pages: &[Found]) -> bool {
         let day = |page: &Found| self.dates.page(&page.evidence);
+        let undated = pages
+            .iter()
+            .filter(|page| page.ended && day(page).is_none());
+        let since = undated
+            .filter_map(|page| page.end_day)
+            .max()
+            .max(self.since);
         pages
             .iter()
-            .any(|page| !page.ended && !page.announces_end() && day(page) > self.since)
+            .any(|page| !page.ended && !page.announces_end() && day(page) > since)
     }
 
     /// The URLs of the pages without a date that say the item ended.

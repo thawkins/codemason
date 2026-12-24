@@ -1451,6 +1451,74 @@ async fn test_an_announced_end_is_removed_once_its_day_is_reached() {
     }
 }
 
+/// An edition of `first` and one of `second`. Both find `end`, a page about Y
+/// without a date, and the second also a page of `live_on` that Y is out. The
+/// headline of the second, and whether it overruled the end.
+async fn end_without_a_date(
+    [first, second]: [DateTime<Utc>; 2],
+    (end, day_of_end): (&'static str, &str),
+    live_on: DateTime<Utc>,
+) -> (String, bool) {
+    let mut tracker = Tracker::new(two_items());
+    tracker.run().await.unwrap();
+    let mut headline = String::new();
+    for now in [first, second] {
+        let mut undated = page("news.example/", end);
+        undated.published_at = None;
+        let mut pages = vec![two_items().remove(0), undated];
+        if now == second {
+            pages.push(page("q.example/", "Model Y is out.").of(live_on));
+        }
+        tracker.on(1, pages).now = now;
+        tracker.with_model(Model {
+            reports: vec![(end, closed_on("Model Y", end, Some(json!(day_of_end))))],
+            ..Model::default()
+        });
+        headline = tracker.run().await.unwrap().headline.unwrap();
+    }
+    let last = tracker.snapshot(&second.format("%Y-%m-%d").to_string());
+    (headline, !last.items[1].overruled_endings.is_empty())
+}
+
+#[tokio::test]
+async fn test_a_live_page_from_before_the_end_day_does_not_overrule_an_end_without_a_date() {
+    let january = |day: u32| Utc.with_ymd_and_hms(2027, 1, day, 0, 0, 0).unwrap();
+    let end = ("Model Y closes on 31 December 2026.", "2026-12-31");
+    let removed = "0 added, 0 changed, 1 removed, 0 not confirmed";
+    let live = "0 added, 0 changed, 0 removed, 0 not confirmed";
+    for (live_on, wanted, overruled) in [
+        (day(28), removed, false),
+        (day(31), removed, false),
+        (january(1), live, true),
+    ] {
+        let found = end_without_a_date([day(24), january(2)], end, live_on).await;
+        assert_eq!(found, (wanted.to_string(), overruled), "{live_on}");
+    }
+}
+
+/// The end is found for the first time in the second edition: it has a day, but
+/// a live page from after that day and before the last edition is no news.
+#[tokio::test]
+async fn test_a_live_page_from_before_the_last_edition_does_not_hide_an_end_without_a_date() {
+    let quote = "Model Y closed on 1 December 2026.";
+    let mut end = page("news.example/", quote);
+    end.published_at = None;
+    let mut tracker = Tracker::new(two_items());
+    tracker.run().await.unwrap();
+    tracker.on(8, two_items()).run().await.unwrap();
+    let live = page("y.example/", "Model Y is out.").of(day(5));
+    tracker.on(15, vec![two_items().remove(0), live, end]);
+    tracker.with_model(Model {
+        reports: vec![(
+            quote,
+            closed_on("Model Y", quote, Some(json!("2026-12-01"))),
+        )],
+        ..Model::default()
+    });
+    let headline = tracker.run().await.unwrap().headline.unwrap();
+    assert_eq!(headline, "0 added, 0 changed, 1 removed, 0 not confirmed");
+}
+
 #[tokio::test]
 async fn test_a_new_item_with_an_announced_end_is_live() {
     let quote = "Model Z closes on 31 December 2026.";
