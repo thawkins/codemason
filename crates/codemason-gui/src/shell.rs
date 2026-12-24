@@ -924,7 +924,12 @@ impl Shell {
             }
         }
         if let Some(request) = self.app.take_workflow_tab_request() {
-            self.bring_to_front(ctx, PaneId::Workflow);
+            if request.gets_keyboard || !self.windows.contains(PaneId::Workflow) {
+                self.bring_to_front(ctx, PaneId::Workflow);
+            } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
+                // It came up by itself: the person may be typing elsewhere.
+                self.windows.call_for(ctx, PaneId::Workflow);
+            }
             if request.gets_keyboard {
                 if !self.windows.contains(PaneId::Workflow) {
                     self.raise_main_from_window(ctx);

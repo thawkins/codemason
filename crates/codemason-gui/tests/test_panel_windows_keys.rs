@@ -372,6 +372,56 @@ fn alt_2_gives_the_workflow_window_the_keyboard() {
 }
 
 #[test]
+fn a_workflow_that_comes_up_by_itself_takes_no_focus() {
+    let workflow = PaneId::Workflow;
+    let id = viewport_id(workflow);
+    let attention = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational);
+    for is_focused in [false, true] {
+        let mut rig = rig();
+        rig.tear_off(workflow);
+        rig.windows.set_focused(id, is_focused);
+        rig.steps(10);
+        rig.windows.commands(id);
+        rig.windows.commands(ViewportId::ROOT);
+
+        rig.act(|app| app.open_workflow_pane(None));
+        rig.steps(10);
+        let commands = rig.windows.commands(id);
+        assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
+        let minimized = ViewportCommand::Minimized(false);
+        assert!(!commands.contains(&minimized), "{commands:?}");
+        let asked = commands.iter().filter(|it| **it == attention).count();
+        assert_eq!(asked, usize::from(!is_focused), "{commands:?}");
+        assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
+
+        rig.act(|app| {
+            app.open_workflow_pane(None);
+            app.workflow_pane.asked_for = true;
+        });
+        rig.steps(10);
+        assert_eq!(rig.times_raised(id), 1, "a person asked for it");
+    }
+}
+
+#[test]
+fn a_workflow_that_comes_up_under_a_dialog_calls_for_nobody() {
+    let id = viewport_id(PaneId::Workflow);
+    let mut rig = rig();
+    rig.tear_off(PaneId::Workflow);
+    rig.windows.set_focused(id, false);
+    rig.act(|app| app.show_shortcuts = true);
+    rig.steps(10);
+    rig.windows.commands(id);
+    rig.windows.commands(ViewportId::ROOT);
+    rig.act(|app| app.open_workflow_pane(None));
+    rig.steps(10);
+    for window in [id, ViewportId::ROOT] {
+        let commands = rig.windows.commands(window);
+        assert!(!calls_for_a_person(&commands), "{commands:?}");
+    }
+}
+
+#[test]
 fn alt_1_in_a_panel_window_goes_to_the_transcript() {
     let mut rig = rig();
     rig.tear_off(PaneId::Log);

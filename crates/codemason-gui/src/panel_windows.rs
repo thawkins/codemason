@@ -54,7 +54,7 @@ struct PanelWindow {
     position: Option<Pos2>,
 }
 
-/// A window that was asked to come to the front.
+/// A window that was asked to come to the front, or that only calls for attention.
 #[derive(Debug, Clone, Copy)]
 struct Raised {
     window: ViewportId,
@@ -114,6 +114,24 @@ impl PanelWindows {
         if self.contains(pane) {
             self.raise_window(ctx, viewport_id(pane));
         }
+    }
+
+    /// Let the window of `pane` ask for attention, unless it has the focus. It
+    /// does not come to the front, and stays minimized: nobody has asked for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    /// * `pane` - the pane.
+    pub fn call_for(&mut self, ctx: &egui::Context, pane: PaneId) {
+        let window = viewport_id(pane);
+        // One that may still get the focus asks by itself.
+        if !self.contains(pane) || self.raised.iter().any(|raised| raised.window == window) {
+            return;
+        }
+        let check_at = ctx.input_for(ViewportId::ROOT, |i| i.time);
+        self.raised.push(Raised { window, check_at });
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     /// Bring the main window to the front.

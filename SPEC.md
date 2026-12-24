@@ -3523,7 +3523,8 @@ the windows open; closing the main window ends the app and closes them.
 
 **Keys:** the shortcut of a tab that has a window (`Alt+2`, `Alt+L` and so on) raises the
 window every time. When the desktop does not give it the focus within 0.3 seconds, the
-window asks for attention instead, as `winit` cannot focus a window on Wayland. What is
+window asks for attention instead, as `winit` cannot focus a window on Wayland. A workflow
+that comes up by itself takes no focus: its window only asks for attention. What is
 typed in a panel window never reaches the prompt and answers no question. The shortcuts
 work there. `Esc` stops no turn there, but `Ctrl+X` without a selection stops a running
 one, as in the main window.
