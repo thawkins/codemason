@@ -612,6 +612,11 @@ impl Number {
 /// A minus belongs to a number when it follows the start, a space or a
 /// bracket: "20-30" is a range.
 fn numbers(text: &str) -> Vec<Number> {
+    numbers_scaled_by(text, scale_after)
+}
+
+/// [`numbers`], with `scale_after` to read the scale from what follows a number.
+fn numbers_scaled_by(text: &str, scale_after: fn(&[char]) -> Option<Scale>) -> Vec<Number> {
     let chars: Vec<char> = join_thousands(text).chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
     // Whether what is at `at` starts a word, so a sign or point there counts.
@@ -648,7 +653,10 @@ fn numbers(text: &str) -> Vec<Number> {
 /// "March 2027" and "31 March 2027". It is their size that counts, not how they
 /// are written: "7.5k" is "7,500", and "01" is "1".
 pub(crate) fn numbers_differ(a: &str, b: &str) -> bool {
-    let sizes = |text| -> Vec<String> { numbers(text).iter().flat_map(Number::sizes).collect() };
+    let sizes = |text| -> Vec<String> {
+        let numbers = numbers_scaled_by(text, any_scale_after);
+        numbers.iter().flat_map(Number::sizes).collect()
+    };
     let (a, b) = (sizes(a), sizes(b));
     !a.is_empty() && !b.is_empty() && !a.iter().any(|size| b.contains(size))
 }
@@ -674,6 +682,34 @@ pub(super) fn numbers_backed(text: &str, backing: &[&str], names: &[&str]) -> bo
 /// number that ends a range it starts, as in "26-30k" and "26 to 30 thousand".
 fn scale_after(after: &[char]) -> Option<Scale> {
     scale(after).or_else(|| scale(after_range_end(after)?))
+}
+
+/// [`scale_after`], and also the spellings that the quote check does not take:
+/// "5-million", "5 mn" and "5 mln".
+fn any_scale_after(after: &[char]) -> Option<Scale> {
+    let spelled = |after: &[char]| {
+        let after = match after {
+            [dash, rest @ ..] if is_minus(*dash) => rest,
+            _ => unspaced(after),
+        };
+        match first_word(after).as_str() {
+            "thousand" => Some(Scale::Thousand),
+            "million" | "mn" | "mln" => Some(Scale::Million),
+            "bn" | "billion" => Some(Scale::Billion),
+            _ => None,
+        }
+    };
+    scale_after(after)
+        .or_else(|| spelled(after))
+        .or_else(|| spelled(after_range_end(after)?))
+}
+
+/// The letters and digits that `text` starts with, in lower case.
+fn first_word(text: &[char]) -> String {
+    text.iter()
+        .take_while(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 /// `text` without the one space it may start with.
@@ -713,13 +749,7 @@ fn after_range_end(after: &[char]) -> Option<&[char]> {
 
 /// The scale word that `after`, the text after a number, starts with.
 fn scale(after: &[char]) -> Option<Scale> {
-    let after = unspaced(after);
-    let word: String = after
-        .iter()
-        .take_while(|c| c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect();
-    match word.as_str() {
+    match first_word(unspaced(after)).as_str() {
         "k" | "thousand" => Some(Scale::Thousand),
         "m" => Some(Scale::M),
         "million" => Some(Scale::Million),

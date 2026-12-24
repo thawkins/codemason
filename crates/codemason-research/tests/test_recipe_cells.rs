@@ -1015,6 +1015,13 @@ async fn test_a_number_in_another_notation_is_the_same_number() {
         ("5m", "5,000,000", CellState::Agreed),
         ("5m", "5 metres", CellState::Agreed),
         ("0.50", "0.5 GBP", CellState::Agreed),
+        ("5-million", "5 million", CellState::Agreed),
+        ("5 mn", "5 million", CellState::Agreed),
+        ("5mln", "5,000,000", CellState::Agreed),
+        ("5-7 mn", "5 million", CellState::Agreed),
+        ("5-million", "5 GBP", CellState::Conflict),
+        // The name of a form, not a scale.
+        ("10-K", "form 10", CellState::Agreed),
         ("7.5k", "7,600", CellState::Conflict),
         ("5 million", "5 thousand", CellState::Conflict),
         ("5 million", "5 GBP", CellState::Conflict),
