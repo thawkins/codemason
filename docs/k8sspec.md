@@ -366,7 +366,7 @@ a start that fails. Without it everything works, with a less exact reason.
 | Cluster unreachable | A start gives up after 30 s without an answer, or at once when it holds a tool slot, and says so. Once a pod was created, it is waited for until the 300 s are over. Nothing runs on the host |
 | A proxy is set (`proxy-url`, `HTTPS_PROXY`) | It is used, except for the hosts in `NO_PROXY`. HTTP proxies only; another kind is reported as unsupported |
 | Kubeconfig or context missing | Backend is `unavailable`; the message names the file and context |
-| Image cannot be pulled, no room, quota reached | Fails with the cluster's reason, at once where the cluster reports a final state, else after 300 s |
+| Image cannot be pulled, no room, quota reached | Fails with the cluster's reason: at once where the cluster refuses the pod, after 30 s where the image cannot be pulled, else after 300 s |
 | Pod evicted or node lost | The next call starts a new pod on the same workspace |
 | Workspace stuck on a lost node | Fails with the cluster's attach error; the workspace is not deleted |
 | Backend entry removed from the config | Its sandboxes are no longer checked. Idle pods still end by themselves. Workspaces stay until the entry returns or they are deleted by hand |

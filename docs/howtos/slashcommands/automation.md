@@ -83,7 +83,7 @@ A job with one time (`at ...`) runs once overall, with or without `directory`.
 
 `backend` says where the commands of the job's agent run. It is one of:
 
-- a kind: `local` (the default), `docker`, `podman` or `remote`. The first entry
+- a kind: `local` (the default), `docker`, `podman`, `remote` or `kubernetes`. The first entry
   of that kind in `backends` supplies the image, workspace, URL and key.
 - the `id` of an entry in `backends`, to choose between several of one kind.
 

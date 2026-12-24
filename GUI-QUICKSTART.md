@@ -1221,8 +1221,8 @@ two columns at the right edge:
   blue for past ones, green while one is bound, amber when Auto-fix has
   paused and is waiting on you.
 - the icon of the backend the session runs on: a monitor for this computer,
-  a container for Docker, three boxes for Podman, a cloud for a remote
-  system.
+  a container for Docker, three boxes for Podman, a seven-spoke wheel for
+  Kubernetes, a cloud for a remote system.
 
 | Dot | Meaning |
 | --- | ------- |

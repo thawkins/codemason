@@ -4,6 +4,17 @@
 
 ### Added
 
+- Kubernetes backend: a session's tools can run in a pod on a cluster you name, with a
+  volume that keeps its files. Set `context` and `namespace` in the new `kubernetes`
+  block of a `backends` entry and select it with `/backend`, for a project or for a
+  scheduled job. Only the tools run there. The workspace starts empty, so push or copy
+  out what you want to keep. An idle container ends by itself, also when codemason is
+  closed. See section 6 of `docs/howtos/sandbox-backends.md` for the permissions it
+  needs and the known limits.
+- `/sandboxes` and the Sandboxes dialog list the sandboxes on a cluster, and stop or
+  delete them. codemason also removes them on its own: the container when its session is
+  archived or deleted, and the files 7 days after the session was deleted
+  (`keep_workspace_days`).
 - Workflows: a saved multi-agent process in one JSON file
   (`.codemason/workflows/<name>.json`, or `workflows/` in the user config
   folder). Steps are agents, shell commands, checks and approvals; links decide
