@@ -138,8 +138,9 @@ enum Request {
 struct Reveal {
     run: String,
     step: String,
-    /// The frame in which it was asked for. It counts only in the next one.
-    frame: u64,
+    /// The pass in which it was asked for. It counts only in the next one, which can
+    /// belong to the same frame.
+    pass: u64,
 }
 
 /// The egui memory slot of the [`Reveal`].
@@ -147,27 +148,26 @@ fn reveal_slot() -> Id {
     Id::unique("codemason_workflow_reveal")
 }
 
-/// The egui memory slot of where the pointer pressed [`SHOW_APPROVAL`], for as long
-/// as it stays there.
+/// The egui memory slot of the rectangle that [`SHOW_APPROVAL`] had when the pointer
+/// pressed it, for as long as the pointer stays in it.
 fn pressed_show_slot() -> Id {
     Id::unique("codemason_workflow_pressed_show")
 }
 
-/// Whether the pointer was at `place` in all of `events`, but for the distance that
-/// a click may move. A pointer that is gone has not been elsewhere: a finger is gone
-/// after each tap.
-fn stays_at(ctx: &egui::Context, place: egui::Pos2, events: &[egui::Event]) -> bool {
-    let most = ctx.options(|o| o.input_options.max_click_dist);
+/// Whether the pointer was in `rect` in all of `events`. A pointer that is gone has
+/// not been elsewhere: a finger is gone after each tap.
+fn stays_in(rect: egui::Rect, events: &[egui::Event]) -> bool {
     events.iter().all(|event| match event {
         egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } => {
-            at.distance(place) <= most
+            rect.contains(*at)
         }
         _ => true,
     })
 }
 
-/// Remember where a click of the pointer pressed [`SHOW_APPROVAL`] in this frame.
-fn note_pressed_show(ctx: &egui::Context) {
+/// Remember that a click of the pointer pressed [`SHOW_APPROVAL`], which is at `rect`,
+/// in this frame.
+fn note_pressed_show(ctx: &egui::Context, mut rect: egui::Rect) {
     let events = ctx.input(|i| i.events.clone());
     let released = events.iter().enumerate().rev().find_map(|(index, event)| {
         let egui::Event::PointerButton {
@@ -181,14 +181,17 @@ fn note_pressed_show(ctx: &egui::Context) {
         };
         Some((index, *pos))
     });
-    if let Some((index, place)) = released
-        && stays_at(ctx, place, &events[index..])
-    {
-        ctx.data_mut(|d| d.insert_temp(pressed_show_slot(), place));
+    if let Some((index, at)) = released {
+        // egui also takes a click just beside a button.
+        rect.extend_with(at);
+        if stays_in(rect, &events[index..]) {
+            ctx.data_mut(|d| d.insert_temp(pressed_show_slot(), rect));
+        }
     }
 }
 
-/// Forget where the pointer pressed [`SHOW_APPROVAL`] once it has been elsewhere.
+/// Forget that the pointer pressed [`SHOW_APPROVAL`] once it has left the place where
+/// that was.
 ///
 /// Until then a click does not approve or reject: the scroll after the press can
 /// have brought that button under the pointer, and the person can mean `Show`. Call
@@ -199,12 +202,12 @@ fn note_pressed_show(ctx: &egui::Context) {
 /// * `ctx` - the frame's context.
 pub fn follow_pointer(ctx: &egui::Context) {
     let slot = pressed_show_slot();
-    let Some(place) = ctx.data(|d| d.get_temp::<egui::Pos2>(slot)) else {
+    let Some(rect) = ctx.data(|d| d.get_temp::<egui::Rect>(slot)) else {
         return;
     };
-    let events = ctx.input(|i| i.events.clone());
-    if !stays_at(ctx, place, &events) {
-        ctx.data_mut(|d| d.remove::<egui::Pos2>(slot));
+    let has_left = ctx.input(|i| !stays_in(rect, &i.events));
+    if has_left {
+        ctx.data_mut(|d| d.remove::<egui::Rect>(slot));
     }
 }
 
@@ -290,7 +293,7 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 let reveal = Reveal {
                     run: run.report.run.id.clone(),
                     step: step.clone(),
-                    frame: ui.ctx().cumulative_frame_nr(),
+                    pass: ui.ctx().cumulative_pass_nr(),
                 };
                 ui.data_mut(|d| d.insert_temp(reveal_slot(), reveal));
             }
@@ -402,9 +405,9 @@ fn pane_body(
     step_list(ui, palette, run, selected, request);
     if let Some(step) = run.steps.iter().find(|s| Some(s.id.as_str()) == selected) {
         let asked = details(ui, palette, run, step, &mut pane.note, blocked, request);
-        let frame = ui.ctx().cumulative_frame_nr();
+        let pass = ui.ctx().cumulative_pass_nr();
         if reveal.is_some_and(|it| {
-            it.run == run.report.run.id && it.step == step.id && it.frame + 1 == frame
+            it.run == run.report.run.id && it.step == step.id && it.pass + 1 == pass
         }) {
             bring_into_view(ui, asked);
         }
@@ -645,7 +648,7 @@ fn step_list(
                     // Also after a click, so that a key goes on from here.
                     show.request_focus();
                     if show.clicked_by(egui::PointerButton::Primary) {
-                        note_pressed_show(ui.ctx());
+                        note_pressed_show(ui.ctx(), show.rect.intersect(ui.clip_rect()));
                     }
                     *request = Some(Request::ShowApproval(step.id.clone()));
                 }
@@ -874,7 +877,7 @@ fn decision(
             return;
         }
         let slot = pressed_show_slot();
-        let is_at_show = ui.data(|d| d.get_temp::<egui::Pos2>(slot)).is_some();
+        let is_at_show = ui.data(|d| d.get_temp::<egui::Rect>(slot)).is_some();
         // A key decides wherever the pointer is.
         let is_pressed = |button: &Response| {
             button.clicked() && !(is_at_show && button.clicked_by(egui::PointerButton::Primary))

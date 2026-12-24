@@ -41,7 +41,8 @@
   approve, reject, resume and cancel; cancel asks first. It also follows a run
   started with `cdmn workflow` in a shell. A run of another folder can only be
   viewed. Every step can also be reached by keyboard from the step list. `Show`
-  beside "1 approval waits for you" goes to the step that waits.
+  beside "1 approval waits for you" goes to the step that waits and never
+  decides.
 - Plugin tools work in chat sessions. The JavaScript of enabled plugins used to
   run only inside `/plugins` commands, so the agent never saw the tools. Each
   open project now runs its plugins in a host of its own, in the app,

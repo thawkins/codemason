@@ -691,8 +691,11 @@ fn reject_under_pointer() -> (Rig, egui::Pos2) {
 #[test]
 fn a_slow_second_click_on_show_decides_nothing() {
     let (mut rig, at) = reject_under_pointer();
-    // A hand is never quite still.
-    for place in [at, at + egui::vec2(3.0, 1.0), at] {
+    // A hand is never quite still, and drifts more than a click may move.
+    let drift = at + egui::vec2(12.0, 2.0);
+    let reject = rig.harness.get_by_label(REJECT).rect();
+    assert!(reject.contains(drift), "{reject}");
+    for place in [at, at + egui::vec2(3.0, 1.0), drift, at] {
         rig.click_at(place);
         rig.harness.run_steps(5);
         assert!(!rig.app().workflow_action_running(), "at {place}");
@@ -747,8 +750,9 @@ fn a_key_decides_with_the_pointer_where_show_was() {
 fn a_tap_elsewhere_decides_at_once() {
     let (mut rig, at) = reject_under_pointer();
     let reject = rig.harness.get_by_label(REJECT).rect();
-    let elsewhere = egui::pos2(reject.right() - 6.0, at.y);
-    assert!(elsewhere.distance(at) > 8.0);
+    // Show began 8 points to the left of where it was pressed.
+    let elsewhere = egui::pos2(reject.left() + 6.0, at.y);
+    assert!(elsewhere.x < at.x - 8.0, "{elsewhere}");
     // Move and press arrive in one frame.
     let button = |pressed| egui::Event::PointerButton {
         pos: elsewhere,
@@ -1441,6 +1445,25 @@ fn show_scrolls_to_no_step_that_is_selected_later() {
 }
 
 #[test]
+fn show_scrolls_also_when_the_pass_of_the_press_is_discarded() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+    });
+    harness.ctx.on_end_pass(
+        "discard",
+        std::sync::Arc::new(|ui: &mut egui::Ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("a test");
+            }
+        }),
+    );
+    press_show(&mut harness);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let approve = place(&harness, APPROVE);
+    assert!(window.contains_rect(approve), "{approve}");
+}
+
+#[test]
 fn show_starts_a_long_question_at_its_top() {
     let size = egui::vec2(900.0, 300.0);
     let mut harness = pane(size, |app| {
@@ -1474,17 +1497,21 @@ fn a_double_click_on_show_decides_nothing() {
                 style.scroll_animation = egui::style::ScrollAnimation::none();
             });
             let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
-            let at = show.rect().center();
+            // Near its edge, so that the pointer soon leaves it.
+            let at = show.rect().center_top() + egui::vec2(0.0, 2.0);
             click_at(&mut harness, at);
             harness.run_steps(3);
             let approve = harness.query_by_label(APPROVE)?.rect();
-            approve.shrink(4.0).contains(at).then_some((harness, at))
+            approve.shrink(1.0).contains(at).then_some((harness, at))
         })
         .expect("a height at which Approve comes under the pointer");
     assert!(!harness.state().workflow_action_running());
 
-    // The second and the third click of the same gesture.
+    // The second and the third click of the same gesture. The pointer leaves the
+    // place of Show in between, so that only the count of the clicks is against them.
     for click in ["second", "third"] {
+        harness.event(egui::Event::PointerMoved(at - egui::vec2(0.0, 4.0)));
+        harness.step();
         click_at(&mut harness, at);
         assert!(
             !harness.state().workflow_action_running(),
