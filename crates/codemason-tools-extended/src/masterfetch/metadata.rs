@@ -296,6 +296,10 @@ fn extract_title_tag(html: &str) -> Option<String> {
 // Entities
 // ---------------------------------------------------------------------------
 
+/// The length of the longest entity that is decoded, such as `&#x0010FFFF;`. A
+/// page controls its title, so the search for each `;` must not go on to the end.
+const LONGEST_ENTITY: usize = "&#x0010FFFF;".len();
+
 /// `text` with its HTML entities decoded once: `&amp;` is `&`, and `&amp;amp;` is
 /// `&amp;`. The numeric ones and the named ones that titles have are known; any
 /// other stays as it is.
@@ -305,12 +309,12 @@ fn decode_entities(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let entity = rest[1..].split_once(';');
-        if let Some((name, after)) = entity
-            && let Some(decoded) = decoded_entity(name)
+        let mut near = rest.bytes().take(LONGEST_ENTITY);
+        if let Some(end) = near.position(|b| b == b';')
+            && let Some(decoded) = decoded_entity(&rest[1..end])
         {
             out.push(decoded);
-            rest = after;
+            rest = &rest[end + 1..];
         } else {
             out.push('&');
             rest = &rest[1..];
