@@ -519,6 +519,9 @@ async fn test_search_reads_escaped_text() {
     let report = report.await.unwrap();
     let mut text = std::fs::read_to_string(&report).unwrap();
     text.push_str(&format!("\n## More\n\n{title}\n"));
+    // File times come from a coarser clock than the index's own stamp. An edit in the
+    // same tick would look older than the index, and the search would trust the index.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     std::fs::write(&report, text).unwrap();
     for from_index in [false, true] {
         if from_index {
