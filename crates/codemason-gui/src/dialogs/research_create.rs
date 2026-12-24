@@ -182,7 +182,7 @@ const PUBLISHED_WIDTH: f32 = 240.0;
 const BAR_ROOM: f32 = 16.0;
 
 /// Opacity of a scroll bar that nobody points at: it says that there is more.
-const DORMANT_BAR: f32 = 0.6;
+pub(super) const DORMANT_BAR: f32 = 0.6;
 
 /// Indent of a supporting line, in points: that of a field's supporting text.
 const SUPPORTING_INDENT: f32 = 16.0;

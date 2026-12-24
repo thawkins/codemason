@@ -417,6 +417,21 @@ async fn test_refusal_does_not_touch_another_sessions_run() {
     );
 }
 
+/// The run that holds an item can be a scheduled one, which is in no session.
+#[tokio::test]
+async fn test_a_refusal_does_not_place_the_other_run_in_this_session() {
+    let mut app = app_with_session();
+    let root = app.cwd_path.join("research");
+    let held = codemason_research::run_claim::ItemRunClaim::try_claim(&root, "scheduled-one");
+    let _held = held.expect("claim");
+    app.execute_slash_command("/research update scheduled-one")
+        .await;
+    let ours = app.research_progress.last().expect("the refusal's card");
+    let notes = ours.notes.join("\n");
+    assert!(notes.contains("already in progress"), "{notes}");
+    assert!(!notes.contains("in this session"), "{notes}");
+}
+
 /// R-20: `/research cancel` stops the named live run through its handle, and
 /// says so when no run of that name is in progress.
 #[tokio::test]

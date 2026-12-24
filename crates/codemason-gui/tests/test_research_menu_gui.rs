@@ -1682,7 +1682,7 @@ fn test_research_list_schedule_form_creates_a_schedule() {
 #[test]
 fn test_research_schedule_form_warns_about_unsearched_days() {
     use codemason_gui::dialogs::research_list::SCHEDULE_LABEL;
-    const WARNING: &str = "`--age 7d` is shorter than the 30 days between runs";
+    const WARNING: &str = "This runs monthly but reads only the last 7 days.";
     let scratch = Scratch::new("list-schedule-span");
     let line = "/research create topic-a releases --type track --age 7d";
     item_with(&scratch, "topic-a", "complete", Some(line));
@@ -2485,8 +2485,8 @@ fn test_research_card_schedule_opens_the_schedule_form() {
     wait_for_rows(&mut harness);
     harness.get_by_label("Weekly").click();
     harness.run();
-    let warned = harness.query_all_by_label_contains("days").next();
-    assert!(warned.is_some(), "a week is longer than the span of a day");
+    // A week is longer than the span of a day.
+    harness.get_by_label("This runs weekly but reads only the last day.");
     harness.get_by_label(CONFIRM_LABEL).click();
     harness.run();
     let storage = &harness.state().app().storage;
@@ -2990,10 +2990,11 @@ fn test_type_chips_filter_the_list() {
     assert_eq!(chosen(&harness), [true, false, true]);
 }
 
-/// A list in which the filters leave nothing says so and gives everything back.
+/// A list in which the filters leave nothing says so, and its button clears them
+/// and leaves the keyboard on the search.
 #[test]
-fn test_an_empty_filter_says_why_and_shows_all_again() {
-    use codemason_gui::dialogs::research_list::SHOW_ALL_LABEL;
+fn test_an_empty_filter_says_why_and_can_be_cleared() {
+    use codemason_gui::dialogs::research_list::CLEAR_FILTERS_LABEL;
     let scratch = Scratch::new("list-empty-filter");
     typed_item(&scratch, "a-report", "complete", "", &[]);
     typed_item(&scratch, "old-tracker", "archived", "type: track\n", &[]);
@@ -3004,36 +3005,46 @@ fn test_an_empty_filter_says_why_and_shows_all_again() {
     press(&mut harness, "Comparisons");
     harness.get_by_label("There are no comparisons.");
     assert!(harness.query_by_label(NOTHING_TO_SHOW).is_none());
-    press(&mut harness, SHOW_ALL_LABEL);
+    press(&mut harness, "Clear filters");
+    assert_eq!(CLEAR_FILTERS_LABEL, "Clear filters");
     assert_eq!(listed(&harness, &names), ["a-report"]);
+    assert!(harness.get_by_label(SEARCH_LABEL).is_focused());
 
-    press(&mut harness, "Comparisons");
     press(&mut harness, "Trackers");
+    harness.get_by_label(
+        "No trackers are shown. 1 archived item matches: turn on Show archived to see it.",
+    );
+    press(&mut harness, "Comparisons");
     harness.get_by_label(SEARCH_LABEL).click();
     harness.run();
     harness.get_by_label(SEARCH_LABEL).type_text("old");
     harness.run();
     harness.get_by_label(
-        "No comparisons or trackers match \"old\". 1 archived item matches: turn on Show archived \
-         to see it.",
+        "No comparisons or trackers matching \"old\" are shown. 1 archived item matches: turn on \
+         Show archived to see it.",
     );
     press(&mut harness, SHOW_ARCHIVED_LABEL);
     assert_eq!(listed(&harness, &names), ["old-tracker"]);
     press(&mut harness, SHOW_ARCHIVED_LABEL);
-    press(&mut harness, SHOW_ALL_LABEL);
+    press(&mut harness, CLEAR_FILTERS_LABEL);
     assert_eq!(listed(&harness, &names), ["a-report"]);
 }
 
-/// With nothing but archived items, Show all items shows those.
+/// With nothing but archived items there is no filter to clear: the message names the
+/// chip that shows them. Clearing filters leaves that chip as it is.
 #[test]
 fn test_a_list_of_archived_items_says_so() {
-    use codemason_gui::dialogs::research_list::SHOW_ALL_LABEL;
+    use codemason_gui::dialogs::research_list::CLEAR_FILTERS_LABEL;
     let scratch = Scratch::new("list-all-archived");
     typed_item(&scratch, "old", "archived", "", &[]);
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_list(&mut harness);
     harness.get_by_label("Every item is archived. Turn on Show archived to see them.");
-    press(&mut harness, SHOW_ALL_LABEL);
+    assert!(harness.query_by_label(CLEAR_FILTERS_LABEL).is_none());
+    press(&mut harness, SHOW_ARCHIVED_LABEL);
+    assert_eq!(listed(&harness, &["old"]), ["old"]);
+    press(&mut harness, "Trackers");
+    press(&mut harness, CLEAR_FILTERS_LABEL);
     assert_eq!(listed(&harness, &["old"]), ["old"]);
 }
 
@@ -3227,8 +3238,230 @@ fn test_a_row_menu_fits_the_smallest_window() {
 /// What a tracker finds are changes, not only findings.
 #[test]
 fn test_the_schedule_form_speaks_of_changes() {
-    assert_eq!(
-        list_dialog::NOTIFY_CHANGES_LABEL,
-        "Only notify when something changes"
-    );
+    use codemason_gui::dialogs::research_list::SCHEDULE_LABEL;
+    let scratch = Scratch::new("list-schedule-words");
+    three_types(&scratch);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    open_menu(&mut harness, "a-tracker");
+    press(&mut harness, SCHEDULE_LABEL);
+    harness.get_by_role_and_label(Role::CheckBox, "Only notify when something changes");
+}
+
+/// Press Tab, or Shift+Tab when `back`, until what is labelled `label` has the
+/// focus. After each press the focused one of `among` is wholly in view.
+fn tab_to(harness: &mut Harness<'static, Shell>, label: &str, back: bool, among: &[&str]) {
+    let modifiers = if back {
+        egui::Modifiers::SHIFT
+    } else {
+        egui::Modifiers::NONE
+    };
+    for _ in 0..90 {
+        harness.key_press_modifiers(modifiers, egui::Key::Tab);
+        harness.run();
+        let focused = among
+            .iter()
+            .find(|name| harness.query_all_by_label(name).any(|n| n.is_focused()));
+        if let Some(name) = focused {
+            let id = harness.ctx.memory(egui::Memory::focused).expect("a focus");
+            let drawn = harness.ctx.read_response(id).expect("it is drawn");
+            assert!(
+                drawn.interact_rect.contains_rect(drawn.rect.shrink(1.0)),
+                "{name}: {:?} of {:?} is in view",
+                drawn.interact_rect,
+                drawn.rect
+            );
+            if *name == label {
+                return;
+            }
+        }
+    }
+    panic!("Tab did not reach {label}");
+}
+
+/// In the smallest window the menu scrolls to the entry that the keyboard is on.
+#[test]
+fn test_the_row_menu_follows_the_keyboard_in_the_smallest_window() {
+    use codemason_gui::dialogs::research_list::TRACK_LABEL;
+    const ENTRIES: [&str; 6] = [
+        "Open folder",
+        "Copy path",
+        UPDATE_LABEL,
+        TRACK_LABEL,
+        ARCHIVE_LABEL,
+        DELETE_LABEL,
+    ];
+    let scratch = Scratch::new("list-menu-keyboard");
+    three_types(&scratch);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 420.0));
+    harness.run();
+    open_list(&mut harness);
+    open_menu(&mut harness, "a-report");
+    for label in ENTRIES {
+        tab_to(&mut harness, label, false, &ENTRIES);
+    }
+    for label in ENTRIES.iter().rev().skip(1) {
+        tab_to(&mut harness, label, true, &ENTRIES);
+    }
+    tab_to(&mut harness, TRACK_LABEL, false, &ENTRIES);
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.get_by_label_contains("Turn the report a-report into a tracker?");
+}
+
+/// Two reports that have `tags`.
+fn tagged(scratch: &Scratch, tags: &[String]) {
+    let line = format!("tags: \"{}\"\n", tags.join(", "));
+    let line = if tags.is_empty() { "" } else { &line };
+    typed_item(scratch, "a-report", "complete", line, &[]);
+    typed_item(scratch, "b-report", "complete", "", &[]);
+}
+
+/// However many tags there are, two rows stay in the smallest window, and each tag's
+/// chip can be reached with the keyboard.
+#[test]
+fn test_tags_leave_the_rows_their_room_in_the_smallest_window() {
+    let rows = |tags: &[String]| {
+        let scratch = Scratch::new("list-many-tags");
+        tagged(&scratch, tags);
+        let (_runtime, mut harness) = rig(scratch.dir.dir());
+        harness.set_size(egui::vec2(640.0, 420.0));
+        harness.run();
+        open_list(&mut harness);
+        let place = |harness: &Harness<'static, Shell>| {
+            ["a-report", "b-report"].map(|name| {
+                let button = format!("{MORE_LABEL} {name}");
+                harness.get_by_label(&button).rect()
+            })
+        };
+        let places = place(&harness);
+        if let (Some(first), Some(last)) = (tags.first(), tags.last()) {
+            let among: Vec<&str> = tags.iter().map(String::as_str).collect();
+            tab_to(&mut harness, last, false, &among);
+            harness.key_press(egui::Key::Space);
+            harness.run();
+            assert_eq!(listed(&harness, &["a-report", "b-report"]), ["a-report"]);
+            // Its check mark makes it wider, and it is still wholly in view.
+            let chip = harness.ctx.memory(egui::Memory::focused).expect("a focus");
+            let chip = harness.ctx.read_response(chip).expect("it is drawn");
+            assert!(chip.interact_rect.contains_rect(chip.rect.shrink(1.0)));
+            tab_to(&mut harness, first, true, &among);
+            harness.key_press(egui::Key::Space);
+            harness.run();
+        }
+        places
+    };
+    let plain = rows(&[]);
+    let few: Vec<String> = (10..20).map(|n| format!("tag-{n}")).collect();
+    let many: Vec<String> = (10..50).map(|n| format!("tag-{n}")).collect();
+    let long: Vec<String> = (10..20)
+        .map(|n| format!("tag-{n}-{}", "long".repeat(60)))
+        .collect();
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 420.0));
+    assert!(plain.iter().all(|row| window.contains_rect(*row)));
+    for tags in [few, many, long] {
+        assert_eq!(rows(&tags), plain, "{} tags", tags.len());
+    }
+}
+
+/// A tag is shown as plain text in a chip of limited width, and still finds the
+/// items that have it.
+#[test]
+fn test_a_tag_is_plain_text_and_still_filters() {
+    let scratch = Scratch::new("list-odd-tags");
+    let long = "x".repeat(300);
+    tagged(&scratch, &["in\u{202e}voice".to_string(), long.clone()]);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    let width = harness.get_by_label(&long).rect().width();
+    assert!(width <= 200.0, "{width}");
+    press(&mut harness, "invoice");
+    assert_eq!(listed(&harness, &["a-report", "b-report"]), ["a-report"]);
+    // Nothing is left, and the message names the tag as plain text too.
+    press(&mut harness, "Trackers");
+    harness.get_by_label("There are no trackers with the tag \"invoice\".");
+}
+
+/// An item that a scheduled update holds is running, though it has no card.
+#[test]
+fn test_a_scheduled_update_shows_as_running() {
+    use codemason_gui::dialogs::research_list::TRACK_LABEL;
+    let scratch = Scratch::new("list-scheduled-run");
+    typed_item(&scratch, "a-report", "complete", RECORDED, &[]);
+    let root = scratch.dir.dir().join("research");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let held = codemason_research::run_claim::ItemRunClaim::try_claim(&root, "a-report");
+    let _held = held.expect("claim");
+    open_list(&mut harness);
+    // The pass that looks for it runs with the housekeeping.
+    harness
+        .state_mut()
+        .app_mut()
+        .rescan_research_list_after_runs();
+    harness.run_steps(2);
+    harness.get_by_label("running");
+    harness
+        .get_by_label(&format!("{MORE_LABEL} a-report"))
+        .click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Copy path").is_some());
+    assert!(harness.query_by_label(TRACK_LABEL).is_none());
+}
+
+/// The rows know the project they were read from, so a window that has moved on
+/// before the question was asked starts nothing either.
+#[test]
+fn test_track_changes_belongs_to_the_project_of_its_row() {
+    use codemason_gui::dialogs::research_list::TRACK_LABEL;
+    let scratch = Scratch::new("list-track-moved");
+    let other = Scratch::new("list-track-moved-to");
+    typed_item(&scratch, "a-report", "complete", RECORDED, &[]);
+    typed_item(&other, "a-report", "complete", RECORDED, &[]);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.state_mut().app_mut().cwd_path = other.dir.dir().to_path_buf();
+    open_menu(&mut harness, "a-report");
+    press(&mut harness, TRACK_LABEL);
+    press(&mut harness, CONFIRM_LABEL);
+    let app = harness.state().app();
+    assert!(app.research_progress.is_empty());
+    assert!(app.status.contains("another project"), "{}", app.status);
+}
+
+/// A narrow table has no Name column, so it is not sorted by it. The choice is
+/// there again when the column is.
+#[test]
+fn test_a_narrow_table_is_sorted_by_a_column_it_has() {
+    let scratch = Scratch::new("list-narrow-sort");
+    typed_item(&scratch, "a-first", "complete", "", &[]);
+    typed_item(&scratch, "z-newest", "complete", "", &[]);
+    let newest = scratch
+        .dir
+        .dir()
+        .join("research/z-newest/RESEARCH-2026-12-01.md");
+    let text = std::fs::read_to_string(&newest).expect("report");
+    let text = text.replace("modified: 2026-12-01", "modified: 2026-12-09");
+    std::fs::write(&newest, text).expect("report");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    press(&mut harness, &format!("{SORT_BY_LABEL} Name"));
+    let first = |harness: &Harness<'static, Shell>| {
+        let top = |name| {
+            let button = format!("{MORE_LABEL} {name}");
+            harness.get_by_label(&button).rect().top()
+        };
+        if top("a-first") < top("z-newest") {
+            "a-first"
+        } else {
+            "z-newest"
+        }
+    };
+    assert_eq!(first(&harness), "a-first");
+    harness.set_size(egui::vec2(640.0, 420.0));
+    harness.run();
+    assert_eq!(first(&harness), "z-newest");
+    harness.set_size(egui::vec2(1400.0, 900.0));
+    harness.run();
+    assert_eq!(first(&harness), "a-first");
 }

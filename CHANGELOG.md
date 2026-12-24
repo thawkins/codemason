@@ -70,7 +70,8 @@
   shows what its last edition found, such as "+4, 2 changed, -1". Older items are
   Reports. **Track changes** in the menu of a finished report turns it into a tracker,
   after it says what that means. When the filters leave nothing, the list says which ones
-  are on, and **Show all items** clears them. The schedule form now says "Only notify when
+  are on, and **Clear filters** clears them. Many tags stay on one line that scrolls, and
+  an item that a scheduled update works on shows as running. The schedule form now says "Only notify when
   something changes".
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
@@ -85,7 +86,8 @@
   written. A comparison's alert counts changed values, alternatives added or removed
   and a changed ranking order, instead of comparing parts of the report text.
   `/research schedule` and the Schedule form warn when a tracker's `--age` is
-  shorter than the time between runs.
+  shorter than the time between runs. The form says it in words: "This runs monthly but
+  reads only the last 7 days."
 - Research: `/research export <name> --update` (and `cdmn research export`)
   exports a tracker's newest newsletter to `export/UPDATE-<edition>.<ext>`.
 - Research: every finding in a report has a "Source support" line under its

@@ -4565,22 +4565,26 @@ pub struct App {
     pub output_view: Option<OutputViewState>,
     /// Active `/research open` markdown viewer overlay state.
     pub research_view: Option<ResearchViewState>,
-    /// The Research menu's List dialog: the rows its last scan read, `None`
+    /// The Research menu's List dialog: the rows its last scan read and the
+    /// `research/` folder they are from, `None`
     /// while a scan is running (and before one has been asked for).
     ///
     /// [`App::open_research_list`] clears this and reads the project's items on
     /// the blocking pool, so the frame that opens the dialog does not wait for
     /// the whole collection to be opened; [`App::poll_research_list`] puts the
     /// rows back, and the dialog draws them.
-    pub research_list_rows: Option<Vec<crate::app::research_menu::ResearchRow>>,
+    pub research_list_rows: Option<crate::app::research_menu::ResearchListScan>,
     /// Where [`App::open_research_list`]'s scan deposits the rows it read, for
     /// [`App::poll_research_list`] to apply.
     pub research_list_scan:
         Arc<std::sync::Mutex<Option<crate::app::research_menu::ResearchListScan>>>,
     /// How many of this project's runs were live at the last housekeeping
-    /// pass: when the count drops, a run has finished and the List's rows are
+    /// pass, those without a card included: when the count drops, a run has finished and the List's rows are
     /// read again so its row shows the status it wrote to disk.
     pub research_list_live: usize,
+    /// This project's items that something in the process held at the last
+    /// housekeeping pass, for [`App::research_claimed`].
+    pub research_list_claimed: Vec<String>,
     /// Active benchmark task ID.
     pub active_bench_task_id: Option<String>,
     /// Human-readable summary for the active benchmark task.

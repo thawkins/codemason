@@ -42,7 +42,7 @@ use codemason_research::recipe::compare::{
 };
 use codemason_research::recipe::track::read_update_counts;
 use codemason_research::{
-    ResearchIo, ResearchItem, ResearchManager, ResearchName, ResearchRunRequest,
+    AgeSpan, AgeUnit, ResearchIo, ResearchItem, ResearchManager, ResearchName, ResearchRunRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -190,18 +190,59 @@ pub fn changes_file(invocation: Option<&str>) -> &'static str {
 /// has no `--age`, or the schedule does not repeat or cannot be read.
 #[must_use]
 pub fn span_warning(invocation: &str, cadence: &str) -> Option<String> {
-    let span = tracker_request(invocation)?.max_age?;
-    let parsed =
-        codemason_types::parse_schedule(&schedule_for(cadence), chrono::Utc::now()).ok()?;
-    let between = u64::try_from(parsed.schedule.positive_duration_secs()?).ok()?;
-    if span.days().saturating_mul(SECS_PER_DAY) >= between {
-        return None;
-    }
+    let (span, between) = unsearched(invocation, cadence)?;
     Some(format!(
         "`--age {span}` is shorter than the {} between runs, so the days in between are not \
          searched.",
         interval_text(between)
     ))
+}
+
+/// The `--age` of a tracker and the seconds between its runs, when the runs are
+/// further apart than what each of them reads.
+fn unsearched(invocation: &str, cadence: &str) -> Option<(AgeSpan, u64)> {
+    let span = tracker_request(invocation)?.max_age?;
+    let parsed =
+        codemason_types::parse_schedule(&schedule_for(cadence), chrono::Utc::now()).ok()?;
+    let between = u64::try_from(parsed.schedule.positive_duration_secs()?).ok()?;
+    (span.days().saturating_mul(SECS_PER_DAY) < between).then_some((span, between))
+}
+
+/// [`span_warning`] in the words of the Schedule form, such as `This runs monthly
+/// but reads only the last 7 days.`
+///
+/// # Arguments
+/// * `invocation` - the item's recorded command.
+/// * `cadence` - a cadence word or a schedule expression, as [`schedule_for`]
+///   takes it.
+///
+/// # Returns
+/// `None` when [`span_warning`] has nothing to warn of.
+#[must_use]
+pub fn form_span_warning(invocation: &str, cadence: &str) -> Option<String> {
+    let (span, between) = unsearched(invocation, cadence)?;
+    let every = interval_text(between);
+    // An interval that has a word is called by it, however it was typed.
+    let word = CADENCES.iter().find(|(label, _)| {
+        codemason_types::parse_schedule(&schedule_for(label), chrono::Utc::now())
+            .ok()
+            .and_then(|parsed| parsed.schedule.positive_duration_secs())
+            .is_some_and(|secs| u64::try_from(secs) == Ok(between))
+    });
+    let runs = word.map_or_else(
+        || format!("every {every}"),
+        |(label, _)| label.to_ascii_lowercase(),
+    );
+    let unit = match span.unit() {
+        AgeUnit::Days => "day",
+        AgeUnit::Months => "month",
+        AgeUnit::Years => "year",
+    };
+    let reads = match span.amount() {
+        1 => unit.to_string(),
+        many => format!("{many} {unit}s"),
+    };
+    Some(format!("This runs {runs} but reads only the last {reads}."))
 }
 
 const SECS_PER_DAY: u64 = 24 * 60 * 60;

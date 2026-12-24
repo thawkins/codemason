@@ -1639,7 +1639,15 @@ impl App {
     /// while the scan is still running.
     #[must_use]
     pub fn research_list_rows(&self) -> Option<&[crate::app::research_menu::ResearchRow]> {
-        self.research_list_rows.as_deref()
+        let scan = self.research_list_rows.as_ref()?;
+        Some(&scan.rows)
+    }
+
+    /// The `research/` folder that [`Self::research_list_rows`] were read from.
+    #[must_use]
+    pub fn research_list_root(&self) -> Option<&std::path::Path> {
+        let scan = self.research_list_rows.as_ref()?;
+        Some(&scan.root)
     }
 
     /// Open the Research menu's List dialog: read the project's research items
@@ -1678,6 +1686,14 @@ impl App {
             .filter(move |run| run.is_running() && run.research_root.as_deref() == Some(&root))
     }
 
+    /// The items of this project that a run or another change holds, a scheduled
+    /// update included, which has no card. As of the last housekeeping pass, and
+    /// only once the List has its rows.
+    #[must_use]
+    pub fn research_claimed(&self) -> &[String] {
+        &self.research_list_claimed
+    }
+
     /// Read the List's rows again when one of this project's runs has finished
     /// since the last pass, keeping the rows shown until the new scan lands.
     ///
@@ -1685,7 +1701,20 @@ impl App {
     /// running row and is not shown with the status it wrote until the dialog
     /// is opened again.
     pub fn rescan_research_list_after_runs(&mut self) {
-        let live = self.research_runs_in_project().count();
+        // Only the List shows them, so nothing is looked up before it was opened.
+        let claimed = match &self.research_list_rows {
+            Some(scan) => codemason_research::run_claim::claimed_items(&scan.root),
+            None => Vec::new(),
+        };
+        let cards: Vec<&str> = self
+            .research_runs_in_project()
+            .map(|run| run.name.as_str())
+            .collect();
+        let without_card = claimed
+            .iter()
+            .filter(|name| !cards.contains(&name.as_str()));
+        let live = cards.len() + without_card.count();
+        self.research_list_claimed = claimed;
         let finished = live < self.research_list_live;
         self.research_list_live = live;
         if finished && self.research_list_rows.is_some() {
@@ -1743,7 +1772,7 @@ impl App {
             self.open_research_list();
             return true;
         }
-        self.research_list_rows = Some(scan.rows);
+        self.research_list_rows = Some(scan);
         true
     }
 
@@ -2160,8 +2189,7 @@ impl App {
                 name,
                 &format!(
                     "a second `/research {verb}`: a research run for `{name}` is already \
-                     in progress in this session. Wait for it to finish, then run the \
-                     command again."
+                     in progress. Wait for it to finish, then run the command again."
                 ),
                 &format!("/research {verb}"),
             );

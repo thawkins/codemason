@@ -116,6 +116,11 @@ fn write_items(project: &Path) {
 fn pictures(state: &str, steps: impl Fn(&mut Harness<'static>)) {
     let scratch = support::Scratch::new();
     write_items(scratch.dir());
+    pictures_of(&scratch, state, steps);
+}
+
+/// [`pictures`] of the items that `scratch` has.
+fn pictures_of(scratch: &support::Scratch, state: &str, steps: impl Fn(&mut Harness<'static>)) {
     for (size, theme, suffix) in [
         (NORMAL, Theme::Dark, ""),
         (NORMAL, Theme::Light, ""),
@@ -213,5 +218,22 @@ fn test_picture_list_schedule_warning() {
         harness.run();
         press(harness, SCHEDULE_LABEL);
         press(harness, "Monthly");
+    });
+}
+
+#[test]
+fn test_picture_list_with_many_tags() {
+    let scratch = support::Scratch::new();
+    write_items(scratch.dir());
+    let long = "a-tag-that-is-longer-than-a-chip-may-be-wide";
+    let tags = "async, browsers, cars, graphics, hardware, prices, releases, runtimes, weekly";
+    let lines = format!("status: complete\ntags: \"{long}, {tags}\"\n");
+    let title = "Everything with a tag";
+    item(scratch.dir(), "all-tags", title, "2026-12-23", &lines, None);
+    pictures_of(&scratch, "list-tags", |_| {});
+    pictures_of(&scratch, "list-tags-last", |harness| {
+        harness.get_by_label("weekly").scroll_to_me();
+        harness.run();
+        press(harness, "weekly");
     });
 }

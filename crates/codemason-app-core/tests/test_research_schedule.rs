@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use codemason_app_core::app::research_schedule::{
     BeforeRun, NOTIFY_ALWAYS_FLAG, RESEARCH_ALERT_PREFIX, RESEARCH_CRON_AGENT, ResearchAlert,
-    changes_file, diff_findings, parse_research_cron_prompt, research_cron_id,
+    changes_file, diff_findings, form_span_warning, parse_research_cron_prompt, research_cron_id,
     research_cron_prompt, schedule_for, schedule_preview, span_warning,
 };
 use codemason_research::ResearchName;
@@ -501,6 +501,52 @@ fn test_schedule_within_the_span_or_unknown_does_not_warn() {
         "not a command",
     ] {
         assert_eq!(span_warning(invocation, "monthly"), None, "{invocation}");
+    }
+}
+
+/// The Schedule form says the same in words, for every span and schedule that
+/// `--age` and the form take.
+#[test]
+fn test_schedule_form_says_what_a_run_does_not_read() {
+    for (age, schedule, runs, reads) in [
+        ("7d", "monthly", "monthly", "7 days"),
+        ("7d", "every 30d", "monthly", "7 days"),
+        ("1d", "weekly", "weekly", "day"),
+        ("1d", "every 2d", "every 2 days", "day"),
+        ("7d", "every 8d", "every 8 days", "7 days"),
+        ("7d", "every 180h", "every 180 hours", "7 days"),
+        ("7d", "every 10090min", "every 10090 minutes", "7 days"),
+        ("7d", "every 2w", "every 14 days", "7 days"),
+        (
+            "7d",
+            "from 2030-01-01T09:00:00Z every 14d",
+            "every 14 days",
+            "7 days",
+        ),
+        ("1m", "every 45d", "every 45 days", "month"),
+        ("3m", "every 100d", "every 100 days", "3 months"),
+        ("1y", "every 400d", "every 400 days", "year"),
+        ("2y", "every 800d", "every 800 days", "2 years"),
+    ] {
+        let line = format!("/research create ai-tools \"AI tools\" --type track --age {age}");
+        assert_eq!(
+            form_span_warning(&line, schedule),
+            Some(format!("This runs {runs} but reads only the last {reads}.")),
+            "{age} {schedule}"
+        );
+    }
+    for schedule in [
+        "weekly",
+        "daily",
+        "every 12h",
+        "at 2030-01-01T09:00:00Z",
+        "",
+    ] {
+        assert_eq!(
+            form_span_warning(WEEKLY_TRACKER, schedule),
+            None,
+            "{schedule}"
+        );
     }
 }
 

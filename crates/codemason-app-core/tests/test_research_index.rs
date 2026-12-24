@@ -601,3 +601,45 @@ fn test_rows_sort_by_type_and_a_run_brings_its_own() {
     search_and_sort(&mut rows, "", ResearchSort::Type, false);
     assert_eq!(names(&rows), ["m-new", "a-report", "z-comparison"]);
 }
+
+/// The title and topic of a run without an item are the user's own words, and are
+/// shown as one plain line like those of an item.
+#[test]
+fn test_a_run_without_an_item_has_a_plain_title() {
+    let topic = "first\nsecond \u{202e}evil";
+    let rows = with_live_runs(&[], [("fresh", topic, ResearchKind::Report)]);
+    assert_eq!(rows[0].title, "first second evil");
+    assert_eq!(rows[0].topic, "first second evil");
+}
+
+/// A scheduled update has no card, but holds its item: the List knows it, and
+/// reads the items again when it is done.
+#[tokio::test]
+async fn test_the_list_knows_the_items_that_a_scheduled_update_holds() {
+    use codemason_research::run_claim::ItemRunClaim;
+    let scratch = Scratch::new("claimed");
+    let other = Scratch::new("claimed-elsewhere");
+    typed(&scratch, "held", "");
+    let mut app: App = support::make_app();
+    app.cwd_path = scratch.root.clone();
+    app.open_research_list();
+    settle(&mut app).await;
+    let held = ItemRunClaim::try_claim(&scratch.research(), "held").expect("claim");
+    let _elsewhere = ItemRunClaim::try_claim(&other.research(), "elsewhere").expect("claim");
+    app.rescan_research_list_after_runs();
+    assert_eq!(app.research_claimed(), ["held"]);
+    assert!(app.has_pending_work(), "the window wakes for its end");
+
+    typed(&scratch, "held", "type: track\n");
+    drop(held);
+    app.rescan_research_list_after_runs();
+    assert_eq!(app.research_claimed(), Vec::<String>::new());
+    for _ in 0..600 {
+        app.poll_research_list();
+        if kinds(rows_of(&app))["held"] == ResearchKind::Track {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the rows were not read again within 3s");
+}

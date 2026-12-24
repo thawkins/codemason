@@ -129,6 +129,51 @@ pub fn chip_capped(ui: &mut egui::Ui, palette: &Palette, label: &str, max_width:
     )
 }
 
+/// Draw a filter chip that fits `max_width`, cutting its label with an ellipsis
+/// when the label would make it wider. The accessible name stays the whole label,
+/// and the pointer shows it when it is cut.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `selected` - whether the filter is on.
+/// * `label` - the chip's text, also its accessible name.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response; the caller flips the filter on a click.
+pub fn filter_chip_capped(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    selected: bool,
+    label: &str,
+    max_width: f32,
+) -> Response {
+    let kind = ChipKind::Filter { selected };
+    let icon_room = geometry(kind, None, HEIGHT, PADDING);
+    let icon_room = icon_room.leading + icon_room.icon_width - PADDING;
+    let cut = capped_width(ui, label, f32::INFINITY) + icon_room > max_width;
+    let response = draw(
+        ui,
+        palette,
+        kind,
+        None,
+        label,
+        HEIGHT,
+        PADDING,
+        Sense::click(),
+        Some(max_width),
+        None,
+    );
+    if cut {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
+}
+
 /// The width [`chip_capped`] gives `label`, in points, for a row that has to
 /// know whether the chip still fits.
 #[must_use]

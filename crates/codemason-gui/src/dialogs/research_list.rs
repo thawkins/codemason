@@ -16,7 +16,9 @@
 //! A chip for each type keeps the items of that type; several can be on, and none
 //! means every type. The chips work together with the search, the tags and the
 //! collection, and stay as they are when the rows are read again. When nothing is
-//! left the dialog says which filters did that, and [`SHOW_ALL_LABEL`] clears them.
+//! left the dialog says which filters did that, and [`CLEAR_FILTERS_LABEL`] clears them.
+//! The chips stand on one line that scrolls sideways, so that a project with many
+//! tags keeps the room for its rows.
 //!
 //! A search field keeps the rows whose name, title, topic or status contains
 //! its text, and each column heading sorts by that column, again to reverse
@@ -72,10 +74,10 @@ use codemason_app_core::app::App;
 use codemason_app_core::app::research_collection::Collection;
 use codemason_app_core::app::research_menu::{
     ResearchKind, ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE,
-    kind_name, search_and_sort, with_live_runs,
+    kind_name, search_and_sort, shown_tag, with_live_runs,
 };
 use codemason_app_core::app::research_schedule::{
-    CADENCES, changes_file, schedule_preview, span_warning,
+    CADENCES, changes_file, form_span_warning, schedule_preview,
 };
 use egui::Id;
 
@@ -84,12 +86,13 @@ use crate::dialogs::research_collections::{
     drawer, editor, move_picker,
 };
 
+use crate::dialogs::research_create::DORMANT_BAR;
 use crate::dialogs::{Headline, material_hint, material_modal_framed};
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
 use crate::material::checkbox::checkbox;
-use crate::material::chip::{ChipKind, chip};
+use crate::material::chip::{ChipKind, chip, filter_chip_capped};
 use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{SURFACE_PADDING, menu_frame, menu_item};
@@ -97,7 +100,7 @@ use crate::material::segmented::segmented_buttons;
 use crate::material::table::{
     HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
 };
-use crate::material::text_field::outlined_text_field;
+use crate::material::text_field::{field_id, outlined_text_field};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 
@@ -164,8 +167,14 @@ pub const EXPORT_AS_LABEL: &str = "Export as";
 /// The chip that shows archived items too (R-32).
 pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 
-/// The button that takes every filter off a list in which nothing is left.
-pub const SHOW_ALL_LABEL: &str = "Show all items";
+/// The button that takes the filters off a list in which nothing is left.
+pub const CLEAR_FILTERS_LABEL: &str = "Clear filters";
+
+/// The widest chip of a tag, in points.
+const TAG_WIDTH: f32 = 160.0;
+
+/// What a chip grows by when it is chosen, and a little more, in points.
+const CHECK_ROOM: f32 = 24.0;
 
 /// The chips that keep the items of a type.
 pub const TYPE_CHIPS: [(ResearchKind, &str); 3] = [
@@ -376,7 +385,11 @@ impl Pending {
         Self {
             question: confirm_question(app, &action),
             invocation: recorded_command(app, &action.name),
-            folder: app.cwd_path.join("research").join(&action.name),
+            // Where its row was read, and not where the window is by now.
+            folder: app
+                .research_list_root()
+                .map(|root| root.join(&action.name))
+                .unwrap_or_default(),
             action,
             follow_up: String::new(),
             cadence: 0,
@@ -397,7 +410,7 @@ impl Pending {
 
     /// The warning that the chosen schedule leaves days unsearched.
     fn span_warning(&self) -> Option<String> {
-        span_warning(self.invocation.as_deref()?, &self.schedule())
+        form_span_warning(self.invocation.as_deref()?, &self.schedule())
     }
 }
 
@@ -661,8 +674,13 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                 .research_runs_in_project()
                 .map(|run| (run.name.as_str(), run.topic.as_str(), run.kind));
             let mut rows = with_live_runs(rows, live);
+            // A scheduled update has no card, but holds its item.
+            for row in &mut rows {
+                if app.research_claimed().contains(&row.name) {
+                    row.status = STATUS_RUNNING.to_string();
+                }
+            }
             let has_items = !rows.is_empty();
-            let all_archived = rows.iter().all(|row| row.status == ARCHIVED);
             let mut filter = ctx
                 .data(|d| d.get_temp::<Option<String>>(collection_filter_id()))
                 .flatten();
@@ -737,24 +755,22 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                             );
                         });
                         ui.add_space(space::SM);
-                        ui.horizontal_wrapped(|ui| {
+                        chip_line(ui, |ui| {
                             type_chips(ui, &palette, &mut types);
                             let kind = ChipKind::Filter {
                                 selected: show_archived,
                             };
-                            if chip(ui, &palette, kind, None, SHOW_ARCHIVED_LABEL).clicked() {
+                            let archived = chip(ui, &palette, kind, None, SHOW_ARCHIVED_LABEL);
+                            if follow_chip(&archived).clicked() {
                                 show_archived = !show_archived;
                             }
                             tag_chips(ui, &palette, &rows);
                         });
-                        ui.add_space(space::SM);
-                        let (tag, (sort, ascending)) = ctx.data(|d| {
-                            (
-                                d.get_temp::<Option<String>>(tag_filter_id()).flatten(),
-                                d.get_temp::<(ResearchSort, bool)>(sort_id())
-                                    .unwrap_or(DEFAULT_SORT),
-                            )
-                        });
+                        let tag = ctx
+                            .data(|d| d.get_temp::<Option<String>>(tag_filter_id()))
+                            .flatten();
+                        let columns = columns_for(ui.available_width());
+                        let (sort, ascending) = shown_sort(ctx, columns);
                         ctx.data_mut(|d| {
                             d.insert_temp(query_id(), query.clone());
                             d.insert_temp(type_filter_id(), types.clone());
@@ -776,13 +792,24 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                                 why_empty(&types, filter.as_deref(), tag.as_deref(), &query, found);
                             material_hint(ui, &palette, &why);
                             ui.add_space(space::SM);
-                            if button(ui, &palette, ButtonKind::Tonal, None, SHOW_ALL_LABEL)
+                            let filtered = !types.is_empty()
+                                || filter.is_some()
+                                || tag.is_some()
+                                || !query.trim().is_empty();
+                            if filtered
+                                && button(
+                                    ui,
+                                    &palette,
+                                    ButtonKind::Tonal,
+                                    None,
+                                    CLEAR_FILTERS_LABEL,
+                                )
                                 .clicked()
                             {
-                                show_all(ctx, all_archived);
+                                clear_filters(ctx);
                             }
                         } else {
-                            chosen = table(ui, &palette, &rows, &app.research_schedules());
+                            chosen = table(ui, &palette, &rows, &app.research_schedules(), columns);
                         }
                     },
                 );
@@ -1055,11 +1082,53 @@ fn confirm(
     chosen
 }
 
+/// Draw `chips` on one line, and the space below them. When they are wider than the
+/// dialog the line scrolls sideways, with its bar in that space, so the table below
+/// has the same room whatever the number of chips.
+fn chip_line(ui: &mut egui::Ui, chips: impl FnOnce(&mut egui::Ui)) {
+    ui.scope(|ui| {
+        // An ordinary wheel moves the line too.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        ui.spacing_mut().scroll.dormant_handle_opacity = DORMANT_BAR;
+        egui::ScrollArea::horizontal()
+            .id_salt("codemason_research_list_chips")
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        chips(ui);
+                        ui.add_space(CHECK_ROOM);
+                    });
+                    ui.add_space(space::SM);
+                });
+            });
+    });
+}
+
+/// Scroll to `widget` when the keyboard moves to it: egui does not do that itself.
+fn follow_focus(widget: &egui::Response) -> &egui::Response {
+    if widget.gained_focus() {
+        widget.scroll_to_me(None);
+    }
+    widget
+}
+
+/// Scroll to `chip` when the keyboard moves to it or it is chosen, with room for the
+/// check mark that makes it wider from the next frame on.
+fn follow_chip(chip: &egui::Response) -> &egui::Response {
+    if chip.gained_focus() || chip.clicked() {
+        let mut wider = chip.clone();
+        wider.rect.max.x += CHECK_ROOM;
+        wider.scroll_to_me(None);
+    }
+    chip
+}
+
 /// Draw a filter chip for each type. Any number of `types` can be chosen.
 fn type_chips(ui: &mut egui::Ui, palette: &Palette, types: &mut Vec<ResearchKind>) {
     for (kind, label) in TYPE_CHIPS {
         let selected = types.contains(&kind);
-        if chip(ui, palette, ChipKind::Filter { selected }, None, label).clicked() {
+        let chip = chip(ui, palette, ChipKind::Filter { selected }, None, label);
+        if follow_chip(&chip).clicked() {
             if selected {
                 types.retain(|chosen| *chosen != kind);
             } else {
@@ -1091,17 +1160,23 @@ fn why_empty(
         what.push_str(&format!(" in the collection \"{name}\""));
     }
     if let Some(tag) = tag {
-        what.push_str(&format!(" with the tag \"{tag}\""));
+        what.push_str(&format!(" with the tag \"{}\"", shown_tag(tag)));
     }
     let query = query.trim();
     let mut why = if !query.is_empty() {
         let cut: String = query.chars().take(QUERY).collect();
         let dots = if cut.len() < query.len() { "..." } else { "" };
-        format!("No {what} match \"{cut}{dots}\".")
+        if archived == 0 {
+            format!("No {what} match \"{cut}{dots}\".")
+        } else {
+            format!("No {what} matching \"{cut}{dots}\" are shown.")
+        }
     } else if what == "items" {
         return format!("Every item is archived. Turn on {SHOW_ARCHIVED_LABEL} to see them.");
-    } else {
+    } else if archived == 0 {
         format!("There are no {what}.")
+    } else {
+        format!("No {what} are shown.")
     };
     match archived {
         0 => {}
@@ -1115,15 +1190,16 @@ fn why_empty(
     why
 }
 
-/// Take every filter off. Archived items show only when there are no others.
-fn show_all(ctx: &egui::Context, all_archived: bool) {
+/// Take the filters off, and leave the keyboard on the search: the button that did
+/// it is gone. Show archived stays as it is, because it adds items.
+fn clear_filters(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.insert_temp(query_id(), String::new());
         d.insert_temp(type_filter_id(), Vec::<ResearchKind>::new());
         d.insert_temp(tag_filter_id(), None::<String>);
         d.insert_temp(collection_filter_id(), None::<String>);
-        d.insert_temp(archived_id(), all_archived);
     });
+    ctx.memory_mut(|memory| memory.request_focus(field_id(SEARCH_LABEL)));
 }
 
 /// Draw a filter chip for each tag the listed items carry (gap G6); a
@@ -1145,7 +1221,8 @@ fn tag_chips(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) {
     tags.dedup();
     for tag in tags {
         let on = chosen.as_deref() == Some(tag);
-        if chip(ui, palette, ChipKind::Filter { selected: on }, None, tag).clicked() {
+        let chip = filter_chip_capped(ui, palette, on, &shown_tag(tag), TAG_WIDTH);
+        if follow_chip(&chip).clicked() {
             let next = (!on).then(|| tag.to_string());
             ui.ctx().data_mut(|d| d.insert_temp(tag_filter_id(), next));
         }
@@ -1166,6 +1243,23 @@ fn reading(ui: &mut egui::Ui, palette: &Palette) {
     linear_progress(ui, palette, None);
 }
 
+/// The columns of a table of `width` points.
+fn columns_for(width: f32) -> &'static [Column] {
+    if width < WIDE_TABLE {
+        &NARROW_COLUMNS
+    } else {
+        &WIDE_COLUMNS
+    }
+}
+
+/// The chosen sort, or the one the List opens with while `columns` do not have the
+/// chosen column: an order that no heading shows could not be explained or changed.
+fn shown_sort(ctx: &egui::Context, columns: &[Column]) -> (ResearchSort, bool) {
+    ctx.data(|d| d.get_temp::<(ResearchSort, bool)>(sort_id()))
+        .filter(|(sort, _)| columns.iter().any(|column| column.sort() == Some(*sort)))
+        .unwrap_or(DEFAULT_SORT)
+}
+
 /// Draw the item table: the heading row, then one row per item.
 ///
 /// The columns share the dialog's width (R-43), and the rows take the height
@@ -1180,6 +1274,8 @@ fn reading(ui: &mut egui::Ui, palette: &Palette) {
 /// * `ui` - the dialog's body, bounded to the room it has.
 /// * `palette` - the colours.
 /// * `rows` - the items to draw, in the order they are listed.
+/// * `schedules` - when each scheduled item next runs.
+/// * `columns` - the columns to draw.
 ///
 /// # Returns
 ///
@@ -1189,21 +1285,14 @@ fn table(
     palette: &Palette,
     rows: &[ResearchRow],
     schedules: &[(String, String)],
+    columns: &[Column],
 ) -> Option<ResearchAction> {
     let mut chosen = None;
-    let columns: &[Column] = if ui.available_width() < WIDE_TABLE {
-        &NARROW_COLUMNS
-    } else {
-        &WIDE_COLUMNS
-    };
     let layout: Vec<TableColumn<'_>> = columns.iter().map(|column| column.layout()).collect();
     let widths = column_widths(&layout, ui.available_width());
     // The room under the heading row, less a sideways scroll bar's.
     let rows_height = (ui.available_height() - HEADER_HEIGHT - space::SM).max(0.0);
-    let (sort, ascending) = ui.ctx().data(|d| {
-        d.get_temp::<(ResearchSort, bool)>(sort_id())
-            .unwrap_or(DEFAULT_SORT)
-    });
+    let (sort, ascending) = shown_sort(ui.ctx(), columns);
     let current = columns
         .iter()
         .position(|column| column.sort() == Some(sort))
@@ -1466,12 +1555,15 @@ fn row_menu(
             // room, or it would settle for what is left below the button.
             let edge = SURFACE_PADDING + space::SM;
             let room = ui.ctx().content_rect().height() - edge - edge;
+            // Its bar shows while there is more than fits.
+            ui.spacing_mut().scroll.dormant_handle_opacity = DORMANT_BAR;
             egui::ScrollArea::vertical()
                 .max_height(room)
                 .min_scrolled_height(room)
                 .show(ui, |ui| {
                     for (label, kind) in entries {
-                        if menu_item(ui, palette, None, &label, None).clicked() {
+                        let entry = menu_item(ui, palette, None, &label, None);
+                        if follow_focus(&entry).clicked() {
                             picked = Some(kind);
                         }
                     }

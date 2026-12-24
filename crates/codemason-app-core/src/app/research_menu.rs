@@ -1327,7 +1327,8 @@ pub struct ResearchRow {
     pub deck: Option<std::path::PathBuf>,
     /// The collection the item belongs to (gap G6).
     pub collection: Option<String>,
-    /// The item's tags (gap G6).
+    /// The item's tags (gap G6), as the file has them. [`shown_tag`] is what a
+    /// reader sees.
     pub tags: Vec<String>,
     /// The item's type. An item that states none is a Report, one made with
     /// `--mode competitive` too.
@@ -1476,6 +1477,13 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
 /// The most of a title or topic that a row keeps, in characters. It is drawn on one
 /// line; the rest is there for the search.
 const MAX_ROW_TEXT: usize = 1000;
+
+/// A tag as the List shows it: one plain line, as its title and topic are. The
+/// filter compares the tag itself.
+#[must_use]
+pub fn shown_tag(tag: &str) -> String {
+    plain_line(tag, MAX_ROW_TEXT)
+}
 
 /// The name of a type, as the List and the cards show it.
 #[must_use]
@@ -1674,8 +1682,8 @@ pub fn with_live_runs<'a>(
             Some(row) => row.status = STATUS_RUNNING.to_string(),
             None => added.push(ResearchRow {
                 name: name.to_string(),
-                title: topic.to_string(),
-                topic: topic.to_string(),
+                title: plain_line(topic, MAX_ROW_TEXT),
+                topic: plain_line(topic, MAX_ROW_TEXT),
                 status: STATUS_RUNNING.to_string(),
                 created_at: String::new(),
                 modified_at: now.clone(),

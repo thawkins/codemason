@@ -444,8 +444,8 @@ table; JSON is available behind a `--json` flag (CLI and HTTP).
 In the GUI, **Research > List** also names the type of each item and, for a
 tracker, what its last edition found: `+4, 2 changed, -1` is four items added, two
 changed and one removed. The chips **Reports**, **Comparisons** and **Trackers** show
-only the types you choose. When nothing is left, **Show all items** clears the
-filters.
+only the types you choose. When nothing is left, **Clear filters** clears the
+filters. Tags stand on the same line, which scrolls sideways when they do not fit.
 
 ### 4.4 `/research show <name>`
 
