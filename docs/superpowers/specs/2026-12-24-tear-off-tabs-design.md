@@ -1,6 +1,6 @@
 # Tear-off tabs and session windows
 
-Status: draft 2026-12-24, waiting for approval. It builds on the two tabs of the
+Status: approved 2026-12-24. It builds on the two tabs of the
 [workflow editor](2026-12-23-workflow-editor-design.md).
 
 ## Intent
@@ -69,12 +69,17 @@ Decided with the user on 2026-12-24.
 `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can be torn
 off. There is one window for each. They show what they would show in the main window,
 so they follow the session that is selected there, the workflow too until part 3. The
-  title is the title of the tab.
+title is the title of the tab.
 
 - A shortcut that brings such a tab to the front (`Alt+2`, `Alt+L`, ...) brings its
   window to the front instead. If the desktop refuses that, the window asks for
   attention.
 - Hiding the session list does not close them. The left column shows the remaining tabs.
+- The palette has one entry for each tab (`Move Log to Own Window`, ...), because it
+  cannot know which tab is meant, and `Bring All Tabs Back`.
+- What is typed in such a window never reaches the prompt and never answers a question.
+- Until part 2, every dialog opens in the main window, which comes to the front. The
+  other windows are dimmed meanwhile, except for permission requests and rollback offers.
 
 ### Part 2: session windows
 
@@ -82,8 +87,9 @@ so they follow the session that is selected there, the workflow too until part 3
   window always keeps a `Transcript` tab: it shows the selected session, or the note.
 - With the note there is no prompt in the main window for that session, and typing
   goes nowhere. There is one window per session; asking again shows that window.
-- The title is `codemason - <session name>`, as in the main window, and follows a renaming. While something
-  waits for a person it is `codemason - <session name> (answer needed)`.
+- The title is `codemason - <session name>`, as in the main window, and follows a
+  renaming. While something waits for a person it is
+  `codemason - <session name> (answer needed)`.
 
 ```text
 +- codemason - Fix login timeout ------------------- _ [] X -+
@@ -190,8 +196,9 @@ differs is where the person sees the result. The rule is per subcommand:
 Two things depend on the desktop and cannot be proven by an automatic test. A small
 test program exists, but no result from a person's desktop was recorded:
 
-1. That GNOME on Wayland reports a release outside the window. (X11 and Windows: see "Tearing off".) If it does not, tearing
-   off by dragging does not work there, and `Move to own window` is the way.
+1. That GNOME on Wayland reports a release outside the window. If it does not, tearing
+   off by dragging does not work there, and `Move to own window` is the way. (X11 and
+   Windows: see "Tearing off".)
 2. That a minimized window does not slow the others down on GNOME.
 
 Part 1 is where both show up. The user tries them there by hand, before part 2 is built.
