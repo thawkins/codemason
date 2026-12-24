@@ -375,7 +375,7 @@ fn request_with(field: &str, value: &str) -> CreateResearchRequest {
         "alternatives" | "properties" => "compare",
         _ => "report",
     };
-    let field = if field == "kind" { "type" } else { field };
+    let field = json_name(field);
     let body = |value: serde_json::Value| {
         let mut body =
             serde_json::json!({ "name": "hostile", "topic": "Rust async", "type": kind });
@@ -387,28 +387,37 @@ fn request_with(field: &str, value: &str) -> CreateResearchRequest {
         .unwrap_or_else(|e| panic!("{field} takes no text: {e}"))
 }
 
-/// What an update runs after `request` was recorded in the item's file.
+/// What an update runs after `request` was recorded in the item's file, with the
+/// title the item has there.
 fn replay_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunRequest {
     let name = codemason_research::ResearchName::try_new("hostile").unwrap();
-    let mut item = codemason_research::ResearchItem::new(name, "Hostile", "Rust async");
+    let title = request.title.as_deref().unwrap_or("Hostile");
+    let mut item = codemason_research::ResearchItem::new(name, title, "Rust async");
     item.invocation = Some(request.invocation_summary());
     let item = codemason_research::ResearchItem::from_frontmatter(&item.render_frontmatter())
         .expect("the item reads back");
     let line = item.invocation.expect("a recorded command");
     let mut replayed = codemason_research::ResearchRunRequest::from_invocation(&line)
         .unwrap_or_else(|e| panic!("{line}: {e}"));
+    replayed.title = Some(item.title);
     replayed.invocation = None;
     replayed
 }
 
 /// What `request` runs, without what the item keeps and not the command.
 fn run_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunRequest {
+    let run = request.run_request().expect("the fields fit the type");
     codemason_research::ResearchRunRequest {
-        title: None,
+        title: Some(run.title.unwrap_or_else(|| "Hostile".to_string())),
         clarify: None,
         invocation: None,
-        ..request.run_request().expect("the fields fit the type")
+        ..run
     }
+}
+
+/// The name of the request's field `field` in the JSON body.
+fn json_name(field: &str) -> &str {
+    if field == "kind" { "type" } else { field }
 }
 
 /// A value with spaces and `--flags` was once recorded bare, so an update of the
@@ -420,13 +429,16 @@ fn no_text_value_adds_options_to_a_replay() {
         "--use-local",
         "x\" --from-url \"https://example.com/",
         "back\\slash\\\" --tier light \\",
+        "two\\\\backslashes",
         "--depth=deep,--clarify",
-        " padded\ttext ",
+        " padded text ",
         "",
     ];
     for field in TEXT_FIELDS {
         for value in hostile {
-            let request = request_with(field, value);
+            let request = request_with(field, value)
+                .checked()
+                .unwrap_or_else(|why| panic!("{field}: {value:?}: {why}"));
             match *field {
                 // The one value written bare: the route refuses it.
                 "name" => assert!(codemason_research::ResearchName::try_new(value).is_err()),
@@ -438,21 +450,70 @@ fn no_text_value_adds_options_to_a_replay() {
     }
 }
 
-/// The item's file holds the command on one line, for every front end.
+/// The item's file holds the command on one line and no control characters, so
+/// they are refused by name. Free text may have line breaks: they are spaces
+/// before the first run, so that a replay reads the same.
 #[test]
-fn a_line_break_in_a_text_value_is_recorded_as_a_space() {
-    let value = "one\n---\ntier: light\n--tier light";
-    for field in TEXT_FIELDS
-        .iter()
-        .filter(|field| !["name", "kind"].contains(field))
-    {
-        let on_one_line = request_with(field, &value.replace('\n', " "));
-        assert_eq!(
-            replay_of(&request_with(field, value)),
-            run_of(&on_one_line),
-            "{field}"
-        );
+fn a_control_character_is_refused_or_a_space_from_the_first_run_on() {
+    let breaks = ["\n", "\r", "\r\n", "\t", "\u{85}", "\u{2028}", "\u{2029}"];
+    let others = [
+        "\u{0}", "\u{7}", "\u{b}", "\u{c}", "\u{1b}", "\u{7f}", "\u{9b}",
+    ];
+    let mut wrong = Vec::new();
+    for field in TEXT_FIELDS {
+        for ch in breaks.into_iter().chain(others) {
+            let is_space = ["topic", "brief", "title"].contains(field) && breaks.contains(&ch);
+            let right = match request_with(field, &format!("one{ch}two")).checked() {
+                Ok(request) => {
+                    is_space
+                        && replay_of(&request) == run_of(&request)
+                        && run_of(&request) == run_of(&request_with(field, "one two"))
+                }
+                Err(why) => !is_space && why.contains(&format!("`{}`", json_name(field))),
+            };
+            if !right {
+                wrong.push(format!("{field}: {ch:?}"));
+            }
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A client that connects after more events than the log keeps still gets the
+/// steps of the run and the list it works from, each once and in order.
+#[tokio::test]
+async fn stages_and_plan_are_kept_for_a_late_client() {
+    use codemason_research::recipe::RecipeEvent;
+    let entry = super::ResearchRunEntry::new();
+    let observer = super::BroadcastObserver(entry.clone());
+    let send = |event| super::SessionObserver::on_event(&observer, SessionEvent::Recipe(event));
+    let stages = RecipeEvent::Stages {
+        labels: vec!["Prepare".into()],
+    };
+    let plan = RecipeEvent::Plan {
+        item_kind: "car".into(),
+        alternatives: vec!["a".into()],
+        properties: Vec::new(),
+    };
+    let tally = |count| RecipeEvent::Tally {
+        label: "pages read".into(),
+        count,
+    };
+    send(stages);
+    send(tally(0));
+    send(plan);
+    let (early, _) = entry.subscribe(None);
+    assert_eq!(early.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3]);
+    for count in 1..=super::SSE_REPLAY_CAPACITY {
+        send(tally(count));
+    }
+    let (late, _) = entry.subscribe(None);
+    assert_eq!(late.len(), super::SSE_REPLAY_CAPACITY + 2);
+    assert!(late[0].data.contains("\"stages\""), "{:?}", late[0]);
+    assert!(late[1].data.contains("\"plan\""), "{:?}", late[1]);
+    assert!(late.is_sorted_by_key(|event| event.id));
+    let (after, _) = entry.subscribe(Some(1));
+    assert_eq!(after[0].id, 3);
 }
 
 /// `--tag` and `--site` take several values in one, so a field does as well: the
@@ -483,7 +544,8 @@ fn documented_request_bodies_are_accepted() {
         let body = block.split("```").next().expect("a block has an end");
         let request: CreateResearchRequest = serde_json::from_str(body).expect(body);
         let run = request
-            .run_request()
+            .checked()
+            .and_then(|request| request.run_request())
             .unwrap_or_else(|_| panic!("refused: {body}"));
         accepted.push(run.recipe.kind);
     }

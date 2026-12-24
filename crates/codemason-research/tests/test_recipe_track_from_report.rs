@@ -1468,6 +1468,28 @@ async fn test_type_track_on_a_tracker_is_an_update() {
     assert_eq!(item.model.asks(PROPOSE).len(), 0);
 }
 
+/// The tracker keeps its list, and the person is told that `--property` was not
+/// used.
+#[tokio::test]
+async fn test_a_property_for_a_tracker_is_named_as_not_used() {
+    let mut item = Item::report(&two_pages());
+    item.on(8, later()).convert().await.unwrap();
+    for (properties, told) in [(vec!["status".to_string()], 1), (Vec::new(), 0)] {
+        let from = TrackFrom {
+            properties,
+            no_review: true,
+        };
+        item.on(9, later()).update_as(Some(&from)).await.unwrap();
+        let events = item.events.steps.lock().unwrap().join("\n");
+        assert_eq!(
+            events.matches("--property is not used").count(),
+            told,
+            "{events}"
+        );
+        assert!(!events.contains("options only a report takes"), "{events}");
+    }
+}
+
 #[tokio::test]
 async fn test_later_updates_and_schedules_run_the_tracker() {
     let mut item = Item::report(&two_pages());

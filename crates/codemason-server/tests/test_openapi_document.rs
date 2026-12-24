@@ -465,7 +465,7 @@ fn test_document_describes_the_research_types() {
         assert_eq!(create[list]["type"], "array", "{list}");
     }
     let update = &schemas["ResearchUpdateRequest"]["properties"];
-    assert_eq!(update["type"]["enum"], serde_json::json!(["track"]));
+    assert_eq!(update["type"]["enum"], types);
     assert_eq!(update["properties"]["type"], "array");
     let put = &doc["paths"]["/research/{name}"]["put"]["requestBody"];
     assert_eq!(put["required"], false);

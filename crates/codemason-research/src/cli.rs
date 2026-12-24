@@ -554,33 +554,27 @@ impl ResearchCliCommand {
             return Ok(crate::recipe::RecipeOptions::default());
         };
         // The flags that steer only the report pipeline (spec section 11).
-        let report_flags: Vec<&str> = [
-            ("--mode", mode.is_some()),
-            ("--tier", tier.is_some()),
-            ("--format", format.is_some()),
-            ("--iterations", iterations.is_some()),
-            ("--chapter-count", chapter_count.is_some()),
-            ("--template", template.is_some()),
-            ("--brief", brief.is_some()),
-            ("--review-plan", *review_plan),
-            ("--clarify", *clarify == Some(true)),
-            ("--max-queries", max_queries.is_some()),
-            ("--max-findings", max_findings.is_some()),
-            ("--from-url", !from_urls.is_empty()),
-            ("--from-file", !from_files.is_empty()),
-            ("--use-local", *use_local),
-            ("--use-specs", *use_specs),
-            ("--sources-dir", sources_dir.is_some()),
-            ("--max-local-sources", max_local_sources.is_some()),
-            ("--local-concurrently", local_concurrency.is_some()),
-            (
-                "--local-phase-timeout-secs",
-                local_phase_timeout_secs.is_some(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(flag, typed)| typed.then_some(flag))
-        .collect();
+        let report_flags = crate::recipe::given_report_flags([
+            mode.is_some(),
+            tier.is_some(),
+            format.is_some(),
+            iterations.is_some(),
+            chapter_count.is_some(),
+            template.is_some(),
+            brief.is_some(),
+            *review_plan,
+            *clarify == Some(true),
+            max_queries.is_some(),
+            max_findings.is_some(),
+            !from_urls.is_empty(),
+            !from_files.is_empty(),
+            *use_local,
+            *use_specs,
+            sources_dir.is_some(),
+            max_local_sources.is_some(),
+            local_concurrency.is_some(),
+            local_phase_timeout_secs.is_some(),
+        ]);
         crate::recipe::recipe_options(
             research_type.as_deref(),
             alternatives,

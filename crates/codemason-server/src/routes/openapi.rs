@@ -1203,13 +1203,13 @@ fn schemas() -> Value {
         },
         "ResearchUpdateRequest": {
             "type": "object",
-            "description": "Optional: turns a finished report into a tracker.",
+            "description": "Optional: `track` turns a finished report into a tracker. The item's own type is a plain update, and without `type` other fields are ignored.",
             "properties": {
-                "type": { "type": "string", "enum": ["track"] },
+                "type": { "type": "string", "enum": ["report", "compare", "track"] },
                 "properties": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "What the tracker records. Needs `type`."
+                    "description": "What the new tracker records. Needs `type`; refused for an item that is a tracker already."
                 }
             }
         },

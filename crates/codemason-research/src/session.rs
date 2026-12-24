@@ -29,6 +29,7 @@ use crate::recipe::{RecipeError, RecipeEvent, RecipeGate, RecipeModel, RecipeWor
 use crate::research_name::ResearchName;
 use crate::run_config::{Depth, OutputFormat, ResearchMode};
 use crate::run_manifest::RunStep;
+use crate::run_request::PROPERTY_FLAG;
 use crate::source::Source;
 use crate::source_age::AgeWindow;
 use crate::source_vault::SourceVault;
@@ -1324,11 +1325,29 @@ impl ResearchSession {
     /// Say in the run's events and log which options of the report and which
     /// collection settings were dropped.
     fn note_ignored_settings(&self, config: &SessionConfig, observer: &Arc<dyn SessionObserver>) {
-        if !config.dropped_options.is_empty() {
-            let flags = config.dropped_options.join(", ");
+        let (settled, dropped): (Vec<&str>, Vec<&str>) = config
+            .dropped_options
+            .iter()
+            .map(String::as_str)
+            .partition(|flag| *flag == PROPERTY_FLAG);
+        if !settled.is_empty() {
+            self.log_run_event(
+                "settled_options_dropped",
+                serde_json::json!({ "flags": settled }),
+            );
+            observer.on_event(SessionEvent::RunStep {
+                step: "tracker options".to_string(),
+                status: "dropped".to_string(),
+                detail: Some(format!(
+                    "{PROPERTY_FLAG} is not used: the tracker keeps the list it has"
+                )),
+            });
+        }
+        if !dropped.is_empty() {
+            let flags = dropped.join(", ");
             self.log_run_event(
                 "report_options_dropped",
-                serde_json::json!({ "flags": config.dropped_options }),
+                serde_json::json!({ "flags": dropped }),
             );
             observer.on_event(SessionEvent::RunStep {
                 step: "report options".to_string(),

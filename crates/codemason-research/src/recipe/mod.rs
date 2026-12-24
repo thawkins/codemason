@@ -37,6 +37,7 @@ pub use depth_plan::{
 };
 pub use events::{RecipeEvent, StageState};
 pub use evidence::Evidence;
+pub(crate) use kind::given_report_flags;
 pub use kind::{
     OptionsRefusal, RecipeOptions, ResearchKind, continue_refusal, recipe_options,
     type_change_refusal,

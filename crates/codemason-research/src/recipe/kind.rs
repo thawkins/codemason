@@ -102,6 +102,42 @@ impl OptionsRefusal {
     }
 }
 
+/// The flags of the options that steer only the report pipeline, which
+/// `--type compare` and `--type track` refuse (spec section 11).
+const REPORT_ONLY_FLAGS: [&str; 19] = [
+    "--mode",
+    "--tier",
+    "--format",
+    "--iterations",
+    "--chapter-count",
+    "--template",
+    "--brief",
+    "--review-plan",
+    "--clarify",
+    "--max-queries",
+    "--max-findings",
+    "--from-url",
+    "--from-file",
+    "--use-local",
+    "--use-specs",
+    "--sources-dir",
+    "--max-local-sources",
+    "--local-concurrently",
+    "--local-phase-timeout-secs",
+];
+
+/// The report-only flags that were given.
+///
+/// # Arguments
+/// * `given` - for each of [`REPORT_ONLY_FLAGS`], in that order, whether it was.
+pub(crate) fn given_report_flags(given: [bool; REPORT_ONLY_FLAGS.len()]) -> Vec<&'static str> {
+    REPORT_ONLY_FLAGS
+        .into_iter()
+        .zip(given)
+        .filter_map(|(flag, given)| given.then_some(flag))
+        .collect()
+}
+
 /// The options of a run of type `research_type`, or why they do not fit it.
 ///
 /// This is the one place the refusals live: the slash command, the CLI and the

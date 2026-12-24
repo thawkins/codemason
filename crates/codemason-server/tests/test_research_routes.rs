@@ -1518,7 +1518,8 @@ async fn test_research_continue_on_a_compare_item_is_refused() {
 
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     let body = body_string(resp).await;
-    assert!(body.contains(&format!("/research update {name}")), "{body}");
+    assert!(body.contains(&format!("PUT /research/{name}")), "{body}");
+    assert!(!body.contains("/research update"), "{body}");
     assert_eq!(files(), before);
 
     delete_test_item(&root, &name).await;
@@ -1698,6 +1699,22 @@ async fn test_create_refuses_a_report_only_field_with_400() {
     }
     let others = [
         (
+            serde_json::json!({ "type": "compare", "depth": "depe" }),
+            vec!["`depth`", "depe", "shallow", "standard", "deep"],
+        ),
+        (
+            serde_json::json!({ "type": "track", "depth": "depe" }),
+            vec!["`depth`"],
+        ),
+        (
+            serde_json::json!({ "topic": "a\u{7}b" }),
+            vec!["`topic`", "control character"],
+        ),
+        (
+            serde_json::json!({ "from_files": ["docs/a\nb.md"] }),
+            vec!["`from_files`", "line break"],
+        ),
+        (
             serde_json::json!({ "type": "versus" }),
             vec!["versus", "report", "compare", "track"],
         ),
@@ -1772,7 +1789,7 @@ async fn test_recipe_events_reach_the_stream() {
     let (state, _) = stub_state(&root, true);
     let body = serde_json::json!({
         "name": "cars", "topic": "small cars", "type": "compare", "depth": "shallow",
-        "alternatives": ["Ford\u{7} Puma", "MG ZS"], "properties": ["price"],
+        "alternatives": ["Ford   Puma", "MG ZS"], "properties": ["price"],
     });
     let request = auth_post("tok", "/research", &body.to_string());
     let (status, text) = answer(&state, request).await;
@@ -1807,7 +1824,7 @@ async fn test_recipe_events_reach_the_stream() {
     assert!(result[0]["headline"].is_string());
     let recipe = events.iter().filter(|event| event["kind"] == "recipe");
     for event in recipe {
-        assert!(!event.to_string().contains("\\u0007"), "{event}");
+        assert!(!event.to_string().contains("Ford   Puma"), "{event}");
     }
 
     let saved = std::fs::read_to_string(root.join("cars/plan.json")).unwrap();
@@ -1936,7 +1953,17 @@ async fn test_put_refuses_what_cannot_become_a_tracker() {
     let compare = edited("\n---\n", "\ntype: compare\n---\n");
     let draft = edited("status: complete", "status: draft");
     let cases = [
-        (&as_is, r#"{"type": "report"}"#, "`report`"),
+        (&compare, r#"{"type": "report"}"#, "`report`"),
+        (
+            &compare,
+            r#"{"type": "compare", "properties": ["price"]}"#,
+            "`properties`",
+        ),
+        (
+            &as_is,
+            r#"{"type": "track", "properties": ["a\nb"]}"#,
+            "`properties`",
+        ),
         (&as_is, r#"{"type": "compare"}"#, "`compare`"),
         (&as_is, r#"{"type": "versus"}"#, "versus"),
         (&as_is, r#"{"properties": ["price"]}"#, "`properties`"),
@@ -1955,6 +1982,7 @@ async fn test_put_refuses_what_cannot_become_a_tracker() {
         let (status, text) = answer(&state, auth_put_json("tok", "/research/models", body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {text}");
         assert!(text.contains(wanted), "{body}: {text}");
+        assert!(!text.contains("/research update"), "{body}: {text}");
         assert_eq!(&std::fs::read_to_string(&report).unwrap(), file);
     }
     finished_report(&root, None);
@@ -1971,4 +1999,84 @@ async fn test_put_refuses_what_cannot_become_a_tracker() {
     let (status, text) = answer(&state, auth_put_json("tok", "/research/models", track)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{text}");
     assert!(searches.lock().unwrap().is_empty());
+}
+
+/// A tracker keeps its list, so `properties` for one is refused and not dropped.
+#[tokio::test]
+async fn test_put_refuses_properties_for_a_tracker() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, searches) = stub_state(&root, true);
+    finished_report(&root, Some("/research create models topic --type track"));
+    let report = root.join("models/RESEARCH-2026-12-01.md");
+    let text = std::fs::read_to_string(&report).unwrap();
+    std::fs::write(&report, text.replacen("\n---\n", "\ntype: track\n---\n", 1)).unwrap();
+    let body = r#"{"type": "track", "properties": ["context size"]}"#;
+    let (status, text) = answer(&state, auth_put_json("tok", "/research/models", body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(
+        text.contains("`properties`") && text.contains("settled"),
+        "{text}"
+    );
+    assert!(searches.lock().unwrap().is_empty());
+    assert!(state.research_runs.lock().await.is_empty());
+}
+
+/// The item's own type asks for no change. Without a type the other fields are
+/// ignored, as they always were.
+#[tokio::test]
+async fn test_put_with_the_own_type_is_a_plain_update() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, _) = stub_state(&root, true);
+    finished_report(&root, Some(REPORT_LINE));
+    for body in [
+        r#"{"type": "report"}"#,
+        r#"{"name": "models", "topic": "other", "type": "report"}"#,
+        r#"{"depth": "deep"}"#,
+    ] {
+        let (status, text) = answer(&state, auth_put_json("tok", "/research/models", body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}: {text}");
+        let events = run_events(&state, "models").await;
+        assert_eq!(events.last().unwrap()["outcome"], "complete", "{body}");
+        assert_eq!(shown(&state, "models").await["item"]["type"], "report");
+        assert_eq!(recorded(&root, "models").await, REPORT_LINE);
+    }
+}
+
+/// A client that goes away while its run is being prepared does not leave the
+/// name in progress for ever.
+#[tokio::test]
+async fn test_a_client_that_leaves_does_not_lock_the_name() {
+    for (method, path) in [
+        ("PUT", "/research/models"),
+        ("POST", "/research/models/continue"),
+    ] {
+        let root = crate::research_sandbox::isolated_research_root();
+        let (state, _) = stub_state(&root, true);
+        finished_report(&root, Some(REPORT_LINE));
+        let request = || {
+            if method == "PUT" {
+                auth_put("tok", path)
+            } else {
+                auth_post("tok", path, "")
+            }
+        };
+        // The configuration is read once the run is registered.
+        let held = state.config.write().await;
+        let leaves = answer(&state, request());
+        let patience = std::time::Duration::from_secs(1);
+        assert!(tokio::time::timeout(patience, leaves).await.is_err());
+        assert!(state.research_runs.lock().await.contains_key("models"));
+        drop(held);
+
+        let free = async {
+            while state.research_runs.lock().await.contains_key("models") {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let wait = std::time::Duration::from_secs(20);
+        let freed = tokio::time::timeout(wait, free).await;
+        assert!(freed.is_ok(), "{method}: the name stays locked");
+        let (status, text) = answer(&state, request()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{method}: {text}");
+    }
 }

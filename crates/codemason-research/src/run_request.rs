@@ -17,7 +17,8 @@ use thiserror::Error;
 use crate::cli::{TrackFrom, quote_recorded_value};
 use crate::item::ResearchItem;
 use crate::recipe::{
-    RecipeOptions, ResearchKind, compare_plan, report_plan, track_plan, type_change_refusal,
+    RecipeOptions, ResearchKind, compare_plan, given_report_flags, report_plan, track_plan,
+    type_change_refusal,
 };
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::session::{
@@ -182,8 +183,9 @@ pub struct ResearchRunRequest {
     /// Collection settings dropped because only a report takes them, by flag
     /// name; filled by [`crate::collection::apply_to_request`].
     pub ignored_settings: Vec<String>,
-    /// Options of the report dropped because a tracker does not take them, by
-    /// flag name; filled by [`Self::for_update`].
+    /// Options that an update does not use, by flag name; filled by
+    /// [`Self::for_update`]. Those of a report that becomes a tracker, or
+    /// `--property` when the item is a tracker already and keeps its list.
     pub dropped_options: Vec<String>,
 }
 
@@ -257,7 +259,8 @@ impl ResearchRunRequest {
     /// that command as a tracker with `--type track`.
     ///
     /// Call it with the item as it is on disk while its run claim is held. A
-    /// tracker is updated as usual, whatever `track` holds.
+    /// tracker is updated as usual, whatever `track` holds: its list is settled, so
+    /// properties given for it are only named in [`Self::dropped_options`].
     ///
     /// # Arguments
     /// * `root` - the research root.
@@ -272,32 +275,35 @@ impl ResearchRunRequest {
         root: &Path,
         item: &ResearchItem,
         track: Option<&TrackFrom>,
-    ) -> std::result::Result<Self, String> {
+    ) -> std::result::Result<Self, UpdateRefusal> {
         let name = item.name.as_str();
+        let unused = track
+            .is_some_and(|track| item.kind == ResearchKind::Track && !track.properties.is_empty());
         // An update of a tracker, with nothing to turn into one.
         let track = track.filter(|_| item.kind != ResearchKind::Track);
         if track.is_some() {
             if let Some(refusal) = type_change_refusal(item.kind, ResearchKind::Track, name) {
-                return Err(refusal);
+                return Err(UpdateRefusal::TypeStays(refusal));
             }
             match item.status {
                 ResearchStatus::Complete | ResearchStatus::Archived => {}
                 ResearchStatus::Draft | ResearchStatus::InProgress => {
-                    return Err(format!(
-                        "the report of research/{name} is not finished: run \
-                         `/research update {name}` first, and then turn it into a tracker"
-                    ));
+                    return Err(UpdateRefusal::NotFinished(name.to_string()));
                 }
             }
         }
-        let recorded = item.invocation.as_deref().ok_or_else(|| {
-            format!(
-                "research/{name} has no invocation recorded in its frontmatter; only runs \
-                 created with an invocation-aware front-end can be replayed"
-            )
-        })?;
-        let mut req = Self::from_invocation(recorded)
-            .map_err(|e| format!("cannot replay research/{name}: {e}"))?;
+        let recorded = item
+            .invocation
+            .as_deref()
+            .ok_or_else(|| UpdateRefusal::NoCommand(name.to_string()))?;
+        let mut req =
+            Self::from_invocation(recorded).map_err(|source| UpdateRefusal::Unreadable {
+                name: name.to_string(),
+                source,
+            })?;
+        if unused {
+            req.dropped_options = vec![PROPERTY_FLAG.to_string()];
+        }
         req.name = name.to_string();
         req.title = Some(item.title.clone());
         if let Some(track) = track {
@@ -318,33 +324,27 @@ impl ResearchRunRequest {
     /// that `--type compare` and `--type track` refuse (spec section 11).
     #[must_use]
     pub fn report_only_flags(&self) -> Vec<&'static str> {
-        [
-            ("--mode", self.mode.is_some()),
-            ("--tier", self.tier.is_some()),
-            ("--format", self.output_format.is_some()),
-            ("--iterations", self.iterations.is_some()),
-            ("--chapter-count", self.chapter_count.is_some()),
-            ("--template", self.template.is_some()),
-            ("--brief", self.brief.is_some()),
-            ("--review-plan", self.review_plan),
-            ("--clarify", self.clarify == Some(true)),
-            ("--max-queries", self.max_queries.is_some()),
-            ("--max-findings", self.max_findings.is_some()),
-            ("--from-url", !self.from_urls.is_empty()),
-            ("--from-file", !self.from_files.is_empty()),
-            ("--use-local", self.use_local),
-            ("--use-specs", self.use_specs),
-            ("--sources-dir", self.sources_dir.is_some()),
-            ("--max-local-sources", self.max_local_sources.is_some()),
-            ("--local-concurrently", self.local_concurrency.is_some()),
-            (
-                "--local-phase-timeout-secs",
-                self.local_phase_timeout_secs.is_some(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(flag, given)| given.then_some(flag))
-        .collect()
+        given_report_flags([
+            self.mode.is_some(),
+            self.tier.is_some(),
+            self.output_format.is_some(),
+            self.iterations.is_some(),
+            self.chapter_count.is_some(),
+            self.template.is_some(),
+            self.brief.is_some(),
+            self.review_plan,
+            self.clarify == Some(true),
+            self.max_queries.is_some(),
+            self.max_findings.is_some(),
+            !self.from_urls.is_empty(),
+            !self.from_files.is_empty(),
+            self.use_local,
+            self.use_specs,
+            self.sources_dir.is_some(),
+            self.max_local_sources.is_some(),
+            self.local_concurrency.is_some(),
+            self.local_phase_timeout_secs.is_some(),
+        ])
     }
 
     /// This report's request as one for a tracker on the same topic, with a
@@ -694,6 +694,44 @@ impl ResearchRunRequest {
                 "a non-create research command".to_string(),
             )),
         }
+    }
+}
+
+/// The option that a tracker, whose list is settled, does not use.
+pub(crate) const PROPERTY_FLAG: &str = "--property";
+
+/// Why [`ResearchRunRequest::for_update`] refuses an item, in the words of the
+/// typed command. Another front end can match on it to use its own.
+#[derive(Debug, Error)]
+pub enum UpdateRefusal {
+    /// The item cannot get the type asked for.
+    #[error("{0}")]
+    TypeStays(String),
+    /// The report of the item named is not finished, so it cannot become a tracker.
+    #[error(
+        "the report of research/{0} is not finished: run `/research update {0}` first, and \
+         then turn it into a tracker"
+    )]
+    NotFinished(String),
+    /// The item named has no recorded command.
+    #[error(
+        "research/{0} has no invocation recorded in its frontmatter; only runs created with \
+         an invocation-aware front-end can be replayed"
+    )]
+    NoCommand(String),
+    /// The recorded command cannot be read.
+    #[error("cannot replay research/{name}: {source}")]
+    Unreadable {
+        /// The item.
+        name: String,
+        /// Why.
+        source: InvocationParseError,
+    },
+}
+
+impl From<UpdateRefusal> for String {
+    fn from(refusal: UpdateRefusal) -> Self {
+        refusal.to_string()
     }
 }
 

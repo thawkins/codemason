@@ -71,6 +71,21 @@ fn test_every_report_only_flag_is_refused() {
     }
 }
 
+/// The command line and a request name the same options, so that no front end
+/// lets one through.
+#[test]
+fn test_a_request_names_the_report_only_flags_the_command_line_does() {
+    for flag in REPORT_ONLY {
+        let name = flag.split(' ').next().unwrap_or_default();
+        let given = request(&format!("create s topic {flag}")).report_only_flags();
+        assert_eq!(given, [name]);
+    }
+    let all = REPORT_ONLY.join(" ");
+    let given = request(&format!("create s topic {all}")).report_only_flags();
+    let refused = invalid(&format!("create s topic --type track {all}"));
+    assert!(refused.contains(&given.join("`, `")), "{refused}");
+}
+
 #[test]
 fn test_report_still_takes_every_report_only_flag() {
     for flag in REPORT_ONLY {
