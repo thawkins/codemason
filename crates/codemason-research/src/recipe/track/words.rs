@@ -193,7 +193,8 @@ pub(super) async fn both_hold(
          detail or another part of it, such as \"March 2027\" and \"31 March 2027\", or \"free for \
          low incomes, a loan for others\" and \"open to all households\". Leave out a line where \
          something changed, so that the earlier value is wrong now, such as \"open\" and \
-         \"closed\", or \"7,500\" and \"9,000\" for the same thing.\n\
+         \"closed\", or \"7,500\" and \"9,000\" for the same thing. When in doubt, leave the line \
+         out.\n\
          Reply with a JSON list of numbers, or [] when there is none.\n\nThe values:\n{}",
         fenced(&listed.join("\n")),
     );

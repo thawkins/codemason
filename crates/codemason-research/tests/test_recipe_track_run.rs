@@ -1102,6 +1102,11 @@ async fn test_values_without_a_number_in_common_stay_a_change() {
         ("March 2027", "31 March 2027", 0),
         ("free for some, others get a loan", "available to all", 0),
         ("free", "20 USD", 0),
+        ("7.5k", "7,500", 0),
+        ("5 million", "5,000,000", 0),
+        ("26 thousand", "26,000 GBP", 0),
+        ("1 April", "01 April", 0),
+        ("7.5k", "9,000", 1),
     ] {
         let (_, headline) = both_hold(before, after).await;
         let wanted = format!("0 added, {changed} changed, 0 removed, 0 not confirmed");
@@ -1113,7 +1118,12 @@ async fn test_values_without_a_number_in_common_stay_a_change() {
 async fn test_the_meaning_check_asks_whether_both_values_can_hold() {
     let (tracker, _) = both_hold("March 2027", "31 March 2027").await;
     let ask = &tracker.model.asks(SAME)[0];
-    for part in ["can both be true", "more detail", "another part"] {
+    for part in [
+        "can both be true",
+        "more detail",
+        "another part",
+        "in doubt",
+    ] {
         assert!(ask.contains(part), "{part} is missing: {ask}");
     }
 }
