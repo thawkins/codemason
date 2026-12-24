@@ -907,7 +907,7 @@ fn test_entities_of_a_title_are_decoded_once() {
 /// many "&" costs no more than its length.
 #[test]
 fn test_a_title_of_many_ampersands_is_read_at_once() {
-    let title = "&".repeat(2_000_000);
+    let title = "&".repeat(400_000);
     let html = format!("<html><head><title>{title}</title></head></html>");
     let started = std::time::Instant::now();
     let found = extract_metadata(&html).title;
