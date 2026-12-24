@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Dates;
 use super::snapshot::Edition;
-use crate::recipe::evidence::{Evidence, same_value};
+use crate::recipe::evidence::{Evidence, same_value, visible};
 
 /// The most pages kept in [`TrackItem::evidence`], and the most entries in
 /// [`TrackItem::overruled_endings`], [`Ending::undated`] and each list of
@@ -222,7 +222,7 @@ pub(super) fn other_version(one: &str, other: &str) -> bool {
 /// onto its front and the rest: "o3" is `("o", "3")`, "4o" is `("", "4o")`. A
 /// date written `YYYY-MM-DD` is one token, without a full stop next to it.
 fn versions(title: &str) -> Vec<(String, String)> {
-    let title = title.to_lowercase();
+    let title = visible(title).to_lowercase();
     let mut tokens = Vec::new();
     let mut add = |word: &str| {
         let word = word.trim_matches('.');
@@ -261,6 +261,20 @@ fn is_date(year: &str, month: &str, day: &str) -> bool {
 }
 
 impl TrackItem {
+    /// Take the characters that nobody sees out of its title and the names of its
+    /// details, as names are cleaned today. An older run saved them.
+    pub(super) fn clean_names(&mut self) {
+        fn cleaned<T>(by_name: &mut BTreeMap<String, T>) {
+            let named = std::mem::take(by_name).into_iter();
+            by_name.extend(named.map(|(name, value)| (visible(&name), value)));
+        }
+        self.title = visible(&self.title);
+        cleaned(&mut self.details);
+        cleaned(&mut self.detail_dates);
+        cleaned(&mut self.detail_floors);
+        cleaned(&mut self.replaced_values);
+    }
+
     /// Whether `title` is of another version than this item: than its title, or
     /// than one of the wordings its pages have for it. So an "Opus" that a page
     /// calls "Opus 5.6" does not take "Opus 6" as well.

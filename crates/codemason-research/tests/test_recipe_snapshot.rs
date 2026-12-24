@@ -5,8 +5,8 @@ use std::path::Path;
 
 use codemason_research::ResearchName;
 use codemason_research::recipe::track::{
-    Edition, Found, Matched, SNAPSHOT_VERSION, Snapshot, compare, newest_snapshot, next_edition,
-    save_snapshot, snapshot_path,
+    Edition, Found, Matched, SNAPSHOT_VERSION, Snapshot, compare, match_items, newest_snapshot,
+    next_edition, save_snapshot, snapshot_path,
 };
 use codemason_research::recipe::{Evidence, RecipeError};
 
@@ -253,6 +253,51 @@ async fn test_snapshot_edited_by_hand_is_read() {
         edition("2026-12-23"),
     );
     assert_eq!(next.items.len(), 2);
+}
+
+/// A snapshot from before invisible characters were dropped has them in its
+/// names. The same page and the same details are no news for it.
+#[tokio::test]
+async fn test_snapshot_with_invisible_marks_has_the_same_items() {
+    const OLD: &str = "\u{202a}GPT-\u{200b}X\u{202c}";
+    let text = json(|json| {
+        let item = json["items"][0].as_object_mut().unwrap();
+        item["title"] = OLD.into();
+        for field in [
+            "details",
+            "detail_dates",
+            "detail_floors",
+            "replaced_values",
+        ] {
+            let map = item[field].as_object_mut().unwrap();
+            let marked = std::mem::take(map).into_iter();
+            map.extend(marked.map(|(name, value)| (format!("\u{200e}{name}"), value)));
+        }
+        item["details"]["\u{200e}price"]["value"] = "\u{200e}GPT-X".into();
+    });
+    let tmp = crate::test_temp_dir().unwrap();
+    write_raw(tmp.path(), "SNAPSHOT-2026-12-22.json", &text);
+    let read = newest_snapshot(tmp.path(), &name()).await.unwrap().unwrap();
+    let evidence = read.items[0].evidence[0].clone();
+    let again = Found {
+        title: "GPT-X".into(),
+        matches: None,
+        details: BTreeMap::from([("price".into(), evidence.clone())]),
+        ended: false,
+        evidence,
+    };
+    let matched = match_items(&read.items, vec![again]);
+    assert_eq!(matched.known.len(), 1, "{matched:?}");
+    let next = edition("2026-12-23");
+    let (next, changes) = compare(&read, matched, BTreeMap::new(), 30, next);
+    assert!(
+        changes.added.is_empty() && changes.changed.is_empty(),
+        "{changes:?}"
+    );
+    let item = &next.items[0];
+    assert_eq!(item.title, "GPT-X");
+    assert_eq!(item.details.keys().collect::<Vec<_>>(), ["price"]);
+    assert_eq!(item.detail_floors.len(), 1, "{item:?}");
 }
 
 #[tokio::test]

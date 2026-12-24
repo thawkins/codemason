@@ -27,8 +27,23 @@ pub const NAME_CHARS: usize = 80;
 /// have the same limit.
 pub const VALUE_CHARS: usize = 200;
 
-/// What `document::neutralise_fenced_body` breaks a run of backticks with.
-const ZERO_WIDTH_SPACE: char = '\u{200B}';
+/// Whether nobody sees `c` in a text: a mark that turns or joins the text
+/// around it, or has no width, such as the zero-width space that
+/// `document::neutralise_fenced_body` puts after a backtick.
+///
+/// The joiner U+200D is one of them. An emoji made of several is then shown as
+/// those, and a few letters of Indic scripts stand apart. To keep it would let two
+/// names look the same and not be.
+pub(crate) const fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// `text` without the characters that nobody sees ([`is_invisible`]). What was
+/// saved before names were cleaned of them is compared in this form too.
+pub(crate) fn visible(text: &str) -> String {
+    text.replace(is_invisible, "")
+}
 
 /// A value and the words on a page that support it.
 ///
@@ -41,8 +56,9 @@ pub struct Evidence {
     /// The value, cleaned with [`clean_value`]: render it as it is.
     pub value: String,
     /// The supporting words as they are in the page, on one line and cut to
-    /// [`VALUE_CHARS`]. It has no zero-width spaces, which a captured body has
-    /// after each backtick: leave them out of the body to find it there again.
+    /// [`VALUE_CHARS`]. It has no invisible characters, such as the zero-width
+    /// space that a captured body has after each backtick: leave them out of the
+    /// body to find it there again.
     /// Not escaped: write [`Evidence::quote_inline`] into Markdown.
     pub quote: String,
     /// The page's URL, exactly as captured.
@@ -71,9 +87,10 @@ impl Evidence {
         let body = source.body()?;
         let value = clean_value(value);
         // The gatherer and `fenced_page` each put a zero-width space after a
-        // backtick. The model may copy them or not, so neither side counts them.
-        let quote = quote.replace(ZERO_WIDTH_SPACE, "");
-        if value.is_empty() || !quote_found(&quote, &body.replace(ZERO_WIDTH_SPACE, "")) {
+        // backtick, and a page can have more of the kind. The model may copy them
+        // or not, so neither side counts them.
+        let quote = visible(quote);
+        if value.is_empty() || !quote_found(&quote, &visible(body)) {
             return None;
         }
         let quote = one_line(quote.trim_matches(|c: char| c == '"' || c.is_whitespace()));
@@ -119,8 +136,9 @@ pub(crate) fn clean_text(text: &str) -> String {
 }
 
 /// `text` on one line: each run of whitespace is one space, and control
-/// characters are gone.
+/// characters and those that nobody sees are gone.
 fn one_line(text: &str) -> String {
+    let text = visible(text);
     let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     line.retain(|c| !c.is_control());
     line
@@ -177,7 +195,7 @@ pub fn site_of(url: &str) -> String {
 }
 
 /// Whether two values say the same: they differ at most in case, spacing,
-/// punctuation at the end and the grouping of thousands ([`join_thousands`]).
+/// characters that nobody sees, punctuation at the end and the grouping of thousands ([`join_thousands`]).
 /// Any other space between two digits stays, so that "5 1/2" is not "51/2".
 /// Nothing else is levelled, and units are not converted: "1 m" is not
 /// "100 cm". Two blank values do not match.
@@ -188,8 +206,10 @@ pub(crate) fn same_value(a: &str, b: &str) -> bool {
 
 /// `value` as [`same_value`] compares it.
 fn compared(value: &str) -> String {
-    // This also makes a no-break space an ordinary one.
-    let line = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A value saved by an older run can have invisible characters. This also makes
+    // a no-break space an ordinary one.
+    let line = visible(value);
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = String::new();
     for word in join_thousands(&line.to_lowercase()).split(' ') {
         let after_digit = out.ends_with(|c: char| c.is_ascii_digit());

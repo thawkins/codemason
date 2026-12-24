@@ -31,6 +31,7 @@ pub mod run;
 pub mod score;
 pub mod understand;
 
+use crate::recipe::evidence::{clean_name, is_invisible, visible};
 pub use crate::recipe::web::{
     OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE,
 };
@@ -61,7 +62,7 @@ pub use understand::{Brief, propose_properties, understand};
 pub fn name_key(name: &str) -> String {
     let key: String = key_chars(name).map(|c| c.key).collect();
     if key.is_empty() {
-        name.to_lowercase().split_whitespace().collect()
+        visible(name).to_lowercase().split_whitespace().collect()
     } else {
         key
     }
@@ -130,7 +131,7 @@ fn name_spans(text: &str, name: &str) -> Vec<std::ops::Range<usize>> {
 /// after it: the "5" of "5.1".
 fn goes_on_as_a_number(text: &str, end: usize) -> bool {
     let (before, after) = text.split_at(end);
-    let mut after = after.chars();
+    let mut after = after.chars().filter(|c| !is_invisible(*c));
     before.ends_with(|c: char| c.is_ascii_digit())
         && after.next() == Some('.')
         && after.next().is_some_and(|c| c.is_ascii_digit())
@@ -220,7 +221,8 @@ fn key_chars(text: &str) -> impl Iterator<Item = KeyChar> + '_ {
     text.char_indices().flat_map(move |(at, written)| {
         let counts = written.is_alphanumeric() || matches!(written, '+' | '#');
         let word_start = counts && starts;
-        starts = !counts;
+        // One that nobody sees ends no word.
+        starts = !counts && (starts || !is_invisible(written));
         written
             .to_lowercase()
             .filter(move |_| counts)
@@ -241,7 +243,7 @@ pub fn distinct_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<St
     let mut seen = std::collections::HashSet::new();
     names
         .into_iter()
-        .map(|name| crate::recipe::evidence::clean_name(name))
+        .map(|name| clean_name(name))
         .filter(|name| !name.is_empty() && seen.insert(name_key(name)))
         .collect()
 }

@@ -217,6 +217,12 @@ fn test_names_match_ignoring_case_spacing_and_punctuation() {
     assert_ne!(name_key("C#"), name_key("C++"));
     assert_ne!(name_key("!!!"), name_key("???"));
     assert_eq!(name_key(" "), "");
+    assert_eq!(name_key("\u{202e}!!!\u{200b}"), name_key("!!!"));
+    assert_eq!(name_key("\u{200b}"), "");
+    // A mark that nobody sees does not end a word or a number.
+    assert!(!names_in("They went gol\u{200b}fing", "Gol"));
+    assert!(!names_in("GPT-5\u{2060}.1 is out", "GPT-5"));
+    assert!(names_in("A \u{202a}GPT-5\u{202c}.", "GPT-5"));
 }
 
 #[test]

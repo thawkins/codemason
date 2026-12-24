@@ -332,7 +332,9 @@ pub async fn newest_snapshot(
             header.version
         )));
     }
-    let snapshot: Snapshot = serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))?;
+    let mut snapshot: Snapshot =
+        serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))?;
+    snapshot.items.iter_mut().for_each(TrackItem::clean_names);
     Ok(Some(Snapshot {
         edition,
         ..snapshot

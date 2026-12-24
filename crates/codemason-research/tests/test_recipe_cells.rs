@@ -875,3 +875,25 @@ async fn test_a_line_break_in_the_page_does_not_group_digits() {
         Vec::<String>::new()
     );
 }
+
+/// The page is read as the quote is: without the characters that nobody sees.
+#[tokio::test]
+async fn test_a_quote_from_a_page_with_invisible_marks_is_found() {
+    let body = "The \u{202a}Ford\u{200e} Puma\u{202c} has a 456\u{200f} litre boot.";
+    let reply = json!([answer(0, "456 litre", "Ford Puma has a 456 litre boot")]);
+    let model = Scripted::replying(reply).recipe();
+    let found = extract_page(&model, "Ford Puma", &[], &[property("boot")], &page(body))
+        .await
+        .unwrap();
+    let found = found[0].as_ref().expect("the quote is on the page");
+    assert_eq!(found.quote, "Ford Puma has a 456 litre boot");
+}
+
+/// A saved comparison can have values from before such characters were dropped.
+#[test]
+fn test_values_that_differ_in_invisible_marks_agree() {
+    let mut old = ev("456 L", "https://a.com/1");
+    old.value = "\u{202a}456\u{200b} L\u{202c}".into();
+    let cell = settle(vec![old, ev("456 L", "https://b.com/1")]);
+    assert_eq!(cell.state, CellState::Agreed);
+}

@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::{name_key, named_in, names_in, without_names};
 use crate::extract::SOURCE_CHARS;
 use crate::recipe::evidence::{
-    Evidence, clean_name, clean_value, fenced, fenced_page, join_thousands, same_value,
+    Evidence, clean_name, clean_value, fenced, fenced_page, join_thousands, same_value, visible,
 };
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::Property;
@@ -365,12 +365,12 @@ impl<'a> Names<'a> {
     }
 }
 
-/// `text` as a quote has it, but with its line breaks kept: without zero-width
-/// spaces and control characters, each run of whitespace one space, or one
+/// `text` as a quote has it, but with its line breaks kept: without invisible
+/// and control characters, each run of whitespace one space, or one
 /// newline where it holds a line break.
 fn flat(text: &str) -> String {
     let line_break = |c| matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{2028}' | '\u{2029}');
-    let text = text.replace('\u{200B}', "");
+    let text = visible(text);
     let lines: Vec<String> = text
         .split(line_break)
         .map(|line| {
