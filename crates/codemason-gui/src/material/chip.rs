@@ -8,7 +8,8 @@
 //! `error_container` for a caution service) and a red cross while it is off,
 //! so it keeps one width in both states.
 //! [`chip_dense`] draws the same chip at the M3 density of
-//! [`DENSE_HEIGHT`], for rows as tight as the status bar.
+//! [`DENSE_HEIGHT`], for rows as tight as the status bar, and
+//! [`focusable_chip_dense`] one that the keyboard reaches, for a dialog.
 //!
 //! Dependencies: `egui`, and this crate's palette and icons.
 
@@ -309,6 +310,49 @@ pub fn chip_dense_capped(
         Some(max_width),
         None,
     )
+}
+
+/// Draw a dense chip that takes the keyboard focus, for a dialog: [`chip_dense`]
+/// does not, because it is made for the rows beside the prompt. A label that would
+/// make it wider than `max_width` is cut with an ellipsis, and the pointer then
+/// shows the whole.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `kind` - assist, filter or status, with its state.
+/// * `label` - the chip's text, also its accessible name.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response; a filter chip's caller flips its state on a click.
+pub fn focusable_chip_dense(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: ChipKind,
+    label: &str,
+    max_width: f32,
+) -> Response {
+    let cut = chip_dense_width(ui, kind, None, label) > max_width;
+    let response = draw(
+        ui,
+        palette,
+        kind,
+        None,
+        label,
+        DENSE_HEIGHT,
+        DENSE_PADDING,
+        Sense::click(),
+        Some(max_width),
+        None,
+    );
+    if cut {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 /// The parts a chip's width is made of, beside its label.

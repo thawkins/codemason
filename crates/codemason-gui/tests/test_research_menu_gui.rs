@@ -3465,3 +3465,209 @@ fn test_a_narrow_table_is_sorted_by_a_column_it_has() {
     harness.run();
     assert_eq!(first(&harness), "a-first");
 }
+
+/// A tag can be a whole sentence. The message of an empty list has the start of it.
+#[test]
+fn test_a_long_tag_is_cut_in_the_message_of_an_empty_list() {
+    let scratch = Scratch::new("list-long-tag-message");
+    let long = "x".repeat(300);
+    tagged(&scratch, std::slice::from_ref(&long));
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    press(&mut harness, &long);
+    press(&mut harness, "Trackers");
+    let cut = "x".repeat(60);
+    harness.get_by_label(&format!("There are no trackers with the tag \"{cut}...\"."));
+}
+
+/// Nothing is looked up for a List that is closed.
+#[test]
+fn test_a_closed_list_does_not_look_for_running_items() {
+    let scratch = Scratch::new("list-closed-claims");
+    typed_item(&scratch, "a-report", "complete", RECORDED, &[]);
+    let root = scratch.dir.dir().join("research");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let held = codemason_research::run_claim::ItemRunClaim::try_claim(&root, "a-report");
+    let _held = held.expect("claim");
+    let claimed = |harness: &mut Harness<'static, Shell>| {
+        let app = harness.state_mut().app_mut();
+        app.rescan_research_list_after_runs();
+        app.research_claimed().to_vec()
+    };
+    open_list(&mut harness);
+    assert_eq!(claimed(&mut harness), ["a-report"]);
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert_eq!(claimed(&mut harness), Vec::<String>::new());
+    // It is found again with the List.
+    open_list(&mut harness);
+    assert_eq!(claimed(&mut harness), ["a-report"]);
+}
+
+/// Three reports and the collections `names`, of which the last has two of them.
+fn collected(scratch: &Scratch, names: &[String]) {
+    use codemason_research::collection::{Collection, save};
+    typed_item(scratch, "a-report", "complete", "", &[]);
+    let line = names.last().map(|name| format!("collection: {name}\n"));
+    let line = line.unwrap_or_default();
+    typed_item(scratch, "b-report", "complete", &line, &[]);
+    typed_item(scratch, "c-report", "complete", &line, &[]);
+    for name in names {
+        let name = name.clone();
+        let collection = Collection {
+            name,
+            ..Collection::default()
+        };
+        save(&scratch.dir.dir().join("research"), &collection).expect("collection");
+    }
+}
+
+/// However many collections there are, two rows stay in the smallest window, and
+/// each collection's chip can be reached with the keyboard.
+#[test]
+fn test_collections_leave_the_rows_their_room_in_the_smallest_window() {
+    use codemason_gui::dialogs::research_collections::{
+        ALL_RESEARCH, EDIT_COLLECTION, EDITOR_BACK, NEW_COLLECTION,
+    };
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 420.0));
+    let two_rows = |harness: &Harness<'static, Shell>, names: [&str; 2]| {
+        let places = names.map(|name| {
+            let button = format!("{MORE_LABEL} {name}");
+            harness.get_by_label(&button).rect()
+        });
+        assert!(
+            places.iter().all(|row| window.contains_rect(*row)),
+            "{names:?}: {places:?}"
+        );
+        places
+    };
+    let mut plain = None;
+    for count in [0, 10, 40] {
+        let names: Vec<String> = (10..10 + count).map(|n| format!("group-{n}")).collect();
+        let scratch = Scratch::new("list-many-collections");
+        collected(&scratch, &names);
+        let (_runtime, mut harness) = rig(scratch.dir.dir());
+        harness.set_size(window.size());
+        harness.run();
+        open_list(&mut harness);
+        let places = two_rows(&harness, ["a-report", "b-report"]);
+        assert_eq!(*plain.get_or_insert(places), places, "{count} collections");
+        let Some(last) = names.last() else {
+            continue;
+        };
+        let all = format!("{ALL_RESEARCH} (3)");
+        let mut chips = vec![all.clone()];
+        chips.extend(names.iter().map(|name| {
+            let items = if name == last { 2 } else { 0 };
+            format!("{name} ({items})")
+        }));
+        chips.extend([EDIT_COLLECTION, NEW_COLLECTION].map(String::from));
+        let among: Vec<&str> = chips.iter().map(String::as_str).collect();
+        let last = format!("{last} (2)");
+        tab_to(&mut harness, &last, false, &among);
+        harness.key_press(egui::Key::Space);
+        harness.run();
+        let every = ["a-report", "b-report", "c-report"];
+        assert_eq!(listed(&harness, &every), ["b-report", "c-report"]);
+        two_rows(&harness, ["b-report", "c-report"]);
+        // Its check mark makes it wider, and it is still wholly in view.
+        let chip = harness.ctx.memory(egui::Memory::focused).expect("a focus");
+        let chip = harness.ctx.read_response(chip).expect("it is drawn");
+        assert!(chip.interact_rect.contains_rect(chip.rect.shrink(1.0)));
+        // Edit is beside the chosen one, and the first is reached again.
+        tab_to(&mut harness, EDIT_COLLECTION, false, &among);
+        tab_to(&mut harness, &all, true, &among);
+        tab_to(&mut harness, EDIT_COLLECTION, false, &among);
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        harness.get_by_label(EDITOR_BACK);
+    }
+}
+
+/// A collection's name can be longer than the window. Its chip is cut, and keeps
+/// the whole name for a screen reader.
+#[test]
+fn test_a_long_collection_name_is_cut_in_its_chip() {
+    let scratch = Scratch::new("list-long-collection");
+    let long = format!("group-{}", "long".repeat(14));
+    collected(&scratch, std::slice::from_ref(&long));
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 420.0));
+    harness.run();
+    open_list(&mut harness);
+    let chip = harness.get_by_label(&format!("{long} (2)")).rect();
+    assert!(chip.width() <= 200.0, "{chip:?}");
+}
+
+/// Tab goes from row to row, also to those that were out of view, and each is
+/// brought into view. Shift+Tab goes back.
+#[test]
+fn test_tab_reaches_every_row_in_the_smallest_window() {
+    let scratch = Scratch::new("list-tab-rows");
+    let names: Vec<String> = (10..30).map(|n| format!("item-{n}")).collect();
+    for name in &names {
+        typed_item(&scratch, name, "complete", "", &[]);
+    }
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 420.0));
+    harness.run();
+    open_list(&mut harness);
+    press(&mut harness, "Sort by Title");
+    let buttons: Vec<String> = names
+        .iter()
+        .flat_map(|name| {
+            [
+                format!("{VIEW_LABEL} {name}"),
+                format!("{MORE_LABEL} {name}"),
+            ]
+        })
+        .collect();
+    let among: Vec<&str> = buttons.iter().map(String::as_str).collect();
+    // Each button is met in turn: none is skipped.
+    for label in &among {
+        tab_to(&mut harness, label, false, &[label]);
+    }
+    let (first, last) = (among[0], among[among.len() - 1]);
+    assert!(harness.query_by_label(first).is_none(), "it has scrolled");
+    for label in among.iter().rev().skip(1) {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        harness.run();
+        assert!(harness.get_by_label(label).is_focused(), "back to {label}");
+    }
+    assert!(harness.query_by_label(last).is_none(), "it has scrolled");
+}
+
+/// The Table tab's sources are reached the same way.
+#[test]
+fn test_tab_reaches_every_source_of_the_table_tab() {
+    let scratch = Scratch::new("view-table-tab-keys");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "table-run");
+    let rows: Vec<String> = (10..40)
+        .map(|n| {
+            format!(
+                r#"{{"source":{n},"title":"Page {n}","url":"https://a.example/{n}",
+                 "cells":[{{"value":"v{n}","quote":"","verified":true}}]}}"#
+            )
+        })
+        .collect();
+    let table = format!(
+        r#"{{"columns":[{{"name":"Speed","instruction":"How fast?"}}],"rows":[{}]}}"#,
+        rows.join(",")
+    );
+    let file = scratch.dir.dir().join("research/table-run/TABLE.json");
+    std::fs::write(file, table).expect("table");
+    open_long_report(&scratch, &runtime, &mut harness, "table-run");
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    press(&mut harness, "Table");
+    let labels: Vec<String> = (10..40).map(|n| format!("[#{n}] Page {n}")).collect();
+    for label in &labels {
+        tab_to(&mut harness, label, false, &[label]);
+    }
+    for label in labels.iter().rev().skip(1) {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        harness.run();
+        assert!(harness.get_by_label(label).is_focused(), "back to {label}");
+    }
+}

@@ -237,3 +237,59 @@ fn test_picture_list_with_many_tags() {
         press(harness, "weekly");
     });
 }
+
+/// Press Tab until what is labelled `label` has the focus.
+fn tab_to(harness: &mut Harness<'static>, label: &str) {
+    for _ in 0..90 {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        if (harness.query_all_by_label(label)).any(|node| node.is_focused()) {
+            return;
+        }
+    }
+    panic!("Tab did not reach {label}");
+}
+
+#[test]
+fn test_picture_list_with_many_collections() {
+    use codemason_research::collection::{Collection, save};
+    let scratch = support::Scratch::new();
+    write_items(scratch.dir());
+    let long = "a-collection-with-a-name-longer-than-a-chip";
+    let names = "browsers cars energy games graphics hardware languages models music photos";
+    for name in std::iter::once(long).chain(names.split(' ')) {
+        let collection = Collection {
+            name: name.to_string(),
+            ..Collection::default()
+        };
+        save(&scratch.dir().join("research"), &collection).expect("collection");
+    }
+    let of_one = "status: complete\ncollection: energy\n";
+    item(
+        scratch.dir(),
+        "heat-pumps",
+        "Heat pumps",
+        "2026-12-23",
+        of_one,
+        None,
+    );
+    item(
+        scratch.dir(),
+        "solar",
+        "Solar panels",
+        "2026-12-12",
+        of_one,
+        None,
+    );
+    pictures_of(&scratch, "list-collections", |_| {});
+    pictures_of(&scratch, "list-collections-chosen", |harness| {
+        press(harness, "energy (2)");
+    });
+}
+
+#[test]
+fn test_picture_list_row_reached_by_tab() {
+    pictures("list-tab-row", |harness| {
+        tab_to(harness, &format!("{MORE_LABEL} browser-bugs"));
+    });
+}

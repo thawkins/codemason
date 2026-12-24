@@ -98,7 +98,7 @@ use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{SURFACE_PADDING, menu_frame, menu_item};
 use crate::material::segmented::segmented_buttons;
 use crate::material::table::{
-    HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
+    self, HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
 };
 use crate::material::text_field::{field_id, outlined_text_field};
 use crate::metrics::{space, text_size};
@@ -170,8 +170,8 @@ pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 /// The button that takes the filters off a list in which nothing is left.
 pub const CLEAR_FILTERS_LABEL: &str = "Clear filters";
 
-/// The widest chip of a tag, in points.
-const TAG_WIDTH: f32 = 160.0;
+/// The widest chip of a tag or a collection, in points.
+pub(super) const CHIP_WIDTH: f32 = 160.0;
 
 /// What a chip grows by when it is chosen, and a little more, in points.
 const CHECK_ROOM: f32 = 24.0;
@@ -708,19 +708,29 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                     egui::vec2(width, height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        if !wide
-                            && let Some(DrawerAction::New) =
-                                compact_drawer(ui, &palette, &collections, &rows, &mut filter)
-                        {
-                            ctx.data_mut(|d| {
-                                d.insert_temp(editor_id(), Some(CollectionDraft::default()));
-                            });
+                        let mut edit = false;
+                        if !wide {
+                            match compact_drawer(ui, &palette, &collections, &rows, &mut filter) {
+                                Some(DrawerAction::New) => ctx.data_mut(|d| {
+                                    d.insert_temp(editor_id(), Some(CollectionDraft::default()));
+                                }),
+                                Some(DrawerAction::Edit) => edit = true,
+                                None => {}
+                            }
                         }
                         ctx.data_mut(|d| d.insert_temp(collection_filter_id(), filter.clone()));
                         if let Some(name) = &filter {
                             if let Some(collection) = collections.iter().find(|c| &c.name == name)
-                                && button(ui, &palette, ButtonKind::Text, None, EDIT_COLLECTION)
-                                    .clicked()
+                                && (edit
+                                    || wide
+                                        && button(
+                                            ui,
+                                            &palette,
+                                            ButtonKind::Text,
+                                            None,
+                                            EDIT_COLLECTION,
+                                        )
+                                        .clicked())
                             {
                                 ctx.data_mut(|d| {
                                     d.insert_temp(
@@ -755,7 +765,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                             );
                         });
                         ui.add_space(space::SM);
-                        chip_line(ui, |ui| {
+                        chip_line(ui, "codemason_research_list_chips", |ui| {
                             type_chips(ui, &palette, &mut types);
                             let kind = ChipKind::Filter {
                                 selected: show_archived,
@@ -1084,14 +1094,14 @@ fn confirm(
 
 /// Draw `chips` on one line, and the space below them. When they are wider than the
 /// dialog the line scrolls sideways, with its bar in that space, so the table below
-/// has the same room whatever the number of chips.
-fn chip_line(ui: &mut egui::Ui, chips: impl FnOnce(&mut egui::Ui)) {
+/// has the same room whatever the number of chips. `id_salt` is the line's own.
+pub(super) fn chip_line(ui: &mut egui::Ui, id_salt: &str, chips: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
         // An ordinary wheel moves the line too.
         ui.style_mut().always_scroll_the_only_direction = true;
         ui.spacing_mut().scroll.dormant_handle_opacity = DORMANT_BAR;
         egui::ScrollArea::horizontal()
-            .id_salt("codemason_research_list_chips")
+            .id_salt(id_salt)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
@@ -1114,7 +1124,7 @@ fn follow_focus(widget: &egui::Response) -> &egui::Response {
 
 /// Scroll to `chip` when the keyboard moves to it or it is chosen, with room for the
 /// check mark that makes it wider from the next frame on.
-fn follow_chip(chip: &egui::Response) -> &egui::Response {
+pub(super) fn follow_chip(chip: &egui::Response) -> &egui::Response {
     if chip.gained_focus() || chip.clicked() {
         let mut wider = chip.clone();
         wider.rect.max.x += CHECK_ROOM;
@@ -1147,8 +1157,13 @@ fn why_empty(
     query: &str,
     archived: usize,
 ) -> String {
-    /// The most of the searched text that is repeated, in characters.
-    const QUERY: usize = 60;
+    /// The most of the searched text and of the tag that is repeated, in characters.
+    const REPEATED: usize = 60;
+    let cut = |text: &str| {
+        let start: String = text.chars().take(REPEATED).collect();
+        let dots = if start.len() < text.len() { "..." } else { "" };
+        format!("{start}{dots}")
+    };
     let chosen = TYPE_CHIPS.iter().filter(|(kind, _)| types.contains(kind));
     let chosen: Vec<String> = chosen.map(|(_, label)| label.to_lowercase()).collect();
     let mut what = match chosen.as_slice() {
@@ -1160,16 +1175,15 @@ fn why_empty(
         what.push_str(&format!(" in the collection \"{name}\""));
     }
     if let Some(tag) = tag {
-        what.push_str(&format!(" with the tag \"{}\"", shown_tag(tag)));
+        what.push_str(&format!(" with the tag \"{}\"", cut(&shown_tag(tag))));
     }
     let query = query.trim();
     let mut why = if !query.is_empty() {
-        let cut: String = query.chars().take(QUERY).collect();
-        let dots = if cut.len() < query.len() { "..." } else { "" };
+        let query = cut(query);
         if archived == 0 {
-            format!("No {what} match \"{cut}{dots}\".")
+            format!("No {what} match \"{query}\".")
         } else {
-            format!("No {what} matching \"{cut}{dots}\" are shown.")
+            format!("No {what} matching \"{query}\" are shown.")
         }
     } else if what == "items" {
         return format!("Every item is archived. Turn on {SHOW_ARCHIVED_LABEL} to see them.");
@@ -1221,7 +1235,7 @@ fn tag_chips(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) {
     tags.dedup();
     for tag in tags {
         let on = chosen.as_deref() == Some(tag);
-        let chip = filter_chip_capped(ui, palette, on, &shown_tag(tag), TAG_WIDTH);
+        let chip = filter_chip_capped(ui, palette, on, &shown_tag(tag), CHIP_WIDTH);
         if follow_chip(&chip).clicked() {
             let next = (!on).then(|| tag.to_string());
             ui.ctx().data_mut(|d| d.insert_temp(tag_filter_id(), next));
@@ -1409,6 +1423,7 @@ fn item_row(
                 let view = ui
                     .add_enabled_ui(readable, |ui| named(ui, palette, VIEW_LABEL, &row.name))
                     .inner;
+                table::follow_focus(ui, &view);
                 if view.clicked() {
                     chosen = Some(ResearchAction {
                         kind: ResearchActionKind::View,
@@ -1473,6 +1488,7 @@ fn row_menu(
         &label,
         None,
     );
+    table::follow_focus(ui, &response);
     let running = row.status == STATUS_RUNNING;
     let mut entries: Vec<(String, ResearchActionKind)> = Vec::new();
     if let Some(deck) = &row.deck {

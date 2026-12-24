@@ -29,7 +29,7 @@ use crate::material::button::{ButtonKind, button};
 use crate::material::chip::{ChipKind, chip_dense};
 use crate::material::feedback::{card_tooltip, error_banner, linear_progress};
 use crate::material::table::{
-    TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
+    TableColumn, TableSort, column_widths, follow_focus, table_header, table_row, table_rows,
 };
 use crate::material::text_field::outlined_text_field;
 use crate::metrics::space;
@@ -336,8 +336,9 @@ fn cell(
 ) -> Option<TabAction> {
     let Some(index) = column.checked_sub(1) else {
         let label = format!("[#{}] {}", row.source, row.title);
-        let clicked = button(ui, palette, ButtonKind::Text, None, &label).clicked();
-        return clicked.then_some(TabAction::ShowSource(row.source));
+        let source = button(ui, palette, ButtonKind::Text, None, &label);
+        follow_focus(ui, &source);
+        return (source.clicked()).then_some(TabAction::ShowSource(row.source));
     };
     let value = row.cells.get(index).cloned().unwrap_or_default();
     let unverified = !value.value.is_empty() && !value.verified;
