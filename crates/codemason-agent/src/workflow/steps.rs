@@ -338,7 +338,7 @@ async fn dispatch_command(
     // Applies the container backend of the session's project, if it has one.
     let config = processor
         .session_config_for(&processor.load_config_cached(), session_id)
-        .await;
+        .await?;
     let input = json!({
         "command": command.as_str(),
         "timeout": timeout_secs.unwrap_or(COMMAND_TIMEOUT_SECS),

@@ -15,6 +15,7 @@ use codemason_agent::project::worktree::{default_worktree_root, prune_worktrees}
 use codemason_agent::project::{Project, ProjectManager, parse_model_ref};
 use codemason_config::ExecutionBackendKind;
 
+use super::backend_panel::stored_backend;
 use super::helpers::{from_cmd, short_session_id};
 use super::state::App;
 use super::workflow_tab::TranscriptRequest;
@@ -37,8 +38,9 @@ this directory and register it |\n\
 | `/project model clear` | Remove the base model |\n\
 | `/project describe <text>` | Set the description shown after the name in the sidebar \
 (`clear` removes it) |\n\
-| `/project backend <local\\|podman\\|docker\\|remote>` | Set the execution backend new \
-sessions in the project use (`global` uses the global one; existing sessions keep theirs) |\n\
+| `/project backend <local\\|podman\\|docker\\|remote\\|id>` | Set the execution backend new \
+sessions in the project use, by kind or by the id of a `backends` entry (`global` uses the \
+global one; existing sessions keep theirs) |\n\
 | `/project refresh` | Re-read the remote and refresh pull/merge request counts |\n\
 | `/project prune` | Remove clean worktrees of archived sessions |\n\
 | `/project remove <name>` | Remove a project with no live sessions from the list \
@@ -50,6 +52,18 @@ to act on a listed project instead of the focused one. The sidebar's project men
 Start a session in a project with `/session new --project <name> [--branch <branch>]`. \
 With `--branch` the session gets its own git worktree at that branch. The project's \
 checkout must be inside the launch directory or a `dirs.allowed_roots` entry.";
+
+/// An execution backend a project can store, see
+/// [`App::project_backend_choices`].
+#[derive(Debug)]
+pub(crate) struct ProjectBackendChoice {
+    /// The stored value: a kind label or the id of a `backends` entry.
+    pub value: String,
+    /// The kind it runs on.
+    pub kind: ExecutionBackendKind,
+    /// Why it cannot run for the project; `None` when it can.
+    pub unavailable: Option<String>,
+}
 
 /// The outcome of creating a session with its own worktree in the
 /// background: the session, its project and the name it was given, or why it
@@ -707,7 +721,7 @@ impl App {
         }
     }
 
-    /// `/project backend [--project <id>] [<local|podman|docker|remote> |
+    /// `/project backend [--project <id>] [<local|podman|docker|remote|id> |
     /// global]`: the execution backend sessions created in the project from
     /// now on use. Existing sessions keep theirs.
     fn project_backend(&self, project: &Project, kind: &str) -> Result<String, String> {
@@ -743,38 +757,39 @@ impl App {
                 ))
             }
             label => {
-                let kind = ExecutionBackendKind::from_label(label).ok_or_else(|| {
-                    format!("unknown backend `{label}`: local, podman, docker, remote or global")
-                })?;
-                if let Some((_, Some(why))) = self
+                let choice = self
                     .project_backend_choices(&project.worktree)
                     .into_iter()
-                    .find(|(k, _)| *k == kind)
-                {
-                    return Err(format!("{} cannot run here: {why}", kind.as_str()));
+                    .find(|choice| choice.value.eq_ignore_ascii_case(label))
+                    .ok_or_else(|| {
+                        format!(
+                            "unknown backend `{label}`: local, podman, docker, remote, the id \
+                             of a `backends` entry, or global"
+                        )
+                    })?;
+                if let Some(why) = choice.unavailable {
+                    return Err(format!("{} cannot run here: {why}", choice.value));
                 }
                 manager
-                    .set_backend(&project.id, Some(kind))
+                    .set_backend(&project.id, Some(&choice.value))
                     .map_err(|e| e.to_string())?;
                 Ok(format!(
                     "New sessions in **{}** run tools on `{}`; existing sessions keep theirs.",
-                    project.name,
-                    kind.as_str()
+                    project.name, choice.value
                 ))
             }
         }
     }
 
-    /// Every execution backend kind, in `Properties` order, with the reason
-    /// it cannot run for a project at `dir` (`None`: it can). A kind is
-    /// checked as a session there would use it: that directory's
-    /// configuration, the descriptor for the kind, its runtime on `PATH`, a
-    /// remote's URL and key.
-    pub(crate) fn project_backend_choices(
-        &self,
-        dir: &Path,
-    ) -> Vec<(ExecutionBackendKind, Option<String>)> {
+    /// Every execution backend a project at `dir` can store, in `Properties`
+    /// order: each kind, followed by the `backends` entries of that kind that
+    /// an id selects, with the reason it cannot run (`None`: it can). A backend
+    /// is checked as a session there would use it: that directory's
+    /// configuration, the descriptor, its runtime on `PATH`, a remote's URL and
+    /// key.
+    pub(crate) fn project_backend_choices(&self, dir: &Path) -> Vec<ProjectBackendChoice> {
         let config = self.session_processor.load_config_for(dir);
+        let configured = codemason_agent::backend::BackendRegistry::from_config(&config, dir);
         [
             ExecutionBackendKind::Local,
             ExecutionBackendKind::Podman,
@@ -782,7 +797,7 @@ impl App {
             ExecutionBackendKind::Remote,
         ]
         .into_iter()
-        .map(|kind| {
+        .flat_map(|kind| {
             let registry = codemason_agent::backend::BackendRegistry::from_config(
                 &config.with_backend_kind(kind),
                 dir,
@@ -799,7 +814,28 @@ impl App {
                     .and_then(|e| e.detail().map(str::to_string))
                     .unwrap_or_else(|| "not configured".to_string())
             });
-            (kind, why)
+            let mut choices = vec![ProjectBackendChoice {
+                value: kind.as_str().to_string(),
+                kind,
+                unavailable: why,
+            }];
+            choices.extend(
+                configured
+                    .entries()
+                    .iter()
+                    .filter(|e| {
+                        e.kind() == kind
+                            && ExecutionBackendKind::from_label(e.id()).is_none()
+                            && stored_backend(&config, dir, e.id(), kind) == Some(e.id())
+                    })
+                    .map(|e| ProjectBackendChoice {
+                        value: e.id().to_string(),
+                        kind,
+                        unavailable: (!e.health().is_ok())
+                            .then(|| e.detail().unwrap_or("not reachable").to_string()),
+                    }),
+            );
+            choices
         })
         .collect()
     }

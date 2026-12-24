@@ -49,7 +49,7 @@ pub struct Script {
     /// Answer the first request with a tool call, so the agent takes a second
     /// step. It notices a cancel only between steps.
     pub two_steps: bool,
-    /// Make that tool call a `Bash` call of this command.
+    /// Make that tool call a `Bash` call of this command, once for every agent.
     pub bash: Option<String>,
     /// Panic instead of replying.
     pub panics: bool,
@@ -125,8 +125,12 @@ impl LlmClient for Scripted {
         self.0.tools.lock().expect("tools").push(tools.collect());
         let first = {
             let mut requests = self.0.requests.lock().expect("requests");
-            requests.push(text);
-            requests.len() == 1
+            requests.push(text.clone());
+            match self.0.bash {
+                // The messages of an agent that has made the call name it.
+                Some(_) => !text.contains("call-1"),
+                None => requests.len() == 1,
+            }
         };
         assert!(!self.0.panics, "scripted provider panic");
         if let Some(gate) = &self.0.gate {

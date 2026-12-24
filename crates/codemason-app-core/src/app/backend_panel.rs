@@ -78,13 +78,10 @@ pub struct BackendPanelState {
 }
 
 /// The id of the entry tools run on when `config` is used with the backend
-/// `kind`, as a turn resolves it, or `None` when no such entry is registered.
-fn entry_in_use(
-    config: &codemason_config::Config,
-    cwd: &Path,
-    kind: ExecutionBackendKind,
-) -> Option<String> {
-    let config = config.with_backend_kind(kind);
+/// `label` (a kind or an entry's id), as a turn resolves it, or `None` when no
+/// such entry is registered.
+fn entry_in_use(config: &codemason_config::Config, cwd: &Path, label: &str) -> Option<String> {
+    let config = config.with_backend(label)?;
     BackendRegistry::from_config(&config, cwd)
         .selected(&config)
         .map(|entry| entry.id().to_string())
@@ -116,19 +113,38 @@ fn value_selecting(
         let mut candidate = config.clone();
         candidate.execution_backend = serde_json::from_value(value.clone()).ok();
         candidate.effective_execution_backend() == kind
-            && entry_in_use(&candidate, cwd, kind).as_deref() == Some(id)
+            && entry_in_use(&candidate, cwd, kind.as_str()).as_deref() == Some(id)
     })
+}
+
+/// What a project or session stores to run tools on the entry `id` of `kind`,
+/// or `None` when nothing it can store does.
+///
+/// Unlike [`value_selecting`] this prefers the id: a stored kind follows the
+/// global backend, so a later global switch would move the session to another
+/// entry. The kind is stored for an entry that is not in `backends`.
+pub(super) fn stored_backend<'a>(
+    config: &codemason_config::Config,
+    cwd: &Path,
+    id: &'a str,
+    kind: ExecutionBackendKind,
+) -> Option<&'a str> {
+    if kind.is_local() {
+        return Some(kind.as_str());
+    }
+    [id, kind.as_str()]
+        .into_iter()
+        .find(|label| entry_in_use(config, cwd, label).as_deref() == Some(id))
 }
 
 impl BackendPanelState {
     /// Build the panel from the configured backends, marking the entry that
-    /// tools run on with the kind `active_backend` as active and parking the
-    /// cursor on it.
+    /// tools run on with `active_backend` (a kind or an entry's id) as active
+    /// and parking the cursor on it.
     #[must_use]
     pub fn build(config: &codemason_config::Config, cwd: &Path, active_backend: &str) -> Self {
         let registry = BackendRegistry::from_config(config, cwd);
-        let active_id = ExecutionBackendKind::from_label(active_backend)
-            .and_then(|kind| entry_in_use(config, cwd, kind));
+        let active_id = entry_in_use(config, cwd, active_backend);
         let rows: Vec<BackendPanelRow> = registry
             .entries()
             .iter()
@@ -188,11 +204,39 @@ impl App {
     /// Open the `/backend` switcher panel, snapshotting the registry (FR-008).
     pub fn open_backend_panel(&mut self) {
         let config = codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default();
-        self.backend_panel = Some(BackendPanelState::build(
-            &config,
-            &self.cwd_path,
-            &self.session.active_backend,
-        ));
+        self.backend_panel = Some(self.snapshot_backend_panel(&config));
+    }
+
+    /// The panel for the focused session. A session below a sandboxed job runs
+    /// on the entry of the job, not on the one the config selects.
+    fn snapshot_backend_panel(&self, config: &codemason_config::Config) -> BackendPanelState {
+        let mut panel =
+            BackendPanelState::build(config, &self.cwd_path, &self.session.active_backend);
+        if let Some(backend) = self.job_backend_of_session() {
+            let entry = config.backend_entry(&backend).map(|entry| &entry.id);
+            let used = panel.rows.iter().position(|row| match entry {
+                Some(id) => row.id == *id,
+                None => row.kind == backend.trim().to_ascii_lowercase(),
+            });
+            for (index, row) in panel.rows.iter_mut().enumerate() {
+                row.active = Some(index) == used;
+            }
+            panel.cursor = used.unwrap_or(0);
+        }
+        panel
+    }
+
+    /// The backend of the sandboxed job that the focused session belongs to.
+    fn job_backend_of_session(&self) -> Option<String> {
+        let id = self.session.session_id.as_deref()?;
+        let stored = match self.storage.session_backend(id) {
+            Ok(stored) => stored?,
+            Err(e) => {
+                tracing::warn!(error = %e, "session backend not read");
+                return None;
+            }
+        };
+        codemason_config::job_backend(&stored).map(str::to_string)
     }
 
     /// Dismiss the `/backend` panel (`Esc`).
@@ -231,9 +275,8 @@ impl App {
         self.activate_backend_row(&id, kind, health, detail.as_deref());
         // Re-snapshot the panel so the active marker follows a successful switch
         // (a refused switch leaves the previous active row correct).
-        let active = self.session.active_backend.clone();
         let config = self.session_processor.load_config_for(&self.cwd_path);
-        self.backend_panel = Some(BackendPanelState::build(&config, &self.cwd_path, &active));
+        self.backend_panel = Some(self.snapshot_backend_panel(&config));
     }
 
     /// Ensure the active backend for this session matches `kind`, without an
@@ -319,37 +362,38 @@ impl App {
         // since this one last looked: use the config as it is now, not the
         // cached value.
         let current = codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default();
+        // A sub-agent of a sandboxed job stays in the sandbox of the job.
+        if let Some(backend) = self.job_backend_of_session() {
+            self.append_assistant_text(&format!(
+                "From: /backend\n[warn] This session belongs to a job with the backend \
+                 `{backend}` and stays there; nothing was changed."
+            ));
+            self.status = "backend: set by the job".to_string();
+            return;
+        }
         // A session created in a project with its own backend keeps that
         // backend whatever the global one is, so the switch applies to it
         // alone and the global setting is left as it is.
         if let Some(session_id) = self.session.session_id.clone()
             && matches!(self.storage.session_backend(&session_id), Ok(Some(_)))
         {
-            match self.storage.set_session_backend(&session_id, Some(kind)) {
+            let Some(stored) = stored_backend(&current, &self.cwd_path, id, parsed_kind) else {
+                self.refuse_unselectable_backend(id);
+                return;
+            };
+            match self.storage.set_session_backend(&session_id, Some(stored)) {
                 Ok(()) => {
-                    self.session.active_backend = kind.to_string();
+                    self.session.active_backend = stored.to_string();
                     // The sidebar shows each session's backend icon.
                     self.sidebar.dirty = true;
                     // A retry that now saves clears the warning the failed
                     // attempt left behind.
                     self.clear_resolved_status(BACKEND_NOT_SAVED);
-                    // Only the kind is stored, so the turn may resolve to
-                    // another entry of that kind than the one picked.
-                    match entry_in_use(&current, &self.cwd_path, parsed_kind) {
-                        Some(used) if used != id && !parsed_kind.is_local() => {
-                            self.append_assistant_text(&format!(
-                                "From: /backend\n[warn] This session now runs tools on \
-                                 **{kind}**, but it uses `{used}`, not `{id}`: a session \
-                                 whose project sets its backend stores only the kind. The \
-                                 change applies to the next turn."
-                            ));
-                        }
-                        _ => self.append_assistant_text(&format!(
-                            "From: /backend\n[ok] This session now runs tools on **{kind}** \
-                             (`{id}`). Its project sets its backend, so the global backend \
-                             is unchanged. The change applies to the next turn."
-                        )),
-                    }
+                    self.append_assistant_text(&format!(
+                        "From: /backend\n[ok] This session now runs tools on **{kind}** \
+                         (`{id}`). Its project sets its backend, so the global backend \
+                         is unchanged. The change applies to the next turn."
+                    ));
                 }
                 Err(e) => {
                     self.append_assistant_text(&format!(
@@ -362,7 +406,7 @@ impl App {
         }
         self.session.active_backend = current.effective_execution_backend().as_str().to_string();
         let in_use = parsed_kind.is_local()
-            || entry_in_use(&current, &self.cwd_path, parsed_kind).as_deref() == Some(id);
+            || entry_in_use(&current, &self.cwd_path, kind).as_deref() == Some(id);
         // `local` standing in for an unusable value is still a real switch: it
         // replaces that value in the file.
         if kind == self.session.active_backend && in_use && !current.has_unknown_execution_backend()
@@ -373,12 +417,7 @@ impl App {
             return;
         }
         let Some(value) = value_selecting(&current, &self.cwd_path, id, parsed_kind) else {
-            self.append_assistant_text(&format!(
-                "From: /backend\n[warn] Backend `{id}` cannot be selected: another \
-                 `backends` entry answers to that name. Give it a unique `id`. The active \
-                 backend is unchanged."
-            ));
-            self.status = "backend: unavailable".to_string();
+            self.refuse_unselectable_backend(id);
             return;
         };
         match self.persist_active_backend(kind, value) {
@@ -406,6 +445,16 @@ impl App {
                 self.status = BACKEND_NOT_SAVED.to_string();
             }
         }
+    }
+
+    /// Report that no value selects the backend entry `id`.
+    fn refuse_unselectable_backend(&mut self, id: &str) {
+        self.append_assistant_text(&format!(
+            "From: /backend\n[warn] Backend `{id}` cannot be selected: another \
+             `backends` entry answers to that name. Give it a unique `id`. The active \
+             backend is unchanged."
+        ));
+        self.status = "backend: unavailable".to_string();
     }
 
     /// Persist `value` as `execution_backend` into the user-global config file
