@@ -897,3 +897,141 @@ fn test_values_that_differ_in_invisible_marks_agree() {
     let cell = settle(vec![old, ev("456 L", "https://b.com/1")]);
     assert_eq!(cell.state, CellState::Agreed);
 }
+
+// --- values in other words -------------------------------------------------
+
+/// The cells of one option with a conflict each, after the model's `reply`.
+async fn resolved(reply: Value, values: &[&[(&str, &str)]]) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = values.iter().map(|values| cell(values)).collect();
+    let properties: Vec<Property> = (0..cells.len()).map(|_| property("Boot")).collect();
+    let model = Scripted::replying(reply);
+    resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells)
+        .await
+        .unwrap();
+    assert_eq!(model.asks(), 1);
+    cells
+}
+
+fn cell(values: &[(&str, &str)]) -> Cell {
+    let values = values
+        .iter()
+        .map(|(value, site)| ev(value, &format!("https://{site}/1")));
+    settle(values.collect())
+}
+
+#[tokio::test]
+async fn test_values_that_fit_the_chosen_one_are_no_conflict() {
+    let cells = resolved(
+        json!([
+            {"property": 0, "choice": 1, "same": [0]},
+            {"property": 1, "choice": 0, "same": [0, "1", 2]},
+            {"property": 2, "choice": 0, "same": [1]},
+            {"property": 3, "choice": 0, "same": [1]},
+        ]),
+        &[
+            &[("4-star", "a.com"), ("4/5", "b.com")],
+            &[
+                ("very comfortable", "a.com"),
+                ("a soft ride", "b.com"),
+                ("Comfortable", "c.com"),
+            ],
+            // Both from one site.
+            &[("456 litres", "a.com"), ("up to 456 litres", "a.com")],
+            &[
+                ("456 litres", "a.com"),
+                ("up to 456 litres", "b.com"),
+                ("410 litres", "c.com"),
+            ],
+        ],
+    )
+    .await;
+    let states: Vec<_> = cells.iter().map(|c| (c.state, c.chosen)).collect();
+    assert_eq!(
+        states,
+        [
+            (CellState::Agreed, Some(1)),
+            (CellState::Agreed, Some(0)),
+            (CellState::Single, Some(0)),
+            (CellState::Conflict, Some(0)),
+        ]
+    );
+    for cell in cells {
+        let stored = serde_json::to_string(&cell).unwrap();
+        assert_eq!(serde_json::from_str::<Cell>(&stored).unwrap(), cell);
+    }
+}
+
+/// Numbers of which none is the same are different values, whatever the model
+/// says.
+#[tokio::test]
+async fn test_values_without_a_number_in_common_stay_a_conflict() {
+    let values: &[&[(&str, &str)]] = &[
+        &[("349 litres", "a.com"), ("475 litres", "b.com")],
+        // Each fits the second one, but not each other.
+        &[
+            ("349 litres", "a.com"),
+            ("349 to 475 litres", "b.com"),
+            ("475 litres", "c.com"),
+        ],
+        &[("1,216.50", "a.com"), ("1216.5 GBP", "b.com")],
+    ];
+    let cells = resolved(
+        json!([
+            {"property": 0, "choice": 1, "same": [0]},
+            {"property": 1, "choice": 1, "same": [0, 2]},
+            {"property": 2, "choice": 0, "same": [1]},
+        ]),
+        values,
+    )
+    .await;
+    let states: Vec<_> = cells.iter().map(|c| (c.state, c.chosen)).collect();
+    assert_eq!(
+        states,
+        [
+            (CellState::Conflict, Some(1)),
+            (CellState::Conflict, Some(1)),
+            (CellState::Agreed, Some(0)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_an_unusable_list_of_fitting_values_changes_nothing() {
+    let values: &[&[(&str, &str)]] = &[&[("firm", "a.com"), ("hard", "b.com")]];
+    for same in [
+        json!([9]),
+        json!([0, -1]),
+        json!([0, "x"]),
+        json!([0, null]),
+        json!("0"),
+        json!(0),
+        json!({"value": 0}),
+        json!(true),
+    ] {
+        let reply = json!([{"property": 0, "choice": 1, "same": same}]);
+        assert_eq!(resolved(reply, values).await, [cell(values[0])], "{same}");
+    }
+}
+
+#[tokio::test]
+async fn test_the_ask_says_what_fits_and_what_to_do_in_doubt() {
+    let model = Scripted::replying(json!([]));
+    let (properties, mut cells) = mixed_cells();
+    resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells)
+        .await
+        .unwrap();
+    let prompt = model.asked.lock().unwrap().join("");
+    for part in ["\"same\"", "in doubt", "4-star", "4/5", "could not both"] {
+        assert!(prompt.contains(part), "{part} is missing: {prompt}");
+    }
+}
+
+/// A file from before cells knew which values belong together.
+#[test]
+fn test_a_cell_of_an_older_file_reads_as_it_was() {
+    let conflict = cell(&[("firm", "a.com"), ("hard", "b.com")]);
+    let mut stored = serde_json::to_value(&conflict).unwrap();
+    let fields = stored.as_object_mut().unwrap();
+    fields.retain(|name, _| ["state", "chosen", "values"].contains(&name.as_str()));
+    assert_eq!(serde_json::from_value::<Cell>(stored).unwrap(), conflict);
+}

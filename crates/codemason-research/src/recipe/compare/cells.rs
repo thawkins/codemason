@@ -3,8 +3,9 @@
 //! [`extract_page`] reads a page for an option's values and keeps only those
 //! with a quote that is in the page and holds what the value says. [`settle`]
 //! turns the values of several pages into a [`Cell`], and
-//! [`resolve_conflicts`] lets the model choose among values that disagree. It
-//! chooses by index, so it cannot write a value.
+//! [`resolve_conflicts`] lets the model choose among values that are worded
+//! differently and say which of them fit the chosen one. It answers with
+//! indexes, so it cannot write a value.
 //!
 //! Cells and properties go together by position: `cells[i]` is the cell of
 //! `properties[i]`.
@@ -46,11 +47,11 @@ const NOTHING_FOUND: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CellState {
-    /// Two or more sites give the same value.
+    /// Two or more sites give the same value, or values that fit each other.
     Agreed,
     /// One site gives it.
     Single,
-    /// The pages give different values.
+    /// The pages give values that do not fit each other.
     Conflict,
     /// No checked quote was found.
     Missing,
@@ -66,6 +67,11 @@ pub struct Cell {
     pub chosen: Option<usize>,
     /// Every piece of evidence, in the order the pages were read.
     pub values: Vec<Evidence>,
+    /// The indexes in `values` that [`resolve_conflicts`] found to belong to the
+    /// chosen value: those that say it in other words, and itself. Empty when
+    /// only equal values belong together, as in a file of an older version.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub together: Vec<usize>,
 }
 
 impl Cell {
@@ -82,8 +88,8 @@ impl Cell {
         }
     }
 
-    /// The evidence by value, that for the shown value first. Only a conflict
-    /// has more than one group.
+    /// The evidence by value, that for the shown value and those that fit it
+    /// first. Only a conflict has more than one group.
     pub(super) fn shown_groups(&self) -> Vec<Vec<&Evidence>> {
         let Some(shown) = self.shown() else {
             return Vec::new();
@@ -92,8 +98,8 @@ impl Cell {
             return vec![self.values.iter().collect()];
         }
         let mut groups: Vec<Vec<&Evidence>> = vec![Vec::new()];
-        for found in &self.values {
-            if same_value(&shown.value, &found.value) {
+        for (at, found) in self.values.iter().enumerate() {
+            if self.together.contains(&at) || same_value(&shown.value, &found.value) {
                 groups[0].push(found);
                 continue;
             }
@@ -159,17 +165,21 @@ pub fn settle(values: Vec<Evidence>) -> Cell {
         state,
         chosen,
         values,
+        together: Vec::new(),
     }
 }
 
 /// Show the value at `index` of `cell`. The state stays: a conflict is still a
-/// conflict.
+/// conflict. Values that belonged to another one no longer do.
 ///
 /// Returns false, and changes nothing, when the cell has no such value.
 pub fn choose(cell: &mut Cell, index: usize) -> bool {
     let exists = cell.state != CellState::Missing && index < cell.values.len();
     if exists {
         cell.chosen = Some(index);
+        if !cell.together.contains(&index) {
+            cell.together.clear();
+        }
     }
     exists
 }
@@ -597,6 +607,25 @@ fn numbers(text: &str) -> Vec<Number> {
     numbers
 }
 
+/// Whether `a` and `b` each hold numbers and have none in common, so that they
+/// cannot be one value in other words: "349 litres" and "475 litres", but not
+/// "March 2027" and "31 March 2027".
+pub(crate) fn numbers_differ(a: &str, b: &str) -> bool {
+    let shortest = |text| {
+        let mut numbers = numbers(text);
+        for Number { digits, .. } in &mut numbers {
+            if digits.contains('.') {
+                let end = digits.trim_end_matches('0').trim_end_matches('.').len();
+                digits.truncate(end);
+            }
+        }
+        numbers
+    };
+    let (a, b) = (shortest(a), shortest(b));
+    let same = |a: &Number, b: &Number| a.supports(b) || b.supports(a);
+    !a.is_empty() && !b.is_empty() && !a.iter().any(|a| b.iter().any(|b| same(a, b)))
+}
+
 /// Whether every number of `text` is in one of the texts of `backing`, with its
 /// sign and scale. Numbers that are part of one of `names` do not count.
 pub(super) fn numbers_backed(text: &str, backing: &[&str], names: &[&str]) -> bool {
@@ -672,19 +701,29 @@ fn scale(after: &[char]) -> Option<Scale> {
     }
 }
 
-/// The model's choice in one conflict.
+/// The model's answer for one conflict.
 #[derive(Deserialize)]
 struct Choice {
     #[serde(default)]
     property: Value,
     #[serde(default)]
     choice: Value,
+    /// The values that fit the chosen one.
+    #[serde(default)]
+    same: Value,
 }
 
-/// Let the model choose the value of each of an option's conflicts, in one ask.
+/// Let the model choose the value of each of an option's conflicts, in one ask,
+/// and say which other values fit it: "4-star" and "4/5".
 ///
-/// Only [`Cell::chosen`] changes. A cell the model gives no usable index for
-/// keeps the choice [`settle`] made. Without a conflict there is no ask.
+/// The values that fit are kept in [`Cell::together`]. When all of a cell's do,
+/// it is no conflict any more: it is [`CellState::Agreed`] from two or more
+/// sites, else [`CellState::Single`]. Two values that each hold numbers and
+/// have none in common are never put together, whatever the model says.
+///
+/// An answer that is not usable, or gives the number of no value, changes
+/// nothing for its property, which keeps the choice [`settle`] made. Without a
+/// conflict there is no ask.
 ///
 /// # Arguments
 /// * `model` - the run's model.
@@ -734,31 +773,82 @@ pub async fn resolve_conflicts(
     let alternative = clean_name(alternative);
     let system = format!("You check facts for a comparison. {REPLY_RULES}");
     let prompt = format!(
-        "The pages' values disagree for the properties of the option at the end. For each \
-         property, choose the value most likely to be right for this option now: go by how \
+        "The pages' values disagree, at least in their words, for the properties of the option at \
+         the end. For each property, choose the value most likely to be right for this option now: go by how \
          directly the quote states it, how many sites give it and how recent the page is.\n\
+         Then list the other values that mean the same as the chosen one or fit with it, such as \
+         \"4-star\" and \"4/5\", \"456 litres\" and \"up to 456 litres\", or two reviewers who \
+         both find the ride comfortable. Values that a reader could not both believe differ, such \
+         as \"349 litres\" and \"475 litres\", or \"firm\" and \"soft\". When in doubt, values \
+         differ: leave them out.\n\
          Reply with a JSON list of objects:\n\
-         [{{\"property\": the property's number, \"choice\": the number of the value}}]\n\n\
+         [{{\"property\": the property's number, \"choice\": the number of the value, \
+         \"same\": [the numbers of the values that fit it, or none]}}]\n\n\
          The option and the values:\n{}",
         fenced(&format!("Option: {alternative}\n{}", conflicts.join("\n"))),
     );
     let waiting_for = format!("settling values for {alternative}");
     let choices: Vec<Choice> = model.ask_json(&waiting_for, &system, &prompt).await?;
     let mut settled = HashSet::new();
-    for Choice { property, choice } in choices {
-        let (Some(property), Some(choice)) = (index(&property), index(&choice)) else {
+    for answer in choices {
+        let (Some(property), Some(choice)) = (index(&answer.property), index(&answer.choice))
+        else {
             continue;
         };
         let conflict = cells
             .get_mut(property)
             .filter(|cell| cell.state == CellState::Conflict);
-        // The first usable choice for a property counts.
+        // The first usable answer for a property counts.
         if let Some(cell) = conflict
             && !settled.contains(&property)
+            && let Some(same) = fitting(&answer.same, cell.values.len())
             && choose(cell, choice)
         {
             settled.insert(property);
+            put_together(cell, choice, &same);
         }
     }
     Ok(())
+}
+
+/// The indexes in the list `same`, or `None` when it is not a list of indexes
+/// below `count`. A list left out is an empty one.
+fn fitting(same: &Value, count: usize) -> Option<Vec<usize>> {
+    match same {
+        Value::Null => Some(Vec::new()),
+        Value::Array(same) => {
+            let known = |at: &Value| index(at).filter(|at| *at < count);
+            same.iter().map(known).collect()
+        }
+        Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => None,
+    }
+}
+
+/// Make the values at `same` of the conflict `cell` belong to the one at
+/// `choice`, but for those whose numbers rule that out.
+fn put_together(cell: &mut Cell, choice: usize, same: &[usize]) {
+    let values = &cell.values;
+    let mut together: Vec<usize> = Vec::new();
+    for at in std::iter::once(&choice).chain(same) {
+        let fits = |with: &usize| !numbers_differ(&values[*with].value, &values[*at].value);
+        if !together.contains(at) && together.iter().all(fits) {
+            let equal = |other: &usize| same_value(&values[*at].value, &values[*other].value);
+            together.extend((0..values.len()).filter(|other| other == at || equal(other)));
+        }
+    }
+    let of_choice =
+        |at: &usize| *at == choice || same_value(&values[choice].value, &values[*at].value);
+    if together.iter().all(of_choice) {
+        return;
+    }
+    together.sort_unstable();
+    together.dedup();
+    if together.len() == values.len() {
+        let sites: HashSet<&str> = values.iter().map(|found| found.site.as_str()).collect();
+        cell.state = match sites.iter().filter(|site| !site.is_empty()).count() {
+            0 | 1 => CellState::Single,
+            _ => CellState::Agreed,
+        };
+    }
+    cell.together = together;
 }

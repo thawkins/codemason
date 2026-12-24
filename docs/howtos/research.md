@@ -620,7 +620,8 @@ Comparisons and trackers (`--type compare` and `--type track`) score the same
 way, with these differences:
 
 - **Comparison.** Under Alternatives, every value has a score for the pages that
-  give it, and a value on which sources disagree loses 2. The Ranking table
+  give it, also in other words ("4-star" and "4/5"), and a value on which sources
+  disagree loses 2. The Ranking table
   shows each alternative's average over the values found, rounded to the nearest
   tenth. A missing value is left out of it. The score never changes the ranking.
 - **Tracker.** Every item in the newsletter and in the current list has a line.
@@ -1626,8 +1627,8 @@ or that some are tied, or that there is no recommendation, and why. Below that:
   saved and no model is asked; **Reset importance** goes back to the saved ones. The
   reasons were written for the saved importance, and the tab says so.
 - The grid: properties down, alternatives across. Choose a value to see each page it is
-  from, with the quote. `!` means that pages give different values, and all of them are
-  shown. An empty cell says `Not found`.
+  from, with the quote. `!` means that pages give values that do not fit each other, and
+  all of them are shown. The same value in other words is no conflict. An empty cell says `Not found`.
 
 With the keyboard, `Tab` goes to the stars and to the grid. In the grid the arrows, `Home`
 and `End` move, and `Enter` or `Space` chooses.

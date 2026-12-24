@@ -1127,6 +1127,7 @@ async fn test_a_misshapen_comparison_gets_a_verdict_without_a_panic() {
         state: CellState::Agreed,
         chosen: Some(7),
         values: Vec::new(),
+        together: Vec::new(),
     };
     odd.scores.push(vec![Some(10), Some(10), Some(10)]);
     odd.scores[1].clear();

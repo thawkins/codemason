@@ -193,8 +193,8 @@ impl Comparison {
 /// How well the pages back the value that a cell shows, or `None` for an empty
 /// cell and one outside the table.
 ///
-/// The pages are those that give the shown value. One that gives another value
-/// makes the cell a conflict, which lowers the score. A maker's own page counts
+/// The pages are those that give the shown value or one that fits it. One that
+/// gives another value makes the cell a conflict, which lowers the score. A maker's own page counts
 /// more for a number, which is a property with a better direction, than for one
 /// that is judged. The score follows from these pages and what the comparison
 /// stores, so a reader of the file gets that of the report. It has no part in the

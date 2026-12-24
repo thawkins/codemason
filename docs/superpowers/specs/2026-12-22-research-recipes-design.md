@@ -351,13 +351,22 @@ change type between editions.
 
 | State | Meaning | Shown as |
 |---|---|---|
-| Agreed | two or more sites give the same value | value |
+| Agreed | two or more sites give the same value, or values that fit each other | value |
 | Single | one site gives it | value, "1 source" |
-| Conflict | sites disagree | chosen value and the others |
+| Conflict | pages give values that do not fit each other | chosen value and the others |
 | Missing | no checked quote was found | "Not found" |
 
-For a conflict, one model call per alternative chooses among the extracted values.
-It picks by index, so it cannot write a new value. The rest stay visible.
+Values that differ in more than case, spacing or the grouping of digits go to one model
+call per alternative. It chooses among the extracted values, by index, so it cannot write
+a new value. In the same answer it says which others mean the same as the chosen one or
+fit with it: "4-star" and "4/5", or "456 litres" and "up to 456 litres". Values that a
+reader could not both believe differ, and so does a value in doubt. Code never puts two
+values together that each hold numbers and have none in common.
+
+When all values fit, the cell is Agreed or Single, by the number of sites. Otherwise it is
+a Conflict: the pages of the values that fit back the chosen one, and the rest stay
+visible. The stored cell keeps which values belong together, so that everything that reads
+the file shows the same.
 
 A name is searched for as it is written: "PostgreSQL 16" is not found in "PostgreSQL
 16.4". An option named by its major version gets fewer cells, because a missing value is

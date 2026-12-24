@@ -381,15 +381,18 @@ impl Report<'_> {
         for (option, alternative) in plan.alternatives.iter().enumerate() {
             let name = plain(&alternative.name);
             for (at, property) in plan.properties.iter().enumerate() {
-                let groups = self
-                    .comparison
-                    .cell(option, at)
-                    .map(Cell::shown_groups)
-                    .unwrap_or_default();
+                let cell = self.comparison.cell(option, at);
+                let groups = cell.map(Cell::shown_groups).unwrap_or_default();
                 if groups.len() > 1 {
+                    // The first group can start with the shown value in other words.
+                    let shown = cell.and_then(Cell::shown);
                     let values: Vec<String> = groups
                         .iter()
-                        .map(|group| self.value_with_sites(group))
+                        .enumerate()
+                        .filter_map(|(at, group)| {
+                            let value = shown.filter(|_| at == 0).or(group.first().copied())?;
+                            Some(self.value_with_sites(value, group))
+                        })
                         .collect();
                     put(
                         &mut conflicts,
@@ -421,9 +424,9 @@ impl Report<'_> {
         out
     }
 
-    /// `26,000 GBP (a.com [#1], c.com [#2])`
-    fn value_with_sites(&self, group: &[&Evidence]) -> String {
-        let value = group.first().map(|found| plain(&found.value));
+    /// `26,000 GBP (a.com [#1], c.com [#2])`: the value of `shown`, with the
+    /// sites of `group`.
+    fn value_with_sites(&self, shown: &Evidence, group: &[&Evidence]) -> String {
         let mut seen = HashSet::new();
         let sites: Vec<String> = group
             .iter()
@@ -435,7 +438,7 @@ impl Report<'_> {
                     .to_string()
             })
             .collect();
-        format!("{} ({})", value.unwrap_or_default(), sites.join(", "))
+        format!("{} ({})", plain(&shown.value), sites.join(", "))
     }
 
     fn references(&self) -> String {

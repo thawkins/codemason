@@ -181,6 +181,9 @@
 
 ### Fixed
 
+- Research: a comparison no longer calls one value in other words a conflict. "4-star"
+  and "4/5", or "456 litres" and "up to 456 litres", now back each other in the table, the
+  source support and **Conflicts and gaps**. Values with different numbers still conflict.
 - Research: a run with a thinking model no longer writes a warning to the log for every
   piece of its reasoning. One run wrote tens of megabytes.
 - Research over HTTP: every text value of a `POST /research` request is recorded

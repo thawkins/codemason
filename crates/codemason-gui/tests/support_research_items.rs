@@ -35,6 +35,7 @@ pub fn cell(state: CellState, values: Vec<Evidence>) -> Cell {
         state,
         chosen: (!values.is_empty()).then_some(0),
         values,
+        together: Vec::new(),
     }
 }
 

@@ -14,17 +14,18 @@ use codemason_research::deck::{DeckElement, diff_reports, parse_report};
 use codemason_research::export::parse_references;
 use codemason_research::recipe::compare::{
     Cell, Comparison, Verdict, cell_support, comparison_changes, load_comparison, option_support,
-    render_cloaked_report, render_report, settle,
+    render_cloaked_report, render_report, resolve_conflicts, settle,
 };
 use codemason_research::recipe::track::{
     Ending, Snapshot, TrackItem, item_support, render_current,
 };
 use codemason_research::recipe::{Alternative, Better, Evidence, Property, RecipePlan};
 use codemason_research::{
-    AskModel, Copies, ExportFormat, ExportWhich, NoopAnalysisEngine, RecipeEvent, ResearchError,
-    ResearchKind, ResearchManager, ResearchRunRequest, ResearchSession, RunCancel, RunOutcome,
-    SessionEvent, SessionObserver, SiteType, StageState, TextPrint, WebFetchTool, WebFetchedPage,
-    WebGatherer, WebSearchHit, WebSearchTool, build_session_config, export_item, support_line,
+    AskModel, Copies, ExportFormat, ExportWhich, NoopAnalysisEngine, NoopObserver, RecipeEvent,
+    RecipeModel, ResearchError, ResearchKind, ResearchManager, ResearchRunRequest, ResearchSession,
+    RunCancel, RunOutcome, SessionEvent, SessionObserver, SiteType, StageState, TextPrint,
+    WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool, build_session_config,
+    export_item, support_line,
 };
 use serde_json::{Value, json};
 
@@ -263,6 +264,81 @@ fn test_a_conflicted_cell_scores_lower() {
     // The site that says otherwise backs another value.
     assert_eq!(support.sites, BTreeMap::from([(Official, 1), (News, 1)]));
     assert!(render_report(&comparison).contains("A conflicting source was found.\n"));
+}
+
+/// The pages of a value in other words back the shown one, in the run and when
+/// the file is read again.
+#[tokio::test]
+async fn test_a_value_in_other_words_backs_the_shown_one() {
+    let mut comparison = sample();
+    let alone = cell_score(&comparison, 0, 1).unwrap();
+    comparison.cells[0][1] = settle(vec![
+        ev("Soft", "ford.example"),
+        ev("Hard", "blog.example"),
+        ev("Comfortable", "gov.uk"),
+    ]);
+    let model = RecipeModel::new(
+        Arc::new(Fixed(
+            r#"[{"property": 1, "choice": 2, "same": [0]}]"#.into(),
+        )),
+        Arc::new(NoopObserver),
+        RunCancel::new(),
+    );
+    let properties = comparison.plan.properties.clone();
+    resolve_conflicts(&model, "Puma", &properties, &mut comparison.cells[0])
+        .await
+        .unwrap();
+    let support = cell_support(&comparison, 0, 1).unwrap();
+    assert_eq!(support.conflict, Some(true));
+    assert_eq!(support.sites, BTreeMap::from([(Official, 1), (Company, 1)]));
+    let report = render_report(&comparison);
+    // `blog.example` is source 3, which also gives a price.
+    assert!(
+        report.contains("| Comfort | Comfortable [#4] [#1] (others: Hard [#3]) |"),
+        "{report}"
+    );
+    let gaps = section(&report, "Conflicts and gaps");
+    assert!(
+        gaps.contains("- Puma, Comfort: Comfortable (ford.example"),
+        "{gaps}"
+    );
+    assert!(gaps.contains("; Hard (blog.example"), "{gaps}");
+
+    let stored = serde_json::to_string(&comparison).unwrap();
+    let read: Comparison = serde_json::from_str(&stored).unwrap();
+    assert_eq!(render_report(&read), report);
+    assert_eq!(cell_support(&read, 0, 1), Some(support));
+
+    // Without the one that differs there is no conflict left.
+    comparison.cells[0][1] = settle(vec![ev("Soft", "ford.example"), ev("Kind", "gov.uk")]);
+    let model = RecipeModel::new(
+        Arc::new(Fixed(
+            r#"[{"property": 1, "choice": 0, "same": [1]}]"#.into(),
+        )),
+        Arc::new(NoopObserver),
+        RunCancel::new(),
+    );
+    resolve_conflicts(&model, "Puma", &properties, &mut comparison.cells[0])
+        .await
+        .unwrap();
+    let support = cell_support(&comparison, 0, 1).unwrap();
+    assert_eq!(support.conflict, Some(false));
+    assert!(support.score > alone, "{} {alone}", support.score);
+    let report = render_report(&comparison);
+    assert!(
+        report.contains("No sources disagree on a value."),
+        "{report}"
+    );
+}
+
+/// Gives the same reply to every ask.
+struct Fixed(String);
+
+#[async_trait]
+impl AskModel for Fixed {
+    async fn complete(&self, _system: &str, _prompt: &str) -> anyhow::Result<String> {
+        Ok(self.0.clone())
+    }
 }
 
 #[test]

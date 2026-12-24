@@ -754,6 +754,7 @@ fn test_a_hand_edited_comparison_renders_without_a_panic() {
                 state: CellState::Conflict,
                 chosen: Some(0),
                 values: Vec::new(),
+                together: Vec::new(),
             };
         }),
         ("a weight of 0", |c| {
