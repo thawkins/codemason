@@ -181,6 +181,8 @@
 
 ### Fixed
 
+- Research: a run with a thinking model no longer writes a warning to the log for every
+  piece of its reasoning. One run wrote tens of megabytes.
 - Research over HTTP: every text value of a `POST /research` request is recorded
   quoted. A depth, tier, mode, format, model, site or collection with a space in it
   could add options, such as a file to read, to a later update of the item. An entry of

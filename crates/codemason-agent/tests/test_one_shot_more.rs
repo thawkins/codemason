@@ -19,6 +19,7 @@ use codemason_agent::send_one_shot;
 use codemason_config::{Capabilities, Cost};
 use futures::stream;
 use serde_json::Value;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 /// A scripted reply list replayed in order by the fake client.
 #[derive(Clone)]
@@ -27,6 +28,8 @@ enum Reply {
     Text(String),
     /// The stream emits an error mid-way.
     StreamError(String),
+    /// A thinking model: reasoning, one tool call, then the answer.
+    Thinking,
 }
 
 struct ScriptedClient {
@@ -68,6 +71,28 @@ impl LlmClient for ScriptedClient {
                         text: "partial".to_string(),
                     },
                     StreamEvent::Error { message },
+                ];
+                Ok(Box::pin(stream::iter(events)))
+            }
+            Reply::Thinking => {
+                let events = [
+                    StreamEvent::ReasoningStart,
+                    StreamEvent::ReasoningDelta {
+                        text: "hmm".to_string(),
+                    },
+                    StreamEvent::ReasoningSignature {
+                        signature: "sig".to_string(),
+                    },
+                    StreamEvent::ReasoningEnd,
+                    StreamEvent::ToolCallEnd {
+                        id: "call".to_string(),
+                    },
+                    StreamEvent::TextDelta {
+                        text: "answer".to_string(),
+                    },
+                    StreamEvent::Finish {
+                        reason: LlmFinishReason::Stop,
+                    },
                 ];
                 Ok(Box::pin(stream::iter(events)))
             }
@@ -260,4 +285,56 @@ async fn send_one_shot_counts_the_tokens_for_a_research_summary() {
     let used = RunCounters::snapshot().since(before);
     assert!(used.input_tokens >= 1, "{used:?}");
     assert!(used.output_tokens >= 2, "{used:?}");
+}
+
+/// Keeps the `event` field of every warning.
+struct Warnings(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        struct Named(Option<String>);
+        impl tracing::field::Visit for Named {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "event" {
+                    self.0 = Some(value.to_string());
+                }
+            }
+            fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+        }
+        let mut named = Named(None);
+        event.record(&mut named);
+        if *event.metadata().level() == tracing::Level::WARN {
+            self.0.lock().expect("warnings lock").extend(named.0);
+        }
+    }
+}
+
+/// Reasoning is normal from a thinking model and can be thousands of events a
+/// call, so it logs nothing. An event that has no place here still does.
+#[tokio::test]
+async fn send_one_shot_warns_of_a_tool_call_but_not_of_reasoning() {
+    let registry = registry("router", vec![Reply::Thinking], false);
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Warnings(Arc::clone(&warnings)));
+    let guard = tracing::subscriber::set_default(subscriber);
+    let out = send_one_shot(
+        registry,
+        None,
+        model("router"),
+        None,
+        "prompt".to_string(),
+        None,
+    )
+    .await
+    .expect("the answer after the reasoning");
+    drop(guard);
+    assert_eq!(out, "answer");
+    assert_eq!(
+        *warnings.lock().expect("warnings lock"),
+        ["ToolCallEnd".to_string()]
+    );
 }
