@@ -574,10 +574,26 @@ fn an_entry_no_value_can_select_is_refused() {
     assert!(text.contains("unique `id`"), "{text}");
 }
 
+/// The project of the focused session, as the sidebar lists it.
+fn focused_project_id(app: &mut App) -> String {
+    let session = app.session.session_id.clone().expect("a session");
+    app.sidebar.dirty = true;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
+    app.sidebar
+        .groups
+        .iter()
+        .find(|group| group.sessions.iter().any(|s| s.id == session))
+        .map(|group| group.project_id.clone())
+        .expect("the session's project")
+}
+
 #[test]
-fn a_session_with_its_own_backend_names_the_entry_it_really_uses() {
-    // Such a session stores a kind only, which selects the first entry.
-    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+fn a_session_with_its_own_backend_switches_to_the_chosen_entry() {
+    // The global backend is the other entry of the kind, so the kind alone
+    // would select that one.
+    let (_guard, _env, _temp) = enter_project(&format!(
+        r#"{{ "execution_backend": "sandbox", {TWO_REMOTES} }}"#
+    ));
     let mut app = support::make_app();
     let cwd = app.cwd_path.display().to_string();
     app.storage
@@ -588,18 +604,82 @@ fn a_session_with_its_own_backend_names_the_entry_it_really_uses() {
         .expect("set backend");
     app.session.session_id = Some("own-backend".to_string());
 
-    pick_in_panel(&mut app, "sandbox");
+    for id in ["box", "sandbox"] {
+        pick_in_panel(&mut app, id);
 
+        let stored = app.storage.session_backend("own-backend").expect("read");
+        assert_eq!(stored.as_deref(), Some(id));
+        assert_eq!(active_ids(&app), [id]);
+        assert_eq!(app.session.active_backend, id);
+        let text = last_text(&app);
+        assert!(text.contains("[ok]"), "{text}");
+    }
+    assert_eq!(saved_config()["execution_backend"], "sandbox", "unchanged");
+}
+
+#[tokio::test]
+async fn project_backend_accepts_an_entry_and_its_sessions_use_it() {
+    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+    let mut app = support::make_app();
+    app.execute_slash_command("/session new").await;
+
+    app.execute_slash_command("/project backend SANDBOX").await;
+    app.execute_slash_command("/session new").await;
+
+    let session = app.session.session_id.clone().expect("new session");
+    let stored = app.storage.session_backend(&session).expect("read");
+    assert_eq!(stored.as_deref(), Some("sandbox"));
+    app.open_backend_panel();
+    assert_eq!(active_ids(&app), ["sandbox"]);
+    // The sidebar shows the icon of the entry's kind.
+    focused_project_id(&mut app);
     assert_eq!(
-        app.storage.session_backend("own-backend").expect("read"),
-        Some("remote".to_string())
+        codemason_app_core::sessions_sidebar_state::backend_of(&app, &session),
+        codemason_config::ExecutionBackendKind::Remote
     );
-    let text = last_text(&app);
-    assert!(
-        text.contains("[warn]") && text.contains("uses `box`"),
-        "{text}"
-    );
-    assert_eq!(active_ids(&app), ["box"]);
+}
+
+#[tokio::test]
+async fn project_properties_offer_entries_and_keep_the_stored_one() {
+    use codemason_app_core::project_properties;
+
+    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+    let mut app = support::make_app();
+    app.execute_slash_command("/session new").await;
+    let project = focused_project_id(&mut app);
+
+    project_properties::open(&mut app, &project).expect("open");
+    let dialog = app.sidebar.properties.as_mut().expect("dialog");
+    dialog.backend = dialog
+        .backends
+        .iter()
+        .position(|c| c.value.as_deref() == Some("sandbox") && c.enabled)
+        .expect("the entry is offered");
+    app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await;
+    let stored = |app: &App| {
+        app.storage
+            .get_project(&project)
+            .expect("get")
+            .expect("row")
+            .execution_backend
+    };
+    assert_eq!(stored(&app).as_deref(), Some("sandbox"));
+
+    // The entry is removed from the config: saving another setting must not
+    // move the project to the global backend, which may be the host.
+    app.storage
+        .set_project_backend(&project, Some("gone"))
+        .expect("store");
+    focused_project_id(&mut app);
+    project_properties::open(&mut app, &project).expect("open");
+    let dialog = app.sidebar.properties.as_ref().expect("dialog");
+    let chosen = &dialog.backends[dialog.backend];
+    assert_eq!(chosen.value.as_deref(), Some("gone"));
+    assert!(!chosen.enabled, "it cannot be chosen again");
+    app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await;
+    assert_eq!(stored(&app).as_deref(), Some("gone"));
 }
 
 #[test]
@@ -650,7 +730,7 @@ fn a_session_below_a_local_job_can_be_moved_to_a_sandbox() {
 
     assert_eq!(
         app.storage.session_backend("below-job").expect("read"),
-        Some("remote".to_string())
+        Some("box".to_string())
     );
     assert_eq!(active_ids(&app), ["box"]);
 }

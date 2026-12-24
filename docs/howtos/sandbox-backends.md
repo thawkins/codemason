@@ -141,9 +141,9 @@ never written to a project-local `.codemason/codemason.json`: a project file may
 not set `execution_backend` or `backends`, since repository content could
 otherwise point a stored credential at its own server or downgrade the sandbox.
 To give one project its own backend, set it in that project's properties in the
-sessions sidebar, which are stored in your own database. The per-turn config cache is then invalidated, so
+sessions sidebar or with `/project backend <kind|id>`, which are stored in your own database. The per-turn config cache is then invalidated, so
 the change takes effect on the **next** turn. After a switch the status bar shows
-`Backend:<kind>` in cyan.
+`Backend:<kind>` in cyan, or the entry's id for a session with its own backend.
 
 The value written is the **kind label** when that alone selects the chosen entry:
 it resolves to the first `backends` entry of the kind. For any other entry it is
@@ -151,11 +151,11 @@ the entry's **id** (`"sandbox"`, or `{"id": "docker"}` when the id is itself a
 kind label). An entry that no value can select, because it has no `id` of its
 own, is refused.
 
-A session of a project with its own backend stores only the kind
-(`sessions.execution_backend`), so a switch there cannot choose between entries
-of one kind. It uses the entry the global `execution_backend` selects when that
-is of the same kind, else the first entry of the kind. The reply warns when that
-is not the entry you picked.
+A session of a project with its own backend stores the backend itself
+(`sessions.execution_backend`), by the entry's id, so it can use any entry whatever the global one is. If that entry is
+later removed from `backends`, the session's turns fail with a message naming it:
+they do not move to the global backend, which may be the host. Restore the entry
+or choose another with `/backend`.
 
 A descriptor-free switch such as `/backend docker` writes the bare label. To carry an image, workspace, URL, or
 key, declare a full descriptor in the `backends` array (or as an inline

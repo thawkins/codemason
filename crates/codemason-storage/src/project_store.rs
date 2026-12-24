@@ -308,18 +308,19 @@ impl Storage {
         Ok(())
     }
 
-    /// Sets or clears (`None`: the global one) the execution backend kind
-    /// (`local`, `podman`, `docker`, `remote`) that sessions created in the
-    /// project from now on use. Existing sessions keep theirs.
+    /// Sets or clears (`None`: the global one) the execution backend that
+    /// sessions created in the project from now on use: a kind (`local`,
+    /// `podman`, `docker`, `remote`) or the id of a `backends` entry. Existing
+    /// sessions keep theirs.
     ///
     /// # Errors
     ///
     /// Returns an error if the update fails.
-    pub fn set_project_backend(&self, id: &str, kind: Option<&str>) -> Result<()> {
+    pub fn set_project_backend(&self, id: &str, backend: Option<&str>) -> Result<()> {
         let conn = lock_conn!(self)?;
         conn.execute(
             "UPDATE projects SET execution_backend = ?1, updated_at = ?2 WHERE id = ?3",
-            params![kind, Utc::now().to_rfc3339(), id],
+            params![backend, Utc::now().to_rfc3339(), id],
         )?;
         Ok(())
     }
@@ -330,25 +331,25 @@ impl Storage {
     /// # Errors
     ///
     /// Returns an error if the update fails.
-    pub fn set_session_backend(&self, id: &str, kind: Option<&str>) -> Result<()> {
+    pub fn set_session_backend(&self, id: &str, backend: Option<&str>) -> Result<()> {
         let conn = lock_conn!(self)?;
         conn.execute(
             "UPDATE sessions SET execution_backend = ?1 WHERE id = ?2",
-            params![kind, id],
+            params![backend, id],
         )?;
         Ok(())
     }
 
     /// The execution backend session `id` was created with; `None` means the
-    /// global one. It is the kind from the setting of its project, or, below a
-    /// job, `job:` and the backend of that job.
+    /// global one. It is the setting of its project, a kind or the id of a
+    /// `backends` entry, or, below a job, `job:` and the backend of that job.
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
     pub fn session_backend(&self, id: &str) -> Result<Option<String>> {
         let conn = lock_conn_read!(self)?;
-        let kind = conn
+        let backend = conn
             .query_row(
                 "SELECT execution_backend FROM sessions WHERE id = ?1",
                 params![id],
@@ -356,7 +357,7 @@ impl Storage {
             )
             .optional()?
             .flatten();
-        Ok(kind)
+        Ok(backend)
     }
 
     /// The execution backend of every session that has its own (see

@@ -908,9 +908,12 @@ impl App {
         };
         let config = self.session_processor.load_config_for(&self.cwd_path);
         self.session.active_backend = match stored {
-            Some(stored) => config
+            // The backend of a job is shown as its kind.
+            Some(stored) if codemason_config::job_backend(&stored).is_some() => config
                 .stored_backend_kind(&stored)
                 .map_or(stored, |kind| kind.as_str().to_string()),
+            // A kind or the id of an entry, which `/backend` marks as active.
+            Some(stored) => stored,
             None => config.effective_execution_backend().as_str().to_string(),
         };
     }
