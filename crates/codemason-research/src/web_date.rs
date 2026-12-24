@@ -76,22 +76,36 @@ static LONG_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b").expect("valid long regex")
 });
 
+/// The names of the months in a pattern, in full or short.
+const MONTH: &str = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?
+    |aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?";
+
+/// The day of a month in a pattern.
+const DAY: &str = r"(\d{1,2})(?:st|nd|rd|th)?";
+
 /// A date in a sentence: `YYYY-MM-DD`, also with a time, `D/M/YYYY`,
 /// `D Month YYYY`, `Month D, YYYY` or `Month YYYY`, in this order. A date in
-/// numbers can have `-`, `/` or `.` between them. One with the name of a month can
-/// lack the year.
+/// numbers can have `-`, `/` or `.` between them.
 static DATE_IN_TEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    const MONTH: &str = r"((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?";
-    const DAY: &str = r"(\d{1,2})(?:st|nd|rd|th)?";
     // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
     Regex::new(&format!(
         r"(?ix) \b (?:
             (\d{{4}}) [-/.] (\d{{1,2}}) [-/.] (\d{{1,2}}) (?: T [\d:]+ Z? )?
             | (\d{{1,2}}) [-/.] (\d{{1,2}}) [-/.] (\d{{4}})
-            | {DAY} [\s-]+ (?:of\s+)? {MONTH} (?: [,\s-]+ (\d{{4}}) )?
-            | {MONTH} \s+ {DAY} (?: ,? \s+ (\d{{4}}) )?
-            | {MONTH} (?: ,? \s+ (\d{{4}}) )?
+            | {DAY} [\s-]+ (?:of\s+)? {MONTH} [,\s-]+ (\d{{4}})
+            | {MONTH} \s+ {DAY} ,? \s+ (\d{{4}})
+            | {MONTH} ,? \s+ (\d{{4}})
         ) \b"
+    ))
+    .expect("valid date regex") // no-panic-ok: a constant pattern
+});
+
+/// A date without a year: `D Month`, `Month D` or `Month`, in this order. It also
+/// matches a part of a date with one, so [`DATE_IN_TEXT_RE`] goes first.
+static DATE_WITHOUT_YEAR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
+    Regex::new(&format!(
+        r"(?ix) \b (?: {DAY} [\s-]+ (?:of\s+)? {MONTH} | {MONTH} \s+ {DAY} \b | {MONTH} )"
     ))
     .expect("valid date regex") // no-panic-ok: a constant pattern
 });
@@ -138,32 +152,47 @@ struct DateInText {
     day: Option<u32>,
 }
 
-/// The dates in `text`, and both readings of one like `1/2/2027`.
+/// The dates in `text`, and both readings of one like `1/2/2027`. Those without a
+/// year are looked for between the others.
 fn dates_in(text: &str) -> impl Iterator<Item = DateInText> {
-    DATE_IN_TEXT_RE
-        .captures_iter(text)
-        .flat_map(|date| {
-            // INTENTIONAL: no match, or a number that no date has.
-            let number = |at: usize| date.get(at)?.as_str().parse::<u32>().ok();
-            let name = |at: usize| month_name_to_number(&date.get(at)?.as_str().to_lowercase());
-            let of = |year: usize, month: Option<u32>, day: Option<u32>| {
-                // INTENTIONAL: a year has four digits here.
-                let year = number(year).and_then(|year| i32::try_from(year).ok());
-                month.map(|month| DateInText { year, month, day })
-            };
-            if date.get(1).is_some() {
-                [of(1, number(2), number(3)), None]
-            } else if date.get(4).is_some() {
-                [of(6, number(5), number(4)), of(6, number(4), number(5))]
-            } else if date.get(7).is_some() {
-                [of(9, name(8), number(7)), None]
-            } else if date.get(10).is_some() {
-                [of(12, name(10), number(11)), None]
-            } else {
-                [of(14, name(13), None), None]
-            }
-        })
-        .flatten()
+    let with_year = DATE_IN_TEXT_RE.captures_iter(text).flat_map(|date| {
+        let number = |at: usize| number_at(&date, at);
+        let of = |year: usize, month: Option<u32>, day: Option<u32>| {
+            // INTENTIONAL: a year has four digits here.
+            let year = number(year).and_then(|year| i32::try_from(year).ok());
+            month.map(|month| DateInText { year, month, day })
+        };
+        if date.get(1).is_some() {
+            [of(1, number(2), number(3)), None]
+        } else if date.get(4).is_some() {
+            [of(6, number(5), number(4)), of(6, number(4), number(5))]
+        } else if date.get(7).is_some() {
+            [of(9, month_at(&date, 8), number(7)), None]
+        } else if date.get(10).is_some() {
+            [of(12, month_at(&date, 10), number(11)), None]
+        } else {
+            [of(14, month_at(&date, 13), None), None]
+        }
+    });
+    let between = DATE_IN_TEXT_RE.split(text);
+    let dates = between.flat_map(|text| DATE_WITHOUT_YEAR_RE.captures_iter(text));
+    let without_year = dates.filter_map(|date| {
+        let month = [2, 3, 5].into_iter().find_map(|at| month_at(&date, at))?;
+        let day = number_at(&date, 1).or_else(|| number_at(&date, 4));
+        let year = None;
+        Some(DateInText { year, month, day })
+    });
+    with_year.flatten().chain(without_year)
+}
+
+/// The number in group `at` of `date`, when it has one.
+fn number_at(date: &regex::Captures<'_>, at: usize) -> Option<u32> {
+    date.get(at)?.as_str().parse().ok() // INTENTIONAL: no number that a date has
+}
+
+/// The month whose name is in group `at` of `date`, when it has one.
+fn month_at(date: &regex::Captures<'_>, at: usize) -> Option<u32> {
+    month_name_to_number(&date.get(at)?.as_str().to_lowercase())
 }
 
 /// The day, or the first one of the month without `day`. `None` when there is no

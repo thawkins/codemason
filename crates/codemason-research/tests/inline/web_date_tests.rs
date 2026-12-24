@@ -140,6 +140,10 @@ fn test_only_later_dates_needs_a_date_and_all_of_them_later() {
         "closes 12/25/2026",
         "closes 1/2/2027",
         "closes 31-12-2026",
+        // A word or a number before the date is no part of it.
+        "will be decommissioned 31 December 2026",
+        "closes at 23:59 December 31, 2026",
+        "Support for Model 3 December 31, 2026",
         "closes 2026/12/31",
         "closes 2026.12.31",
         "closes 2026-12-31T23:59",
@@ -180,6 +184,15 @@ fn test_day_named_in_needs_the_day_or_its_month_in_the_text() {
         ("closes 5/6/2027", "2027-05-06", "2027-05-06"),
         ("closes 5/6/2027", "2027-06-05", "2027-06-05"),
         ("in December: 31 December", "2026-12-31", "2026-12-31"),
+        (
+            "decommissioned 31 December 2026",
+            "2026-12-31",
+            "2026-12-31",
+        ),
+        ("until 23:59 December 31, 2026", "2026-12-31", "2026-12-31"),
+        ("Model 3 December 31, 2026", "2026-12-31", "2026-12-31"),
+        ("Model 3 December 31, 2026", "2026-12-03", ""),
+        ("decommissioned 31 December", "2026-12-31", "2026-12-31"),
         // The month, and a day of the month.
         ("closes in December", "2026-12-31", "2026-12-31"),
         ("closes in Dec. 2026", " 2026-12 ", "2026-12-01"),
@@ -197,5 +210,32 @@ fn test_day_named_in_needs_the_day_or_its_month_in_the_text() {
     ] {
         let day = day_named_in(text, stated).map(|day| day.to_string());
         assert_eq!(day.unwrap_or_default(), wanted, "{text} / {stated}");
+    }
+}
+
+#[test]
+fn test_day_named_in_knows_every_month_in_full_and_short() {
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    for (at, month) in months.into_iter().enumerate() {
+        let stated = format!("2027-{:02}-09", at + 1);
+        for name in [month, &month[..3]] {
+            for text in [format!("on 9 {name}"), format!("on {name} 9, 2027")] {
+                let day = day_named_in(&text, &stated).map(|day| day.to_string());
+                assert_eq!(day.as_ref(), Some(&stated), "{text}");
+            }
+        }
     }
 }
