@@ -10,7 +10,7 @@ quality pipeline before writing a structured dated report
 The same commands are available in three surfaces:
 
 - **GUI** — `/research` slash commands in the desktop GUI
-- **CLI** — `codemason research <subcommand>` from the shell
+- **CLI** — `cdmn research <subcommand>` from the shell
 - **HTTP API** — `GET/POST/PUT/DELETE /research` endpoints on the codemason server
 
 This document is written for the GUI but covers all three.
@@ -74,8 +74,8 @@ adversarial quality review.
   documents, not code changes.
 - It does not crawl an entire website (use `mf_crawl` for that); it fetches
   individual pages returned by search engines.
-- It does not perform real-time monitoring; each `/research create` is a
-  one-shot gathering session.
+- It does not watch the web all the time. A [tracker](#research-types) looks when
+  you update it, or on a [schedule](#46b-research-schedule-name-when---notify-always).
 
 ---
 
@@ -173,7 +173,7 @@ Invalid names: `Rust-Async` (uppercase), `rust_async` (underscore), `1topic`
 ## 4. The `/research` slash command family
 
 All commands are entered in the GUI input box. The CLI equivalents use
-`codemason research <subcommand>`.
+`cdmn research <subcommand>`.
 
 ### 4.1 `/research help`
 
@@ -191,10 +191,19 @@ This is the primary command.
 
 ```text
 /research create <name> [topic]
+  [--type report|compare|track] [--depth shallow|standard|deep] [--age <SPAN>]
+  [--alternative <NAME>] [--property <TEXT>] [--no-review]
+  [--site <SITES>] [--exclude-site <SITES>] [--prefer-sites]
+  [--collection <NAME>] [--tag <TAG>] [--evaluate]
+```
+
+These are for experts, and most are for reports only (see
+[Research types](#research-types)):
+
+```text
   [--from-url <URL>] [--from-file <PATH>]
-  [--iterations N] [--depth shallow|standard|deep]
-  [--tier light|full|dissertation]
-  [--mode normal|supervisor|competitive]
+  [--iterations N] [--tier light|full|dissertation]
+  [--mode tiered|supervisor|competitive]
   [--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter]
   [--sources-dir <path>] [--template <name>]
   [--fetch-concurrently N] [--local-concurrently N]
@@ -210,11 +219,62 @@ This is the primary command.
 
 `--mode competitive` runs the multi-researcher competitive pipeline and
 implicitly defaults `--format` to `comparison-table`, so it need not be
-passed explicitly.
+passed explicitly. It takes the names to compare from the words of the topic. To
+have the alternatives found and scored, use `--type compare`.
 
 If the first argument after `/research create` is not a recognised
 subcommand, the parser treats the whole line as `<name> <topic>`; this lets
 you type quickly when the name is valid.
+
+<a id="research-types"></a>
+**Research types.** `--type` says what the run is for:
+
+| Type | Question | What you get |
+|---|---|---|
+| `report` (default) | What is known about this topic? | A report with findings and sources |
+| `compare` | Which of these options should I choose? | A table of properties with a quote for each value, a score for each alternative, and a ranking |
+| `track` | What is new or different since last time? | The current list of items and, from the second run on, a newsletter with what changed |
+
+```text
+/research create small-suvs "compare the top 5 small SUVs in the UK" --type compare
+/research create databases "databases for a small web shop" --type compare --alternative PostgreSQL --alternative SQLite --property "licence"
+/research create ai-models "AI model releases" --type track --property "price" --age 30d
+/research update ai-models
+/research export ai-models --update
+```
+
+- **Comparison.** Without `--alternative` the run finds the alternatives. A number
+  in the topic ("top 5") says how many, up to 12; else the depth does. A value
+  that no page states is shown as `Not found` and gets no score. An alternative
+  with scores for less than half of what counts cannot be the recommendation.
+- **Names with versions.** A name is searched for as it is written: "PostgreSQL
+  16" is not found in "PostgreSQL 16.4", because that can be another version. If
+  many cells stay empty, name the version that the pages use.
+- **Tracker.** The first run agrees what one item is and up to 5 details to
+  record, and writes the current list. Each later run searches again, looks up
+  the items it did not find, and writes `UPDATE-<edition>.md` with what was added,
+  changed, removed or not confirmed. An item is only called removed when a page
+  says so. A newsletter is written by code from the checked lists: the model only
+  picks up to three entries as the main news.
+- The settled list is kept in `plan.json`. `/research update <name>` uses it
+  again, so the runs can be compared. To compare other alternatives, create a new
+  item. `/research continue` is for reports only.
+- Both types need a selected model. Without one the run is refused before it
+  searches. A report can do without.
+- `--alternative` needs `--type compare`; `--property` and `--no-review` need
+  `compare` or `track`. These options are for reports only, and the other types
+  refuse them by name: `--mode`, `--tier`, `--format`, `--iterations`,
+  `--chapter-count`, `--template`, `--brief`, `--review-plan`, `--clarify`,
+  `--max-queries`, `--max-findings`, `--from-url`, `--from-file`, `--use-local`,
+  `--use-specs`, `--sources-dir`, `--max-local-sources`, `--local-concurrently`
+  and `--local-phase-timeout-secs`.
+
+**How old pages may be.** `--age <SPAN>` works for all three types: `7d`, `6m`
+(months of 30 days) or `2y` (years of 365 days). It counts back from the start of
+each run, so an update with `--age 30d` reads the last 30 days again. A page
+without a date is left out. In a comparison, an alternative you named stays in the
+table with `Not found` when no page in the span is about it. In a tracker, the own
+page of an earlier item is read however old it is.
 
 **The GUI dialog.** The ribbon's **Research > Create** dialog starts a run
 without a typed line:
@@ -262,7 +322,7 @@ refreshing `sources/` and the index with freshly gathered results. Because the
 report name carries the run date, the previous run's report is left in place -
 a same-day re-run still produces its own file. The original invocation is
 preserved on the replayed run. The same replay is available from the CLI
-(`codemason research update <name>`) and over HTTP (`PUT /research/{name}`).
+(`cdmn research update <name>`) and over HTTP (`PUT /research/{name}`).
 
 **Turning a report into a tracker:** `/research update <name> --type track`
 makes a finished report the first edition of a tracker on the same topic. Add
@@ -853,7 +913,7 @@ later - what actually moved?"
 
 ```text
 /research deck rust-async
-codemason research deck rust-async
+cdmn research deck rust-async
 ```
 
 The deck's structure - the cover, the element slides, the status tags, the
@@ -1116,7 +1176,7 @@ there. The refusals are:
 The CLI prints one machine-readable event line and one human summary:
 
 ```text
-$ codemason research deck rust-async
+$ cdmn research deck rust-async
 codemason-research: {"kind":"deck","payload":{...}}
 wrote `research/rust-async/DECK-2026-03-05.md` for `rust-async` (2026-02-14 to 2026-03-02): NEW 2, ADDED 0, UPDATE 0, OLD 3 - 2 change(s) across 1 element slide(s)
 ```
@@ -1129,8 +1189,9 @@ between the two reports` rather than reporting a row of zeroes.
 
 ## 4A. Web-phase deadline
 
-As of v1.0.100, `/research create` caps the web-gathering phase at 180 seconds
-by default. Use `--web-time N` (or `--web-phase-timeout-secs N`) to change the
+`/research create` caps the web-gathering phase: at 180 seconds for a standard
+report, and at the time in the tables of [section 6](#6-depth-and-iterations) for
+the other depths and types. Use `--web-time N` (or `--web-phase-timeout-secs N`) to change the
 deadline; set `--web-time 0` to disable it.
 
 The deadline is a hard limit on the run's whole web phase. It starts when the
@@ -1184,23 +1245,54 @@ gathering. The default is `full`.
 
 ## 6. Depth and iterations
 
-`--depth` selects source and iteration budgets. The default is `standard`.
+`--depth` says how much a run searches and reads. It works for all three types.
+The default is `standard`. The Create dialog shows what a run can use.
 
-| Depth | Iterations | Sources per sub-question | Concurrency |
-|-------|----------:|-------------------------:|------------:|
-| `shallow` | 1 | 2 | 2 |
-| `standard` (default) | 3 | 3 | 4 |
-| `deep` | 5 | 5 | 6 |
+**Report**
 
-**Web volume is bounded by depth by default.** Unless `--max-web-results` is
-passed explicitly, the effective web-source budget for gather passes is derived
-from the selected depth (shallow 6 / standard 9 / deep 15 sources), so
-`--depth shallow` actually limits search/fetch volume instead of collapsing
-into the 500-source ceiling. `--max-search-calls N` additionally places a hard,
-run-scoped cap on the total number of web-search calls a run may issue, shared
-across every supervisor/competitive researcher and gather pass; when the cap is
-reached, remaining sub-queries are skipped and the run proceeds with the
-sources gathered so far.
+| | `shallow` | `standard` | `deep` |
+|---|---|---|---|
+| Search queries | up to 5 | up to 20 | up to 5 rounds of follow-up questions |
+| Pages | up to 3 a query | every relevant one | every relevant one |
+| Web time | 1 min | 3 min | 10 min |
+| Tier | `light` | `full` | `full` |
+| Findings | up to 8 | up to 20 | up to 20 |
+
+**Comparison**
+
+| | `shallow` | `standard` | `deep` |
+|---|---|---|---|
+| Alternatives, when you give no number | 3 | 5 | 8 |
+| Properties | up to 5 | up to 8 | up to 12 |
+| Searches to find alternatives | 2 | 3 | 5 |
+| Searches per alternative | 2 | 3 | 4 |
+| Pages per search | 2 | 2 | 3 |
+| Extra rounds for empty cells | 0 | 1 | 2 |
+| Web time | 2 min | 5 min | 15 min |
+
+**Tracker**
+
+| | `shallow` | `standard` | `deep` |
+|---|---|---|---|
+| Search queries | 5 | 12 | 20 |
+| Pages per search | 3 | 3 | 4 |
+| New items in one run | up to 15 | up to 30 | up to 60 |
+| Earlier items looked up again | up to 10 | up to 20 | up to 40 |
+| How one is looked up | its page | and 1 search | and 2 searches |
+| Web time | 1.5 min | 4 min | 12 min |
+
+A typed option such as `--web-time` comes before `research.limits` in
+`codemason.json`, and that comes before these tables. `research.max_queries` and
+`research.max_findings` are for reports only; a shallow report takes the smaller of
+the setting and the table. The report table is for the default `--mode tiered`.
+
+Reports made before these tables existed keep their recorded command, with two
+differences when you update them: a recorded `--depth shallow` does a smaller run,
+and a recorded `--depth deep` without a time limit of its own may search for 10
+minutes, not 3.
+
+`--max-search-calls N` puts a hard cap on all web searches of a run. When it is
+reached, the run goes on with the pages it has.
 
 ### Iteration override
 
@@ -1387,7 +1479,7 @@ These flags control the performance and resilience of the gathering phases.
 | `--fetch-concurrently N` | 10 | Number of candidate pages fetched in parallel during web gathering. `0` is clamped to `1`. |
 | `--local-concurrently N` | 8 | Parallel local-file scoring tasks. `0` is clamped to `1`. |
 | `--fetch-timeout-secs N` | 30 | Per-page fetch timeout. Pages exceeding this are treated as fetch failures. |
-| `--web-time N` | 180 | Hard wall-clock limit on the run's whole web phase (alias of `--web-phase-timeout-secs`), shared by every web pass, iteration and researcher. When it passes, no new search or fetch starts, fetches in flight are dropped, and the run continues to analysis/synthesis with the sources captured so far. `0` disables the deadline. |
+| `--web-time N` | 180; other depths and types see [section 6](#6-depth-and-iterations) | Hard wall-clock limit on the run's whole web phase (alias of `--web-phase-timeout-secs`), shared by every web pass, iteration and researcher. When it passes, no new search or fetch starts, fetches in flight are dropped, and the run continues to analysis/synthesis with the sources captured so far. `0` disables the deadline. |
 | `--local-phase-timeout-secs N` | none | Wall-clock timeout for the entire local phase. Aborts if exceeded. |
 | `--search-max-retries N` | 2 | Retries per failed sub-query. `0` disables retries. |
 | `--search-retry-base-delay-ms N` | 200 | First retry delay in ms, doubled each retry (200, 400, 800...). |
@@ -1691,6 +1783,8 @@ The session emits structured events that the GUI renders:
   one-line-per-URL record.
 - **WebPageRefused** — a page that was not requested because its site does not
   allow it or the site's rules could not be read, with the file.
+- **Recipe** — the steps, rows, totals and settled list of the run, which the card
+  shows.
 - **FromUrlBodyPreview** — preview of a `--from-url` seed page body.
 - **FromFileBodyPreview** — preview of a `--from-file` seed document body.
 - **LocalCaptured** — each local file captured (path, relevance score).
@@ -2012,11 +2106,12 @@ below the template content.
 ## 17. HTTP API
 
 The research system is also accessible via HTTP endpoints. All endpoints
-are mounted under the auth-protected router.
+are mounted under the auth-protected router. `GET /openapi.json` lists them all.
 
 ### GET /research
 
-List every research item (excludes archived by default).
+List every research item (excludes archived by default; `?all=true` includes them,
+`?q=<text>` filters). `type` is `report`, `compare` or `track`.
 
 **Response:**
 
@@ -2026,9 +2121,10 @@ List every research item (excludes archived by default).
         {
             "name": "rust-async",
             "title": "Rust async/await patterns",
+            "type": "report",
             "status": "complete",
-            "created_at": "2024-01-15T10:00:00Z",
-            "modified_at": "2024-01-15T10:05:00Z",
+            "created_at": "2026-12-15T10:00:00Z",
+            "modified_at": "2026-12-15T10:05:00Z",
             "sources": 12
         }
     ],
@@ -2038,62 +2134,99 @@ List every research item (excludes archived by default).
 
 ### POST /research
 
-Create and run a research session. Returns the research name, format, total
-source count, and all session events as a JSON array.
+Start a research run in the background. The fields have the names of the options,
+with underscores. `type` chooses the [type](#research-types).
 
-**Request body:**
+**Request body for a report:**
 
 ```json
 {
     "name": "rust-async",
     "topic": "Rust async/await patterns",
-    "title": "Optional custom title",
-    "from_urls": ["https://example.com/article"],
-    "from_files": ["docs/design.md"],
-    "sources_dir": "docs/architecture",
-    "template": "quarterly",
-    "use_local": true,
-    "use_specs": true,
-    "use_low_relevance": false,
-    "papers": false,
-    "fetch_concurrency": 10,
-    "fetch_timeout_secs": 30,
-    "local_concurrency": 8,
     "depth": "standard",
-    "iterations": 3,
-    "max_concepts": 5,
-    "max_findings": 20,
-    "max_queries": 20,
-    "url_cloak": false,
-    "format": "report"
+    "max_age": "2y",
+    "from_urls": ["https://example.com/article"],
+    "use_local": true,
+    "sites": ["example.com"],
+    "prefer_sites": true,
+    "tags": ["rust"]
 }
 ```
 
-**Response (201 Created):**
+**For a comparison:**
 
 ```json
 {
-    "name": "rust-async",
-    "format": "report",
-    "total_sources": 12,
-    "events": [
-        { "type": "phase", "phase": "setup" },
-        { "type": "queries", "queries": ["..."] },
-        { "type": "web", "url": "...", "title": "..." }
-    ]
+    "name": "databases",
+    "topic": "databases for a small web shop",
+    "type": "compare",
+    "alternatives": ["PostgreSQL", "SQLite"],
+    "properties": ["licence", "largest database"]
+}
+```
+
+**For a tracker:**
+
+```json
+{
+    "name": "ai-models",
+    "topic": "AI model releases",
+    "type": "track",
+    "properties": ["price"],
+    "max_age": "30d"
+}
+```
+
+- `alternatives` and `properties` may be left out: the run then finds them.
+- There is nobody to ask over HTTP, so the run does not wait for the list to be
+  checked. The list it works from is in the `plan` event and in the item's
+  `plan.json`.
+- A field that only a report takes is refused for the other types, and so is a
+  field that does not exist. A report ignores a field that does not exist.
+
+**Response (202 Accepted)**, with a `Location` header for the events:
+
+```json
+{
+    "name": "databases",
+    "title": "Databases for a small web shop",
+    "status": "accepted",
+    "message": "Research run started. Connect to the location header for live events."
 }
 ```
 
 **Error codes:**
 
-- `400 Bad Request` — invalid research name
-- `409 Conflict` — research item already exists
-- `500 Internal Server Error` — gathering or synthesis failure
+- `400 Bad Request` — an invalid name, no topic, an unknown type, a field that does
+  not fit the type (named in the answer), or a path outside the project
+- `404 Not Found` — an unknown collection
+- `409 Conflict` — the item already exists, or a run of it is in progress
+- `422 Unprocessable Entity` — a field of the wrong kind, such as a `max_age` that
+  is no time span
+- `503 Service Unavailable` — a comparison or tracker, and the server has no model
+
+### GET /research/{name}/events
+
+A stream (SSE) of the run's events. Each is `event: research` with
+`{"kind": "...", "payload": {...}}`. The stream ends with `event: done` or
+`event: failed`. The events of `kind` `recipe` are what the app draws its card
+from. `payload.event` says which one it is:
+
+| `event` | Fields |
+|---|---|
+| `stages` | `labels`: the steps of the run |
+| `stage` | `index`, `state` (`waiting`, `running`, `done`, `skipped`, `failed`), `done`, `total`, `note` |
+| `plan` | `item_kind`, `alternatives`, `properties`: the list the run works from |
+| `row` | `id`, `label`, `state`, `note`, `pages`, `done`, `total`: one alternative |
+| `tally` | `label`, `count`: a total, such as pages read |
+| `now` | `text`, `waiting`: what the run does or waits for |
+| `note` | `text`: something the run does not do as asked |
+| `result` | `headline`, `open`: what was found, and the file to read |
 
 ### GET /research/{name}
 
 Show metadata for a single item, including related research items (top 5
-by title similarity).
+by title similarity). `?full=true` adds the topic, queries, format and model.
 
 **Response:**
 
@@ -2102,9 +2235,10 @@ by title similarity).
     "item": {
         "name": "rust-async",
         "title": "Rust async/await patterns",
+        "type": "report",
         "status": "complete",
-        "created_at": "2024-01-15T10:00:00Z",
-        "modified_at": "2024-01-15T10:05:00Z",
+        "created_at": "2026-12-15T10:00:00Z",
+        "modified_at": "2026-12-15T10:05:00Z",
         "sources": 12
     },
     "related": [
@@ -2124,21 +2258,53 @@ by title similarity).
 
 ### PUT /research/{name}
 
-Replay the item's recorded invocation line: re-runs the full pipeline and
-writes a new dated report and its associated files with freshly gathered
-results. This is the HTTP equivalent of `/research update <name>` (and
-`codemason research update <name>`). The response uses the same envelope as
-`POST /research`.
+Run the item again from its recorded command, as `/research update <name>` does.
+A report is written again, a comparison is updated for its saved list, and a
+tracker writes its next newsletter. No body is needed.
 
 ```bash
 curl -s -X PUT http://localhost:9100/research/rust-async \
   -H "Authorization: Bearer $CODEMASON_TOKEN"
 ```
 
+With `"type": "track"` a finished report becomes a tracker, as with `/research
+update <name> --type track`. `properties` says what to record and may be left out:
+
+```bash
+curl -s -X PUT http://localhost:9100/research/rust-async \
+  -H "Authorization: Bearer $CODEMASON_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"track","properties":["stable release"]}'
+```
+
+The answer is that of `POST /research`, with the command that runs in
+`replayed_invocation`.
+
 **Error codes:**
 
 - `404 Not Found` — item not found
+- `400 Bad Request` — no recorded command, a body that cannot be read, or an item
+  that cannot become a tracker: it is a comparison, or its report is not finished
 - `409 Conflict` — a run for this item is already in flight
+- `503 Service Unavailable` — a comparison or tracker, and the server has no model
+
+A report without saved web pages, or whose pages name nothing to track, is found
+out during the run: the stream then ends with `failed` and the reason, and the
+report stays as it was.
+
+### GET /research/{name}/export
+
+Returns the newest report as a file. `?format=` is `pdf` (default), `docx`, `html`,
+`bib` or `ris`. `?update=true` returns the newest newsletter of a tracker instead,
+as `--update` does.
+
+```bash
+curl -s "http://localhost:9100/research/ai-models/export?format=html&update=true" \
+  -H "Authorization: Bearer $CODEMASON_TOKEN" -o newsletter.html
+```
+
+- `400 Bad Request` — an unknown format
+- `404 Not Found` — no such item, or it has no newsletter
 
 ### DELETE /research/{name}
 
@@ -2168,7 +2334,11 @@ curl -s -X POST http://localhost:9100/research \
   -H "Authorization: Bearer $CODEMASON_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"rust-async","topic":"Rust async/await patterns","use_local":true}' \
-  | jq '.name, .total_sources'
+  | jq '.name, .status'
+
+# Follow the run until it ends
+curl -s -N http://localhost:9100/research/rust-async/events \
+  -H "Authorization: Bearer $CODEMASON_TOKEN"
 
 # List all items
 curl -s http://localhost:9100/research \
@@ -2190,34 +2360,37 @@ curl -s -X DELETE "http://localhost:9100/research/rust-async?confirm=delete-rust
 The same commands work outside the GUI:
 
 ```bash
-codemason research help
-codemason research create rust-async "Rust async patterns" --tier full --use-local
-codemason research create brief "Vector databases" --max-concepts 3 --max-findings 10
-codemason research create vendors "Managed vector db vendors" --url-cloak
-codemason research create from-url --from-urls https://example.com/article
-codemason research create from-doc --from-files docs/design.md --use-local
-codemason research create comp "vector db landscape" --mode competitive
-codemason research open rust-async
-codemason research list
-codemason research list --all
-codemason research search "vector database"
-codemason research show rust-async
-codemason research update rust-async
-codemason research update rust-async --type track --property "stable release"
-codemason research delete rust-async --yes
-codemason research archive rust-async
-codemason research continue rust-async "Also cover tokio vs async-std"
-codemason research deck rust-async
-codemason research deck rust-async --from 2026-02-14 --to 2026-03-02
-codemason research deck rust-async --elements findings,open-questions --include-old
-codemason research deck rust-async --out docs/decks/rust-async-diff.md --force
+cdmn research help
+cdmn research create rust-async "Rust async patterns" --tier full --use-local
+cdmn research create brief "Vector databases" --max-concepts 3 --max-findings 10
+cdmn research create vendors "Managed vector db vendors" --url-cloak
+cdmn research create from-page --from-url https://example.com/article
+cdmn research create from-doc --from-file docs/design.md --use-local
+cdmn research create small-suvs "compare the top 5 small SUVs in the UK" --type compare
+cdmn research create ai-models "AI model releases" --type track --property "price" --age 30d
+cdmn research export ai-models --format docx --update
+cdmn research create comp "vector db landscape" --mode competitive
+cdmn research open rust-async
+cdmn research list
+cdmn research list --all
+cdmn research search "vector database"
+cdmn research show rust-async
+cdmn research update rust-async
+cdmn research update rust-async --type track --property "stable release"
+cdmn research delete rust-async --yes
+cdmn research archive rust-async
+cdmn research continue rust-async "Also cover tokio vs async-std"
+cdmn research deck rust-async
+cdmn research deck rust-async --from 2026-02-14 --to 2026-03-02
+cdmn research deck rust-async --elements findings,concepts --include-old
+cdmn research deck rust-async --out docs/decks/rust-async-diff.md --force
 ```
 
 CLI `create` emits machine-readable JSON lines prefixed with
 `codemason-research:` so you can pipe them through `jq`:
 
 ```bash
-codemason research create rust-async "Rust async patterns" 2>&1 | grep '^codemason-research:' | jq '.'
+cdmn research create rust-async "Rust async patterns" 2>&1 | grep '^codemason-research:' | jq '.'
 ```
 
 Each JSON line is a session event (phase, queries, web source captured,
@@ -2227,7 +2400,7 @@ CLI `deck` emits exactly one `codemason-research: {"kind":"deck","payload":{...}
 line per successful run, followed by a human summary:
 
 ```bash
-codemason research deck rust-async | grep '^codemason-research:' | jq '.payload'
+cdmn research deck rust-async | grep '^codemason-research:' | jq '.payload'
 ```
 
 The payload carries `name`, `path`, `from`, `to`, `no_changes`, the per-status
@@ -2309,7 +2482,7 @@ Web search engine keys are top-level in `codemason.json`:
 - **Use `--use-low-relevance`** when researching niche topics where even
   low-relevance sources may contain useful information.
 - **Use `--web-time`** to raise (or lower) the web phase deadline — by
-  default the web phase is capped at 180 seconds, after which everything
+  default the web phase of a standard report is capped at 180 seconds, after which everything
   gathered so far is ingested and the run continues to analysis/synthesis.
   Set `--web-time 0` to remove the cap on slow networks. Once the deadline
   elapses, no new search or fetch starts and fetches in flight are dropped,
@@ -2319,8 +2492,8 @@ Web search engine keys are top-level in `codemason.json`:
   instant.
 - **Use templates** for recurring report formats (quarterly reviews,
   security assessments, etc.) to ensure consistent structure.
-- **Use `--format comparison-table`** when evaluating competing options —
-  the comparison table layout makes trade-offs visible at a glance.
+- **Use `--type compare`** to choose between options, and `--type track` to
+  follow a topic over time.
 - **Use `--format imrad`** for scientific or technical reports that need
   the Introduction/Methods/Results/Discussion structure.
 
@@ -2333,7 +2506,7 @@ Web search engine keys are top-level in `codemason.json`:
 | `0 sources` or very few | Search backends blocked / rate-limited | Run `/websearch test`; wait or add an API-backed engine |
 | `LLM synthesis failed — using mechanical fallback` | No API key, model down, or output malformed | Check provider setup; the report still contains deterministic summaries |
 | `CITATION_VERIFICATION_FAILED` | A citation marker `[#N]` points to a missing source | Run again with `--tier full`; the gate blocks shipment |
-| `web phase deadline reached` | The 180-second web phase deadline passed (slow network or many candidate pages) | The run continues with the sources gathered so far; raise `--web-time N` for fuller coverage. The deadline is a hard limit: no search or fetch starts after it, and fetches in flight are dropped. |
+| `web phase deadline reached` | The web phase deadline (180 seconds for a standard report) passed (slow network or many candidate pages) | The run continues with the sources gathered so far; raise `--web-time N` for fuller coverage. The deadline is a hard limit: no search or fetch starts after it, and fetches in flight are dropped. |
 | `local phase timed out` | Large project with many files | Raise `--local-phase-timeout-secs` or lower `--local-concurrently` |
 | Name rejected | Invalid research name | Use 3–64 lowercase ASCII letters/digits/hyphens starting with a letter |
 | `research/<name>` already exists | Duplicate create | Use `/research open <name>` or pick a new name |
@@ -2354,12 +2527,11 @@ Web search engine keys are top-level in `codemason.json`:
 Research and compare three vector databases for a RAG system:
 
 ```text
-/research create vector-db-eval "Comparison of pgvector, Qdrant, and Weaviate for RAG applications" --format comparison-table --tier full --depth deep --use-local
+/research create vector-db-eval "vector databases for RAG applications" --type compare --depth deep --alternative pgvector --alternative Qdrant --alternative Weaviate
 ```
 
-This produces a comparison-table report with each database evaluated across
-multiple dimensions (performance, scalability, ease of use, ecosystem),
-gathered from web sources and cross-referenced with any local project files.
+This compares the three on up to 12 properties. Every value in the table has a
+quote and a link, and the report ranks the databases and says why.
 
 ### Example 2: Academic paper review
 

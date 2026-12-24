@@ -3525,7 +3525,7 @@ reason it failed (FR-014).
 | `/blueprints help\|list` | List installed team blueprints |
 | `/skill help\|list\|<name> [args]` | Load or inspect skill packs: list them, or load and invoke `<name>` |
 | `/osinfo show [--no-probe]\|help` | Read-only host OS/hardware report; routes through the `os_info` tool's collector/renderer (spec `osinfo`) |
-| `/research create\|list\|show\|search\|cluster\|archive\|delete\|update` | Research commands; `create` supports `--from-file`, `--from-url`, `--use-low-relevance`, `--papers`, `--oa-enable`/`--no-oa`, `--max-queries N`, `--max-concepts N`, `--max-findings N`, `--url-cloak`, `--age <SPAN>`, `--site`/`--exclude-site`/`--prefer-sites` |
+| `/research create\|list\|show\|search\|cluster\|archive\|delete\|update` | Research commands; `create` supports `--type report\|compare\|track`, `--alternative`, `--property`, `--no-review`, `--from-file`, `--from-url`, `--use-low-relevance`, `--papers`, `--oa-enable`/`--no-oa`, `--max-queries N`, `--max-concepts N`, `--max-findings N`, `--url-cloak`, `--age <SPAN>`, `--site`/`--exclude-site`/`--prefer-sites` |
 | `/config show` | Show resolved configuration |
 | `/config save` | Snapshot global `codemason.json` to `saves/` (atomic, timestamped) |
 | `/config list` | Interactive picker to restore a saved backup |
@@ -3712,9 +3712,10 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/automation/runs/{id}` | List an automation's run history (bearer) |
 | POST | `/automation/{id}/run` | Enqueue a manual run now (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
-| POST | `/research` | Create + run a research gathering session (returns `202 Accepted` with `Location` header) |
+| POST | `/research` | Create + run a research session of `type` `report` (default), `compare` or `track` (returns `202 Accepted` with `Location` header; `503` when a comparison or tracker has no model) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
-| PUT | `/research/{name}` | Replay the item's recorded invocation in the background (`202` with `Location`; `400` with no recorded invocation; `409` while a run is live) |
+| PUT | `/research/{name}` | Replay the item's recorded invocation in the background; `{"type": "track"}` turns a finished report into a tracker (`202` with `Location`; `400` with no recorded invocation or when the item cannot become a tracker; `409` while a run is live; `503` when a comparison or tracker has no model) |
+| GET | `/research/{name}/export` | The newest report as `?format=pdf\|docx\|html\|bib\|ris`; `?update=true` for the newest newsletter of a tracker (`404` when it has none) |
 | DELETE | `/research/{name}` | Delete a research item (requires `?confirm=delete-{name}`) |
 | GET | `/research/{name}/events` | SSE stream of a research run's events, replayed from the start (or after `Last-Event-ID`) and ended by `done` or `failed` |
 | POST | `/research/{name}/cancel` | Stop a research run in progress (`202`; `404` when none is live) |
@@ -3770,7 +3771,7 @@ The server streams the following event types:
 | `compression_started` / `compression_finished` | Context compaction lifecycle |
 | `subagent_*` / `teammate_*` | Multi-agent lifecycle |
 | `agent_notice` | Status messages |
-| `research` | Research session events (phase, web capture, synthesis, analysis, done) — streamed via `GET /research/{name}/events` |
+| `research` | Research session events (phase, web capture, synthesis, analysis, steps and settled list of the run, done) — streamed via `GET /research/{name}/events` |
 
 ### 7.4 Authentication
 
@@ -4534,6 +4535,54 @@ research items under `research/<name>/`. Each item contains captured sources
 (`RESEARCH-<YYYY-MM-DD>.md`; an item created by an older codemason keeps its
 legacy undated `RESEARCH.md`).
 
+#### Research types
+
+`--type` (`ResearchKind`, `recipe/kind.rs`) chooses one of three pipelines. The
+item's frontmatter records it as `type:`; an item without that line is a report.
+
+| Type | Question | Stages | Files beside `RESEARCH-<date>.md` and `CORPA-<date>.md` |
+|---|---|---|---|
+| `report` | What is known about this topic? | §11.2 | - |
+| `compare` | Which of these options should I choose? | Understand, Find alternatives, Your check, Research, Fill gaps, Score, Write | `plan.json`, `COMPARISON-<date>.json` |
+| `track` | What is new or different since last time? | Prepare, Your check (first run), Report pages (conversion), Search, Items, Re-check, Compare, Write | `plan.json`, `SNAPSHOT-<edition>.json`, `UPDATE-<edition>.md` (from the second run on) |
+
+- **Depth.** `recipe/depth_plan.rs` is the one table of searches, pages, items and
+  web time for each type and depth. The Create dialog, the commands and the engine
+  read it. A typed flag wins over `research.limits`, and that over the table.
+- **Values and changes are quoted.** Every value of a comparison and every item of
+  a tracker has a quote that code finds again in the page. A name is searched for
+  as written: "PostgreSQL 16" is not found in "PostgreSQL 16.4".
+- **Comparison.** One model call per property scores all alternatives from 0 to 10.
+  Code computes the weighted average, the ranking and the sentence that
+  recommends; the model adds reasons, each of which must cite a source. Below 50%
+  coverage an alternative cannot be recommended. At most 12 are compared.
+- **Tracker.** Code decides what was added, changed, removed or not confirmed, by
+  the dates of the pages. An item is removed only when a page says so. The model
+  picks up to three entries as the main news; code writes the newsletter. At most 5
+  details are recorded for each item.
+- **The list** is settled in the first run and kept in `plan.json`; an update uses
+  it again. In the app the run waits up to 5 minutes for it to be checked
+  (`--no-review` skips that). The command line, HTTP and schedules never wait. The
+  settled list is sent as the `plan` event.
+- **Refusals** live in `recipe_options`, which every front end asks. An option that
+  does not fit the type is refused by its name, and a comparison or tracker without
+  a model is refused before it searches.
+- **Report into tracker.** `/research update <name> --type track`
+  (`ResearchRunRequest::for_update`) reads the items of a finished report from its
+  own saved pages and writes the first newsletter in the same run. No other type
+  can be changed.
+- **`--age`** limits the pages of all three types and counts back from the start of
+  each run. The own page of a tracked item is read however old it is.
+- **Site rules.** Every request for a page is checked against `robots.txt` and
+  `agents.txt` of its site. Only a missing file (404, 410 or a web page in its
+  place) restricts nothing. Any other failure to read one skips the site.
+- **Source formats.** Web pages, PDF, Markdown, plain text, Word (`.docx`) and
+  PowerPoint (`.pptx`) are always read; `--use-pdf` is no longer needed. A page
+  built by JavaScript is opened in an installed Chrome, Chromium or Edge, and is
+  skipped without one and on Windows.
+- **Source support** (`x/10`) says how well independent sites back a finding, a
+  value or an item. Code computes it, and it never changes a ranking.
+
 ### 11.2 Source Gathering
 
 A research session runs in phases:
@@ -4810,6 +4859,8 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | Command | Purpose |
 |---------|---------|
 | `/research create <name> ...` on an existing name | Refused on every surface (app, `cdmn research create`, `POST /research` with `409`); `/research update <name>` runs it again, `/research continue <name>` resumes it, `/research delete <name>` removes it |
+| `/research create ... --type report|compare|track` | Kind of research (default `report`), see "Research types" in §11.1 |
+| `/research create ... --type compare --alternative <NAME> --property <TEXT>` | Alternatives to compare and properties to compare them on, both repeatable; without them the run finds them. `--property` with `--type track` names a detail to record |
 | `/research create ... --mode tiered|supervisor|competitive` | Select research execution strategy |
 | `/research create ... --summarization-model <provider:model>` | Use a lightweight model for per-page webpage summaries |
 | `/research create ... --research-model <provider:model>` | Model for the sub-topic research loop (see `research.models.*`) |
@@ -4836,6 +4887,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research continue <name> [message]` | Add the follow-up to the item's plan and re-run the session on it; a run stopped after gathering resumes from `checkpoint.json` without fetching (`resume` is the same command) |
 | `/research cancel <name>` | Stop a run in progress; the card ends as cancelled and the item gets its earlier status back (also the card's Stop button and the ribbon's Research > Stop) |
 | `/research update <name>` | Replay the recorded invocation for a run and write a new dated report (`RESEARCH-<run date>.md`); the earlier run's report is kept |
+| `/research update <name> --type track [--property <TEXT>] [--no-review]` | Turn a finished report into a tracker on the same topic |
 | `/research list [--all] [--json]` | List research items (read-only: does not rewrite the index); `--all` includes archived items. `list`, `show` and `delete` refuse a flag they do not take (R-49) |
 | `/research reindex` | Rebuild `research/INDEX.md` and `research/.index.json` from every item on disk, after items were moved or removed by hand; other commands update only the changed item's entry |
 | `/research open <name>` | Show the path to the item's report (the newest dated `RESEARCH-<date>.md`, or the legacy `RESEARCH.md`) |
@@ -4845,7 +4897,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research archive <name>` | Archive a research item |
 | `/research unarchive <name>` | Return an archived item to the list |
 | `/research config` | Print the effective `research` settings as JSON: `codemason.json` with each unset knob and `clarify` filled in from the built-in defaults (a knob with no built-in value, such as `max_search_calls`, stays out) |
-| `/research export <name> [--format pdf\|docx\|html\|bib\|ris]` | Export the newest report (`export.rs`) to `research/<name>/export/RESEARCH-<date>.<ext>`; `pdf` is the default. HTML is one self-contained page rendered by `pulldown-cmark` with raw HTML escaped, never passed through. PDF (`codemason_tools_extended::pdf_write::write_pdf_file`) and DOCX (a minimal WordprocessingML package written with `zip`) share a block model of headings, paragraphs, list items, code and tables; a link keeps its URL in parentheses. BibTeX (`@online`/`@misc`) and RIS (`ELEC`/`GEN`) read the numbered source table (`References Index`, or the `CORPA` companion's `Sources Reference`) and list only the sources the report cites as `[#N]`, or all when it cites none. CLI `cdmn research export <name> --format <fmt>`; HTTP `GET /research/{name}/export?format=` returns the file as an attachment (`400` unknown format, `404` unknown item). GUI: the viewer's **Export** menu, which writes the document that is open, and the List row menu's **Export as ...** entries. |
+| `/research export <name> [--format pdf\|docx\|html\|bib\|ris] [--update]` | Export the newest report (`export.rs`) to `research/<name>/export/RESEARCH-<date>.<ext>`; `pdf` is the default. `--update` exports the newest newsletter of a tracker to `export/UPDATE-<edition>.<ext>`. HTML is one self-contained page rendered by `pulldown-cmark` with raw HTML escaped, never passed through. PDF (`codemason_tools_extended::pdf_write::write_pdf_file`) and DOCX (a minimal WordprocessingML package written with `zip`) share a block model of headings, paragraphs, list items, code and tables; a link keeps its URL in parentheses. BibTeX (`@online`/`@misc`) and RIS (`ELEC`/`GEN`) read the numbered source table (`References Index`, or the `CORPA` companion's `Sources Reference`) and list only the sources the report cites as `[#N]`, or all when it cites none. CLI `cdmn research export <name> --format <fmt>`; HTTP `GET /research/{name}/export?format=&update=` returns the file as an attachment (`400` unknown format, `404` unknown item or no newsletter). GUI: the viewer's **Export** menu, which writes the document that is open, and the List row menu's **Export as ...** entries. |
 | `/research schedule <name> <daily\|weekly\|monthly\|every <dur>> [--notify-always]`, `/research unschedule <name>` | Re-run an item on the cron scheduler (`research_schedule.rs`). The schedule is the cron event `research-<name>` with the reserved agent `research` and the prompt `/research update <name> [--notify-always]` (no schema change); the scheduler runs that update in its own task instead of spawning an agent, with its own no-double-fire record. The report before and after the run is diffed with `parse_report`/`diff_reports`; when new, added or updated items exist (or `--notify-always`), the summary is written to `research/<name>/CHANGES-<date>.md` and a `ResearchAlert` is published as a sentinel-prefixed `AgentNotice`, which sets `App::research_alert` whatever session is focused. Rescheduling replaces the event. GUI: List row menu **Schedule updates...** (Daily/Weekly/Monthly/Custom segmented buttons - Custom takes a schedule expression with a live **Next run** preview from `research_schedule::schedule_preview`, the parser `cron_add` uses, and cannot be confirmed while it does not parse - and an "Only notify when something changes" checkbox) and **Remove schedule**, next run under the row's status badge, Cron dialog cards with a **Research** badge, "Updates research/<name>" in place of the prompt and an **Open report** action (closes the dialog and opens the item), and a snackbar with **View changes**. The CLI refuses these verbs: schedules fire only while the app runs. |
 | `/research ask <name> <question>` | Answer a question from the item's own sources (`ask.rs`). The `sources/web-NN.md` bodies (NN is the report's `[#N]`) are split into ~3,200-character passages and ranked against the question plus the last two questions by term overlap weighted by rarity (no embeddings); the top 12 go to the model with a system prompt to answer only from them, cite `[#N]`, and begin with `NOT COVERED:` when they do not cover the question. Cited sources not among the passages are recorded in `unknown_citations`. Each `AskTurn` (question, answer, cited, unknown_citations, covered, asked_at) is appended to `research/<name>/ASK.jsonl`. The app uses the session's selected model (`OneShotAskModel` over `send_one_shot`) and publishes the result as a sentinel-prefixed `AgentNotice` that updates `App::research_ask`; a typed command also reports it in the transcript. HTTP `POST /research/{name}/ask` `{question}` returns the turn (`400` empty question or no sources, `404` unknown item, `503` no model, `502` model failure). The CLI refuses the verb. GUI: research viewer tabs **Report / Sources / Ask** (`research_view_tabs.rs`): a source list with the selected source's text; a chat thread (`material::card::chat_bubble`) with citation chips that open the source, a caution chip for an unknown citation, an error banner for a not-covered answer, **Research this further** (continue with the question), and a composer with **Send question**. |
 | `--review-plan` / `/research plan approve\|cancel <name>` | Plan review before searching (`plan_review.rs`). A single-pass run whose `SessionConfig::review_plan` is set and whose session has a `PlanGate` (`with_plan_gate`) decomposes the topic with the web gatherer's decomposer and calls `PlanGate::review(PlanProposal{name, topic, queries})` before any search; `PlanDecision::Approve(queries)` (trimmed, deduplicated; empty = as proposed) is searched through `FixedQueries` with no second decomposition, `Cancel` ends the run as `ResearchError::Cancelled`, and no answer within `review_plan_timeout_secs` (0 = 300) approves the proposal. Iterative and supervisor runs skip review. The app attaches `AppPlanGate`, which keeps the run's oneshot in `App::research_plan_gates` and publishes a sentinel `AgentNotice`; the App shows `App::research_plan` and `research_plan_decide` sends the answer. GUI: modal **Review the research plan** (the queries as a `material::editable` list - one field per query with a remove button, and an add field - **Start research**, **Cancel run**). The CLI, HTTP runs and scheduled updates attach no gate and never pause. |
@@ -5157,15 +5209,25 @@ The research system is exposed via REST endpoints (all auth-protected):
   List search does (R-48).
 - `POST /research` — create + run a research session. Returns `202 Accepted`
   immediately with a `Location` header pointing to `GET /research/{name}/events`.
-  The research run executes in a background `tokio::spawn` task.
+  The research run executes in a background `tokio::spawn` task. `type` is
+  `report` (default), `compare` or `track`, with `alternatives` and `properties`.
+  They pass the checks of the typed command, and a refusal (`400`) names the JSON
+  field. For `compare` and `track` a field that does not exist is refused too.
+  Nobody is asked to check the list. `503` when a comparison or tracker has no
+  model. Every text value is recorded quoted, so a replay cannot read options
+  from it.
 - `GET /research/{name}` — show a single research item. Pass `?full=true` to
   include extended metadata fields (`topic`, `queries`, `output_format`,
   `model`, `mode`, `summarization_model`, `evaluate`, `brief`).
 - `DELETE /research/{name}?confirm=delete-{name}` — delete a research item
   (requires confirmation token).
+- `GET /research/{name}/export?format=&update=` — the newest report as a file, or
+  with `update=true` the newest newsletter of a tracker (`404` when it has none).
 - `GET /research/{name}/events` — SSE stream of a run's events (R-22). Each
   session event is a JSON object `{"kind": "...", "payload": {...}}` with event
-  type `research` and an `id`. A client that connects late first receives the
+  type `research` and an `id`. Events of kind `recipe` carry what the app's card
+  shows; `payload.event` is `stages`, `stage`, `plan`, `row`, `tally`, `now`, `note`,
+  `question` or `result`. A client that connects late first receives the
   run's last 1024 events; a reconnect sending `Last-Event-ID` receives only
   those after it. A subscriber too slow for the live channel receives
   `event: lagged` with `{"missed": n}`. The stream ends with `event: done`
@@ -5180,7 +5242,10 @@ The research system is exposed via REST endpoints (all auth-protected):
   the status it had and ends its stream with `done` / `cancelled`.
 - `PUT /research/{name}` — replay the item's recorded invocation as a new run
   in the background (`202` with `Location`; `400` when a recorded
-  `from_files` / `sources_dir` path is outside the project root).
+  `from_files` / `sources_dir` path is outside the project root). The optional body
+  `{"type": "track", "properties": [...]}` turns a finished report into a tracker;
+  `400` when the item is a comparison or its report is not finished. `503` when a
+  comparison or tracker has no model.
 - `POST /research/{name}/archive` / `POST /research/{name}/unarchive` — hide
   an item from the default list or return it (R-48). `200`, `404`, or `409`
   while a run of it is live (and, for unarchive, when it is not archived).
@@ -5204,20 +5269,22 @@ The research system is exposed via REST endpoints (all auth-protected):
   columns) with the default agent's model.
 
 The `POST /research` request body mirrors `ResearchRunRequest`:
-`name`, `topic`, `title`, `from_urls`, `from_files`, `sources_dir`,
+`name`, `topic`, `type`, `alternatives`, `properties`, `title`, `from_urls`, `from_files`, `sources_dir`,
 `template`, `depth`, `tier`, `iterations`, `format`, `mode`,
 `summarization_model`, `research_model`, `compression_model`,
 `final_report_model`, `max_concurrent_research_units`, `use_local`,
 `use_specs`, `use_low_relevance`, `papers`,
-`open_access_recovery`, `use_pdf`, `evaluate`,
-`brief`, `clarify`, `fetch_concurrency`, `local_concurrency`,
+`oa_recovery`, `use_pdf` (does nothing), `evaluate`, `url_cloak`, `max_age`,
+`sites`, `exclude_sites`, `prefer_sites`, `collection`, `tags`,
+`brief`, `chapter_count`, `max_queries`, `fetch_concurrency`, `local_concurrency`,
 `fetch_timeout_secs`, `web_phase_timeout_secs`,
 `local_phase_timeout_secs`, `search_max_retries`, `search_retry_base_delay_ms`,
 `max_web_results`, `max_search_calls`,
 `max_concepts`, `max_findings`,
 `max_local_sources`,
 `max_synthesis_sources`. `web_phase_timeout_secs` (CLI `--web-time`) defaults
-to 180 seconds (`DEFAULT_WEB_PHASE_TIMEOUT_SECS`); a value of `0` disables the
+to 180 seconds (`DEFAULT_WEB_PHASE_TIMEOUT_SECS`) for a standard report and to the
+depth table for other depths and types; a value of `0` disables the
 deadline and allows the web phase to run to natural completion (FR-007). When
 the web-gathering phase exceeds the deadline the run ingests everything gathered
 so far and proceeds to analysis/synthesis with the partial source set, emitting

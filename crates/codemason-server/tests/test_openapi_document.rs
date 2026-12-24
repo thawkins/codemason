@@ -450,3 +450,25 @@ fn test_research_list_documents_its_query_parameters() {
         "{client}"
     );
 }
+
+/// The research types, what an update takes, and the export of a newsletter are
+/// documented.
+#[test]
+fn test_document_describes_the_research_types() {
+    let doc = openapi::document();
+    let schemas = &doc["components"]["schemas"];
+    let create = &schemas["ResearchCreateRequest"]["properties"];
+    let types = serde_json::json!(["report", "compare", "track"]);
+    assert_eq!(create["type"]["enum"], types);
+    assert_eq!(schemas["Research"]["properties"]["type"]["enum"], types);
+    for list in ["alternatives", "properties"] {
+        assert_eq!(create[list]["type"], "array", "{list}");
+    }
+    let update = &schemas["ResearchUpdateRequest"]["properties"];
+    assert_eq!(update["type"]["enum"], serde_json::json!(["track"]));
+    assert_eq!(update["properties"]["type"], "array");
+    let put = &doc["paths"]["/research/{name}"]["put"]["requestBody"];
+    assert_eq!(put["required"], false);
+    let export = doc["paths"]["/research/{name}/export"]["get"]["parameters"].to_string();
+    assert!(export.contains("\"update\""), "{export}");
+}

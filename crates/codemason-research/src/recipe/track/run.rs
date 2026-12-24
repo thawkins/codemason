@@ -288,6 +288,7 @@ impl<'a> Tracker<'a> {
             }
             None => agree_plan(ctx, &card, &stages, previous.as_ref(), notes).await?,
         };
+        card.plan(&plan);
         let mut previous = previous.unwrap_or_else(|| Snapshot {
             version: SNAPSHOT_VERSION,
             edition: edition.clone(),

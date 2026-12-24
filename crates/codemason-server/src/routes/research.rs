@@ -6,7 +6,10 @@
 //!   `?all=true` includes archived items and `?q=` keeps those whose name,
 //!   title, topic or status contains the text (R-48)
 //! - `POST   /research`              - create + run a gathering session in
-//!   the background; returns 202 Accepted with the events URL in `Location`
+//!   the background; returns 202 Accepted with the events URL in `Location`.
+//!   `type` is `report` (default), `compare` or `track`
+//! - `PUT    /research/{name}`       - run an item again from its recorded
+//!   command; `{"type": "track"}` turns a finished report into a tracker
 //! - `GET    /research/{name}`       - show one item (`?full=true` includes
 //!   extended metadata)
 //! - `DELETE /research/{name}`       - remove an item (with confirmation)
@@ -18,7 +21,8 @@
 //!   optional follow-up `message`, in the background (R-48)
 //! - `POST   /research/{name}/cancel` - stop a live run (R-20)
 //! - `GET    /research/{name}/export?format=pdf|docx|html|bib|ris` - write
-//!   the newest report to `research/{name}/export/` and return the file
+//!   the newest report to `research/{name}/export/` and return the file;
+//!   `&update=true` takes the newest newsletter of a tracker instead
 //!
 //! All endpoints are mounted under the auth-protected router in
 //! `routes/mod.rs`.
@@ -42,8 +46,10 @@ use crate::routes::AppState;
 
 use codemason_agent::research_adapter::build_research_session;
 
+use codemason_research::cli::TrackFrom;
+use codemason_research::recipe::{OptionsRefusal, recipe_options};
 use codemason_research::{
-    ResearchManager, SearchHit, SessionEvent, SessionObserver, quote_recorded_value,
+    ResearchKind, ResearchManager, SearchHit, SessionEvent, SessionObserver, quote_recorded_value,
 };
 
 /// Capacity of the per-run broadcast channel carrying live research events
@@ -316,6 +322,24 @@ struct ExportResearchQuery {
     /// `pdf` (default), `docx`, `html`, `bib` or `ris`.
     #[serde(default)]
     format: Option<String>,
+    /// Export the newest newsletter of a tracker (`--update`), not the report.
+    #[serde(default, deserialize_with = "deserialize_query_flag")]
+    update: bool,
+}
+
+/// Refuse a run of type `kind` when it needs a model and there is none. A report
+/// can do without one.
+///
+/// # Errors
+/// The `503` response of [`default_agent_model`].
+async fn require_model(
+    state: &AppState,
+    kind: ResearchKind,
+) -> Result<(), Box<axum::response::Response>> {
+    match kind {
+        ResearchKind::Report => Ok(()),
+        ResearchKind::Compare | ResearchKind::Track => default_agent_model(state).await.map(|_| ()),
+    }
 }
 
 /// The default agent's model, for the one-shot calls of Ask and extraction
@@ -397,8 +421,9 @@ async fn ask_research(
     }
 }
 
-/// Export item `name`'s newest report: `200` with the file as an attachment,
-/// `400` for an unknown format, `404` when there is no such item.
+/// Export item `name`'s newest report, or its newest newsletter: `200` with the
+/// file as an attachment, `400` for an unknown format, `404` when there is no
+/// such item or it has no newsletter.
 async fn export_research(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -413,13 +438,21 @@ async fn export_research(
         .into_response();
     };
     let manager = ResearchManager::new(research_root(&state));
-    let which = codemason_research::ExportWhich::Report;
+    let which = codemason_research::ExportWhich::newest(query.update);
     let path = match codemason_research::export_item(&manager, &name, format, which).await {
         Ok(path) => path,
         Err(codemason_research::ExportError::Research(e)) => {
             return research_error_response(e).into_response();
         }
-        Err(e) => return internal_error_response("research export", e).into_response(),
+        Err(
+            e @ (codemason_research::ExportError::NoReport { .. }
+            | codemason_research::ExportError::NoNewsletter(_)
+            | codemason_research::ExportError::NoEdition { .. }),
+        ) => return error_response(StatusCode::NOT_FOUND, e.to_string()).into_response(),
+        Err(
+            e @ (codemason_research::ExportError::Io(_)
+            | codemason_research::ExportError::Render { .. }),
+        ) => return internal_error_response("research export", e).into_response(),
     };
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
@@ -1079,6 +1112,9 @@ async fn list_research(
 struct ResearchItemRow {
     name: String,
     title: String,
+    /// `report`, `compare` or `track`.
+    #[serde(rename = "type")]
+    kind: ResearchKind,
     status: String,
     created_at: String,
     modified_at: String,
@@ -1103,6 +1139,7 @@ impl ResearchItemRow {
         Self {
             name: item.name.to_string(),
             title: item.title.clone(),
+            kind: item.kind,
             status: item.status.as_str().to_string(),
             created_at: item.created_at.to_rfc3339(),
             modified_at: item.modified_at.to_rfc3339(),
@@ -1117,14 +1154,60 @@ impl ResearchItemRow {
 
 // -- POST /research -------------------------------------------------------
 
+/// The fields of a body that the request does not have, by name.
+type UnknownFields = std::collections::BTreeMap<String, serde_json::Value>;
+
+/// The JSON field that carries the option with the flag `flag`.
+fn json_field(flag: &str) -> String {
+    match flag {
+        "--alternative" => "alternatives".to_string(),
+        "--property" => "properties".to_string(),
+        "--from-url" => "from_urls".to_string(),
+        "--from-file" => "from_files".to_string(),
+        "--local-concurrently" => "local_concurrency".to_string(),
+        other => other.trim_start_matches('-').replace('-', "_"),
+    }
+}
+
+/// `refusal` in the words of a JSON body.
+fn json_refusal(refusal: &OptionsRefusal) -> String {
+    refusal.worded(&json_field, &|kind| {
+        format!("\"type\": \"{}\"", kind.as_str())
+    })
+}
+
+/// Refuse the fields that a comparison or tracker does not know, such as a
+/// misspelt `properties`. For a report they are ignored, as they always were.
+///
+/// # Errors
+/// A message naming them.
+fn refuse_unknown(unknown: &UnknownFields, kind: ResearchKind) -> Result<(), String> {
+    match kind {
+        ResearchKind::Compare | ResearchKind::Track if !unknown.is_empty() => {
+            let names: Vec<&str> = unknown.keys().map(String::as_str).collect();
+            Err(format!(
+                "`{}` cannot be used with `\"type\": \"{}\"`: there is no such field for it",
+                names.join("`, `"),
+                kind.as_str()
+            ))
+        }
+        ResearchKind::Report | ResearchKind::Compare | ResearchKind::Track => Ok(()),
+    }
+}
+
 #[derive(Deserialize)]
 struct CreateResearchRequest {
     name: String,
     topic: String,
-    /// The research type. Only `report` runs here so far: another one is
-    /// refused, because the body cannot carry its options yet.
+    /// `--type`: `report` (default), `compare` or `track`.
     #[serde(default, rename = "type")]
     kind: Option<String>,
+    /// `--alternative`: the options to compare. Without any they are found.
+    #[serde(default)]
+    alternatives: Vec<String>,
+    /// `--property`: what to compare the options on, or what a tracker records.
+    #[serde(default)]
+    properties: Vec<String>,
     title: Option<String>,
     sources_dir: Option<String>,
     template: Option<String>,
@@ -1298,6 +1381,9 @@ struct CreateResearchRequest {
     /// `--tag` - tags for the item.
     #[serde(default)]
     tags: Vec<String>,
+    /// The fields there are not.
+    #[serde(flatten)]
+    unknown: UnknownFields,
 }
 
 impl CreateResearchRequest {
@@ -1312,6 +1398,20 @@ impl CreateResearchRequest {
     fn invocation_summary(&self) -> String {
         let mut parts = vec![format!("POST /research {}", self.name)];
         parts.push(quote_recorded_value(&self.topic));
+        // Any other type is a report, which is the default, or was refused.
+        if let Some(kind @ (ResearchKind::Compare | ResearchKind::Track)) =
+            self.kind.as_deref().and_then(ResearchKind::parse)
+        {
+            parts.push(format!("--type {}", kind.as_str()));
+        }
+        for (flag, values) in [
+            ("--alternative", &self.alternatives),
+            ("--property", &self.properties),
+        ] {
+            for value in values.iter().filter(|value| !value.trim().is_empty()) {
+                parts.push(format!("{flag} {}", quote_recorded_value(value)));
+            }
+        }
         for url in &self.from_urls {
             parts.push(format!("--from-url {}", quote_recorded_value(url)));
         }
@@ -1483,7 +1583,26 @@ impl CreateResearchRequest {
             .collect()
     }
 
-    /// Convert this HTTP request into the shared [`ResearchRunRequest`].
+    /// The run this request asks for, with the options of its type.
+    ///
+    /// # Errors
+    /// Why a field does not fit the type, with its JSON name.
+    fn run_request(&self) -> Result<codemason_research::ResearchRunRequest, String> {
+        let mut run_req = self.to_run_request();
+        run_req.recipe = recipe_options(
+            self.kind.as_deref(),
+            &self.alternatives,
+            &self.properties,
+            false,
+            &run_req.report_only_flags(),
+        )
+        .map_err(|refusal| json_refusal(&refusal))?;
+        refuse_unknown(&self.unknown, run_req.recipe.kind)?;
+        Ok(run_req)
+    }
+
+    /// Convert this HTTP request into the shared [`ResearchRunRequest`], without
+    /// the options of its type, which [`Self::run_request`] checks and adds.
     fn to_run_request(&self) -> codemason_research::ResearchRunRequest {
         codemason_research::ResearchRunRequest {
             name: self.name.clone(),
@@ -1537,7 +1656,6 @@ impl CreateResearchRequest {
             max_age: self.max_age.clone(),
             domain_filter: self.domain_filter(),
             invocation: Some(self.invocation_summary()),
-            // The body has no fields for the research types yet (Task 19).
             recipe: Default::default(),
             ignored_settings: Vec::new(),
             dropped_options: Vec::new(),
@@ -1556,18 +1674,10 @@ async fn create_research(
     if let Err(e) = codemason_research::ResearchName::try_new(&req.name) {
         return error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response();
     }
-    // A comparison or tracker must never run as a report without a word.
-    if let Some(kind) = req.kind.as_deref()
-        && codemason_research::ResearchKind::parse(kind)
-            != Some(codemason_research::ResearchKind::Report)
-    {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "only `\"type\": \"report\"` can be created over HTTP; use `cdmn research create \
-             <name> <topic> --type compare` or `--type track` for the other types",
-        )
-        .into_response();
-    }
+    let mut run_req = match req.run_request() {
+        Ok(run_req) => run_req,
+        Err(why) => return error_response(StatusCode::BAD_REQUEST, why).into_response(),
+    };
     if req.topic.trim().is_empty() && req.from_urls.is_empty() && req.from_files.is_empty() {
         return error_response(
             StatusCode::BAD_REQUEST,
@@ -1583,7 +1693,6 @@ async fn create_research(
         .into_response();
     }
 
-    let mut run_req = req.to_run_request();
     // The collection is merged in before the path checks below, so its
     // pinned local files are held to the same project-root boundary.
     if let Some(c) = &req.collection {
@@ -1640,6 +1749,10 @@ async fn create_research(
             ),
         )
         .into_response();
+    }
+
+    if let Err(resp) = require_model(&state, run_req.recipe.kind).await {
+        return *resp;
     }
 
     let title = req.title.clone().unwrap_or_else(|| {
@@ -1822,64 +1935,148 @@ async fn finish_background_run(
 
 // -- PUT /research/{name} -------------------------------------------------
 
-/// Replay the invocation recorded in a research item's frontmatter and
-/// overwrite `RESEARCH.md` (and the associated supporting files) with a
-/// fresh run.
+/// Body of `PUT /research/{name}`, which may be left out.
+#[derive(Default, Deserialize)]
+struct UpdateResearchRequest {
+    /// `track` turns a finished report into a tracker. An item keeps its type
+    /// without it.
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+    /// What the new tracker watches. Needs `"type": "track"`.
+    #[serde(default)]
+    properties: Vec<String>,
+    /// The fields there are not.
+    #[serde(flatten)]
+    unknown: UnknownFields,
+}
+
+impl UpdateResearchRequest {
+    /// The request in `body`. No body, a blank one and `null` ask for nothing.
+    ///
+    /// # Errors
+    /// Why the body cannot be read.
+    fn from_body(body: &[u8]) -> Result<Self, String> {
+        if body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Self::default());
+        }
+        serde_json::from_slice::<Option<Self>>(body)
+            .map(Option::unwrap_or_default)
+            .map_err(|e| format!("invalid update request body: {e}"))
+    }
+
+    /// What the new tracker watches, or `None` for an update that keeps the type.
+    ///
+    /// # Errors
+    /// Why the fields do not fit.
+    fn track(&self) -> Result<Option<TrackFrom>, String> {
+        let kind = self.kind.as_deref();
+        let options = recipe_options(kind, &[], &self.properties, false, &[])
+            .map_err(|refusal| json_refusal(&refusal))?;
+        if kind.is_none() {
+            return Ok(None);
+        }
+        if options.kind != ResearchKind::Track {
+            return Err(format!(
+                "an update cannot make a `{}` item: only `\"type\": \"track\"` can be given, to \
+                 turn a report into a tracker",
+                options.kind.as_str()
+            ));
+        }
+        refuse_unknown(&self.unknown, options.kind)?;
+        Ok(Some(TrackFrom {
+            properties: options.properties,
+            no_review: options.no_review,
+        }))
+    }
+}
+
+/// The run that an update of item `name` starts, with the item, or the answer
+/// that refuses it.
+///
+/// # Arguments
+/// * `state` - the server's state.
+/// * `name` - the item name.
+/// * `track` - what to watch, when the item is to become a tracker.
+///
+/// # Errors
+/// `404` for an unknown item, `400` for one that cannot be updated or whose
+/// recorded paths leave the project.
+async fn prepare_update(
+    state: &AppState,
+    name: &str,
+    track: Option<&TrackFrom>,
+) -> Result<
+    (
+        codemason_research::ResearchItem,
+        codemason_research::ResearchRunRequest,
+    ),
+    Box<axum::response::Response>,
+> {
+    let refuse =
+        |why: String| Box::new(error_response(StatusCode::BAD_REQUEST, why).into_response());
+    let root = research_root(state);
+    let item = ResearchManager::new(root.clone())
+        .show(name)
+        .await
+        .map_err(|e| Box::new(research_error_response(e).into_response()))?;
+    let run_req = replay_request(&root, &item, track).map_err(refuse)?;
+    // The recorded paths may come from the CLI or the TUI, and the pinned files
+    // from the item's collection, so they get the project-root boundary that
+    // `POST /research` applies.
+    match out_of_root_refusal(
+        &run_req.from_files,
+        run_req.sources_dir.as_ref(),
+        &project_root_for(state),
+    ) {
+        Some(refusal) => Err(refuse(refusal)),
+        None => Ok((item, run_req)),
+    }
+}
+
+/// Replay the invocation recorded in a research item's frontmatter: a report is
+/// written again, a comparison is updated for its saved list, and a tracker gets
+/// its next edition. With `"type": "track"` a finished report becomes a tracker.
 ///
 /// - `404` when the item does not exist.
-/// - `400` when the item has no `invocation:` frontmatter line or the
-///   recorded command cannot be parsed back into a run request.
+/// - `400` when the item has no `invocation:` frontmatter line, the recorded
+///   command cannot be parsed back into a run request, or the body asks for
+///   what the item cannot become.
 /// - `409` when a run with the same name is already in flight.
+/// - `503` when a comparison or tracker has no model to work with.
 /// - `202 Accepted` with a `Location` header pointing at the SSE stream
 ///   once the replay has been spawned.
 async fn update_research(
     State(state): State<AppState>,
     Path(name): Path<String>,
+    body: axum::body::Bytes,
 ) -> axum::response::Response {
+    let track = match UpdateResearchRequest::from_body(&body).and_then(|body| body.track()) {
+        Ok(track) => track,
+        Err(why) => return error_response(StatusCode::BAD_REQUEST, why).into_response(),
+    };
     let manager = ResearchManager::new(research_root(&state));
-
-    // The item must exist and carry a recorded invocation.
-    let item = match manager.show(&name).await {
-        Ok(item) => item,
-        Err(e) => {
-            return research_error_response(e).into_response();
-        }
-    };
-    let Some(recorded) = item.invocation.clone() else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            format!(
-                "research item '{name}' has no invocation recorded in its frontmatter; \
-                 only runs created with an invocation-aware front-end can be replayed"
-            ),
+    let in_progress = || {
+        error_response(
+            StatusCode::CONFLICT,
+            format!("research run '{name}' is already in progress"),
         )
-        .into_response();
+        .into_response()
     };
-    let mut run_req = match replay_request(&recorded, &name, &item.title) {
-        Ok(req) => req,
-        Err(e) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                format!("cannot replay research item '{name}': {e}"),
-            )
-            .into_response();
+    let kind = match prepare_update(&state, &name, track.as_ref()).await {
+        Ok((_, run_req)) => run_req.recipe.kind,
+        Err(resp) => {
+            // The report of a run in progress is not finished, but that is not the
+            // reason to give.
+            let live = track.is_some() && state.research_runs.lock().await.contains_key(&name);
+            return if live && resp.status() == StatusCode::BAD_REQUEST {
+                in_progress()
+            } else {
+                *resp
+            };
         }
     };
-    // The item's current collection, so its pinned files are checked below
-    // with the recorded ones.
-    codemason_research::collection::apply_current(
-        &research_root(&state),
-        item.collection.as_deref(),
-        &mut run_req,
-    );
-    // The recorded paths may come from the CLI or the TUI, so they get the
-    // project-root boundary `POST /research` applies.
-    if let Some(refusal) = out_of_root_refusal(
-        &run_req.from_files,
-        run_req.sources_dir.as_ref(),
-        &project_root_for(&state),
-    ) {
-        return error_response(StatusCode::BAD_REQUEST, refusal).into_response();
+    if let Err(resp) = require_model(&state, kind).await {
+        return *resp;
     }
 
     // In-flight guard + SSE broadcast channel (shared with POST /research),
@@ -1887,14 +2084,16 @@ async fn update_research(
     let (observer, cancel) =
         match BroadcastObserver::register_if_absent(&state.research_runs, name.clone()).await {
             Some(registered) => registered,
-            None => {
-                return error_response(
-                    StatusCode::CONFLICT,
-                    format!("research run '{name}' is already in progress"),
-                )
-                .into_response();
-            }
+            None => return in_progress(),
         };
+    // Read again now that no other run can change the item.
+    let (item, run_req) = match prepare_update(&state, &name, track.as_ref()).await {
+        Ok(prepared) => prepared,
+        Err(resp) => {
+            state.research_runs.lock().await.remove(&name);
+            return *resp;
+        }
+    };
 
     let cfg = state.config.read().await.clone();
     let config = codemason_research::build_session_config(&run_req, Some(&cfg));
@@ -1929,6 +2128,7 @@ async fn update_research(
     // does.
     let name_clone = name.clone();
     let title_clone = item.title.clone();
+    let replayed = run_req.invocation.clone();
     let runs_registry = state.research_runs.clone();
     let finished_registry = state.research_finished.clone();
     tokio::spawn(async move {
@@ -1954,7 +2154,7 @@ async fn update_research(
         "title": item.title,
         "status": "accepted",
         "message": "Research replay started. Connect to the location header for live events.",
-        "replayed_invocation": recorded,
+        "replayed_invocation": replayed,
     }));
     (
         StatusCode::ACCEPTED,
@@ -2215,28 +2415,25 @@ fn run_event_stream(
     }
 }
 
-/// Rebuild the run request `PUT /research/{name}` replays from an item's
-/// recorded invocation.
+/// The run that `PUT /research/{name}` starts for `item`.
 ///
-/// The item name and title from the frontmatter are authoritative, and
-/// clarification is off: the server cannot ask the question, so a recorded
+/// Clarification is off: the server cannot ask the question, so a recorded
 /// `--clarify` or `research.clarify` must not stop the run.
 ///
 /// # Arguments
-/// * `recorded` - the item's recorded invocation.
-/// * `name` - the item name.
-/// * `title` - the item title.
+/// * `root` - the research root.
+/// * `item` - the item as it is on disk.
+/// * `track` - what to watch, when the item is to become a tracker.
 ///
 /// # Errors
-/// Returns the parse error when `recorded` does not describe a create run.
+/// Why the item cannot be updated, as
+/// [`for_update`](codemason_research::ResearchRunRequest::for_update) says it.
 fn replay_request(
-    recorded: &str,
-    name: &str,
-    title: &str,
-) -> Result<codemason_research::ResearchRunRequest, codemason_research::InvocationParseError> {
-    let mut run_req = codemason_research::ResearchRunRequest::from_invocation(recorded)?;
-    run_req.name = name.to_string();
-    run_req.title = Some(title.to_string());
+    root: &StdPath,
+    item: &codemason_research::ResearchItem,
+    track: Option<&TrackFrom>,
+) -> Result<codemason_research::ResearchRunRequest, String> {
+    let mut run_req = codemason_research::ResearchRunRequest::for_update(root, item, track)?;
     run_req.clarify = Some(false);
     Ok(run_req)
 }

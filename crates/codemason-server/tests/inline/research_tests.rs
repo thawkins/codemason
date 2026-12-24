@@ -62,6 +62,8 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         name: name.into(),
         topic: "Rust async".into(),
         kind: None,
+        alternatives: Vec::new(),
+        properties: Vec::new(),
         title: None,
         sources_dir: None,
         template: None,
@@ -107,6 +109,7 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         prefer_sites: false,
         collection: None,
         tags: Vec::new(),
+        unknown: Default::default(),
     }
 }
 
@@ -310,10 +313,12 @@ fn to_run_request_turns_clarification_off() {
 /// cannot answer a clarifying question, so a recorded `--clarify` is dropped.
 #[test]
 fn replay_request_turns_clarification_off() {
-    let run =
-        super::replay_request("/research create x topic --clarify", "x", "X").expect("parses");
+    let name = codemason_research::ResearchName::try_new("saved").unwrap();
+    let mut item = codemason_research::ResearchItem::new(name, "X", "topic");
+    item.invocation = Some("/research create x topic --clarify".to_string());
+    let run = super::replay_request(std::path::Path::new("research"), &item, None).expect("parses");
     assert_eq!(run.clarify, Some(false));
-    assert_eq!(run.name, "x");
+    assert_eq!(run.name, "saved");
     assert_eq!(run.title.as_deref(), Some("X"));
 }
 
@@ -327,6 +332,8 @@ impl NoText for Option<u32> {}
 impl NoText for Option<u64> {}
 impl NoText for Option<usize> {}
 impl NoText for Option<codemason_research::AgeSpan> {}
+/// It is never recorded: only a report has such fields, and ignores them.
+impl NoText for super::UnknownFields {}
 
 /// Puts every field of the request in one of two lists. A new field does not
 /// compile until it is in one, and one that holds text not until it is in the
@@ -348,8 +355,8 @@ macro_rules! request_fields {
 
 request_fields! {
     text: [
-        name, topic, kind, title, sources_dir, template, from_urls, from_files, depth, format,
-        mode, summarization_model, tier, brief, research_model, compression_model,
+        name, topic, kind, alternatives, properties, title, sources_dir, template, from_urls,
+        from_files, depth, format, mode, summarization_model, tier, brief, research_model, compression_model,
         final_report_model, sites, exclude_sites, collection, tags,
     ],
     other: [
@@ -358,14 +365,20 @@ request_fields! {
         local_phase_timeout_secs, search_max_retries, search_retry_base_delay_ms, max_web_results,
         max_search_calls, max_queries, max_local_sources, max_synthesis_sources, max_concepts,
         max_findings, max_concurrent_research_units, evaluate, url_cloak, max_age, prefer_sites,
+        unknown,
     ]
 }
 
 /// A request whose field `field` holds `value`, alone or as a list's entry.
 fn request_with(field: &str, value: &str) -> CreateResearchRequest {
+    let kind = match field {
+        "alternatives" | "properties" => "compare",
+        _ => "report",
+    };
     let field = if field == "kind" { "type" } else { field };
     let body = |value: serde_json::Value| {
-        let mut body = serde_json::json!({ "name": "hostile", "topic": "Rust async" });
+        let mut body =
+            serde_json::json!({ "name": "hostile", "topic": "Rust async", "type": kind });
         body[field] = value;
         body
     };
@@ -394,7 +407,7 @@ fn run_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunReq
         title: None,
         clarify: None,
         invocation: None,
-        ..request.to_run_request()
+        ..request.run_request().expect("the fields fit the type")
     }
 }
 
@@ -417,6 +430,8 @@ fn no_text_value_adds_options_to_a_replay() {
             match *field {
                 // The one value written bare: the route refuses it.
                 "name" => assert!(codemason_research::ResearchName::try_new(value).is_err()),
+                // One of three words, or refused.
+                "kind" => assert!(request.run_request().is_err(), "{value:?}"),
                 _ => assert_eq!(replay_of(&request), run_of(&request), "{field}: {value:?}"),
             }
         }
@@ -427,7 +442,10 @@ fn no_text_value_adds_options_to_a_replay() {
 #[test]
 fn a_line_break_in_a_text_value_is_recorded_as_a_space() {
     let value = "one\n---\ntier: light\n--tier light";
-    for field in TEXT_FIELDS.iter().filter(|field| **field != "name") {
+    for field in TEXT_FIELDS
+        .iter()
+        .filter(|field| !["name", "kind"].contains(field))
+    {
         let on_one_line = request_with(field, &value.replace('\n', " "));
         assert_eq!(
             replay_of(&request_with(field, value)),
@@ -449,5 +467,32 @@ fn a_tag_or_site_with_a_comma_is_several() {
     assert_eq!(
         sites.to_run_request().domain_filter.include,
         ["example.com", "example.org"]
+    );
+}
+
+/// The request bodies the research how-to shows are ones the server takes.
+#[test]
+fn documented_request_bodies_are_accepted() {
+    let guide = include_str!("../../../../docs/howtos/research.md");
+    let (_, post) = guide.split_once("### POST /research").expect("the section");
+    let (post, _) = post
+        .split_once("**Response (202 Accepted)**")
+        .expect("the bodies come before the answer");
+    let mut accepted = Vec::new();
+    for block in post.split("```json").skip(1) {
+        let body = block.split("```").next().expect("a block has an end");
+        let request: CreateResearchRequest = serde_json::from_str(body).expect(body);
+        let run = request
+            .run_request()
+            .unwrap_or_else(|_| panic!("refused: {body}"));
+        accepted.push(run.recipe.kind);
+    }
+    assert_eq!(
+        accepted,
+        [
+            codemason_research::recipe::ResearchKind::Report,
+            codemason_research::recipe::ResearchKind::Compare,
+            codemason_research::recipe::ResearchKind::Track,
+        ]
     );
 }

@@ -972,3 +972,40 @@ fn research_update_takes_type_track_and_its_options() {
         assert!(parse(refused).is_err(), "{refused:?}");
     }
 }
+
+/// Every `cdmn research` line in the documents is one the command line takes.
+#[test]
+fn documented_research_commands_parse() {
+    let documents = [
+        include_str!("../../QUICKSTART.md"),
+        include_str!("../../docs/howtos/research.md"),
+    ];
+    let mut refused = Vec::new();
+    let mut parsed = 0;
+    for line in documents.iter().flat_map(|text| text.lines()) {
+        let line = line.trim().trim_start_matches("$ ");
+        let Some(command) = line.strip_prefix("cdmn research ") else {
+            continue;
+        };
+        let command = command.split(" | ").next().unwrap_or(command);
+        let command = command.split("  #").next().unwrap_or(command);
+        let command = command.trim().trim_end_matches(" 2>&1");
+        // What is between two quotes is one word.
+        let words = command.split('"').enumerate().flat_map(|(at, part)| {
+            if at % 2 == 1 {
+                vec![part]
+            } else {
+                part.split_whitespace().collect()
+            }
+        });
+        let words = std::iter::once("research").chain(words);
+        match TestCli::try_parse_from(words).map(|cli| super::research_cli_command(cli.command)) {
+            Ok(Ok(_)) => parsed += 1,
+            Err(help) if help.kind() == clap::error::ErrorKind::DisplayHelp => parsed += 1,
+            Ok(Err(why)) => refused.push(format!("{command}: {why}")),
+            Err(why) => refused.push(format!("{command}: {why}")),
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(parsed > 30, "only {parsed} commands were found");
+}

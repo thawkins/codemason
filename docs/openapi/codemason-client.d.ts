@@ -205,8 +205,8 @@ export class CodemasonClient {
     return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}`, undefined, true);
   }
 
-  /** PUT /research/{name} - Update a research item */
-  async putResearchName(name: string, body: unknown): Promise<unknown> {
+  /** PUT /research/{name} - Update a research item, or turn a report into a tracker */
+  async putResearchName(name: string, body?: unknown): Promise<unknown> {
     return this.request<unknown>('PUT', `/research/${encodeURIComponent(name)}`, body, true);
   }
 
@@ -236,7 +236,7 @@ export class CodemasonClient {
   }
 
   /** GET /research/{name}/export - Download the newest report as PDF, DOCX, HTML, BibTeX or RIS */
-  async getResearchNameExport(name: string, query?: { format?: string }): Promise<unknown> {
+  async getResearchNameExport(name: string, query?: { format?: string; update?: boolean }): Promise<unknown> {
     return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/export${CodemasonClient.query(query)}`, undefined, true);
   }
 

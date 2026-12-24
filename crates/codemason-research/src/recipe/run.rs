@@ -243,6 +243,17 @@ impl Card {
         }
     }
 
+    /// Tell what the run works from: `plan`, in its valid form.
+    pub(crate) fn plan(&self, plan: &RecipePlan) {
+        let names = plan.alternatives.iter().map(|option| option.name.clone());
+        let properties = plan.properties.iter().map(|wanted| wanted.name.clone());
+        self.send(RecipeEvent::Plan {
+            item_kind: plan.item_kind.clone(),
+            alternatives: names.collect(),
+            properties: properties.collect(),
+        });
+    }
+
     /// The run waits for the model to do `text`, or for nothing when it is empty.
     pub(crate) fn waits_for(&self, text: &str) {
         self.send(RecipeEvent::Now {

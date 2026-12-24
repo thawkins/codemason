@@ -698,7 +698,7 @@ Use the **`/research`** slash command to gather information from the web and
 cross-reference it with local files.
 
 ```text
-/research Rust async runtime design patterns
+/research create async-patterns "Rust async runtime design patterns"
 ```
 
 codemason will:
@@ -711,12 +711,14 @@ codemason will:
 ### Common forms
 
 ```text
-/research <topic>                # general research
-/research compare tokio vs async-std
-/research best practices for headless browser testing
+/research create headless-testing "best practices for headless browser testing"
 /research create rust-patterns "Rust design patterns" --use-local
 /research create rust-patterns --from-url https://example.com/article
 /research create rust-patterns --from-file ./path/to/document.pdf
+/research create small-suvs "compare the top 5 small SUVs in the UK" --type compare
+/research create ai-models "AI model releases" --type track --age 30d
+/research update rust-patterns --type track
+/research export ai-models --update
 /research list
 /research open rust-patterns
 /research search "async runtime"
@@ -725,6 +727,12 @@ codemason will:
 `/research list` prints an aligned table (NAME, TITLE, STATUS, CREATED,
 MODIFIED) in a preformatted block so the columns are not distorted by
 markdown rendering; `/research search` prints a bullet list of matches.
+
+There are three types. A **report** says what is known about a topic. A
+**comparison** (`--type compare`) finds alternatives, compares them on quoted values
+and ranks them. A **tracker** (`--type track`) follows a topic: each update writes a
+newsletter with what is new, changed, removed or not confirmed. The last two need a
+selected model.
 
 **Research > Create** is one short screen: choose Report, Comparison or
 Tracker, type the topic, and pick the depth. The line under the depth says what
@@ -761,18 +769,32 @@ gathering, `/research continue <name>` picks it up without fetching again.
 The `create` form supports a number of optional flags:
 
 - `--from-url <URL>` — fetch the URL and use its content as the research subject.
-- `--from-file <PATH>` — extract text from a local document (PDF, DOCX, XLSX,
-  PPTX, ODT, ODS, ODP, TXT, MD) and use it as the subject.
+- `--from-file <PATH>` — extract text from a local document (PDF, TXT or MD) and
+  use it as the subject.
 - `--use-local` — include local files and prior specs in the analysis.
 - `--use-specs` — cross-reference existing `specs/`.
 - `--use-low-relevance` — keep low-relevance web sources instead of filtering
   them out.
-- `--depth shallow|standard|deep` — control how broadly codemason searches.
+- `--depth shallow|standard|deep` — how much to search and read, for all three types.
+- `--age <SPAN>` — read only pages published in the last `30d`, `6m` or `2y`. Pages
+  without a date are left out.
+- `--alternative <NAME>` and `--property <TEXT>` (repeatable) — what a comparison
+  compares, and on what. For a tracker `--property` names a detail to record.
 - `--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter`
   — choose the output artifact. `newsletter` emits only the reader-facing
   sections (topic, executive summary, top 10 implications, open questions,
   concepts, findings, findings relationship diagram) and drops the audit-trail
   blocks, so the document reads as a newsletter rather than a report.
+
+`--from-url`, `--from-file`, `--use-local`, `--use-specs` and `--format` are for
+reports only.
+
+PDF, Markdown, Word (`.docx`) and PowerPoint (`.pptx`) files on the web are read
+without an option. A page built by JavaScript is read in an installed Chrome, Chromium
+or Edge; without one, and on Windows, it is skipped. A run keeps to the `robots.txt`
+and `agents.txt` of a site, and skips a site when one of them exists but cannot be
+read. **Source support** in a document says how well independent sites back a finding,
+value or item.
 
 Reports are saved under `research/<name>/RESEARCH-<YYYY-MM-DD>.md`. The primary
 report uses the item's creation date, so it is stable from creation onwards;

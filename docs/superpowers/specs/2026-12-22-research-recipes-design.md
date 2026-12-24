@@ -359,6 +359,10 @@ change type between editions.
 For a conflict, one model call per alternative chooses among the extracted values.
 It picks by index, so it cannot write a new value. The rest stay visible.
 
+A name is searched for as it is written: "PostgreSQL 16" is not found in "PostgreSQL
+16.4". An option named by its major version gets fewer cells, because a missing value is
+better than one of another version.
+
 ### 7.3 Scoring
 
 - One model call per property sees every alternative's value side by side and
@@ -368,9 +372,11 @@ It picks by index, so it cannot write a new value. The rest stay visible.
   shows its **coverage**: the weight of its filled cells over the total weight.
 - An alternative under 50% coverage is listed but cannot be the recommendation.
 - Equal totals to one decimal place are reported as a tie.
-- A final model call writes the recommendation, up to three "best if you care most
-  about ..." picks, and pros and cons. It is given the ranking and cannot change
-  it. A sentence citing a source that does not exist is dropped.
+- Code writes the sentence that recommends, from the ranking. A final model call gives
+  reasons for it, each for one alternative and with a source, up to three "best if you
+  care most about ..." picks, and pros and cons. It cannot change the ranking. The
+  report lists the reasons. One that speaks for an alternative that is not at the top,
+  or cites a source that does not exist, is left out.
 
 Changing a weight in the viewer re-ranks at once, with no model call, because the
 per-property scores are stored. It does not rewrite the report.
@@ -409,8 +415,12 @@ refreshes the values. To compare a different set, create a new item.
 4. **Extract items.** From each page: title, details, date and a quote. The model
    sees the earlier items' ids and titles and says which one each item matches.
    Code first matches identical titles, rejects unknown ids, and allows each
-   earlier item one match.
-5. **Re-check.** Each earlier item with no match is looked up again (section 5).
+   earlier item one match. It refuses a match when each title has a number that the
+   other lacks. One more model call may then say that a new title is another wording
+   of an earlier item or of another new one, but never for two titles of one page.
+   CORPA lists these merges.
+5. **Re-check.** Each earlier item with no match is looked up again (section 5): the
+   least recently checked first, then the longest unconfirmed.
 6. **Compare and write.**
 
 ### 8.2 The check, for comparisons and first-time trackers
@@ -437,6 +447,10 @@ still differs, one model call may rule that two values mean the same ("$20" and
 A removed item stays in the snapshot as ended, so it cannot come back as Added. If
 it does return, it is Changed, with "is back".
 
+The dates of the pages decide which one to believe. A value from a page without a date
+counts as old as the day of its edition. A page without a date that said an item ended,
+and was overruled, does not count again.
+
 ### 8.4 Newsletter layout
 
 `UPDATE-<edition>.md`:
@@ -450,7 +464,8 @@ it does return, it is Changed, with "is back".
 7. One line: "24 other items are unchanged."
 8. `## References`
 
-The model writes only the title, opening and highlights, from the finished lists.
+Code writes all of it from the finished lists, the title, opening and highlights too.
+The model only picks up to three entries that matter most, by number.
 An edition with no changes says so and is still written.
 
 The first run writes the current view and a snapshot. It writes no newsletter,

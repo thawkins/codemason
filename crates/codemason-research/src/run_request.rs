@@ -314,6 +314,39 @@ impl ResearchRunRequest {
         Ok(req)
     }
 
+    /// The flags of the options given that only a report takes, which are those
+    /// that `--type compare` and `--type track` refuse (spec section 11).
+    #[must_use]
+    pub fn report_only_flags(&self) -> Vec<&'static str> {
+        [
+            ("--mode", self.mode.is_some()),
+            ("--tier", self.tier.is_some()),
+            ("--format", self.output_format.is_some()),
+            ("--iterations", self.iterations.is_some()),
+            ("--chapter-count", self.chapter_count.is_some()),
+            ("--template", self.template.is_some()),
+            ("--brief", self.brief.is_some()),
+            ("--review-plan", self.review_plan),
+            ("--clarify", self.clarify == Some(true)),
+            ("--max-queries", self.max_queries.is_some()),
+            ("--max-findings", self.max_findings.is_some()),
+            ("--from-url", !self.from_urls.is_empty()),
+            ("--from-file", !self.from_files.is_empty()),
+            ("--use-local", self.use_local),
+            ("--use-specs", self.use_specs),
+            ("--sources-dir", self.sources_dir.is_some()),
+            ("--max-local-sources", self.max_local_sources.is_some()),
+            ("--local-concurrently", self.local_concurrency.is_some()),
+            (
+                "--local-phase-timeout-secs",
+                self.local_phase_timeout_secs.is_some(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(flag, given)| given.then_some(flag))
+        .collect()
+    }
+
     /// This report's request as one for a tracker on the same topic, with a
     /// recorded command that replays it.
     ///
@@ -325,50 +358,53 @@ impl ResearchRunRequest {
     /// those that `--type track` refuses.
     #[must_use]
     pub fn into_tracker(self, from: &TrackFrom) -> (Self, Vec<String>) {
-        // Taken apart in full, so that a new option must be put on one side.
+        let dropped = self.report_only_flags();
+        let dropped = dropped.into_iter().map(str::to_string).collect();
+        // Taken apart in full, so that a new option must be put on one side: those
+        // that are `_` here are in `report_only_flags`.
         let Self {
             name,
             topic,
             title,
-            from_urls,
-            from_files,
-            sources_dir,
-            template,
+            from_urls: _,
+            from_files: _,
+            sources_dir: _,
+            template: _,
             depth,
-            tier,
-            chapter_count,
-            iterations,
-            output_format,
-            use_local,
-            use_specs,
+            tier: _,
+            chapter_count: _,
+            iterations: _,
+            output_format: _,
+            use_local: _,
+            use_specs: _,
             use_low_relevance,
             papers,
             use_pdf,
             open_access_recovery,
             fetch_concurrency,
-            local_concurrency,
+            local_concurrency: _,
             fetch_timeout_secs,
             web_phase_timeout_secs,
-            local_phase_timeout_secs,
+            local_phase_timeout_secs: _,
             search_max_retries,
             search_retry_base_delay_ms,
             max_web_results,
             max_search_calls,
-            max_queries,
-            max_local_sources,
+            max_queries: _,
+            max_local_sources: _,
             max_synthesis_sources,
             max_concepts,
-            max_findings,
+            max_findings: _,
             summarization_model,
-            mode,
+            mode: _,
             max_concurrent_research_units,
             clarify,
-            brief,
+            brief: _,
             research_model,
             compression_model,
             final_report_model,
             evaluate,
-            review_plan,
+            review_plan: _,
             collection,
             tags,
             url_cloak,
@@ -379,32 +415,6 @@ impl ResearchRunRequest {
             ignored_settings,
             dropped_options: _,
         } = self;
-        let dropped = [
-            ("--mode", mode.is_some()),
-            ("--tier", tier.is_some()),
-            ("--format", output_format.is_some()),
-            ("--iterations", iterations.is_some()),
-            ("--chapter-count", chapter_count.is_some()),
-            ("--template", template.is_some()),
-            ("--brief", brief.is_some()),
-            ("--review-plan", review_plan),
-            ("--clarify", clarify == Some(true)),
-            ("--max-queries", max_queries.is_some()),
-            ("--max-findings", max_findings.is_some()),
-            ("--from-url", !from_urls.is_empty()),
-            ("--from-file", !from_files.is_empty()),
-            ("--use-local", use_local),
-            ("--use-specs", use_specs),
-            ("--sources-dir", sources_dir.is_some()),
-            ("--max-local-sources", max_local_sources.is_some()),
-            ("--local-concurrently", local_concurrency.is_some()),
-            (
-                "--local-phase-timeout-secs",
-                local_phase_timeout_secs.is_some(),
-            ),
-        ];
-        let dropped = dropped.into_iter().filter(|(_, given)| *given);
-        let dropped = dropped.map(|(flag, _)| flag.to_string()).collect();
         let mut tracker = Self {
             name,
             topic,

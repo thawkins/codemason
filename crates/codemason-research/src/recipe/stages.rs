@@ -91,6 +91,7 @@ impl RecipeStageObserver {
             | RecipeEvent::Tally { .. }
             | RecipeEvent::Now { .. }
             | RecipeEvent::Note { .. }
+            | RecipeEvent::Plan { .. }
             | RecipeEvent::Question
             | RecipeEvent::Result { .. } => None,
         };
@@ -161,6 +162,7 @@ impl SessionObserver for RecipeStageObserver {
             RecipeEvent::Tally { .. }
             | RecipeEvent::Now { .. }
             | RecipeEvent::Note { .. }
+            | RecipeEvent::Plan { .. }
             | RecipeEvent::Question
             | RecipeEvent::Result { .. } => {}
         }

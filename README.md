@@ -822,12 +822,15 @@ per-project state lives in `.codemason/`. Start with
   remote creation + push (`--github`/`--gitlab`); progress streams live in the
   message window; also available as the `cdmn new` CLI subcommand
 - **Research system** — `/research` slash command family and `cdmn research` CLI for
-  structured information gathering (web search + local file cross-referencing) with
+  structured information gathering (web search + local file cross-referencing) in
+  three types - a report, a comparison of alternatives with quoted values and a
+  ranking (`--type compare`), and a tracker that writes a newsletter of what changed
+  (`--type track`) - with
   self-contained dated report outputs (`research/<name>/RESEARCH-<YYYY-MM-DD>.md`
   plus the `CORPA-<YYYY-MM-DD>.md` QA companion, so a `/research update` re-run
   keeps the earlier run's report; an item created by an older codemason keeps its
   legacy undated `RESEARCH.md` / `CORPA.md`, and every read surface resolves
-  whichever exists) and `GET/POST/DELETE /research` HTTP endpoints;
+  whichever exists) and `GET/POST/PUT/DELETE /research` HTTP endpoints;
   concept/finding output limits (`--max-concepts`/`--max-findings`, `research.max_concepts`/
   `research.max_findings`), a topic-decomposition query limit (`--max-queries`,
   `research.max_queries`, default 20; `0` = unbounded), scholarly-engine control (scholarly backends are

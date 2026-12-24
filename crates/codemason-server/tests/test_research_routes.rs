@@ -384,26 +384,6 @@ async fn test_research_post_invalid_name() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
-/// Such a run would otherwise start as a report, which is not what was asked.
-#[tokio::test]
-async fn test_research_post_refuses_a_type_it_cannot_run() {
-    let root = crate::research_sandbox::isolated_research_root();
-    let _guard = FS_LOCK.lock().await;
-    for kind in ["track", "compare", "versus"] {
-        let app = router(research_state("tok", &root));
-        let name = format!("typed-{kind}");
-        let body = serde_json::json!({"name": name, "topic": "AI models", "type": kind});
-        let resp = app
-            .oneshot(auth_post("tok", "/research", &body.to_string()))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{kind}");
-        let text = body_string(resp).await;
-        assert!(text.contains("--type track"), "{text}");
-        assert!(!root.join("research").join(&name).exists());
-    }
-}
-
 /// `sources_dir` is read file by file by the local gatherer, so a directory
 /// outside the project root is refused at the boundary, like `from_files`
 /// (AUD-B-1).
@@ -1542,4 +1522,453 @@ async fn test_research_continue_on_a_compare_item_is_refused() {
     assert_eq!(files(), before);
 
     delete_test_item(&root, &name).await;
+}
+
+// -- The research types ---------------------------------------------------
+
+/// A state over `root` whose runs use the stub web, and the scripted model when
+/// `model` is set, with the searches they make.
+fn stub_state(
+    root: &std::path::Path,
+    model: bool,
+) -> (AppState, crate::support::research::Searches) {
+    let mut state = research_state("tok", root);
+    let searches = crate::support::research::stub_research(&mut state, model);
+    (state, searches)
+}
+
+/// The status and the text that `request` is answered with.
+async fn answer(state: &AppState, request: Request<Body>) -> (StatusCode, String) {
+    let resp = router(state.clone()).oneshot(request).await.unwrap();
+    (resp.status(), body_string(resp).await)
+}
+
+/// The JSON of each event of the run of `name`, once it has ended.
+async fn run_events(state: &AppState, name: &str) -> Vec<serde_json::Value> {
+    let request = auth_get("tok", &format!("/research/{name}/events"));
+    let wait = std::time::Duration::from_secs(60);
+    let (status, text) = tokio::time::timeout(wait, answer(state, request))
+        .await
+        .expect("the run ends");
+    assert_eq!(status, StatusCode::OK, "{text}");
+    text.lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .map(|data| serde_json::from_str(data).unwrap())
+        .collect()
+}
+
+/// The payloads of the recipe events among `events` that are called `event`.
+fn recipe_events<'a>(events: &'a [serde_json::Value], event: &str) -> Vec<&'a serde_json::Value> {
+    events
+        .iter()
+        .filter(|sent| sent["kind"] == "recipe" && sent["payload"]["event"] == event)
+        .map(|sent| &sent["payload"])
+        .collect()
+}
+
+/// `GET /research/{name}`, as JSON.
+async fn shown(state: &AppState, name: &str) -> serde_json::Value {
+    let (status, text) = answer(state, auth_get("tok", &format!("/research/{name}"))).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The command recorded in the item `name`.
+async fn recorded(root: &std::path::Path, name: &str) -> String {
+    let item = ResearchManager::new(root).show(name).await.unwrap();
+    item.invocation.unwrap()
+}
+
+/// A comparison and a tracker run over HTTP, and show, list and the recorded
+/// command say what they are.
+#[tokio::test]
+async fn test_create_accepts_type_alternatives_and_properties() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, _) = stub_state(&root, true);
+    let compare = serde_json::json!({
+        "name": "cars", "topic": "small cars", "type": "compare", "depth": "shallow",
+        "alternatives": ["Ford Puma", "MG ZS"], "properties": ["price"],
+    });
+    let track = serde_json::json!({
+        "name": "models", "topic": "AI models", "type": "track", "depth": "shallow",
+        "properties": ["price", "context size"],
+    });
+    let report = serde_json::json!({ "name": "plain", "topic": "AI models", "type": "report" });
+    for body in [&compare, &track, &report] {
+        let request = auth_post("tok", "/research", &body.to_string());
+        let (status, text) = answer(&state, request).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let name = body["name"].as_str().unwrap();
+        let events = run_events(&state, name).await;
+        let last = events.last().unwrap();
+        assert_eq!(last["outcome"], "complete", "{last}");
+        assert_eq!(shown(&state, name).await["item"]["type"], body["type"]);
+    }
+
+    let cars = recorded(&root, "cars").await;
+    for part in [
+        "--type compare",
+        "--alternative \"Ford Puma\"",
+        "--alternative \"MG ZS\"",
+        "--property \"price\"",
+    ] {
+        assert!(cars.contains(part), "{part}: {cars}");
+    }
+    let models = recorded(&root, "models").await;
+    assert!(models.contains("--type track"), "{models}");
+    assert!(models.contains("--property \"context size\""), "{models}");
+    assert!(!recorded(&root, "plain").await.contains("--type"));
+
+    let (_, listed) = answer(&state, auth_get("tok", "/research")).await;
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let mut types: Vec<(&str, &str)> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let text = |field: &str| item[field].as_str().unwrap();
+            (text("name"), text("type"))
+        })
+        .collect();
+    types.sort_unstable();
+    assert_eq!(
+        types,
+        [
+            ("cars", "compare"),
+            ("models", "track"),
+            ("plain", "report")
+        ]
+    );
+}
+
+/// An item whose file names no type is a report.
+#[tokio::test]
+async fn test_an_item_without_a_type_is_shown_as_a_report() {
+    let root = crate::research_sandbox::isolated_research_root();
+    create_test_item(&root, "older", "topic").await;
+    let state = research_state("tok", &root);
+    assert_eq!(shown(&state, "older").await["item"]["type"], "report");
+}
+
+/// `max_age` reaches the search of each type, and its recorded command.
+#[tokio::test]
+async fn test_max_age_applies_to_every_type() {
+    for kind in ["report", "compare", "track"] {
+        let root = crate::research_sandbox::isolated_research_root();
+        let (state, searches) = stub_state(&root, true);
+        let body = serde_json::json!({
+            "name": "recent", "topic": "AI models", "type": kind, "max_age": "30d",
+            "depth": "shallow",
+        });
+        let request = auth_post("tok", "/research", &body.to_string());
+        let (status, text) = answer(&state, request).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        run_events(&state, "recent").await;
+        let searches = searches.lock().unwrap().clone();
+        assert!(!searches.is_empty(), "{kind} searched nothing");
+        for search in searches {
+            assert!(search["published_after"].is_string(), "{kind}: {search}");
+        }
+        let line = recorded(&root, "recent").await;
+        assert!(line.contains("--age"), "{kind}: {line}");
+    }
+}
+
+/// Everything that does not fit the type is refused by its JSON name, before
+/// anything is searched or written.
+#[tokio::test]
+async fn test_create_refuses_a_report_only_field_with_400() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, searches) = stub_state(&root, true);
+    let report_only = serde_json::json!({
+        "mode": "supervisor", "tier": "full", "format": "imrad", "iterations": 2,
+        "chapter_count": 3, "template": "plain", "brief": "b", "max_queries": 4,
+        "max_findings": 5, "from_urls": ["https://example.com/"], "from_files": ["notes.md"],
+        "use_local": true, "use_specs": true, "sources_dir": "docs", "max_local_sources": 6,
+        "local_concurrency": 7, "local_phase_timeout_secs": 8,
+        // The body has no such fields, for a report either.
+        "review_plan": true, "clarify": true, "alternativs": ["a"],
+    });
+    let mut cases = Vec::new();
+    for kind in ["compare", "track"] {
+        for (field, value) in report_only.as_object().unwrap() {
+            let extra = serde_json::json!({ "type": kind, field: value });
+            cases.push((extra, vec![format!("`{field}`"), kind.to_string()]));
+        }
+    }
+    let others = [
+        (
+            serde_json::json!({ "type": "versus" }),
+            vec!["versus", "report", "compare", "track"],
+        ),
+        (
+            serde_json::json!({ "alternatives": ["a"] }),
+            vec!["`alternatives`", "\"type\": \"compare\""],
+        ),
+        (
+            serde_json::json!({ "type": "track", "alternatives": ["a"] }),
+            vec!["`alternatives`", "\"type\": \"compare\""],
+        ),
+        (
+            serde_json::json!({ "type": "report", "properties": ["a"] }),
+            vec![
+                "`properties`",
+                "\"type\": \"compare\"",
+                "\"type\": \"track\"",
+            ],
+        ),
+    ];
+    cases.extend(
+        others.map(|(extra, wanted)| (extra, wanted.into_iter().map(str::to_string).collect())),
+    );
+    for (extra, wanted) in cases {
+        let mut body = serde_json::json!({ "name": "refused", "topic": "AI models" });
+        for (field, value) in extra.as_object().unwrap() {
+            body[field] = value.clone();
+        }
+        let request = auth_post("tok", "/research", &body.to_string());
+        let (status, text) = answer(&state, request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {text}");
+        let text: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let text = text["error"].as_str().unwrap();
+        for part in wanted {
+            assert!(text.contains(&part), "{extra}: no {part} in {text}");
+        }
+        assert!(!text.contains("--"), "a flag in an HTTP answer: {text}");
+    }
+    assert!(!root.join("refused").exists());
+    assert!(state.research_runs.lock().await.is_empty());
+    assert!(searches.lock().unwrap().is_empty());
+}
+
+/// A comparison or tracker works with the model all the time, so without one it
+/// does not start.
+#[tokio::test]
+async fn test_a_type_that_needs_a_model_is_refused_without_one() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, searches) = stub_state(&root, false);
+    let line = "/research create saved topic --type compare --alternative a --alternative b";
+    create_test_item_with_invocation(&root, "saved", line).await;
+    let body = |kind: &str| serde_json::json!({ "name": "new", "topic": "a", "type": kind });
+    for request in [
+        auth_post("tok", "/research", &body("compare").to_string()),
+        auth_post("tok", "/research", &body("track").to_string()),
+        auth_put("tok", "/research/saved"),
+    ] {
+        let (status, text) = answer(&state, request).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{text}");
+        assert!(text.contains("no model is configured"), "{text}");
+    }
+    assert!(!root.join("new").exists());
+    assert!(state.research_runs.lock().await.is_empty());
+    assert!(searches.lock().unwrap().is_empty());
+}
+
+/// The stream carries what the app's progress card is drawn from, and the list
+/// that nobody is asked to check. Names are cleaned.
+#[tokio::test]
+async fn test_recipe_events_reach_the_stream() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, _) = stub_state(&root, true);
+    let body = serde_json::json!({
+        "name": "cars", "topic": "small cars", "type": "compare", "depth": "shallow",
+        "alternatives": ["Ford\u{7} Puma", "MG ZS"], "properties": ["price"],
+    });
+    let request = auth_post("tok", "/research", &body.to_string());
+    let (status, text) = answer(&state, request).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+    let events = run_events(&state, "cars").await;
+
+    let stages = recipe_events(&events, "stages");
+    assert_eq!(stages.len(), 1);
+    assert_eq!(stages[0]["labels"][2], "Your check");
+    let checks: Vec<_> = recipe_events(&events, "stage")
+        .into_iter()
+        .filter(|stage| stage["index"] == 2)
+        .map(|stage| (stage["state"].clone(), stage["note"].clone()))
+        .collect();
+    assert_eq!(checks, [("skipped".into(), "no review".into())]);
+    let plan = recipe_events(&events, "plan");
+    assert_eq!(plan.len(), 1);
+    assert_eq!(
+        *plan[0],
+        serde_json::json!({
+            "event": "plan", "item_kind": "small cars",
+            "alternatives": ["Ford Puma", "MG ZS"], "properties": ["price"],
+        })
+    );
+    let row = recipe_events(&events, "row")[0];
+    for field in ["id", "label", "state", "note", "pages", "done", "total"] {
+        assert!(!row[field].is_null(), "{field}: {row}");
+    }
+    assert_ne!(recipe_events(&events, "tally").len(), 0);
+    let result = recipe_events(&events, "result");
+    assert_eq!(result.len(), 1);
+    assert!(result[0]["headline"].is_string());
+    let recipe = events.iter().filter(|event| event["kind"] == "recipe");
+    for event in recipe {
+        assert!(!event.to_string().contains("\\u0007"), "{event}");
+    }
+
+    let saved = std::fs::read_to_string(root.join("cars/plan.json")).unwrap();
+    assert!(
+        saved.contains("Ford Puma") && saved.contains("MG ZS"),
+        "{saved}"
+    );
+}
+
+/// Write the finished report `models` in `root`, with one saved page.
+fn finished_report(root: &std::path::Path, invocation: Option<&str>) {
+    let name = codemason_research::ResearchName::try_new("models").unwrap();
+    let day: chrono::DateTime<chrono::Utc> = "2026-12-01T09:00:00Z".parse().unwrap();
+    let mut item = codemason_research::ResearchItem::new(name, "My models", "AI models");
+    item.status = codemason_research::ResearchStatus::Complete;
+    item.created_at = day;
+    item.modified_at = day;
+    item.invocation = invocation.map(str::to_string);
+    item.sources = vec![codemason_research::Source::Web {
+        url: "https://example.com/".into(),
+        title: "AI models".into(),
+        captured_at: day,
+        published_at: Some(day),
+        body_path: "sources/web-01.md".into(),
+        body: "Model X is out.\nModel X price is $25.".into(),
+        relevance: String::new(),
+        search_tool: String::new(),
+        search_engine: String::new(),
+        content_type: None,
+        page_type: None,
+        media_type: "page".into(),
+        language: None,
+        author: None,
+        oa_recovery: None,
+    }];
+    let folder = root.join("models");
+    std::fs::create_dir_all(folder.join("sources")).unwrap();
+    let page = codemason_research::render_supporting_file(&item.sources[0], false).unwrap();
+    std::fs::write(folder.join("sources/web-01.md"), page).unwrap();
+    let index = codemason_research::ResearchIo::render_references_index(&item.sources, day, false);
+    let text = format!(
+        "{}\n## Summary\n\nThe original.\n\n{index}",
+        item.render_frontmatter()
+    );
+    std::fs::write(folder.join("RESEARCH-2026-12-01.md"), text).unwrap();
+    std::fs::write(folder.join("CORPA-2026-12-01.md"), "# Corpa\n").unwrap();
+}
+
+const REPORT_LINE: &str = "/research create models \"AI models\" --depth shallow --tier light";
+
+/// `{"type": "track"}` makes a tracker of a finished report. After that a plain
+/// PUT updates it, with a newsletter to export.
+#[tokio::test]
+async fn test_put_with_type_track_converts_a_report() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, _) = stub_state(&root, true);
+    finished_report(&root, Some(REPORT_LINE));
+
+    let (status, text) = answer(
+        &state,
+        auth_get("tok", "/research/models/export?format=html&update=true"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    assert!(text.contains("no newsletter"), "{text}");
+
+    let body = r#"{"type": "track", "properties": ["price"]}"#;
+    let (status, text) = answer(&state, auth_put_json("tok", "/research/models", body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+    let events = run_events(&state, "models").await;
+    let last = events.last().unwrap();
+    assert_eq!(last["outcome"], "complete", "{last}");
+    let plan = recipe_events(&events, "plan");
+    assert_eq!(plan[0]["item_kind"], "model release");
+    assert_eq!(plan[0]["properties"], serde_json::json!(["price"]));
+    let stream = serde_json::to_string(&events).unwrap();
+    assert!(stream.contains("--tier"), "the dropped option is told");
+    assert_eq!(shown(&state, "models").await["item"]["type"], "track");
+    let line = recorded(&root, "models").await;
+    assert!(line.contains("--type track"), "{line}");
+    assert!(line.contains("--property \"price\""), "{line}");
+
+    let (status, newsletter) = answer(
+        &state,
+        auth_get("tok", "/research/models/export?format=html&update=true"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{newsletter}");
+    let (status, report) = answer(
+        &state,
+        auth_get("tok", "/research/models/export?format=html"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_ne!(newsletter, report);
+
+    for request in [
+        auth_put("tok", "/research/models"),
+        auth_put_json("tok", "/research/models", "null"),
+        auth_put_json("tok", "/research/models", "{}"),
+        auth_put_json("tok", "/research/models", r#"{"type": "track"}"#),
+    ] {
+        let (status, text) = answer(&state, request).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let events = run_events(&state, "models").await;
+        let last = events.last().unwrap();
+        assert_eq!(last["outcome"], "complete", "{last}");
+        assert_eq!(shown(&state, "models").await["item"]["type"], "track");
+    }
+}
+
+/// What cannot become a tracker is refused, and the item stays as it is.
+#[tokio::test]
+async fn test_put_refuses_what_cannot_become_a_tracker() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, searches) = stub_state(&root, true);
+    finished_report(&root, Some(REPORT_LINE));
+    let report = root.join("models/RESEARCH-2026-12-01.md");
+    let track = r#"{"type": "track"}"#;
+    let edited = |from: &str, to: &str| {
+        let text = std::fs::read_to_string(&report).unwrap();
+        assert!(text.contains(from), "{text}");
+        text.replacen(from, to, 1)
+    };
+    let as_is = edited("---", "---");
+    let compare = edited("\n---\n", "\ntype: compare\n---\n");
+    let draft = edited("status: complete", "status: draft");
+    let cases = [
+        (&as_is, r#"{"type": "report"}"#, "`report`"),
+        (&as_is, r#"{"type": "compare"}"#, "`compare`"),
+        (&as_is, r#"{"type": "versus"}"#, "versus"),
+        (&as_is, r#"{"properties": ["price"]}"#, "`properties`"),
+        (&as_is, r#"{"type": "track", "depth": "deep"}"#, "`depth`"),
+        (
+            &as_is,
+            r#"{"type": "track", "alternatives": ["a"]}"#,
+            "`alternatives`",
+        ),
+        (&as_is, r#"{"type": "#, "invalid"),
+        (&compare, track, "stays one"),
+        (&draft, track, "not finished"),
+    ];
+    for (file, body, wanted) in cases {
+        std::fs::write(&report, file).unwrap();
+        let (status, text) = answer(&state, auth_put_json("tok", "/research/models", body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {text}");
+        assert!(text.contains(wanted), "{body}: {text}");
+        assert_eq!(&std::fs::read_to_string(&report).unwrap(), file);
+    }
+    finished_report(&root, None);
+    let (status, text) = answer(&state, auth_put_json("tok", "/research/models", track)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("no invocation recorded"), "{text}");
+    let (status, _) = answer(&state, auth_put_json("tok", "/research/none", track)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    finished_report(&root, Some(REPORT_LINE));
+    let live = codemason_server::routes::research::ResearchRunEntry::new();
+    let runs = &state.research_runs;
+    runs.lock().await.insert("models".to_string(), live);
+    let (status, text) = answer(&state, auth_put_json("tok", "/research/models", track)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    assert!(searches.lock().unwrap().is_empty());
 }

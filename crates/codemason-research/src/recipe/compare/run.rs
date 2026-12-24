@@ -83,6 +83,7 @@ pub(crate) async fn run(ctx: &RecipeContext<'_>) -> Result<RunOutcome, ResearchE
 
     ctx.phase(SessionPhase::Web);
     let listed = settle_list(ctx, &card, &log, &limits).await?;
+    card.plan(&listed.plan);
     let researcher = Researcher::new(ctx, &log, &listed.plan, limits, listed.deadline);
     let researched = researcher.run(listed.pages.clone()).await?;
 

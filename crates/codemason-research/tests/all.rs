@@ -107,6 +107,8 @@ mod test_deck_render;
 mod test_deck_select;
 #[path = "test_dissertation_chapters.rs"]
 mod test_dissertation_chapters;
+#[path = "test_documented_commands.rs"]
+mod test_documented_commands;
 #[path = "test_domain_filter.rs"]
 mod test_domain_filter;
 #[path = "test_findings_diagram_section.rs"]

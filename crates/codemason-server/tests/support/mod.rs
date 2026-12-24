@@ -19,6 +19,8 @@
 
 #![allow(dead_code)]
 
+pub mod research;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

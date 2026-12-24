@@ -114,6 +114,17 @@ pub enum RecipeEvent {
         /// The sentence.
         text: String,
     },
+    /// What the run compares or watches, once that is settled: found, taken from
+    /// the item, or reviewed. Sent once. It is what `plan.json` holds, for a client
+    /// that no review was shown to.
+    Plan {
+        /// What one option or tracked item is ("car").
+        item_kind: String,
+        /// The options compared. Empty for a tracker.
+        alternatives: Vec<String>,
+        /// The properties compared, or the details recorded.
+        properties: Vec<String>,
+    },
     /// The run has a question for the person who started it, and goes on when it
     /// is answered. Its stages have ended by then. The [`RecipeEvent::Stages`] of
     /// the run that goes on closes the question, and so does the end of the run.

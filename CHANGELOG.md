@@ -32,8 +32,14 @@
   it in `plan.json` and writes the current list. Every later run searches again,
   looks up the items it did not find, and writes a newsletter,
   `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
-  An item is only called removed when a page says so. `POST /research` refuses a
-  `type` other than `report` for now instead of running a report.
+  An item is only called removed when a page says so.
+- Research over HTTP: `POST /research` takes `type` (`report`, `compare` or `track`),
+  `alternatives` and `properties`. A field that does not fit the type is refused with
+  400 and its name, and a comparison or tracker without a model with 503.
+  `PUT /research/{name}` with `{"type": "track"}` turns a finished report into a
+  tracker. `GET /research/{name}/export?update=true` returns the newest newsletter.
+  The list and an item show their `type`, and the event stream has a `plan` event
+  with the list a run works from.
 - Research: **Research > Create** is one short screen: the type (Report,
   Comparison or Tracker), the topic, the depth with what the run can cost, how
   old pages may be, and a few options such as the alternatives to compare. A
@@ -131,6 +137,10 @@
 
 ### Changed
 
+- Research: the depth now sets the searches, pages and web time of a report. Older
+  items keep their recorded command, with two differences when they are updated: a
+  recorded `--depth shallow` does a smaller run, and a recorded `--depth deep` without
+  a time limit of its own may search for 10 minutes, not 3.
 - Research: PDFs are always read. `--use-pdf` and `use_pdf` are still accepted and do
   nothing, and are gone from the help, completion and the Create screen.
 - Team tools (#70): `team_approve_plan`, `team_submit_plan`,
@@ -167,6 +177,10 @@
 
 ### Fixed
 
+- Research over HTTP: every text value of a `POST /research` request is recorded
+  quoted. A depth, tier, mode, format, model, site or collection with a space in it
+  could add options, such as a file to read, to a later update of the item. An entry of
+  `tags` or `sites` that holds commas is now several, as `--tag` and `--site` are.
 - GUI: the menu of a row in **Research > List** stays inside a small window and scrolls.
   Its last entries, **Delete** among them, were below the window's edge.
 - Research: the viewer no longer acts on the item of the same name in the window's

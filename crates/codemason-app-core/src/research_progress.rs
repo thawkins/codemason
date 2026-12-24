@@ -275,6 +275,8 @@ impl RecipeProgress {
                     self.notes.push(note);
                 }
             }
+            // The app shows the list in its review and in the item.
+            RecipeEvent::Plan { .. } => {}
             RecipeEvent::Question => self.question = true,
             RecipeEvent::Result { headline, open } => {
                 self.headline = Some(plain_line(&headline, MAX_NOTE));

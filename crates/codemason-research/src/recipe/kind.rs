@@ -1,8 +1,9 @@
 //! The research types and the options a run of one takes.
 //!
-//! Depends only on `serde`.
+//! Depends only on `serde` and `thiserror`.
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 /// What a research run produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -40,6 +41,67 @@ impl ResearchKind {
     }
 }
 
+/// Why the options of a run do not fit its type.
+///
+/// Options are named by their flags. [`Display`](std::fmt::Display) gives the
+/// words for a typed command, [`OptionsRefusal::worded`] those for another
+/// front end.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{}", self.worded(&|flag| flag.to_string(), &|kind| format!("--type {}", kind.as_str())))]
+pub enum OptionsRefusal {
+    /// There is no such type.
+    UnknownType(String),
+    /// The option needs a run of one of these types.
+    NeedsType {
+        /// The flag.
+        flag: &'static str,
+        /// The types that take it.
+        kinds: &'static [ResearchKind],
+    },
+    /// Only a report takes these options.
+    ReportOnly {
+        /// The flags.
+        flags: Vec<String>,
+        /// The type of the run.
+        kind: ResearchKind,
+    },
+}
+
+impl OptionsRefusal {
+    /// The refusal in the words of a front end.
+    ///
+    /// # Arguments
+    /// * `option` - what the front end calls the option with the given flag.
+    /// * `type_option` - how a run of the given type is asked for there.
+    #[must_use]
+    pub fn worded(
+        &self,
+        option: &dyn Fn(&str) -> String,
+        type_option: &dyn Fn(ResearchKind) -> String,
+    ) -> String {
+        match self {
+            Self::UnknownType(value) => {
+                format!("unknown type `{value}`: expected report, compare or track")
+            }
+            Self::NeedsType { flag, kinds } => {
+                let kinds: Vec<String> = kinds
+                    .iter()
+                    .map(|kind| format!("`{}`", type_option(*kind)))
+                    .collect();
+                format!("`{}` needs {}", option(flag), kinds.join(" or "))
+            }
+            Self::ReportOnly { flags, kind } => {
+                let options: Vec<String> = flags.iter().map(|flag| option(flag)).collect();
+                format!(
+                    "`{}` cannot be used with `{}`: only a report run takes it",
+                    options.join("`, `"),
+                    type_option(*kind)
+                )
+            }
+        }
+    }
+}
+
 /// The options of a run of type `research_type`, or why they do not fit it.
 ///
 /// This is the one place the refusals live: the slash command, the CLI and the
@@ -55,18 +117,19 @@ impl ResearchKind {
 ///
 /// # Errors
 ///
-/// A message naming the unknown type, or the flag that does not fit the type.
+/// An [`OptionsRefusal`] naming the unknown type, or the flag that does not fit
+/// the type.
 pub fn recipe_options(
     research_type: Option<&str>,
     alternatives: &[String],
     properties: &[String],
     no_review: bool,
     report_flags: &[&str],
-) -> Result<RecipeOptions, String> {
+) -> Result<RecipeOptions, OptionsRefusal> {
     let kind = match research_type {
         None => ResearchKind::Report,
         Some(value) => ResearchKind::parse(value)
-            .ok_or_else(|| format!("unknown type `{value}`: expected report, compare or track"))?,
+            .ok_or_else(|| OptionsRefusal::UnknownType(value.to_string()))?,
     };
     let clean = |values: &[String]| -> Vec<String> {
         values
@@ -76,28 +139,35 @@ pub fn recipe_options(
             .map(str::to_string)
             .collect()
     };
+    let only_compare = OptionsRefusal::NeedsType {
+        flag: "--alternative",
+        kinds: &[ResearchKind::Compare],
+    };
+    let not_a_report = |flag| OptionsRefusal::NeedsType {
+        flag,
+        kinds: &[ResearchKind::Compare, ResearchKind::Track],
+    };
     match kind {
         ResearchKind::Report => {
             if !alternatives.is_empty() {
-                return Err("`--alternative` needs `--type compare`".to_string());
+                return Err(only_compare);
             }
             if !properties.is_empty() {
-                return Err("`--property` needs `--type compare` or `--type track`".to_string());
+                return Err(not_a_report("--property"));
             }
             if no_review {
-                return Err("`--no-review` needs `--type compare` or `--type track`".to_string());
+                return Err(not_a_report("--no-review"));
             }
         }
         ResearchKind::Compare | ResearchKind::Track => {
             if !report_flags.is_empty() {
-                return Err(format!(
-                    "`{}` cannot be used with `--type {}`: only a report run takes it",
-                    report_flags.join("`, `"),
-                    kind.as_str()
-                ));
+                return Err(OptionsRefusal::ReportOnly {
+                    flags: report_flags.iter().map(ToString::to_string).collect(),
+                    kind,
+                });
             }
             if kind == ResearchKind::Track && !alternatives.is_empty() {
-                return Err("`--alternative` needs `--type compare`".to_string());
+                return Err(only_compare);
             }
         }
     }

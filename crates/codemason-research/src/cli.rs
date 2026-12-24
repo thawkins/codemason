@@ -588,6 +588,7 @@ impl ResearchCliCommand {
             *no_review,
             &report_flags,
         )
+        .map_err(|refusal| refusal.to_string())
     }
 
     /// Turn a verb parsed without its required name (or query/path) into a
@@ -1576,7 +1577,8 @@ pub fn track_from(
     let properties = from.properties;
     // The same checks and the same cleaning as `create` has.
     let options =
-        crate::recipe::recipe_options(research_type, &[], &properties, from.no_review, &[])?;
+        crate::recipe::recipe_options(research_type, &[], &properties, from.no_review, &[])
+            .map_err(|refusal| refusal.to_string())?;
     match (research_type, options.kind) {
         (_, ResearchKind::Track) => Ok(Some(TrackFrom {
             properties: options.properties,
@@ -2678,6 +2680,7 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
             | RecipeEvent::Row { .. }
             | RecipeEvent::Tally { .. }
             | RecipeEvent::Note { .. }
+            | RecipeEvent::Plan { .. }
             | RecipeEvent::Question => None,
         },
     }
