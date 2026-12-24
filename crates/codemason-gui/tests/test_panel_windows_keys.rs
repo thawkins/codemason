@@ -11,6 +11,7 @@ use std::sync::Arc;
 use codemason_app_core::app::workflow_editor::Question;
 use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, RollbackOfferState};
 use codemason_app_core::diff_view::DiffLayout;
+use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::{self, ActiveDialog, blocks_panel_windows};
 use codemason_gui::dock::PaneId;
@@ -25,18 +26,21 @@ use egui::{Event, ImeEvent, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
 use rig::{CTRL, Rig, press, rig};
 
+/// A request to run a command.
+fn permission_request() -> PermissionRequest {
+    PermissionRequest {
+        id: "request".to_string(),
+        session_id: "session".to_string(),
+        permission: "bash".to_string(),
+        patterns: vec!["ls".to_string()],
+        metadata: serde_json::Value::Null,
+        tool_call_id: None,
+    }
+}
+
 /// A permission request that waits for an answer, and can be answered.
 fn ask_for_permission(rig: &mut Rig) {
-    rig.act(|app| {
-        app.session.permission_queue.push_back(PermissionRequest {
-            id: "request".to_string(),
-            session_id: "session".to_string(),
-            permission: "bash".to_string(),
-            patterns: vec!["ls".to_string()],
-            metadata: serde_json::Value::Null,
-            tool_call_id: None,
-        });
-    });
+    rig.act(|app| app.session.permission_queue.push_back(permission_request()));
     rig.steps(2);
     rig.app_mut()
         .advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
@@ -600,6 +604,81 @@ fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
     let commands = rig.windows.commands(id);
     assert!(!calls_for_a_person(&commands), "{commands:?}");
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+}
+
+/// Changes the description of the open workflow.
+fn describe(app: &mut App, text: &str) {
+    let edit = Edit::SetDescription(text.to_string());
+    assert!(app.change_workflow(|document| document.edit(&edit, None)));
+}
+
+/// Starts `work` on the workflow in its window, goes to another program before it
+/// is done, and expects the question that it ends with in the main window.
+fn ask_after_work(work: fn(&mut App), is_wanted: fn(&Question) -> bool) {
+    let id = viewport_id(PaneId::Workflow);
+    let mut rig = rig();
+    rig.open_flow();
+    rig.tear_off(PaneId::Workflow);
+    rig.steps(10);
+    // What is done is adopted in a later frame.
+    rig.act(work);
+    rig.windows.set_focused(id, false);
+    rig.windows.commands(id);
+    rig.windows.commands(ViewportId::ROOT);
+    assert!(rig.app().workflow_question().is_none());
+    rig.step_until("it asks", |app| app.workflow_question().is_some());
+    rig.steps(10);
+    let question = rig.app().workflow_question().expect("a question").question;
+    assert!(is_wanted(question), "{question:?}");
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1, "{question:?}");
+    let commands = rig.windows.commands(id);
+    assert!(!calls_for_a_person(&commands), "{commands:?}");
+}
+
+#[test]
+fn the_question_before_a_run_raises_the_main_window() {
+    ask_after_work(App::run_edited_workflow, |question| {
+        matches!(question, Question::Start { .. })
+    });
+}
+
+#[test]
+fn a_question_behind_a_permission_request_raises_the_main_window() {
+    let run = |app: &mut App| {
+        app.run_edited_workflow();
+        app.session.permission_queue.push_back(permission_request());
+    };
+    ask_after_work(run, |question| matches!(question, Question::Start { .. }));
+}
+
+#[test]
+fn the_question_about_a_changed_file_raises_the_main_window() {
+    let save = |app: &mut App| {
+        let file = app.cwd_path.join(".codemason/workflows/flow.json");
+        let text = std::fs::read_to_string(&file).expect("file");
+        std::fs::write(&file, text.replace("true", "false")).expect("write");
+        describe(app, "ours");
+        app.save_workflow();
+    };
+    ask_after_work(save, |question| {
+        matches!(question, Question::Changed { .. })
+    });
+}
+
+#[test]
+fn the_question_after_a_save_raises_the_main_window() {
+    let save_and_leave = |app: &mut App| {
+        describe(app, "saved");
+        app.save_workflow();
+        app.edit_workflow("other".to_string());
+        // The tab has come to the front for that already.
+        let request = app.take_workflow_tab_request();
+        assert!(request.is_some_and(|request| request.gets_keyboard));
+        describe(app, "typed since");
+    };
+    ask_after_work(save_and_leave, |question| {
+        matches!(question, Question::Unsaved(_))
+    });
 }
 
 #[test]
