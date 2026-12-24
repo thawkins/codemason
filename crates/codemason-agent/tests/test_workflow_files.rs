@@ -81,9 +81,11 @@ impl World {
         }
     }
 
-    /// The project's workflows folder.
+    /// The project's workflows folder, spelled as the service spells it:
+    /// `absolute` takes the `..` out of the scratch folder's path on Windows.
     fn dir(&self) -> PathBuf {
-        self.project.path().join(".codemason").join("workflows")
+        let project = std::path::absolute(self.project.path()).expect("absolute");
+        project.join(".codemason").join("workflows")
     }
 
     /// The user's workflows folder.

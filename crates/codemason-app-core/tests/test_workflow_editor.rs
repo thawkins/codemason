@@ -498,11 +498,7 @@ async fn load_from_disk_can_be_undone() {
     f.finish().await;
     f.answer(Answer::LoadFromDisk);
     assert_eq!(changed_text(f.question()), Some("{ broken"), "still asked");
-    assert!(
-        f.error().contains(".codemason/workflows/flow.json"),
-        "{}",
-        f.error()
-    );
+    assert!(f.error().contains(&flow_in_project()), "{}", f.error());
     assert_eq!(f.document().text(), mine);
     f.answer(Answer::Cancel);
 
@@ -1291,6 +1287,12 @@ async fn session_switch_and_close_keep_the_document() {
     assert!(f.document().is_unsaved());
 }
 
+/// The end of the path of `flow`, with the separators of this system.
+fn flow_in_project() -> String {
+    let path: PathBuf = [".codemason", "workflows", "flow.json"].iter().collect();
+    path.display().to_string()
+}
+
 #[tokio::test]
 async fn broken_file_shows_its_error() {
     let mut f = Fixture::new();
@@ -1299,11 +1301,7 @@ async fn broken_file_shows_its_error() {
     f.finish().await;
     assert_eq!(f.name(), None);
     assert!(f.app.workflow_editor.raise, "the error must be seen");
-    assert!(
-        f.error().contains(".codemason/workflows/flow.json"),
-        "{}",
-        f.error()
-    );
+    assert!(f.error().contains(&flow_in_project()), "{}", f.error());
     assert!(f.error().contains("invalid workflow file"), "{}", f.error());
     assert!(!f.error().contains("hunter2"), "{}", f.error());
     assert!(!last_message(&f.app).contains("hunter2"));

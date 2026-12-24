@@ -262,6 +262,8 @@ fn create(path: &Path, dir: &Path, text: &str) -> Result<bool, WorkflowError> {
     let mut file = match std::fs::File::create_new(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        // Windows denies access instead when a folder has the name.
+        Err(_) if path.is_dir() => return Ok(false),
         Err(e) => return Err(cannot_save(path, &e)),
     };
     if let Err(e) = file
