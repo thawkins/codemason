@@ -9,10 +9,11 @@
 
 use axum::{Router, routing::get};
 use codemason_agent::backend::detection::command_on_path;
+use codemason_agent::backend::kubernetes::connect;
 use codemason_agent::backend::{
     BackendRegistry, ConnectionDescriptor, HealthState, LOCAL_BACKEND_ID, probe_remote,
 };
-use codemason_config::{Config, ExecutionBackendKind};
+use codemason_config::{Config, ExecutionBackendKind, KubernetesBackendConfig};
 use serde_json::json;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -369,6 +370,53 @@ fn the_summary_has_no_secret() {
         "context=dev namespace=sandboxes image=alpine credentials=1"
     );
     assert!(!format!("{entry:?}").contains("s3cr3t-token"));
+}
+
+/// Events only explain a start that failed.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_missing_right_to_events_leaves_the_cluster_ok() {
+    let _env = Env::with(&[]);
+    let server = MockServer::start().await;
+    let refuse = |resource: &'static str| {
+        Mock::given(method("POST")).respond_with(move |request: &wiremock::Request| {
+            let review: serde_json::Value = request.body_json().expect("review");
+            let asked = &review["spec"]["resourceAttributes"]["resource"];
+            ResponseTemplate::new(201).set_body_json(json!({
+                "apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+                "metadata": {}, "spec": {},
+                "status": {"allowed": asked != "events" && asked != resource},
+            }))
+        })
+    };
+    let scratch = crate::test_temp_dir().expect("scratch");
+    let file = kubeconfig(scratch.path(), &server.uri(), "{}");
+    let settings = KubernetesBackendConfig {
+        context: "dev".to_string(),
+        namespace: "sandboxes".to_string(),
+        kubeconfig: Some(file.display().to_string()),
+        ..KubernetesBackendConfig::default()
+    };
+    server.register(refuse("events")).await;
+    let missing = connect(&settings).await.expect("client");
+    let missing = missing.missing_permissions().await;
+    assert_eq!(missing, Ok(vec!["list events".to_string()]));
+
+    let mut registry = cluster_registry(&file, |_| {});
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!((entry.health(), entry.detail()), (HealthState::Ok, None));
+
+    server.reset().await;
+    server.register(refuse("secrets")).await;
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!(entry.health(), HealthState::Unavailable);
+    let detail = entry.detail().expect("detail");
+    assert!(
+        detail.ends_with(": get secrets, create secrets"),
+        "{detail}"
+    );
 }
 
 /// A live check says which rights are missing, or why there is no connection.

@@ -18,10 +18,13 @@ use super::api::ClusterError;
 /// answer with a whole page.
 const MAX_MESSAGE_CHARS: usize = 1000;
 
+/// Characters of an event's message that are passed on.
+const MAX_EVENT_CHARS: usize = 300;
+
 /// Never names the proxy: its address may hold a password.
-pub(super) const PROXY_UNSUPPORTED: &str = "a proxy is set for the cluster, which is not \
-     supported: remove `proxy-url` from the kubeconfig, or start codemason without HTTPS_PROXY \
-     and https_proxy";
+pub(super) const PROXY_UNSUPPORTED: &str = "the proxy for the cluster cannot be used: only HTTP \
+     proxies work, with an address that starts with `http://`. It is set by `proxy-url` in the \
+     kubeconfig, or else by HTTPS_PROXY or https_proxy";
 
 /// Says no more, because the cause quotes the credential.
 pub(super) const LOGIN_UNUSABLE: &str = "the login in the kubeconfig cannot be used";
@@ -139,6 +142,12 @@ pub(super) fn config_text(error: &KubeconfigError) -> String {
         KubeconfigError::MissingClusterUrl => "its cluster has no `server`".to_string(),
         KubeconfigError::ParseClusterUrl(_) => "its `server` is not a valid URL".to_string(),
         KubeconfigError::ParseProxyUrl(_) => PROXY_UNSUPPORTED.to_string(),
+        // Its cause quotes the variable.
+        KubeconfigError::ParseNoProxy(_) => {
+            "NO_PROXY or no_proxy is not a list of hosts and IP addresses, separated by single \
+             commas"
+                .to_string()
+        }
         KubeconfigError::KindMismatch | KubeconfigError::ApiVersionMismatch => error.to_string(),
         KubeconfigError::LoadCertificateAuthority(error)
         | KubeconfigError::LoadClientCertificate(error)
@@ -199,6 +208,14 @@ pub(super) fn message_text(message: &str, reason: &str, code: u16) -> String {
         .chars()
         .take(MAX_MESSAGE_CHARS)
         .collect()
+}
+
+/// Text of an event, which anything in the cluster may have written: one line,
+/// short, and without the values of `secret` or other credentials.
+pub(super) fn event_text(text: &str, secret: &Secret) -> String {
+    let text = redact_secrets(&without_values(text, secret)).replace(char::is_control, " ");
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").chars().take(MAX_EVENT_CHARS).collect()
 }
 
 /// `message` without the values of `secret`, plain or as they were sent.

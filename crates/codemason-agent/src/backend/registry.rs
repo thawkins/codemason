@@ -38,7 +38,7 @@ use codemason_config::{BackendConfig, Config, ExecutionBackendKind, KubernetesBa
 
 use super::container::{ContainerBackend, container_image};
 use super::detection::{ContainerRuntime, command_on_path};
-use super::kubernetes::{check_config, connect};
+use super::kubernetes::{OPTIONAL_PERMISSION, check_config, connect};
 use super::remote::RemoteBackend;
 use super::secrets::credential_names;
 
@@ -627,10 +627,11 @@ fn container_health(kind: ExecutionBackendKind) -> (HealthState, Option<String>)
 /// error is the reason why sandboxes cannot run there.
 async fn probe_cluster(cluster: &KubernetesBackendConfig) -> Result<(), String> {
     let client = connect(cluster).await.map_err(|error| error.to_string())?;
-    let missing = client
+    let mut missing = client
         .missing_permissions()
         .await
         .map_err(|error| error.to_string())?;
+    missing.retain(|permission| permission != OPTIONAL_PERMISSION);
     if missing.is_empty() {
         return Ok(());
     }

@@ -20,7 +20,7 @@ use k8s_openapi::jiff::Timestamp;
 use kube::ResourceExt as _;
 use parking_lot::Mutex;
 
-use super::api::{ClusterApi, ClusterError, ended_at_value};
+use super::api::{ClusterApi, ClusterError, PodEvent, ended_at_value};
 use super::manifest::{CONTAINER, ENDED_AT_ANNOTATION};
 use super::start::{Progress, progress};
 use crate::backend::{SandboxCommand, SandboxOutput};
@@ -57,6 +57,8 @@ struct State {
     /// Reads left before a deleted object is gone, by method and name.
     leaving: BTreeMap<(&'static str, String), usize>,
     missing: Vec<String>,
+    /// Events with the UID of their pod.
+    events: Vec<(String, PodEvent)>,
     created: usize,
     calls: Vec<String>,
     failures: BTreeMap<String, ClusterError>,
@@ -139,8 +141,8 @@ impl FakeCluster {
             .insert(call.to_string(), (nth.max(1), error));
     }
 
-    /// Makes the next call of `pod`, `create_pod` or `create_secret` take `delay`
-    /// before it does anything.
+    /// Makes the next call of `pod`, `pod_events`, `create_pod` or
+    /// `create_secret` take `delay` before it does anything.
     pub fn delay_next(&self, call: &str, delay: Duration) {
         self.state.lock().delays.insert(call.to_string(), delay);
     }
@@ -172,6 +174,11 @@ impl FakeCluster {
     /// Sets the permissions the user lacks.
     pub fn set_missing_permissions(&self, missing: Vec<String>) {
         self.state.lock().missing = missing;
+    }
+
+    /// Reports `event` about the pod with `uid`.
+    pub fn add_event(&self, uid: &str, event: PodEvent) {
+        self.state.lock().events.push((uid.to_string(), event));
     }
 
     /// Sets the status of every pod created from now on.
@@ -262,6 +269,14 @@ impl ClusterApi for FakeCluster {
         let owned = |secret: &Secret| secret.owner_references().iter().any(|o| o.uid == uid);
         state.secrets.retain(|_, secret| !owned(secret));
         Ok(())
+    }
+
+    async fn pod_events(&self, pod: &str, uid: &str) -> Result<Vec<PodEvent>, ClusterError> {
+        self.delay("pod_events").await;
+        let mut state = self.state.lock();
+        state.enter("pod_events", pod)?;
+        let events = state.events.iter().filter(|(of, _)| of == uid);
+        Ok(events.map(|(_, event)| event.clone()).collect())
     }
 
     async fn volume(&self, name: &str) -> Result<Option<PersistentVolumeClaim>, ClusterError> {

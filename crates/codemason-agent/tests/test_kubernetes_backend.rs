@@ -8,7 +8,7 @@ use std::time::Duration;
 use codemason_agent::backend::hosted::object_name;
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
 use codemason_agent::backend::kubernetes::{
-    ClusterApi, ClusterError, KubernetesBackend, SandboxSpec, pod,
+    ClusterApi, ClusterError, KubernetesBackend, PodEvent, SandboxSpec, pod,
 };
 use codemason_agent::backend::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, MapSecretResolver,
@@ -111,7 +111,7 @@ fn changes(cluster: &FakeCluster) -> Vec<String> {
     calls
         .filter_map(|call| {
             let name = call.split(' ').next()?.to_string();
-            let read = ["pod", "volume", "secret", "exec"].contains(&name.as_str());
+            let read = ["pod", "pod_events", "volume", "secret", "exec"].contains(&name.as_str());
             (!read).then_some(name)
         })
         .collect()
@@ -680,6 +680,151 @@ async fn the_clusters_reason_is_reported() {
             assert!(error.contains(part), "{part}: {error}");
         }
         assert!((from..to).contains(&elapsed), "{elapsed} s: {error}");
+    }
+}
+
+/// An event of the given second.
+fn event(warning: bool, reason: &str, message: &str, second: i64) -> PodEvent {
+    PodEvent {
+        warning,
+        reason: reason.to_string(),
+        message: message.to_string(),
+        last_seen: chrono::DateTime::from_timestamp(second, 0),
+    }
+}
+
+/// The error of a start whose pod waits forever and has `events`.
+async fn error_with_events(
+    cluster: &FakeCluster,
+    backend: &Backend,
+    events: &[PodEvent],
+) -> String {
+    cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+    let report = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let pod = cluster.pod(&pod_name("one")).await.unwrap().unwrap();
+        let uid = pod.metadata.uid.unwrap();
+        for event in events {
+            cluster.add_event(&uid, event.clone());
+        }
+    };
+    tokio::join!(list_error(backend, "one"), report).0
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_start_gives_the_clusters_event() {
+    for (events, expected) in [
+        (
+            vec![
+                event(true, "FailedScheduling", "no node yet", 1),
+                event(true, "FailedAttachVolume", "Multi-Attach error", 3),
+                event(true, "FailedMount", "timed out", 2),
+                event(false, "Pulling", "Pulling image", 4),
+            ],
+            "FailedAttachVolume: Multi-Attach error",
+        ),
+        (
+            vec![event(true, "FailedScheduling", "Insufficient cpu", 1)],
+            "FailedScheduling: Insufficient cpu",
+        ),
+        // A slow pull is no warning, but it explains the wait.
+        (
+            vec![
+                event(false, "Scheduled", "assigned", 1),
+                event(false, "Pulling", "Pulling image", 2),
+            ],
+            "Pulling: Pulling image",
+        ),
+    ] {
+        let (cluster, backend) = new();
+        cluster.add_event("another-uid", event(true, "Evicted", "another pod", 9));
+        let error = error_with_events(&cluster, &backend, &events).await;
+        assert!(error.contains(expected), "{error}");
+        for part in ["within 300 s", "ContainerCreating"] {
+            assert!(error.contains(part), "{error}");
+        }
+        assert!(!error.contains("another pod"), "{error}");
+        let calls = cluster.calls();
+        let of = |call: &str| calls.iter().position(|made| made.starts_with(call));
+        assert!(of("pod_events").unwrap() < of("delete_pod").unwrap());
+        assert_eq!(left(&cluster).await, (false, false));
+    }
+}
+
+/// Anything in the cluster may write events.
+#[tokio::test(start_paused = true)]
+async fn the_text_of_an_event_is_cleaned() {
+    use base64::Engine as _;
+    let (cluster, backend) = new();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(TOKEN);
+    let message = format!("one\ntwo\u{1b}[31m {TOKEN} {encoded} {}", "x".repeat(1000));
+    let events = [event(true, "Failed\nMount", &message, 1)];
+    let error = error_with_events(&cluster, &backend, &events).await;
+    assert!(error.contains("Failed Mount: one two [31m "), "{error}");
+    assert!(!error.contains(char::is_control), "{error:?}");
+    // `list_error` looks for the plain value.
+    assert!(!error.contains(&encoded), "{error}");
+    let start = error.find("one two").unwrap();
+    let end = error.find("). The tool").unwrap();
+    assert_eq!(end - start, 300, "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_event_that_says_nothing_new_is_left_out() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("InvalidImageName", "couldn't parse image"));
+    let plain = list_error(&backend, "one").await;
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("InvalidImageName", "couldn't parse image"));
+    // The volume is made first.
+    cluster.add_event(
+        "uid-2",
+        event(true, "InspectFailed", "couldn't parse image", 1),
+    );
+    assert_eq!(list_error(&backend, "one").await, plain);
+    assert_eq!(
+        cluster
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("pod_events"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn events_that_cannot_be_read_change_nothing() {
+    let (cluster, backend) = new();
+    let plain = error_with_events(&cluster, &backend, &[]).await;
+    let reported = [event(true, "FailedMount", "timed out", 1)];
+    for refused in [true, false] {
+        let (cluster, backend) = new();
+        if refused {
+            cluster.fail("pod_events", ClusterError::Denied("no right".to_string()));
+        } else {
+            cluster.delay_next("pod_events", Duration::from_secs(3600));
+        }
+        let started = Instant::now();
+        let error = error_with_events(&cluster, &backend, &reported).await;
+        assert_eq!(error, plain);
+        let elapsed = started.elapsed().as_secs();
+        assert!((300..=307).contains(&elapsed), "{elapsed} s");
+        assert_eq!(left(&cluster).await, (false, false));
+    }
+}
+
+/// The events are about the pod, not about a call that failed or a good start.
+#[tokio::test(start_paused = true)]
+async fn events_are_read_only_when_the_pod_did_not_run() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    let (failing, other) = new();
+    let quota = ClusterError::Rejected("exceeded quota".to_string());
+    failing.fail("create_secret", quota);
+    list_error(&other, "one").await;
+    for cluster in [cluster, failing] {
+        let calls = cluster.calls();
+        assert!(!calls.iter().any(|call| call.starts_with("pod_events")));
     }
 }
 

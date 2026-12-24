@@ -24,6 +24,7 @@ use codemason_storage::storage::SessionKind;
 use k8s_openapi::api::core::v1::Pod;
 use serde_json::{Value, json};
 
+use crate::test_kubernetes_api::{Env, Proxy};
 use crate::test_sandbox_dispatch::{NamedTool, ctx};
 
 const IMAGE: &str = "docker.io/library/alpine:3.22";
@@ -53,6 +54,16 @@ fn kubectl(args: &[&str]) {
         "kubectl {args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// The test context's part of the kubeconfig, with its login.
+fn kubeconfig() -> Value {
+    let view = Command::new("kubectl")
+        .args(["--context", &context()])
+        .args(["config", "view", "--raw", "--minify", "-o", "json"])
+        .output()
+        .unwrap();
+    serde_json::from_slice(&view.stdout).unwrap()
 }
 
 /// A namespace that is deleted when dropped.
@@ -206,6 +217,46 @@ async fn live_exec() {
     assert_eq!(output.stdout, b"end\n");
     let refused = cluster.exec("box", command(&script(70))).await.unwrap_err();
     assert!(refused.to_string().contains("too long"), "{refused}");
+}
+
+/// Requests and commands, which use a websocket, go through a proxy.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn live_proxy() {
+    let namespace = Namespace::new();
+    let proxy = Proxy::start(None).await;
+    let dir = crate::test_temp_dir().unwrap();
+    let file = dir.path().join("kubeconfig");
+    let mut config = kubeconfig();
+    let address = format!("http://me:fixture@{}", proxy.address);
+    let cluster = &mut config["clusters"][0]["cluster"];
+    let server = cluster["server"].as_str().unwrap();
+    let port = server.rsplit(':').next().unwrap().to_string();
+    // Without the proxy there is no way to this host.
+    cluster["server"] = json!(format!("https://cluster.invalid:{port}"));
+    cluster["tls-server-name"] = json!("localhost");
+    cluster["proxy-url"] = json!(address);
+    std::fs::write(&file, config.to_string()).unwrap();
+    let settings = KubernetesBackendConfig {
+        kubeconfig: Some(file.display().to_string()),
+        ..namespace.settings()
+    };
+    let _env = Env::with(&[]);
+    let cluster = connect(&settings).await.unwrap();
+    running_pod(&*cluster, "box").await;
+    let input = "0123456789abcdef".repeat(64 * 1024);
+    let echoed = SandboxCommand {
+        stdin: Some(&input),
+        ..command("cat; exit 3")
+    };
+    let output = cluster.exec("box", echoed).await.unwrap();
+    assert_eq!(output.exit_code, Some(3));
+    assert!(output.stdout == input.as_bytes());
+    let heads = proxy.heads();
+    eprintln!("tunnels: {}, the first: {}", heads.len(), heads[0]);
+    let request = format!("CONNECT cluster.invalid:{port} ");
+    assert!(heads.iter().all(|head| head.starts_with(&request)));
 }
 
 /// The time limit holds while input is still being written.
@@ -395,20 +446,7 @@ async fn live_missing_permissions_and_login_program() {
         ),
     )
     .unwrap();
-    let view = Command::new("kubectl")
-        .args([
-            "--context",
-            &context,
-            "config",
-            "view",
-            "--raw",
-            "--minify",
-            "-o",
-            "json",
-        ])
-        .output()
-        .unwrap();
-    let mut config: serde_json::Value = serde_json::from_slice(&view.stdout).unwrap();
+    let mut config = kubeconfig();
     config["users"][0]["user"] = json!({"exec": {
         "apiVersion": "client.authentication.k8s.io/v1",
         "command": "sh",
@@ -426,7 +464,7 @@ async fn live_missing_permissions_and_login_program() {
     assert_eq!(cluster.pods("").await.unwrap().len(), 0);
     let missing = cluster.missing_permissions().await.unwrap();
     eprintln!("missing: {missing:?}");
-    assert_eq!(missing.len(), 11);
+    assert_eq!(missing.len(), 12);
     assert!(missing.contains(&"create pods/exec".to_string()));
     assert!(!missing.contains(&"get pods".to_string()));
     let refused = cluster.create_pod(&pod("box", IMAGE, &["true"])).await;
@@ -518,6 +556,62 @@ async fn live_backend() {
     }
     let output = run(&second, "Bash", json!({"command": "cat notes/a.txt"})).await;
     assert!(output.content.contains(text), "{}", output.content);
+}
+
+/// A pod that asks for more than the node has. This waits for the whole limit of
+/// a start.
+#[tokio::test]
+#[ignore = "needs a kind cluster and 5 minutes"]
+async fn live_no_room() {
+    let namespace = Namespace::new();
+    let storage = Storage::open_in_memory().unwrap();
+    storage.create_session("live", "/work").unwrap();
+    let mut settings = namespace.settings();
+    settings.limits.cpu = "1000".to_string();
+    let descriptor = BackendConfig {
+        id: "dev".to_string(),
+        kind: "kubernetes".to_string(),
+        image: Some(IMAGE.to_string()),
+        kubernetes: Some(settings),
+        ..BackendConfig::default()
+    };
+    let backend = KubernetesBackend::new(
+        &descriptor,
+        "inst-live".to_string(),
+        Some(Arc::new(storage)),
+        Arc::new(MapSecretResolver::default()),
+    );
+    let mut ctx = ctx();
+    ctx.session_id = "live".to_string();
+    let tool = NamedTool::new("Bash");
+    let call = BackendToolCall {
+        tool: &tool,
+        input: json!({"command": "id"}),
+        ctx: &ctx,
+    };
+    let cluster = namespace.client().await;
+    let events = async {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let pod = cluster.pods("").await.unwrap().remove(0);
+        let (name, uid) = (pod.metadata.name.unwrap(), pod.metadata.uid.unwrap());
+        let other = cluster.pod_events(&name, "another-uid").await.unwrap();
+        (cluster.pod_events(&name, &uid).await.unwrap(), other)
+    };
+    let (prepared, (events, other)) = tokio::join!(backend.prepare(&call), events);
+    eprintln!("events: {events:#?}");
+    let found = events
+        .iter()
+        .find(|event| event.reason == "FailedScheduling");
+    let found = found.expect("the scheduler reported it");
+    assert!(found.warning && found.last_seen.is_some());
+    assert!(found.message.contains("Insufficient cpu"));
+    assert_eq!(other, []);
+    let error = prepared.unwrap_err().to_string();
+    eprintln!("error: {error}");
+    assert!(error.contains("Insufficient cpu"), "{error}");
+    let left = cluster.pods("").await.unwrap();
+    let kept = |pod: &Pod| pod.metadata.deletion_timestamp.is_none();
+    assert!(!left.iter().any(kept), "the pod was not deleted");
 }
 
 /// The backend as the app selects it, in a namespace with the strictest pod

@@ -14,7 +14,9 @@ pub mod fake;
 mod manifest;
 mod start;
 
-pub use api::{ClusterApi, ClusterError, check_config, connect, exit_code};
+pub use api::{
+    ClusterApi, ClusterError, OPTIONAL_PERMISSION, PodEvent, check_config, connect, exit_code,
+};
 #[doc(hidden)]
 pub use api::{client_config, exchange};
 pub use manifest::{SandboxSpec, pod, secret, selector, spec_hash, volume};

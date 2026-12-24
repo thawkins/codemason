@@ -127,6 +127,11 @@ threads-required = "num-test-threads"
 filter = 'test(/::test_(dropped_command_ends_its_grandchildren$|slow_taskkill_)/)'
 threads-required = "num-test-threads"
 
+# Waits for the 300 s limit of a start. Ignored by default, so CI never runs it.
+[[profile.default.overrides]]
+filter = 'test(/^test_kubernetes_live::live_no_room$/)'
+slow-timeout = { period = "400s", terminate-after = 1 }
+
 # These hold real work to a wall-clock limit. Beside a full set of other tests
 # they miss it for want of a processor, so each runs alone.
 [[profile.default.overrides]]

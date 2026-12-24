@@ -14,8 +14,8 @@ use std::time::Duration;
 use chrono::{TimeZone as _, Utc};
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
 use codemason_agent::backend::kubernetes::{
-    ClusterApi, ClusterError, SandboxSpec, check_config, client_config, connect, exchange,
-    exit_code, pod, secret, selector, volume,
+    ClusterApi, ClusterError, PodEvent, SandboxSpec, check_config, client_config, connect,
+    exchange, exit_code, pod, secret, selector, volume,
 };
 use codemason_agent::backend::{ResolvedSecret, SandboxCommand, SandboxOutput};
 use codemason_config::KubernetesBackendConfig;
@@ -24,12 +24,16 @@ use k8s_openapi::api::core::v1::PodStatus;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use wiremock::matchers::{method, path};
+use tokio::net::{TcpListener, TcpStream};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "s3cr3t-token";
 /// Ends a test that would otherwise wait forever.
 const HANG: Duration = Duration::from_secs(20);
+
+/// What decides whether a proxy is used.
+const PROXY_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"];
 
 /// Holds the environment lock with no proxy set, so that the machine's own
 /// proxy does not decide a test, and puts every variable back when dropped.
@@ -42,7 +46,7 @@ impl Env {
     /// Sets each variable to its value, or removes it.
     pub fn with(values: &[(&'static str, Option<&OsStr>)]) -> Self {
         let lock = crate::global_env_lock();
-        let values = [&[("HTTPS_PROXY", None), ("https_proxy", None)], values].concat();
+        let values = [&PROXY_VARIABLES.map(|name| (name, None))[..], values].concat();
         let saved = values
             .iter()
             .map(|(name, _)| (*name, std::env::var_os(name)));
@@ -209,36 +213,287 @@ fn the_default_file_is_kubeconfig_then_the_home_folder() {
     }
 }
 
-/// The client cannot use a proxy, so the check says so instead of the first
-/// tool call. The address may hold a password.
-#[tokio::test]
-async fn a_proxy_is_reported_as_unsupported() {
-    let dir = crate::test_temp_dir().unwrap();
-    let server = "https://dev.example:6443";
-    let address = format!("http://me:{TOKEN}@proxy.example:3128");
-    let invalid = format!("http://me:{TOKEN}@proxy example");
-    for (variable, value) in [
-        (None, address.as_str()),
-        (Some("HTTPS_PROXY"), address.as_str()),
-        (Some("https_proxy"), address.as_str()),
-        (Some("HTTPS_PROXY"), invalid.as_str()),
-    ] {
-        let (server, env) = match variable {
-            Some(name) => (server.to_string(), vec![(name, Some(OsStr::new(value)))]),
-            None => (format!("{server}', proxy-url: '{value}"), vec![]),
-        };
-        let settings = settings(&kubeconfig(dir.path(), &server, "{}"), "dev");
-        let _env = Env::with(&env);
-        let error = check_config(&settings).expect_err("a proxy is refused");
-        for part in ["proxy", "`proxy-url`", "HTTPS_PROXY", "remove"] {
-            assert!(error.contains(part), "{variable:?}: {error}");
+/// Reads what `stream` sends up to the empty line that ends an HTTP head.
+async fn read_head(stream: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        match stream.read_u8().await {
+            Ok(byte) => head.push(byte),
+            Err(_) => break,
         }
-        for part in [TOKEN, "proxy.example", "proxy example"] {
-            assert!(!error.contains(part), "{variable:?}: {error}");
-        }
-        let connected = connect(&settings).await.err();
-        assert_eq!(connected, Some(ClusterError::Config(error)));
     }
+    String::from_utf8(head).unwrap()
+}
+
+/// An HTTP proxy on this machine that records the head of every request.
+pub struct Proxy {
+    /// Its address, `host:port`.
+    pub address: String,
+    heads: Arc<Mutex<Vec<String>>>,
+}
+
+impl Proxy {
+    /// Starts a proxy that connects each client to the host it asks for, or
+    /// gives everyone the answer `refusal`. Only the proxy knows the host
+    /// `cluster.invalid`, which is this machine.
+    pub async fn start(refusal: Option<&'static str>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let heads = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&heads);
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                let seen = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let head = read_head(&mut client).await;
+                    let target = head.split(' ').nth(1).unwrap_or_default().to_string();
+                    seen.lock().unwrap().push(head);
+                    if let Some(refusal) = refusal {
+                        client.write_all(refusal.as_bytes()).await.unwrap();
+                        return;
+                    }
+                    let target = target.replace("cluster.invalid", "127.0.0.1");
+                    let mut server = TcpStream::connect(target).await.unwrap();
+                    let ready = b"HTTP/1.1 200 Connection established\r\n\r\n";
+                    client.write_all(ready).await.unwrap();
+                    // It ends with an error when one side just closes.
+                    drop(tokio::io::copy_bidirectional(&mut client, &mut server).await);
+                });
+            }
+        });
+        Self { address, heads }
+    }
+
+    /// The heads of the requests so far.
+    pub fn heads(&self) -> Vec<String> {
+        self.heads.lock().unwrap().clone()
+    }
+}
+
+/// A plain HTTP stand-in for a cluster that has no pods.
+async fn empty_cluster() -> MockServer {
+    let server = MockServer::start().await;
+    let mut status = cluster_status(404, "pods \"box\" not found");
+    status["reason"] = json!("NotFound");
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(status))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// The settings of a cluster at `server` with the proxy `address`, and the
+/// environment to use them in: `variable` names it, else the kubeconfig does.
+fn proxied(
+    dir: &Path,
+    server: &str,
+    variable: Option<&'static str>,
+    address: &str,
+    no_proxy: Option<&str>,
+) -> (KubernetesBackendConfig, Env) {
+    let no_proxy = ("NO_PROXY", no_proxy.map(OsStr::new));
+    let (server, env) = match variable {
+        Some(name) => (
+            server.to_string(),
+            vec![no_proxy, (name, Some(OsStr::new(address)))],
+        ),
+        None => (format!("{server}', proxy-url: '{address}"), vec![no_proxy]),
+    };
+    let file = kubeconfig(dir, &server, "{}");
+    (settings(&file, "dev"), Env::with(&env))
+}
+
+/// Where the address of a proxy can come from.
+const PROXY_SOURCES: [Option<&str>; 3] = [None, Some("HTTPS_PROXY"), Some("https_proxy")];
+
+/// `base64("me:s3cr3t-token")`, as a proxy is sent the login of its address.
+const PROXY_LOGIN: &str = "bWU6czNjcjN0LXRva2Vu";
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_proxy_is_used() {
+    let server = empty_cluster().await;
+    let dir = crate::test_temp_dir().unwrap();
+    for source in PROXY_SOURCES {
+        let proxy = Proxy::start(None).await;
+        let address = format!("http://me:{TOKEN}@{}", proxy.address);
+        let (settings, _env) = proxied(dir.path(), &server.uri(), source, &address, None);
+        assert_eq!(check_config(&settings), Ok(()));
+        let cluster = connect(&settings).await.unwrap();
+        assert_eq!(cluster.pod("box").await, Ok(None), "{source:?}");
+        let heads = proxy.heads();
+        assert_eq!(heads.len(), 1, "{source:?}: {heads:?}");
+        let request = format!("CONNECT {} HTTP/1.1\r\n", server.address());
+        assert!(heads[0].starts_with(&request), "{source:?}: {heads:?}");
+        assert!(heads[0].contains(PROXY_LOGIN), "{source:?}: {heads:?}");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn no_proxy_connects_directly() {
+    let server = empty_cluster().await;
+    let dir = crate::test_temp_dir().unwrap();
+    let proxy = Proxy::start(None).await;
+    let address = format!("http://{}", proxy.address);
+    for source in PROXY_SOURCES {
+        for no_proxy in ["127.0.0.1", "example.com, 127.0.0.0/8", "*"] {
+            let (settings, _env) =
+                proxied(dir.path(), &server.uri(), source, &address, Some(no_proxy));
+            let cluster = connect(&settings).await.unwrap();
+            assert_eq!(cluster.pod("box").await, Ok(None), "{source:?}");
+        }
+    }
+    assert_eq!(proxy.heads(), [""; 0]);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn another_kind_of_proxy_is_unsupported() {
+    let dir = crate::test_temp_dir().unwrap();
+    for address in [
+        format!("socks5://me:{TOKEN}@proxy.example:1080"),
+        format!("https://me:{TOKEN}@proxy.example:3128"),
+        "proxy.example:3128".to_string(),
+        // Not an address at all.
+        format!("http://me:{TOKEN}@proxy example"),
+    ] {
+        for source in PROXY_SOURCES {
+            let server = "https://dev.example:6443";
+            let (settings, _env) = proxied(dir.path(), server, source, &address, None);
+            let error = check_config(&settings).expect_err("it is refused");
+            for part in ["only HTTP proxies work", "`proxy-url`", "HTTPS_PROXY"] {
+                assert!(error.contains(part), "{address}: {error}");
+            }
+            for part in [TOKEN, "proxy.example", "proxy example", "socks5"] {
+                assert!(!error.contains(part), "{address}: {error}");
+            }
+            let connected = connect(&settings).await.err();
+            assert_eq!(connected, Some(ClusterError::Config(error)));
+        }
+    }
+}
+
+#[test]
+fn an_invalid_no_proxy_is_named() {
+    let dir = crate::test_temp_dir().unwrap();
+    let (settings, _env) = proxied(
+        dir.path(),
+        "https://dev.example:6443",
+        Some("HTTPS_PROXY"),
+        &format!("http://me:{TOKEN}@proxy.example:3128"),
+        Some("one.example,,two.example"),
+    );
+    let error = check_config(&settings).unwrap_err();
+    assert!(error.contains("NO_PROXY"), "{error}");
+    for part in [TOKEN, "proxy.example", "one.example"] {
+        assert!(!error.contains(part), "{error}");
+    }
+}
+
+/// A command certainly never began when there was no way to the cluster. Neither
+/// the errors nor the log, `kube`'s own included, tell the proxy's address.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_failing_proxy_is_not_shown() {
+    let dir = crate::test_temp_dir().unwrap();
+    let login = Some(
+        "HTTP/1.1 407 Proxy Authentication Required\r\n\
+         Proxy-Authenticate: Basic realm=\"s3cr3t-token\"\r\n\r\n",
+    );
+    let refusing = Proxy::start(login).await;
+    let failing = Proxy::start(Some("HTTP/1.1 502 s3cr3t-token\r\n\r\n")).await;
+    for (address, reason) in [
+        (refusing.address.as_str(), "proxy authorization required"),
+        (failing.address.as_str(), "tunnel error"),
+        ("127.0.0.1:1", "refused"),
+        ("proxy.invalid:3128", "tunnel error"),
+    ] {
+        for server in ["https://dev.example:6443", "http://dev.example:8080"] {
+            let log = Log::default();
+            let writer = log.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .finish();
+            let guard = tracing::subscriber::set_default(subscriber);
+            tracing::trace!("the log is captured");
+            let url = format!("http://me:{TOKEN}@{address}");
+            let (settings, _env) = proxied(dir.path(), server, None, &url, None);
+            let cluster = connect(&settings).await.unwrap();
+            let read = cluster.pod("box").await.unwrap_err();
+            let run = cluster.exec("box", command("id")).await.unwrap_err();
+            drop(guard);
+            assert!(matches!(read, ClusterError::Unreachable(_)), "{read:?}");
+            assert!(matches!(run, ClusterError::NotStarted(_)), "{run:?}");
+            assert!(read.to_string().contains(reason), "{read}");
+            let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+            assert!(log.contains("the log is captured"), "{log}");
+            let text = format!("{read} {read:?} {run} {run:?} {log}");
+            let (host, _port) = address.split_once(':').unwrap();
+            for part in [TOKEN, PROXY_LOGIN, host] {
+                assert!(!text.contains(part), "{part}: {text}");
+            }
+        }
+    }
+    let heads = refusing.heads();
+    assert!(
+        heads[0].starts_with("CONNECT dev.example:6443 "),
+        "{heads:?}"
+    );
+}
+
+/// The time of an event is in another field for each part of the cluster.
+#[tokio::test]
+async fn the_events_of_one_pod_are_read() {
+    let event = |kind: &str, reason: &str, times: serde_json::Value| {
+        let mut event = json!({
+            "metadata": {"name": reason, "namespace": "sandboxes"},
+            "involvedObject": {"kind": "Pod", "name": "box", "uid": "uid-1"},
+            "type": kind, "reason": reason, "message": "text",
+        });
+        let fields = event.as_object_mut().unwrap();
+        fields.extend(times.as_object().unwrap().clone());
+        event
+    };
+    let server = MockServer::start().await;
+    let selector = "involvedObject.name=box,involvedObject.uid=uid-1";
+    Mock::given(method("GET"))
+        .and(path("/api/v1/namespaces/sandboxes/events"))
+        .and(query_param("fieldSelector", selector))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "kind": "EventList", "apiVersion": "v1", "metadata": {},
+            "items": [
+                event("Normal", "Pulling", json!({"lastTimestamp": "2026-12-24T10:00:01Z"})),
+                event("Warning", "FailedScheduling", json!({
+                    "eventTime": "2026-12-24T10:00:00.000000Z", "lastTimestamp": null,
+                    "series": {"count": 2, "lastObservedTime": "2026-12-24T10:00:02.000000Z"},
+                })),
+                event("Warning", "Unknown", json!({})),
+            ],
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let events = client(&server.uri()).await.pod_events("box", "uid-1").await;
+    let expected = |warning, reason: &str, second| PodEvent {
+        warning,
+        reason: reason.to_string(),
+        message: "text".to_string(),
+        last_seen: Utc.with_ymd_and_hms(2026, 12, 24, 10, 0, second).single(),
+    };
+    let unknown = PodEvent {
+        last_seen: None,
+        ..expected(true, "Unknown", 0)
+    };
+    assert_eq!(
+        events,
+        Ok(vec![
+            expected(false, "Pulling", 1),
+            expected(true, "FailedScheduling", 2),
+            unknown,
+        ])
+    );
 }
 
 /// Every way a kubeconfig holding [`TOKEN`] can fail.

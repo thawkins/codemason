@@ -20,7 +20,7 @@ use futures::future::try_join_all;
 use k8s_openapi::api::authorization::v1::{
     ResourceAttributes, SelfSubjectAccessReview, SelfSubjectAccessReviewSpec,
 };
-use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod, Secret};
+use k8s_openapi::api::core::v1::{Event, PersistentVolumeClaim, Pod, Secret};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::{
     AttachParams, DeleteParams, GetParams, ListParams, Patch, PatchParams, PostParams,
@@ -31,6 +31,8 @@ use kube::config::{ExecInteractiveMode, Kubeconfig};
 use kube::{Api, Client, Config, Resource};
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tracing::Dispatch;
+use tracing::instrument::WithSubscriber as _;
 
 use codemason_config::KubernetesBackendConfig;
 use codemason_types::panic_guard;
@@ -61,7 +63,7 @@ const WITH_INPUT: &str = r#"sh -c "$1"; rc=$?; cat > /dev/null; exit $rc"#;
 
 /// What the backend needs in its namespace (spec section 8): a resource and
 /// the verbs on it.
-const PERMISSIONS: [(&str, &[&str]); 4] = [
+const PERMISSIONS: [(&str, &[&str]); 5] = [
     ("pods", &["get", "list", "create", "delete"]),
     ("pods/exec", &["get", "create"]),
     (
@@ -69,7 +71,13 @@ const PERMISSIONS: [(&str, &[&str]); 4] = [
         &["get", "list", "create", "patch", "delete"],
     ),
     ("secrets", &["get", "create"]),
+    ("events", &["list"]),
 ];
+
+/// The one right the backend works without, as
+/// [`ClusterApi::missing_permissions`] names it. It only serves to explain a
+/// start that failed.
+pub const OPTIONAL_PERMISSION: &str = "list events";
 
 /// Why a cluster call failed. No text holds a credential.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -112,6 +120,39 @@ pub enum ClusterError {
     Timeout(u64),
 }
 
+/// Something the cluster reported about a pod.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PodEvent {
+    /// Whether it is a problem, not a normal step.
+    pub warning: bool,
+    /// The kind of event, such as `FailedAttachVolume`.
+    pub reason: String,
+    /// The details, as the cluster wrote them. They may hold anything.
+    pub message: String,
+    /// When it happened last.
+    pub last_seen: Option<DateTime<Utc>>,
+}
+
+impl From<Event> for PodEvent {
+    fn from(event: Event) -> Self {
+        // Which times are set depends on the part of the cluster that wrote it.
+        let repeated = event.series.and_then(|series| series.last_observed_time);
+        let times = [
+            repeated.map(|time| time.0),
+            event.event_time.map(|time| time.0),
+            event.last_timestamp.map(|time| time.0),
+        ];
+        let last_seen = times.into_iter().flatten().max();
+        Self {
+            warning: event.type_.as_deref() == Some("Warning"),
+            reason: event.reason.unwrap_or_default(),
+            message: event.message.unwrap_or_default(),
+            last_seen: last_seen
+                .and_then(|time| DateTime::from_timestamp_millis(time.as_millisecond())),
+        }
+    }
+}
+
 /// The cluster calls the Kubernetes backend needs, all in one namespace.
 #[async_trait]
 pub trait ClusterApi: Send + Sync {
@@ -131,6 +172,9 @@ pub trait ClusterApi: Send + Sync {
     /// Deletes the pod called `name` if its UID is `uid`. Succeeds when that
     /// pod is already gone, also when another one has taken its name.
     async fn delete_pod(&self, name: &str, uid: &str) -> Result<(), ClusterError>;
+
+    /// The events about the pod called `pod` whose UID is `uid`, in no order.
+    async fn pod_events(&self, pod: &str, uid: &str) -> Result<Vec<PodEvent>, ClusterError>;
 
     /// The volume claim called `name`, or `None` when there is none.
     async fn volume(&self, name: &str) -> Result<Option<PersistentVolumeClaim>, ClusterError>;
@@ -178,7 +222,7 @@ pub trait ClusterApi: Send + Sync {
 /// # Errors
 ///
 /// Returns a message naming the missing field, or the file and context, or
-/// saying that a proxy is set, which is not supported.
+/// saying that the proxy is of a kind that is not supported.
 pub fn check_config(cluster: &KubernetesBackendConfig) -> Result<(), String> {
     client_config(cluster).map(drop)
 }
@@ -211,8 +255,14 @@ pub fn client_config(cluster: &KubernetesBackendConfig) -> Result<Config, String
             config_text(&error)
         )
     })?;
-    // `kube` took it from the kubeconfig or the environment.
-    if config.proxy_url.is_some() {
+    // `kube` took it from the kubeconfig or the environment, unless `NO_PROXY`
+    // names the cluster. It would also take an `https` proxy, but trust only the
+    // cluster's own authority for it, and name the proxy when that fails.
+    if config
+        .proxy_url
+        .as_ref()
+        .is_some_and(|proxy| proxy.scheme_str() != Some("http"))
+    {
         return Err(PROXY_UNSUPPORTED.to_string());
     }
     // `kube` repeats a request after some errors. That could run a command
@@ -261,19 +311,22 @@ pub async fn connect(
     // Reads files and waits for the login program without yielding.
     let build = tokio::task::spawn_blocking(move || {
         let config = client_config(&settings).map_err(ClusterError::Config)?;
+        let proxied = config.proxy_url.is_some();
         // It panics on a token that is no valid header.
         let built = panic_guard::run(AssertUnwindSafe(|| Client::try_from(config)));
-        built
+        let client = built
             .map_err(|_| ClusterError::Config(LOGIN_UNUSABLE.to_string()))?
-            .map_err(|error| client_error(&error))
+            .map_err(|error| client_error(&error))?;
+        Ok((client, proxied))
     });
-    let client = tokio::time::timeout(LOGIN_TIMEOUT, build)
+    let (client, proxied) = tokio::time::timeout(LOGIN_TIMEOUT, build)
         .await
         .map_err(|_| ClusterError::Timeout(LOGIN_TIMEOUT.as_secs()))?
         .map_err(|_| ClusterError::Config("the cluster client could not be built".to_string()))??;
     Ok(Arc::new(KubeCluster {
         client,
         namespace: cluster.namespace.clone(),
+        proxied,
     }))
 }
 
@@ -314,9 +367,41 @@ enum SecretCall<'a> {
 struct KubeCluster {
     client: Client,
     namespace: String,
+    /// Whether the cluster is reached through a proxy.
+    proxied: bool,
 }
 
 impl KubeCluster {
+    /// Awaits `call`, and logs nothing of it when a proxy is used: the HTTP
+    /// client would log the proxy's address at debug level.
+    async fn unlogged<F: Future + Send>(&self, call: F) -> F::Output {
+        if self.proxied {
+            call.with_subscriber(Dispatch::none()).await
+        } else {
+            call.await
+        }
+    }
+
+    /// Awaits a cluster call for at most [`REQUEST_TIMEOUT`].
+    async fn limited<T>(
+        &self,
+        call: impl Future<Output = kube::Result<T>> + Send,
+    ) -> Result<kube::Result<T>, ClusterError> {
+        tokio::time::timeout(REQUEST_TIMEOUT, self.unlogged(call))
+            .await
+            .map_err(|_| ClusterError::Timeout(REQUEST_TIMEOUT.as_secs()))
+    }
+
+    /// [`KubeCluster::limited`], with every failure as a [`ClusterError`].
+    async fn request<T>(
+        &self,
+        call: impl Future<Output = kube::Result<T>> + Send,
+    ) -> Result<T, ClusterError> {
+        self.limited(call)
+            .await?
+            .map_err(|error| request_error(&error))
+    }
+
     fn api<K>(&self) -> Api<K>
     where
         K: Resource<DynamicType = (), Scope = k8s_openapi::NamespaceResourceScope>,
@@ -332,7 +417,7 @@ impl KubeCluster {
             + Debug,
     {
         let params = ListParams::default().labels(selector);
-        Ok(request(self.api::<K>().list(&params)).await?.items)
+        Ok(self.request(self.api::<K>().list(&params)).await?.items)
     }
 
     async fn delete<K>(&self, name: &str, uid: &str) -> Result<(), ClusterError>
@@ -347,13 +432,13 @@ impl KubeCluster {
             uid: Some(uid.to_string()),
             ..Preconditions::default()
         });
-        match limited(api.delete(name, &params)).await? {
+        match self.limited(api.delete(name, &params)).await? {
             Ok(_) => Ok(()),
             Err(kube::Error::Api(status)) if status.code == 404 => Ok(()),
             Err(kube::Error::Api(status)) if status.code == 409 => {
                 // Most likely another object has the name now. Look, because a
                 // conflict can have other causes.
-                let current = request(api.get_opt(name)).await?;
+                let current = self.request(api.get_opt(name)).await?;
                 if current.is_some_and(|object| object.meta().uid.as_deref() == Some(uid)) {
                     return Err(api_error(&status));
                 }
@@ -382,7 +467,9 @@ impl KubeCluster {
             ..SelfSubjectAccessReview::default()
         };
         let api = Api::<SelfSubjectAccessReview>::all(self.client.clone());
-        let review = request(api.create(&PostParams::default(), &review)).await?;
+        let review = self
+            .request(api.create(&PostParams::default(), &review))
+            .await?;
         Ok(review.status.is_some_and(|status| status.allowed))
     }
 
@@ -395,7 +482,7 @@ impl KubeCluster {
             SecretCall::Get(name) => requests.get(name, &GetParams::default()),
             SecretCall::Create(body) => requests.create(&PostParams::default(), body),
         };
-        request(async {
+        self.request(async {
             let sent = built.map_err(kube::Error::BuildRequest)?.map(Body::from);
             let answer = self.client.send(sent).await?;
             let code = answer.status().as_u16();
@@ -419,9 +506,9 @@ impl KubeCluster {
             Some(_) => vec!["sh", "-lc", WITH_INPUT, "sh", script],
             None => vec!["sh", "-lc", script],
         };
+        let pods = self.api::<Pod>();
         let mut process = self
-            .api::<Pod>()
-            .exec(pod, command, &params)
+            .unlogged(pods.exec(pod, command, &params))
             .await
             .map_err(|error| start_error(&error))?;
         let input = process.stdin().zip(stdin);
@@ -454,7 +541,7 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn pod(&self, name: &str) -> Result<Option<Pod>, ClusterError> {
-        let found: Option<Pod> = request(self.api().get_opt(name)).await?;
+        let found: Option<Pod> = self.request(self.api().get_opt(name)).await?;
         if found.as_ref().is_some_and(|pod| pod.metadata.uid.is_none()) {
             return Err(unreadable_answer());
         }
@@ -466,7 +553,9 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn create_pod(&self, pod: &Pod) -> Result<Pod, ClusterError> {
-        let made: Pod = request(self.api().create(&PostParams::default(), pod)).await?;
+        let made: Pod = self
+            .request(self.api().create(&PostParams::default(), pod))
+            .await?;
         // Any JSON object reads as a pod, also one from a gateway.
         if made.metadata.uid.is_none() {
             return Err(unreadable_answer());
@@ -478,8 +567,15 @@ impl ClusterApi for KubeCluster {
         self.delete::<Pod>(name, uid).await
     }
 
+    async fn pod_events(&self, pod: &str, uid: &str) -> Result<Vec<PodEvent>, ClusterError> {
+        let fields = format!("involvedObject.name={pod},involvedObject.uid={uid}");
+        let params = ListParams::default().fields(&fields);
+        let events = self.request(self.api::<Event>().list(&params)).await?;
+        Ok(events.items.into_iter().map(PodEvent::from).collect())
+    }
+
     async fn volume(&self, name: &str) -> Result<Option<PersistentVolumeClaim>, ClusterError> {
-        request(self.api().get_opt(name)).await
+        self.request(self.api().get_opt(name)).await
     }
 
     async fn volumes(&self, selector: &str) -> Result<Vec<PersistentVolumeClaim>, ClusterError> {
@@ -487,7 +583,7 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn create_volume(&self, volume: &PersistentVolumeClaim) -> Result<(), ClusterError> {
-        request(self.api().create(&PostParams::default(), volume))
+        self.request(self.api().create(&PostParams::default(), volume))
             .await
             .map(drop)
     }
@@ -502,7 +598,7 @@ impl ClusterApi for KubeCluster {
             "metadata": {"annotations": {ENDED_AT_ANNOTATION: at.map(ended_at_value)}},
         });
         let api = self.api::<PersistentVolumeClaim>();
-        request(api.patch(volume, &PatchParams::default(), &Patch::Merge(patch)))
+        self.request(api.patch(volume, &PatchParams::default(), &Patch::Merge(patch)))
             .await
             .map(drop)
     }
@@ -637,18 +733,4 @@ async fn capture(mut reader: impl AsyncRead + Unpin) -> Vec<u8> {
         kept.extend_from_slice(format!("\n... ({omitted} bytes omitted) ...\n").as_bytes());
     }
     kept
-}
-
-/// Awaits a cluster call for at most [`REQUEST_TIMEOUT`].
-async fn limited<T>(
-    call: impl Future<Output = kube::Result<T>>,
-) -> Result<kube::Result<T>, ClusterError> {
-    tokio::time::timeout(REQUEST_TIMEOUT, call)
-        .await
-        .map_err(|_| ClusterError::Timeout(REQUEST_TIMEOUT.as_secs()))
-}
-
-/// [`limited`], with every failure as a [`ClusterError`].
-async fn request<T>(call: impl Future<Output = kube::Result<T>>) -> Result<T, ClusterError> {
-    limited(call).await?.map_err(|error| request_error(&error))
 }

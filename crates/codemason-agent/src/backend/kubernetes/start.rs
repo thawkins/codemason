@@ -6,11 +6,11 @@
 
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::core::v1::{Pod, Secret};
 use tokio::time::Instant;
 
 use super::api::{ClusterApi, ClusterError};
-use super::errors::message_text;
+use super::errors::{event_text, message_text};
 use super::manifest::{
     CONTAINER, ENDED_AT_ANNOTATION, HASH_ANNOTATION, SandboxSpec, pod, secret, volume,
 };
@@ -25,6 +25,10 @@ pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// How long the image may fail to pull before that is final. A registry can
 /// fail for a moment.
 const PULL_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long reading the events of a pod that did not start may take. They only
+/// add to the message.
+const EVENTS_LIMIT: Duration = Duration::from_secs(5);
 
 /// Why a sandbox did not start.
 #[derive(Debug, thiserror::Error)]
@@ -91,19 +95,61 @@ pub(super) async fn start_pod(
         }
     };
     let uid = uid_of(&made)?;
+    let secret = secret(spec, &uid, secrets);
     let run = async {
         if !secrets.is_empty() {
-            let secret = secret(spec, &uid, secrets);
             cluster.create_secret(&secret).await?;
         }
         wait_until_running(cluster, name, &uid, deadline).await
     };
     if let Err(error) = run.await {
+        let error = match error {
+            // The events tell of the pod, not of a call that failed.
+            error @ StartError::Cluster(_) => error,
+            StartError::Other(reason) => {
+                let event = last_event(cluster, name, &uid, &secret).await;
+                StartError::Other(match event {
+                    // The pod's own status may already give the same text.
+                    Some((kind, text)) if !reason.contains(&text) => {
+                        format!("{reason} (the cluster reported {kind}: {text})")
+                    }
+                    Some(_) | None => reason,
+                })
+            }
+        };
         delete_failed(cluster, name, &uid).await;
         return Err(error);
     }
     tracing::info!(pod = %name, credentials = secrets.len(), "sandbox pod started");
     Ok(uid)
+}
+
+/// The reason and message of the newest warning about the pod, else of its newest
+/// event. A failure to read them is only logged.
+async fn last_event(
+    cluster: &dyn ClusterApi,
+    name: &str,
+    uid: &str,
+    secret: &Secret,
+) -> Option<(String, String)> {
+    let events = tokio::time::timeout(EVENTS_LIMIT, cluster.pod_events(name, uid))
+        .await
+        .unwrap_or(Err(ClusterError::Timeout(EVENTS_LIMIT.as_secs())));
+    match events {
+        Ok(events) => {
+            let newest = events
+                .into_iter()
+                .max_by_key(|event| (event.warning, event.last_seen))?;
+            Some((
+                event_text(&newest.reason, secret),
+                event_text(&newest.message, secret),
+            ))
+        }
+        Err(error) => {
+            tracing::debug!(pod = %name, %error, "cannot read the events of the pod");
+            None
+        }
+    }
 }
 
 /// Deletes the pod of a failed start. Its own failure is only logged, because

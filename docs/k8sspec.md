@@ -162,9 +162,10 @@ call finds the running pod. Waiting for a start does not use one of the tool slo
 that all sessions share.
 
 A failure reports the cluster's own reason, such as `ImagePullBackOff`,
-`Unschedulable` or `exceeded quota`. It is repeated to that session for 60 s
-without a new attempt, so one turn does not start dozens. After that the next call
-tries again.
+`Unschedulable` or `exceeded quota`. When the pod itself did not run, the newest
+warning among its events is added, such as `FailedAttachVolume`. The failure is
+repeated to that session for 60 s without a new attempt, so one turn does not start
+dozens. After that the next call tries again.
 
 ### 7.5 Running a tool
 
