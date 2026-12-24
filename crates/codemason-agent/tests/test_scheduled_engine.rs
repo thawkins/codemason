@@ -19,6 +19,7 @@ use chrono::Utc;
 use codemason_agent::llm::LlmFinishReason;
 use codemason_agent::scheduled::backend::session_backend_override;
 use codemason_agent::scheduled::{ConfigSource, Job, JobEngine, StartError};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskEntry, TaskStatus};
 use codemason_config::{AutomationConfig, DispatchTarget};
@@ -37,6 +38,7 @@ use scheduled_fixture::{Script, config_with, definition, process, wait_until};
 struct Fixture {
     engine: Arc<JobEngine>,
     manager: Arc<AgentManager>,
+    processor: Arc<SessionProcessor>,
     storage: Arc<Storage>,
     folder: tempfile::TempDir,
 }
@@ -61,6 +63,7 @@ fn fixture_in(config: AutomationConfig, script: Option<&Script>, process_config:
     Fixture {
         engine: process.engine,
         manager: process.manager,
+        processor: process.processor,
         storage,
         folder,
     }
@@ -864,6 +867,199 @@ async fn a_backend_id_routes_the_run_to_that_entry() {
 
     assert_eq!(finished.expect("run").run.outcome, Some(RunOutcome::Error));
     assert!(!marker.exists(), "a tool ran on the host");
+}
+
+/// Starts a sub-agent of the ended run `run` and waits until it has ended.
+/// Its model calls `Bash` as the one of the run does ([`confined`]).
+async fn sub_agent(f: &Fixture, run: &ScheduledRun, agent: &str) -> TaskEntry {
+    let parent = run.session_id.as_deref().expect("session");
+    let spawned = f
+        .manager
+        .spawn_background(parent, agent, "help", None, f.path(), None)
+        .await;
+    let id = spawned.expect("spawn").id;
+    for _ in 0..1000 {
+        let task = f.manager.get_task(&id).await.expect("task");
+        if matches!(task.status, TaskStatus::Completed | TaskStatus::Failed) {
+            return task;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the sub-agent did not end");
+}
+
+/// The config of a process whose `backends` has the unreachable `studio`.
+const STUDIO: &str = r#"{ "backends": [
+    { "id": "first", "kind": "docker" },
+    { "id": "studio", "kind": "remote", "url": "http://127.0.0.1:1", "api_key": "k" }
+], "acp": { "agents": { "acp-agent": {
+    "id": "acp-agent", "enabled": true, "command": "/nonexistent/acp-agent" } } } }"#;
+
+#[tokio::test]
+async fn a_sub_agent_works_in_the_backend_of_the_job() {
+    // `studio` cannot be reached, so whatever works in it fails. The run has
+    // ended here, so this holds for a sub-agent that outlives it too.
+    let (f, _dir, marker) = confined("studio", STUDIO);
+    let run = f.engine.run_to_end("confined", f.path()).await;
+    let run = run.expect("run").run;
+
+    let task = sub_agent(&f, &run, "general").await;
+
+    assert_eq!(task.status, TaskStatus::Failed);
+    assert!(!marker.exists(), "a tool of the sub-agent ran on the host");
+    // The session of the sub-agent hands the backend on to its own children.
+    let stored = f.storage.session_backend(&task.child_session_id);
+    assert_eq!(stored.expect("read").as_deref(), Some("job:studio"));
+}
+
+#[tokio::test]
+async fn a_sub_agent_of_a_local_job_works_on_the_host_too() {
+    // Whatever the general setting is, and also when the job names an entry.
+    for (setting, backend) in [("local", "local"), ("studio", "local"), ("studio", "here")] {
+        let config = STUDIO
+            .replacen('{', &format!(r#"{{ "execution_backend": "{setting}","#), 1)
+            .replacen('[', r#"[ { "id": "here", "kind": "local" },"#, 1);
+        let (f, _dir, marker) = confined(backend, &config);
+        let run = f.engine.run_to_end("confined", f.path()).await;
+        let run = run.expect("run").run;
+        assert_eq!(run.outcome, Some(RunOutcome::Success), "{:?}", run.detail);
+        std::fs::remove_file(&marker).expect("the run itself works on the host");
+
+        let task = sub_agent(&f, &run, "general").await;
+
+        assert_eq!(task.status, TaskStatus::Completed, "{:?}", task.error);
+        assert!(marker.exists(), "{setting}, {backend}");
+        // The session of the sub-agent hands the backend on to its own children.
+        let stored = f.storage.session_backend(&task.child_session_id);
+        assert_eq!(stored.expect("read").as_deref(), Some("job:local"));
+    }
+}
+
+#[tokio::test]
+async fn a_sub_agent_fails_when_the_backend_of_the_job_is_gone() {
+    // The config is edited while the sub-agents go on: the entry is removed, or
+    // is this computer now.
+    for edited in [
+        "{}",
+        r#"{ "backends": [{ "id": "studio", "kind": "local" }] }"#,
+    ] {
+        let (f, _dir, marker) = confined("studio", STUDIO);
+        let run = f.engine.run_to_end("confined", f.path()).await;
+        let run = run.expect("run").run;
+        let mut cached = f.processor.cached_config.lock().take().expect("config");
+        cached.config = Arc::new(serde_json::from_str(edited).expect("config JSON"));
+        *f.processor.cached_config.lock() = Some(cached);
+
+        let task = sub_agent(&f, &run, "general").await;
+
+        let error = task.error.unwrap_or_default();
+        assert!(error.contains("`studio`"), "{error}");
+        assert!(!marker.exists(), "a tool of the sub-agent ran on the host");
+    }
+}
+
+#[tokio::test]
+async fn a_sub_agent_of_a_deleted_session_is_refused() {
+    // The backend of the job was stored with the session that is gone.
+    let (f, _dir, marker) = confined("studio", STUDIO);
+    let run = f.engine.run_to_end("confined", f.path()).await;
+    let session = run.expect("run").run.session_id.expect("session");
+    f.storage.delete_session(&session).expect("delete");
+
+    let spawned = f
+        .manager
+        .spawn_background(&session, "general", "help", None, f.path(), None)
+        .await;
+    if let Ok(task) = &spawned {
+        // Let it end, so that the marker shows what it did.
+        for _ in 0..1000 {
+            let now = f.manager.get_task(&task.id).await.expect("task").status;
+            if matches!(now, TaskStatus::Completed | TaskStatus::Failed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    assert!(!marker.exists(), "a tool of the sub-agent ran on the host");
+    let error = spawned.expect_err("refused").to_string();
+    assert!(error.contains(&session), "{error}");
+    let left = f.storage.list_child_sessions(&session).expect("children");
+    assert!(left.is_empty(), "the refused child is not kept");
+}
+
+#[tokio::test]
+async fn a_sub_agent_works_in_the_same_entry_as_the_job() {
+    // The general setting is another entry of the same kind.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let config = serde_json::json!({
+        "execution_backend": "general",
+        "backends": [
+            { "id": "remote", "kind": "remote", "url": url, "api_key": "k" },
+            { "id": "general", "kind": "remote", "url": "http://127.0.0.1:1", "api_key": "k" }
+        ]
+    });
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let server = tokio::spawn(async move {
+        while let Ok(connection) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(connection);
+        }
+    });
+    let (f, _dir, _marker) = confined("remote", &config.to_string());
+    let run = f.engine.run_to_end("confined", f.path()).await;
+    let run = run.expect("run").run;
+    let of_the_run = calls.load(Ordering::SeqCst);
+    assert!(of_the_run > 0, "the run contacts its backend");
+
+    sub_agent(&f, &run, "general").await;
+
+    server.abort();
+    assert!(calls.load(Ordering::SeqCst) > of_the_run, "another backend");
+}
+
+#[tokio::test]
+async fn a_local_job_may_use_an_acp_agent_in_a_project_with_a_backend() {
+    let mut def = definition("external");
+    def.agent = Some("acp-agent".to_string());
+    let script = Script::replying();
+    let f = fixture_in(config_with(vec![def]), Some(&script), STUDIO);
+    let run = f.engine.run_to_end("external", f.path()).await;
+    let session = run.expect("run").run.session_id.expect("session");
+    let session = f.storage.get_session(&session).expect("read");
+    let project = session.expect("session").project_id;
+    let set = f.storage.set_project_backend(&project, Some("docker"));
+    set.expect("set the backend of the project");
+
+    let run = f.engine.run_to_end("external", f.path()).await;
+    let run = run.expect("run").run;
+    let id = run.session_id.as_deref().expect("session");
+    let stored = f.storage.session_backend(id).expect("read");
+    assert_eq!(stored.as_deref(), Some("job:local"), "not of the project");
+    let task = sub_agent(&f, &run, "acp-agent").await;
+
+    // Both get as far as starting the program, which does not exist.
+    let of_the_sub_agent = task.error.as_deref().map(str::to_string);
+    for error in [run.detail, of_the_sub_agent] {
+        let error = error.unwrap_or_default();
+        assert!(error.contains("/nonexistent/acp-agent"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn an_acp_sub_agent_of_a_confined_job_is_refused() {
+    for (backend, refused) in [("studio", true), ("local", false)] {
+        let (f, _dir, _marker) = confined(backend, STUDIO);
+        let run = f.engine.run_to_end("confined", f.path()).await;
+        let run = run.expect("run").run;
+
+        let task = sub_agent(&f, &run, "acp-agent").await;
+
+        let error = task.error.unwrap_or_default();
+        assert_eq!(error.contains("external ACP agent"), refused, "{error}");
+    }
 }
 
 #[tokio::test]

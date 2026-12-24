@@ -47,12 +47,12 @@ pub use config::{
     BackendConfig, Capabilities, Config, Cost, CrossProjectConfig,
     DEFAULT_AGENTS_COMPLETED_HISTORY, DEFAULT_AGENTS_MAX_LAUNCHING, DEFAULT_ERROR_RETRY_ALLOWANCE,
     DEFAULT_INPUT_QUEUE_CAPACITY, DEFAULT_LOOP_MAX_STEPS, ExecutionBackend, ExecutionBackendKind,
-    GitHubHost, GitLabIntegrationConfig, LoopConfig, McpServerConfig, McpTransport, MemoryConfig,
-    ModelConfig, PieGapConfig, PriceEntry, ProviderConfig, ResearchConfig, ResearchEvaluateConfig,
-    ResearchLimitsConfig, ResearchModelsConfig, ResearchSupervisorConfig, ReviewModelRef,
-    SddConfig, StreamConfig, VcsAutofixConfig, VcsConfig, VcsGitHubConfig, VcsReviewConfig,
-    default_acp_turn_timeout_secs, persist_review_enabled, persist_review_model,
-    persist_review_settings,
+    GitHubHost, GitLabIntegrationConfig, JOB_BACKEND_PREFIX, LoopConfig, McpServerConfig,
+    McpTransport, MemoryConfig, ModelConfig, PieGapConfig, PriceEntry, ProviderConfig,
+    ResearchConfig, ResearchEvaluateConfig, ResearchLimitsConfig, ResearchModelsConfig,
+    ResearchSupervisorConfig, ReviewModelRef, SddConfig, StreamConfig, VcsAutofixConfig, VcsConfig,
+    VcsGitHubConfig, VcsReviewConfig, default_acp_turn_timeout_secs, job_backend, job_sandbox,
+    persist_review_enabled, persist_review_model, persist_review_settings,
 };
 pub use connectors::{
     ConnectorCredentialsConfig, ConnectorMarketplaceEntry, ConnectorStoreEndpoint,

@@ -1814,7 +1814,7 @@ Each automation definition:
 | `agent` | `Option<String>` | `None` | Agent to run (falls back to `defaultAgent`). The config of the job's folder counts, if it has one. |
 | `prompt` | `String` | `""` | Prompt template; `{{payload}}` is replaced with the trigger payload. |
 | `trigger` | `AutomationTriggerKind` | required | `{ "kind": "webhook" }` or `{ "kind": "schedule", "schedule": "every 2m" }`. |
-| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Sub-agents it starts use `execution_backend`, not this. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
+| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Its sub-agents work where the job works. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
 | `directory` | `Option<PathBuf>` | `None` | Folder the job runs in: an absolute path, or `~/...` for one in your home folder. Default: the folder the app or server was started in for a scheduled run; the focused project, the shell's folder or the server's project for a run started by hand or by a webhook. |
 | `dispatch` | `Vec<DispatchTarget>` | `[]` | Third-party notifications on run completion. |
 | `enabled` | `bool` | `true` | `false` switches this job off. |

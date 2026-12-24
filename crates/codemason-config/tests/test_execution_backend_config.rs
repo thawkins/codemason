@@ -459,3 +459,31 @@ fn unusable_values_resolve_to_local_and_warn_by_name() {
     }
     assert_eq!(Config::default().unknown_execution_backend_warning(), None);
 }
+
+#[test]
+fn a_stored_backend_is_a_kind_or_the_backend_of_a_job() {
+    let config: Config = serde_json::from_str(
+        r#"{ "backends": [{ "id": "studio", "kind": "podman", "image": "i" }] }"#,
+    )
+    .expect("config");
+    for (stored, kind) in [
+        ("docker", Some(ExecutionBackendKind::Docker)),
+        ("job:remote", Some(ExecutionBackendKind::Remote)),
+        ("job:studio", Some(ExecutionBackendKind::Podman)),
+        ("job:gone", None),
+    ] {
+        assert_eq!(config.stored_backend_kind(stored), kind, "{stored}");
+    }
+    assert_eq!(codemason_config::job_backend("job:studio"), Some("studio"));
+    assert_eq!(codemason_config::job_backend("docker"), None);
+    assert_eq!(codemason_config::job_backend("job:local"), Some("local"));
+    // The sandbox of a job stays one when its entry is edited or removed.
+    for (stored, sandbox) in [
+        ("job:studio", Some("studio")),
+        ("job:gone", Some("gone")),
+        ("job:local", None),
+        ("docker", None),
+    ] {
+        assert_eq!(codemason_config::job_sandbox(stored), sandbox, "{stored}");
+    }
+}
