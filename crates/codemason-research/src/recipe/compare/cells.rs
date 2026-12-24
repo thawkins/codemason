@@ -703,7 +703,7 @@ fn scale(after: &[char]) -> Option<Scale> {
 
 /// The model's answer for one conflict.
 #[derive(Deserialize)]
-struct Choice {
+struct Settled {
     #[serde(default)]
     property: Value,
     #[serde(default)]
@@ -788,9 +788,9 @@ pub async fn resolve_conflicts(
         fenced(&format!("Option: {alternative}\n{}", conflicts.join("\n"))),
     );
     let waiting_for = format!("settling values for {alternative}");
-    let choices: Vec<Choice> = model.ask_json(&waiting_for, &system, &prompt).await?;
+    let answers: Vec<Settled> = model.ask_json(&waiting_for, &system, &prompt).await?;
     let mut settled = HashSet::new();
-    for answer in choices {
+    for answer in answers {
         let (Some(property), Some(choice)) = (index(&answer.property), index(&answer.choice))
         else {
             continue;

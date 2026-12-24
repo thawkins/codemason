@@ -313,7 +313,7 @@ pub fn rank(scores: &[Vec<Option<u8>>], weights: &[u8]) -> Vec<Ranked> {
                     points += u64::from(*weight) * u64::from((*score).min(MAX_SCORE));
                 }
             }
-            let share = |part: u64, of: u64| (of > 0).then(|| part as f64 / of as f64);
+            let share = |part: u64, of: u64| (of > 0).then_some(part as f64 / of as f64);
             Ranked {
                 alternative,
                 score: share(points, covered),
