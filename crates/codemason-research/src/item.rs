@@ -246,6 +246,7 @@ impl ResearchItem {
                 "Model: \"{}\"\n",
                 strip_control_chars(model)
                     .replace(['\n', '\r'], " ")
+                    .replace('\\', "\\\\")
                     .replace('\"', "\\\"")
             ));
         }
@@ -268,6 +269,7 @@ impl ResearchItem {
                     "  - \"{}\"\n",
                     strip_control_chars(q)
                         .replace(['\n', '\r'], " ")
+                        .replace('\\', "\\\\")
                         .replace('\"', "\\\"")
                 ));
             }
