@@ -158,6 +158,24 @@ impl FakeWindows {
         });
     }
 
+    /// Press and release the secondary button in the middle of the first node in
+    /// window `id` whose label is `wanted`.
+    #[track_caller]
+    pub fn right_click(&self, id: ViewportId, wanted: impl Fn(&str) -> bool + 'static) {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            {
+                let root = window.root(&queue);
+                let mut nodes = root.query_all_by(move |node| {
+                    let label = node.label();
+                    label.is_some_and(|label| wanted(&label))
+                });
+                nodes.next().expect("such a node").click_secondary();
+            }
+            window.events.append(&mut queue.lock());
+        });
+    }
+
     /// Whether window `id` shows a node with `label`.
     #[track_caller]
     pub fn has_label(&self, id: ViewportId, label: &str) -> bool {

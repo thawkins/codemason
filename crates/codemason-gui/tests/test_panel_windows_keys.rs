@@ -8,6 +8,7 @@ mod support;
 
 use std::sync::Arc;
 
+use codemason_app_core::app::workflow_editor::Question;
 use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, RollbackOfferState};
 use codemason_app_core::diff_view::DiffLayout;
 use codemason_config::permission::PermissionRequest;
@@ -15,7 +16,8 @@ use codemason_gui::dialogs::{self, ActiveDialog, blocks_panel_windows};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, viewport_id};
 use codemason_gui::panels::diff::MARK_REVIEWED;
-use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, STEPS_LABEL, settings};
+use codemason_gui::panels::memory::EDIT;
+use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, RUN, STEPS_LABEL, settings};
 use codemason_gui::shell::PROMPT_LABEL;
 use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
@@ -618,6 +620,79 @@ fn a_dialog_takes_over_from_a_window_that_is_being_raised() {
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
     let commands = rig.windows.commands(log);
     assert!(!calls_for_a_person(&commands), "{commands:?}");
+}
+
+#[test]
+fn a_dialog_opened_by_a_button_in_a_window_has_the_keyboard() {
+    // The editor of a memory, from the menu of its card.
+    let mut rig = rig_with_memories();
+    let id = viewport_id(PaneId::Memory);
+    rig.windows.right_click(id, |label| label.contains("three"));
+    rig.steps(3);
+    rig.click_in(PaneId::Memory, EDIT);
+    assert!(dialogs::memory_edit::is_open(&rig.harness.ctx));
+    rig.press_with(CTRL, Key::End);
+    rig.type_text(" more");
+    let area = rig.harness.get_by_role_and_label(
+        Role::MultilineTextInput,
+        dialogs::memory_edit::CONTENT_LABEL,
+    );
+    assert!(area.is_focused());
+    assert_eq!(area.value().as_deref(), Some("three more"));
+    assert_eq!(rig.app().session.input, "");
+}
+
+#[test]
+fn the_questions_of_a_workflow_in_a_window_have_the_keyboard() {
+    let workflow = PaneId::Workflow;
+    let mut rig = rig();
+    let file = rig.dir.path().join(".codemason/workflows/flow.json");
+    let flow = serde_json::json!({
+        "version": 1,
+        "name": "flow",
+        "inputs": { "goal": { "default": "calm" } },
+        "steps": { "accept": { "type": "approval", "message": "Fine?" } },
+    });
+    std::fs::write(file, flow.to_string()).expect("write");
+    rig.open_flow();
+    rig.tear_off(workflow);
+
+    // An input of the run, which is a field.
+    let id = viewport_id(workflow);
+    let pos = rig.windows.rect(id, Role::Button, RUN).center();
+    for pressed in [true, false] {
+        let button = egui::PointerButton::Primary;
+        let modifiers = Modifiers::NONE;
+        let event = Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        rig.windows.push(id, Event::PointerMoved(pos));
+        rig.windows.push(id, event);
+    }
+    rig.steps(3);
+    rig.step_until("it asks", |app| app.workflow_question().is_some());
+    rig.press_with(CTRL, Key::End);
+    rig.type_text("er");
+    let question = rig.app().workflow_question().expect("a question").question;
+    let Question::Start { inputs, .. } = question else {
+        panic!("{question:?}");
+    };
+    assert_eq!(inputs.get("goal").map(String::as_str), Some("calmer"));
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    assert!(rig.app().workflow_question().is_none());
+
+    // The first button of a question without a field.
+    rig.click_in(workflow, ADD_AGENT);
+    rig.act(|app| app.edit_workflow("other".to_string()));
+    rig.step_until("it asks", |app| app.workflow_question().is_some());
+    let save = rig
+        .harness
+        .get_by_role_and_label(Role::Button, dialogs::workflow_editor::SAVE);
+    assert!(save.is_focused());
+    assert_eq!(rig.app().session.input, "");
 }
 
 #[test]
