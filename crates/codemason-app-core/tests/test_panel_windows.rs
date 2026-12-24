@@ -5,6 +5,7 @@
 
 use codemason_app_core::app::autofix::AUTOFIX_PANEL_REFRESH;
 use codemason_app_core::app::{App, LogLevel, PanelsInWindows};
+use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::shortcuts::action;
 
 #[path = "support/mod.rs"]
@@ -137,6 +138,68 @@ fn a_shown_log_that_gets_a_window_is_not_spooled_twice() {
 
     app.note_panels_in_windows(LOG);
     assert_eq!(spooled(&spool, "already there"), 1);
+}
+
+#[test]
+fn a_log_hidden_before_its_window_is_noted_is_not_spooled_twice() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let spool = dir.path().join("log.log");
+    let mut app = support::make_app();
+    app.log_window_path = Some(spool.clone());
+    app.show_log = true;
+    app.push_log(LogLevel::Info, "already there".to_string(), None);
+
+    app.show_log = false;
+    app.push_log(LogLevel::Info, "in between".to_string(), None);
+    app.note_panels_in_windows(LOG);
+    assert_eq!(spooled(&spool, "already there"), 1);
+    assert_eq!(spooled(&spool, "in between"), 1);
+}
+
+#[tokio::test]
+async fn the_shortcut_of_a_log_in_a_window_does_not_spool_it_again() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let spool = dir.path().join("log.log");
+    let mut app = app_with_a_log_entry(&spool);
+    app.note_panels_in_windows(LOG);
+
+    let alt_l = KeyInput {
+        key: Key::Char('l'),
+        mods: Modifiers::ALT,
+    };
+    app.handle_key(alt_l).await;
+    assert!(app.show_log);
+    assert_eq!(spooled(&spool, "before the window"), 1);
+}
+
+#[tokio::test]
+async fn the_command_of_a_log_in_a_window_does_not_spool_it_again() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let spool = dir.path().join("log.log");
+    let mut app = app_with_a_log_entry(&spool);
+    app.note_panels_in_windows(LOG);
+
+    app.execute_slash_command("/log").await;
+    assert!(app.show_log);
+    assert_eq!(spooled(&spool, "before the window"), 1);
+}
+
+#[test]
+fn a_trimmed_log_is_spooled_without_a_gap() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let spool = dir.path().join("log.log");
+    let mut app = app_with_a_log_entry(&spool);
+    app.note_panels_in_windows(LOG);
+    app.note_panels_in_windows(PanelsInWindows::default());
+
+    // More than the log keeps, so that what was spooled is dropped from it.
+    for index in 0..1_200 {
+        app.push_log(LogLevel::Info, format!("closed {index}."), None);
+    }
+    app.note_panels_in_windows(LOG);
+    assert_eq!(spooled(&spool, "before the window"), 1);
+    assert_eq!(spooled(&spool, "closed "), app.log_entries.len());
+    assert_eq!(spooled(&spool, "closed 1199."), 1);
 }
 
 #[test]

@@ -34,8 +34,7 @@ impl App {
             self.autofix_panel_read_at = None;
             self.refresh_autofix_panel();
         }
-        // A shown Log panel already feeds the spool: its history is there.
-        if now.log && !before.log && !self.show_log {
+        if now.log && !before.log {
             self.spool_log_window_history();
         }
     }

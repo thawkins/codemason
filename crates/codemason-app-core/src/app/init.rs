@@ -267,6 +267,7 @@ impl App {
             log_entries: Vec::new(),
             log_line_cache: Vec::new(),
             log_seq: 0,
+            log_spooled: 0,
             log_window_path,
             log_scroll_offset: 0,
             tasks_scroll_offset: 0,

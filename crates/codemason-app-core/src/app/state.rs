@@ -4261,6 +4261,8 @@ pub struct App {
     /// when it was last rendered, so a new entry only invalidates the newly
     /// added group rather than the entire cache (C-008).
     pub log_seq: u64,
+    /// How many of the first [`Self::log_entries`] the spool file has already.
+    pub(crate) log_spooled: usize,
     /// Optional file path used to spool log-panel contents when it is visible.
     pub log_window_path: Option<std::path::PathBuf>,
     /// Scroll offset for the log panel (lines from bottom).
