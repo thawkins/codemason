@@ -323,8 +323,8 @@ pub enum ResearchCommands {
         /// Model for writing the final report.
         #[arg(long, value_name = "MODEL", hide_short_help = true)]
         final_report_model: Option<String>,
-        /// Maximum web sources kept for the whole run (0 = derived from
-        /// --depth).
+        /// Pages a search with --mode competitive, and pages for a follow-up
+        /// pass of other reports (0 = derived from --depth).
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_web_results: Option<usize>,
         /// Maximum local files kept as sources.

@@ -2602,7 +2602,7 @@ pub fn render_session_event_cli(
 
 /// A readable line for the session events that mark a run's progress
 /// (R-40b): each phase, the planned and searched web queries, a failed step,
-/// a question the run needs answered, and the final source count.
+/// what the run does not do as asked, a question the run needs answered, and the final source count.
 ///
 /// # Returns
 ///
@@ -2625,6 +2625,14 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
             Some(detail) => format!("research: step {step} failed: {detail}"),
             None => format!("research: step {step} failed"),
         }),
+        SessionEvent::RunStep {
+            step,
+            status,
+            detail,
+        } if status == "dropped" => Some(format!(
+            "research: not used: {}",
+            detail.as_deref().unwrap_or(step)
+        )),
         SessionEvent::NeedsClarification { question } => {
             Some(format!("research: needs clarification: {question}"))
         }
@@ -2668,12 +2676,12 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
         SessionEvent::Recipe(event) => match event {
             RecipeEvent::Now { text, .. } if !text.is_empty() => Some(format!("research: {text}")),
             RecipeEvent::Result { headline, .. } => Some(format!("research: {headline}")),
+            RecipeEvent::Note { text } => Some(format!("research: {text}")),
             RecipeEvent::Now { .. }
             | RecipeEvent::Stages { .. }
             | RecipeEvent::Stage { .. }
             | RecipeEvent::Row { .. }
             | RecipeEvent::Tally { .. }
-            | RecipeEvent::Note { .. }
             | RecipeEvent::Plan { .. }
             | RecipeEvent::Question => None,
         },

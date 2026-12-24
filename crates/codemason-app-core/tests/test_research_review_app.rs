@@ -614,6 +614,31 @@ async fn test_scheduled_runs_never_wait_for_a_review() {
     assert_eq!(waiting(&app), [""; 0]);
 }
 
+/// A tracker keeps its list. The card says so where it is always visible, and not
+/// only in its log.
+#[tokio::test]
+async fn test_a_property_for_a_tracker_is_named_on_its_card() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let item = dir.path().join("research/models");
+    std::fs::create_dir_all(&item).expect("item dir");
+    let report = "---\nname: models\ntitle: \"AI models\"\ntopic: \"AI models\"\ntype: track\n\
+         status: complete\ncreated: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n\
+         invocation: \"/research create models models --type track\"\n---\n\n# AI models\n";
+    std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    // It cannot be read, which ends the run.
+    std::fs::write(item.join("SNAPSHOT-2026-12-01.json"), "{").expect("snapshot");
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/research update models --type track --property size")
+        .await;
+    pump(&mut app, &mut events, has_ended).await;
+    let recipe = app.research_progress[0].recipe.as_ref().expect("a card");
+    assert_eq!(
+        recipe.notes,
+        ["--property is not used: the tracker keeps the list it has"]
+    );
+}
+
 // -- Retry -------------------------------------------------------------------
 
 /// The research items of `dir`, with every file of `name`.

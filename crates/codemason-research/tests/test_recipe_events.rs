@@ -419,6 +419,12 @@ fn test_recipe_event_human_lines() {
         }),
         None
     );
+    assert_eq!(
+        line(RecipeEvent::Note {
+            text: "the first 12 were used".into(),
+        }),
+        Some("research: the first 12 were used".to_string())
+    );
     // A Report run's phases already print a line each.
     assert_eq!(
         line(RecipeEvent::Stage {

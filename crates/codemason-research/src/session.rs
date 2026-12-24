@@ -1325,24 +1325,13 @@ impl ResearchSession {
     /// Say in the run's events and log which options of the report and which
     /// collection settings were dropped.
     fn note_ignored_settings(&self, config: &SessionConfig, observer: &Arc<dyn SessionObserver>) {
-        let (settled, dropped): (Vec<&str>, Vec<&str>) = config
+        // The tracker run tells of this one itself, on its card.
+        let dropped: Vec<&str> = config
             .dropped_options
             .iter()
             .map(String::as_str)
-            .partition(|flag| *flag == PROPERTY_FLAG);
-        if !settled.is_empty() {
-            self.log_run_event(
-                "settled_options_dropped",
-                serde_json::json!({ "flags": settled }),
-            );
-            observer.on_event(SessionEvent::RunStep {
-                step: "tracker options".to_string(),
-                status: "dropped".to_string(),
-                detail: Some(format!(
-                    "{PROPERTY_FLAG} is not used: the tracker keeps the list it has"
-                )),
-            });
-        }
+            .filter(|flag| *flag != PROPERTY_FLAG)
+            .collect();
         if !dropped.is_empty() {
             let flags = dropped.join(", ");
             self.log_run_event(

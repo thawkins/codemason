@@ -16,11 +16,12 @@ use codemason_research::recipe::track::Snapshot;
 use codemason_research::source::Source;
 use codemason_research::source_vault::{NewVaultSource, SourceVault};
 use codemason_research::{
-    AskModel, ExportFormat, ExportWhich, NoopAnalysisEngine, RecipeEvent, RecipeGate,
+    AskModel, CliEventLine, ExportFormat, ExportWhich, NoopAnalysisEngine, RecipeEvent, RecipeGate,
     ResearchError, ResearchIo, ResearchItem, ResearchKind, ResearchManager, ResearchName,
     ResearchRunRequest, ResearchSession, ResearchStatus, ReviewDecision, RunCancel, RunOutcome,
     SessionEvent, SessionObserver, StageState, WebFetchTool, WebFetchedPage, WebGatherer,
-    WebSearchHit, WebSearchTool, build_session_config, export_item, render_supporting_file,
+    WebSearchHit, WebSearchTool, build_session_config, export_item, render_session_event_cli,
+    render_supporting_file,
 };
 use serde_json::{Value, json};
 
@@ -181,10 +182,15 @@ impl AskModel for Model {
 struct Events {
     recipe: Mutex<Vec<RecipeEvent>>,
     steps: Mutex<Vec<String>>,
+    /// What the command line prints without `--json`.
+    printed: Mutex<Vec<String>>,
 }
 
 impl SessionObserver for Events {
     fn on_event(&self, event: SessionEvent) {
+        if let Some(CliEventLine::Stderr(line)) = render_session_event_cli(&event, false) {
+            self.printed.lock().unwrap().push(line);
+        }
         match event {
             SessionEvent::Recipe(event) => self.recipe.lock().unwrap().push(event),
             SessionEvent::RunStep { detail, .. } => {
@@ -196,6 +202,12 @@ impl SessionObserver for Events {
 }
 
 impl Events {
+    /// How many printed lines contain `part`.
+    fn printed(&self, part: &str) -> usize {
+        let printed = self.printed.lock().unwrap();
+        printed.iter().filter(|line| line.contains(part)).count()
+    }
+
     /// The sentences told since the stages were last named, which clears them.
     fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
@@ -1178,6 +1190,7 @@ async fn test_a_report_made_since_a_crash_is_the_one_converted() {
     assert_eq!(item.read("SNAPSHOT-2026-12-01.json"), left, "it is kept");
     let steps = item.events.steps.lock().unwrap().join("\n");
     assert!(steps.contains("SNAPSHOT-2026-12-01.json"), "{steps}");
+    assert_eq!(item.events.printed("SNAPSHOT-2026-12-01.json"), 1);
     item.on(10, later()).update().await.unwrap();
     let update = item.read("UPDATE-2026-12-10.md");
     assert!(update.contains("\nprevious: 2026-12-09\n"), "{update}");
@@ -1263,6 +1276,8 @@ async fn test_details_that_a_conversion_does_not_use_are_named() {
         assert_eq!(named, has_plan, "{steps}");
         let told = item.events.notes().join("\n");
         assert_eq!(told.contains("--property is not used"), has_plan, "{told}");
+        let printed = item.events.printed("--property is not used");
+        assert_eq!(printed, usize::from(has_plan));
         let logs = std::fs::read_dir(log).unwrap().flatten();
         let log: String = logs
             .map(|file| std::fs::read_to_string(file.path()).unwrap())
@@ -1487,6 +1502,11 @@ async fn test_a_property_for_a_tracker_is_named_as_not_used() {
             "{events}"
         );
         assert!(!events.contains("options only a report takes"), "{events}");
+        // On the card and on the command line, once each.
+        let notes = item.events.notes();
+        let named = notes.iter().filter(|note| note.contains("--property"));
+        assert_eq!(named.count(), told, "{notes:?}");
+        assert_eq!(item.events.printed("--property"), told);
     }
 }
 
@@ -1550,6 +1570,7 @@ async fn test_report_only_options_are_dropped_and_named() {
     for name in names {
         assert!(steps.contains(name), "{name}: {steps}");
     }
+    assert_eq!(item.events.printed("options only a report takes"), 1);
     let now = item.show().await;
     assert!(!now.invocation.unwrap().contains("--tier"));
     assert_eq!(now.output_format, None);

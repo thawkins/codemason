@@ -45,6 +45,7 @@ use crate::recipe::model::RecipeError;
 use crate::recipe::run::{Card, RecipeContext, RecipeDone};
 use crate::recipe::setup::{PLAN_FILE, RecipePlan};
 use crate::recipe::web::{WebLog, WebTotals, corpa_sections, limits_met};
+use crate::run_request::PROPERTY_FLAG;
 use crate::session::{RunOutcome, SessionPhase};
 use crate::source::{Source, canonical_url};
 use crate::support::Copies;
@@ -244,6 +245,13 @@ impl<'a> Tracker<'a> {
         card.start(stages.prepare);
         if let Some(unused) = unused {
             ctx.note("earlier conversion", &unused);
+        }
+        let unused = &ctx.config.dropped_options;
+        if unused.iter().any(|flag| flag == PROPERTY_FLAG) {
+            ctx.note(
+                "tracker options",
+                &format!("{PROPERTY_FLAG} is not used: the tracker keeps the list it has"),
+            );
         }
         card.notes(notes);
         let (previous, mut saved) = (previous?, saved?);
