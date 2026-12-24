@@ -51,7 +51,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Id, Pos2, Rect, WidgetText};
 
 use crate::dock::PaneId;
-use crate::material::menu::{menu_frame, menu_item};
+use crate::material::menu::{menu_frame, menu_item_selected};
 use crate::metrics::text_size;
 use crate::palette::Palette;
 use crate::panel_windows::TearOff;
@@ -265,6 +265,8 @@ pub struct StripMenuGuard {
     clicked: Option<Pos2>,
     /// The tab whose menu is open, and where it opened.
     menu: Option<(PaneId, Pos2)>,
+    /// What had the keyboard focus when it opened.
+    focused: Option<Id>,
 }
 
 impl StripMenuGuard {
@@ -391,8 +393,26 @@ pub fn open_menu(ctx: &egui::Context) -> Option<(PaneId, Pos2)> {
 /// * `ctx` - the frame's context.
 /// * `menu` - the tab and where its menu opens; `None` closes it.
 pub(crate) fn set_menu(ctx: &egui::Context, menu: Option<(PaneId, Pos2)>) {
-    ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.menu = menu);
+    let focused = ctx.memory(|m| m.focused());
+    ctx.with_plugin::<StripMenuGuard, _>(|guard| {
+        guard.menu = menu;
+        guard.focused = focused;
+    });
     ctx.request_repaint();
+}
+
+/// Close the menu of a fixed tab for `Esc`. egui drops the focus on every `Esc`;
+/// it goes back to what had it when the menu opened.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub(crate) fn escape_menu(ctx: &egui::Context) {
+    let focused = ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.focused);
+    if let Some(focused) = focused.flatten() {
+        ctx.memory_mut(|m| m.request_focus(focused));
+    }
+    set_menu(ctx, None);
 }
 
 /// Draw the menu of a fixed tab at `at`. A choice or a press elsewhere closes it.
@@ -413,7 +433,8 @@ pub(crate) fn menu_ui(ctx: &egui::Context, at: Pos2, palette: &Palette) -> bool 
         .show(ctx, |ui| {
             let menu = menu_frame(palette).show(ui, |ui| {
                 ui.set_min_width(MENU_MIN_WIDTH);
-                menu_item(ui, palette, None, MOVE_TO_WINDOW, None).clicked()
+                // The row that Enter chooses.
+                menu_item_selected(ui, palette, None, MOVE_TO_WINDOW, None).clicked()
             });
             menu.inner
         });

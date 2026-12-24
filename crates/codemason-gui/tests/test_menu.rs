@@ -275,6 +275,26 @@ fn test_menu_click_runs_a_keymap_command_as_its_key_press() {
 }
 
 #[test]
+fn test_menu_click_does_nothing_under_the_menu_of_a_tab() {
+    let (_runtime, events, mut harness) = rig(|app| app.sidebar.visible = true);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Tab, "Log")
+        .click_secondary();
+    harness.run_steps(4);
+    let click = || Event::Click(CommandRef::new("panel.log"));
+    events.lock().expect("events").push(click());
+    harness.run_steps(2);
+    assert!(!harness.state().app().show_log);
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    events.lock().expect("events").push(click());
+    harness.run_steps(2);
+    assert!(harness.state().app().show_log, "after the menu is closed");
+}
+
+#[test]
 fn test_menu_quit_takes_the_close_path() {
     let (_runtime, events, mut harness) = rig(|app| app.session.is_processing = true);
     harness.run();

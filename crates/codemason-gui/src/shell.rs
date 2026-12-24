@@ -470,9 +470,12 @@ impl Shell {
 
     /// Run the native menu's clicks and keep it in step: while a dialog
     /// holds the keyboard only the built-in items run (Quit still asks the
-    /// window to close). Without attached sources the clicks are dropped.
+    /// window to close). So it is under the menu of a fixed tab. Without
+    /// attached sources the clicks are dropped.
     fn run_native_menu(&mut self, ctx: &egui::Context) {
-        let modal = dialogs::locks_prompt(&self.app) || dialogs::overlay_open(ctx);
+        let modal = dialogs::locks_prompt(&self.app)
+            || dialogs::overlay_open(ctx)
+            || crate::dock_tabs::open_menu(ctx).is_some();
         let Some((native, layout)) = self.native_menu.as_mut() else {
             return;
         };

@@ -13,6 +13,7 @@ use codemason_app_core::sessions_sidebar_state;
 use codemason_gui::dock::PaneId;
 use codemason_gui::dock_tabs::MOVE_TO_WINDOW;
 use codemason_gui::panel_windows::{WAITING, viewport_id};
+use codemason_gui::panels::diff::pane_focus_id;
 use codemason_gui::shell::PROMPT_LABEL;
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, pos2};
@@ -168,7 +169,6 @@ fn keys_do_not_reach_the_prompt_under_the_menu() {
         Event::Cut,
         press(Modifiers::NONE, Key::Backspace),
         press(Modifiers::NONE, Key::Tab),
-        press(Modifiers::NONE, Key::Enter),
     ] {
         rig.harness.event(event);
         rig.steps(2);
@@ -182,6 +182,35 @@ fn keys_do_not_reach_the_prompt_under_the_menu() {
     rig.press_with(Modifiers::NONE, Key::Escape);
     rig.type_text("d");
     assert_eq!(rig.app().session.input, "abcd");
+}
+
+#[test]
+fn enter_chooses_the_entry() {
+    let mut rig = rig();
+    focus_prompt(&mut rig);
+    rig.type_text("abc");
+    let messages = rig.app().session.messages.len();
+    right_click(&mut rig, PaneId::Log);
+    rig.press_with(Modifiers::NONE, Key::Enter);
+    assert_eq!(rig.windows.open(), [viewport_id(PaneId::Log)]);
+    assert!(!is_open(&rig));
+    assert_eq!(rig.app().session.input, "abc");
+    assert_eq!(rig.app().session.messages.len(), messages);
+}
+
+#[test]
+fn escape_gives_the_focus_back_to_the_diff() {
+    let mut rig = rig();
+    let diff = pane_focus_id();
+    rig.harness.ctx.memory_mut(|m| m.request_focus(diff));
+    rig.steps(3);
+    let focused = |rig: &Rig| rig.harness.ctx.memory(|m| m.focused());
+    assert_eq!(focused(&rig), Some(diff));
+
+    right_click(&mut rig, PaneId::Log);
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    assert!(!is_open(&rig));
+    assert_eq!(focused(&rig), Some(diff));
 }
 
 #[test]
@@ -240,6 +269,18 @@ fn a_press_elsewhere_closes_the_menu() {
     }
     rig.steps(3);
     assert!(!is_open(&rig), "a press in a panel window");
+}
+
+#[test]
+fn only_one_menu_is_open() {
+    for other in [PaneId::Log, PaneId::Sessions] {
+        let mut rig = rig();
+        right_click(&mut rig, PaneId::Workflow);
+        assert!(has_stock_menu(&rig));
+        right_click(&mut rig, other);
+        assert!(!has_stock_menu(&rig), "{other:?}");
+        assert_eq!(is_open(&rig), other == PaneId::Log, "{other:?}");
+    }
 }
 
 #[test]
