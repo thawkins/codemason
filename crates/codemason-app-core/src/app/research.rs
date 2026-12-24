@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::research_adapter::TuiResearchObserver;
 
+use crate::app::research_documents::read_in_its_folder;
 use crate::app::research_menu::ResearchCreate;
 use crate::app::session_ops::QUESTION_DISMISSED_MARKER;
 use crate::app::state::{App, LogLevel};
@@ -1003,7 +1004,7 @@ impl App {
                 self.status = format!("research: opening '{name}'...");
                 let mgr = manager.clone();
                 let event_bus = self.event_bus.clone();
-                self.spawn_research_query(&session_id, "open", async move {
+                self.spawn_research_opening(&session_id, async move {
                     let item = mgr.show(&name).await.map_err(|e| e.to_string())?;
                     // The report may be dated (`RESEARCH-YYYY-MM-DD.md`) or the
                     // legacy undated `RESEARCH.md`; resolve the one that exists.
@@ -1823,6 +1824,7 @@ impl App {
     ///
     /// * `name` - the item's name, as the List dialog's row carries it.
     pub fn research_open_from_menu(&mut self, name: &str) {
+        self.research_opening = std::sync::Arc::default();
         self.dispatch_research_command(
             codemason_research::cli::ResearchCliCommand::Open {
                 name: name.to_string(),
@@ -1913,9 +1915,18 @@ impl App {
         let path = path.to_path_buf();
         self.status = format!("research: opening '{name}'...");
         let session_id = self.session.session_id.clone().unwrap_or_default();
-        self.spawn_research_query(&session_id, "open", async move {
-            let markdown = tokio::fs::read_to_string(&path).await.map_err(|error| {
-                let what = document_word(&path);
+        self.spawn_research_opening(&session_id, async move {
+            let what = document_word(&path);
+            let read = if matches!(what, "newsletter" | "report") {
+                // A link in a document can have named it.
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || read_in_its_folder(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+            } else {
+                tokio::fs::read_to_string(&path).await
+            };
+            let markdown = read.map_err(|error| {
                 format!("failed to read the {what} {}: {error}", path.display())
             })?;
             // A tracker's newsletter has one, which is not for reading.
@@ -2302,6 +2313,21 @@ impl App {
             // previous query's table when two were activated in quick
             // succession - and the table would be merged into it.
             event_bus.publish(Event::ReportBlock { session_id, text });
+        });
+    }
+
+    /// [`Self::spawn_research_query`], for `work` that opens a file in the viewer.
+    /// [`Self::research_opening`] becomes this request's.
+    fn spawn_research_opening<F>(&mut self, session_id: &str, work: F)
+    where
+        F: std::future::Future<Output = Result<Option<String>, String>> + Send + 'static,
+    {
+        let opening = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        self.research_opening = std::sync::Arc::clone(&opening);
+        self.spawn_research_query(session_id, "open", async move {
+            let done = work.await;
+            opening.store(done.is_ok(), std::sync::atomic::Ordering::Release);
+            done
         });
     }
 

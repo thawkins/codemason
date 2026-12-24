@@ -350,3 +350,182 @@ async fn test_the_open_edition_is_exported() {
     assert!(html.expect(&text).contains("Old news"));
     assert!(!item.join("export/UPDATE-2026-12-22.html").exists());
 }
+
+/// The transcript's next block.
+async fn next_block(bus: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
+    let wait = std::time::Duration::from_secs(20);
+    let text = tokio::time::timeout(wait, async {
+        loop {
+            if let Event::ReportBlock { text, .. } = bus.recv().await.expect("an event") {
+                break text;
+            }
+        }
+    });
+    text.await.expect("it is reported")
+}
+
+/// A newsletter or a comparison that is a link out of the item's folder is not read.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_a_file_that_leads_out_of_the_folder_is_not_read() {
+    let (dir, mut app, item) = project();
+    let link = |outside: &str, file: &str| {
+        let outside = dir.path().join(outside);
+        std::os::unix::fs::symlink(outside, item.join(file)).expect("link");
+    };
+    std::fs::write(dir.path().join("private.md"), "Private text").expect("a private file");
+    link("private.md", "UPDATE-2026-12-22.md");
+    std::fs::write(item.join("SNAPSHOT-2026-12-22.json"), "{}").expect("snapshot");
+    write_comparison(dir.path(), "2026-12-01", "private", 1);
+    link("COMPARISON-2026-12-01.json", "COMPARISON-2026-12-22.json");
+    let why = "not a file of the item's folder";
+    open(&mut app, tracker());
+    settle(&mut app).await;
+    let newsletter = &app.research_documents.newsletter;
+    assert!(
+        matches!(newsletter, Reading::Failed(e) if e.contains(why)),
+        "{newsletter:?}"
+    );
+    open(&mut app, comparison());
+    settle(&mut app).await;
+    let read = &app.research_documents.comparison;
+    assert!(
+        matches!(read, Reading::Failed(e) if e.contains(why) && e.contains("COMPARISON-2026-12-22")),
+        "{read:?}"
+    );
+
+    // A card and a link open their file by its path.
+    link("private.md", "RESEARCH-2026-12-03.md");
+    for file in ["UPDATE-2026-12-22.md", "RESEARCH-2026-12-03.md"] {
+        let mut bus = app.event_bus.subscribe();
+        app.research_open_deck_from_menu("topic-a", &item.join(file));
+        let text = next_block(&mut bus).await;
+        assert!(text.contains(why) && !text.contains("Private"), "{text}");
+    }
+}
+
+/// Nothing is said to be read for ever: not for a name that no item can have.
+#[tokio::test]
+async fn test_a_name_that_no_item_can_have_fails() {
+    let (_dir, mut app, _item) = project();
+    let root = app.cwd_path.join("research");
+    let news = Wanted {
+        edition: Some(edition("2026-12-22")),
+        report: true,
+        ..tracker()
+    };
+    app.research_documents_open(root.clone(), "../topic-a", news);
+    let documents = &app.research_documents;
+    assert!(!documents.is_waiting());
+    assert!(matches!(&documents.editions, Reading::Failed(why) if !why.is_empty()));
+    assert!(matches!(documents.newsletter, Reading::Failed(_)));
+    assert!(matches!(documents.report, Reading::Failed(_)));
+    assert_eq!(documents.comparison, Reading::NotAsked);
+    app.research_documents_open(root, "../topic-a", comparison());
+    let documents = &app.research_documents;
+    assert!(matches!(documents.comparison, Reading::Failed(_)));
+    assert_eq!(documents.editions, Reading::NotAsked);
+}
+
+/// Nor for a read that stops short.
+#[tokio::test]
+async fn test_a_read_that_panics_fails() {
+    let (_dir, mut app, _item) = project();
+    let documents = &mut app.research_documents;
+    documents.read_newsletter(|| panic!("a bug in the reader"));
+    settle(&mut app).await;
+    let read = &app.research_documents.newsletter;
+    assert!(
+        matches!(read, Reading::Failed(why) if !why.is_empty()),
+        "{read:?}"
+    );
+}
+
+/// The report that is open is exported, not the newest.
+#[tokio::test]
+async fn test_the_open_report_is_exported() {
+    let (_dir, mut app, item) = project();
+    let format = codemason_app_core::app::research_menu::ExportFormat::Html;
+    for (day, text) in [("2026-12-01", "Old text"), ("2026-12-22", "New text")] {
+        let report = format!(
+            "---\nname: topic-a\ntitle: A\ntopic: A\nstatus: complete\ntype: track\n\
+             created: {day}T09:00:00Z\nmodified: {day}T09:00:00Z\n---\n\n# A\n\n{text}\n"
+        );
+        std::fs::write(item.join(format!("RESEARCH-{day}.md")), report).expect("report");
+    }
+    for (file, stem, text) in [
+        ("RESEARCH-2026-12-01.md", "RESEARCH-2026-12-01", "Old text"),
+        // Any other file of the item stands for its newest report.
+        ("DECK-2026-12-01.md", "RESEARCH-2026-12-22", "New text"),
+    ] {
+        let mut bus = app.event_bus.subscribe();
+        app.research_export_report_from_menu("topic-a", &item.join(file), format);
+        let said = next_block(&mut bus).await;
+        let html = std::fs::read_to_string(item.join(format!("export/{stem}.html")));
+        assert!(html.expect(&said).contains(text), "{said}");
+    }
+}
+
+/// An item is what its newest report says, else what its files are, else what the
+/// opened file is.
+#[test]
+fn test_the_type_is_that_of_the_item() {
+    use codemason_app_core::app::research_documents::item_kind;
+    let report = |kind: &str| {
+        format!(
+            "---\nname: topic-a\ntitle: A\ntopic: A\nstatus: complete\n{kind}\
+             created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# A\n"
+        )
+    };
+    let (plain, track, compare) = (
+        report(""),
+        report("type: track\n"),
+        report("type: compare\n"),
+    );
+    let newest = "RESEARCH-2026-12-22.md";
+    let news = "UPDATE-2026-12-22.md";
+    let first = "REPORT-2026-12-01.md";
+    let snapshot = ("SNAPSHOT-2026-12-22.json", "{}");
+    let grid = ("COMPARISON-2026-12-22.json", "{}");
+    let cases: [(&[(&str, &str)], &str, ResearchKind); 11] = [
+        (
+            &[(newest, &track), (first, &plain)],
+            first,
+            ResearchKind::Track,
+        ),
+        (
+            &[(newest, &compare), (first, &plain)],
+            first,
+            ResearchKind::Compare,
+        ),
+        (&[(newest, &plain)], newest, ResearchKind::Report),
+        // Left by a tracker that was killed before it wrote its report.
+        (
+            &[(newest, &plain), (news, ""), snapshot],
+            newest,
+            ResearchKind::Report,
+        ),
+        (&[(newest, &plain), (news, "")], news, ResearchKind::Track),
+        (&[(newest, "broken"), snapshot], newest, ResearchKind::Track),
+        (&[(first, &plain), snapshot], first, ResearchKind::Track),
+        (&[(first, &plain), grid], first, ResearchKind::Compare),
+        (&[(first, &track)], first, ResearchKind::Track),
+        (
+            &[(first, &plain), ("SNAPSHOT-notes.json", "")],
+            first,
+            ResearchKind::Report,
+        ),
+        (
+            &[(newest, &track), ("DECK-2026-12-22.md", "")],
+            "DECK-2026-12-22.md",
+            ResearchKind::Track,
+        ),
+    ];
+    for (files, opened, kind) in cases {
+        let (_dir, _app, item) = project();
+        for (file, text) in files {
+            std::fs::write(item.join(file), text).expect("file");
+        }
+        assert_eq!(item_kind(&item, &item.join(opened)), kind, "{files:?}");
+    }
+}

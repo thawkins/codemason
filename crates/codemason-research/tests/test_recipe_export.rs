@@ -221,6 +221,128 @@ async fn test_exported_newsletter_has_its_own_references() {
     }
 }
 
+/// The report `heading` that cites its source 1, as an older run wrote it.
+fn older(title: &str, heading: &str, text: &str) -> String {
+    format!(
+        "---\nname: models\n{title}topic: AI models\nstatus: complete\n\
+         created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# {heading}\n\n\
+         {text} [#1].\n"
+    )
+}
+
+/// The text of the exported file. A PDF is read back with the reader of the tools.
+fn exported_text(path: &Path, format: ExportFormat) -> String {
+    match format {
+        ExportFormat::Docx => {
+            let mut package = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+            let mut text = String::new();
+            let mut document = package.by_name("word/document.xml").unwrap();
+            document.read_to_string(&mut text).unwrap();
+            text
+        }
+        ExportFormat::Pdf => {
+            codemason_tools_extended::pdf_read::read_pdf(path, None, None, "text").unwrap()
+        }
+        ExportFormat::Html | ExportFormat::Bibtex | ExportFormat::Ris => {
+            std::fs::read_to_string(path).unwrap()
+        }
+    }
+}
+
+/// The report that is asked for by its file is the one written, in every format,
+/// with its own title and its own sources.
+#[tokio::test]
+async fn test_export_takes_a_report_by_its_file() {
+    let item = Item::new();
+    let row = |page: &str| COMPANION.replace("companion.example", page);
+    item.write("CORPA-2026-12-01.md", &row("first.example"));
+    let first = older("title: First title\n", "First title", "The first findings");
+    item.write("RESEARCH-2026-12-01.md", &first);
+    // The report that a tracker replaced on the same day: that day's companion is
+    // the tracker's.
+    let table = REPORT.split("## References Index").nth(1).unwrap();
+    let table = table.replace("report.example", "kept.example");
+    let kept = older("", "Kept heading", "The kept findings");
+    let kept = format!("{kept}\n## References Index{table}");
+    item.write("REPORT-2026-12-22.md", &kept);
+    for (file, stem, text, title, page) in [
+        (
+            "RESEARCH-2026-12-01.md",
+            "RESEARCH-2026-12-01",
+            "The first findings",
+            "First title",
+            "https://first.example/a",
+        ),
+        (
+            "REPORT-2026-12-22.md",
+            "REPORT-2026-12-22",
+            "The kept findings",
+            "Kept heading",
+            "https://kept.example/a",
+        ),
+        (
+            "RESEARCH-2026-12-22.md",
+            "RESEARCH-2026-12-22",
+            "A report",
+            "Tracker title",
+            "https://report.example/a",
+        ),
+    ] {
+        for format in ExportFormat::ALL {
+            let which = ExportWhich::ReportFile(file.to_string());
+            let path = item.export(format, which).await.expect(file);
+            assert_eq!(name_of(&path), format!("{stem}.{}", format.extension()));
+            let written = exported_text(&path, format);
+            match format {
+                ExportFormat::Pdf | ExportFormat::Docx | ExportFormat::Html => {
+                    assert!(written.contains(text), "{file} {format}: {written}");
+                    assert!(written.contains(title), "{file} {format}: {written}");
+                }
+                ExportFormat::Bibtex | ExportFormat::Ris => {
+                    assert!(written.contains(page), "{file} {format}: {written}");
+                    assert_eq!(written.matches("https://").count(), 1, "{written}");
+                }
+            }
+        }
+    }
+    let kept = "---\nname: models\n---\n\n# Kept\n\nIt cites [#1].\n";
+    item.write("REPORT-2026-12-22.md", kept);
+    let which = ExportWhich::ReportFile("REPORT-2026-12-22.md".to_string());
+    let path = item.export(ExportFormat::Bibtex, which).await.unwrap();
+    let written = std::fs::read_to_string(path).unwrap();
+    assert_eq!(written, "", "not the sources of the tracker");
+}
+
+/// Only a report in the item's own folder is exported by its file name.
+#[tokio::test]
+async fn test_export_by_file_stays_in_the_folder() {
+    let item = Item::new();
+    item.write("ASK.jsonl", "{}");
+    item.write("DECK-2026-12-22.md", "# Deck");
+    let beside = item.0.path().join("RESEARCH-2026-12-01.md");
+    std::fs::write(&beside, REPORT).unwrap();
+    std::fs::create_dir(item.dir().join("RESEARCH-2026-12-02.md")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&beside, item.dir().join("RESEARCH-2026-12-03.md")).unwrap();
+    let absolute = beside.display().to_string();
+    for file in [
+        "../RESEARCH-2026-12-01.md",
+        "./RESEARCH-2026-12-22.md",
+        "RESEARCH-2026-12-01.md",
+        "RESEARCH-2026-12-02.md",
+        "RESEARCH-2026-12-03.md",
+        "DECK-2026-12-22.md",
+        "ASK.jsonl",
+        absolute.as_str(),
+        "",
+    ] {
+        let which = ExportWhich::ReportFile(file.to_string());
+        let error = item.export(ExportFormat::Html, which).await.unwrap_err();
+        assert!(error.to_string().contains("has no report"), "{error}");
+    }
+    assert!(!item.dir().join("export").exists());
+}
+
 #[test]
 fn test_update_counts_are_read_from_the_frontmatter() {
     let item = Item::new();

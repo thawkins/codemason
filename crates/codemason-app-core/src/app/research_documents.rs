@@ -7,7 +7,11 @@
 //!
 //! The texts of a comparison and a newsletter come from pages and a model, and a
 //! file can have been edited by hand. [`item_link`] decides what a link in one may
-//! open: a web page, or a report in the item's own folder.
+//! open: a web page, or a report in the item's own folder. A newsletter or a
+//! comparison that is itself a link out of that folder is not read.
+//!
+//! [`item_kind`] says which tabs an item has. A report that a tracker began from
+//! keeps the text and the type that it had, so an opened file cannot say it.
 //!
 //! Dependencies: `codemason-research` (the files and what they mean).
 
@@ -18,16 +22,20 @@ use codemason_research::recipe::compare::{
     comparison_path, load_comparison, newest_comparison_stamp,
 };
 use codemason_research::recipe::track::{is_report_file, saved_editions, update_path};
-use codemason_research::{ExportFormat, ExportWhich, ResearchIo, ResearchKind, ResearchName};
+use codemason_research::{
+    ExportFormat, ExportWhich, ResearchIo, ResearchKind, ResearchName, file_in_its_folder,
+};
+use codemason_types::panic_guard;
 
 pub use codemason_research::recipe::Evidence;
 pub use codemason_research::recipe::compare::{
-    Cell, CellState, Comparison, Ranked, cell_support, option_support, rank_text, standing,
+    Cell, CellState, Comparison, Ranked, cell_support, is_tie, option_support, rank_text, standing,
     verdict_reasons,
 };
 pub use codemason_research::recipe::track::Edition;
 pub use codemason_research::support::{Support, support_text};
 
+use crate::app::research_menu::{report_path, research_view_meta};
 use crate::app::session_ops::recover_poisoned;
 
 /// Something that is read from a file.
@@ -196,6 +204,22 @@ impl ResearchDocuments {
         true
     }
 
+    /// Say `why` nothing that is `wanted` can be read.
+    fn fail(&mut self, wanted: &Wanted, why: &str) {
+        let why = || why.to_string();
+        if wanted.report {
+            self.report = Reading::Failed(why());
+        }
+        match wanted.kind {
+            ResearchKind::Report => {}
+            ResearchKind::Compare => self.comparison = Reading::Failed(why()),
+            ResearchKind::Track => {
+                self.editions = Reading::Failed(why());
+                self.newsletter = Reading::Failed(why());
+            }
+        }
+    }
+
     /// Take every answer that has arrived.
     ///
     /// # Returns
@@ -218,16 +242,25 @@ impl ResearchDocuments {
         };
         let path = update_path(&self.root, &name, &edition);
         self.edition = Some(edition);
-        self.newsletter = Reading::Waiting;
-        let request = self.start(Found::Newsletter, move || {
-            let text = std::fs::read_to_string(&path).map_err(|e| cannot_read(&path, &e))?;
+        self.read_newsletter(move || {
+            let text = read_in_its_folder(&path).map_err(|e| cannot_read(&path, &e))?;
             Ok(ResearchIo::split_frontmatter(&text).1)
         });
-        self.waits.newsletter = Some(request);
+    }
+
+    /// Show what `read` finds as the open newsletter. Public for the tests of a read
+    /// that stops short.
+    #[doc(hidden)]
+    pub fn read_newsletter(
+        &mut self,
+        read: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) {
+        self.newsletter = Reading::Waiting;
+        self.waits.newsletter = Some(self.start(Found::Newsletter, read));
     }
 
     /// Run `read` on the blocking pool, or at once where there is none. Its answer is
-    /// a `found`.
+    /// a `found`, also when it panics: the viewer waits for one.
     ///
     /// # Returns
     /// The number of the read.
@@ -240,7 +273,9 @@ impl ResearchDocuments {
         let request = self.last;
         let inbox = Arc::clone(&self.inbox);
         let job = move || {
-            let found = found(read());
+            let read = panic_guard::run(std::panic::AssertUnwindSafe(read));
+            let stopped = || Err("the file could not be read: the reader stopped".to_string());
+            let found = found(read.unwrap_or_else(|_| stopped()));
             recover_poisoned(inbox.lock(), "research_documents").push(Answer { request, found });
         };
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -258,6 +293,11 @@ fn cannot_read(path: &Path, error: &std::io::Error) -> String {
     format!("{} cannot be read: {error}", file.to_string_lossy())
 }
 
+/// The text of `path`, unless that leads out of its folder.
+pub(crate) fn read_in_its_folder(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(file_in_its_folder(path)?)
+}
+
 /// The comparison of `day`, else the newest one.
 fn read_comparison(
     root: &Path,
@@ -272,8 +312,9 @@ fn read_comparison(
     let Some(day) = day else {
         return Ok(None);
     };
-    let comparison =
-        load_comparison(&comparison_path(root, name, &day)).map_err(|e| e.to_string())?;
+    let path = comparison_path(root, name, &day);
+    let path = file_in_its_folder(&path).map_err(|e| cannot_read(&path, &e))?;
+    let comparison = load_comparison(&path).map_err(|e| e.to_string())?;
     Ok(Some(Box::new(SavedComparison { day, comparison })))
 }
 
@@ -294,8 +335,7 @@ fn read_editions(
 
 /// The newest report in the item's folder `dir`.
 fn read_report(dir: &Path) -> Result<SavedReport, String> {
-    let path = crate::app::research_menu::report_path(dir)
-        .ok_or_else(|| "this item has no report".to_string())?;
+    let path = report_path(dir).ok_or_else(|| "this item has no report".to_string())?;
     let text = std::fs::read_to_string(&path).map_err(|e| cannot_read(&path, &e))?;
     let markdown = ResearchIo::split_frontmatter(&text).1;
     Ok(SavedReport { path, markdown })
@@ -333,14 +373,60 @@ pub fn item_link(folder: &Path, target: &str) -> ItemLink {
         return ItemLink::Nowhere;
     }
     let path = folder.join(target);
-    let real = |path: &Path| path.canonicalize().ok();
-    let inside = real(&path)
-        .is_some_and(|file| file.is_file() && file.parent().map(Path::to_path_buf) == real(folder));
-    if inside {
+    if file_in_its_folder(&path).is_ok() {
         ItemLink::Report(path)
     } else {
         ItemLink::Nowhere
     }
+}
+
+/// The type of the item in `folder`, of which the file `opened` is open.
+///
+/// The item's newest report says it. When that is missing or cannot be read, the
+/// files that only one type writes do, and only then `opened` itself. A newsletter
+/// is always one of a tracker.
+///
+/// It reads a few lines and the folder's names, once for an opened file.
+///
+/// # Arguments
+/// * `folder` - the item's folder.
+/// * `opened` - the file that is open.
+#[must_use]
+pub fn item_kind(folder: &Path, opened: &Path) -> ResearchKind {
+    let is_newsletter = |file: &str| is_edition_file(file, "UPDATE-", ".md");
+    if file_name(opened).is_some_and(is_newsletter) {
+        return ResearchKind::Track;
+    }
+    let newest = report_path(folder).and_then(|newest| research_view_meta(&newest));
+    if let Some(meta) = newest {
+        return meta.kind;
+    }
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let files: Vec<String> = entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    let has = |start: &str, end: &str| files.iter().any(|file| is_edition_file(file, start, end));
+    if has("SNAPSHOT-", ".json") || has("UPDATE-", ".md") {
+        ResearchKind::Track
+    } else if has("COMPARISON-", ".json") {
+        ResearchKind::Compare
+    } else {
+        research_view_meta(opened).map_or_else(ResearchKind::default, |meta| meta.kind)
+    }
+}
+
+/// Whether `file` is `<start><edition><end>`. The name of a comparison has a day,
+/// which is an edition too.
+fn is_edition_file(file: &str, start: &str, end: &str) -> bool {
+    let edition = file
+        .strip_prefix(start)
+        .and_then(|rest| rest.strip_suffix(end));
+    edition.is_some_and(|edition| edition.parse::<Edition>().is_ok())
+}
+
+/// The name of the file `path`.
+fn file_name(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()
 }
 
 impl crate::app::App {
@@ -361,8 +447,12 @@ impl crate::app::App {
             last,
             ..ResearchDocuments::default()
         };
-        let Ok(name) = ResearchName::try_new(name) else {
-            return;
+        let name = match ResearchName::try_new(name) {
+            Ok(name) => name,
+            Err(e) => {
+                documents.fail(&wanted, &e.to_string());
+                return;
+            }
         };
         if wanted.report {
             let dir = ResearchIo::item_dir(&root, &name);
@@ -401,12 +491,39 @@ impl crate::app::App {
         edition: Edition,
         format: ExportFormat,
     ) {
+        let edition = Some(edition);
+        self.research_export_which(name, ExportWhich::Update { edition }, format);
+    }
+
+    /// Export the report of item `name` that is open in the viewer. The result line
+    /// names the written file.
+    ///
+    /// # Arguments
+    /// * `name` - the item's name.
+    /// * `open` - the open file. When it is no dated report, the item's newest one is
+    ///   exported.
+    /// * `format` - the export format the menu entry names.
+    pub fn research_export_report_from_menu(
+        &mut self,
+        name: &str,
+        open: &Path,
+        format: ExportFormat,
+    ) {
+        match file_name(open).filter(|file| is_report_file(file)) {
+            Some(file) => {
+                self.research_export_which(name, ExportWhich::ReportFile(file.into()), format);
+            }
+            None => self.research_export_from_menu(name, format),
+        }
+    }
+
+    /// Export the document `which` of item `name`.
+    fn research_export_which(&mut self, name: &str, which: ExportWhich, format: ExportFormat) {
         self.session.force_new_message = true;
         if tokio::runtime::Handle::try_current().is_err() || !self.ensure_session() {
             return;
         }
-        let edition = Some(edition);
         let manager = codemason_research::ResearchManager::new(self.cwd_path.join("research"));
-        self.spawn_research_export(manager, name, format, ExportWhich::Update { edition });
+        self.spawn_research_export(manager, name, format, which);
     }
 }

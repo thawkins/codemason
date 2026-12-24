@@ -3932,6 +3932,10 @@ pub struct App {
     /// What the research viewer's Comparison and Updates tabs show. Boxed for the
     /// same reason as `research_ask`.
     pub research_documents: Box<crate::app::research_documents::ResearchDocuments>,
+    /// Whether the file that was last asked to open in the research viewer is still
+    /// to come or has come: `false` once it could not be opened. Each request has a
+    /// flag of its own, so that what was asked for with one is dropped with it.
+    pub research_opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The plan a `--review-plan` run is waiting on, as the plan dialog
     /// edits it (gap G5). Boxed to keep `App` futures under clippy's
     /// large-future limit.

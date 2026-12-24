@@ -166,7 +166,7 @@ pub use entities::{
 };
 pub use evaluation::{EvaluationScorecard, evaluate_report, render_scorecard};
 pub use export::{ExportError, ExportFormat, ExportWhich, export_item};
-pub use io::{IndexEntry, ResearchIo, ResearchIoError, is_valid_template_name};
+pub use io::{IndexEntry, ResearchIo, ResearchIoError, file_in_its_folder, is_valid_template_name};
 pub use item::{
     DERIVED_TITLE_MAX_CHARS, ResearchItem, ResearchItemError, derive_title, derive_title_files,
     derive_title_full,

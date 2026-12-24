@@ -114,6 +114,27 @@ pub(crate) fn is_iso_date_component(s: &str) -> bool {
         })
 }
 
+/// The real path of the file `path`, which must be in the folder that `path`
+/// names: a symlink that leads out of it is refused. It blocks.
+///
+/// Read what this returns rather than `path`, so that the file which is read is
+/// the one that was checked.
+///
+/// # Errors
+/// When there is no such file, or it is not in the folder.
+pub fn file_in_its_folder(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let folder = path.parent().unwrap_or(path).canonicalize()?;
+    if real.is_file() && real.parent() == Some(folder.as_path()) {
+        return Ok(real);
+    }
+    let why = "it is not a file of the item's folder";
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        why,
+    ))
+}
+
 /// The undated report file name used before the dated scheme, still accepted
 /// for items created by an older codemason.
 pub const LEGACY_RESEARCH_FILE_NAME: &str = "RESEARCH.md";

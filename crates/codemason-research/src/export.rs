@@ -10,6 +10,9 @@
 //! written to `export/UPDATE-<edition>.<ext>`. A newsletter numbers its sources
 //! by itself, so its references come from its own table only.
 //!
+//! The viewer exports the report that is open, which need not be the newest: it
+//! names the file ([`ExportWhich::ReportFile`]).
+//!
 //! - **HTML** is rendered with `pulldown-cmark` into one self-contained page
 //!   with inline CSS. Raw HTML in the report is escaped, never passed through:
 //!   report text comes from fetched web pages, and an exported page must not
@@ -33,10 +36,13 @@ use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::io::{ResearchIo, ResearchIoError};
+use crate::io::{ResearchIo, ResearchIoError, dated_corpa_file_name, file_in_its_folder};
+use crate::item::ResearchItem;
 use crate::manager::{ResearchError, ResearchManager};
 use crate::recipe::ResearchKind;
-use crate::recipe::track::{Edition, newest_update, saved_update, without_origin_link};
+use crate::recipe::track::{
+    Edition, is_report_file, newest_update, saved_update, without_origin_link,
+};
 use crate::research_name::ResearchName;
 
 /// The file formats a report can be exported to.
@@ -112,6 +118,9 @@ pub enum ExportWhich {
     /// The newest report.
     #[default]
     Report,
+    /// The report with this file name in the item's folder: `RESEARCH-<date>.md`, or
+    /// the `REPORT-<date>.md` that a tracker began from.
+    ReportFile(String),
     /// A newsletter of a tracker.
     Update {
         /// The edition; `None` for the newest.
@@ -149,6 +158,14 @@ pub enum ExportError {
         /// The renderer's message.
         message: String,
     },
+    /// The item's folder has no such report.
+    #[error("research item '{name}' has no report {file}")]
+    NoReport {
+        /// The item.
+        name: String,
+        /// The file asked for.
+        file: String,
+    },
     /// The item has no newsletter to export.
     #[error(
         "research item '{0}' has no newsletter: only a tracker (--type track) writes one, from \
@@ -171,19 +188,20 @@ impl From<ResearchIoError> for ExportError {
     }
 }
 
-/// Export an item's newest report, or a newsletter of a tracker.
+/// Export a report of an item, or a newsletter of a tracker.
 ///
 /// # Arguments
 /// * `manager` - the research manager for the research root.
 /// * `name` - the item name.
 /// * `format` - the export format.
-/// * `which` - the report or a newsletter.
+/// * `which` - the newest report, a report by its file, or a newsletter.
 ///
 /// # Returns
 /// The path of the written file.
 ///
 /// # Errors
 /// [`ExportError::Research`] when the item does not exist or cannot be read,
+/// [`ExportError::NoReport`] when it has no report with that file name,
 /// [`ExportError::NoNewsletter`] and [`ExportError::NoEdition`] when there is no
 /// such newsletter,
 /// [`ExportError::Render`] when the format cannot be produced, and
@@ -200,15 +218,22 @@ pub async fn export_item(
     let root = manager.root();
     let (path, fallback) = match &which {
         ExportWhich::Report => (ResearchIo::find_research_md(root, &name).await?, "RESEARCH"),
+        ExportWhich::ReportFile(file) => (report_file(root, &name, file)?, "REPORT"),
         ExportWhich::Update { edition } => (update_file(root, &name, edition.as_ref())?, "UPDATE"),
     };
     let content = ResearchIo::read_file(&path).await?;
-    let (_, mut body) = ResearchIo::split_frontmatter(&content);
+    let (frontmatter, mut body) = ResearchIo::split_frontmatter(&content);
     if item.kind == ResearchKind::Track {
         body = without_origin_link(&body);
     }
     let title = match &which {
         ExportWhich::Report => item.title,
+        // An older report can have been about something else.
+        ExportWhich::ReportFile(_) => ResearchItem::from_frontmatter(&frontmatter)
+            .ok()
+            .map(|report| report.title)
+            .or_else(|| first_heading(&body))
+            .unwrap_or(item.title),
         // Its heading names the period, which the item's title does not.
         ExportWhich::Update { .. } => first_heading(&body).unwrap_or(item.title),
     };
@@ -222,7 +247,19 @@ pub async fn export_item(
         .join(format!("{stem}.{}", format.extension()));
     let references = if matches!(format, ExportFormat::Bibtex | ExportFormat::Ris) {
         match which {
-            ExportWhich::Report => load_references(root, &name, &body).await,
+            ExportWhich::Report => {
+                let companion = ResearchIo::find_corpa_md(root, &name).await.ok();
+                load_references(companion, &body).await
+            }
+            ExportWhich::ReportFile(file) => {
+                let mut companion = companion_of(root, &name, &file);
+                // The newest one is exported as the item's report is.
+                let newest = ResearchIo::find_research_md(root, &name).await?;
+                if companion.is_none() && newest.file_name() == Some(file.as_ref()) {
+                    companion = ResearchIo::find_corpa_md(root, &name).await.ok();
+                }
+                load_references(companion, &body).await
+            }
             // The item's companion has the numbers of the report.
             ExportWhich::Update { .. } => parse_references(&body),
         }
@@ -237,6 +274,26 @@ pub async fn export_item(
         tokio::fs::write(&out, bytes).await?;
     }
     Ok(out)
+}
+
+/// The report `file` in the folder of item `name`.
+fn report_file(root: &Path, name: &ResearchName, file: &str) -> Result<PathBuf, ExportError> {
+    let path = is_report_file(file).then(|| ResearchIo::item_dir(root, name).join(file));
+    path.and_then(|path| file_in_its_folder(&path).ok())
+        .ok_or_else(|| ExportError::NoReport {
+            name: name.to_string(),
+            file: file.to_string(),
+        })
+}
+
+/// The `CORPA` companion that was written with the report `file`, if it is there.
+///
+/// A `REPORT-<date>.md` has none: the tracker that replaced the report has
+/// replaced its companion too, and numbers other sources.
+fn companion_of(root: &Path, name: &ResearchName, file: &str) -> Option<PathBuf> {
+    let stamp = file.strip_prefix("RESEARCH-")?.strip_suffix(".md")?;
+    let path = ResearchIo::item_dir(root, name).join(dated_corpa_file_name(stamp));
+    file_in_its_folder(&path).ok()
 }
 
 /// The newsletter of `edition`, or the newest one.
@@ -267,13 +324,13 @@ fn first_heading(markdown: &str) -> Option<String> {
 }
 
 /// The report's numbered source table: from the report itself, or else from
-/// its `CORPA` companion, where newer runs write it.
-async fn load_references(root: &Path, name: &ResearchName, body: &str) -> Vec<Reference> {
+/// its `CORPA` `companion`, where newer runs write it.
+async fn load_references(companion: Option<PathBuf>, body: &str) -> Vec<Reference> {
     let from_report = parse_references(body);
     if !from_report.is_empty() {
         return from_report;
     }
-    let Ok(path) = ResearchIo::find_corpa_md(root, name).await else {
+    let Some(path) = companion else {
         return Vec::new();
     };
     match ResearchIo::read_file(&path).await {
