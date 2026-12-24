@@ -5,10 +5,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use codemason_agent::backend::hosted::object_name;
+use codemason_agent::backend::hosted::inventory::{Owner, SandboxUse, list_sandboxes};
+use codemason_agent::backend::hosted::janitor::cleanup_pass;
+use codemason_agent::backend::hosted::{
+    HostedSandbox, LoginRefused, SandboxHost, SandboxState, object_name,
+};
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
 use codemason_agent::backend::kubernetes::{
-    ClusterApi, ClusterError, KubernetesBackend, PodEvent, SandboxSpec, connect, pod,
+    ClusterApi, ClusterError, KubernetesBackend, KubernetesHost, PodEvent, SandboxSpec, connect,
+    pod, volume,
 };
 use codemason_agent::backend::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, MapSecretResolver,
@@ -623,7 +628,12 @@ async fn an_ended_mark_is_removed_on_use() {
     assert_eq!(count(&cluster, "set_ended_at"), 0);
     let name = pod_name("one");
     let now = chrono::Utc::now();
-    cluster.set_ended_at(&name, Some(now)).await.unwrap();
+    let marked = cluster.volume(&name).await.unwrap().unwrap();
+    let uid = marked.metadata.uid.unwrap();
+    cluster
+        .set_ended_at(&name, &uid, None, Some(now))
+        .await
+        .unwrap();
     list(&backend_with(&cluster, &descriptor(), TOKEN), "one")
         .await
         .unwrap();
@@ -1505,5 +1515,353 @@ async fn nothing_runs_on_the_host() {
                 assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "{step}: {error:?}");
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The sandboxes as the cleanup sees them (spec 7.7)
+// ---------------------------------------------------------------------------
+
+/// The spec of the sandbox of `session`, whose pod and volume a test makes.
+fn sandbox_spec(installation: &str, session: &str) -> SandboxSpec {
+    SandboxSpec {
+        installation: installation.to_string(),
+        backend_id: "dev".to_string(),
+        session_id: session.to_string(),
+        image: "alpine".to_string(),
+        workspace: "/projects".to_string(),
+        credential_names: vec![],
+        cluster: KubernetesBackendConfig::default(),
+    }
+}
+
+fn host_of(cluster: &Arc<FakeCluster>) -> KubernetesHost {
+    let settings = KubernetesBackendConfig {
+        context: "dev".to_string(),
+        namespace: "codemason".to_string(),
+        ..KubernetesBackendConfig::default()
+    };
+    KubernetesHost::new(Arc::clone(cluster) as Arc<dyn ClusterApi>, &settings, false)
+}
+
+async fn hosted(cluster: &Arc<FakeCluster>, session: &str) -> Option<HostedSandbox> {
+    let all = host_of(cluster).list().await.unwrap();
+    all.into_iter().find(|found| found.session_id == session)
+}
+
+/// Runs one pass for the sessions of [`storage`], keeping workspaces `days`.
+async fn clean(cluster: &Arc<FakeCluster>, days: u64) -> anyhow::Result<usize> {
+    let owner = Owner {
+        storage: &storage(),
+        installation: "inst-1",
+        keep: Duration::from_secs(days * 86_400),
+        idle: Duration::from_secs(3600),
+    };
+    let report = cleanup_pass(&host_of(cluster), &owner, chrono::Utc::now()).await?;
+    assert_eq!(report.errors, [""; 0]);
+    Ok(report.stopped + report.deleted)
+}
+
+fn hours_ago(hours: i64) -> k8s_openapi::apimachinery::pkg::apis::meta::v1::Time {
+    let at = chrono::Utc::now() - chrono::Duration::hours(hours);
+    serde_json::from_value(json!(at.to_rfc3339())).unwrap()
+}
+
+#[tokio::test]
+async fn pods_and_volumes_are_joined() {
+    let cluster = Arc::new(FakeCluster::default());
+    for session in ["both", "volume"] {
+        let claim = volume(&sandbox_spec("inst-1", session));
+        cluster.create_volume(&claim).await.unwrap();
+    }
+    for session in ["both", "pod"] {
+        let pod = pod(&sandbox_spec("inst-1", session));
+        cluster.create_pod(&pod).await.unwrap();
+    }
+    let host = host_of(&cluster);
+    assert_eq!(host.target(), "Kubernetes: dev / codemason");
+    assert_eq!(host.list().await.unwrap().len(), 3);
+    for (session, state, has_container, size) in [
+        ("both", SandboxState::Running, true, Some("10Gi")),
+        ("volume", SandboxState::Stopped, false, Some("10Gi")),
+        ("pod", SandboxState::Running, true, None),
+    ] {
+        let found = hosted(&cluster, session).await.unwrap();
+        assert_eq!(found.name, pod_name(session));
+        assert_eq!(found.installation, "inst-1");
+        assert_eq!((found.state, found.has_container), (state, has_container));
+        assert_eq!(found.workspace_size.as_deref(), size, "{session}");
+        assert!(found.created.is_some(), "{session}");
+    }
+}
+
+#[tokio::test]
+async fn an_object_without_a_session_annotation_is_left_out() {
+    let cluster = Arc::new(FakeCluster::default());
+    for (index, value) in [None, Some(""), Some("  ")].into_iter().enumerate() {
+        let mut claim = volume(&sandbox_spec("inst-1", "gone"));
+        claim.metadata.name = Some(format!("volume-{index}"));
+        let mut pod = pod(&sandbox_spec("inst-1", "gone"));
+        pod.metadata.name = Some(format!("pod-{index}"));
+        for annotations in [
+            &mut claim.metadata.annotations,
+            &mut pod.metadata.annotations,
+        ] {
+            let annotations = annotations.as_mut().unwrap();
+            annotations.remove("codemason.dev/session-id");
+            if let Some(value) = value {
+                annotations.insert("codemason.dev/session-id".to_string(), value.to_string());
+            }
+        }
+        cluster.create_volume(&claim).await.unwrap();
+        cluster.create_pod(&pod).await.unwrap();
+    }
+    assert_eq!(host_of(&cluster).list().await.unwrap(), []);
+    assert_eq!(clean(&cluster, 0).await.unwrap(), 0);
+}
+
+/// A mark that cannot be read says neither that the session ended nor when.
+#[tokio::test]
+async fn an_unreadable_mark_leaves_the_sandbox_alone() {
+    let cluster = Arc::new(FakeCluster::default());
+    let spec = sandbox_spec("inst-1", "gone");
+    let mut claim = volume(&spec);
+    let annotations = claim.metadata.annotations.as_mut().unwrap();
+    annotations.insert(
+        "codemason.dev/ended-at".to_string(),
+        "last week".to_string(),
+    );
+    cluster.create_volume(&claim).await.unwrap();
+    cluster.create_pod(&pod(&spec)).await.unwrap();
+    assert_eq!(clean(&cluster, 0).await.unwrap(), 0);
+    let name = pod_name("gone");
+    assert!(cluster.volume(&name).await.unwrap().is_some());
+    assert!(cluster.pod(&name).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_finished_pod_of_an_open_session_is_removed() {
+    for state in ["Succeeded", "Failed"] {
+        let (cluster, backend) = new();
+        list(&backend, "one").await.unwrap();
+        assert_eq!(clean(&cluster, 0).await.unwrap(), 0, "it still runs");
+        let name = pod_name("one");
+        let end = json!({"exitCode": 0, "startedAt": "2026-12-24T10:00:00Z"});
+        cluster.set_pod_status(
+            &name,
+            status(json!({"phase": state, "containerStatuses": [
+                container("sandbox", json!({"terminated": end})),
+            ]})),
+        );
+        assert_eq!(clean(&cluster, 0).await.unwrap(), 1);
+        assert_eq!(left(&cluster).await, (false, false));
+        assert!(cluster.volume(&name).await.unwrap().is_some());
+    }
+}
+
+/// The workspace can be weeks old while its new pod starts at this moment.
+#[tokio::test]
+async fn the_age_of_a_starting_pod_is_its_own() {
+    let cluster = Arc::new(FakeCluster::default());
+    cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+    let spec = sandbox_spec("inst-1", "one");
+    let mut claim = volume(&spec);
+    claim.metadata.creation_timestamp = Some(hours_ago(500));
+    cluster.create_volume(&claim).await.unwrap();
+    cluster.create_pod(&pod(&spec)).await.unwrap();
+    let found = hosted(&cluster, "one").await.unwrap();
+    assert_eq!(found.state, SandboxState::Starting);
+    assert_eq!(clean(&cluster, 7).await.unwrap(), 0);
+
+    let name = pod_name("one");
+    let young = cluster.pod(&name).await.unwrap().unwrap();
+    let uid = young.metadata.uid.unwrap();
+    cluster.delete_pod(&name, &uid).await.unwrap();
+    let mut old = pod(&spec);
+    old.metadata.creation_timestamp = Some(hours_ago(2));
+    cluster.create_pod(&old).await.unwrap();
+    assert_eq!(clean(&cluster, 7).await.unwrap(), 1);
+    assert!(cluster.pod(&name).await.unwrap().is_none());
+    assert!(cluster.volume(&name).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_pod_that_never_ran_is_told_from_one_that_did() {
+    let cluster = Arc::new(FakeCluster::default());
+    let spec = sandbox_spec("inst-1", "one");
+    cluster.create_pod(&pod(&spec)).await.unwrap();
+    let state = async |status: PodStatus| {
+        cluster.set_pod_status(&pod_name("one"), status);
+        hosted(&cluster, "one").await.unwrap().state
+    };
+    let ended = |end: Value| {
+        status(json!({"phase": "Failed", "containerStatuses": [
+            container("sandbox", json!({"terminated": end})),
+        ]}))
+    };
+    let ran = json!({"exitCode": 137, "reason": "OOMKilled", "startedAt": "2026-12-24T10:00:00Z"});
+    assert_eq!(state(ended(ran)).await, SandboxState::Stopped);
+    // So a cluster reports a container whose program could not be started.
+    let never =
+        json!({"exitCode": 128, "reason": "StartError", "startedAt": "1970-01-01T00:00:00Z"});
+    for (status, reason) in [
+        (ended(never), "StartError"),
+        (
+            status(json!({"phase": "Failed", "reason": "Evicted"})),
+            "Evicted",
+        ),
+        (waiting("ImagePullBackOff", ""), "ImagePullBackOff"),
+        (waiting("InvalidImageName", ""), "InvalidImageName"),
+    ] {
+        let found = state(status).await;
+        let SandboxState::Failed(text) = &found else {
+            panic!("{reason}: {found:?}");
+        };
+        assert!(text.contains(reason), "{text}");
+    }
+}
+
+/// What the cluster is already removing is not removed again.
+#[tokio::test]
+async fn objects_being_deleted_are_gone() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    cluster.keep_deleted(5);
+    let found = hosted(&cluster, "one").await.unwrap();
+    host_of(&cluster).stop(&found).await.unwrap();
+    let found = hosted(&cluster, "one").await.unwrap();
+    assert_eq!(
+        (found.state, found.has_container),
+        (SandboxState::Stopped, false)
+    );
+
+    let claim = {
+        let mut claim = volume(&sandbox_spec("inst-1", "gone"));
+        claim.metadata.deletion_timestamp = Some(hours_ago(1));
+        claim
+    };
+    cluster.create_volume(&claim).await.unwrap();
+    assert_eq!(hosted(&cluster, "gone").await, None);
+}
+
+#[tokio::test]
+async fn an_ended_session_loses_its_pod_and_then_its_volume() {
+    let cluster = Arc::new(FakeCluster::default());
+    let spec = sandbox_spec("inst-1", "gone");
+    cluster.create_volume(&volume(&spec)).await.unwrap();
+    cluster.create_pod(&pod(&spec)).await.unwrap();
+    // Another installation has the same session id.
+    let theirs = sandbox_spec("inst-2", "gone");
+    cluster.create_volume(&volume(&theirs)).await.unwrap();
+    cluster.create_pod(&pod(&theirs)).await.unwrap();
+
+    assert_eq!(clean(&cluster, 7).await.unwrap(), 1);
+    let name = pod_name("gone");
+    assert!(cluster.pod(&name).await.unwrap().is_none());
+    let found = host_of(&cluster).list().await.unwrap();
+    let ours = found.iter().find(|s| s.installation == "inst-1").unwrap();
+    let age = chrono::Utc::now() - ours.ended_at.unwrap();
+    assert!(age.num_seconds() < 60, "{age}");
+
+    // With the mark in place, only the days decide.
+    assert_eq!(clean(&cluster, 7).await.unwrap(), 0);
+    assert_eq!(clean(&cluster, 0).await.unwrap(), 1);
+    assert!(cluster.volume(&name).await.unwrap().is_none());
+    let their_name = object_name("inst-2", "dev", "gone");
+    assert!(cluster.volume(&their_name).await.unwrap().is_some());
+    assert!(cluster.pod(&their_name).await.unwrap().is_some());
+}
+
+/// The backend took the sandbox into use after the pass had looked at it: its
+/// start removes the mark, and that must save the workspace.
+#[tokio::test(start_paused = true)]
+async fn a_volume_that_changed_since_the_list_is_kept() {
+    let (cluster, backend) = new();
+    let name = pod_name("one");
+    let claim = volume(&sandbox_spec("inst-1", "one"));
+    cluster.create_volume(&claim).await.unwrap();
+    let uid = cluster.volume(&name).await.unwrap().unwrap();
+    let uid = uid.metadata.uid.unwrap();
+    let now = chrono::Utc::now();
+    cluster
+        .set_ended_at(&name, &uid, None, Some(now))
+        .await
+        .unwrap();
+    let host = host_of(&cluster);
+    let listed = hosted(&cluster, "one").await.unwrap();
+    assert!(listed.ended_at.is_some());
+
+    list(&backend, "one").await.unwrap();
+    host.delete(&listed).await.unwrap_err();
+    host.set_ended_at(&listed, Some(now)).await.unwrap_err();
+    assert_eq!(left(&cluster).await, (true, true));
+    let kept = hosted(&cluster, "one").await.unwrap();
+    assert_eq!(kept.ended_at, None);
+    list(&backend, "one").await.unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 1);
+}
+
+/// A new pod and a new volume took the names of the listed ones.
+#[tokio::test]
+async fn new_objects_of_the_same_name_survive() {
+    let cluster = Arc::new(FakeCluster::default());
+    let spec = sandbox_spec("inst-1", "one");
+    let make = async || {
+        cluster.create_volume(&volume(&spec)).await.unwrap();
+        cluster.create_pod(&pod(&spec)).await.unwrap();
+    };
+    make().await;
+    let host = host_of(&cluster);
+    let old = hosted(&cluster, "one").await.unwrap();
+    host.delete(&old).await.unwrap();
+    assert_eq!(hosted(&cluster, "one").await, None);
+    make().await;
+    let new = hosted(&cluster, "one").await.unwrap();
+    host.stop(&old).await.unwrap();
+    host.delete(&old).await.unwrap();
+    host.set_ended_at(&old, Some(chrono::Utc::now()))
+        .await
+        .unwrap_err();
+    assert_eq!(hosted(&cluster, "one").await, Some(new));
+}
+
+#[tokio::test]
+async fn a_sub_agent_uses_the_sandbox_of_its_open_root() {
+    let (cluster, backend) = new();
+    list(&backend, "child").await.unwrap();
+    let owner = Owner {
+        storage: &storage(),
+        installation: "inst-1",
+        keep: Duration::ZERO,
+        idle: Duration::from_secs(3600),
+    };
+    let rows = list_sandboxes(&host_of(&cluster), &owner, chrono::Utc::now()).await;
+    let rows = rows.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sandbox.session_id, "one");
+    assert_eq!(rows[0].usage, SandboxUse::Open);
+    assert_eq!(clean(&cluster, 0).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_pass_lists_each_kind_once_and_stops_at_a_refused_login() {
+    let cluster = Arc::new(FakeCluster::default());
+    clean(&cluster, 0).await.unwrap();
+    let selector = "app.kubernetes.io/managed-by=codemason";
+    let lists = [format!("pods {selector}"), format!("volumes {selector}")];
+    assert_eq!(cluster.calls(), lists);
+
+    cluster.fail("pods", ClusterError::Denied("Unauthorized".to_string()));
+    let error = clean(&cluster, 0).await.unwrap_err();
+    assert!(error.is::<LoginRefused>(), "{error}");
+    assert_eq!(cluster.calls().len(), 3, "the login is not sent again");
+
+    // Without an answer only a login program can be to blame.
+    cluster.fail("pods", ClusterError::Timeout(30));
+    for login_program in [false, true] {
+        let api = Arc::clone(&cluster) as Arc<dyn ClusterApi>;
+        let host = KubernetesHost::new(api, &KubernetesBackendConfig::default(), login_program);
+        let error = host.list().await.unwrap_err();
+        assert_eq!(error.is::<LoginRefused>(), login_program);
     }
 }

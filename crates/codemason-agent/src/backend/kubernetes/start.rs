@@ -78,7 +78,10 @@ pub(super) async fn start_pod(
         Some(claim) => {
             let annotations = claim.metadata.annotations.unwrap_or_default();
             if annotations.contains_key(ENDED_AT_ANNOTATION) {
-                cluster.set_ended_at(name, None).await?;
+                let uid = claim.metadata.uid.unwrap_or_default();
+                // This also changes the volume's version, so a cleanup that saw
+                // the mark can no longer delete it.
+                cluster.set_ended_at(name, &uid, None, None).await?;
             }
         }
     }
@@ -372,6 +375,23 @@ pub(super) enum Progress {
     PullFailing(String),
     /// It may still run.
     Waiting(String),
+}
+
+/// Whether the sandbox container of a pod that has ended ever ran.
+pub(super) fn has_run(pod: &Pod) -> bool {
+    let states = pod.status.as_ref().and_then(|status| {
+        let all = status.container_statuses.as_ref()?;
+        all.iter().find(|status| status.name == CONTAINER)
+    });
+    let Some(state) = states.and_then(|status| status.state.as_ref()) else {
+        return false;
+    };
+    // A program that could not be started gets the start of Unix time.
+    let started = state
+        .terminated
+        .as_ref()
+        .and_then(|end| end.started_at.as_ref());
+    state.running.is_some() || started.is_some_and(|at| at.0.as_second() > 0)
 }
 
 /// Reads the status of `pod`. Only the sandbox container counts: a cluster may

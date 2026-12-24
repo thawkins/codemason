@@ -4388,6 +4388,8 @@ pub struct App {
     pub job_engine: Arc<codemason_agent::scheduled::JobEngine>,
     /// Keeps the engine's loop going from launch on; stopped on quit.
     pub job_engine_handle: Option<codemason_agent::scheduled::EngineHandle>,
+    /// Cleans up hosted sandboxes from launch on; ended on quit.
+    pub sandbox_janitor: Option<codemason_agent::backend::hosted::janitor::SandboxJanitor>,
     /// Active MCP discovery dialog, if any.
     pub mcp_discover: Option<McpDiscoverState>,
     /// Active `/plugins list` dialog, if any (spec `plugins` FR-009).

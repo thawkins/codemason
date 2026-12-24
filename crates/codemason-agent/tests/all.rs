@@ -1012,6 +1012,8 @@ mod test_kubernetes_backend;
 mod test_kubernetes_live;
 #[path = "test_kubernetes_manifest.rs"]
 mod test_kubernetes_manifest;
+#[path = "test_sandbox_cleanup.rs"]
+mod test_sandbox_cleanup;
 #[path = "test_sandbox_dispatch.rs"]
 mod test_sandbox_dispatch;
 #[path = "test_sandbox_lease.rs"]

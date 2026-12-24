@@ -3130,6 +3130,38 @@ impl Storage {
         Ok(ids)
     }
 
+    /// Whether each session of `ids` is stored, and archived.
+    ///
+    /// Files on other systems are deleted once their session is
+    /// [`Missing`](SessionPresence::Missing), so a failure to look is always an
+    /// error and never an answer.
+    ///
+    /// # Returns
+    ///
+    /// An answer for every id of `ids`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_presence(&self, ids: &[String]) -> Result<HashMap<String, SessionPresence>> {
+        let conn = lock_conn_read!(self)?;
+        // One JSON array, so the number of ids has no limit.
+        let wanted = serde_json::to_string(ids)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT w.value, s.id IS NOT NULL, s.archived_at IS NOT NULL \
+             FROM json_each(?1) w LEFT JOIN sessions s ON s.id = w.value",
+        )?;
+        let rows = stmt.query_map(params![wanted], |row| {
+            let presence = match (row.get(1)?, row.get(2)?) {
+                (false, _) => SessionPresence::Missing,
+                (true, true) => SessionPresence::Archived,
+                (true, false) => SessionPresence::Open,
+            };
+            Ok((row.get(0)?, presence))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Copies a session's transcript into a new top-level interactive
     /// session (SESSIONMENU FR-10).
     ///
@@ -10159,6 +10191,17 @@ pub struct SessionRow {
     pub archived_at: Option<String>,
     /// JSON-encoded session summary, if available.
     pub summary: Option<String>,
+}
+
+/// What [`Storage::session_presence`] found of a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPresence {
+    /// It is stored and not archived.
+    Open,
+    /// It is stored and archived, so it can be restored.
+    Archived,
+    /// It is not stored.
+    Missing,
 }
 
 /// What created a session (spec MULTISESSION).

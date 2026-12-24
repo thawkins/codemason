@@ -1,11 +1,147 @@
 //! What the hosted sandbox backends share: those whose containers live on
 //! another system (spec `k8sspec`).
 //!
-//! Depends on `sha2` and `hex`.
+//! A [`SandboxHost`] is the system the containers live on. It is all that the
+//! [`inventory`] and the [`janitor`] know of one. Depends on `sha2` and `hex`.
 
+pub mod inventory;
+pub mod janitor;
 pub mod lease;
 
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use codemason_config::{BackendConfig, ExecutionBackendKind};
 use sha2::{Digest as _, Sha256};
+
+use super::SecretResolver;
+use super::kubernetes::KubernetesAccess;
+
+/// How far the container of a sandbox is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SandboxState {
+    /// It has not run yet.
+    Starting,
+    /// It runs.
+    Running,
+    /// It ran and has ended, or only the workspace is left.
+    Stopped,
+    /// It has never run, for this reason.
+    Failed(String),
+}
+
+/// One session's sandbox, as its host reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostedSandbox {
+    /// The name of its objects on the host.
+    pub name: String,
+    /// The codemason installation that made it; empty when unknown.
+    pub installation: String,
+    /// The root session it belongs to.
+    pub session_id: String,
+    /// How far its container is.
+    pub state: SandboxState,
+    /// Whether there is a container to stop. False once only a workspace is
+    /// left, and for a machine that is shut down.
+    pub has_container: bool,
+    /// When the container was made, or without one the workspace. A workspace
+    /// can be much older than the container that starts on it.
+    pub created: Option<DateTime<Utc>>,
+    /// When a cleanup first saw that the session had ended.
+    pub ended_at: Option<DateTime<Utc>>,
+    /// The size of the workspace; `None` when there is none or it is unknown.
+    pub workspace_size: Option<String>,
+    /// What the host checks again before a change, so that it changes nothing
+    /// but what it listed. Only the host can read it.
+    pub guard: String,
+}
+
+/// A system that sandboxes live on, as the user's login sees it.
+///
+/// Every change names a [`HostedSandbox`] from [`SandboxHost::list`]. It fails or
+/// does nothing when another object has taken the name since.
+#[async_trait]
+pub trait SandboxHost: Send + Sync {
+    /// What to call it, such as "Kubernetes: dev / codemason".
+    fn target(&self) -> String;
+
+    /// The permissions that codemason needs there and the user lacks.
+    async fn missing_permissions(&self) -> anyhow::Result<Vec<String>>;
+
+    /// Every codemason sandbox, of every installation. An object that cannot be
+    /// read as one is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LoginRefused`] when the login failed, here and below.
+    async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>>;
+
+    /// Ends the container and keeps the workspace.
+    async fn stop(&self, sandbox: &HostedSandbox) -> anyhow::Result<()>;
+
+    /// Removes the container and the workspace. Fails when the workspace has
+    /// changed since it was listed, because it may be in use again.
+    async fn delete(&self, sandbox: &HostedSandbox) -> anyhow::Result<()>;
+
+    /// Records when the session ended, or removes that record. Does nothing when
+    /// there is no workspace. Fails when the workspace has changed since it was
+    /// listed.
+    async fn set_ended_at(
+        &self,
+        sandbox: &HostedSandbox,
+        at: Option<DateTime<Utc>>,
+    ) -> anyhow::Result<()>;
+}
+
+/// The host refused the login or a permission, or the login did not end. The
+/// cleanup does not try again soon, because each attempt may open a browser.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct LoginRefused(pub String);
+
+/// How one kind of host is found and reached.
+#[async_trait]
+pub(in crate::backend) trait HostAccess: Sync {
+    /// A text that is the same for two descriptors with the same sandboxes. Reads
+    /// files only.
+    fn place(&self, descriptor: &BackendConfig) -> anyhow::Result<String>;
+
+    /// Logs in.
+    async fn connect(
+        &self,
+        descriptor: &BackendConfig,
+        resolver: &dyn SecretResolver,
+    ) -> anyhow::Result<Arc<dyn SandboxHost>>;
+}
+
+/// The hosts there are; `None` for a backend that has none.
+fn host_access(descriptor: &BackendConfig) -> Option<&'static dyn HostAccess> {
+    match descriptor.kind_parsed()? {
+        ExecutionBackendKind::Local
+        | ExecutionBackendKind::Docker
+        | ExecutionBackendKind::Podman
+        | ExecutionBackendKind::Remote => None,
+        ExecutionBackendKind::Kubernetes => Some(&KubernetesAccess),
+    }
+}
+
+/// Connects to the system that the sandboxes of `descriptor` live on. This can
+/// start a login program. `resolver` gives the credentials the login names.
+///
+/// # Errors
+///
+/// Returns [`LoginRefused`] when the login failed, and another error when
+/// `descriptor` has no such system or cannot be used.
+pub async fn connect_host(
+    descriptor: &BackendConfig,
+    resolver: &dyn SecretResolver,
+) -> anyhow::Result<Arc<dyn SandboxHost>> {
+    let Some(access) = host_access(descriptor) else {
+        anyhow::bail!("backend `{}` has no hosted sandboxes", descriptor.id);
+    };
+    access.connect(descriptor, resolver).await
+}
 
 /// The name of every object belonging to one session's sandbox: `cdmn-` and
 /// the first 20 hex digits of SHA-256 over the three ids (spec 7.2).

@@ -11,8 +11,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use codemason_agent::backend::hosted::inventory::Owner;
+use codemason_agent::backend::hosted::janitor::{CleanupReport, cleanup_pass};
+use codemason_agent::backend::hosted::{connect_host, object_name};
 use codemason_agent::backend::kubernetes::{
-    ClusterApi, ClusterError, KubernetesBackend, SandboxSpec, connect, secret, volume,
+    ClusterApi, ClusterError, KubernetesBackend, SandboxSpec, connect, pod as sandbox_pod, secret,
+    volume,
 };
 use codemason_agent::backend::{
     BackendRegistry, BackendToolCall, ExecutionBackend, HealthState, MapSecretResolver,
@@ -373,30 +377,68 @@ async fn live_objects() {
         assert!(annotations.contains_key("codemason.dev/session-id"));
         annotations.get("codemason.dev/ended-at").cloned()
     };
-    cluster.set_ended_at(&name, None).await.unwrap();
+    let version = async || {
+        let claim = cluster.volume(&name).await.unwrap().unwrap();
+        claim.metadata.resource_version.unwrap()
+    };
+    let claim_uid = cluster.volume(&name).await.unwrap().unwrap().metadata.uid;
+    let claim_uid = claim_uid.unwrap();
+    let mark = async |uid: &str, version: Option<&str>, at| {
+        cluster.set_ended_at(&name, uid, version, at).await
+    };
+    mark(&claim_uid, None, None).await.unwrap();
     assert_eq!(ended_at().await, None);
     let now = chrono::Utc::now();
-    cluster.set_ended_at(&name, Some(now)).await.unwrap();
-    let mark = ended_at().await.unwrap();
+    // The cluster itself still changes a volume that was just made.
+    let mut old_version = version().await;
+    while let Err(error) = mark(&claim_uid, Some(&old_version), Some(now)).await {
+        let newer = version().await;
+        assert_ne!(newer, old_version, "{error}");
+        old_version = newer;
+    }
+    let mark_text = ended_at().await.unwrap();
     assert_eq!(
-        mark.parse::<chrono::DateTime<chrono::Utc>>()
+        mark_text
+            .parse::<chrono::DateTime<chrono::Utc>>()
             .unwrap()
             .timestamp(),
         now.timestamp()
     );
-    cluster.set_ended_at(&name, None).await.unwrap();
+    // Another object, or one that changed since it was read, stays as it is.
+    let refused = mark("another-uid", None, None).await;
+    eprintln!("mark, other uid: {refused:?}");
+    assert!(matches!(refused, Err(ClusterError::Rejected(_))));
+    let refused = mark(&claim_uid, Some(&old_version), None).await;
+    eprintln!("mark, old version: {refused:?}");
+    assert!(matches!(refused, Err(ClusterError::Rejected(_))));
+    let refused = cluster
+        .delete_volume(&name, &claim_uid, Some(&old_version))
+        .await;
+    eprintln!("delete, old version: {refused:?}");
+    assert!(matches!(refused, Err(ClusterError::Rejected(_))));
+    assert_eq!(ended_at().await, Some(mark_text));
+    mark(&claim_uid, None, None).await.unwrap();
     assert_eq!(ended_at().await, None);
 
     let claim = cluster
         .volumes("codemason.dev/installation=inst-1")
         .await
         .unwrap();
-    let claim_uid = claim[0].metadata.uid.clone().unwrap();
-    cluster.delete_volume(&name, "another-uid").await.unwrap();
+    assert_eq!(claim[0].metadata.uid.as_ref(), Some(&claim_uid));
+    cluster
+        .delete_volume(&name, "another-uid", None)
+        .await
+        .unwrap();
     let kept = cluster.volume(&name).await.unwrap().unwrap();
     assert_eq!(kept.metadata.deletion_timestamp, None);
-    cluster.delete_volume(&name, &claim_uid).await.unwrap();
-    cluster.delete_volume("nothing", &claim_uid).await.unwrap();
+    cluster
+        .delete_volume(&name, &claim_uid, None)
+        .await
+        .unwrap();
+    cluster
+        .delete_volume("nothing", &claim_uid, None)
+        .await
+        .unwrap();
 
     cluster.delete_pod("box", &uid).await.unwrap();
     let deadline = Instant::now() + START_LIMIT;
@@ -696,4 +738,107 @@ async fn live_session() {
     assert_eq!(names, ["a.txt"], "the host project changed");
     let kept = std::fs::read_to_string(project.path().join("a.txt")).unwrap();
     assert_eq!(kept, "host file");
+}
+
+/// Spec 7.7 with `keep_workspace_days` 0: what one pass leaves of an open, an
+/// archived and a deleted session, and of another installation.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_cleanup() {
+    let namespace = Namespace::new();
+    let storage = Storage::open_in_memory().unwrap();
+    for session in ["open", "archived", "deleted"] {
+        storage.create_session(session, "/work").unwrap();
+    }
+    let ours = storage.installation_id().unwrap();
+    let cluster = namespace.client().await;
+    let sandboxes = [
+        (ours.as_str(), "open"),
+        (&ours, "archived"),
+        (&ours, "deleted"),
+        ("another", "deleted"),
+    ];
+    for (installation, session) in sandboxes {
+        let spec = SandboxSpec {
+            installation: installation.to_string(),
+            backend_id: "dev".to_string(),
+            session_id: session.to_string(),
+            image: IMAGE.to_string(),
+            workspace: "/projects".to_string(),
+            credential_names: vec![],
+            cluster: namespace.settings(),
+        };
+        cluster.create_volume(&volume(&spec)).await.unwrap();
+        cluster.create_pod(&sandbox_pod(&spec)).await.unwrap();
+    }
+    for (installation, session) in sandboxes {
+        let name = object_name(installation, "dev", session);
+        wait_for(&*cluster, &name, "Running").await;
+    }
+    storage.archive_session("archived").unwrap();
+    storage.delete_session("deleted").unwrap();
+
+    let descriptor = BackendConfig {
+        id: "dev".to_string(),
+        kind: "kubernetes".to_string(),
+        kubernetes: Some(namespace.settings()),
+        ..BackendConfig::default()
+    };
+    let host = connect_host(&descriptor, &MapSecretResolver::default())
+        .await
+        .unwrap();
+    let storage = Arc::new(storage);
+    let owner = Owner {
+        storage: &storage,
+        installation: &ours,
+        keep: Duration::ZERO,
+        idle: Duration::from_secs(3600),
+    };
+    let report = cleanup_pass(&*host, &owner, chrono::Utc::now())
+        .await
+        .unwrap();
+    eprintln!("{}: {report:?}", host.target());
+    let expected = CleanupReport {
+        stopped: 1,
+        deleted: 1,
+        errors: vec![],
+    };
+    assert_eq!(report, expected);
+
+    // Pod and volume, once the cluster has removed what it was told to.
+    let left = async || {
+        let mut left = Vec::new();
+        for (installation, session) in sandboxes {
+            let name = object_name(installation, "dev", session);
+            let pod = cluster.pod(&name).await.unwrap();
+            let volume = cluster.volume(&name).await.unwrap();
+            let kept = volume.as_ref().is_some_and(|volume| {
+                let metadata = &volume.metadata;
+                let annotations = metadata.annotations.as_ref().unwrap();
+                assert!(!annotations.contains_key("codemason.dev/ended-at"));
+                metadata.deletion_timestamp.is_none()
+            });
+            let runs = pod.as_ref().is_some_and(|pod| {
+                pod.metadata.deletion_timestamp.is_none() && phase(pod) == Some("Running")
+            });
+            left.push((runs, kept, pod.is_some(), volume.is_some()));
+        }
+        left
+    };
+    let all = (true, true, true, true);
+    let wanted = [
+        all,
+        (false, true, false, true),
+        (false, false, false, false),
+        all,
+    ];
+    let deadline = Instant::now() + START_LIMIT;
+    while left().await != wanted {
+        assert!(Instant::now() < deadline, "{:?}", left().await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    let again = cleanup_pass(&*host, &owner, chrono::Utc::now()).await;
+    assert_eq!(again.unwrap(), CleanupReport::default());
+    assert_eq!(left().await, wanted);
 }

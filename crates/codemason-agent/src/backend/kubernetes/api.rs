@@ -183,15 +183,25 @@ pub trait ClusterApi: Send + Sync {
     /// Creates `volume`.
     async fn create_volume(&self, volume: &PersistentVolumeClaim) -> Result<(), ClusterError>;
 
-    /// Sets the time the session of `volume` ended, or removes it.
+    /// Sets the time the session of the volume called `name` ended, or removes
+    /// it. Fails when its UID is not `uid`, or when a `version` is given and is
+    /// not its resource version.
     async fn set_ended_at(
         &self,
-        volume: &str,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
         at: Option<DateTime<Utc>>,
     ) -> Result<(), ClusterError>;
 
     /// Deletes a volume claim, under the rules of [`ClusterApi::delete_pod`].
-    async fn delete_volume(&self, name: &str, uid: &str) -> Result<(), ClusterError>;
+    /// Fails when a `version` is given and is not its resource version.
+    async fn delete_volume(
+        &self,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
+    ) -> Result<(), ClusterError>;
 
     /// The secret called `name`, or `None` when there is none.
     async fn secret(&self, name: &str) -> Result<Option<Secret>, ClusterError>;
@@ -385,7 +395,12 @@ impl KubeCluster {
         Ok(request(self.api::<K>().list(&params)).await?.items)
     }
 
-    async fn delete<K>(&self, name: &str, uid: &str) -> Result<(), ClusterError>
+    async fn delete<K>(
+        &self,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
+    ) -> Result<(), ClusterError>
     where
         K: Resource<DynamicType = (), Scope = k8s_openapi::NamespaceResourceScope>
             + Clone
@@ -395,7 +410,7 @@ impl KubeCluster {
         let api = self.api::<K>();
         let params = DeleteParams::default().preconditions(Preconditions {
             uid: Some(uid.to_string()),
-            ..Preconditions::default()
+            resource_version: version.map(str::to_string),
         });
         match limited(api.delete(name, &params)).await? {
             Ok(_) => Ok(()),
@@ -528,7 +543,7 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn delete_pod(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
-        self.delete::<Pod>(name, uid).await
+        self.delete::<Pod>(name, uid, None).await
     }
 
     async fn pod_events(&self, pod: &str, uid: &str) -> Result<Vec<PodEvent>, ClusterError> {
@@ -554,21 +569,35 @@ impl ClusterApi for KubeCluster {
 
     async fn set_ended_at(
         &self,
-        volume: &str,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
         at: Option<DateTime<Utc>>,
     ) -> Result<(), ClusterError> {
-        // In a merge patch `null` removes the key.
-        let patch = serde_json::json!({
-            "metadata": {"annotations": {ENDED_AT_ANNOTATION: at.map(ended_at_value)}},
+        // In a merge patch `null` removes the key. The cluster refuses a patch
+        // whose UID or resource version is not that of the object.
+        let mut metadata = serde_json::json!({
+            "uid": uid,
+            "annotations": {ENDED_AT_ANNOTATION: at.map(ended_at_value)},
         });
+        if let Some(version) = version {
+            metadata["resourceVersion"] = version.into();
+        }
+        let patch = serde_json::json!({"metadata": metadata});
         let api = self.api::<PersistentVolumeClaim>();
-        request(api.patch(volume, &PatchParams::default(), &Patch::Merge(patch)))
+        request(api.patch(name, &PatchParams::default(), &Patch::Merge(patch)))
             .await
             .map(drop)
     }
 
-    async fn delete_volume(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
-        self.delete::<PersistentVolumeClaim>(name, uid).await
+    async fn delete_volume(
+        &self,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
+    ) -> Result<(), ClusterError> {
+        self.delete::<PersistentVolumeClaim>(name, uid, version)
+            .await
     }
 
     async fn secret(&self, name: &str) -> Result<Option<Secret>, ClusterError> {

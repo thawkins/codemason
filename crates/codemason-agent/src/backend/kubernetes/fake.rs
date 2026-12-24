@@ -103,6 +103,12 @@ impl State {
         self.created += 1;
         ObjectMeta {
             uid: Some(format!("uid-{}", self.created)),
+            resource_version: Some("1".to_string()),
+            // A real cluster would not take one from the caller.
+            creation_timestamp: metadata
+                .creation_timestamp
+                .clone()
+                .or_else(|| Some(Time(Timestamp::now()))),
             ..metadata.clone()
         }
     }
@@ -307,14 +313,22 @@ impl ClusterApi for FakeCluster {
 
     async fn set_ended_at(
         &self,
-        volume: &str,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
         at: Option<DateTime<Utc>>,
     ) -> Result<(), ClusterError> {
         let mut state = self.state.lock();
-        state.enter("set_ended_at", volume)?;
-        let Some(claim) = state.volumes.get_mut(volume) else {
-            return Err(ClusterError::Rejected(format!("`{volume}` not found")));
+        state.enter("set_ended_at", name)?;
+        let Some(claim) = state.volumes.get_mut(name) else {
+            return Err(ClusterError::Rejected(format!("`{name}` not found")));
         };
+        if claim.metadata.uid.as_deref() != Some(uid) {
+            return Err(ClusterError::Rejected(format!("`{name}` has another UID")));
+        }
+        refuse_changed(claim, version)?;
+        let changed = claim.resource_version().and_then(|old| old.parse().ok());
+        claim.metadata.resource_version = Some((changed.unwrap_or(0) + 1).to_string());
         let annotations = claim.annotations_mut();
         match at {
             Some(at) => annotations.insert(ENDED_AT_ANNOTATION.to_string(), ended_at_value(at)),
@@ -323,9 +337,18 @@ impl ClusterApi for FakeCluster {
         Ok(())
     }
 
-    async fn delete_volume(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
+    async fn delete_volume(
+        &self,
+        name: &str,
+        uid: &str,
+        version: Option<&str>,
+    ) -> Result<(), ClusterError> {
         let mut state = self.state.lock();
         state.enter("delete_volume", name)?;
+        let claim = state.volumes.get(name);
+        if let Some(claim) = claim.filter(|claim| claim.metadata.uid.as_deref() == Some(uid)) {
+            refuse_changed(claim, version)?;
+        }
         remove(&mut state.volumes, name, uid);
         Ok(())
     }
@@ -386,6 +409,18 @@ impl ClusterApi for FakeCluster {
 fn refuse_existing<K>(objects: &BTreeMap<String, K>, name: &str) -> Result<(), ClusterError> {
     if objects.contains_key(name) {
         return Err(ClusterError::Rejected(format!("`{name}` already exists")));
+    }
+    Ok(())
+}
+
+/// Fails when `version` is given and is not that of `claim`.
+fn refuse_changed(
+    claim: &PersistentVolumeClaim,
+    version: Option<&str>,
+) -> Result<(), ClusterError> {
+    if version.is_some() && claim.metadata.resource_version.as_deref() != version {
+        let name = claim.name_any();
+        return Err(ClusterError::Rejected(format!("`{name}` has changed")));
     }
     Ok(())
 }

@@ -1,0 +1,464 @@
+//! The automatic cleanup of hosted sandboxes (spec `k8sspec` section 7.7).
+//!
+//! [`cleanup_pass`] looks after one host once. [`SandboxJanitor`] does so for
+//! every configured host at start, every five minutes, and when
+//! [`wake_janitor`] says that a session was archived or deleted. Depends on
+//! `tokio` and the session database.
+//!
+//! A pass deletes files for good, so any doubt keeps them: a database that
+//! cannot be read ends the pass, and each session is looked up again right
+//! before its sandbox is changed. Several processes may run a pass at once,
+//! because the host refuses a change to an object that is no longer as listed.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use codemason_config::{BackendConfig, Config};
+use codemason_storage::storage::SessionPresence;
+use futures::future::join_all;
+use tokio::sync::Notify;
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
+
+use super::inventory::{
+    Owner, SandboxRow, SandboxUse, delete_sandbox, later, list_sandboxes, presence_of,
+    session_presence, stop_sandbox,
+};
+use super::{LoginRefused, SandboxHost, SandboxState, connect_host, host_access};
+use crate::backend::StorageSecretResolver;
+use crate::storage::Storage;
+
+/// The time between two passes.
+const INTERVAL: Duration = Duration::from_mins(5);
+
+/// How long one host may take in a pass, with its login.
+const HOST_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long a host is left alone after a login failed there. The login program
+/// may open a browser window each time, and a proxy may lock the account.
+const LOGIN_PAUSE: Duration = Duration::from_hours(6);
+
+/// Holds one wake-up until the loop takes it, so none is lost during a pass.
+static WAKE: Notify = Notify::const_new();
+
+/// Makes the cleanup of this process run now, or once more if it is running.
+/// Call it after a session was archived or deleted.
+pub fn wake_janitor() {
+    WAKE.notify_one();
+}
+
+/// Waits for [`wake_janitor`].
+#[doc(hidden)]
+pub async fn woken() {
+    WAKE.notified().await;
+}
+
+/// What a pass did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CleanupReport {
+    /// Containers removed, whose workspaces were kept.
+    pub stopped: usize,
+    /// Sandboxes deleted with their workspaces.
+    pub deleted: usize,
+    /// What failed, each with the name of its sandbox.
+    pub errors: Vec<String>,
+}
+
+/// What a pass has to do with one sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chore {
+    /// Remove all of it.
+    Delete,
+    /// Remove its container, if `stop`, and see to its mark.
+    Tidy { stop: bool, mark: Mark },
+}
+
+/// What happens to the time a session ended, which its workspace carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// It stays as it is.
+    Keep,
+    /// The session was found to have ended at this time.
+    Write(DateTime<Utc>),
+    /// The session is there again.
+    Remove,
+}
+
+impl Chore {
+    /// What spec 7.7 asks for `row` at `now`; `None` for nothing.
+    fn of(row: &SandboxRow, owner: &Owner<'_>, now: DateTime<Utc>) -> Option<Self> {
+        let sandbox = &row.sandbox;
+        // The days count from the later end if the session ends again.
+        let unmark = match sandbox.ended_at {
+            Some(_) => Mark::Remove,
+            None => Mark::Keep,
+        };
+        let (stop, mark) = match row.usage {
+            SandboxUse::OtherInstallation => return None,
+            SandboxUse::Ended { delete_after } if delete_after <= now => return Some(Self::Delete),
+            SandboxUse::Ended { .. } => {
+                let mark = match sandbox.ended_at {
+                    Some(_) => Mark::Keep,
+                    None => Mark::Write(now),
+                };
+                (true, mark)
+            }
+            SandboxUse::Archived => (true, unmark),
+            SandboxUse::Open => {
+                let stop = match sandbox.state {
+                    SandboxState::Running => false,
+                    SandboxState::Stopped => true,
+                    // Its idle timeout starts only when it runs, so it would stay
+                    // for ever. A start gives up long before this.
+                    SandboxState::Starting | SandboxState::Failed(_) => sandbox
+                        .created
+                        .is_some_and(|created| later(created, owner.idle) <= now),
+                };
+                (stop, unmark)
+            }
+        };
+        let stop = stop && sandbox.has_container;
+        (stop || mark != Mark::Keep).then_some(Self::Tidy { stop, mark })
+    }
+}
+
+/// Cleans up the sandboxes of `owner` on `host` once.
+///
+/// A sandbox that fails is reported, and the others are still looked after.
+///
+/// # Errors
+///
+/// Returns an error, and changes nothing from then on, when the session database
+/// cannot be read, the host cannot be listed, or its login is refused.
+pub async fn cleanup_pass(
+    host: &dyn SandboxHost,
+    owner: &Owner<'_>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<CleanupReport> {
+    let mut report = CleanupReport::default();
+    let mut login_checked = false;
+    for row in list_sandboxes(host, owner, now).await? {
+        let Some(chore) = Chore::of(&row, owner, now) else {
+            continue;
+        };
+        // Again, because changing the others may have taken a while.
+        let id = row.sandbox.session_id.clone();
+        let sessions = session_presence(owner.storage, vec![id]).await?;
+        let unchanged = match presence_of(&sessions, &row.sandbox)? {
+            SessionPresence::Open => row.usage == SandboxUse::Open,
+            SessionPresence::Archived => row.usage == SandboxUse::Archived,
+            SessionPresence::Missing => matches!(row.usage, SandboxUse::Ended { .. }),
+        };
+        if !unchanged {
+            continue;
+        }
+        for error in carry_out(host, &row, chore, &mut report).await {
+            report
+                .errors
+                .push(format!("{}: {error:#}", row.sandbox.name));
+            // Either one right is missing, or the login no longer works. Then it
+            // must not be sent again for every sandbox.
+            if error.is::<LoginRefused>() && !login_checked {
+                host.list().await?;
+                login_checked = true;
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Does `chore`, counts it in `report` and returns what failed.
+async fn carry_out(
+    host: &dyn SandboxHost,
+    row: &SandboxRow,
+    chore: Chore,
+    report: &mut CleanupReport,
+) -> Vec<anyhow::Error> {
+    let mut errors = Vec::new();
+    match chore {
+        Chore::Delete => match delete_sandbox(host, row).await {
+            Ok(()) => report.deleted += 1,
+            Err(error) => errors.push(error),
+        },
+        Chore::Tidy { stop, mark } => {
+            if stop {
+                match stop_sandbox(host, row).await {
+                    Ok(()) => report.stopped += 1,
+                    Err(error) => errors.push(error),
+                }
+            }
+            let marked = match mark {
+                Mark::Keep => Ok(()),
+                Mark::Write(at) => host.set_ended_at(&row.sandbox, Some(at)).await,
+                Mark::Remove => host.set_ended_at(&row.sandbox, None).await,
+            };
+            errors.extend(marked.err());
+        }
+    }
+    errors
+}
+
+/// Finds and reaches the hosts of the configured backends; tests replace it.
+#[doc(hidden)]
+#[async_trait]
+pub trait HostSource: Send + Sync {
+    /// A text that is the same for two entries with the same sandboxes; `None`
+    /// for a backend without hosted sandboxes. Makes no connection.
+    fn place(&self, descriptor: &BackendConfig) -> Option<anyhow::Result<String>>;
+
+    /// Connects to the host of `descriptor`.
+    async fn connect(&self, descriptor: &BackendConfig) -> anyhow::Result<Arc<dyn SandboxHost>>;
+}
+
+/// The real hosts, with the credentials of the session database.
+struct ConfiguredHosts {
+    resolver: StorageSecretResolver,
+}
+
+#[async_trait]
+impl HostSource for ConfiguredHosts {
+    fn place(&self, descriptor: &BackendConfig) -> Option<anyhow::Result<String>> {
+        host_access(descriptor).map(|access| access.place(descriptor))
+    }
+
+    async fn connect(&self, descriptor: &BackendConfig) -> anyhow::Result<Arc<dyn SandboxHost>> {
+        connect_host(descriptor, &self.resolver).await
+    }
+}
+
+/// Runs the cleanup of this process until it is dropped.
+#[derive(Debug)]
+#[must_use = "dropping it ends the cleanup"]
+pub struct SandboxJanitor {
+    task: AbortHandle,
+}
+
+impl Drop for SandboxJanitor {
+    fn drop(&mut self) {
+        // Safe at any point: the next pass finds what this one left.
+        self.task.abort();
+    }
+}
+
+impl SandboxJanitor {
+    /// Starts the loop with a pass. `config` is called before every pass, so a
+    /// changed entry counts at the next one. Needs a `tokio` runtime.
+    pub fn start(
+        config: impl Fn() -> Arc<Config> + Send + Sync + 'static,
+        storage: Arc<Storage>,
+    ) -> Self {
+        let resolver = StorageSecretResolver::new(Arc::clone(&storage));
+        Self::start_with(config, storage, Arc::new(ConfiguredHosts { resolver }))
+    }
+
+    /// [`Self::start`] with other hosts.
+    #[doc(hidden)]
+    pub fn start_with(
+        config: impl Fn() -> Arc<Config> + Send + Sync + 'static,
+        storage: Arc<Storage>,
+        hosts: Arc<dyn HostSource>,
+    ) -> Self {
+        let config = Arc::new(config);
+        let task = tokio::spawn(async move {
+            let mut sites = HashMap::new();
+            loop {
+                let (read, source) = (Arc::clone(&config), Arc::clone(&hosts));
+                // Reads the config files, and those that name the hosts.
+                let targets =
+                    tokio::task::spawn_blocking(move || targets(&read(), source.as_ref())).await;
+                match targets {
+                    Ok(targets) => visit_all(&mut sites, targets, hosts.as_ref(), &storage).await,
+                    Err(error) => tracing::warn!(%error, "cannot tell which hosts to clean up"),
+                }
+                tokio::select! {
+                    () = woken() => {}
+                    () = tokio::time::sleep(INTERVAL) => {}
+                }
+            }
+        });
+        Self {
+            task: task.abort_handle(),
+        }
+    }
+}
+
+/// A host to visit, from the entries that name it.
+struct Target {
+    /// The first entry, which the host is reached with.
+    descriptor: BackendConfig,
+    /// The longest time any of them keeps a workspace.
+    keep: Duration,
+    /// The longest idle timeout of any of them.
+    idle: Duration,
+    /// Why the host cannot be told from the entry.
+    problem: Option<anyhow::Error>,
+}
+
+/// The hosts that `config` names, by place. Entries for one place make one
+/// target, with the more careful limits of all: nobody's workspace may go before
+/// its own entry allows it.
+fn targets(config: &Config, hosts: &dyn HostSource) -> BTreeMap<String, Target> {
+    let mut targets = BTreeMap::<String, Target>::new();
+    // The selected backend need not be one of the entries.
+    let entries = config
+        .backends
+        .iter()
+        .chain(config.effective_backend_config());
+    for descriptor in entries {
+        let (place, problem) = match hosts.place(descriptor) {
+            None => continue,
+            Some(Ok(place)) => (place, None),
+            Some(Err(error)) => (format!("entry {}", descriptor.id), Some(error)),
+        };
+        let limits = descriptor.sandbox_limits().cloned().unwrap_or_default();
+        let (keep, idle) = (limits.keep_workspace(), limits.idle_timeout());
+        targets
+            .entry(place)
+            .and_modify(|target| {
+                target.keep = target.keep.max(keep);
+                target.idle = target.idle.max(idle);
+            })
+            .or_insert_with(|| Target {
+                descriptor: descriptor.clone(),
+                keep,
+                idle,
+                problem,
+            });
+    }
+    targets
+}
+
+/// What the loop remembers of a host between passes.
+#[derive(Default)]
+struct Site {
+    /// The entry it was reached with, as text.
+    entry: String,
+    /// The connection, kept so that a pass needs no login.
+    host: Option<Arc<dyn SandboxHost>>,
+    /// Until when it is left alone, after a refused login.
+    paused_until: Option<Instant>,
+    /// Whether the last pass failed, which is logged once.
+    failing: bool,
+    /// The failures of the last pass that ended, which are logged once.
+    errors: Vec<String>,
+}
+
+/// Visits all `targets` at the same time, so that none holds up another, and
+/// forgets the sites that are no longer named.
+async fn visit_all(
+    sites: &mut HashMap<String, Site>,
+    targets: BTreeMap<String, Target>,
+    hosts: &dyn HostSource,
+    storage: &Arc<Storage>,
+) {
+    let mut known = std::mem::take(sites);
+    let visits = targets.into_iter().map(|(place, target)| {
+        let mut site = known.remove(&place).unwrap_or_default();
+        async move {
+            site.visit(target, hosts, storage).await;
+            (place, site)
+        }
+    });
+    sites.extend(join_all(visits).await);
+}
+
+impl Site {
+    /// One pass over this host, and what is logged about it.
+    async fn visit(&mut self, target: Target, hosts: &dyn HostSource, storage: &Arc<Storage>) {
+        // An entry that cannot be written as text is not compared.
+        let entry = serde_json::to_string(&target.descriptor).unwrap_or_default(); // no-error-ok: it only decides when to log in again
+        if self.entry != entry {
+            *self = Self {
+                entry,
+                ..Self::default()
+            };
+        }
+        if self
+            .paused_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
+        self.paused_until = None;
+        let id = target.descriptor.id.clone();
+        let result = tokio::time::timeout(HOST_LIMIT, self.clean(target, hosts, storage)).await;
+        let error = match result {
+            Ok(Ok(report)) => return self.succeeded(&id, report),
+            Ok(Err(error)) => error,
+            // Without a connection it was the login that took the time.
+            Err(_) if self.host.is_none() => LoginRefused(format!(
+                "the login took more than {} s",
+                HOST_LIMIT.as_secs()
+            ))
+            .into(),
+            Err(_) => anyhow::anyhow!("not done within {} s", HOST_LIMIT.as_secs()),
+        };
+        let login = error.is::<LoginRefused>();
+        if login {
+            self.host = None;
+            self.paused_until = Some(Instant::now() + LOGIN_PAUSE);
+        }
+        if self.failing {
+            tracing::debug!(backend = %id, "still cannot clean up sandboxes: {error:#}");
+        } else {
+            let hours = LOGIN_PAUSE.as_secs() / 3600;
+            let next = if login {
+                format!("; trying again in {hours} h, or when the entry changes")
+            } else {
+                String::new()
+            };
+            tracing::warn!(backend = %id, "cannot clean up sandboxes: {error:#}{next}");
+        }
+        self.failing = true;
+    }
+
+    fn succeeded(&mut self, id: &str, report: CleanupReport) {
+        if std::mem::take(&mut self.failing) {
+            tracing::info!(backend = %id, "sandboxes are cleaned up again");
+        }
+        if report.stopped + report.deleted > 0 {
+            let (stopped, deleted) = (report.stopped, report.deleted);
+            tracing::info!(backend = %id, stopped, deleted, "cleaned up sandboxes");
+        }
+        for error in &report.errors {
+            if !self.errors.contains(error) {
+                tracing::warn!(backend = %id, "cannot clean up a sandbox: {error}");
+            }
+        }
+        self.errors = report.errors;
+    }
+
+    /// Connects when needed, then runs [`cleanup_pass`].
+    async fn clean(
+        &mut self,
+        target: Target,
+        hosts: &dyn HostSource,
+        storage: &Arc<Storage>,
+    ) -> anyhow::Result<CleanupReport> {
+        if let Some(problem) = target.problem {
+            return Err(problem);
+        }
+        let host = match &self.host {
+            Some(host) => Arc::clone(host),
+            None => {
+                let host = hosts.connect(&target.descriptor).await?;
+                Arc::clone(self.host.insert(host))
+            }
+        };
+        let database = Arc::clone(storage);
+        let installation = tokio::task::spawn_blocking(move || database.installation_id())
+            .await
+            .map_err(anyhow::Error::from)
+            .flatten()?;
+        let owner = Owner {
+            storage,
+            installation: &installation,
+            keep: target.keep,
+            idle: target.idle,
+        };
+        cleanup_pass(host.as_ref(), &owner, Utc::now()).await
+    }
+}

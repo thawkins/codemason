@@ -408,6 +408,7 @@ impl App {
             trigger_poller: None,
             job_engine,
             job_engine_handle: None,
+            sandbox_janitor: None,
             spec_manager: None,
             startup_timings: Some(sub),
             config_paths: app_config.config_paths.clone(),

@@ -190,6 +190,21 @@ async fn the_engine_starts_with_the_app() {
     wait_for_a_run(&app).await;
 }
 
+/// Without a hosted `backends` entry it makes no connection.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn the_sandbox_cleanup_runs_until_the_app_quits() {
+    let _env = scratch_env("janitor");
+    let mut app = offline_app();
+    assert!(app.sandbox_janitor.is_none(), "not before the services");
+    app.start_background_services();
+    assert!(app.sandbox_janitor.is_some());
+    let processor = Arc::clone(&app.session_processor);
+    app.stop_services_on_quit_within(&processor, Duration::from_secs(5))
+        .await;
+    assert!(app.sandbox_janitor.is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
 async fn a_switched_off_service_starts_no_run() {

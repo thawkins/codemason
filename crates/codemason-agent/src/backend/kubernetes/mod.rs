@@ -11,6 +11,7 @@ mod api;
 mod errors;
 #[doc(hidden)]
 pub mod fake;
+mod host;
 mod manifest;
 mod start;
 
@@ -19,6 +20,8 @@ pub use api::{
 };
 #[doc(hidden)]
 pub use api::{client_config, exchange};
+pub(super) use host::KubernetesAccess;
+pub use host::KubernetesHost;
 pub use manifest::{SandboxSpec, pod, secret, selector, spec_hash, volume};
 
 use std::collections::HashMap;

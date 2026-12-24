@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::{TimeZone as _, Utc};
+use codemason_agent::backend::hosted::janitor::SandboxJanitor;
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
 use codemason_agent::backend::kubernetes::{
     ClusterApi, ClusterError, PodEvent, SandboxSpec, check_config, client_config, connect,
     exchange, exit_code, pod, secret, selector, volume,
 };
 use codemason_agent::backend::{ResolvedSecret, SandboxCommand, SandboxOutput};
-use codemason_config::KubernetesBackendConfig;
+use codemason_agent::storage::Storage;
+use codemason_config::{Config, KubernetesBackendConfig};
 use codemason_types::panic_guard;
 use k8s_openapi::api::core::v1::PodStatus;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
@@ -1056,14 +1058,25 @@ async fn the_fake_lists_marks_fails_and_records() {
     );
 
     let at = Utc.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap();
-    cluster.set_ended_at(&name, Some(at)).await.unwrap();
+    let made = cluster.volume(&name).await.unwrap().unwrap().metadata;
+    let (uid, version) = (made.uid.unwrap(), made.resource_version.unwrap());
+    let mark = async |uid: &str, version: Option<&str>, at| {
+        cluster.set_ended_at(&name, uid, version, at).await
+    };
+    mark(&uid, Some(&version), Some(at)).await.unwrap();
     let marks = |claim: Option<k8s_openapi::api::core::v1::PersistentVolumeClaim>| {
         let annotations = claim.unwrap().metadata.annotations.unwrap();
         annotations.get("codemason.dev/ended-at").cloned()
     };
     let marked = marks(cluster.volume(&name).await.unwrap());
     assert_eq!(marked.as_deref(), Some("2026-12-24T10:00:00Z"));
-    cluster.set_ended_at(&name, None).await.unwrap();
+    // Another object, or one that changed since it was read, is not marked.
+    mark("another-uid", None, None).await.unwrap_err();
+    mark(&uid, Some(&version), None).await.unwrap_err();
+    let kept = cluster.delete_volume(&name, &uid, Some(&version)).await;
+    kept.unwrap_err();
+    assert_eq!(marks(cluster.volume(&name).await.unwrap()), marked);
+    mark(&uid, None, None).await.unwrap();
     assert_eq!(marks(cluster.volume(&name).await.unwrap()), None);
 
     let refused = ClusterError::Denied("no".to_string());
@@ -1118,4 +1131,59 @@ async fn the_fake_keeps_deleted_objects_for_a_while() {
     assert_eq!(cluster.pod(&name).await, Ok(None));
     assert!(cluster.secret(&name).await.unwrap().is_some());
     assert!(cluster.secret(&name).await.unwrap().is_none());
+}
+
+/// The cleanup as the app starts it. Two contexts of one cluster are one place,
+/// or the entry with the shorter limit would delete the other's workspaces.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn the_cleanup_visits_a_cluster_once() {
+    let server = MockServer::start().await;
+    let empty = json!({"kind": "List", "apiVersion": "v1", "metadata": {}, "items": []});
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty))
+        .mount(&server)
+        .await;
+    let dir = crate::test_temp_dir().unwrap();
+    let file = kubeconfig(dir.path(), &server.uri(), "{}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let second = "contexts:\n- {name: again, context: {cluster: dev, user: dev}}\n";
+    std::fs::write(&file, text.replace("contexts:\n", second)).unwrap();
+    let entry = |id: &str, context: &str, namespace: &str| {
+        json!({"id": id, "kind": "kubernetes", "kubernetes": {
+            "context": context, "namespace": namespace, "kubeconfig": file,
+        }})
+    };
+    let config: Config = serde_json::from_value(json!({"backends": [
+        entry("a", "dev", "one"),
+        entry("b", "again", "one"),
+        entry("c", "dev", "two"),
+        entry("d", "missing", "one"),
+        {"id": "e", "kind": "docker"},
+    ]}))
+    .unwrap();
+    let config = Arc::new(config);
+    let _env = Env::with(&[]);
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let _janitor = SandboxJanitor::start(move || Arc::clone(&config), storage);
+
+    let requests = async || {
+        let all = server.received_requests().await.unwrap();
+        let mut paths: Vec<_> = all.iter().map(|r| r.url.path().to_string()).collect();
+        paths.sort();
+        paths
+    };
+    let started = std::time::Instant::now();
+    while requests().await.len() < 4 {
+        assert!(started.elapsed() < HANG, "{:?}", requests().await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let expected = [
+        "/api/v1/namespaces/one/persistentvolumeclaims",
+        "/api/v1/namespaces/one/pods",
+        "/api/v1/namespaces/two/persistentvolumeclaims",
+        "/api/v1/namespaces/two/pods",
+    ];
+    assert_eq!(requests().await, expected);
 }

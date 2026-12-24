@@ -26,8 +26,10 @@ use crate::backend::hosted::object_name;
 
 const MANAGED_BY_LABEL: &str = "app.kubernetes.io/managed-by";
 const MANAGED_BY: &str = "codemason";
-const INSTALLATION_LABEL: &str = "codemason.dev/installation";
-const SESSION_ANNOTATION: &str = "codemason.dev/session-id";
+/// Which installation made an object.
+pub(super) const INSTALLATION_LABEL: &str = "codemason.dev/installation";
+/// The root session an object belongs to.
+pub(super) const SESSION_ANNOTATION: &str = "codemason.dev/session-id";
 const BACKEND_ANNOTATION: &str = "codemason.dev/backend-id";
 /// On the pod: the [`spec_hash`] it was made with.
 pub(super) const HASH_ANNOTATION: &str = "codemason.dev/spec-hash";

@@ -36,6 +36,7 @@ use tower_http::timeout::TimeoutLayer;
 use codemason_agent::{
     Config,
     agent::{self, AgentInfo},
+    backend::hosted::janitor::wake_janitor,
     event::{Event, EventBus},
     sanitize::redact_secrets,
     scheduled::JobEngine,
@@ -623,7 +624,10 @@ async fn archive_session(
 ) -> (StatusCode, Json<serde_json::Value>) {
     let storage = Arc::clone(&state.storage);
     match tokio::task::spawn_blocking(move || storage.archive_session(&id)).await {
-        Ok(Ok(())) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))),
+        Ok(Ok(())) => {
+            wake_janitor();
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true })))
+        }
         Ok(Err(e)) => internal_error_response("archive_session", e),
         Err(e) => internal_error_response("archive_session", e),
     }
@@ -745,6 +749,7 @@ async fn abort_session(
             let id2 = id.clone();
             match tokio::task::spawn_blocking(move || storage2.archive_session(&id2)).await {
                 Ok(Ok(())) => {
+                    wake_janitor();
                     state.event_bus.publish(Event::SessionAborted {
                         session_id: id.clone(),
                         reason: "user_requested".to_string(),

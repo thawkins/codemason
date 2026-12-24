@@ -17,6 +17,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
+use codemason_agent::backend::hosted::janitor::SandboxJanitor;
 use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
@@ -2461,6 +2462,8 @@ async fn serve(
     if autofix.is_none() {
         tracing::warn!("Auto-fix watcher not started: no async runtime for this front end");
     }
+    // The config the tools of a session read, so its sandboxes are found.
+    let (processor, sandbox_sessions) = (Arc::clone(&session_processor), Arc::clone(&storage));
     let state = codemason_server::routes::AppState {
         event_bus,
         config,
@@ -2484,6 +2487,8 @@ async fn serve(
     // Only now: the engine claims due jobs at once, and a claimed due time is
     // lost if the process then ends because the port is taken.
     let _job_engine_handle = job_engine.start();
+    let _sandbox_janitor =
+        SandboxJanitor::start(move || processor.load_config_cached(), sandbox_sessions);
     codemason_server::routes::serve_on(listener, state).await
 }
 
