@@ -1003,12 +1003,13 @@ pub(super) fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
     }
 }
 
-/// The Material role a card's marker is drawn in (R-42).
+/// The colour a card's marker is drawn in (R-42).
 ///
-/// A finished run's check is `tertiary`, a failed run's cross is `error`, and a
-/// cancelled or running run's mark is `on_surface_variant`: the theme's Material
-/// roles, not the legacy `success` and `error` colours. The badge beside a check
-/// has the success container, which no Material role has.
+/// A failed run's cross is `error` and a cancelled or running run's mark is
+/// `on_surface_variant`, the theme's Material roles. A finished run's check is
+/// the palette's `success` green, as the badge beside it has the success
+/// container: no Material role means success, and `tertiary` is pink in the light
+/// theme, which reads as an error.
 ///
 /// # Arguments
 ///
@@ -1018,7 +1019,7 @@ pub(super) fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
 pub fn marker_colour(outcome: Outcome, palette: &Palette) -> egui::Color32 {
     let m3 = &palette.m3;
     match outcome {
-        Outcome::Complete => rgb(m3.tertiary),
+        Outcome::Complete => palette.success,
         Outcome::Failed => rgb(m3.error),
         Outcome::Running | Outcome::Cancelled => rgb(m3.on_surface_variant),
     }

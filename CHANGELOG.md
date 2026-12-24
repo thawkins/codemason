@@ -194,8 +194,9 @@
   that a tracker does not take. Only `--json` showed it.
 - Research: a title, topic, search query or model name with two backslashes in a row
   keeps both when the item is read again.
-- GUI: a badge for something that went well, such as "complete", is green now.
-  It was pink in the light theme, which looked like an error.
+- GUI: a badge for something that went well, such as "complete", is green now, and
+  so is the check mark on a finished research card. Both were pink in the light
+  theme, which looked like an error.
 - Research: an HTML export has links to web pages, mail addresses and files beside it
   only. Of any other link the words stay. `bib` and `ris` say that a report has no list
   of sources, instead of writing an empty file.

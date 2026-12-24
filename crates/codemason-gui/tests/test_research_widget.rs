@@ -615,11 +615,11 @@ fn test_research_widget_card_actions_are_reachable_from_the_keyboard() {
     assert_eq!(*seen.lock().expect("slot"), Some(CardAction::BuildDeck));
 }
 
-/// R-42: a card's marker is drawn in the theme's Material roles - the check in
-/// `tertiary`, the cross in `error` - not the legacy `success` and `error`
-/// colours, on a light and a dark theme alike.
+/// R-42: a card's marker is drawn in the colour of its state on a light and a
+/// dark theme alike - the check in the `success` green of the badge beside it,
+/// the cross in the Material `error` role.
 #[test]
-fn test_research_widget_marker_uses_material_roles_in_light_and_dark() {
+fn test_research_widget_marker_uses_state_colours_in_light_and_dark() {
     use codemason_app_core::theme_tokens::ThemeCatalog;
     use codemason_gui::palette::{Palette, rgb};
     use codemason_gui::panels::research_widget::marker_colour;
@@ -629,7 +629,7 @@ fn test_research_widget_marker_uses_material_roles_in_light_and_dark() {
         let m3 = &palette.m3;
         assert_eq!(
             marker_colour(Outcome::Complete, &palette),
-            rgb(m3.tertiary),
+            palette.success,
             "{name}"
         );
         assert_eq!(
