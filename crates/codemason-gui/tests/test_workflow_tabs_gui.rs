@@ -204,6 +204,19 @@ impl Rig {
         self.step_until("everything is read", |app| {
             !app.workflow_editor_busy() && !app.workflow_pane.is_reading()
         });
+        // The line that says why `Run` is not available is above the other buttons,
+        // so a press misses them if it goes away meanwhile.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let looks_up = |rig: &Self| {
+            let mut lines = rig.harness.query_all_by_label_contains("Looking up");
+            lines.next().is_some()
+        };
+        while looks_up(self) {
+            assert!(Instant::now() < deadline, "never: the file is looked up");
+            std::thread::sleep(Duration::from_millis(5));
+            self.harness.step();
+        }
+        self.harness.run_steps(2);
     }
 
     fn press_with(&mut self, modifiers: Modifiers, key: Key) {
