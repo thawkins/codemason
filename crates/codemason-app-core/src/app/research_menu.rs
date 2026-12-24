@@ -1393,7 +1393,7 @@ impl ResearchRow {
 ///
 /// # Returns
 ///
-/// The rows, newest first; an empty list when the directory does not exist or
+/// The rows, newest first and then by name; an empty list when the directory does not exist or
 /// cannot be read, so the dialog says there is nothing rather than failing.
 #[must_use]
 pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
@@ -1469,8 +1469,11 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
     }
     // Newest first, as `/research list` sorts. Every timestamp is rendered by
     // the same RFC 3339 writer, so comparing them as text is comparing them in
-    // time.
-    rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    // time. The folder is read in the order of the disk, so ties go by name.
+    rows.sort_by(|a, b| {
+        let newest = b.modified_at.cmp(&a.modified_at);
+        newest.then_with(|| a.name.cmp(&b.name))
+    });
     rows
 }
 

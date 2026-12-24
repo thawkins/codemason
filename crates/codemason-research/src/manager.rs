@@ -422,7 +422,11 @@ impl ResearchManager {
             }
         }
         // Sort by modified descending (FR-004) - newest first.
-        items.sort_by_key(|a| std::cmp::Reverse(a.modified_at));
+        // The folder is read in the order of the disk, so ties go by name.
+        items.sort_by(|a, b| {
+            let newest = b.modified_at.cmp(&a.modified_at);
+            newest.then_with(|| a.name.as_str().cmp(b.name.as_str()))
+        });
         Ok(items)
     }
 

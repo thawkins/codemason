@@ -273,6 +273,8 @@
 
 ### Fixed
 
+- Research: items saved at the same moment are listed by name, in `/research list` and in
+  the app. Their order was that of the disk before.
 - Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of
   a new item, and no longer "it has already ended: ended".
 - Research: a tracker no longer lists an item as removed because a page announces its end

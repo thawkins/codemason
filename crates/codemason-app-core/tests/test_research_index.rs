@@ -343,6 +343,23 @@ fn test_research_index_accepts_leading_blank_lines() {
     assert_eq!(rows[0].title, "Leading blank");
 }
 
+/// Items of the same time are listed by name, not in the order of the disk.
+#[test]
+fn test_research_index_lists_items_of_the_same_time_by_name() {
+    let scratch = Scratch::new("same-time");
+    let names: Vec<String> = ('a'..='p').map(|letter| format!("item-{letter}")).collect();
+    for name in names.iter().rev() {
+        let modified = "2025-02-14T09:00:00Z";
+        scratch.item(name, "RESEARCH-2025-02-14.md", name, "complete", modified);
+    }
+    let mut rows = scratch.rows();
+    let listed: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
+    assert_eq!(listed, names);
+    search_and_sort(&mut rows, "", ResearchSort::Updated, false);
+    let sorted: Vec<String> = rows.into_iter().map(|row| row.name).collect();
+    assert_eq!(sorted, names);
+}
+
 /// R-35: the search keeps rows matching name, title, topic or status, ignoring
 /// case, and each column sorts both ways.
 #[test]
