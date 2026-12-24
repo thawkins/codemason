@@ -35,6 +35,7 @@ pub mod container;
 pub mod detection;
 pub mod registry;
 pub mod remote;
+pub mod sandbox;
 pub mod secrets;
 
 pub use container::{CONTAINER_WORKSPACE, ContainerBackend};
@@ -49,6 +50,7 @@ pub use remote::{
     parse_remote_update, relay_turn, remember_remote_session, remote_backend_config,
     split_sse_frames, validate_remote_backend,
 };
+pub use sandbox::{Sandbox, SandboxCommand, SandboxOutput, execute_in_sandbox};
 pub use secrets::{
     MapSecretResolver, ResolvedSecret, SecretResolver, StorageSecretResolver, container_env_args,
     container_env_vars, credential_names, resolve_descriptor_secrets,

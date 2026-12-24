@@ -1003,3 +1003,6 @@ mod test_workflow_render;
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
+
+#[path = "test_sandbox_dispatch.rs"]
+mod test_sandbox_dispatch;
