@@ -21,6 +21,11 @@
 //! Dependencies: `egui`, `codemason-app-core` for the prompt and the sidebar,
 //! and the record of [`keyboard_owner`].
 
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub) because the module is not public, so keep pub(crate)
+// and silence the opposing lint.
+#![allow(clippy::redundant_pub_crate)]
+
 use codemason_app_core::app::App;
 use codemason_app_core::sessions_sidebar_state;
 use egui::{Event, Id, Key, Response};
@@ -101,7 +106,7 @@ fn held_id() -> Id {
 }
 
 /// Said to a screen reader while what is typed goes nowhere.
-pub const HELD: &str = "The transcript is in front. Go to the prompt or back to the workflow.";
+const HELD: &str = "The transcript is in front. Go to the prompt or back to the workflow.";
 
 /// The id of the whole tab, the home while nothing in it can be used.
 pub(in crate::panels) fn pane_id() -> Id {
@@ -127,7 +132,7 @@ pub(in crate::panels) fn takes_keyboard(ui: &egui::Ui, control: &Response) {
 ///
 /// * `ctx` - the frame's context.
 /// * `app` - the App with the two sides.
-pub fn request(ctx: &egui::Context, app: &mut App) {
+pub(crate) fn request(ctx: &egui::Context, app: &mut App) {
     ask(ctx, app, false);
 }
 
@@ -137,7 +142,7 @@ pub fn request(ctx: &egui::Context, app: &mut App) {
 ///
 /// * `ctx` - the frame's context.
 /// * `app` - the App with the two sides.
-pub fn take(ctx: &egui::Context, app: &mut App) {
+pub(crate) fn take(ctx: &egui::Context, app: &mut App) {
     ask(ctx, app, true);
 }
 
@@ -147,7 +152,7 @@ pub fn take(ctx: &egui::Context, app: &mut App) {
 ///
 /// * `ctx` - the frame's context.
 /// * `app` - the App with the prompt.
-pub fn give_up(ctx: &egui::Context, app: &mut App) {
+pub(crate) fn give_up(ctx: &egui::Context, app: &mut App) {
     if in_sidebar(app) {
         sessions_sidebar_state::unfocus(app);
     }
@@ -168,7 +173,7 @@ pub fn give_up(ctx: &egui::Context, app: &mut App) {
 /// * `ctx` - the frame's context.
 /// * `app` - the App with the prompt.
 /// * `is_covered` - whether the tab can no longer be seen.
-pub fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: bool) {
+pub(crate) fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: bool) {
     let is_held = ctx.data(|d| d.get_temp::<Held>(held_slot())).is_some();
     if !is_held && last_owner(ctx).is_none() {
         give_up(ctx, app);
@@ -189,7 +194,7 @@ pub fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: boo
 ///
 /// * `ui` - the ui of the window.
 /// * `app` - the App with the prompt.
-pub fn hold(ui: &egui::Ui, app: &App) {
+pub(crate) fn hold(ui: &egui::Ui, app: &App) {
     let ctx = ui.ctx();
     let Some(mut held) = ctx.data(|d| d.get_temp::<Held>(held_slot())) else {
         return;
@@ -420,7 +425,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
 ///
 /// * `ctx` - the frame's context.
 #[must_use]
-pub fn waits_for_keyboard(ctx: &egui::Context) -> bool {
+pub(crate) fn waits_for_keyboard(ctx: &egui::Context) -> bool {
     let is_held = ctx.data(|d| d.get_temp::<Held>(held_slot())).is_some();
     is_held || last_owner(ctx).is_some_and(|owner| owner.covered.is_some())
 }

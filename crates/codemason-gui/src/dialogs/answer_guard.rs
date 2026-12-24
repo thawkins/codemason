@@ -60,7 +60,11 @@ pub(super) fn draw(ctx: &egui::Context, slot: Id, question: u64) -> Guard {
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-pub fn is_multiple_click(ctx: &egui::Context) -> bool {
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub) because the module is not public, so keep pub(crate)
+// and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn is_multiple_click(ctx: &egui::Context) -> bool {
     ctx.input(|i| {
         let button = egui::PointerButton::Primary;
         i.pointer.button_double_clicked(button) || i.pointer.button_triple_clicked(button)

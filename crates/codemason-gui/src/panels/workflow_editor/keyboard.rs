@@ -3,6 +3,11 @@
 //! They act only while the editor has the keyboard, which
 //! [`crate::panels::workflow_tab::keyboard`] decides.
 
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub) because the module is not public, so keep pub(crate)
+// and silence the opposing lint.
+#![allow(clippy::redundant_pub_crate)]
+
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use egui::{Event, Id, Key, Modifiers};
@@ -59,7 +64,7 @@ fn waiting_slot() -> Id {
 ///
 /// * `ctx` - the frame's context.
 #[must_use]
-pub fn has_waiting_input(ctx: &egui::Context) -> bool {
+pub(crate) fn has_waiting_input(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Waiting>(waiting_slot()))
         .is_some()
 }
@@ -69,7 +74,7 @@ pub fn has_waiting_input(ctx: &egui::Context) -> bool {
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-pub fn drop_waiting_input(ctx: &egui::Context) {
+pub(crate) fn drop_waiting_input(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Waiting>(waiting_slot()));
 }
 
@@ -112,7 +117,7 @@ pub(super) fn home(app: &App) -> Home {
 ///
 /// * `ctx` - the frame's context.
 /// * `app` - the App with the editor.
-pub fn take_pane_keys(ctx: &egui::Context, app: &App) {
+pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
     // The pane may not have been drawn since.
     ctx.data_mut(|d| d.remove::<Vec<Command>>(commands_slot()));
     let is_covered = is_covered(ctx, app);
