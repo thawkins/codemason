@@ -70,7 +70,7 @@ fn entry(id: &str, address: Option<&str>, days: u32, minutes: u32) -> Value {
 async fn run(entries: Vec<Value>, storage: &Arc<Storage>, clusters: Clusters, minutes: u64) {
     let config: Config = serde_json::from_value(json!({"backends": entries})).unwrap();
     let config = Arc::new(config);
-    let read = move || Arc::clone(&config);
+    let read = move || Ok(Arc::clone(&config));
     let _janitor = SandboxJanitor::start_with(read, Arc::clone(storage), Arc::new(clusters));
     tokio::time::sleep(Duration::from_mins(minutes)).await;
 }

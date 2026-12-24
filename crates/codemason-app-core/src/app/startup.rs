@@ -344,7 +344,7 @@ impl super::App {
         self.job_engine_handle = Some(self.job_engine.start());
         let processor = Arc::clone(&self.session_processor);
         self.sandbox_janitor = Some(SandboxJanitor::start(
-            move || processor.load_config_cached(),
+            move || processor.load_config_in_force(),
             Arc::clone(&self.storage),
         ));
 

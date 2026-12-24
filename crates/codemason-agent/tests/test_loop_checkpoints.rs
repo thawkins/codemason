@@ -729,6 +729,7 @@ fn install_rewrite_to_rm_hook(processor: &SessionProcessor) {
         config: Arc::new(config),
         file_mtimes: Vec::new(),
         env_overrides_present: false,
+        load_error: None,
     });
 }
 

@@ -2488,7 +2488,7 @@ async fn serve(
     // lost if the process then ends because the port is taken.
     let _job_engine_handle = job_engine.start();
     let _sandbox_janitor =
-        SandboxJanitor::start(move || processor.load_config_cached(), sandbox_sessions);
+        SandboxJanitor::start(move || processor.load_config_in_force(), sandbox_sessions);
     codemason_server::routes::serve_on(listener, state).await
 }
 

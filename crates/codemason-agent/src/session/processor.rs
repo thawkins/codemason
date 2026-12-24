@@ -1001,6 +1001,8 @@ pub struct CachedConfig {
     pub file_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     /// Whether env-var overrides were present when this entry was built.
     pub env_overrides_present: bool,
+    /// Why loading failed; [`Self::config`] is then only the user-global config.
+    pub load_error: Option<String>,
 }
 
 /// Serializes the loop-state map transitions.
@@ -2574,6 +2576,38 @@ impl SessionProcessor {
     /// Returns the config wrapped in `Arc` so it can be cloned cheaply into
     /// the per-turn `TurnClient` and per-tool-call [`ToolContext`]s.
     pub fn load_config_cached(&self) -> Arc<codemason_config::Config> {
+        self.read_config().0
+    }
+
+    /// [`Self::load_config_cached`] without its fallback: the config that is in
+    /// force, for a caller that must not act on another one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error while a config file cannot be loaded, and while the file
+    /// that `CODEMASON_CONFIG` names is missing.
+    pub fn load_config_in_force(&self) -> anyhow::Result<Arc<codemason_config::Config>> {
+        let (config, load_error) = self.read_config();
+        if let Some(error) = load_error {
+            anyhow::bail!(error);
+        }
+        // Loading skips a file that is not there, for example while it is being
+        // replaced.
+        if let Some(named) = std::env::var_os("CODEMASON_CONFIG")
+            && !named.to_string_lossy().trim().is_empty()
+            && !config.config_paths.contains(&PathBuf::from(&named))
+        {
+            anyhow::bail!(
+                "`{}`, which CODEMASON_CONFIG names, was not found",
+                PathBuf::from(named).display()
+            );
+        }
+        Ok(config)
+    }
+
+    /// The config from the cache or the disk, and why it is only the fallback if
+    /// it is.
+    fn read_config(&self) -> (Arc<codemason_config::Config>, Option<String>) {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
             || std::env::var_os("CODEMASON_CONFIG_CONTENT").is_some();
@@ -2590,20 +2624,20 @@ impl SessionProcessor {
                     std::fs::metadata(path).and_then(|m| m.modified()).ok() == *mtime
                 })
             {
-                return cached.config.clone();
+                return (Arc::clone(&cached.config), cached.load_error.clone());
             }
         }
         // Cache miss (or invalid): reload from disk. A broken project
         // codemason.json must not drop the user's global deny rules and hooks,
         // so the fallback is the user-global config alone rather than defaults.
-        let cfg = match codemason_config::Config::load() {
-            Ok(cfg) => cfg,
+        let (cfg, load_error) = match codemason_config::Config::load() {
+            Ok(cfg) => (cfg, None),
             Err(e) => {
                 tracing::warn!(
                     error = %e,
                     "config load failed; using user-global config only"
                 );
-                fallback_global_config()
+                (fallback_global_config(), Some(format!("{e:#}")))
             }
         };
         // Record every candidate config path, including the ones that did not
@@ -2636,8 +2670,9 @@ impl SessionProcessor {
             config: Arc::clone(&arc),
             file_mtimes,
             env_overrides_present,
+            load_error: load_error.clone(),
         });
-        arc
+        (arc, load_error)
     }
 
     /// The code index for the project that contains `working_dir`

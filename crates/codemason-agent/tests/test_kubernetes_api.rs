@@ -457,7 +457,7 @@ async fn a_failing_proxy_is_not_shown() {
                 assert!(matches!(run, ClusterError::NotStarted(_)), "{run:?}");
             }
             assert!(read.to_string().contains(reason), "{read}");
-            let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+            let log = log.text();
             assert!(log.contains("kube_client"), "kube's log is captured: {log}");
             // The app's log filter leaves this out; `test_log_filter.rs` in
             // `codemason-app-core` tests that.
@@ -642,7 +642,13 @@ async fn a_refused_secret_does_not_show_its_values() {
 
 /// Log output, collected in memory.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
 
 impl std::io::Write for Log {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -696,7 +702,7 @@ async fn secret_values_are_not_logged() {
             !error.contains(TOKEN) && !error.contains(encoded),
             "{error}"
         );
-        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let log = log.text();
         assert!(log.contains("kube_client"), "kube's log is captured: {log}");
         assert!(!log.contains(TOKEN) && !log.contains(encoded), "{log}");
     }
@@ -1165,7 +1171,7 @@ async fn the_cleanup_visits_a_cluster_once() {
     let config = Arc::new(config);
     let _env = Env::with(&[]);
     let storage = Arc::new(Storage::open_in_memory().unwrap());
-    let _janitor = SandboxJanitor::start(move || Arc::clone(&config), storage);
+    let _janitor = SandboxJanitor::start(move || Ok(Arc::clone(&config)), storage);
 
     let requests = async || {
         let all = server.received_requests().await.unwrap();

@@ -4,6 +4,9 @@
 //! These rules delete users' files for good, so most tests state what must
 //! *not* happen.
 
+#[path = "support/processor_fixture.rs"]
+mod processor_fixture;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,8 +24,11 @@ use codemason_agent::backend::hosted::{
     HostedSandbox, LoginRefused, SandboxChanged, SandboxHost, SandboxState,
 };
 use codemason_agent::event::EventBus;
+use codemason_agent::permission::PermissionChecker;
+use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
+use codemason_agent::tool::ToolRegistry;
 use codemason_config::{BackendConfig, Config};
 use parking_lot::Mutex;
 use serde_json::json;
@@ -588,7 +594,7 @@ fn start(
     let live = Arc::new(Mutex::new(config));
     let read = Arc::clone(&live);
     let janitor = SandboxJanitor::start_with(
-        move || Arc::clone(&read.lock()),
+        move || Ok(Arc::clone(&read.lock())),
         Arc::clone(storage),
         Arc::clone(hosts) as Arc<dyn HostSource>,
     );
@@ -792,4 +798,70 @@ async fn archiving_and_deleting_wake_the_janitor() {
     }
     let next = seen.recv().await.unwrap();
     assert_eq!((next - last).as_secs(), 300, "by itself");
+}
+
+/// The global config keeps nothing and the override file keeps 7 days. While that
+/// file cannot be used, a pass must not go by the global one.
+#[tokio::test(start_paused = true)]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn no_pass_runs_while_the_override_file_is_unusable() {
+    let entry = |keep: u32| {
+        let kubernetes = json!({"context": "c", "namespace": "n", "keep_workspace_days": keep});
+        let entry =
+            json!({"id": "a", "kind": "kubernetes", "url": "one", "kubernetes": kubernetes});
+        json!({"backends": [entry]}).to_string()
+    };
+    let dir = crate::test_temp_dir().unwrap();
+    let global = dir.path().join("codemason");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::write(global.join("codemason.json"), entry(0)).unwrap();
+    let file = dir.path().join("override.json");
+    let _env = crate::test_kubernetes_api::Env::with(&[
+        ("XDG_CONFIG_HOME", Some(dir.path().as_os_str())),
+        ("CODEMASON_CONFIG", Some(file.as_os_str())),
+        ("CODEMASON_CONFIG_CONTENT", None),
+    ]);
+
+    let storage = storage();
+    let bus = Arc::new(EventBus::new(16));
+    let processor = processor_fixture::processor(
+        Arc::new(SessionManager::new(Arc::clone(&storage), Arc::clone(&bus))),
+        Arc::new(ProviderRegistry::new()),
+        Arc::new(ToolRegistry::new()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        bus,
+        None,
+    );
+    let host = Arc::new(Recorder::with(vec![ended_in(&storage)]));
+    let hosts = Arc::new(Hosts {
+        places: HashMap::from([("a".to_string(), Arc::clone(&host))]),
+        ..Hosts::default()
+    });
+    let log = crate::test_kubernetes_api::Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+    std::fs::write(&file, "{ broken").unwrap();
+    let _janitor = SandboxJanitor::start_with(
+        move || processor.load_config_in_force(),
+        Arc::clone(&storage),
+        Arc::clone(&hosts) as Arc<dyn HostSource>,
+    );
+    let warnings = || log.text().matches("sandboxes are not cleaned up").count();
+    minutes(11).await;
+    assert_eq!(host.changes(), [""; 0], "broken");
+    assert_eq!(warnings(), 1, "{}", log.text());
+    std::fs::remove_file(&file).unwrap();
+    minutes(6).await;
+    assert_eq!(host.changes(), [""; 0], "missing");
+    assert_eq!(warnings(), 1, "{}", log.text());
+
+    std::fs::write(&file, entry(7)).unwrap();
+    minutes(6).await;
+    assert_eq!(host.changes(), ["stop sb-gone", "mark sb-gone"]);
+    std::fs::write(&file, "{ broken").unwrap();
+    minutes(6).await;
+    assert_eq!(warnings(), 2, "{}", log.text());
 }

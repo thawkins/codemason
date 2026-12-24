@@ -262,9 +262,11 @@ impl Drop for SandboxJanitor {
 
 impl SandboxJanitor {
     /// Starts the loop with a pass. `config` is called before every pass, so a
-    /// changed entry counts at the next one. Needs a `tokio` runtime.
+    /// changed entry counts at the next one. While it fails there is no pass,
+    /// because another config may keep workspaces for a shorter time. Needs a
+    /// `tokio` runtime.
     pub fn start(
-        config: impl Fn() -> Arc<Config> + Send + Sync + 'static,
+        config: impl Fn() -> anyhow::Result<Arc<Config>> + Send + Sync + 'static,
         storage: Arc<Storage>,
     ) -> Self {
         let resolver = StorageSecretResolver::new(Arc::clone(&storage));
@@ -274,21 +276,41 @@ impl SandboxJanitor {
     /// [`Self::start`] with other hosts.
     #[doc(hidden)]
     pub fn start_with(
-        config: impl Fn() -> Arc<Config> + Send + Sync + 'static,
+        config: impl Fn() -> anyhow::Result<Arc<Config>> + Send + Sync + 'static,
         storage: Arc<Storage>,
         hosts: Arc<dyn HostSource>,
     ) -> Self {
         let config = Arc::new(config);
         let task = tokio::spawn(async move {
             let mut sites = HashMap::new();
+            let mut unread = false;
             loop {
                 let (read, source) = (Arc::clone(&config), Arc::clone(&hosts));
                 // Reads the config files, and those that name the hosts.
-                let plan =
-                    tokio::task::spawn_blocking(move || Plan::of(&read(), source.as_ref())).await;
+                let plan = tokio::task::spawn_blocking(move || {
+                    read().map(|config| Plan::of(&config, source.as_ref()))
+                })
+                .await
+                .map_err(anyhow::Error::from)
+                .flatten();
                 match plan {
-                    Ok(plan) => visit_all(&mut sites, plan, hosts.as_ref(), &storage).await,
-                    Err(error) => tracing::warn!(%error, "cannot tell which hosts to clean up"),
+                    Ok(plan) => {
+                        if std::mem::take(&mut unread) {
+                            tracing::info!(
+                                "the config can be read again; sandboxes are cleaned up"
+                            );
+                        }
+                        visit_all(&mut sites, plan, hosts.as_ref(), &storage).await;
+                    }
+                    Err(error) => {
+                        // Logged once, until it works again.
+                        if !std::mem::replace(&mut unread, true) {
+                            tracing::warn!(
+                                "sandboxes are not cleaned up while the config cannot be read: \
+                                 {error:#}"
+                            );
+                        }
+                    }
                 }
                 tokio::select! {
                     () = woken() => {}
