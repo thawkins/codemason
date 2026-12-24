@@ -63,8 +63,8 @@ adversarial quality review.
   output for the same pair.
 - **Open-access recovery** — for short scholarly sources, queries Unpaywall
   and Europe PMC for legal full-text copies.
-- **Seed sources** — start research from a URL, a local file (PDF, DOCX, ODT,
-  markdown, etc.), or an explicit topic string.
+- **Seed sources** — start research from a URL, a local file (PDF, plain
+  text or markdown), or an explicit topic string.
 - **Resumability** — the source vault and run manifest allow subsequent runs
   with the same name to skip already-completed gathering.
 
@@ -327,7 +327,8 @@ preserved on the replayed run. The same replay is available from the CLI
 **Turning a report into a tracker:** `/research update <name> --type track`
 makes a finished report the first edition of a tracker on the same topic. Add
 `--property <text>` (repeatable) to say what to watch, and `--no-review` to
-skip the pause that reviews it.
+skip the pause that reviews it. An item that is a tracker already keeps its
+list: the command updates it and says that `--property` is not used.
 
 ```text
 /research update rust-async --type track --property "stable release"
@@ -1483,8 +1484,8 @@ These flags control the performance and resilience of the gathering phases.
 | `--local-phase-timeout-secs N` | none | Wall-clock timeout for the entire local phase. Aborts if exceeded. |
 | `--search-max-retries N` | 2 | Retries per failed sub-query. `0` disables retries. |
 | `--search-retry-base-delay-ms N` | 200 | First retry delay in ms, doubled each retry (200, 400, 800...). |
-| `--max-search-calls N` | derived from `--depth` | Hard, run-scoped cap on total web-search calls, shared via `Arc` across every supervisor/competitive researcher and gather pass. A run-scoped query cache memoises identical sub-queries so parallel researchers reuse cached hits instead of re-issuing paid calls. |
-| `--max-web-results N` | derived from `--depth` (shallow 6 / standard 9 / deep 15) | Cap on the web-source budget. |
+| `--max-search-calls N` | none | Hard, run-scoped cap on total web-search calls, shared via `Arc` across every supervisor/competitive researcher and gather pass. A run-scoped query cache memoises identical sub-queries so parallel researchers reuse cached hits instead of re-issuing paid calls. |
+| `--max-web-results N` | shallow 6 / standard 9 / deep 15 | Pages a search with `--mode competitive`, and pages for a follow-up pass of the other reports (a gap or a chapter). It does not limit the main search of those reports; see [section 6](#6-depth-and-iterations). A comparison or tracker does not use it. |
 | `--max-queries N` | `research.max_queries` (20) | Cap on the number of search queries the topic-decomposition step may produce. The cap bounds the model request, the heuristic fallback, and the queries the gatherer actually searches. `0` means unbounded (still subject to the decomposer's hard upper bound of 20). |
 | `--max-concepts N` | `research.max_concepts` (5) | Output cap on the `## Concepts` list. Entries are ordered most-relevant-first before truncation. `0` means unbounded. |
 | `--max-findings N` | `research.max_findings` (20) | Output cap on the `## Findings` list. Entries are ordered most-relevant-first before truncation. `0` means unbounded. |
@@ -2182,14 +2183,20 @@ with underscores. `type` chooses the [type](#research-types).
   checked. The list it works from is in the `plan` event and in the item's
   `plan.json`.
 - A field that only a report takes is refused for the other types, and so is a
-  field that does not exist. A report ignores a field that does not exist.
+  field that does not exist, or a `depth` that does not exist. A report ignores a
+  field that does not exist, and runs an unknown `depth` as `standard`.
+- A line break or tab in `topic`, `brief` or `title` becomes a space before the run
+  starts. In every other text field it is refused. Other control characters are
+  refused in every field.
+- `"evaluate": false` counts for this run only. It is not recorded, so a later update
+  follows `research.evaluate.enabled` in `codemason.json`.
 
 **Response (202 Accepted)**, with a `Location` header for the events:
 
 ```json
 {
     "name": "databases",
-    "title": "Databases for a small web shop",
+    "title": "databases for a small web shop",
     "status": "accepted",
     "message": "Research run started. Connect to the location header for live events."
 }
@@ -2198,7 +2205,8 @@ with underscores. `type` chooses the [type](#research-types).
 **Error codes:**
 
 - `400 Bad Request` — an invalid name, no topic, an unknown type, a field that does
-  not fit the type (named in the answer), or a path outside the project
+  not fit the type or has a control character (named in the answer), or a path
+  outside the project
 - `404 Not Found` — an unknown collection
 - `409 Conflict` — the item already exists, or a run of it is in progress
 - `422 Unprocessable Entity` — a field of the wrong kind, such as a `max_age` that
@@ -2209,7 +2217,8 @@ with underscores. `type` chooses the [type](#research-types).
 
 A stream (SSE) of the run's events. Each is `event: research` with
 `{"kind": "...", "payload": {...}}`. The stream ends with `event: done` or
-`event: failed`. The events of `kind` `recipe` are what the app draws its card
+`event: failed`. A client that connects late first gets the last 1024 events, and
+always the `stages` and `plan` events. The events of `kind` `recipe` are what the app draws its card
 from. `payload.event` says which one it is:
 
 | `event` | Fields |
@@ -2277,6 +2286,13 @@ curl -s -X PUT http://localhost:9100/research/rust-async \
   -d '{"type":"track","properties":["stable release"]}'
 ```
 
+- An item that is a tracker already keeps its list, so `properties` for it is
+  refused.
+- `type` may also be the type the item has. That is a plain update.
+- Without a `type` the other fields of the body are ignored, except `properties`,
+  which is refused. So `{"depth": "deep"}` runs the recorded command as it is.
+- The update starts even when the client disconnects before the answer.
+
 The answer is that of `POST /research`, with the command that runs in
 `replayed_invocation`.
 
@@ -2284,12 +2300,13 @@ The answer is that of `POST /research`, with the command that runs in
 
 - `404 Not Found` — item not found
 - `400 Bad Request` — no recorded command, a body that cannot be read, or an item
-  that cannot become a tracker: it is a comparison, or its report is not finished
+  that cannot become a tracker: it is a comparison, or its report is not finished.
+  Also `properties` for an item that is a tracker already, or with a control character
 - `409 Conflict` — a run for this item is already in flight
 - `503 Service Unavailable` — a comparison or tracker, and the server has no model
 
 A report without saved web pages, or whose pages name nothing to track, is found
-out during the run: the stream then ends with `failed` and the reason, and the
+out during the run. The answer is still `202`; the stream then ends with `failed` and the reason, and the
 report stays as it was.
 
 ### GET /research/{name}/export
@@ -2313,7 +2330,7 @@ Delete a research item. Requires a confirmation token.
 **Query parameter:** `?confirm=delete-{name}`
 
 The examples below assume a server started with
-`codemason serve --addr 127.0.0.1:9100` (the default bind address is
+`cdmn serve --addr 127.0.0.1:9100` (the default bind address is
 `127.0.0.1:3000`).
 
 ```bash

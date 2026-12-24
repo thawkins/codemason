@@ -2307,7 +2307,7 @@ gets the earlier ones replayed, and the stream ends with `done` or `failed`).
 continues from its checkpoint with `research continue <name>`, without fetching
 again; Ctrl-C stops a CLI run the same way.
 `GET /research/<name>` supports `?full=true` to include `topic`, `queries`,
-`output_format`, `model`, `mode`, `summarization_model`, `evaluate`, and `brief` metadata.
+`output_format` and `model`.
 
 Over HTTP, `type`, `alternatives` and `properties` choose and steer the type, and
 `max_age` is `--age`:
@@ -2404,8 +2404,9 @@ Export a report as PDF, Word, HTML or citations (written to
 In the GUI, use the viewer's **Export** button or the List row menu's
 **Export as ...** entries.
 
-Re-run a research item on a schedule and get an alert when its findings
-change (runs while the app is open):
+Re-run a research item on a schedule and get an alert when something changed:
+the findings of a report, the values, alternatives or ranking of a comparison, or
+the items of a tracker, with its new newsletter (runs while the app is open):
 
 ```text
 /research schedule tokio-io weekly

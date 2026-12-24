@@ -35,11 +35,12 @@
   An item is only called removed when a page says so.
 - Research over HTTP: `POST /research` takes `type` (`report`, `compare` or `track`),
   `alternatives` and `properties`. A field that does not fit the type is refused with
-  400 and its name, and a comparison or tracker without a model with 503.
+  400 and its name, and so is a control character; a comparison or tracker without a
+  model gets 503.
   `PUT /research/{name}` with `{"type": "track"}` turns a finished report into a
   tracker. `GET /research/{name}/export?update=true` returns the newest newsletter.
   The list and an item show their `type`, and the event stream has a `plan` event
-  with the list a run works from.
+  with the list a run works from, which a client that connects late always gets.
 - Research: **Research > Create** is one short screen: the type (Report,
   Comparison or Tracker), the topic, the depth with what the run can cost, how
   old pages may be, and a few options such as the alternatives to compare. A
@@ -85,6 +86,8 @@
   the project's source vault has them and else from the texts saved with the
   report. The same run writes a newsletter with what changed since. Every edition links to the
   report. `--property` names what to watch and `--no-review` skips the review.
+  An item that is a tracker already keeps its list: the run says that `--property` is
+  not used, and `PUT /research/{name}` refuses `properties` with 400.
   A run that is stopped or fails leaves the report as it was, and files that
   something else changed meanwhile alone.
 - Research: schedules alert on what each type finds. A tracker's alert shows the
@@ -181,6 +184,12 @@
   quoted. A depth, tier, mode, format, model, site or collection with a space in it
   could add options, such as a file to read, to a later update of the item. An entry of
   `tags` or `sites` that holds commas is now several, as `--tag` and `--site` are.
+  Line breaks and tabs in the topic, brief or title are spaces from the first run on.
+  Before, only the update read them so.
+- Research over HTTP: a client that disconnects while an update or a continued run is
+  prepared no longer leaves the item in progress until the server restarts.
+- Research: a title or topic with two backslashes in a row keeps both when the item
+  is read again.
 - GUI: the menu of a row in **Research > List** stays inside a small window and scrolls.
   Its last entries, **Delete** among them, were below the window's edge.
 - Research: the viewer no longer acts on the item of the same name in the window's
