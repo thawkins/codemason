@@ -1,8 +1,8 @@
 //! TypeScript / JavaScript parser using tree-sitter.
 //!
 //! Handles `.ts`, `.tsx`, `.js`, `.jsx` via a shared
-//! [`TypeScriptParser`](crate::parser::typescript::TypeScriptParser) that is parameterised by
-//! [`TsVariant`](crate::parser::typescript::TsVariant).
+//! [`TypeScriptParser`] that is parameterised by
+//! [`TsVariant`].
 
 use super::{LanguageParser, ParsedFile};
 use crate::parser::ctx::symbol_at;

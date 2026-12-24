@@ -11,7 +11,7 @@
 //!
 //! The transport and stream decoder live in [`crate::backend::remote`];
 //! this module owns detection and the bridge from a
-//! [`RemoteUpdate`](crate::backend::RemoteUpdate) onto the local bus.
+//! [`RemoteUpdate`] onto the local bus.
 
 use std::path::PathBuf;
 use std::sync::Arc;

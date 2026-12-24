@@ -1,18 +1,18 @@
 //! Shared helpers for tree-sitter language parsers.
 //!
 //! Provides:
-//! - [`build_qname`](crate::parser::util::build_qname) - build a qualified name from scope
+//! - [`build_qname`] - build a qualified name from scope
 //!   segments and a name, with a configurable separator (`"::"` or `"."`).
 //!   Previously this was copy-pasted as `build_qname` / `build_qualified` /
 //!   `build_qualified_name` across the parser files.
-//! - [`extend_scope`](crate::parser::util::extend_scope) - append a name to a scope chain
+//! - [`extend_scope`] - append a name to a scope chain
 //!   (10 parser files).
-//! - [`node_hash`](crate::parser::util::node_hash) - content hash of a tree-sitter node,
+//! - [`node_hash`] - content hash of a tree-sitter node,
 //!   routed through the single [`crate::scanner::hash_content`] implementation
 //!   (12 parser files).
-//! - [`field_text`](crate::parser::util::field_text) /
-//!   [`first_child_by_kind`](crate::parser::util::first_child_by_kind) /
-//!   [`find_child`](crate::parser::util::find_child) - small tree-walking accessors duplicated
+//! - [`field_text`] /
+//!   [`first_child_by_kind`] /
+//!   [`find_child`] - small tree-walking accessors duplicated
 //!   across the parsers.
 //! - `tree_sitter_parser!` - generates the uniform `create_parser()` +
 //!   `parse_tree()` pair used by most language parsers, eliminating a third
