@@ -14,7 +14,7 @@
 
 - Four pull requests: Tasks 1-6 (Kubernetes), 7-10 (cleanup and UI), 11-12 (LXC), 13-14 (Proxmox). Do not release the first without the second: nothing would remove workspaces.
 - Commit locally only. Push and open pull requests when the user asks.
-- New crates, exactly: `kube = { version = "5.3.0", default-features = false, features = ["client", "rustls-tls", "aws-lc-rs", "ws"] }` and `k8s-openapi = { version = "0.29.0", default-features = false, features = ["std", "earliest"] }`. Declare them in the workspace, use them in `codemason-agent` only, and commit `Cargo.lock` with the manifests. LXC and Proxmox add no crate.
+- New crates, exactly: `kube = { version = "5.3.0", default-features = false, features = ["client", "rustls-tls", "aws-lc-rs", "ws", "http-proxy"] }` and `k8s-openapi = { version = "0.29.0", default-features = false, features = ["std", "earliest"] }`. Declare them in the workspace, use them in `codemason-agent` only, and commit `Cargo.lock` with the manifests. LXC and Proxmox add no crate.
 - Defaults: `workspace_size` `10Gi`, `cpu` `1`, `memory` `2Gi`, `idle_timeout_minutes` 60 (minimum 10), `keep_workspace_days` 7, provisioning limit 300 s, failure replay 60 s, cleanup every 5 min. They are the same for all three backends.
 - Labels: `app.kubernetes.io/managed-by=codemason`, `codemason.dev/installation=<id>`. Annotations: `codemason.dev/session-id`, `codemason.dev/backend-id`, `codemason.dev/spec-hash`, `codemason.dev/ended-at`.
 - Never fall back to the host. Never put a credential value, session title, folder path or user name in an object other than the Secret's values.
@@ -371,6 +371,35 @@ ConnectionDescriptor::Kubernetes { context: String, namespace: String, image: Op
 
 ---
 
+### Task 6b: Proxies and the cluster's reasons
+
+Added on 2026-12-24 after the user's review of Tasks 1-6.
+
+**Files:**
+- Modify: `Cargo.toml`, `Cargo.lock`, `crates/codemason-agent/src/backend/kubernetes/{api.rs, errors.rs, fake.rs, mod.rs, start.rs}`
+- Test: `crates/codemason-agent/tests/{test_kubernetes_api.rs, test_kubernetes_backend.rs, test_kubernetes_live.rs}`
+
+**Interfaces - produces:** `ClusterApi::pod_events(&self, pod: &str, uid: &str) -> Result<Vec<PodEvent>, ClusterError>` with `pub struct PodEvent { pub warning: bool, pub reason: String, pub message: String, pub last_seen: Option<DateTime<Utc>> }`; `missing_permissions` also checks `list events`.
+
+- [ ] **Step 1: Write the failing tests**
+
+| Test | Asserts |
+| --- | --- |
+| `a_proxy_is_used` | A local listener as `HTTPS_PROXY` and as `proxy-url` receives the `CONNECT` for the cluster's host |
+| `no_proxy_connects_directly` | With `NO_PROXY` covering the cluster, the proxy receives nothing |
+| `another_kind_of_proxy_is_unsupported` | `socks5://user:s3cr3t@host`: `check_config` says that only HTTP proxies work; no part of the address is shown |
+| `a_failed_start_gives_the_clusters_event` | At the limit, the error has the newest warning (`FailedAttachVolume`, `FailedScheduling`) of this pod's UID, before the pod is deleted |
+| `events_that_cannot_be_read_change_nothing` | `Denied` or a timeout: same error as today, pod still deleted |
+| `a_refused_look_is_not_shared` | Expired login, ended pod, five parallel calls: the pod is replaced in `prepare`, all permits free |
+| `a_brief_error_does_not_end_a_start` | `Unreachable`, `Timeout`, `Unclear`, `Busy` once at each read of `start_pod` and in `wait_until_gone`: the start succeeds |
+
+- [ ] **Step 2: Run them; expect failure.**
+- [ ] **Step 3: Implement.** Reading events takes at most 5 s, and event messages are treated as text from outside: one line, at most 300 characters, no credential value.
+- [ ] **Step 4: Run them; expect success.** Live: a pod that asks for more CPU than the node has fails with `Insufficient cpu`.
+- [ ] **Step 5: Commit** `feat(backend): support proxies and give the cluster's reason for a failed start`
+
+---
+
 ## Pull request 2: cleanup and the dialog
 
 Nothing in this pull request may name Kubernetes outside `backend/kubernetes/`, except the list of hosts.
@@ -413,7 +442,7 @@ impl Storage { pub fn session_presence(&self, ids: &[String]) -> Result<HashMap<
 
 pub enum SandboxUse { Open, Archived, Ended { delete_after: DateTime<Utc> }, OtherInstallation }
 pub struct SandboxRow { pub sandbox: HostedSandbox, pub usage: SandboxUse }
-pub struct Owner<'a> { pub storage: &'a Arc<Storage>, pub installation: &'a str, pub keep: Duration }
+pub struct Owner<'a> { pub storage: &'a Arc<Storage>, pub installation: &'a str, pub keep: Duration, pub idle: Duration }
 pub async fn list_sandboxes(host: &dyn SandboxHost, owner: &Owner<'_>, now: DateTime<Utc>) -> anyhow::Result<Vec<SandboxRow>>;
 pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::Result<()>;
 pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::Result<()>;
@@ -433,6 +462,7 @@ pub fn wake_janitor();
 | `an_unreadable_database_deletes_nothing` | `cleanup_pass` is `Err`; no stop or delete call |
 | `another_installation_is_never_touched` | Running, stopped and old sandboxes of another id: no call names them; stop and delete refuse them |
 | `an_open_session_keeps_a_running_sandbox` | No change |
+| `a_sandbox_that_never_ran_is_stopped` | Open session, `Starting` or `Failed`, container older than `idle_timeout_minutes`: stopped, workspace kept. Younger: no change |
 | `an_archived_session_keeps_its_workspace` | Stopped; not deleted 400 days on |
 | `an_ended_session_is_marked_then_deleted` | First pass: stopped and marked. 6 days: kept. 7 days: deleted |
 | `keep_zero_deletes_at_once` | One pass |
@@ -450,7 +480,7 @@ On `FakeCluster`, in `test_kubernetes_backend.rs`:
 | `a_finished_pod_of_an_open_session_is_removed` | `cleanup_pass`: pod deleted, volume kept |
 
 - [ ] **Step 2: Run them; expect compile failure.**
-- [ ] **Step 3: Implement** spec 7.7. A Kubernetes pass uses one `list` for pods and one for volumes. For an open session, `cleanup_pass` calls `stop` only when `state` is `Stopped` and `has_container` is true; a machine host reports `has_container: false` when stopped, so nothing is sent to it. Limit each host to 60 s per pass. Log each deletion at `info` with name and session id. A host that cannot be reached is logged once until it returns. With no hosted entry the loop makes no connection.
+- [ ] **Step 3: Implement** spec 7.7. A Kubernetes pass uses one `list` for pods and one for volumes. For an open session, `cleanup_pass` calls `stop` only when `has_container` is true and `state` is `Stopped`, or the container never ran and is older than `idle_timeout_minutes`; a machine host reports `has_container: false` when stopped, so nothing is sent to it. Limit each host to 60 s per pass. Log each deletion at `info` with name and session id. A host that cannot be reached is logged once until it returns. With no hosted entry the loop makes no connection.
 - [ ] **Step 4: Run the tests; expect success. Make a storage error read as `Missing`, see the first test fail, restore.**
 - [ ] **Step 5: Commit** `feat(backend): clean up the sandboxes of ended sessions`
 

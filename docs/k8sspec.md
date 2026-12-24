@@ -276,11 +276,13 @@ rules:
   - { apiGroups: [""], resources: [pods/exec], verbs: [get, create] }
   - { apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, create, patch, delete] }
   - { apiGroups: [""], resources: [secrets], verbs: [get, create] }
+  - { apiGroups: [""], resources: [events], verbs: [list] }
 ```
 
 `pods/exec` needs `create` from Kubernetes 1.35 on, where that check is on by
 default; `get` is for older clusters. When the dialog opens, codemason asks the
-cluster which of these it lacks and names each one.
+cluster which of these it lacks and names each one. `events` is only read to explain
+a start that fails. Without it everything works, with a less exact reason.
 
 ## 9. Security
 
@@ -297,6 +299,7 @@ cluster which of these it lacks and names each one.
 | Condition | Result |
 | --- | --- |
 | Cluster unreachable, login expired | The call fails with the reason; nothing runs on the host |
+| A proxy is set (`proxy-url`, `HTTPS_PROXY`) | It is used, except for the hosts in `NO_PROXY`. HTTP proxies only; another kind is reported as unsupported |
 | Kubeconfig or context missing | Backend is `unavailable`; the message names the file and context |
 | Image cannot be pulled, no room, quota reached | Fails with the cluster's reason, at once where the cluster reports a final state, else after 300 s |
 | Pod evicted or node lost | The next call starts a new pod on the same workspace |
@@ -314,8 +317,8 @@ cluster which of these it lacks and names each one.
 
 ## 12. Dependencies
 
-- `kube` 5.3.0, without default features, with `client`, `rustls-tls`, `aws-lc-rs`
-  and `ws`. Apache-2.0, released 2026-12-05, minimum Rust 1.95, which is this
+- `kube` 5.3.0, without default features, with `client`, `rustls-tls`, `aws-lc-rs`,
+  `ws` and `http-proxy`. Apache-2.0, released 2026-12-05, minimum Rust 1.95, which is this
   workspace's version. `aws-lc-rs` is the TLS provider the project already uses.
 - `k8s-openapi` 0.29.0 with `earliest` (the Kubernetes 1.33 API). Apache-2.0.
 - LXC and Proxmox add no crate. LXC needs the `incus` program, Proxmox the `ssh` and
@@ -349,6 +352,8 @@ Made by the user on 2026-12-24:
 - LXC containers are managed by Incus.
 - The user's computer can reach containers on the Proxmox network by SSH, so commands
   go over SSH into the container and codemason needs no login on the node.
+- HTTP proxies are supported.
+- codemason may read the namespace's events, to say why a sandbox does not start.
 
 ## 15. The `lxc` backend
 
