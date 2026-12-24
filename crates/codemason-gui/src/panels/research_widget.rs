@@ -49,6 +49,9 @@
 //!   options and final totals included - so the card never hides a fact: it
 //!   only stops repeating it above the fold.
 //!
+//! A run that reports its stages (`ResearchProgress::recipe`) has the card of
+//! [`super::research_steps`] in the same frame, over the same log.
+//!
 //! A `/research deck` run draws the same card over its fixed stage list
 //! ([`DeckTracker`]), so one run is one shape whichever command started it.
 //!
@@ -64,11 +67,15 @@ use std::time::Instant;
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::deck_progress::{DeckStepStatus, DeckTracker};
 use codemason_app_core::research_progress::{
-    ResearchProgress, SessionPhase, StepStatus, is_table_row,
+    ResearchKind, ResearchProgress, SessionPhase, StepStatus, is_table_row,
 };
 use egui::{RichText, Role, Sense, WidgetInfo};
 use egui_commonmark::CommonMarkCache;
 
+pub use super::research_steps::{
+    ANSWER_WORD, OPEN_COMPARISON_LABEL, OPEN_NEWSLETTER_LABEL, SCHEDULE_LABEL, STOPPED_WORD,
+    now_line, step_line,
+};
 use crate::dialogs::research_review::clock_text;
 use crate::icons::{Icon, icon_label};
 use crate::material::badge::{BadgeTone, badge};
@@ -142,7 +149,7 @@ pub const COPY_ERROR_LABEL: &str = "Copy error";
 pub const STARTING: &str = "Starting";
 
 /// Size of the header's marker, in points.
-const MARKER: f32 = 16.0;
+pub(super) const MARKER: f32 = 16.0;
 
 /// Tallest the opened log may grow before it scrolls, in points.
 const LOG_MAX_HEIGHT: f32 = 160.0;
@@ -189,6 +196,12 @@ pub enum CardAction {
     ReviewList,
     /// Open the finished run's report in the viewer (R-31).
     OpenReport,
+    /// Open the finished comparison.
+    OpenComparison,
+    /// Open the newsletter that the finished run of a tracker wrote.
+    OpenNewsletter,
+    /// Open the form that runs the tracker on a schedule.
+    Schedule,
     /// Build a diff deck for the finished run's item (R-31).
     BuildDeck,
     /// Open the run's item folder in the system file manager (R-31).
@@ -544,14 +557,14 @@ pub fn progress_line(progress: &ResearchProgress, now: Instant) -> String {
 /// and press it with `Enter` or `Space`, and is registered with
 /// [`crate::panels::keyboard_owner`] so that `Enter` presses it instead of
 /// also sending the prompt's draft.
-fn card_button(ui: &mut egui::Ui, palette: &Palette, label: &str) -> bool {
+pub(super) fn card_button(ui: &mut egui::Ui, palette: &Palette, label: &str) -> bool {
     let button = focusable_small_button(ui, palette, label, None);
     crate::panels::keyboard_owner::register(ui.ctx(), button.id);
     button.clicked()
 }
 
 /// The suffix that makes a count read as English.
-fn plural(count: usize) -> &'static str {
+pub(super) fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
@@ -673,18 +686,51 @@ pub fn run_ui(
     markdown: &mut CommonMarkCache,
     root: &Path,
 ) -> Option<CardAction> {
+    run_ui_at(
+        ui,
+        palette,
+        progress,
+        review,
+        markdown,
+        root,
+        Instant::now(),
+    )
+}
+
+/// [`run_ui`] as it is at `now`.
+#[doc(hidden)]
+pub fn run_ui_at(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    progress: &ResearchProgress,
+    review: Option<&PendingReview>,
+    markdown: &mut CommonMarkCache,
+    root: &Path,
+    now: Instant,
+) -> Option<CardAction> {
     let outcome = outcome(progress);
     let mut stop = false;
     let mut action = None;
     let frame = card_frame(CardKind::Filled, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = space::SM;
+        if let (Some(recipe), None) = (&progress.recipe, &progress.deck) {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            action =
+                super::research_steps::body(ui, palette, progress, recipe, outcome, review, now);
+            review_row(ui, palette, outcome, review, now, &mut action);
+            let lines = progress.steps.len() + progress.notes.len();
+            log(ui, palette, &progress.name, lines, "log line", |ui| {
+                show_record(ui, palette, markdown, root, &record(progress));
+            });
+            return;
+        }
         stop = header(ui, palette, progress, outcome, review.is_some());
         if outcome == Outcome::Running && progress.deck.is_none() {
             line(
                 ui,
                 palette,
-                &progress_line(progress, Instant::now()),
+                &progress_line(progress, now),
                 text_size::SMALL,
                 rgb(palette.m3.on_surface_variant),
                 Weight::Regular,
@@ -707,23 +753,7 @@ pub fn run_ui(
             None => research_body(ui, palette, progress, outcome, markdown, root),
         }
         action = next_steps(ui, palette, progress, outcome);
-        if let Some(review) = review
-            && outcome == Outcome::Running
-        {
-            ui.horizontal(|ui| {
-                if card_button(ui, palette, REVIEW_LIST_LABEL) {
-                    action = Some(CardAction::ReviewList);
-                }
-                line(
-                    ui,
-                    palette,
-                    &clock_text(review, Instant::now()),
-                    text_size::SMALL,
-                    rgb(palette.m3.on_surface_variant),
-                    Weight::Regular,
-                );
-            });
-        }
+        review_row(ui, palette, outcome, review, now, &mut action);
     });
     let response = ui.interact(
         frame.response.rect,
@@ -733,6 +763,34 @@ pub fn run_ui(
     let name = headline(progress);
     response.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
     if stop { Some(CardAction::Stop) } else { action }
+}
+
+/// While the run waits for its list to be checked: the button that opens the
+/// list, and the time that is left.
+fn review_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    outcome: Outcome,
+    review: Option<&PendingReview>,
+    now: Instant,
+    action: &mut Option<CardAction>,
+) {
+    let Some(review) = review.filter(|_| outcome == Outcome::Running) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        if card_button(ui, palette, REVIEW_LIST_LABEL) {
+            *action = Some(CardAction::ReviewList);
+        }
+        line(
+            ui,
+            palette,
+            &clock_text(review, now),
+            text_size::SMALL,
+            rgb(palette.m3.on_surface_variant),
+            Weight::Regular,
+        );
+    });
 }
 
 /// The failed run's error, in full: a deck run's failure reason, or the detail
@@ -768,13 +826,18 @@ pub fn can_retry(progress: &ResearchProgress) -> bool {
 }
 
 /// Whether a stopped or failed card can continue its item (R-55): only a run
-/// that works on an item (create, continue, update) left one to continue.
+/// that works on an item (create, continue, update) left one to continue, and
+/// only a report picks up where it stopped.
 ///
 /// # Arguments
 ///
 /// * `progress` - the card's run.
 #[must_use]
 pub fn can_continue(progress: &ResearchProgress) -> bool {
+    match progress.kind {
+        ResearchKind::Report => {}
+        ResearchKind::Compare | ResearchKind::Track => return false,
+    }
     progress.invocation.as_deref().is_some_and(|line| {
         let line = line.trim_start();
         [
@@ -851,8 +914,12 @@ fn next_steps(
 ///
 /// # Returns
 ///
-/// `Codemason Research Tool: <name>` for the run.
+/// `Codemason Research Tool: <name>` for the run, or its type and name when it
+/// reports its stages.
 fn headline(progress: &ResearchProgress) -> String {
+    if progress.recipe.is_some() && progress.deck.is_none() {
+        return super::research_steps::heading(progress);
+    }
     format!("{TOOL_LABEL} {}", progress.name)
 }
 
@@ -904,7 +971,7 @@ fn header(
 }
 
 /// The turning marker while a run is going, and the mark it ended on.
-fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
+pub(super) fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
     match outcome {
         Outcome::Running => {
             circular_progress_sized(ui, palette, MARKER, RUNNING_LABEL);

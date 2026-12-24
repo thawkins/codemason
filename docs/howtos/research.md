@@ -1128,8 +1128,7 @@ starts, fetches still in flight are dropped, and the run continues to
 analysis/synthesis with the sources captured so far. Each fetch is also
 capped on its own by `--fetch-timeout-secs` (default 30 s).
 
-The GUI status bar shows a live `web:M:SS` countdown while the web phase is
-active, and a single quantified notice is added to the research progress message
+The run's card shows a live countdown while the web phase is active, and a single quantified notice is added to the research progress message
 when the deadline is reached, for example:
 
 ```text
@@ -1512,7 +1511,10 @@ formatting. Tables (including the references index) are preserved as rows.
 When a research session runs, the GUI shows progress in two places:
 
 1. **The run's own card**, in the transcript of the session that started it.
-   A `/research create`, `update`, `continue`, `cluster` or `deck` run draws a
+   Reports, comparisons and trackers have the card described under
+   "The card of a report, comparison or tracker" below. A `cluster` or `deck`
+   run, and a run that was refused before it started, has this older one: a
+   `/research create`, `update`, `continue`, `cluster` or `deck` run draws a
    Material card where it was asked for: a headline naming the run with a marker
    that turns while it works and a `Complete` / `Failed` badge once it stops, the
    topic, a rail of the phases it has reported (one node per phase, so ten
@@ -1546,18 +1548,60 @@ progress surface for a run: the card is where a run reports, so a run taking
 minutes no longer owns the line everything else shares. Only a command that
 never started a run - `/research list`, `/research help`, or a refusal for an
 invalid or already-running name - leaves a line there, because a refusal has no
-card to land on. The one status-bar element a run still owns is the web phase's
-`web:M:SS` countdown chip (see below), which exists for a reader who has
-scrolled away from the card.
+card to land on. The one status-bar element a run still owns is its
+`Research: ...` chip, which exists for a reader who has scrolled away from the
+card; a click on it goes there.
 
 Research runs in the background; you can continue typing or start other
 work while it gathers.
 
+### The card of a report, comparison or tracker
+
+```text
+(o) Comparison: small-suvs-uk                          Standard  [Stop]
+compare the top 5 small SUVs on the market in the UK
+(v) Understand - (v) Find alternatives - (v) Your check - (o) Research - ...
+Step 4 of 7: researching 5 alternatives                          3m 12s
+  Ford Puma      done        6 pages   [########] 8 of 8
+  Nissan Juke    reading     4 pages   [#####   ] 5 of 8
+  Seat Arona     failed, its searches failed
+  MG ZS          waiting
+38 pages read - 2 failed - 3 not allowed by the site - 1 conflict
+Now: reading cars.example
+> 41 log lines
+```
+
+- The bars and counts show finished work: values found, items checked. The card
+  gives no percentage and does not guess when the run ends.
+- A row that fails says why, and the rest of the run goes on.
+- When nothing was reported for 20 seconds, the last line says what the run
+  waits for: `Waiting for the model: scoring Boot space (34 s)`. When it does
+  not wait for the model it says for how long there was nothing new.
+- While the list of a comparison or tracker waits to be checked, the card has
+  **Review list** and the time that is left. When the run has a question, the
+  card says that it waits for your answer.
+- In a narrow window the step names take two lines; with even less room only the
+  name of the step under way is shown.
+
+| When it has finished | Summary | Buttons |
+|---|---|---|
+| Report | Report from 145 sources | Open report, Build deck, Open folder |
+| Comparison | Best: Ford Puma, 8.1 of 10. Next: Kia Niro, 7.8 | Open comparison, Open folder |
+| Tracker | 4 added, 2 changed, 1 removed, 3 not confirmed | Open newsletter, Schedule, Open folder |
+
+The first run of a tracker writes no newsletter, so its card has **Open report**.
+A stopped card reads **Stopped** and names the step it stopped at. A failed card
+gives the reason, with **Retry**, which runs the same command again, and **Copy
+error**. Only a report has **Continue**.
+
+The status bar shows the same step, `Research: 4 of 7`, with the number of runs
+when there are several. A run that waits for you comes first, `Research: waiting
+for your check`, and a click opens the list.
+
 ### Web-phase deadline countdown and timeout notice
 
-When a `/research create` run enters its web-gathering phase, the GUI status
-bar shows a live countdown in the top-right wait segment, for example
-`web:0:45`. The countdown is computed from a stored wall-clock deadline at
+When a report enters its web-gathering phase, its card shows a live countdown,
+for example `Web search stops in 45 s at the latest`. The countdown is computed from a stored wall-clock deadline at
 render time, so it stays accurate even if the event loop skips redraws or
 receives a burst of events (FR-010, FR-013). It updates at least once per second
 while the web phase is active and is removed as soon as the phase completes,

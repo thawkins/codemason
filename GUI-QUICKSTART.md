@@ -731,10 +731,14 @@ Tracker, type the topic, and pick the depth. The line under the depth says what
 the run can cost. **Published** limits how old pages may be. **Ctrl+Enter** or
 **Start research** starts the run.
 
-While a run works, its card shows a progress line and the status bar shows
-`Research: <phase> - N running` (click it to go to the card). A finished card
-offers **Open report**, **Build deck** and **Open folder**; a failed card states
-the error with **Retry** and **Copy error**. **Research > List** searches and
+While a run works, its card shows the step it is in ("Step 4 of 7: researching 5
+alternatives"), a row per alternative, what was read so far and what it does now
+or waits for. The status bar shows `Research: 4 of 7`, or `Research: waiting for
+your check` (click it to go to the card or the list). A finished card says what
+was found and offers what fits its type: **Open report**, **Open comparison** or
+**Open newsletter**, **Build deck** for a report, **Schedule** for a tracker, and
+**Open folder**. A failed card states the error with **Retry** and **Copy
+error**. **Research > List** searches and
 sorts items, shows archived ones behind **Show archived**, and has a menu per
 row (View deck, Open folder, Copy path, Update, Archive/Unarchive, Delete). The
 report viewer shows the item's status and sources, the same actions, an
@@ -742,7 +746,7 @@ outline of headings, and **Ctrl+F** to find text.
 
 A running research card has a **Stop** button in its header; the ribbon's
 Research tab has **Stop** too, for the newest run. `/research cancel <name>`
-does the same. A stopped run's card reads **Cancelled**. If it had finished
+does the same. A stopped run's card reads **Stopped**. If a report had finished
 gathering, `/research continue <name>` picks it up without fetching again.
 
 The `create` form supports a number of optional flags:

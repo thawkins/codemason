@@ -27,6 +27,9 @@ pub mod frame;
 #[path = "screenshots.rs"]
 pub mod screenshots;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_research_card.rs"]
+mod test_screenshots_research_card;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_research_create.rs"]
 mod test_screenshots_research_create;
 #[cfg(feature = "screenshots")]

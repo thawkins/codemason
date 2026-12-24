@@ -17,9 +17,13 @@ use std::time::{Duration, Instant};
 
 pub use codemason_research::session::SessionPhase;
 
-use codemason_research::recipe::{RecipeEvent, ResearchKind, StageState};
+pub use codemason_research::Depth;
+use codemason_research::recipe::RecipeEvent;
+pub use codemason_research::recipe::{ResearchKind, StageState};
 use codemason_research::session::{AnalysisEvent, SessionEvent, SynthesisEvent, SynthesizeOutcome};
+use codemason_types::strutil::truncate_chars;
 
+use crate::app::research_review_edit::plain_text;
 use crate::app::sanitize_for_display;
 use crate::deck_progress::DeckTracker;
 /// Sentinel prefix marking an [`Event::AgentNotice`] message as a research
@@ -93,6 +97,11 @@ impl ResearchStep {
     pub fn reports_phase_state(&self) -> bool {
         !(self.phase == SessionPhase::Web.as_str() && self.detail.starts_with(DECOMPOSED_PREFIX))
     }
+}
+
+/// The names under which the engine counts pages, for a card that words them.
+pub mod tally {
+    pub use codemason_research::recipe::compare::{PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE};
 }
 
 /// How long a run is silent before [`RecipeProgress::quiet_for`] says so.
@@ -182,6 +191,9 @@ impl RecipeProgress {
     /// [`RecipeEvent::Stages`] starts over: a run that asked a question first
     /// runs again from its first stage. A stage that was never announced is
     /// ignored, and so is a file to open that is not a plain name.
+    ///
+    /// Every text becomes one short line without control characters: notes hold
+    /// what a provider answered, which can be a whole web page.
     pub fn apply(&mut self, event: RecipeEvent, now: Instant) {
         self.last_event = now;
         match event {
@@ -209,7 +221,7 @@ impl RecipeProgress {
                     stage.state = state;
                     stage.done = done;
                     stage.total = total;
-                    stage.note = note;
+                    stage.note = plain_note(&note);
                 }
                 None => tracing::debug!(index, "research: progress for an unknown stage"),
             },
@@ -224,9 +236,9 @@ impl RecipeProgress {
             } => {
                 let row = RowView {
                     id,
-                    label,
+                    label: plain_line(&label, MAX_LABEL),
                     state,
-                    note,
+                    note: plain_note(&note),
                     pages,
                     done,
                     total,
@@ -243,11 +255,11 @@ impl RecipeProgress {
                 }
             }
             RecipeEvent::Now { text, waiting } => {
-                self.now = text;
+                self.now = plain_line(&text, MAX_NOTE);
                 self.waiting = waiting;
             }
             RecipeEvent::Result { headline, open } => {
-                self.headline = Some(headline);
+                self.headline = Some(plain_line(&headline, MAX_NOTE));
                 self.open = open.filter(|file| {
                     let plain = is_plain_file_name(file);
                     if !plain {
@@ -329,6 +341,50 @@ impl RecipeProgress {
             row.state = ended(row.state);
         }
     }
+}
+
+/// Longest name of a row, in characters.
+const MAX_LABEL: usize = 80;
+
+/// Longest other text of a run's card, in characters.
+const MAX_NOTE: usize = 200;
+
+/// `text` on one line of at most `most` characters, without escape sequences
+/// and hidden characters.
+fn plain_line(text: &str, most: usize) -> String {
+    truncate_chars(&plain_text(&sanitize_for_display(text)), most)
+}
+
+/// A stage's or row's note as one short line without escape sequences and
+/// hidden characters, and without the tags of a page that
+/// a server sent as its error.
+///
+/// # Arguments
+/// * `text` - the note, or a run's error.
+#[must_use]
+pub fn plain_note(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        let (before, tag) = rest.split_at(at);
+        out.push_str(before);
+        let opens = |c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!');
+        let end = tag
+            .find('>')
+            .filter(|_| tag.chars().nth(1).is_some_and(opens));
+        match end {
+            Some(end) => {
+                out.push(' ');
+                rest = &tag[end + 1..];
+            }
+            None => {
+                out.push('<');
+                rest = &tag[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    plain_line(&out, MAX_NOTE)
 }
 
 /// Whether `file` names a file and nothing else: no folder, no drive, no `..`.
@@ -542,6 +598,31 @@ impl ResearchProgress {
         }
     }
 
+    /// Whether the run waits for the reader to answer its question.
+    ///
+    /// The engine ends its stages when it has a question, the one it is in as
+    /// failed, and starts them over with the answer; the run itself goes on.
+    #[must_use]
+    pub fn waits_for_answer(&self) -> bool {
+        let failed = |stage: &StageView| stage.state == StageState::Failed;
+        let recipe = self.recipe.as_ref();
+        self.is_running() && recipe.is_some_and(|recipe| recipe.stages.iter().any(failed))
+    }
+
+    /// How deep the run goes, from the options it reported; `None` before it
+    /// has. A run given no depth is a standard one.
+    #[must_use]
+    pub fn depth(&self) -> Option<Depth> {
+        let named = self
+            .options
+            .as_ref()?
+            .split(", ")
+            // An address or a path can hold anything.
+            .take_while(|part| !part.starts_with("from-"))
+            .find_map(|part| part.strip_prefix("depth: "));
+        named.map_or(Some(Depth::Standard), Depth::parse)
+    }
+
     /// The log's shape the refresh throttle compares: its length and its
     /// last step's status (R-24).
     #[must_use]
@@ -556,8 +637,19 @@ impl ResearchProgress {
     /// A run built with [`Self::completing_at_finalize`] is done once its
     /// finalize phase reports `Done`.
     pub fn apply(&mut self, phase: SessionPhase, status: StepStatus, detail: impl Into<String>) {
+        self.apply_at(phase, status, detail, Instant::now());
+    }
+
+    /// [`Self::apply`] for an update that arrived at `now`.
+    pub fn apply_at(
+        &mut self,
+        phase: SessionPhase,
+        status: StepStatus,
+        detail: impl Into<String>,
+        now: Instant,
+    ) {
         if let Some(recipe) = self.recipe.as_mut() {
-            recipe.last_event = Instant::now();
+            recipe.last_event = now;
         }
         self.apply_step(phase, status, detail.into());
         if self.completes_at_finalize

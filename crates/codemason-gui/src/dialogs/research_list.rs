@@ -309,6 +309,20 @@ struct Pending {
 }
 
 impl Pending {
+    /// `action`, waiting to be confirmed.
+    fn new(app: &App, action: ResearchAction) -> Self {
+        Self {
+            question: confirm_question(app, &action),
+            invocation: recorded_command(app, &action.name),
+            action,
+            follow_up: String::new(),
+            cadence: 0,
+            custom: String::new(),
+            changes_only: true,
+            target: None,
+        }
+    }
+
     /// The schedule form's choice: a cadence word, or the custom expression as
     /// typed (`schedule_for` passes an expression through).
     fn schedule(&self) -> String {
@@ -447,6 +461,29 @@ pub fn open(ctx: &egui::Context, app: &mut App) {
     ctx.data_mut(|d| d.insert_temp(state_id(), ()));
 }
 
+/// Open the List dialog on the schedule form of item `name`, as **Schedule
+/// updates...** in the item's menu does. Back leads to the List.
+///
+/// The recorded command, which the form checks the cadence against, is there as
+/// soon as the rows have been read.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `app` - the App whose research root is read.
+/// * `name` - the item to schedule.
+pub fn open_schedule(ctx: &egui::Context, app: &mut App, name: &str) {
+    open(ctx, app);
+    let action = ResearchAction {
+        name: name.to_string(),
+        kind: ResearchActionKind::Schedule {
+            cadence: String::new(),
+            notify_always: false,
+        },
+    };
+    ctx.data_mut(|d| d.insert_temp(pending_id(), Pending::new(app, action)));
+}
+
 /// Whether the List dialog is open.
 ///
 /// # Arguments
@@ -508,7 +545,12 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
             let collections = ctx
                 .data(|d| d.get_temp::<Vec<Collection>>(collections_id()))
                 .unwrap_or_default();
-            if let Some(pending) = ctx.data(|d| d.get_temp::<Pending>(pending_id())) {
+            if let Some(mut pending) = ctx.data(|d| d.get_temp::<Pending>(pending_id())) {
+                if pending.invocation.is_none() {
+                    // The rows were not read yet when the form opened.
+                    pending.invocation = recorded_command(app, &pending.action.name);
+                    pending.question = confirm_question(app, &pending.action);
+                }
                 chosen = confirm(ui, &palette, pending, &collections);
                 confirmed = chosen.is_some();
                 return;
@@ -662,23 +704,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     // A row asked for an action that must be confirmed first: show the
     // confirmation in place of the table, and run nothing yet.
     if let Some(action) = chosen.take_if(|action| !confirmed && needs_confirm(&action.kind)) {
-        let question = confirm_question(app, &action);
-        let invocation = recorded_command(app, &action.name);
-        ctx.data_mut(|d| {
-            d.insert_temp(
-                pending_id(),
-                Pending {
-                    action,
-                    question,
-                    follow_up: String::new(),
-                    cadence: 0,
-                    custom: String::new(),
-                    invocation,
-                    changes_only: true,
-                    target: None,
-                },
-            );
-        });
+        ctx.data_mut(|d| d.insert_temp(pending_id(), Pending::new(app, action)));
     }
     // A collection saved or deleted from the editor leaves the List open.
     if chosen.as_ref().is_some_and(|action| {

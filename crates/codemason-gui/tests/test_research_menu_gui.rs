@@ -2396,3 +2396,89 @@ fn test_research_view_table_tab_exports_csv() {
         "the tab shows the path"
     );
 }
+
+#[path = "support_research_runs.rs"]
+mod runs;
+
+/// Put the card of a finished tracker run of item `topic-a` in the transcript.
+/// Its folder is under `root`, and it wrote `UPDATE-2026-12-24.md`.
+fn finished_tracker(
+    runtime: &tokio::runtime::Runtime,
+    harness: &mut Harness<'static, Shell>,
+    root: &std::path::Path,
+) {
+    use codemason_app_core::app::research_review_edit::ResearchKind;
+    use codemason_app_core::research_progress::{SessionPhase, encode_cluster_progress_event};
+    let message = encode_cluster_progress_event(
+        "topic-a",
+        "Topic A",
+        SessionPhase::Setup,
+        "done",
+        "workspace ready",
+    );
+    let app = harness.state_mut().app_mut();
+    runtime.block_on(app.handle_event(Event::AgentNotice {
+        session_id: "s".to_string(),
+        message,
+    }));
+    let mut run = runs::begun(ResearchKind::Track, "topic-a", "Topic A");
+    runs::reach(&mut run, 5);
+    let mut run = runs::finished(run, "1 added", Some("UPDATE-2026-12-24.md"));
+    run.research_root = Some(root.join("research"));
+    let tracker = app.research_progress.iter_mut();
+    let tracker = tracker.into_iter().find(|run| run.name == "topic-a");
+    *tracker.expect("the run's tracker") = run;
+    harness.run_steps(5);
+}
+
+/// The newsletter opens from the folder of the run, wherever the window's own
+/// project is by then.
+#[test]
+fn test_research_card_opens_the_newsletter_of_its_run() {
+    use codemason_gui::panels::research_widget::OPEN_NEWSLETTER_LABEL;
+    let scratch = Scratch::new("card-newsletter");
+    let elsewhere = Scratch::new("card-newsletter-elsewhere");
+    scratch.item("topic-a", "Topic A");
+    let file = scratch
+        .dir
+        .dir()
+        .join("research/topic-a/UPDATE-2026-12-24.md");
+    std::fs::write(&file, "---\nname: topic-a\n---\n# One new item\n").expect("newsletter");
+    let (runtime, mut harness) = rig(elsewhere.dir.dir());
+    finished_tracker(&runtime, &mut harness, scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    harness.get_by_label(OPEN_NEWSLETTER_LABEL).click();
+    harness.run_steps(3);
+    let event = wait_for(&mut bus, |event| {
+        matches!(event, Event::OpenResearchView { .. })
+    });
+    let Event::OpenResearchView { path, markdown, .. } = event else {
+        unreachable!("the waiter matched an open-research-view event");
+    };
+    assert_eq!(path, file);
+    assert!(markdown.contains("# One new item"), "{markdown}");
+}
+
+/// Schedule on the card opens the List's schedule form for the card's item, and
+/// the form knows the item's recorded command once the rows are read.
+#[test]
+fn test_research_card_schedule_opens_the_schedule_form() {
+    use codemason_gui::panels::research_widget::SCHEDULE_LABEL;
+    let scratch = Scratch::new("card-schedule");
+    let line = "/research create topic-a Topic A --type track --age 1d";
+    item_with(&scratch, "topic-a", "completed", Some(line));
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    finished_tracker(&runtime, &mut harness, scratch.dir.dir());
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run_steps(1);
+    wait_for_rows(&mut harness);
+    harness.get_by_label("Weekly").click();
+    harness.run();
+    let warned = harness.query_all_by_label_contains("days").next();
+    assert!(warned.is_some(), "a week is longer than the span of a day");
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let storage = &harness.state().app().storage;
+    let row = storage.get_cron_event("research-topic-a").expect("read");
+    assert_eq!(row.expect("a schedule").schedule_raw, "every 7d");
+}

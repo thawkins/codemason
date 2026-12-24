@@ -20,6 +20,11 @@
 //! ([`accessible_label`]) says which step the run is on - reading nine labels
 //! aloud would tell a listener less than the position does.
 //!
+//! [`stage_rail`] is the rail for stages that are known from the start. A sign in
+//! each node says its state as well as the colour, its accessible name gives the
+//! state of every stage in words ([`state_word`]), and its labels fold in a
+//! narrow pane ([`RailLabels`]) where [`stepper`] cuts them.
+//!
 //! Dependencies: `egui`, and this crate's palette, fonts and metrics.
 
 use egui::{Color32, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
@@ -274,4 +279,200 @@ pub fn height(ctx: &egui::Context) -> f32 {
     let font = label_font(ctx, LABEL_SIZE);
     let label_height = ctx.fonts_mut(|fonts| fonts.row_height(&font));
     NODE + LABEL_GAP + label_height
+}
+
+/// Diameter of a [`stage_rail`]'s node, in points: room for a sign.
+pub const SIGN_NODE: f32 = 14.0;
+
+/// Width of the lines of a sign, in points.
+const SIGN_STROKE: f32 = 1.8;
+
+/// The word for a step's state, for a row's text and an accessible name.
+#[must_use]
+pub const fn state_word(state: StepState) -> &'static str {
+    match state {
+        StepState::Done => "done",
+        StepState::Current => "under way",
+        StepState::Pending => "to come",
+        StepState::Failed => "failed",
+        StepState::Skipped => "skipped",
+    }
+}
+
+/// How the labels of a [`stage_rail`] fit under its nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailLabels {
+    /// Each on one line.
+    OneLine,
+    /// Each on up to two lines, broken between words.
+    TwoLines,
+    /// Only the one of the stage under way, or of the one that failed.
+    CurrentOnly,
+}
+
+/// How the labels of `steps` fit on a [`stage_rail`] of `width` points.
+#[must_use]
+pub fn rail_labels(ui: &egui::Ui, steps: &[Step<'_>], width: f32) -> RailLabels {
+    #[allow(clippy::cast_precision_loss)] // a handful of steps
+    let room = width / steps.len().max(1) as f32 - LABEL_ROOM;
+    let font = label_font(ui.ctx(), LABEL_SIZE);
+    let wide = |text: &str| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.to_string(), font.clone(), Color32::PLACEHOLDER);
+        galley.size().x
+    };
+    // The words of a label that go on its first line, and the rest.
+    let fits_on_two = |label: &str| {
+        let breaks = label.match_indices(' ').map(|(at, _)| label.split_at(at));
+        wide(label) <= room
+            || breaks
+                .into_iter()
+                .any(|(first, rest)| wide(first) <= room && wide(rest.trim_start()) <= room)
+    };
+    if steps.iter().all(|step| wide(step.label) <= room) {
+        RailLabels::OneLine
+    } else if steps.iter().all(|step| fits_on_two(step.label)) {
+        RailLabels::TwoLines
+    } else {
+        RailLabels::CurrentOnly
+    }
+}
+
+/// Draw the stages of a run: a node per stage, joined by a connector, with a
+/// sign in it for its state and its label beneath.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the rail fills its available width.
+/// * `palette` - the colours.
+/// * `steps` - the stages, left to right; no stages draw nothing.
+/// * `label` - what the rail is, for its accessible name.
+///
+/// # Returns
+///
+/// The rail's response, hoverable but not clickable. Its accessible name is
+/// that of [`accessible_label`] with the state of every stage after it.
+pub fn stage_rail(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    steps: &[Step<'_>],
+    label: &str,
+) -> Response {
+    let font = label_font(ui.ctx(), LABEL_SIZE);
+    let line = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
+    let width = ui.available_width();
+    let labels = rail_labels(ui, steps, width);
+    let lines = if labels == RailLabels::TwoLines {
+        2.0
+    } else {
+        1.0
+    };
+    let height = line.mul_add(lines, SIGN_NODE + LABEL_GAP);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let states: Vec<String> = steps
+        .iter()
+        .map(|step| format!("{} {}", step.label, state_word(step.state)))
+        .collect();
+    let name = format!("{}. {}", accessible_label(steps, label), states.join(", "));
+    response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, &name));
+    if steps.is_empty() || !ui.is_rect_visible(rect) {
+        return response;
+    }
+    // The soft edge of a ring reaches past the node.
+    let painter = ui.painter_at(rect.expand(1.0));
+    #[allow(clippy::cast_precision_loss)] // a handful of steps
+    let column = width / steps.len() as f32;
+    let centre_y = rect.top() + SIGN_NODE / 2.0;
+    let mut previous: Option<f32> = None;
+    for (index, step) in steps.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)] // a handful of steps
+        let x = column.mul_add(index as f32 + 0.5, rect.left());
+        let clear = SIGN_NODE / 2.0 + 3.0;
+        if let Some(from) = previous {
+            let colour = match step.state {
+                StepState::Done | StepState::Skipped | StepState::Current => palette.success,
+                StepState::Failed | StepState::Pending => rgb(palette.m3.outline_variant),
+            };
+            painter.line_segment(
+                [
+                    egui::pos2(from + clear, centre_y),
+                    egui::pos2(x - clear, centre_y),
+                ],
+                Stroke::new(CONNECTOR, colour),
+            );
+        }
+        paint_sign(&painter, palette, step.state, egui::pos2(x, centre_y));
+        previous = Some(x);
+        let shown = matches!(step.state, StepState::Current | StepState::Failed);
+        if labels == RailLabels::CurrentOnly && !shown {
+            continue;
+        }
+        let room = match labels {
+            RailLabels::CurrentOnly => width,
+            RailLabels::OneLine | RailLabels::TwoLines => column - LABEL_ROOM,
+        };
+        let ink = label_colour(step.state, palette);
+        let mut job =
+            egui::text::LayoutJob::simple(step.label.to_string(), font.clone(), ink, room);
+        job.halign = egui::Align::Center;
+        let text = painter.layout_job(job);
+        let half = text.size().x / 2.0;
+        let middle = x.clamp(
+            rect.left() + half,
+            (rect.right() - half).max(rect.left() + half),
+        );
+        painter.galley(
+            egui::pos2(middle, rect.top() + SIGN_NODE + LABEL_GAP),
+            text,
+            ink,
+        );
+    }
+    response
+}
+
+/// Paint a step's node with the sign of its state at `centre`: a check, a cross,
+/// a dash for a skipped one, a dot in a ring for the one under way, and an empty
+/// circle for one to come.
+///
+/// # Arguments
+///
+/// * `painter` - where to paint.
+/// * `palette` - the colours.
+/// * `state` - where the step is.
+/// * `centre` - the middle of the node, which is [`SIGN_NODE`] wide.
+pub fn paint_sign(
+    painter: &egui::Painter,
+    palette: &Palette,
+    state: StepState,
+    centre: egui::Pos2,
+) {
+    let radius = SIGN_NODE / 2.0;
+    let colour = node_colour(state, palette);
+    let sign = Stroke::new(SIGN_STROKE, rgb(palette.m3.surface));
+    let at = |x: f32, y: f32| centre + Vec2::new(x, y);
+    match state {
+        StepState::Done => {
+            painter.circle_filled(centre, radius, colour);
+            painter.line(vec![at(-3.2, 0.2), at(-1.0, 2.4), at(3.2, -2.2)], sign);
+        }
+        StepState::Failed => {
+            painter.circle_filled(centre, radius, colour);
+            painter.line_segment([at(-2.4, -2.4), at(2.4, 2.4)], sign);
+            painter.line_segment([at(-2.4, 2.4), at(2.4, -2.4)], sign);
+        }
+        StepState::Current => {
+            painter.circle_stroke(centre, radius - 1.0, Stroke::new(2.0, colour));
+            painter.circle_filled(centre, 3.0, colour);
+        }
+        StepState::Skipped => {
+            let ring = Stroke::new(HOLLOW_STROKE, colour);
+            painter.circle_stroke(centre, radius - 1.0, ring);
+            painter.line_segment([at(-2.6, 0.0), at(2.6, 0.0)], ring);
+        }
+        StepState::Pending => {
+            let ring = Stroke::new(HOLLOW_STROKE, rgb(palette.m3.outline));
+            painter.circle_stroke(centre, radius - 1.0, ring);
+        }
+    }
 }

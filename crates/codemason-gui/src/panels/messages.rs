@@ -196,6 +196,8 @@ struct ResearchCardClick {
     topic: String,
     /// The command that started the run, which Retry replays.
     invocation: Option<String>,
+    /// The file that the finished run names as its result, in the run's folder.
+    open: Option<std::path::PathBuf>,
     /// The button pressed.
     action: research_widget::CardAction,
 }
@@ -2346,6 +2348,7 @@ fn draw_blocks(
                                 name: name.clone(),
                                 topic: progress.topic.clone(),
                                 invocation: progress.invocation.clone(),
+                                open: result_file(progress),
                                 action,
                             }));
                         }
@@ -2373,6 +2376,16 @@ fn draw_blocks(
     }
 }
 
+/// The file that a finished run names as its result, in the folder that the run
+/// wrote to.
+fn result_file(
+    progress: &codemason_app_core::research_progress::ResearchProgress,
+) -> Option<std::path::PathBuf> {
+    let file = progress.recipe.as_ref()?.open.as_ref()?;
+    let root = progress.research_root.as_ref()?;
+    Some(root.join(&progress.name).join(file))
+}
+
 /// Carry out a button pressed on a research run's card (R-20, R-31).
 ///
 /// Every action goes through app-core's own entry points - the ones the
@@ -2384,6 +2397,7 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         name,
         topic,
         invocation,
+        open,
         action,
     } = click;
     match action {
@@ -2392,6 +2406,11 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         }
         CardAction::ReviewList => crate::dialogs::research_review::open(ctx, &name),
         CardAction::OpenReport => app.research_open_from_menu(&name),
+        CardAction::OpenComparison | CardAction::OpenNewsletter => match open {
+            Some(path) => app.research_open_deck_from_menu(&name, &path),
+            None => app.research_open_from_menu(&name),
+        },
+        CardAction::Schedule => crate::dialogs::research_list::open_schedule(ctx, app, &name),
         CardAction::BuildDeck => {
             app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
         }

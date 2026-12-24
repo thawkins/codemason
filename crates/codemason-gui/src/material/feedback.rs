@@ -232,10 +232,24 @@ pub fn slider_sized(
 ///
 /// The indicator's response.
 pub fn linear_progress(ui: &mut egui::Ui, palette: &Palette, progress: Option<f32>) -> Response {
-    let m3 = &palette.m3;
     let size = Vec2::new(ui.available_width(), TRACK_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, "Progress"));
+    paint_linear_progress(ui, palette, rect, progress);
+    response
+}
+
+/// Paint a [`linear_progress`] in `rect`, for a widget that is one accessible
+/// node with the text beside the bar. It should be [`TRACK_HEIGHT`] tall.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to paint in.
+/// * `palette` - the colours.
+/// * `rect` - where the track goes.
+/// * `progress` - as [`linear_progress`] takes it.
+pub fn paint_linear_progress(ui: &egui::Ui, palette: &Palette, rect: Rect, progress: Option<f32>) {
+    let m3 = &palette.m3;
     let rounded = CornerRadius::same((TRACK_HEIGHT / 2.0) as u8);
     let track = rgb(m3.secondary_container);
     let active = rgb(m3.primary);
@@ -257,7 +271,6 @@ pub fn linear_progress(ui: &mut egui::Ui, palette: &Palette, progress: Option<f3
         );
         ui.painter().rect_filled(segment, rounded, active);
     }
-    response
 }
 
 /// Draw a circular progress indicator: an indeterminate arc in the
@@ -307,13 +320,62 @@ pub fn circular_progress_sized(
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let stroke = (size / CIRCULAR_SIZE * CIRCULAR_STROKE).max(MIN_CIRCULAR_STROKE);
-    let radius = (size - stroke) / 2.0;
-    let centre = rect.center();
     // Turning clockwise from twelve o'clock: the angle grows with time and
     // wraps once per period, so the arc's start is wherever it was a period
     // ago.
     let start = (ui.input(|input| input.time) / CIRCULAR_PERIOD).fract() as f32;
+    paint_arc(ui, palette, rect, start);
+    let frame = if size < CIRCULAR_SIZE {
+        SMALL_CIRCULAR_FRAME
+    } else {
+        CIRCULAR_FRAME
+    };
+    ui.ctx().request_repaint_after(frame);
+    response
+}
+
+/// [`circular_progress_sized`] for work that goes on for minutes: the arc moves
+/// on by a sixth of a turn each second, and asks for one frame a second.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the indicator takes a `size` square.
+/// * `palette` - the colours.
+/// * `size` - the indicator's diameter, in points.
+/// * `label` - the accessible name, e.g. `Working`.
+///
+/// # Returns
+///
+/// The indicator's response.
+pub fn circular_progress_slow(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    size: f32,
+    label: &str,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, label));
+    if ui.is_rect_visible(rect) {
+        let start = (ui.input(|input| input.time).floor() / SLOW_TURN).fract() as f32;
+        paint_arc(ui, palette, rect, start);
+        ui.ctx().request_repaint_after(SLOW_FRAME);
+    }
+    response
+}
+
+/// Seconds that [`circular_progress_slow`] takes for a turn.
+const SLOW_TURN: f64 = 6.0;
+
+/// Time between two frames of [`circular_progress_slow`].
+const SLOW_FRAME: Duration = Duration::from_secs(1);
+
+/// Paint the arc of a circular indicator in the square `rect`, from the fraction
+/// `start` of a turn after twelve o'clock.
+fn paint_arc(ui: &egui::Ui, palette: &Palette, rect: Rect, start: f32) {
+    let size = rect.width();
+    let stroke = (size / CIRCULAR_SIZE * CIRCULAR_STROKE).max(MIN_CIRCULAR_STROKE);
+    let radius = (size - stroke) / 2.0;
+    let centre = rect.center();
     let points: Vec<egui::Pos2> = (0..=CIRCULAR_SEGMENTS)
         .map(|step| {
             let turn = step as f32 / CIRCULAR_SEGMENTS as f32;
@@ -327,13 +389,6 @@ pub fn circular_progress_sized(
         points,
         egui::Stroke::new(stroke, rgb(palette.m3.primary)),
     ));
-    let frame = if size < CIRCULAR_SIZE {
-        SMALL_CIRCULAR_FRAME
-    } else {
-        CIRCULAR_FRAME
-    };
-    ui.ctx().request_repaint_after(frame);
-    response
 }
 
 /// Draw a stacked progress indicator: the track with one segment per part,

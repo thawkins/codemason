@@ -4940,19 +4940,43 @@ load warning is a line on the run's card. A deck card renders these lines after
 its stages (`DeckTracker::notes`); `ResearchProgress::note` adds one to either
 kind of card.
 
-While a run works the card also shows a progress line under its headline -
+The card of a run that reports its stages (`ResearchProgress::recipe`: every
+report, comparison and tracker) is `panels::research_steps` in the same frame and
+over the same log. Its heading is the type and name (`Comparison: small-suvs-uk`)
+with the depth beside it. Under the topic are a rail with a node per stage
+(`material::stepper::stage_rail`, a sign per state, labels on one line, two lines, or
+only the stage under way as the width allows), `research_steps::step_line` (`Step 4 of
+7: researching 5 alternatives`) with the time since the start, a bar for the counted
+work of a stage without rows, one line per row, the totals without zeros, and
+`research_steps::now_line` (`Now: ...`, and after 20 seconds without an event
+`Waiting for the model: ... (34 s)` or `Nothing new for 34 s. Last: ...`). What it
+says comes from the run first and its stages second: a waiting list check shows
+**Review list** and its clock, and a run that is alive with a failed stage waits for
+an answer (`ResearchProgress::waits_for_answer`). Notes, names and the summary are
+made one short plain line in `RecipeProgress::apply`. A finished card has
+`headline` and the buttons of its type (**Open comparison** and **Open newsletter**
+open the file in `RecipeProgress::open`, **Schedule** the List's schedule form); a
+stopped one reads **Stopped**, and only a report has Continue. A live card asks for a
+frame a second, an ended one for none. The rest of this section is about runs
+without stages.
+
+While such a run works the card also shows a progress line under its headline -
 `phase 2/7 - 12/20 queries - 3m12s` (`research_widget::progress_line`, from
 `ResearchProgress::queries_total`/`queries_done` and the run's start) - and its
 phase rail. A finished card offers its next steps (`research_widget::CardAction`):
 Open report, Build deck and Open folder; a failed card states its error in a
 Material error banner (`material::feedback::error_banner`) with Retry, which
-replays the card's recorded `/research` command (`App::research_run_from_card`),
+replays the card's recorded `/research` command (`App::research_run_from_card`,
+which reads the escapes of a recorded line, `ResearchCliCommand::parse_escaped`),
 Continue and Copy error. A cancelled card of a create, continue or update run
 offers Continue too (`research_widget::can_continue`), which runs `/research
 continue <name>` (`App::research_continue_from_menu`). The status bar shows an assist chip `Research: <phase>[ m:ss] -
 N running` while any run is live in any session (`status_bar::research_chip`);
 a click focuses the session that owns the newest run and scrolls its transcript
-to that run's card (`messages::scroll_to_research`).
+to that run's card (`messages::scroll_to_research`). For a run with stages the chip
+is `Research: 4 of 7`, with ` - N running` only when N is over 1. A run that waits
+for its list check (`Research: waiting for your check`, whose click also opens the
+list) or for an answer comes before the newest one.
 
 The **List** dialog lists every item, archived and unreadable ones included,
 with live runs merged in as `running` rows (`research_menu::with_live_runs`).

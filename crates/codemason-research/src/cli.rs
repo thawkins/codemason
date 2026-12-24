@@ -416,7 +416,15 @@ impl ResearchCliCommand {
     /// folded into the item name or topic.
     #[must_use]
     pub fn parse(input: &str) -> Self {
-        Self::parse_with(input, true)
+        Self::parse_with(input, true, false)
+    }
+
+    /// Parse a line as [`recorded_slash_invocation`] writes it, for running it
+    /// again: as strict as [`ResearchCliCommand::parse`], but `\"` and `\\`
+    /// stand for a quote and a backslash.
+    #[must_use]
+    pub fn parse_escaped(input: &str) -> Self {
+        Self::parse_with(input, true, true)
     }
 
     /// Parse a recorded invocation for replay (`research update`).
@@ -426,18 +434,18 @@ impl ResearchCliCommand {
     /// `--log-level`, which must not stop an old run from replaying.
     #[must_use]
     pub(crate) fn parse_recorded(input: &str) -> Self {
-        Self::parse_with(input, false)
+        Self::parse_with(input, false, true)
     }
 
-    fn parse_with(input: &str, strict: bool) -> Self {
+    fn parse_with(input: &str, strict: bool, escapes: bool) -> Self {
         // Typed input only: a CLI recording is `argv.join(" ")`, so a topic
         // that contained a literal `"` legitimately records an odd count and
         // must still replay.
-        if strict && input.chars().filter(|c| *c == '"').count() % 2 == 1 {
+        if strict && !quotes_are_closed(input, escapes) {
             return Self::Invalid("unterminated `\"` in arguments".to_string());
         }
         let (tokens, quoted) = if strict {
-            split_args(input)
+            split_tokens(input, escapes)
         } else {
             expand_equals_flags(split_recorded(input))
         };
@@ -2020,6 +2028,23 @@ pub fn recorded_slash_invocation(args: &str) -> String {
         })
         .collect();
     format!("/research {}", words.join(" "))
+}
+
+/// Whether every `"` of `input` that opens a quoted value has one that closes
+/// it. With `escapes`, a `\"` is part of a value.
+fn quotes_are_closed(input: &str, escapes: bool) -> bool {
+    let mut open = false;
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if escapes => {
+                chars.next_if(|next| matches!(next, '"' | '\\'));
+            }
+            '"' => open = !open,
+            _ => {}
+        }
+    }
+    !open
 }
 
 /// Split `input` into tokens and quoted flags.

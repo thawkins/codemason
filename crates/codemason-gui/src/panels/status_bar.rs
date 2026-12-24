@@ -608,6 +608,8 @@ pub struct ResearchChip {
     pub session_id: Option<String>,
     /// The run's item name, whose card the transcript scrolls to.
     pub name: String,
+    /// Whether the run waits for its list to be checked, which the click opens.
+    pub review: bool,
 }
 
 /// The research chip for `app`'s live runs, if any is going (R-39).
@@ -616,6 +618,11 @@ pub struct ResearchChip {
 /// while that window is open - and how many runs are going in every session.
 /// This replaces the `web:1:23` item, which showed only during the web phase
 /// and only for the first run.
+///
+/// A run that reports its stages has the step of its card instead, `Research: 4
+/// of 7`, and the number of runs only when there are several. One that waits for
+/// the reader, to check its list or answer a question, comes before all others:
+/// nothing else on the bar says so once its card is out of view.
 ///
 /// # Arguments
 ///
@@ -632,7 +639,36 @@ pub fn research_chip(app: &App, now: std::time::Instant) -> Option<ResearchChip>
         .iter()
         .filter(|run| run.is_running())
         .collect();
-    let run = live.last()?;
+    let review = |run: &&&codemason_app_core::research_progress::ResearchProgress| {
+        let mut reviews = app.research_reviews.iter();
+        reviews.any(|review| review.name == run.name && review.session_id == run.session_id)
+    };
+    let waiting = live.iter().find(review);
+    let checks = waiting.is_some();
+    let waiting = waiting.or_else(|| live.iter().find(|run| run.waits_for_answer()));
+    let run = waiting.or(live.last())?;
+    let step = if checks {
+        Some("waiting for your check".to_string())
+    } else if run.waits_for_answer() {
+        Some("waiting for your answer".to_string())
+    } else {
+        run.recipe.as_ref().map(|recipe| match recipe.step() {
+            Some((number, of, _)) => format!("{number} of {of}"),
+            None => "finishing".to_string(),
+        })
+    };
+    if let Some(step) = step {
+        let others = match live.len() {
+            1 => String::new(),
+            count => format!(" - {count} running"),
+        };
+        return Some(ResearchChip {
+            label: format!("Research: {step}{others}"),
+            session_id: run.session_id.clone(),
+            name: run.name.clone(),
+            review: checks,
+        });
+    }
     let phase = if run.deck.is_some() {
         "deck".to_string()
     } else {
@@ -654,6 +690,7 @@ pub fn research_chip(app: &App, now: std::time::Instant) -> Option<ResearchChip>
         label: format!("Research: {phase}{clock} - {} running", live.len()),
         session_id: run.session_id.clone(),
         name: run.name.clone(),
+        review: false,
     })
 }
 
@@ -704,6 +741,9 @@ pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Opt
             tracing::warn!(%error, "research chip: could not focus the run's session");
         }
         crate::panels::messages::scroll_to_research(ui.ctx(), &jump.name);
+        if jump.review {
+            crate::dialogs::research_review::open(ui.ctx(), &jump.name);
+        }
     }
     inner.inner
 }

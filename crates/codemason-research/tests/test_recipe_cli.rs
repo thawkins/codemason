@@ -353,3 +353,24 @@ fn test_an_ordinary_typed_line_is_recorded_as_typed() {
         format!("/research {quoted}")
     );
 }
+
+/// A recorded line gives the command that the typed line gave.
+#[test]
+fn test_an_escaped_line_parses_as_it_was_typed() {
+    for args in [
+        "create x plain words --type compare",
+        r#"create x "two words" --type compare --property "boot space""#,
+        r#"create x "C:\tools\" and \\srv"#,
+    ] {
+        let line = recorded_slash_invocation(args);
+        let again = line.strip_prefix("/research ").expect("a command");
+        let typed = ResearchCliCommand::parse(args);
+        assert!(matches!(typed, ResearchCliCommand::Create { .. }), "{args}");
+        assert_eq!(ResearchCliCommand::parse_escaped(again), typed, "{line}");
+    }
+    // And it is as strict.
+    for args in ["create x y --bogus 1", r#"create x "y"#, r#"create x "y\""#] {
+        let parsed = ResearchCliCommand::parse_escaped(args);
+        assert!(matches!(parsed, ResearchCliCommand::Invalid(_)), "{args}");
+    }
+}

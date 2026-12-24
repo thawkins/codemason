@@ -724,3 +724,422 @@ fn test_research_widget_log_work_stays_flat_over_100_frames() {
         "an open log is built at most once per frame: {per_frame}"
     );
 }
+
+// -- The card of a run that reports its stages ---------------------------------
+
+use codemason_app_core::app::research_review::PendingReview;
+use codemason_app_core::app::research_review_edit::{RecipePlan, ResearchKind};
+use codemason_gui::panels::research_widget::{
+    OPEN_COMPARISON_LABEL, OPEN_NEWSLETTER_LABEL, REVIEW_LIST_LABEL, SCHEDULE_LABEL, STOPPED_WORD,
+    WAITING_WORD, can_continue, now_line, run_ui_at, step_line,
+};
+use codemason_research::recipe::{RecipeEvent, StageState};
+use egui_kittest::Harness;
+use egui_kittest::kittest::NodeT;
+
+#[path = "support_research_runs.rs"]
+mod runs;
+
+/// The smallest window, less the transcript's margin above and at the sides.
+const NARROW: egui::Vec2 = egui::vec2(560.0, 404.0);
+
+/// What a drawn card holds: the action clicked last.
+type Clicked = Option<CardAction>;
+
+/// The card of `run` at `now` in a pane of `size`.
+fn card_in(
+    size: egui::Vec2,
+    run: ResearchProgress,
+    review: Option<PendingReview>,
+    now: Instant,
+) -> Harness<'static, Clicked> {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder().with_size(size).build_ui_state(
+        move |ui, clicked: &mut Clicked| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            let root = std::path::Path::new(".");
+            let action = run_ui_at(
+                ui,
+                &palette,
+                &run,
+                review.as_ref(),
+                &mut markdown,
+                root,
+                now,
+            );
+            if action.is_some() {
+                *clicked = action;
+            }
+        },
+        None,
+    );
+    harness.run_steps(3);
+    harness
+}
+
+fn card(run: ResearchProgress) -> Harness<'static, Clicked> {
+    let (run, now) = runs::after(run, 192, 1);
+    card_in(egui::vec2(800.0, 600.0), run, None, now)
+}
+
+fn says(harness: &Harness<'_, Clicked>, label: &str) -> bool {
+    harness.query_all_by_label(label).next().is_some()
+}
+
+fn says_part(harness: &Harness<'_, Clicked>, part: &str) -> bool {
+    harness.query_all_by_label_contains(part).next().is_some()
+}
+
+/// The labels of the buttons on the card.
+fn buttons(harness: &Harness<'_, Clicked>) -> Vec<String> {
+    let nodes = harness.query_all_by_role(Role::Button);
+    nodes
+        .filter_map(|node| node.accesskit_node().label())
+        .collect()
+}
+
+fn review_of(run: &ResearchProgress) -> PendingReview {
+    PendingReview {
+        name: run.name.clone(),
+        topic: run.topic.clone(),
+        plan: RecipePlan {
+            kind: run.kind,
+            ranked_by: String::new(),
+            alternatives: Vec::new(),
+            also_seen: Vec::new(),
+            item_kind: String::new(),
+            properties: Vec::new(),
+        },
+        deadline: None,
+        session_id: run.session_id.clone(),
+    }
+}
+
+/// `run`, waiting in its Your check stage.
+fn at_the_check() -> ResearchProgress {
+    let mut run = runs::begun(ResearchKind::Compare, "suvs", "small SUVs");
+    runs::reach(&mut run, 2);
+    run
+}
+
+#[test]
+fn test_card_shows_step_rows_and_tallies() {
+    let harness = card(runs::comparison());
+    let heading = "Comparison: small-suvs-uk";
+    harness.get_by_role_and_label(Role::Group, heading);
+    assert!(!says_part(&harness, TOOL_LABEL));
+    assert!(says(&harness, "Standard"), "the depth");
+    assert!(says(&harness, "Step 4 of 7: researching 5 alternatives"));
+    assert!(says(&harness, "3m 12s"));
+    for row in [
+        "Ford Puma: done, 6 pages, 8 of 8",
+        "Nissan Juke: reading, 4 pages, 5 of 8",
+        "Kia Niro: searching, 1 page, 0 of 8",
+        "MG ZS: waiting",
+    ] {
+        assert!(says(&harness, row), "{row}");
+    }
+    // The nought is left out.
+    assert!(says(
+        &harness,
+        "38 pages read - 2 failed - 3 not allowed by the site - 1 with site rules not readable - \
+         13 cells filled - 1 conflict"
+    ));
+    assert!(says(&harness, "Now: reading cars.example"));
+    let rail = harness.get_by_label_contains("step 4 of 7 - Research");
+    let rail = rail.accesskit_node().label().unwrap_or_default();
+    assert!(
+        rail.contains("Understand done") && rail.contains("Write to come"),
+        "every state has a name: {rail}"
+    );
+}
+
+#[test]
+fn test_every_type_has_its_name_and_steps() {
+    let tracker = card(runs::tracker());
+    tracker.get_by_role_and_label(Role::Group, "Tracker: ai-models");
+    assert!(says(
+        &tracker,
+        "Step 4 of 6: re-checking items not seen this time"
+    ));
+    assert!(says(&tracker, "7 of 11"));
+    let report = card(runs::report());
+    report.get_by_role_and_label(Role::Group, "Report: rust-async");
+    assert!(says(&report, "Step 2 of 5: searching and reading"));
+    // A page that its site closed is counted once.
+    assert!(says(
+        &report,
+        "24 pages read - 1 failed - 2 not allowed by the site"
+    ));
+}
+
+/// The time limit of a report's web search is known, and is shown while it runs.
+#[test]
+fn test_a_report_says_when_its_web_search_stops() {
+    let mut run = runs::report();
+    let start = "pipeline step: web_phase_start (web phase deadline: 300s)";
+    run.apply(SessionPhase::Web, StepStatus::Started, start);
+    let (mut run, now) = runs::after(run, 65, 1);
+    run.web_phase_deadline = Some(now + Duration::from_secs(235));
+    let size = egui::vec2(800.0, 600.0);
+    let harness = card_in(size, run.clone(), None, now);
+    let line = "Web search stops in 3m 55s at the latest";
+    assert!(says(&harness, line));
+    let harness = card_in(size, run, None, now + Duration::from_secs(236));
+    assert!(!says_part(&harness, "Web search stops"));
+}
+
+#[test]
+fn test_quiet_run_says_what_it_waits_for() {
+    let mut run = runs::comparison();
+    runs::now_doing(&mut run, "scoring Boot space", true);
+    let line = |quiet| {
+        let (run, now) = runs::after(run.clone(), 192, quiet);
+        now_line(&run, now)
+    };
+    assert_eq!(line(19).as_deref(), Some("Now: scoring Boot space"));
+    let waits = "Waiting for the model: scoring Boot space (34 s)";
+    assert_eq!(line(34).as_deref(), Some(waits));
+    let (quiet, now) = runs::after(run.clone(), 192, 34);
+    let harness = card_in(egui::vec2(800.0, 600.0), quiet, None, now);
+    assert!(says(&harness, waits));
+    let minutes = "Waiting for the model: scoring Boot space (1m 35s)";
+    assert_eq!(line(95).as_deref(), Some(minutes));
+}
+
+/// A quiet run that does not wait for the model says no more than is known.
+#[test]
+fn test_a_quiet_run_never_waits_for_nothing() {
+    let line = |text: &str, waiting| {
+        let mut run = runs::comparison();
+        runs::now_doing(&mut run, text, waiting);
+        let (run, now) = runs::after(run, 192, 34);
+        now_line(&run, now)
+    };
+    let reading = line("reading cars.example", false);
+    let expected = "Nothing new for 34 s. Last: reading cars.example";
+    assert_eq!(reading.as_deref(), Some(expected));
+    assert_eq!(line("", false).as_deref(), Some("Nothing new for 34 s"));
+    let model = line("", true);
+    assert_eq!(model.as_deref(), Some("Waiting for the model (34 s)"));
+}
+
+#[test]
+fn test_card_shows_no_percentage() {
+    for run in [runs::comparison(), runs::tracker(), runs::report()] {
+        let harness = card(run);
+        assert!(!says_part(&harness, "%"));
+        assert!(!says_part(&harness, " left"), "no guessed finish time");
+    }
+}
+
+#[test]
+fn test_failed_row_shows_its_reason_and_the_run_goes_on() {
+    let run = runs::comparison();
+    assert_eq!(outcome(&run), Outcome::Running);
+    let harness = card(run);
+    assert!(says(&harness, "Seat Arona: failed, its searches failed"));
+    assert!(says_part(&harness, "Step 4 of 7"));
+    assert!(says(&harness, STOP_LABEL));
+    assert!(!says(&harness, RETRY_LABEL) && !says(&harness, FAILED_WORD_ON_BADGE));
+}
+
+/// The word of a failed run's badge.
+const FAILED_WORD_ON_BADGE: &str = codemason_gui::panels::research_widget::FAILED_WORD;
+
+#[test]
+fn test_finished_card_buttons_per_type() {
+    let best = "Best: Ford Puma, 8.1 of 10. Next: Kia Niro, 7.8";
+    let news = "4 added, 2 changed, 1 removed, 3 not confirmed";
+    let report = "RESEARCH-2026-12-24.md";
+    let cases = [
+        (
+            runs::finished(runs::comparison(), best, Some(report)),
+            best,
+            vec![OPEN_COMPARISON_LABEL, OPEN_FOLDER_LABEL],
+            CardAction::OpenComparison,
+        ),
+        (
+            runs::finished(runs::tracker(), news, Some("UPDATE-2026-12-24.md")),
+            news,
+            vec![OPEN_NEWSLETTER_LABEL, SCHEDULE_LABEL, OPEN_FOLDER_LABEL],
+            CardAction::OpenNewsletter,
+        ),
+        // The first run of a tracker writes no newsletter.
+        (
+            runs::finished(runs::tracker(), "Now tracking 9 items", Some(report)),
+            "Now tracking 9 items",
+            vec![OPEN_REPORT_LABEL, SCHEDULE_LABEL, OPEN_FOLDER_LABEL],
+            CardAction::OpenReport,
+        ),
+        (
+            {
+                let mut run = runs::report();
+                run.finish(145, 0, 0, 0);
+                run
+            },
+            "Report from 145 sources",
+            vec![OPEN_REPORT_LABEL, BUILD_DECK_LABEL, OPEN_FOLDER_LABEL],
+            CardAction::OpenReport,
+        ),
+    ];
+    for (run, line, labels, action) in cases {
+        let mut harness = card(run);
+        assert!(says(&harness, line), "{line}");
+        assert!(says(&harness, COMPLETE_WORD));
+        assert!(!says_part(&harness, "Step ") && !says_part(&harness, "Now: "));
+        assert_eq!(buttons(&harness), labels, "{line}");
+        harness.get_by_label(labels[0]).click();
+        harness.run_steps(2);
+        assert_eq!(harness.state(), &Some(action), "{line}");
+    }
+    let run = runs::finished(runs::tracker(), news, Some("UPDATE-2026-12-24.md"));
+    let mut harness = card(run);
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run_steps(2);
+    assert_eq!(harness.state(), &Some(CardAction::Schedule));
+}
+
+#[test]
+fn test_twelve_rows_fit_the_smallest_window() {
+    let (run, now) = runs::after(runs::twelve(), 192, 1);
+    let harness = card_in(NARROW, run, None, now);
+    let pane = egui::Rect::from_min_size(egui::Pos2::ZERO, NARROW);
+    let mut bottom = 0.0;
+    for at in 1..=12 {
+        let name = format!("Family Estate {at} Hybrid");
+        let row = harness.get_by_label_contains(&name);
+        let rect = row.rect();
+        assert!(pane.contains_rect(rect), "{at}: {rect:?}");
+        assert!(rect.top() >= bottom, "{at}: {rect:?} from {bottom}");
+        bottom = rect.bottom();
+    }
+    assert!(says_part(&harness, "failed, the model did not answer: 503"));
+    // What the run does now is in the window with them.
+    let now = harness.get_by_label("Now: reading example.com").rect();
+    assert!(pane.contains_rect(now), "{now:?}");
+    let stop = harness.get_by_label(STOP_LABEL).rect();
+    assert!(pane.contains_rect(stop), "{stop:?}");
+}
+
+#[test]
+fn test_a_stopped_run_reads_stopped() {
+    let run = runs::stopped(runs::comparison());
+    assert!(!can_continue(&run));
+    let harness = card(run);
+    assert!(says(&harness, STOPPED_WORD));
+    assert!(!says(&harness, CANCELLED_WORD) && !says(&harness, FAILED_WORD_ON_BADGE));
+    assert!(says(&harness, "Stopped at step 4 of 7: Research"));
+    assert!(!says(&harness, STOP_LABEL) && !says(&harness, CONTINUE_LABEL));
+    // A report picks up where it stopped.
+    let mut harness = card(runs::stopped(runs::report()));
+    harness.get_by_label(CONTINUE_LABEL).click();
+    harness.run_steps(2);
+    assert_eq!(harness.state(), &Some(CardAction::Continue));
+}
+
+#[test]
+fn test_a_failed_run_says_why_and_offers_retry() {
+    let why = "No page names an alternative to compare. Name some in the topic.";
+    let run = runs::failed(runs::comparison(), why);
+    let mut harness = card(run);
+    assert!(says(&harness, FAILED_WORD_ON_BADGE));
+    assert!(says(&harness, "Failed at step 4 of 7: Research"));
+    harness.get_by_role_and_label(Role::Alert, why);
+    assert_eq!(buttons(&harness), [RETRY_LABEL, COPY_ERROR_LABEL]);
+    harness.get_by_label(RETRY_LABEL).click();
+    harness.run_steps(2);
+    assert_eq!(harness.state(), &Some(CardAction::Retry));
+    harness.get_by_label(COPY_ERROR_LABEL).click();
+    harness.run_steps(2);
+    let whole = format!("small-suvs-uk failed: {why}");
+    assert_eq!(harness.state(), &Some(CardAction::CopyError(whole)));
+}
+
+/// The error of a provider can be a whole web page: the card shows its text.
+#[test]
+fn test_a_long_error_is_shown_as_short_text() {
+    let page = format!(
+        "<html><body><h1>502</h1>{}</body></html>",
+        "x ".repeat(5000)
+    );
+    let harness = card(runs::failed(runs::comparison(), &page));
+    let banner = harness.get_by_role(Role::Alert);
+    let label = banner.accesskit_node().label().unwrap_or_default();
+    assert!(label.starts_with("502 x x"), "{label}");
+    assert!(label.chars().count() <= 200);
+}
+
+#[test]
+fn test_a_waiting_list_check_keeps_its_button_and_clock() {
+    let run = at_the_check();
+    assert_eq!(
+        step_line(&run).as_deref(),
+        Some("Step 3 of 7: waiting for your check")
+    );
+    let review = review_of(&run);
+    let (run, now) = runs::after(run, 100, 60);
+    let mut harness = card_in(NARROW, run, Some(review), now);
+    assert!(says(&harness, WAITING_WORD));
+    assert!(says(&harness, "Waiting for you."));
+    assert!(!says_part(&harness, "Nothing new"), "it is no silence");
+    harness.get_by_label(REVIEW_LIST_LABEL).click();
+    harness.run_steps(2);
+    assert_eq!(harness.state(), &Some(CardAction::ReviewList));
+}
+
+/// The engine ends the stage in which it asks; the run is alive all the same.
+#[test]
+fn test_an_open_question_is_not_a_failure() {
+    let mut run = runs::begun(ResearchKind::Compare, "suvs", "small SUVs");
+    runs::reach(&mut run, 0);
+    let asked = "clarification needed: Which market?";
+    run.apply_recipe(RecipeEvent::stage(0, StageState::Failed, asked));
+    let harness = card(run);
+    assert!(says(&harness, "Waiting for your answer"));
+    assert!(says(
+        &harness,
+        "The run goes on when you answer its question in this conversation."
+    ));
+    assert!(says(&harness, STOP_LABEL));
+    assert!(!says_part(&harness, "ailed"));
+}
+
+#[test]
+fn test_only_a_report_can_be_continued() {
+    for (kind, expected) in [
+        (ResearchKind::Report, true),
+        (ResearchKind::Compare, false),
+        (ResearchKind::Track, false),
+    ] {
+        assert_eq!(can_continue(&runs::begun(kind, "n", "t")), expected);
+    }
+}
+
+/// The card's own marker turns once a second and asks for no more, and a card
+/// that has ended asks for nothing.
+#[test]
+fn test_a_live_card_is_drawn_once_a_second() {
+    let delay = |run: ResearchProgress| {
+        let harness = card(run);
+        let output = harness
+            .output()
+            .viewport_output
+            .get(&egui::ViewportId::ROOT);
+        output.expect("the window").repaint_delay
+    };
+    for run in [runs::comparison(), runs::tracker(), at_the_check()] {
+        let delay = delay(run);
+        assert!(
+            (Duration::from_millis(900)..=Duration::from_secs(1)).contains(&delay),
+            "{delay:?}"
+        );
+    }
+    for run in [
+        runs::finished(runs::comparison(), "Best: Ford Puma", None),
+        runs::stopped(runs::comparison()),
+        runs::failed(runs::comparison(), "no"),
+    ] {
+        assert!(delay(run) > Duration::from_secs(3600));
+    }
+}

@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use codemason_agent::event::Event;
 use codemason_app_core::app::App;
 use codemason_app_core::research_progress::{
-    PROGRESS_SENTINEL, RecipeProgress, ResearchProgress, SessionPhase, decode_progress_event,
-    encode_cluster_progress_event, encode_progress_event,
+    PROGRESS_SENTINEL, RecipeProgress, ResearchProgress, SessionPhase, StepStatus,
+    decode_progress_event, encode_cluster_progress_event, encode_progress_event,
 };
 use codemason_research::recipe::compare::{PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE};
+use codemason_research::run_config::Depth;
 use codemason_research::{
     FetchFailure, FetchFailureKind, InputConfig, NoopAnalysisEngine, RecipeEvent, ResearchKind,
     ResearchManager, ResearchSession, SessionConfig, SessionEvent, SessionObserver, StageState,
@@ -260,21 +261,164 @@ fn test_quiet_for_starts_at_20_seconds() {
 fn test_a_step_of_the_log_ends_the_silence() {
     let mut run = ResearchProgress::new("n", "t");
     run.apply_recipe(stages(&["Plan"]));
-    let long_ago = Instant::now()
-        .checked_sub(Duration::from_secs(30))
-        .expect("the machine has been up for 30 s");
-    run.recipe.as_mut().expect("recipe").last_event = long_ago;
-    let quiet = |run: &ResearchProgress| {
+    let start = run.recipe.as_ref().expect("recipe").last_event;
+    let later = start + Duration::from_secs(30);
+    let quiet = |run: &ResearchProgress, now| {
         let recipe = run.recipe.as_ref().expect("recipe");
-        recipe.quiet_for(Instant::now()).is_some()
+        recipe.quiet_for(now)
     };
-    assert!(quiet(&run));
-    run.apply(
-        SessionPhase::Web,
-        codemason_app_core::research_progress::StepStatus::Done,
-        "captured https://a.example - A",
+    assert_eq!(quiet(&run, later), Some(Duration::from_secs(30)));
+    let captured = "captured https://a.example - A";
+    run.apply_at(SessionPhase::Web, StepStatus::Done, captured, later);
+    assert_eq!(quiet(&run, later), None);
+    let end = later + Duration::from_secs(21);
+    assert_eq!(quiet(&run, end), Some(Duration::from_secs(21)));
+}
+
+/// What a provider answers can be a whole web page, or hold codes for a
+/// terminal.
+#[test]
+fn test_notes_are_one_short_plain_line() {
+    let page = format!(
+        "\u{1b}[31mthe model failed\u{1b}[0m:\n<!DOCTYPE html><html><head>\
+         <title>502 Bad\u{202e} Gateway</title></head><body class=\"x\">{}</body></html>",
+        "sorry ".repeat(400)
     );
-    assert!(!quiet(&run));
+    let failed = |note: &str| {
+        let RecipeEvent::Row {
+            id,
+            label,
+            pages,
+            done,
+            total,
+            ..
+        } = row("a", StageState::Failed, 0)
+        else {
+            unreachable!("a row")
+        };
+        RecipeEvent::Row {
+            id,
+            label,
+            state: StageState::Failed,
+            note: note.to_string(),
+            pages,
+            done,
+            total,
+        }
+    };
+    let progress = after([
+        stages(&["One"]),
+        RecipeEvent::stage(0, StageState::Failed, page.clone()),
+        failed(&page),
+    ]);
+    for note in [&progress.stages[0].note, &progress.rows[0].note] {
+        assert!(
+            note.starts_with("the model failed: 502 Bad Gateway sorry sorry"),
+            "{note}"
+        );
+        assert!(note.ends_with("..."), "{note}");
+        assert!(note.chars().count() <= 200, "{}", note.chars().count());
+        assert!(!note.contains(['<', '\n', '\u{1b}', '\u{202e}']), "{note}");
+    }
+    // What only looks like a tag stays.
+    let progress = after([failed("fewer than 3 < 5 pages, 7 > 5")]);
+    assert_eq!(progress.rows[0].note, "fewer than 3 < 5 pages, 7 > 5");
+    // The names and the line under them come from pages and models too.
+    let progress = after([
+        RecipeEvent::Now {
+            text: "reading \u{1b}[1ma.example\n".to_string(),
+            waiting: false,
+        },
+        RecipeEvent::Result {
+            headline: "Best:\u{7} Ford Puma".to_string(),
+            open: None,
+        },
+    ]);
+    assert_eq!(progress.now, "reading a.example");
+    assert_eq!(progress.headline.as_deref(), Some("Best: Ford Puma"));
+}
+
+/// While a question is open the engine has ended its stages, but the run lives.
+#[test]
+fn test_a_run_with_an_open_question_waits_for_an_answer() {
+    let mut run = ResearchProgress::new("n", "t");
+    assert!(!run.waits_for_answer());
+    run.apply_recipe(stages(&["Plan", "Write"]));
+    assert!(!run.waits_for_answer());
+    run.apply_recipe(RecipeEvent::stage(0, StageState::Failed, "a question"));
+    assert!(run.waits_for_answer());
+    // The answer starts the stages over.
+    let mut answered = run.clone();
+    answered.apply_recipe(stages(&["Plan", "Write"]));
+    assert!(!answered.waits_for_answer());
+    run.fail();
+    assert!(!run.waits_for_answer(), "the run is over");
+}
+
+#[test]
+fn test_the_depth_comes_from_the_options_in_use() {
+    let depth_of = |detail: &str| {
+        let mut run = ResearchProgress::new("n", "t");
+        run.apply(SessionPhase::Setup, StepStatus::Done, detail);
+        run.depth()
+    };
+    let deep = "options in use: mode: tiered, tier: full, depth: deep, iterations: 2";
+    assert_eq!(depth_of(deep), Some(Depth::Deep));
+    // A run without a depth is a standard one.
+    let none = "options in use: mode: tiered, from-url: https://a.example/depth: x";
+    assert_eq!(depth_of(none), Some(Depth::Standard));
+    assert_eq!(depth_of("ready"), None, "not known yet");
+}
+
+/// Retry runs what the Create screen sent, quotes and backslashes included.
+#[tokio::test]
+async fn test_retry_repeats_the_command_of_the_create_screen() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_in(dir.path());
+    let topic = r#"the "best" C:\tools \ and "\" --type"#;
+    let mut create = codemason_app_core::app::research_menu::ResearchCreate::default();
+    create.name = "tools".to_string();
+    create.topic = topic.to_string();
+    create.kind = ResearchKind::Compare;
+    let mut events = app.event_bus.subscribe();
+    app.research_create_from_menu(&create);
+    for _ in 0..2 {
+        let card = tracker(&app, "tools");
+        assert_eq!(
+            (card.topic.as_str(), card.kind),
+            (topic, ResearchKind::Compare)
+        );
+        assert_eq!(card.invocation, Some(create.invocation()));
+        let line = create.invocation();
+        while tracker(&app, "tools").is_running() {
+            let event = tokio::time::timeout(Duration::from_secs(20), events.recv());
+            app.handle_event(event.await.expect("in time").expect("an event"))
+                .await;
+        }
+        app.research_run_from_card("tools", topic, &line);
+    }
+}
+
+/// A line that was typed means the same when it is run again.
+#[tokio::test]
+async fn test_retry_repeats_a_typed_command() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_in(dir.path());
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command(r#"/research create paths "C:\tools\" and \\srv --type compare"#)
+        .await;
+    let first = tracker(&app, "paths").clone();
+    assert_eq!(first.topic, r"C:\tools\ and \\srv");
+    while tracker(&app, "paths").is_running() {
+        let event = tokio::time::timeout(Duration::from_secs(20), events.recv());
+        app.handle_event(event.await.expect("in time").expect("an event"))
+            .await;
+    }
+    let line = first.invocation.expect("a command");
+    app.research_run_from_card("paths", &first.topic, &line);
+    let again = tracker(&app, "paths");
+    assert!(again.is_running());
+    assert_eq!((&again.topic, again.kind), (&first.topic, first.kind));
 }
 
 #[test]

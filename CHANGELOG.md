@@ -21,11 +21,11 @@
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
 - Research: `/research create <name> <topic> --type compare` (and
-  `cdmn research create ... --type compare`, and schedules) compares options.
-  The run finds the options the prompt asks for, fills a table of properties
-  with quoted sources, scores each option and writes the report and
+  `cdmn research create ... --type compare`, and schedules) compares alternatives.
+  The run finds the alternatives the prompt asks for, fills a table of properties
+  with quoted sources, scores each alternative and writes the report and
   `COMPARISON-<date>.json`. The settled list is kept in `plan.json`, so an
-  update researches the same options again.
+  update researches the same alternatives again.
 - Research: `/research create <name> <topic> --type track` (and
   `cdmn research create ... --type track`, and schedules) follows the items of a
   topic, such as releases or prices. The first run agrees what to watch, keeps
@@ -48,6 +48,13 @@
   tracker records. The first change stops the clock. Closing the screen does not stop
   the run; **Review list** on its card opens it again. `--no-review` starts at once, and `/research cancel <name>` or
   the card's Stop ends the run. Schedules and the command line never wait.
+- Research: the card of a run shows its steps, "Step 4 of 7: researching 5
+  alternatives", a row for each alternative with its pages and the values found, and
+  all totals. After 20 seconds without news it says what the run waits for. Bars show
+  finished work only. A row that fails says why while the run goes on. A finished card
+  says what was found and has the buttons for its type, a stopped one reads "Stopped",
+  and one with an open question says that it waits for your answer. The status bar shows
+  "Research: 4 of 7", or "Research: waiting for your check", which opens the list.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
   tracker. The report's own pages become its first edition, read in full while
@@ -58,7 +65,7 @@
   something else changed meanwhile alone.
 - Research: schedules alert on what each type finds. A tracker's alert shows the
   counts of the new newsletter and opens it, and no `CHANGES-<date>.md` is
-  written. A comparison's alert counts changed values, options added or removed
+  written. A comparison's alert counts changed values, alternatives added or removed
   and a changed ranking order, instead of comparing parts of the report text.
   `/research schedule` and the Schedule form warn when a tracker's `--age` is
   shorter than the time between runs.
@@ -141,6 +148,8 @@
 
 ### Fixed
 
+- Research: **Retry** on the card of a run started from **Research > Create** runs the
+  same command again. Quotes and backslashes in the topic or a name were changed.
 - An `--age` value that ends in an accented letter, an emoji or another wide
   character is refused with a message instead of crashing the app.
 - Chips are inside the field they belong to, under its label. They go on to the

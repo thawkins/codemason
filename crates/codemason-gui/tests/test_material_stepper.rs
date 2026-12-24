@@ -6,7 +6,8 @@
 mod support_material;
 
 use codemason_gui::material::stepper::{
-    LABEL_SIZE, NODE, Step, StepState, accessible_label, height, label_colour, node_colour, stepper,
+    LABEL_SIZE, NODE, RailLabels, Step, StepState, accessible_label, height, label_colour,
+    node_colour, rail_labels, stage_rail, stepper,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -126,4 +127,54 @@ fn test_material_stepper_node_and_label_sizes_match_the_scale() {
     // The node is a marker and the label is M3 Label Small.
     assert!((NODE - 10.0).abs() < f32::EPSILON);
     assert!((LABEL_SIZE - 11.0).abs() < f32::EPSILON);
+}
+
+/// Seven stages, the fourth under way.
+fn seven_steps() -> [Step<'static>; 7] {
+    [
+        Step::new("Understand", StepState::Done),
+        Step::new("Find alternatives", StepState::Skipped),
+        Step::new("Your check", StepState::Done),
+        Step::new("Research", StepState::Current),
+        Step::new("Fill gaps", StepState::Pending),
+        Step::new("Score", StepState::Pending),
+        Step::new("Write", StepState::Pending),
+    ]
+}
+
+/// The states are told apart by more than their colour, and each has a word.
+#[test]
+fn test_material_stage_rail_names_every_state() {
+    let palette = support_material::palette();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(700.0, 80.0))
+        .build_ui(move |ui| {
+            stage_rail(ui, &palette, &seven_steps(), "Steps");
+        });
+    harness.get_by_role_and_label(
+        Role::ProgressIndicator,
+        "Steps: step 4 of 7 - Research. Understand done, Find alternatives skipped, Your check \
+         done, Research under way, Fill gaps to come, Score to come, Write to come",
+    );
+}
+
+/// A wide rail names each stage on one line, a narrower one on two, and one with
+/// no room for that names the stage under way alone.
+#[test]
+fn test_material_stage_rail_folds_its_labels() {
+    let labels = |width: f32| {
+        let palette = support_material::palette();
+        let found = std::rc::Rc::new(std::cell::Cell::new(None));
+        let out = found.clone();
+        let _harness = support_material::builder()
+            .with_size(egui::vec2(width, 80.0))
+            .build_ui(move |ui| {
+                stage_rail(ui, &palette, &seven_steps(), "Steps");
+                out.set(Some(rail_labels(ui, &seven_steps(), width)));
+            });
+        found.get().expect("drawn")
+    };
+    assert_eq!(labels(1000.0), RailLabels::OneLine);
+    assert_eq!(labels(560.0), RailLabels::TwoLines);
+    assert_eq!(labels(260.0), RailLabels::CurrentOnly);
 }
