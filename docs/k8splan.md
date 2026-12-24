@@ -536,7 +536,7 @@ This task is repeated at the end of pull requests 3 and 4, for what each one add
 - [ ] **Step 2: Run every acceptance point of spec 13** on the `kind` cluster and note each result in the pull request text. Points 3 and 5 use `idle_timeout_minutes: 10` and `keep_workspace_days: 0`.
 - [ ] **Step 3: Run the guards:** `cargo fmt --check`, `cargo clippy --workspace --all-targets`, `cargo deny check`, `cargo audit`, and every `scripts/check-*.sh`. Expected: all pass.
 - [ ] **Step 4: Run the workspace tests once:** `timeout 1500 cargo nextest run --workspace --no-fail-fast > target/temp/sandbox-tests.log 2>&1`, then `cargo test --doc`. Read the log rather than running again. Expected: no failure.
-- [ ] **Step 5: Delete the test cluster:** `KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name codemason-test --image docker.io/kindest/node:v1.31.2 --kubeconfig target/temp/kind-kubeconfig`.
+- [ ] **Step 5: Delete the test cluster:** `KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name codemason-test --kubeconfig target/temp/kind-kubeconfig`.
 - [ ] **Step 6: Commit** `docs: describe the kubernetes backend`
 
 ---
