@@ -1408,23 +1408,45 @@ async fn test_an_end_on_a_later_day_is_no_end() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The page Q is newer than the one that announces the end, and reports the item
+/// as live. That does not hold back the end once its day is reached, and nor does
+/// it bring the item back later. A page that is newer than the end does.
 #[tokio::test]
 async fn test_an_announced_end_is_removed_once_its_day_is_reached() {
     let quote = "Following the closure of the Energy Company Obligation (ECO4) scheme on 31 \
                  December 2026";
+    let december = |day: u32| Utc.with_ymd_and_hms(2026, 12, day, 9, 0, 0).unwrap();
+    let january = |day: u32| Utc.with_ymd_and_hms(2027, 1, day, 9, 0, 0).unwrap();
+    let stated = Some(json!("2026-12-31"));
     let mut tracker = Tracker::new(vec![page("eco.example/", "ECO4 is out.")]);
     tracker.run().await.unwrap();
-    for (date, removed) in [(24, 0), (31, 1)] {
-        tracker.on(date, vec![page("news.example/", quote).of(day(20))]);
+    for (now, live_on, wanted) in [
+        (december(24), None, "0 added, 0 changed, 0 removed"),
+        (december(28), Some(day(28)), "0 added, 0 changed, 0 removed"),
+        (december(31), None, "0 added, 0 changed, 1 removed"),
+        (january(2), Some(day(28)), "0 added, 0 changed, 0 removed"),
+        (
+            january(5),
+            Some(january(4)),
+            "0 added, 1 changed, 0 removed",
+        ),
+    ] {
+        // In January only Q and the newer page are found.
+        let mut pages = Vec::new();
+        if now < january(1) {
+            pages.push(page("news.example/", quote).of(day(20)));
+        }
+        pages.extend(live_on.map(|day| page("q.example/", "ECO4 is out.").of(day)));
+        tracker.on(1, pages);
+        tracker.now = now;
         tracker.with_model(Model {
-            reports: vec![("ECO4", closed("ECO4", quote))],
+            reports: vec![(quote, closed_on("ECO4", quote, stated.clone()))],
             ..Model::default()
         });
         let headline = tracker.run().await.unwrap().headline.unwrap();
-        let wanted = format!("0 added, 0 changed, {removed} removed, 0 not confirmed");
-        assert_eq!(headline, wanted, "{date} December");
+        assert_eq!(headline, format!("{wanted}, 0 not confirmed"), "{now}");
         let ask = &tracker.model.asks(ITEMS)[0];
-        assert!(ask.contains(&format!("2026-12-{date}")), "{ask}");
+        assert!(ask.contains(&now.format("%Y-%m-%d").to_string()), "{ask}");
         assert!(ask.contains("later day is no end"), "{ask}");
     }
 }

@@ -1284,6 +1284,7 @@ async fn test_an_ended_item_rests_on_the_page_that_says_so() {
     x.ended = true;
     x.ending = Some(Ending {
         evidence: ev("withdrawn", "end.gov"),
+        day: None,
         edition: snapshot.edition.clone(),
         undated: Vec::new(),
     });

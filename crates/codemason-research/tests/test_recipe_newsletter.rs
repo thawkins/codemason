@@ -52,6 +52,7 @@ fn ended(title: &str) -> TrackItem {
     item.ended = true;
     item.ending = Some(Ending {
         evidence: said("withdrawn", "end.example/", "2026-12-20"),
+        day: None,
         edition: edition("2026-12-22"),
         undated: Vec::new(),
     });

@@ -82,6 +82,7 @@ fn ended(day: &str) -> Snapshot {
     gpt.ended = true;
     gpt.ending = Some(Ending {
         evidence: page("withdrawn", "end.example", day),
+        day: None,
         edition: edition(1),
         undated: Vec::new(),
     });

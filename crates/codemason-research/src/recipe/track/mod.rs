@@ -36,7 +36,10 @@
 //!      counts again once it gives another value or has a date. A page that
 //!      replaced its own value is not such a page: it is up to date.
 //!    - For the end of a live item: a page that says it ended and is dated
-//!      before the item's latest page.
+//!      before the item's latest page. When it announced the end for a day
+//!      after its own date, that day is its date here and in rules 3 to 6.
+//!      Before that day it is no end: it reports the item as live, unless
+//!      another page says that it ended or it had ended already.
 //!    - For the end of any item: a page without a date that says it ended and
 //!      was overruled before, by rule 5 or 6. It is known by its URL, and counts
 //!      again once it has a date.
@@ -129,22 +132,31 @@ impl Dates {
         evidence.published.as_deref().and_then(|day| self.day(day))
     }
 
+    /// The day from which `page` counts for whether its item ended: the day it
+    /// was published, or the later day of the end that it announced by then.
+    /// A page without a date has none, whatever end it announced.
+    fn state(self, page: &Found) -> Option<NaiveDate> {
+        let published = self.page(&page.evidence)?;
+        let end = page.end_day.filter(|_| page.ended);
+        Some(end.map_or(published, |end| end.max(published)))
+    }
+
     /// The highest of `pages` by rank: the latest, and any dated one before one
     /// without a date. Of equals the first that `keeps` what is recorded, or
     /// else the first.
     ///
     /// # Arguments
     /// * `pages` - in the order they were found.
-    /// * `evidence` - the evidence that dates each.
+    /// * `day` - the day of each.
     /// * `keeps` - whether a page gives what is recorded.
     fn highest<'a, T>(
         self,
         pages: impl IntoIterator<Item = &'a T>,
-        evidence: impl Fn(&T) -> &Evidence,
+        day: impl Fn(&T) -> Option<NaiveDate>,
         keeps: impl Fn(&T) -> bool,
     ) -> Option<&'a T> {
         // `None` is less than any day.
-        let rank = |page: &T| (self.page(evidence(page)), keeps(page));
+        let rank = |page: &T| (day(page), keeps(page));
         pages.into_iter().reduce(
             |best, page| {
                 if rank(page) > rank(best) { page } else { best }

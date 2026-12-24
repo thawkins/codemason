@@ -462,7 +462,8 @@ it does return, it is Changed, with "is back".
 
 The dates of the pages decide which one to believe. A value from a page without a date
 counts as old as the day of its edition. A page without a date that said an item ended,
-and was overruled, does not count again.
+and was overruled, does not count again. An end that a page announced for a later day counts
+from that day, so a page from before it that reports the item as live does not hold it back.
 
 ### 8.4 Newsletter layout
 

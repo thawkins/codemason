@@ -169,10 +169,10 @@ impl Run<'_> {
     /// page says so. `recorded_ended` is the item's recorded state, `None` for a
     /// new item.
     fn believed<'a>(&self, pages: &'a [Found], recorded_ended: Option<bool>) -> Option<&'a Found> {
-        let day = |page: &Found| self.dates.page(&page.evidence);
+        let day = |page: &Found| self.dates.state(page);
         let highest = |pages: Vec<&'a Found>| {
             let keeps = |page: &Found| Some(page.ended) == recorded_ended;
-            self.dates.highest(pages, |page| &page.evidence, keeps)
+            self.dates.highest(pages, day, keeps)
         };
         let over = recorded_ended == Some(true) || pages.iter().any(|page| page.ended);
         let asked = pages.iter().filter(|page| !(over && page.announces_end()));
@@ -259,13 +259,14 @@ fn settle(
         return item;
     };
     let undated_ends = run.undated_ends(&pages);
-    let is_later = dates.page(&believed.evidence) > end_day(&item, dates);
+    let is_later = dates.state(believed) > end_day(&item, dates);
     match (item.ended, believed.ended) {
         (false, true) => {
             let evidence = believed.evidence.clone();
             item.ended = true;
             item.ending = Some(Ending {
                 evidence: evidence.clone(),
+                day: believed.end_day,
                 edition: edition.clone(),
                 undated: Vec::new(),
             });
@@ -278,6 +279,7 @@ fn settle(
                 && is_later
             {
                 ending.evidence = believed.evidence.clone();
+                ending.day = believed.end_day;
             }
             note_undated_ends(&mut item, undated_ends);
         }
@@ -330,7 +332,7 @@ fn counts(item: &TrackItem, page: &Found, dates: Dates) -> bool {
     if !page.ended {
         return true;
     }
-    let day = dates.page(&page.evidence);
+    let day = dates.state(page);
     if day.is_none() && item.overruled_endings.contains(&page.evidence.url) {
         return false;
     }
@@ -347,6 +349,7 @@ fn end_day(item: &TrackItem, dates: Dates) -> Option<NaiveDate> {
     match &item.ending {
         Some(end) => dates
             .page(&end.evidence)
+            .map(|published| end.day.map_or(published, |day| day.max(published)))
             .or_else(|| parse_day(&end.edition.date)),
         None => parse_day(&item.last_confirmed.date),
     }
@@ -373,7 +376,7 @@ fn update_details(run: &Run<'_>, item: &mut TrackItem, pages: &[Found]) -> Vec<D
         let replaced = item.replaced_values.get(name);
         let is_replaced = |url: &str| replaced.is_some_and(|r| r.iter().any(|old| old.url == url));
         let given = given.filter(|value| !is_replaced(&value.url));
-        let Some(value) = dates.highest(given, |value| value, is_recorded) else {
+        let Some(value) = dates.highest(given, |value| dates.page(value), is_recorded) else {
             continue;
         };
         if is_recorded(value) {
@@ -495,6 +498,7 @@ fn new_item(run: &Run<'_>, id: String, title: String, mut pages: Vec<Found>) -> 
         ended: end.is_some(),
         ending: end.map(|page| Ending {
             evidence: page.evidence.clone(),
+            day: page.end_day,
             edition: edition.clone(),
             undated: Vec::new(),
         }),

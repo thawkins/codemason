@@ -94,6 +94,9 @@ pub struct ReplacedValue {
 pub struct Ending {
     /// The page that says so. A later page that says it too replaces it.
     pub evidence: Evidence,
+    /// The day of the end, when that page gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<NaiveDate>,
     /// The edition that recorded the end.
     pub edition: Edition,
     /// URLs of the pages without a date that said so, up to now. They go to
