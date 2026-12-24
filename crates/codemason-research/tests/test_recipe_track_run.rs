@@ -1345,6 +1345,127 @@ async fn test_end_quote_without_a_name_needs_a_fitting_title_on_the_own_page_too
     }
 }
 
+/// The words of a page about Y, and whether they say on 8 December 2026 that it
+/// has ended. A day not reached yet is no end.
+const ENDS: [(&str, bool); 14] = [
+    ("Model Y closes on 9 December 2026.", false),
+    ("Model Y closes on 31 Dec. 2026.", false),
+    ("Model Y closes on December 31st, 2026.", false),
+    ("Model Y closes on the 1st of January 2027.", false),
+    ("Model Y closes on 2026-12-31.", false),
+    ("Model Y closes on 31/12/2026.", false),
+    ("Model Y closes in January 2027.", false),
+    ("Model Y closed on 8 December 2026.", true),
+    ("Model Y closed on 2 December 2026.", true),
+    // This month has begun.
+    ("Model Y closed in December 2026.", true),
+    (
+        "Model Y closed on 1 December 2026, with payments until 31 January 2027.",
+        true,
+    ),
+    // No date, or none with a year.
+    ("Model Y was closed.", true),
+    ("Model Y closed on 31 December.", true),
+    ("Model Y closed on 31 February 2027.", true),
+];
+
+/// The item Y as the model reads it from a page that holds `quote`, for an end.
+fn closed(title: &str, quote: &str) -> Value {
+    let ended = json!({"how": "ended", "quote": quote});
+    json!([reported(title, "", json!([]), ended)])
+}
+
+/// Run on 8 December, when only `end` says something of Y.
+async fn end_of_y(quote: &'static str, end: Page) -> (Tracker, String) {
+    let mut tracker = Tracker::new(two_items());
+    tracker.run().await.unwrap();
+    tracker.on(8, vec![two_items().remove(0), end]);
+    tracker.with_model(Model {
+        reports: vec![(quote, closed("Model Y", quote))],
+        ..Model::default()
+    });
+    let headline = tracker.run().await.unwrap().headline.unwrap();
+    (tracker, headline)
+}
+
+#[tokio::test]
+async fn test_an_end_on_a_later_day_is_no_end() {
+    let mut wrong = Vec::new();
+    for (quote, ended) in ENDS {
+        let searched = page("news.example/", quote).of(day(7));
+        let own_page = page("y.example/", quote).of(day(7)).found_by(NEVER);
+        for (way, end) in [("search", searched), ("re-check", own_page)] {
+            let (tracker, headline) = end_of_y(quote, end).await;
+            let removed = u32::from(ended);
+            let wanted = format!("0 added, 0 changed, {removed} removed, 0 not confirmed");
+            let item = &tracker.snapshot("2026-12-08").items[1];
+            let confirmed = item.last_confirmed.to_string() == "2026-12-08";
+            if headline != wanted || item.ended != ended || confirmed == ended {
+                wrong.push(format!("{way}: {quote} {headline}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn test_an_announced_end_is_removed_once_its_day_is_reached() {
+    let quote = "Following the closure of the Energy Company Obligation (ECO4) scheme on 31 \
+                 December 2026";
+    let mut tracker = Tracker::new(vec![page("eco.example/", "ECO4 is out.")]);
+    tracker.run().await.unwrap();
+    for (date, removed) in [(24, 0), (31, 1)] {
+        tracker.on(date, vec![page("news.example/", quote).of(day(20))]);
+        tracker.with_model(Model {
+            reports: vec![("ECO4", closed("ECO4", quote))],
+            ..Model::default()
+        });
+        let headline = tracker.run().await.unwrap().headline.unwrap();
+        let wanted = format!("0 added, 0 changed, {removed} removed, 0 not confirmed");
+        assert_eq!(headline, wanted, "{date} December");
+        let ask = &tracker.model.asks(ITEMS)[0];
+        assert!(ask.contains(&format!("2026-12-{date}")), "{ask}");
+        assert!(ask.contains("later day is no end"), "{ask}");
+    }
+}
+
+#[tokio::test]
+async fn test_a_new_item_with_an_announced_end_is_live() {
+    let quote = "Model Z closes on 31 December 2026.";
+    let (tracker, outcome) = news("AI news", quote, closed("Model Z", quote)).await;
+    let headline = outcome.headline.unwrap();
+    assert_eq!(headline, "1 added, 0 changed, 0 removed, 0 not confirmed");
+    let items = tracker.snapshot("2026-12-08").items;
+    assert!(!items[2].ended);
+    assert_eq!(items[2].evidence[0].value, "Model Z");
+    assert_eq!(items[2].evidence[0].quote, quote);
+    let update = tracker.update("2026-12-08");
+    assert!(!update.contains("already"), "{update}");
+}
+
+/// Also one that an earlier run took for ended too soon.
+#[tokio::test]
+async fn test_an_announced_end_does_not_bring_an_ended_item_back() {
+    let (mut tracker, _) = end_of_y(
+        "Model Y was closed.",
+        page("news.example/", "Model Y was closed.").of(day(7)),
+    )
+    .await;
+    let before = tracker.snapshot("2026-12-08").items[1].ending.clone();
+    let quote = "Model Y closes on 31 December 2026.";
+    let news = page("news.example/", quote).of(day(12));
+    tracker.on(15, vec![two_items().remove(0), news]);
+    tracker.with_model(Model {
+        reports: vec![(quote, closed("Model Y", quote))],
+        ..Model::default()
+    });
+    let headline = tracker.run().await.unwrap().headline.unwrap();
+    assert_eq!(headline, "0 added, 0 changed, 0 removed, 0 not confirmed");
+    let item = &tracker.snapshot("2026-12-15").items[1];
+    assert!(item.ended);
+    assert_eq!(item.ending, before);
+}
+
 #[tokio::test]
 async fn test_model_is_told_how_to_quote_an_end_and_what_is_another_item() {
     let mut tracker = Tracker::new(two_items());

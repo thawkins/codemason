@@ -124,3 +124,40 @@ fn test_prefers_json_ld_over_meta() {
         </head></html>"#;
     assert_eq!(extract_published_at(html), Some(web_dt(2023, 5, 5)));
 }
+
+#[test]
+fn test_only_later_dates_needs_a_date_and_all_of_them_later() {
+    let day = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+    for later in [
+        "closes 2026-12-25",
+        "closes 25 December 2026",
+        "closes on the 25th of December, 2026.",
+        "closes 25-Dec-2026",
+        "closes DECEMBER 25, 2026",
+        "closes Sept. 2027",
+        "closes 25/12/2026",
+        "closes 25.12.2026",
+        "closes 12/25/2026",
+        "closes 1/2/2027",
+        "from 31 December 2026 to 5 January 2027",
+    ] {
+        assert!(only_later_dates(later, day), "{later}");
+    }
+    for not_later in [
+        "",
+        "closed",
+        "closed 24 December 2026",
+        "closed December 2026",
+        "closed 1 December 2026, paid until 31 January 2027",
+        // 12 January or 1 December.
+        "closed 12/1/2026",
+        // No year, no such day, no month.
+        "closes 25 December",
+        "closes 31 February 2027",
+        "closes in 2027",
+        "they marched 2027 miles",
+        "phase 25 2027",
+    ] {
+        assert!(!only_later_dates(not_later, day), "{not_later}");
+    }
+}

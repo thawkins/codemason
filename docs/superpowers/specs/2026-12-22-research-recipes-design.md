@@ -445,7 +445,7 @@ refreshes the values. To compare a different set, create a new item.
 |---|---|
 | **Added** | Matches no earlier item. If its date is before the last edition, it says "first reported on (date)". |
 | **Changed** | At least one recorded detail has a different value, with a quote for the new one, and the two cannot both be true. Different wording, or more or less detail, is not a change. |
-| **Removed** | A page read in this run, in the search or a re-check, says it ended, was withdrawn or was replaced, with a quote. A dead page is not evidence. |
+| **Removed** | A page read in this run, in the search or a re-check, says it ended, was withdrawn or was replaced, with a quote. A dead page is not evidence. An end that the quote dates after the day of the edition is not one yet: the page confirms the item until that day. |
 | **Not confirmed this time** | Not found and no evidence either way. Carried forward, with the number of editions it has been unconfirmed. |
 | **Unchanged** | Counted, not listed. |
 

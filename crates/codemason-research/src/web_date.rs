@@ -76,6 +76,59 @@ static LONG_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b").expect("valid long regex")
 });
 
+/// A date in a sentence: `YYYY-MM-DD`, `D/M/YYYY`, `D Month YYYY`,
+/// `Month D, YYYY` or `Month YYYY`, in this order.
+static DATE_IN_TEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    const MONTH: &str = r"((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?";
+    const DAY: &str = r"(\d{1,2})(?:st|nd|rd|th)?";
+    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
+    Regex::new(&format!(
+        r"(?ix) \b (?:
+            (\d{{4}}) - (\d{{2}}) - (\d{{2}})
+            | (\d{{1,2}}) [/.] (\d{{1,2}}) [/.] (\d{{4}})
+            | {DAY} [\s-]+ (?:of\s+)? {MONTH} [,\s-]+ (\d{{4}})
+            | {MONTH} \s+ {DAY} ,? \s+ (\d{{4}})
+            | {MONTH} ,? \s+ (\d{{4}})
+        ) \b"
+    ))
+    .expect("valid date regex")
+});
+
+/// Whether `text` names a date after `day`, and none on or before it.
+///
+/// A date needs its year. A month without a day is after `day` only when all of
+/// it is. When the day and the month of `1/2/2027` can be swapped, both readings
+/// must be after `day`.
+pub(crate) fn only_later_dates(text: &str, day: NaiveDate) -> bool {
+    let mut dates = DATE_IN_TEXT_RE
+        .captures_iter(text)
+        .filter_map(|date| earliest_reading(&date))
+        .peekable();
+    dates.peek().is_some() && dates.all(|date| date > day)
+}
+
+/// The first day that a match of [`DATE_IN_TEXT_RE`] can mean, or `None` when
+/// there is no such day.
+fn earliest_reading(date: &regex::Captures<'_>) -> Option<NaiveDate> {
+    let number = |at: usize| date.get(at)?.as_str().parse::<u32>().ok(); // INTENTIONAL: no match
+    let month = |at: usize| month_name_to_number(&date.get(at)?.as_str().to_lowercase());
+    let of = |year: Option<u32>, month: Option<u32>, day: Option<u32>| {
+        NaiveDate::from_ymd_opt(i32::try_from(year?).ok()?, month?, day?)
+    };
+    if date.get(1).is_some() {
+        of(number(1), number(2), number(3))
+    } else if date.get(4).is_some() {
+        let readings = [(5, 4), (4, 5)].map(|(m, d)| of(number(6), number(m), number(d)));
+        readings.into_iter().flatten().min()
+    } else if date.get(7).is_some() {
+        of(number(9), month(8), number(7))
+    } else if date.get(10).is_some() {
+        of(number(12), month(10), number(11))
+    } else {
+        of(number(14), month(13), Some(1))
+    }
+}
+
 /// Extract the most likely publication date from a raw HTML document.
 ///
 /// Returns `None` when no parseable date can be found. The returned

@@ -12,7 +12,7 @@ use futures::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Found, TrackItem};
+use super::{Found, TrackItem, parse_day};
 use crate::extract::{EXTRACT_CONCURRENCY, SOURCE_CHARS};
 use crate::recipe::compare::cells::{Names, quote_holds_value, says_nothing};
 use crate::recipe::evidence::{
@@ -23,6 +23,7 @@ use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::RecipePlan;
 use crate::recipe::web::page_label;
 use crate::source::Source;
+use crate::web_date::only_later_dates;
 
 /// The most earlier items a prompt lists.
 pub(super) const LISTED_ITEMS: usize = 60;
@@ -78,6 +79,8 @@ pub(super) struct Reader<'a> {
     pub(super) plan: &'a RecipePlan,
     /// The items of the last snapshot.
     pub(super) earlier: &'a [TrackItem],
+    /// The day of the edition, `YYYY-MM-DD`. An end on a later day is no end.
+    pub(super) day: &'a str,
 }
 
 impl<'a> Reader<'a> {
@@ -188,8 +191,9 @@ impl<'a> Reader<'a> {
         text: &str,
     ) -> String {
         let mut about = format!(
-            "Topic: {}\nAn item is: {}\nPage title: {}\nDetails:",
+            "Topic: {}\nToday: {}\nAn item is: {}\nPage title: {}\nDetails:",
             self.topic,
+            self.day,
             self.plan.item_kind,
             clean_value(page.title())
         );
@@ -222,9 +226,10 @@ impl<'a> Reader<'a> {
              few words, with numbers written as the page writes them. Every quote is copied word \
              for word from the page: the words that report the item, or that state the detail. \
              Say that an item ended only when the page says that it ended, was withdrawn or was \
-             replaced. The quote for an end must include the item's own name. When the words that \
-             say it do not, join neighbouring sentences of the page, up to {VALUE_CHARS} \
-             characters in all.\n\
+             replaced, on {} or before. An end on a later day is no end: give it as the detail \
+             for the end date, when the list has one. The quote for an end must include the \
+             item's own name. When the words that say it do not, join neighbouring sentences of \
+             the page, up to {VALUE_CHARS} characters in all.\n\
              Reply with a JSON list of objects, or [] when there is none:\n\
              [{{\"title\": \"its name\", \"same_as\": the id of the earlier item or null, \
              \"quote\": \"the words on the page\", \"details\": [{{\"detail\": the detail's \
@@ -232,6 +237,7 @@ impl<'a> Reader<'a> {
              \"ended\": null or {{\"how\": \"ended\", \"withdrawn\" or \"replaced\", \
              \"quote\": \"the words on the page\"}}}}]\n\n\
              The tracker:\n{}\n\nThe page:\n{text}",
+            self.day,
             fenced(&about),
         )
     }
@@ -256,6 +262,10 @@ impl<'a> Reader<'a> {
     /// items are the earlier ones and the rest of the reply. An end stays for
     /// good, so its quote must name the item, or name none on a page whose title
     /// names this item and no other.
+    ///
+    /// An end on a day after the edition's is none, whatever the model says: its
+    /// page reports the item as live. For an item that has ended it changes
+    /// nothing, because it is no news of a return.
     fn check(&self, page: &Source, reply: &[Reported], at: usize, read: &mut Reading) {
         let item = &reply[at];
         let title = clean_name(&item.title);
@@ -286,7 +296,8 @@ impl<'a> Reader<'a> {
             });
         };
         let claims_end = claims_end(&item.ended);
-        let evidence = if claims_end {
+        let mut ended = claims_end;
+        let mut evidence = if claims_end {
             let quote = text(&item.ended["quote"]);
             let about_it = names.named(page.title()) == (true, false);
             Evidence::from_page(page, how_ended(&item.ended["how"]), &quote).filter(|end| {
@@ -300,6 +311,18 @@ impl<'a> Reader<'a> {
             Evidence::from_page(page, &title, &text(&item.quote))
                 .filter(|report| !names.only_others_in(&report.quote))
         };
+        let is_later = |end: &Evidence| {
+            parse_day(self.day).is_some_and(|day| only_later_dates(&end.quote, day))
+        };
+        if claims_end && evidence.as_ref().is_some_and(is_later) {
+            if known.is_some_and(|known| known.ended) {
+                return;
+            }
+            ended = false;
+            if let Some(end) = &mut evidence {
+                end.value.clone_from(&title);
+            }
+        }
         // An end that no quote backs is not a sign of life either.
         let Some(evidence) = evidence else {
             leave_out(if claims_end { "the end" } else { "the item" }.to_string());
@@ -330,7 +353,7 @@ impl<'a> Reader<'a> {
             title,
             matches: id.map(str::to_string),
             details,
-            ended: claims_end,
+            ended,
             evidence,
         });
     }

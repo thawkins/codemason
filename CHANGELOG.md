@@ -181,6 +181,8 @@
 
 ### Fixed
 
+- Research: a tracker no longer lists an item as removed because a page announces its end
+  for a later day. It is listed once that day is reached.
 - Web pages: the title and description of a page no longer show HTML entities, such as
   `&amp;` in the list of references of a report.
 - Web pages: the words of neighbouring list items, table cells and lines no longer run

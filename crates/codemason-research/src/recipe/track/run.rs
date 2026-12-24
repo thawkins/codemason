@@ -338,7 +338,7 @@ impl<'a> Tracker<'a> {
         };
         self.card.start(stage);
         let matched = self
-            .find_items(&self.from_report.pages, stage, learned)
+            .find_items(&self.from_report.pages, &report.edition(), stage, learned)
             .await?;
         if new_titles(&matched).is_empty() {
             // Agreed for a tracker that this item cannot become.
@@ -361,8 +361,10 @@ impl<'a> Tracker<'a> {
         Ok(())
     }
 
-    fn reader(&self) -> Reader<'_> {
+    /// Reads pages for `edition`: this run's, or the one made from the report.
+    fn reader<'b>(&'b self, edition: &'b Edition) -> Reader<'b> {
         Reader {
+            day: &edition.date,
             model: &self.ctx.model,
             topic: &self.ctx.item.topic,
             plan: &self.plan,
@@ -410,7 +412,7 @@ impl<'a> Tracker<'a> {
         let stage = self.stages.items;
         self.card.start(stage);
         let pages = std::mem::take(&mut learned.pages);
-        let matched = self.find_items(&pages, stage, learned).await;
+        let matched = self.find_items(&pages, &self.edition, stage, learned).await;
         learned.pages = pages;
         let matched = matched?;
         let new = new_titles(&matched).len();
@@ -423,16 +425,17 @@ impl<'a> Tracker<'a> {
     }
 
     /// The items on `pages`, matched with the earlier ones and with each other.
-    /// The progress is counted on `stage`.
+    /// They are read as on the day of `edition`. The progress is counted on `stage`.
     async fn find_items(
         &self,
         pages: &[Source],
+        edition: &Edition,
         stage: usize,
         learned: &mut Learned,
     ) -> Result<Matched, RecipeError> {
         let progress = |done| self.card.count(stage, done, pages.len());
         let earlier = &self.previous.items;
-        let mut reading = self.reader().read_pages(pages, progress).await?;
+        let mut reading = self.reader(edition).read_pages(pages, progress).await?;
         learned.left_out(&mut reading);
         let mut matched = match_items(earlier, reading.found);
         match merge_titles(&self.ctx.model, earlier, &mut matched).await {
@@ -482,7 +485,7 @@ impl<'a> Tracker<'a> {
         let rechecker = Rechecker {
             ctx: self.ctx,
             log: &self.log,
-            reader: self.reader(),
+            reader: self.reader(&self.edition),
             limits: &self.limits,
             pages: &learned.pages,
         };

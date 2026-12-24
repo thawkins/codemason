@@ -254,9 +254,10 @@ you type quickly when the name is valid.
   record, and writes the current list. Each later run searches again, looks up
   the items it did not find, and writes `UPDATE-<edition>.md` with what was added,
   changed, removed or not confirmed. An item is only called removed when a page
-  says so, and a detail only changed when the earlier value is wrong now: more or
-  less detail, or other words, is no change. A newsletter is written by code from the checked lists: the model only
-  picks up to three entries as the main news.
+  says so. An end announced for a later day does not count until that day. A detail
+  is only called changed when the earlier value is wrong now: more or less detail,
+  or other words, is no change. A newsletter is written by code from the checked
+  lists: the model only picks up to three entries as the main news.
 - The settled list is kept in `plan.json`. `/research update <name>` uses it
   again, so the runs can be compared. To compare other alternatives, create a new
   item. `/research continue` is for reports only.
