@@ -2582,8 +2582,8 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
 async fn h001_local_phase_timeout_aborts_slow_local_gather() {
     use crate::local_gatherer::{GrepMatch, LocalGatherer, LocalTool};
 
-    // LocalTool that sleeps 5s on glob and would then yield one matching
-    // source, so a run without the phase timeout takes ~5s *and* captures a
+    // LocalTool that sleeps 60s on glob and would then yield one matching
+    // source, so a run without the phase timeout takes ~60s *and* captures a
     // local source.
     struct SlowLocal;
     #[async_trait]
@@ -2593,7 +2593,7 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
             _root: &std::path::Path,
             _pattern: &str,
         ) -> anyhow::Result<Vec<std::path::PathBuf>> {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             Ok(vec![std::path::PathBuf::from("src/lib.rs")])
         }
         async fn grep(
@@ -2654,9 +2654,10 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
         outcome.is_ok(),
         "run should complete even with local timeout"
     );
-    // The 1 s phase timeout must fire well before the mock's 5 s sleep ends.
+    // The 1 s phase timeout must fire well before the mock's 60 s sleep ends. The wide gap
+    // keeps a busy machine from failing the test: the rest of the run alone can take 2 s.
     assert!(
-        elapsed < std::time::Duration::from_secs(3),
+        elapsed < std::time::Duration::from_secs(30),
         "local phase timeout must abort the gather, took {elapsed:?}"
     );
     // The local phase timed out so no local sources should be captured.
