@@ -271,9 +271,9 @@ impl TryFrom<String> for ResearchName {
     }
 }
 
-impl TryFrom<&str> for ResearchName {
-    type Error = ResearchNameError;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+impl std::str::FromStr for ResearchName {
+    type Err = ResearchNameError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::try_new(value)
     }
 }

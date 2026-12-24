@@ -13,6 +13,8 @@ pub const DEFAULT_MESSAGE_DAYS: u32 = 14;
 pub const DEFAULT_ACTIVITY_DAYS: u32 = 30;
 /// Default number of days an Auto-fix event row is kept.
 pub const DEFAULT_AUTOFIX_DAYS: u32 = 30;
+/// Default number of days a turn's `/undo` workspace snapshot is kept.
+pub const DEFAULT_SNAPSHOT_DAYS: u32 = 14;
 /// Default number of commits per binding whose Auto-fix rows are kept
 /// regardless of age.
 pub const DEFAULT_AUTOFIX_COMMITS: u32 = 50;
@@ -87,6 +89,14 @@ pub struct RetentionConfig {
     /// history of a request that has not moved recently.
     #[serde(default = "default_autofix_commits")]
     pub autofix_commits: u32,
+    /// Days the workspace snapshot `/undo` restores is retained. Default: 14.
+    ///
+    /// Applied at every startup, whether or not [`RetentionConfig::enabled`]
+    /// is set: a snapshot is a recovery copy, never the transcript or the
+    /// user's own files, and reclaiming its disk space must not require
+    /// opting in to message deletion. `0` keeps snapshots forever.
+    #[serde(default = "default_snapshot_days")]
+    pub snapshot_days: u32,
 }
 
 impl Default for RetentionConfig {
@@ -97,6 +107,7 @@ impl Default for RetentionConfig {
             activity_days: DEFAULT_ACTIVITY_DAYS,
             autofix_days: DEFAULT_AUTOFIX_DAYS,
             autofix_commits: DEFAULT_AUTOFIX_COMMITS,
+            snapshot_days: DEFAULT_SNAPSHOT_DAYS,
         }
     }
 }
@@ -110,6 +121,7 @@ impl RetentionConfig {
             && self.activity_days == DEFAULT_ACTIVITY_DAYS
             && self.autofix_days == DEFAULT_AUTOFIX_DAYS
             && self.autofix_commits == DEFAULT_AUTOFIX_COMMITS
+            && self.snapshot_days == DEFAULT_SNAPSHOT_DAYS
     }
 
     /// How old a message may be before startup deletes it, or `None` while
@@ -140,6 +152,17 @@ impl RetentionConfig {
         } else {
             None
         }
+    }
+
+    /// How old a turn's `/undo` snapshot may be before startup removes it, or
+    /// `None` when `snapshot_days` is `0` (keep forever).
+    ///
+    /// Independent of [`RetentionConfig::enabled`].
+    #[must_use]
+    pub fn snapshot_window(&self) -> Option<std::time::Duration> {
+        const DAY_SECS: u64 = 24 * 60 * 60;
+        (self.snapshot_days > 0)
+            .then(|| std::time::Duration::from_secs(u64::from(self.snapshot_days) * DAY_SECS))
     }
 
     /// Validate the retention settings and return a list of any problems.
@@ -177,6 +200,10 @@ fn default_activity_days() -> u32 {
 
 fn default_autofix_days() -> u32 {
     DEFAULT_AUTOFIX_DAYS
+}
+
+fn default_snapshot_days() -> u32 {
+    DEFAULT_SNAPSHOT_DAYS
 }
 
 fn default_autofix_commits() -> u32 {
