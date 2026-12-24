@@ -1,0 +1,279 @@
+//! Separate windows for tests: draws every immediate viewport with an input
+//! and an output of its own, as eframe does, but without opening or painting
+//! anything.
+//!
+//! `egui_kittest` embeds a viewport in the main window by default, where it
+//! shares the main window's input, focus and accessibility tree. With
+//! [`FakeWindows`] a test can press, type and look in one window at a time.
+//!
+//! Dependencies: `egui` (the immediate viewport renderer and a plugin that
+//! sees every pass's output) and `egui_kittest` (queries on a window's tree).
+
+use std::sync::Arc;
+
+use egui::mutex::Mutex;
+use egui::{Event, OrderedViewportIdMap, RawInput, ViewportCommand, ViewportId, ViewportInfo};
+use egui_kittest::Node;
+use egui_kittest::kittest::{Queryable, State as Tree};
+
+/// The size of a window whose builder gives none.
+const DEFAULT_SIZE: egui::Vec2 = egui::Vec2::new(800.0, 600.0);
+
+/// Draws every immediate viewport as a window of its own, with its own input.
+///
+/// The windows are drawn while the harness draws the main window, so whatever
+/// is queued here is seen in the harness's next step. The renderer belongs to
+/// the thread: install one `FakeWindows` per test.
+pub struct FakeWindows {
+    /// Never locked while a window's ui runs, which may ask for another
+    /// window.
+    windows: Arc<Mutex<Windows>>,
+}
+
+/// The windows, and what was sent to them.
+#[derive(Default)]
+struct Windows {
+    open: OrderedViewportIdMap<Window>,
+    /// Commands that no test has taken yet. Kept apart from the windows,
+    /// because the main window gets some too.
+    commands: OrderedViewportIdMap<Vec<ViewportCommand>>,
+}
+
+/// One open window.
+struct Window {
+    /// What the window's next input says about it.
+    info: ViewportInfo,
+    /// The events of its next input.
+    events: Vec<Event>,
+    /// What was drawn last; `None` until it is drawn for the first time.
+    drawn: Option<Drawn>,
+}
+
+/// The accessibility tree of a window's last frame.
+struct Drawn {
+    tree: Tree,
+    pixels_per_point: f32,
+}
+
+impl Window {
+    /// A window that has just opened. It has the focus, as on a desktop.
+    fn new() -> Self {
+        Self {
+            info: ViewportInfo {
+                focused: Some(true),
+                ..ViewportInfo::default()
+            },
+            events: Vec::new(),
+            drawn: None,
+        }
+    }
+}
+
+/// Records the commands of every pass, and forgets the windows that egui
+/// dropped because they were not shown any more.
+struct OutputRecorder(Arc<Mutex<Windows>>);
+
+impl egui::plugin::Plugin for OutputRecorder {
+    fn debug_name(&self) -> &'static str {
+        "codemason_fake_windows"
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let mut windows = self.0.lock();
+        // A window's own commands come with its pass, those sent to it from
+        // the main window with the main window's pass.
+        for (id, viewport) in &output.viewport_output {
+            let commands = viewport.commands.iter().cloned();
+            windows.commands.entry(*id).or_default().extend(commands);
+        }
+        windows
+            .open
+            .retain(|id, _| output.viewport_output.contains_key(id));
+    }
+}
+
+impl FakeWindows {
+    /// Show the immediate viewports of `ctx` as separate windows from its next
+    /// frame on.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the harness's context: `harness.ctx`, or the one given to
+    ///   `HarnessBuilder::with_context_setup`.
+    pub fn install(ctx: &egui::Context) -> Self {
+        let windows = Arc::new(Mutex::new(Windows::default()));
+        assert!(
+            ctx.with_plugin::<OutputRecorder, _>(|_| ()).is_none(),
+            "FakeWindows is already installed on this context"
+        );
+        ctx.add_plugin(OutputRecorder(windows.clone()));
+        ctx.set_embed_viewports(false);
+        let renderer = windows.clone();
+        egui::Context::set_immediate_viewport_renderer(move |ctx, viewport| {
+            draw(&renderer, ctx, viewport);
+        });
+        Self { windows }
+    }
+
+    /// The windows that the last frame of the main window drew.
+    pub fn open(&self) -> Vec<ViewportId> {
+        self.windows.lock().open.keys().copied().collect()
+    }
+
+    /// The title that window `id` was last drawn with.
+    #[track_caller]
+    pub fn title(&self, id: ViewportId) -> String {
+        self.with(id, |window| window.info.title.clone())
+            .unwrap_or_default()
+    }
+
+    /// Put `event` in the next input of window `id`. Everything pushed before
+    /// the harness steps arrives in one frame.
+    #[track_caller]
+    pub fn push(&self, id: ViewportId, event: Event) {
+        self.with(id, |window| window.events.push(event));
+    }
+
+    /// Press and release the primary button in the middle of the one node with
+    /// `label` in window `id`.
+    #[track_caller]
+    pub fn click(&self, id: ViewportId, label: &str) {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            window.root(&queue).get_by_label(label).click();
+            window.events.append(&mut queue.lock());
+        });
+    }
+
+    /// Whether window `id` shows a node with `label`.
+    #[track_caller]
+    pub fn has_label(&self, id: ViewportId, label: &str) -> bool {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            let found = window.root(&queue).query_all_by_label(label).next();
+            found.is_some()
+        })
+    }
+
+    /// Press the close button of window `id`: its next input has
+    /// [`egui::ViewportEvent::Close`].
+    #[track_caller]
+    pub fn ask_to_close(&self, id: ViewportId) {
+        self.with(id, |window| {
+            window.info.events.push(egui::ViewportEvent::Close);
+        });
+    }
+
+    /// Give window `id` the focus of the desktop, or take it away. The other
+    /// windows are left as they are.
+    #[track_caller]
+    pub fn set_focused(&self, id: ViewportId, focused: bool) {
+        self.with(id, |window| {
+            window.info.focused = Some(focused);
+            window.events.push(Event::WindowFocused(focused));
+        });
+    }
+
+    /// Take the commands sent to window `id` so far, in order;
+    /// [`ViewportId::ROOT`] is the main window. egui sends some of its own,
+    /// such as `SetTheme`.
+    pub fn commands(&self, id: ViewportId) -> Vec<ViewportCommand> {
+        let mut windows = self.windows.lock();
+        windows.commands.remove(&id).unwrap_or_default()
+    }
+
+    /// Run `f` on window `id`, which must be open.
+    #[track_caller]
+    fn with<R>(&self, id: ViewportId, f: impl FnOnce(&mut Window) -> R) -> R {
+        let mut windows = self.windows.lock();
+        let Some(window) = windows.open.get_mut(&id) else {
+            panic!("window {id:?} is not open");
+        };
+        f(window)
+    }
+}
+
+impl Window {
+    /// The root of what was drawn; what is done to its nodes goes to `queue`.
+    fn root<'a>(&'a self, queue: &'a egui_kittest::EventQueue) -> Node<'a> {
+        let drawn = self.drawn.as_ref().expect("the window was drawn");
+        Node::new(drawn.tree.root(), queue, drawn.pixels_per_point)
+    }
+}
+
+/// Draw one viewport, as `render_immediate_viewport` of eframe does.
+fn draw(windows: &Mutex<Windows>, ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
+    let ids = viewport.ids;
+    let input = next_input(&mut windows.lock(), ctx, &viewport);
+    let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+    // Nothing is painted here.
+    output.textures_delta.clear();
+
+    // An immediate viewport is only drawn with its parent, so eframe paints the
+    // parent when the viewport asks for a frame.
+    let wants_frame = |id| output.viewport_output[&id].repaint_delay.is_zero();
+    if wants_frame(ids.this) {
+        ctx.request_repaint_of(ids.parent);
+    }
+
+    let update = output.platform_output.accesskit_update.take();
+    let update = update.expect("the harness enables AccessKit");
+    let mut windows = windows.lock();
+    let window = windows.open.get_mut(&ids.this);
+    let window = window.expect("egui keeps a viewport that is being drawn");
+    match &mut window.drawn {
+        Some(drawn) => {
+            drawn.tree.update(update);
+            drawn.pixels_per_point = output.pixels_per_point;
+        }
+        None => {
+            window.drawn = Some(Drawn {
+                tree: Tree::new(update),
+                pixels_per_point: output.pixels_per_point,
+            });
+        }
+    }
+}
+
+/// The input for the next frame of `viewport`, which opens if it is new.
+fn next_input(
+    windows: &mut Windows,
+    ctx: &egui::Context,
+    viewport: &egui::ImmediateViewport<'_>,
+) -> RawInput {
+    let egui::ImmediateViewport { ids, builder, .. } = viewport;
+    // All windows have one clock and are on one screen.
+    let (time, predicted_dt, main) = ctx.input_for(ViewportId::ROOT, |i| {
+        (i.time, i.predicted_dt, i.raw.viewport().clone())
+    });
+    let window = windows.open.entry(ids.this).or_insert_with(Window::new);
+    window.info.parent = Some(ids.parent);
+    window.info.title.clone_from(&builder.title);
+    window.info.native_pixels_per_point = main.native_pixels_per_point;
+    let events = std::mem::take(&mut window.events);
+    let focused = window.info.focused.unwrap_or_default();
+
+    let mut viewports: egui::ViewportIdMap<ViewportInfo> = windows
+        .open
+        .iter()
+        .map(|(id, window)| (*id, window.info.clone()))
+        .collect();
+    viewports.insert(ViewportId::ROOT, main);
+    if let Some(window) = windows.open.get_mut(&ids.this) {
+        // They are in this input.
+        window.info.events.clear();
+    }
+    RawInput {
+        viewport_id: ids.this,
+        viewports,
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            builder.inner_size.unwrap_or(DEFAULT_SIZE),
+        )),
+        time: Some(time),
+        predicted_dt,
+        events,
+        focused,
+        ..RawInput::default()
+    }
+}

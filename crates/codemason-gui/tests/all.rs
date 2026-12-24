@@ -295,6 +295,8 @@ mod test_theme;
 mod test_theme_editor_dialog;
 #[path = "test_window.rs"]
 mod test_window;
+#[path = "test_window_input.rs"]
+mod test_window_input;
 
 /// The one mutex that serialises every test mutating a process-global
 /// (environment variables, cwd) in this binary.
