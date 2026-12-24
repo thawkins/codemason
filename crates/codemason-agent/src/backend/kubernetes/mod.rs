@@ -31,7 +31,7 @@ use tokio::time::Instant;
 
 use codemason_config::{BackendConfig, ExecutionBackendKind, KubernetesBackendConfig};
 
-use self::start::{POLL_INTERVAL, StartError, is_running, start_pod};
+use self::start::{ANSWER_LIMIT, POLL_INTERVAL, StartError, is_running, start_pod};
 use super::container::{container_image, container_workspace};
 use super::hosted::lease::POD_LEASE;
 use super::hosted::object_name;
@@ -220,7 +220,9 @@ impl KubernetesBackend {
 
     /// The UID of `root`'s running pod, starting it when needed.
     ///
-    /// `known` says whether the pod last seen running is good enough.
+    /// `known` says whether the pod last seen running is good enough. Only a
+    /// `Checked` caller holds none of the tool slots that all sessions share, so
+    /// only its start waits for a cluster that does not answer.
     ///
     /// The start goes on when this future is dropped, because it must make the
     /// secret of its pod or delete the pod. It holds the slot, so the next call
@@ -255,12 +257,18 @@ impl KubernetesBackend {
         };
         let name = self.object_name(root);
         let client = Arc::clone(&self.client);
+        let patience = match known {
+            Known::Checked => ANSWER_LIMIT,
+            Known::Trusted | Known::Except(_) => Duration::ZERO,
+        };
         let start = tokio::spawn(async move {
-            let started = start_pod(cluster.as_ref(), &name, &spec, &secrets).await;
+            let started = start_pod(cluster.as_ref(), &name, &spec, &secrets, patience).await;
             // `kube` never renews a client certificate from a login program,
             // and a token renewal gets less time than a login needs.
-            if let Err(StartError::Cluster(ClusterError::Denied(_) | ClusterError::Timeout(_))) =
-                &started
+            if let Err(
+                StartError::Cluster(ClusterError::Denied(_) | ClusterError::Timeout(_))
+                | StartError::NoAnswer(ClusterError::Timeout(_)),
+            ) = &started
             {
                 forget(&client, &cluster).await;
             }

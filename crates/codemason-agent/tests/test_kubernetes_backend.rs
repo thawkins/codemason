@@ -727,6 +727,11 @@ async fn a_failed_start_gives_the_clusters_event() {
             vec![event(true, "FailedScheduling", "Insufficient cpu", 1)],
             "FailedScheduling: Insufficient cpu",
         ),
+        // Some parts of a cluster give no message.
+        (
+            vec![event(true, "BackOff", "", 1)],
+            "(the cluster reported BackOff)",
+        ),
         // A slow pull is no warning, but it explains the wait.
         (
             vec![
@@ -997,7 +1002,7 @@ async fn a_brief_error_does_not_end_a_start() {
         for (read, nth) in FIRST_READS {
             let (cluster, backend) = new();
             cluster.fail_nth(read, nth, brief.clone());
-            let result = list(&backend, "one").await;
+            let result = prepare(&backend, "list", json!({})).await;
             assert!(result.is_ok(), "{read} {nth}: {result:?}");
             let created = ["create_volume", "create_pod", "create_secret"];
             assert_eq!(changes(&cluster), created, "{read} {nth}");
@@ -1007,25 +1012,138 @@ async fn a_brief_error_does_not_end_a_start() {
         list(&backend, "one").await.unwrap();
         cluster.fail_nth("secret", 1, brief);
         let restarted = backend_with(&cluster, &descriptor(), TOKEN);
-        list(&restarted, "one").await.unwrap();
+        prepare(&restarted, "list", json!({})).await.unwrap();
         assert_eq!(count(&cluster, "create_pod"), 1);
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_read_that_keeps_failing_ends_the_start_at_the_limit() {
+async fn a_cluster_without_an_answer_ends_the_start_after_30_seconds() {
     for brief in brief_errors() {
         for read in ["volume", "pod", "secret"] {
             let (cluster, backend) = new();
             cluster.fail(read, brief.clone());
             let started = Instant::now();
-            let error = list_error(&backend, "one").await;
-            assert!(error.contains(&brief.to_string()), "{read}: {error}");
+            let error = prepare(&backend, "list", json!({})).await.unwrap_err();
+            let error = error.to_string();
+            for part in ["the cluster gave no usable answer", &brief.to_string()] {
+                assert!(error.contains(part), "{read}: {error}");
+            }
             let elapsed = started.elapsed().as_secs();
-            assert!((300..305).contains(&elapsed), "{read}: {elapsed} s");
+            assert!((30..33).contains(&elapsed), "{read}: {elapsed} s");
             assert_eq!(count(&cluster, "create_pod"), 0);
         }
     }
+}
+
+/// Every answer starts the 30 s anew.
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_between_keeps_a_start_going() {
+    for brief in brief_errors() {
+        let (cluster, backend) = new();
+        list(&backend, "one").await.unwrap();
+        cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+        cluster.keep_deleted(60);
+        let restarted = backend_with(&cluster, &descriptor(), TOKEN);
+        let outages = async {
+            for _ in 0..3 {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                cluster.fail("pod", brief.clone());
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                cluster.recover("pod");
+            }
+        };
+        let (result, ()) = tokio::join!(prepare(&restarted, "list", json!({})), outages);
+        result.unwrap();
+        assert_eq!(count(&cluster, "create_pod"), 2);
+    }
+}
+
+/// The cluster goes away between `prepare` and the command. The tool slots are
+/// shared by all sessions, so no call may hold one while it waits for it.
+#[tokio::test(start_paused = true)]
+async fn an_outage_does_not_hold_the_tool_slots() {
+    use codemason_types::resource::{
+        MAX_CONCURRENT_TOOLS, acquire_tool_permit, available_tool_permits,
+    };
+    for brief in brief_errors() {
+        let (cluster, backend) = new();
+        list(&backend, "one").await.unwrap();
+        tokio::time::advance(Duration::from_secs(6)).await;
+        let away = ClusterError::NotStarted("connection refused".to_string());
+        cluster.fail("exec", away);
+        cluster.fail("pod", brief.clone());
+        cluster.fail("volume", brief.clone());
+        // The other calls arrive while the first one looks, and share its look.
+        cluster.delay_next("pod", Duration::from_secs(1));
+        let before = cluster.calls().len();
+        let calls = futures::future::join_all((0..MAX_CONCURRENT_TOOLS).map(|_| async {
+            prepare(&backend, "list", json!({})).await.unwrap();
+            let _permit = acquire_tool_permit().await.unwrap();
+            list_error(&backend, "one").await
+        }));
+        let look = async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            available_tool_permits()
+        };
+        let (errors, free) = tokio::join!(calls, look);
+        assert_eq!(free, MAX_CONCURRENT_TOOLS, "{brief:?}");
+        for error in errors {
+            assert!(error.contains(&brief.to_string()), "{error}");
+            assert!(!error.contains("may have run"), "{error}");
+        }
+        // One look, one attempt at each command, and one start for all of them.
+        let calls = cluster.calls().split_off(before);
+        let made = |name: &str| calls.iter().filter(|call| call.starts_with(name)).count();
+        assert_eq!(made("exec"), MAX_CONCURRENT_TOOLS);
+        assert_eq!((made("pod"), made("volume")), (1, 1), "{calls:?}");
+        assert_eq!(count(&cluster, "create_pod"), 1);
+    }
+}
+
+/// The time may have gone into a login program, which gets more of it when the
+/// client is made.
+#[tokio::test(start_paused = true)]
+async fn a_start_without_an_answer_connects_again() {
+    let cluster = Arc::new(FakeCluster::default());
+    let connected = Arc::new(AtomicUsize::new(0));
+    let (shared, counter) = (Arc::clone(&cluster), Arc::clone(&connected));
+    let backend = backend_with(&cluster, &descriptor(), TOKEN).with_connector(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::clone(&shared) as Arc<dyn ClusterApi>)
+    });
+    cluster.fail("volume", ClusterError::Timeout(30));
+    prepare(&backend, "list", json!({})).await.unwrap_err();
+    assert_eq!(connected.load(Ordering::SeqCst), 1);
+    cluster.recover("volume");
+    tokio::time::advance(Duration::from_secs(61)).await;
+    prepare(&backend, "list", json!({})).await.unwrap();
+    assert_eq!(connected.load(Ordering::SeqCst), 2);
+}
+
+/// Nobody would be left to see the new pod run.
+#[tokio::test(start_paused = true)]
+async fn no_pod_is_created_after_the_limit() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    let name = pod_name("one");
+    let uid = cluster.pod(&name).await.unwrap().unwrap().metadata.uid;
+    cluster.set_pod_status(&name, status(json!({"phase": "Succeeded"})));
+    cluster.keep_deleted(10_000);
+    let restarted = backend_with(&cluster, &descriptor(), TOKEN);
+    let removal = async {
+        tokio::time::sleep(Duration::from_secs(290)).await;
+        // This look sees that the pod is gone, but only after the limit.
+        cluster.delay_next("pod", Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        cluster.keep_deleted(0);
+        cluster.delete_pod(&name, &uid.unwrap()).await.unwrap();
+    };
+    let (prepared, ()) = tokio::join!(prepare(&restarted, "list", json!({})), removal);
+    let error = prepared.unwrap_err().to_string();
+    assert!(error.contains("the old pod was not removed"), "{error}");
+    assert_eq!(left(&cluster).await, (false, false));
+    assert_eq!(count(&cluster, "create_pod"), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1331,19 +1449,10 @@ async fn nothing_runs_on_the_host() {
         for step in steps {
             let (cluster, backend) = new();
             cluster.fail(step, error.clone());
-            for tool in ["read", "Bash"] {
-                // A start waits up to 300 s for a cluster that is away. `Bash`
-                // cannot run on paused time, and is told of that same failure.
-                let paused = tool == "read";
-                if paused {
-                    tokio::time::pause();
-                }
+            for tool in ["Bash", "read"] {
                 let tool = NamedTool::new(tool);
                 let input = json!({"command": "ls", "path": "a.txt"});
                 let result = call(&backend, "one", &tool, input).await;
-                if paused {
-                    tokio::time::resume();
-                }
                 let text = format!("{:#}", result.unwrap_err());
                 assert!(text.contains(&error.to_string()), "{step}: {text}");
                 assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "{step}: {error:?}");

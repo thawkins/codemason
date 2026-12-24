@@ -19,6 +19,10 @@ use crate::backend::ResolvedSecret;
 /// How long the old pod may take to go and the new one to run, together.
 const START_LIMIT: Duration = Duration::from_secs(300);
 
+/// How long the cluster may go without an answer before anything was created. It
+/// is more than a brief loss of the connection then, and nothing needs cleaning.
+pub(super) const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+
 /// How often a pod is looked at while waiting for it.
 pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -36,6 +40,9 @@ pub(super) enum StartError {
     /// A call to the cluster failed.
     #[error("{0}")]
     Cluster(#[from] ClusterError),
+    /// The cluster could not be read before anything was created.
+    #[error("the cluster gave no usable answer: {0}")]
+    NoAnswer(ClusterError),
     /// Anything else, such as a pod that does not run.
     #[error("{0}")]
     Other(String),
@@ -47,15 +54,22 @@ pub(super) enum StartError {
 /// A pod it made does not outlive a failure: the idle timeout is the pod's own
 /// main process, so a pod that never runs would keep its resources for good.
 /// Dropping the future skips that, so run it in a task of its own.
+///
+/// `patience` is how long a read is repeated while the cluster gives no answer
+/// and there is no pod to wait for yet.
 pub(super) async fn start_pod(
     cluster: &dyn ClusterApi,
     name: &str,
     spec: &SandboxSpec,
     secrets: &[ResolvedSecret],
+    patience: Duration,
 ) -> Result<String, StartError> {
-    let deadline = Instant::now() + START_LIMIT;
+    let limits = Limits {
+        deadline: Instant::now() + START_LIMIT,
+        patience,
+    };
     // Its storage may not be made before a pod uses it, so nothing waits here.
-    match repeated(name, deadline, || cluster.volume(name)).await? {
+    match repeated(name, limits, || cluster.volume(name)).await? {
         None => cluster.create_volume(&volume(spec)).await?,
         Some(claim) if claim.metadata.deletion_timestamp.is_some() => {
             let reason = "its old workspace is still being deleted";
@@ -70,17 +84,17 @@ pub(super) async fn start_pod(
     }
 
     let wanted = pod(spec);
-    if let Some(old) = repeated(name, deadline, || cluster.pod(name)).await? {
+    if let Some(old) = repeated(name, limits, || cluster.pod(name)).await? {
         let uid = uid_of(&old)?;
         if is_running(&old)
             && hash_of(&old) == hash_of(&wanted)
-            && has_values(cluster, name, spec, secrets, deadline).await?
+            && has_values(cluster, name, spec, secrets, limits).await?
         {
             return Ok(uid);
         }
         cluster.delete_pod(name, &uid).await?;
     }
-    wait_until_gone(cluster, name, !secrets.is_empty(), deadline).await?;
+    wait_until_gone(cluster, name, !secrets.is_empty(), limits).await?;
 
     let made = match cluster.create_pod(&wanted).await {
         Ok(made) => made,
@@ -100,21 +114,15 @@ pub(super) async fn start_pod(
         if !secrets.is_empty() {
             cluster.create_secret(&secret).await?;
         }
-        wait_until_running(cluster, name, &uid, deadline).await
+        wait_until_running(cluster, name, &uid, limits.deadline).await
     };
     if let Err(error) = run.await {
         let error = match error {
             // The events tell of the pod, not of a call that failed.
-            error @ StartError::Cluster(_) => error,
+            error @ (StartError::Cluster(_) | StartError::NoAnswer(_)) => error,
             StartError::Other(reason) => {
                 let event = last_event(cluster, name, &uid, &secret).await;
-                StartError::Other(match event {
-                    // The pod's own status may already give the same text.
-                    Some((kind, text)) if !reason.contains(&text) => {
-                        format!("{reason} (the cluster reported {kind}: {text})")
-                    }
-                    Some(_) | None => reason,
-                })
+                StartError::Other(with_event(reason, event))
             }
         };
         delete_failed(cluster, name, &uid).await;
@@ -122,6 +130,20 @@ pub(super) async fn start_pod(
     }
     tracing::info!(pod = %name, credentials = secrets.len(), "sandbox pod started");
     Ok(uid)
+}
+
+/// `reason` with what `event`, a reason and a message, adds to it.
+fn with_event(reason: String, event: Option<(String, String)>) -> String {
+    match event {
+        Some((kind, text)) if text.is_empty() && !kind.is_empty() => {
+            format!("{reason} (the cluster reported {kind})")
+        }
+        // The pod's own status may already give the same text.
+        Some((kind, text)) if !reason.contains(&text) => {
+            format!("{reason} (the cluster reported {kind}: {text})")
+        }
+        Some(_) | None => reason,
+    }
 }
 
 /// The reason and message of the newest warning about the pod, else of its newest
@@ -197,13 +219,13 @@ async fn has_values(
     name: &str,
     spec: &SandboxSpec,
     secrets: &[ResolvedSecret],
-    deadline: Instant,
+    limits: Limits,
 ) -> Result<bool, StartError> {
     if secrets.is_empty() {
         return Ok(true);
     }
     let wanted = secret(spec, "", secrets).data;
-    let found = repeated(name, deadline, || cluster.secret(name)).await?;
+    let found = repeated(name, limits, || cluster.secret(name)).await?;
     Ok(found.is_some_and(|found| found.data == wanted))
 }
 
@@ -224,52 +246,70 @@ fn is_brief(error: &ClusterError) -> bool {
     }
 }
 
-/// The result of `read`, which is called again after a brief error until
-/// `deadline`. Only for calls that change nothing.
-async fn repeated<T, F>(
-    name: &str,
+/// How long the reads before a pod is created may go on.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// The end of the whole start.
     deadline: Instant,
-    read: impl Fn() -> F,
-) -> Result<T, ClusterError>
+    /// How long a read may go without an answer, from its first failure on.
+    patience: Duration,
+}
+
+/// The answer to `read`, which is called again after a brief error, within
+/// `limits`. Only for calls that change nothing.
+async fn repeated<T, F>(name: &str, limits: Limits, read: impl Fn() -> F) -> Result<T, StartError>
 where
     F: Future<Output = Result<T, ClusterError>>,
 {
+    let mut failing_since = None;
     loop {
-        match read().await {
-            Err(error) if is_brief(&error) && Instant::now() < deadline => {
-                tracing::debug!(object = %name, %error, "reading again after a brief error");
-                tokio::time::sleep(POLL_INTERVAL).await;
-            }
-            result => return result,
+        let error = match read().await {
+            Ok(answer) => return Ok(answer),
+            Err(error) if is_brief(&error) => error,
+            Err(error) => return Err(error.into()),
+        };
+        let since = *failing_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= limits.patience || Instant::now() >= limits.deadline {
+            return Err(StartError::NoAnswer(error));
         }
+        tracing::debug!(object = %name, %error, "reading again after a brief error");
+        tokio::time::sleep(POLL_INTERVAL).await;
     }
 }
 
 /// Waits until no pod is called `name`, and no secret when one is needed: the
-/// cluster removes it some time after the pod that owns it.
+/// cluster removes it some time after the pod that owns it. Fails when that takes
+/// so long that no time is left to see a new pod run.
 async fn wait_until_gone(
     cluster: &dyn ClusterApi,
     name: &str,
     with_secret: bool,
-    deadline: Instant,
+    limits: Limits,
 ) -> Result<(), StartError> {
+    let mut waited_for = None;
     loop {
-        let pod = repeated(name, deadline, || cluster.pod(name)).await?;
+        let pod = repeated(name, limits, || cluster.pod(name)).await?;
         let left = if pod.is_some() {
-            "pod"
+            Some("pod")
         } else if with_secret
-            && repeated(name, deadline, || cluster.secret(name))
+            && repeated(name, limits, || cluster.secret(name))
                 .await?
                 .is_some()
         {
-            "secret"
+            Some("secret")
         } else {
-            return Ok(());
+            None
         };
-        if Instant::now() >= deadline {
+        waited_for = left.or(waited_for);
+        if Instant::now() >= limits.deadline {
             let limit = START_LIMIT.as_secs();
-            let reason = format!("the old {left} was not removed within {limit} s");
-            return Err(StartError::Other(reason));
+            return Err(StartError::Other(match waited_for {
+                Some(old) => format!("the old {old} was not removed within {limit} s"),
+                None => format!("the cluster needed more than {limit} s to answer"),
+            }));
+        }
+        if left.is_none() {
+            return Ok(());
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }

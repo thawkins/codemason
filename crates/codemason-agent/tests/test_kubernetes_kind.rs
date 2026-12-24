@@ -147,7 +147,7 @@ async fn an_unreachable_cluster_runs_nothing_on_the_host() {
     let mut entry = entry();
     entry["kubernetes"]["kubeconfig"] = json!(file);
     let storage = database();
-    // A start keeps trying for 300 s, which paused time skips. `Bash` cannot run
+    // A start keeps trying for 30 s, which paused time skips. `Bash` cannot run
     // on it, so this start fails first, and the calls below are told of it.
     let mut ctx = ctx();
     ctx.session_id = "one".to_string();

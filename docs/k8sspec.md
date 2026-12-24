@@ -161,6 +161,11 @@ A start that has begun runs to its end even if the call is cancelled, so the nex
 call finds the running pod. Waiting for a start does not use one of the tool slots
 that all sessions share.
 
+Before a pod is created, a read that gets no answer is repeated for 30 s, counted
+from its first failure. Then the start fails and says that the cluster gave no
+answer. A start that does hold a tool slot, because the pod ended after the call
+was prepared, does not repeat such reads.
+
 A failure reports the cluster's own reason, such as `ImagePullBackOff`,
 `Unschedulable` or `exceeded quota`. When the pod itself did not run, the newest
 warning among its events is added, such as `FailedAttachVolume`. The failure is
@@ -300,7 +305,7 @@ a start that fails. Without it everything works, with a less exact reason.
 | Condition | Result |
 | --- | --- |
 | Login expired | The call fails with the reason; nothing runs on the host |
-| Cluster unreachable | A start keeps trying within its 300 s, then fails with the reason; nothing runs on the host |
+| Cluster unreachable | A start gives up after 30 s without an answer, or at once when it holds a tool slot, and says so. Once a pod was created, it is waited for until the 300 s are over. Nothing runs on the host |
 | A proxy is set (`proxy-url`, `HTTPS_PROXY`) | It is used, except for the hosts in `NO_PROXY`. HTTP proxies only; another kind is reported as unsupported |
 | Kubeconfig or context missing | Backend is `unavailable`; the message names the file and context |
 | Image cannot be pulled, no room, quota reached | Fails with the cluster's reason, at once where the cluster reports a final state, else after 300 s |
