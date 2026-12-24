@@ -324,17 +324,16 @@ fn classify_edge_strength(paragraph: &str, match_start: usize) -> EdgeStrength {
 }
 
 /// Extract the clause surrounding `match_start`, delimited by sentence
-/// boundaries (`.`, `!`, `?`) or paragraph ends.
+/// boundaries (`.`, `!`, `?` before whitespace or the end) or paragraph ends.
 fn clause_around(paragraph: &str, match_start: usize) -> &str {
     let bytes = paragraph.as_bytes();
     if match_start >= bytes.len() {
         return paragraph;
     }
-    let is_digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
     let is_end = |at: &usize| match bytes[*at] {
-        // Not the point of a number such as 3.5 or v2.1.
-        b'.' => !(*at > 0 && is_digit(*at - 1) && is_digit(*at + 1)),
-        b'!' | b'?' | b'\n' | b'\r' => true,
+        // Not the point of a number or a name, such as 3.5 or GOV.UK.
+        b'.' | b'!' | b'?' => bytes.get(*at + 1).is_none_or(u8::is_ascii_whitespace),
+        b'\n' | b'\r' => true,
         _ => false,
     };
     let start = (0..match_start).rev().find(is_end).map_or(0, |pos| pos + 1);

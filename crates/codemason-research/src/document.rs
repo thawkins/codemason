@@ -2766,8 +2766,9 @@ pub(crate) const SENTENCE_ABBREVIATIONS: &[&str] = &[
 /// Only the **Analysis:** label receives this treatment; other finding labels
 /// keep their original (single-paragraph) body. Sentences are split after a
 /// `.`, `!`, or `?` that is followed by whitespace and a capital letter or digit,
-/// skipping common abbreviations and the points of decimal numbers so mid-sentence
-/// periods do not create spurious breaks. Single-letter uppercase initials
+/// skipping common abbreviations so mid-sentence periods do not create spurious
+/// breaks; a point inside a number or a name (`9.5`, `GOV.UK`) has no whitespace
+/// after it. Single-letter uppercase initials
 /// (e.g. "J. P. Morgan") are treated as part of the same sentence when the word
 /// after the period is another uppercase initial or capitalized name.
 fn split_analysis_sentences(body: &str) -> String {
@@ -2790,20 +2791,16 @@ fn split_analysis_sentences(body: &str) -> String {
     }
 
     // Walk the text collecting sentence boundaries. A boundary occurs after a
-    // terminator character when the following non-whitespace char starts a new
-    // sentence (uppercase ASCII letter or digit) and the token ending at the
-    // terminator is not a known abbreviation.
+    // terminator character when whitespace or the end follows, the next
+    // non-whitespace char starts a new sentence (uppercase ASCII letter or
+    // digit) and the token ending at the terminator is not a known abbreviation.
     let chars: Vec<char> = collapsed.chars().collect();
     let mut sentences: Vec<String> = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
-        // The point of a number such as 9.5, .5 or v2.1 ends nothing.
-        let in_number = c == '.'
-            && chars.get(i + 1).is_some_and(char::is_ascii_digit)
-            && (i == 0 || !chars[i - 1].is_alphabetic());
-        if !in_number && (c == '.' || c == '!' || c == '?') {
+        if matches!(c, '.' | '!' | '?') && chars.get(i + 1).is_none_or(|c| c.is_whitespace()) {
             // Look ahead past whitespace for the next non-space char.
             let mut j = i + 1;
             while j < chars.len() && chars[j].is_whitespace() {

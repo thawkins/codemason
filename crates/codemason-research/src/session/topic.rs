@@ -54,6 +54,26 @@ pub(super) fn derive_topic_from_url_body(
     }
 }
 
+/// The lines and sentences of `text`. A `.`, `?` or `!` ends a sentence only
+/// before whitespace or the end, so that "GOV.UK" and "7.5" stay whole.
+fn fragments(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let end = text.char_indices().find(|&(at, c)| match c {
+            '\n' => true,
+            '.' | '?' | '!' => text[at + 1..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace),
+            _ => false,
+        });
+        // Each of the ends is one byte long.
+        rest = end.map(|(at, _)| &text[at + 1..]);
+        Some(end.map_or(text, |(at, _)| &text[..at]))
+    })
+}
+
 /// Pick the first substantive sentence from a cleaned page body to use as the
 /// research topic. This is intentionally lightweight because the `webfetch` tool
 /// already runs `readability-rs` to strip nav/cookie/footer chrome. If the
@@ -66,7 +86,7 @@ pub(super) fn derive_topic_from_body(cleaned_body: &str) -> String {
         return String::new();
     }
 
-    for raw in trimmed.split(['.', '?', '!', '\n']) {
+    for raw in fragments(trimmed) {
         let fragment = raw.trim();
         if fragment.is_empty() {
             continue;
@@ -103,7 +123,7 @@ pub(super) fn derive_topic_description(cleaned_body: &str, title: Option<&str>) 
 
     let title_normalized = title.map(|t| collapse_whitespace(t).to_lowercase());
 
-    for raw in trimmed.split(['.', '?', '!', '\n']) {
+    for raw in fragments(trimmed) {
         let fragment = raw.trim();
         if fragment.is_empty() {
             continue;

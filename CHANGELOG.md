@@ -181,6 +181,8 @@
 
 ### Fixed
 
+- Research: names such as "GOV.UK" are no longer cut in two at the point, in the analysis
+  of a finding, a topic taken from a page, a comparison table or a chapter title.
 - Research: a comparison no longer calls one value in other words a conflict. "4-star"
   and "4/5", or "456 litres" and "up to 456 litres", now back each other in the table, the
   source support and **Conflicts and gaps**. Values with different numbers still conflict.

@@ -342,3 +342,10 @@ fn a_decimal_number_does_not_end_a_clause() {
     let at = text.find("Finding").unwrap();
     assert_eq!(classify_edge_strength(text, at), EdgeStrength::Default);
 }
+
+#[test]
+fn a_point_inside_a_name_does_not_end_a_clause() {
+    let text = "This requires the GOV.UK rates of Finding 1.";
+    let at = text.find("Finding").unwrap();
+    assert_eq!(classify_edge_strength(text, at), EdgeStrength::Strong);
+}

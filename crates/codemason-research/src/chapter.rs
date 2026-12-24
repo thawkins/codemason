@@ -95,12 +95,18 @@ pub fn partition_topic(topic: &str, count: usize) -> ChapterPlan {
 fn split_segments(topic: &str) -> Vec<String> {
     // Replace a few common conjunctions/punctuation with a sentinel so a single
     // split covers most cases.
-    let normalized = topic
+    let mut normalized = topic
         .replace(" and ", " | ")
         .replace(" or ", " | ")
-        .replace(" / ", " | ");
+        .replace(" / ", " | ")
+        .replace(". ", " | ")
+        .replace(".\n", " | ");
+    // A point inside a word is part of it: "GOV.UK", "2.5".
+    if normalized.ends_with('.') {
+        normalized.pop();
+    }
     normalized
-        .split([';', '.', ',', '|'])
+        .split([';', ',', '|'])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()

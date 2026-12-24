@@ -1327,8 +1327,23 @@ fn split_analysis_sentences_keeps_decimal_numbers_whole() {
     }
     // A number that ends a sentence, and a sentence that starts with one.
     assert_eq!(
-        split_analysis_sentences("It grew by 3.5. 7 of 10 agree. It is v2. Next.Then more."),
+        split_analysis_sentences("It grew by 3.5. 7 of 10 agree. It is v2. Next. Then more."),
         "It grew by 3.5.\n\n7 of 10 agree.\n\nIt is v2.\n\nNext.\n\nThen more."
+    );
+}
+
+#[test]
+fn split_analysis_sentences_ends_none_inside_a_word() {
+    for whole in [
+        "The GOV.UK page says so.",
+        "It runs on ASP.NET and Yahoo!Finance data.",
+        "Next.Then more.",
+    ] {
+        assert_eq!(split_analysis_sentences(whole), whole);
+    }
+    assert_eq!(
+        split_analysis_sentences("See GOV.UK. Apply there! Why? It pays."),
+        "See GOV.UK.\n\nApply there!\n\nWhy?\n\nIt pays."
     );
 }
 

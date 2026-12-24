@@ -244,14 +244,25 @@ fn criterion_cell(prepared: &PreparedSummary, criterion: &str) -> String {
     // The end-of-sentence scan begins AFTER the keyword (`from`) so a
     // criterion containing a '.' (e.g. "Node.js support") does not terminate
     // the snippet mid-keyword.
-    let start = prepared.body[..idx]
-        .rfind(['\n', '.', ';'])
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    let end = prepared.body[from..]
-        .find(['\n', '.', ';'])
-        .map(|i| from + i + 1)
-        .unwrap_or(prepared.body.len());
+    // A '.' counts only before whitespace or the end: not in "GOV.UK" or "7.5".
+    let body = &prepared.body;
+    let is_end = |&(at, found): &(usize, &str)| {
+        found != "."
+            || body[at + 1..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+    };
+    let ends = ['\n', '.', ';'];
+    let start = body[..idx]
+        .rmatch_indices(ends)
+        .find(is_end)
+        .map_or(0, |(at, _)| at + 1);
+    let end = body[from..]
+        .match_indices(ends)
+        .map(|(at, found)| (from + at, found))
+        .find(is_end)
+        .map_or(body.len(), |(at, _)| at + 1);
     truncate_cell(prepared.body[start..end].trim(), 120)
 }
 
