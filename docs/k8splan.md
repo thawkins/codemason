@@ -482,7 +482,7 @@ On `FakeCluster`, in `test_kubernetes_backend.rs`:
 
 - [ ] **Step 2: Run them; expect compile failure.**
 - [ ] **Step 3: Implement** spec 7.7. A Kubernetes pass uses one `list` for pods and one for volumes. For an open session, `cleanup_pass` calls `stop` only when `has_container` is true and `state` is `Stopped`, or the container never ran and is older than `idle_timeout_minutes`; a machine host reports `has_container: false` when stopped, so nothing is sent to it. Limit each host to 60 s per pass. Log each deletion at `info` with name and session id. A host that cannot be reached is logged once until it returns. With no hosted entry the loop makes no connection.
-- [ ] **Step 4: Run the tests; expect success. Make a storage error read as `Missing`, see the first test fail, restore.**
+- [ ] **Step 4: Run the tests; expect success. Make a storage error read as `Deleted`, see the first test fail, restore.**
 - [ ] **Step 5: Commit** `feat(backend): clean up the sandboxes of ended sessions`
 
 ### Task 8: `/sandboxes` and the dialog's state
