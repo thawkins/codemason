@@ -79,6 +79,8 @@ criterion = { workspace = true }
 dunce = "1.0"
 filetime = "0.2"
 parking_lot = { workspace = true }
+# `test-util` lets the `/sandboxes` tests pause time instead of waiting.
+tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
 name = "all"
