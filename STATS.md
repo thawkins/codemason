@@ -11,7 +11,7 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,066,442 (1,054,190 in `crates/` + 12,252 in root `src/`/`tests/`) |
+| Total Rust lines | 1,066,445 (1,054,193 in `crates/` + 12,252 in root `src/`/`tests/`) |
 | Total Rust files | 2,665 (2,635 under `crates/` + 30 in root `src/`/`tests/`) |
 | Tests defined | 19,404 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
 | Test files | 1,520 consolidated `tests/test_*.rs` files (1,507 under the crate `tests/` trees + 13 in the root `tests/` tree), plus 124 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
