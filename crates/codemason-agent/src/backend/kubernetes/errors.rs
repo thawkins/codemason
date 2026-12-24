@@ -64,6 +64,7 @@ pub(super) fn api_error(status: &kube::core::Status) -> ClusterError {
     let text = message_text(&status.message, &status.reason, status.code);
     match status.code {
         401 | 403 => ClusterError::Denied(text),
+        429 => ClusterError::Busy(text),
         // From a gateway, which may have lost the cluster's own answer.
         502 | 504 => ClusterError::Unreachable(text),
         // Also from the cluster itself, whose storage may have timed out after

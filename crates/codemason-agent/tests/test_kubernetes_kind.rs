@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use codemason_agent::backend::{
-    BackendToolCall, ExecutionBackend, resolve_backend_for_config, resolve_backend_with_secrets,
+    BackendToolCall, ExecutionBackend, resolve_backend, resolve_backend_for_config,
+    resolve_backend_with_secrets,
 };
 use codemason_agent::storage::Storage;
 use codemason_config::{Config, ExecutionBackendKind};
@@ -206,6 +207,31 @@ async fn the_other_backends_prepare_nothing() {
         let backend = resolve_backend_with_secrets(&config, &ctx.working_dir, None);
         assert_eq!(backend.kind().as_str(), kind);
         backend.prepare(&call).await.expect(kind);
+        assert_eq!(tool.runs.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// A sandbox cannot be made from the kind alone.
+#[tokio::test]
+async fn a_kind_without_an_entry_says_that_it_needs_one() {
+    for kind in [
+        ExecutionBackendKind::Docker,
+        ExecutionBackendKind::Podman,
+        ExecutionBackendKind::Kubernetes,
+    ] {
+        let (tool, ctx) = (NamedTool::new("Bash"), ctx());
+        let call = BackendToolCall {
+            tool: &tool,
+            input: json!({"command": "ls"}),
+            ctx: &ctx,
+        };
+        let error = resolve_backend(kind).execute_tool(call).await.unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.contains("needs a configured `backends` entry"),
+            "{text}"
+        );
+        assert!(text.contains("not executed on the host"), "{text}");
         assert_eq!(tool.runs.load(Ordering::SeqCst), 0);
     }
 }

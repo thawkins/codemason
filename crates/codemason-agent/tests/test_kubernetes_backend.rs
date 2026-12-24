@@ -230,6 +230,146 @@ async fn a_failed_prepare_reads_like_the_failed_call() {
     assert_eq!(prepared.to_string(), list_error(&failing(), "one").await);
 }
 
+/// A pod ends itself when it was idle, so this is the usual case after a break.
+/// Its replacement can take minutes, which `prepare` must spend, not the call.
+#[tokio::test(start_paused = true)]
+async fn an_ended_pod_is_replaced_by_prepare() {
+    let name = pod_name("one");
+    for end in ["finished", "deleted", "changed"] {
+        let (cluster, backend) = new();
+        list(&backend, "one").await.unwrap();
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        let old = cluster.pod(&name).await.unwrap().unwrap();
+        let uid = old.metadata.uid.clone().unwrap();
+        if end == "finished" {
+            cluster.set_pod_status(&name, status(json!({"phase": "Succeeded"})));
+        } else {
+            cluster.delete_pod(&name, &uid).await.unwrap();
+        }
+        if end == "changed" {
+            cluster.create_pod(&old).await.unwrap();
+        }
+        prepare(&backend, "list", json!({})).await.unwrap();
+        let new = cluster.pod(&name).await.unwrap().unwrap();
+        assert_ne!(new.metadata.uid, Some(uid), "{end}");
+        let made = count(&cluster, "create_pod");
+        // The changed pod is the test's own, and lacks the secret.
+        assert_eq!(made, if end == "changed" { 3 } else { 2 }, "{end}");
+
+        list(&backend, "one").await.unwrap();
+        assert_eq!(cluster.execs().len(), 2, "{end}: a command met no pod");
+        assert_eq!(count(&cluster, "create_pod"), made, "{end}");
+    }
+}
+
+/// As `dispatch_tool_leaf` runs a call: `prepare`, then the permit, then the tool.
+#[tokio::test(start_paused = true)]
+async fn calls_after_an_ended_pod_hold_no_permit_while_it_restarts() {
+    use codemason_types::resource::{
+        MAX_CONCURRENT_TOOLS, acquire_tool_permit, available_tool_permits,
+    };
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+    cluster.delay_next("create_pod", Duration::from_secs(200));
+    let calls = futures::future::join_all((0..MAX_CONCURRENT_TOOLS).map(|_| async {
+        prepare(&backend, "list", json!({})).await.unwrap();
+        let _permit = acquire_tool_permit().await.unwrap();
+        list(&backend, "one").await.unwrap();
+    }));
+    let look = async {
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        (available_tool_permits(), cluster.execs().len())
+    };
+    let (_, seen) = tokio::join!(calls, look);
+    assert_eq!(seen, (MAX_CONCURRENT_TOOLS, 1), "free permits, commands");
+    assert_eq!(count(&cluster, "create_pod"), 2);
+    assert_eq!(cluster.execs().len(), 1 + MAX_CONCURRENT_TOOLS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_look_in_prepare_replaces_nothing() {
+    for brief in brief_errors() {
+        let (cluster, backend) = new();
+        list(&backend, "one").await.unwrap();
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        let before = changes(&cluster);
+        cluster.fail("pod", brief);
+        let looks = cluster.calls().len();
+        prepare(&backend, "list", json!({})).await.unwrap();
+        assert_eq!(cluster.calls().len(), looks + 1, "one look");
+        list(&backend, "one").await.unwrap();
+        assert_eq!(changes(&cluster), before);
+    }
+}
+
+/// The next call logs in again, and the pod stays.
+#[tokio::test(start_paused = true)]
+async fn a_refused_look_in_prepare_connects_again() {
+    let cluster = Arc::new(FakeCluster::default());
+    let connected = Arc::new(AtomicUsize::new(0));
+    let (shared, counter) = (Arc::clone(&cluster), Arc::clone(&connected));
+    let backend = backend_with(&cluster, &descriptor(), TOKEN).with_connector(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::clone(&shared) as Arc<dyn ClusterApi>)
+    });
+    list(&backend, "one").await.unwrap();
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    let before = changes(&cluster);
+    cluster.fail("pod", ClusterError::Denied("Unauthorized".to_string()));
+    let refused = prepare(&backend, "list", json!({})).await.unwrap_err();
+    assert!(refused.to_string().contains("Unauthorized"), "{refused}");
+    cluster.recover("pod");
+    prepare(&backend, "list", json!({})).await.unwrap();
+    assert_eq!(connected.load(Ordering::SeqCst), 2);
+    assert_eq!(changes(&cluster), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_of_calls_looks_once() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    let before = cluster.calls().len();
+    let burst = (0..5).map(|_| prepare(&backend, "list", json!({})));
+    for prepared in futures::future::join_all(burst).await {
+        prepared.unwrap();
+    }
+    assert_eq!(cluster.calls().len(), before + 1);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    prepare(&backend, "list", json!({})).await.unwrap();
+    assert_eq!(cluster.calls().len(), before + 2);
+}
+
+/// Without a client nothing was sent, so the command cannot have run.
+#[tokio::test(start_paused = true)]
+async fn a_failed_connection_does_not_say_that_the_command_may_have_run() {
+    for error in [
+        ClusterError::Timeout(120),
+        ClusterError::Unclear("HTTP 503".to_string()),
+    ] {
+        let cluster = Arc::new(FakeCluster::default());
+        let connected = Arc::new(AtomicUsize::new(0));
+        let (shared, failure) = (Arc::clone(&cluster), error.clone());
+        let backend = backend_with(&cluster, &descriptor(), TOKEN).with_connector(move || {
+            match connected.fetch_add(1, Ordering::SeqCst) {
+                0 => Ok(Arc::clone(&shared) as Arc<dyn ClusterApi>),
+                _ => Err(failure.clone()),
+            }
+        });
+        // This makes the backend drop its client.
+        cluster.next_exec(Err(ClusterError::Timeout(120)));
+        list_error(&backend, "one").await;
+        let text = list_error(&backend, "one").await;
+        assert!(text.contains(&error.to_string()), "{text}");
+        assert!(!text.contains("may have run"), "{text}");
+        let prepared = prepare(&backend, "list", json!({})).await.unwrap_err();
+        assert!(text.ends_with(&prepared.to_string()), "{prepared}");
+        assert_eq!(cluster.execs().len(), 1);
+    }
+}
+
 /// The lease is the call's own time limit (120 s, and 10 s for the backstop)
 /// plus the idle timeout of one hour.
 #[tokio::test]
@@ -638,8 +778,9 @@ async fn a_refused_pod_is_not_looked_for() {
 }
 
 /// The errors that say nothing about the pod itself.
-fn brief_errors() -> [ClusterError; 3] {
+fn brief_errors() -> [ClusterError; 4] {
     [
+        ClusterError::Busy("too many requests".to_string()),
         ClusterError::Timeout(30),
         ClusterError::Unreachable("connection reset".to_string()),
         ClusterError::Unclear("HTTP 503".to_string()),
@@ -918,6 +1059,7 @@ async fn nothing_runs_on_the_host() {
         ClusterError::Denied(text()),
         ClusterError::Rejected(text()),
         ClusterError::Unclear(text()),
+        ClusterError::Busy(text()),
         ClusterError::NotStarted(text()),
         ClusterError::TooLong,
         ClusterError::OutcomeUnknown(text()),

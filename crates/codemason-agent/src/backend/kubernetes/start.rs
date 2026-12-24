@@ -68,7 +68,10 @@ pub(super) async fn start_pod(
     let wanted = pod(spec);
     if let Some(old) = cluster.pod(name).await? {
         let uid = uid_of(&old)?;
-        if is_running(&old, &wanted) && has_values(cluster, name, spec, secrets).await? {
+        if is_running(&old)
+            && hash_of(&old) == hash_of(&wanted)
+            && has_values(cluster, name, spec, secrets).await?
+        {
             return Ok(uid);
         }
         cluster.delete_pod(name, &uid).await?;
@@ -137,11 +140,9 @@ fn hash_of(pod: &Pod) -> Option<&String> {
     pod.metadata.annotations.as_ref()?.get(HASH_ANNOTATION)
 }
 
-/// Whether `pod` runs, is not being deleted, and was made like `wanted`.
-fn is_running(pod: &Pod, wanted: &Pod) -> bool {
-    pod.metadata.deletion_timestamp.is_none()
-        && matches!(progress(pod), Progress::Running)
-        && hash_of(pod) == hash_of(wanted)
+/// Whether `pod` runs and is not being deleted.
+pub(super) fn is_running(pod: &Pod) -> bool {
+    pod.metadata.deletion_timestamp.is_none() && matches!(progress(pod), Progress::Running)
 }
 
 /// Whether the pod was started with the values in `secrets`.
@@ -219,7 +220,8 @@ async fn wait_until_running(
             Err(
                 error @ (ClusterError::Unreachable(_)
                 | ClusterError::Timeout(_)
-                | ClusterError::Unclear(_)),
+                | ClusterError::Unclear(_)
+                | ClusterError::Busy(_)),
             ) => {
                 tracing::debug!(pod = %name, %error, "cannot look at the starting pod");
                 error.to_string()

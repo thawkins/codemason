@@ -159,20 +159,14 @@ async fn check(sandbox: &dyn Sandbox, call: &BackendToolCall<'_>) -> anyhow::Res
     .into())
 }
 
-/// Provision `sandbox` for `call` without running it. A call that
-/// [`execute_in_sandbox`] would refuse provisions nothing.
+/// Checks whether [`execute_in_sandbox`] would run `call`, without touching the
+/// sandbox, so that nothing is provisioned for a call that is refused anyway.
 ///
 /// # Errors
 ///
-/// Returns the error [`execute_in_sandbox`] would return: the refusal, or why
-/// the sandbox cannot be provisioned.
-pub async fn prepare_sandbox(
-    sandbox: &dyn Sandbox,
-    call: &BackendToolCall<'_>,
-) -> anyhow::Result<()> {
-    check(sandbox, call).await?;
-    sandbox.ensure_ready(&call.ctx.session_id).await?;
-    Ok(())
+/// Returns the refusal [`execute_in_sandbox`] would return.
+pub async fn check_call(sandbox: &dyn Sandbox, call: &BackendToolCall<'_>) -> anyhow::Result<()> {
+    check(sandbox, call).await.map(drop)
 }
 
 /// Run `call` in `sandbox`.

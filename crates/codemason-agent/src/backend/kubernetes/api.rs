@@ -90,6 +90,9 @@ pub enum ClusterError {
     /// done what was asked.
     #[error("the cluster gave no clear answer: {0}")]
     Unclear(String),
+    /// The cluster turned the request away for now (HTTP 429). It did nothing.
+    #[error("the cluster is busy: {0}")]
+    Busy(String),
     /// The command never began, so it is safe to start it again.
     #[error("the command was not started: {0}")]
     NotStarted(String),
@@ -451,7 +454,11 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn pod(&self, name: &str) -> Result<Option<Pod>, ClusterError> {
-        request(self.api().get_opt(name)).await
+        let found: Option<Pod> = request(self.api().get_opt(name)).await?;
+        if found.as_ref().is_some_and(|pod| pod.metadata.uid.is_none()) {
+            return Err(unreadable_answer());
+        }
+        Ok(found)
     }
 
     async fn pods(&self, selector: &str) -> Result<Vec<Pod>, ClusterError> {

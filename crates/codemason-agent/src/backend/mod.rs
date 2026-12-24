@@ -53,7 +53,7 @@ pub use remote::{
     parse_remote_update, relay_turn, remember_remote_session, remote_backend_config,
     split_sse_frames, validate_remote_backend,
 };
-pub use sandbox::{Sandbox, SandboxCommand, SandboxOutput, execute_in_sandbox, prepare_sandbox};
+pub use sandbox::{Sandbox, SandboxCommand, SandboxOutput, check_call, execute_in_sandbox};
 pub use secrets::{
     MapSecretResolver, ResolvedSecret, SecretResolver, StorageSecretResolver, container_env_args,
     container_env_vars, credential_names, resolve_descriptor_secrets,
@@ -245,7 +245,8 @@ pub struct PendingBackend {
 }
 
 impl PendingBackend {
-    /// Construct a placeholder for `kind`.
+    /// Construct a placeholder for `kind`, whose refusals say that it needs a
+    /// configured entry.
     #[must_use]
     pub const fn new(kind: ExecutionBackendKind) -> Self {
         Self { kind, reason: None }
@@ -277,7 +278,7 @@ impl ExecutionBackend for PendingBackend {
         let reason = self
             .reason
             .as_deref()
-            .unwrap_or("is not implemented in this build");
+            .unwrap_or("needs a configured `backends` entry");
         Err(BackendError::new(
             self.kind,
             BackendErrorKind::Unavailable,

@@ -29,7 +29,7 @@ use tokio::time::Instant;
 
 use codemason_config::{BackendConfig, ExecutionBackendKind, KubernetesBackendConfig};
 
-use self::start::{POLL_INTERVAL, StartError, start_pod};
+use self::start::{POLL_INTERVAL, StartError, is_running, start_pod};
 use super::container::{container_image, container_workspace};
 use super::hosted::lease::POD_LEASE;
 use super::hosted::object_name;
@@ -37,14 +37,18 @@ use super::registry::stable_id;
 use super::secrets::resolve_secret_names;
 use super::{
     BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, ResolvedSecret, Sandbox,
-    SandboxCommand, SandboxOutput, SecretResolver, credential_names, execute_in_sandbox,
-    prepare_sandbox,
+    SandboxCommand, SandboxOutput, SecretResolver, check_call, credential_names,
+    execute_in_sandbox,
 };
 use crate::storage::Storage;
 use crate::tool::ToolOutput;
 
 /// How long a failed start is repeated to its session without a new attempt.
 const FAILURE_REPLAY: Duration = Duration::from_secs(60);
+
+/// How long a pod seen running is taken to run. It spares the cluster a request
+/// for every call of a burst. A pod that was idle has not been seen for longer.
+const SEEN_RECENTLY: Duration = Duration::from_secs(5);
 
 /// Makes the client of the cluster, in tests.
 type Connector = Box<dyn Fn() -> Result<Arc<dyn ClusterApi>, ClusterError> + Send + Sync>;
@@ -57,6 +61,10 @@ type Client = Arc<tokio::sync::Mutex<Option<Arc<dyn ClusterApi>>>>;
 struct Slot {
     /// UID of the pod that was last seen running.
     pod_uid: Option<String>,
+    /// When it was seen running.
+    seen_at: Option<Instant>,
+    /// When the last look at it ended, whatever the look showed.
+    looked_at: Option<Instant>,
     /// When the last start failed, and why.
     failure: Option<(Instant, String)>,
 }
@@ -67,6 +75,7 @@ impl Slot {
         match started {
             Ok(uid) => {
                 self.pod_uid = Some(uid.clone());
+                self.seen_at = Some(Instant::now());
                 Ok(uid)
             }
             Err(error) => {
@@ -77,6 +86,18 @@ impl Slot {
             }
         }
     }
+}
+
+/// What a caller of [`KubernetesBackend::ready_pod`] makes of the pod that was
+/// last seen running.
+#[derive(Clone, Copy)]
+enum Known<'a> {
+    /// It is used as it is.
+    Trusted,
+    /// The cluster is asked whether it still runs.
+    Checked,
+    /// It is not used if it has this UID: a command did not start in it.
+    Except(&'a str),
 }
 
 /// All a pod is started from.
@@ -197,19 +218,24 @@ impl KubernetesBackend {
 
     /// The UID of `root`'s running pod, starting it when needed.
     ///
-    /// A pod seen running is trusted without asking the cluster, except when it
-    /// is `stale`: the UID of a pod that did not start a command.
+    /// `known` says whether the pod last seen running is good enough.
     ///
     /// The start goes on when this future is dropped, because it must make the
     /// secret of its pod or delete the pod. It holds the slot, so the next call
     /// waits for it.
-    async fn ready_pod(&self, root: &str, stale: Option<&str>) -> Result<String, BackendError> {
+    async fn ready_pod(&self, root: &str, known: Known<'_>) -> Result<String, BackendError> {
+        let arrived = Instant::now();
         let slot = Arc::clone(self.slots.lock().entry(root.to_string()).or_default());
         let mut slot = slot.lock_owned().await;
-        if let Some(uid) = &slot.pod_uid
-            && stale != Some(uid.as_str())
-        {
-            return Ok(uid.clone());
+        if let Some(uid) = slot.pod_uid.clone() {
+            let usable = match known {
+                Known::Trusted => true,
+                Known::Checked => self.still_runs(root, &uid, &mut slot, arrived).await?,
+                Known::Except(stale) => uid != stale,
+            };
+            if usable {
+                return Ok(uid);
+            }
         }
         if let Some((failed_at, reason)) = &slot.failure
             && failed_at.elapsed() < FAILURE_REPLAY
@@ -242,6 +268,65 @@ impl KubernetesBackend {
         start
             .await
             .unwrap_or_else(|_| Err(start_failure("an internal error ended its start")))
+    }
+
+    /// Asks the cluster whether the pod with `uid` still runs, for a call that
+    /// `arrived` then.
+    ///
+    /// A look that fails says nothing about the pod, which then counts as
+    /// running: the command will tell. Only a refused login is an error.
+    ///
+    /// This also connects when there is no client, which can start a login
+    /// program, so that the command need not wait for that.
+    async fn still_runs(
+        &self,
+        root: &str,
+        uid: &str,
+        slot: &mut Slot,
+        arrived: Instant,
+    ) -> Result<bool, BackendError> {
+        let cluster = self.cluster().await.map_err(|error| not_sent(&error))?;
+        let seen = slot.seen_at.is_some_and(|at| at.elapsed() < SEEN_RECENTLY);
+        // Calls that waited for this look share it, or each would in turn wait
+        // for a cluster that does not answer.
+        let shared = slot.looked_at.is_some_and(|at| at > arrived);
+        if seen || shared {
+            return Ok(true);
+        }
+        let name = self.object_name(root);
+        let look = cluster.pod(&name).await;
+        slot.looked_at = Some(Instant::now());
+        match look {
+            Ok(pod) => {
+                let runs = pod.is_some_and(|pod| {
+                    pod.metadata.uid.as_deref() == Some(uid) && is_running(&pod)
+                });
+                if runs {
+                    slot.seen_at = slot.looked_at;
+                } else {
+                    tracing::info!(pod = %name, "the sandbox pod has ended; starting it again");
+                }
+                Ok(runs)
+            }
+            Err(error @ ClusterError::Denied(_)) => {
+                forget(&self.client, &cluster).await;
+                Err(not_sent(&error))
+            }
+            Err(
+                error @ (ClusterError::Config(_)
+                | ClusterError::Unreachable(_)
+                | ClusterError::Rejected(_)
+                | ClusterError::Unclear(_)
+                | ClusterError::Busy(_)
+                | ClusterError::NotStarted(_)
+                | ClusterError::TooLong
+                | ClusterError::OutcomeUnknown(_)
+                | ClusterError::Timeout(_)),
+            ) => {
+                tracing::debug!(pod = %name, %error, "cannot look at the sandbox pod");
+                Ok(true)
+            }
+        }
     }
 
     /// Resolves what the sandbox of `root` needs. Creates nothing.
@@ -279,8 +364,8 @@ impl KubernetesBackend {
     /// checked again, or new, when it certainly never began.
     async fn run(&self, root: &str, command: SandboxCommand<'_>) -> anyhow::Result<SandboxOutput> {
         let name = self.object_name(root);
-        let uid = self.ready_pod(root, None).await?;
-        let mut cluster = self.cluster().await.map_err(|error| run_failure(&error))?;
+        let uid = self.ready_pod(root, Known::Trusted).await?;
+        let mut cluster = self.cluster().await.map_err(|error| not_sent(&error))?;
         let mut result = cluster.exec(&name, command).await;
         if let Err(ClusterError::NotStarted(reason)) = &result {
             tracing::info!(pod = %name, %reason, "command not started; checking the pod");
@@ -288,8 +373,8 @@ impl KubernetesBackend {
             tokio::time::sleep(POLL_INTERVAL).await;
             // This keeps a pod that still runs: after a short loss of the
             // connection, deleting it would end the other commands in it.
-            self.ready_pod(root, Some(&uid)).await?;
-            cluster = self.cluster().await.map_err(|error| run_failure(&error))?;
+            self.ready_pod(root, Known::Except(&uid)).await?;
+            cluster = self.cluster().await.map_err(|error| not_sent(&error))?;
             result = cluster.exec(&name, command).await;
         }
         if matches!(result, Err(ClusterError::Timeout(_))) {
@@ -306,9 +391,13 @@ impl ExecutionBackend for KubernetesBackend {
         ExecutionBackendKind::Kubernetes
     }
 
-    /// Starts the pod of the session, which can take minutes.
+    /// Starts the pod of the session, which can take minutes, also when the last
+    /// one has ended: it ends itself when it was idle.
     async fn prepare(&self, call: &BackendToolCall<'_>) -> anyhow::Result<()> {
-        prepare_sandbox(self, call).await
+        check_call(self, call).await?;
+        let root = self.root_session(&call.ctx.session_id).await?;
+        self.ready_pod(&root, Known::Checked).await?;
+        Ok(())
     }
 
     async fn execute_tool(&self, call: BackendToolCall<'_>) -> anyhow::Result<ToolOutput> {
@@ -328,7 +417,7 @@ impl Sandbox for KubernetesBackend {
 
     async fn ensure_ready(&self, session_id: &str) -> Result<String, BackendError> {
         let root = self.root_session(session_id).await?;
-        self.ready_pod(&root, None).await?;
+        self.ready_pod(&root, Known::Trusted).await?;
         Ok(self.object_name(&root))
     }
 
@@ -365,9 +454,14 @@ fn start_failure(reason: &str) -> BackendError {
     )
 }
 
-/// The error of a command that gave no result.
+/// The error of a call that failed before its command was sent.
+fn not_sent(error: &ClusterError) -> BackendError {
+    protocol_error(error.to_string())
+}
+
+/// The error of a command that was sent and gave no result.
 fn run_failure(error: &ClusterError) -> BackendError {
-    let message = match error {
+    protocol_error(match error {
         ClusterError::OutcomeUnknown(_) | ClusterError::Timeout(_) | ClusterError::Unclear(_) => {
             format!("{error}. The command may have run, so it was not repeated.")
         }
@@ -375,9 +469,13 @@ fn run_failure(error: &ClusterError) -> BackendError {
         | ClusterError::Unreachable(_)
         | ClusterError::Denied(_)
         | ClusterError::Rejected(_)
+        | ClusterError::Busy(_)
         | ClusterError::NotStarted(_)
         | ClusterError::TooLong => error.to_string(),
-    };
+    })
+}
+
+fn protocol_error(message: String) -> BackendError {
     BackendError::new(
         ExecutionBackendKind::Kubernetes,
         BackendErrorKind::Protocol,

@@ -511,6 +511,25 @@ async fn an_unclear_answer_to_a_create_is_no_refusal() {
     }
 }
 
+/// Neither says anything about the pod, so a wait for it goes on.
+#[tokio::test]
+async fn a_look_without_a_pod_in_it_is_no_missing_pod() {
+    let busy = cluster_status(429, "slow down").to_string();
+    for (code, body, expected) in [
+        (200, "{}", "the cluster gave no clear answer"),
+        (429, busy.as_str(), "the cluster is busy: slow down"),
+        (429, "", "the cluster is busy"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(code).set_body_string(body))
+            .mount(&server)
+            .await;
+        let error = client(&server.uri()).await.pod("box").await.unwrap_err();
+        assert!(error.to_string().starts_with(expected), "{code}: {error}");
+    }
+}
+
 /// `kube` repeats a request answered with 503 or 504 unless told not to. A
 /// gateway also sends such codes when it lost the cluster's answer, so only
 /// the cluster's own refusal proves that nothing ran.
