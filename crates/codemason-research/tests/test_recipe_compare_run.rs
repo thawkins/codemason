@@ -919,7 +919,7 @@ async fn test_stages_and_rows_are_reported() {
     };
     let expected = [
         "Understand",
-        "Find options",
+        "Find alternatives",
         "Your check",
         "Research",
         "Fill gaps",
@@ -1047,7 +1047,7 @@ async fn test_an_unusable_review_is_an_error_and_a_cancel_stops() {
                 }
                 ReviewDecision::Approve(plan)
             },
-            "option",
+            "alternative",
         ),
     ];
     for (edit, missing) in empty {

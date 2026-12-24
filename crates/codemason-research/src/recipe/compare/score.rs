@@ -364,7 +364,7 @@ pub(super) fn standing(comparison: &Comparison, ranked: &[Ranked]) -> String {
         ([leader], [name]) => {
             let beaten = ranked.iter().any(|other| other.tenths() > leader.tenths());
             let among = if beaten {
-                " of the options with enough found"
+                " of the alternatives with enough found"
             } else {
                 ""
             };
@@ -375,9 +375,9 @@ pub(super) fn standing(comparison: &Comparison, ranked: &[Ranked]) -> String {
         }
         _ => {
             let why = if ranked.iter().any(|option| option.score.is_some()) {
-                "too little was found: no option has scores for at least half of what counts"
+                "too little was found: no alternative has scores for at least half of what counts"
             } else {
-                "no option has a value that could be scored"
+                "no alternative has a value that could be scored"
             };
             format!("There is no recommendation, because {why}.")
         }
@@ -450,7 +450,7 @@ pub async fn score_cells(
                 tracing::warn!(error = %e, "research: a property was not scored");
                 notes.push(format!(
                     "{} was not scored, because the model gave no usable answer. This lowers \
-                     the coverage of every option.",
+                     the coverage of every alternative.",
                     property.name
                 ));
                 first_error.get_or_insert(e);
@@ -684,8 +684,8 @@ pub async fn write_verdict(
     let gave_some = reply.reasons.iter().any(|g| !g.reason.trim().is_empty());
     if !top.is_empty() && gave_some && verdict.reasons.is_empty() {
         notes.push(
-            "The model's reasons for the option at the top were left out, because none of them \
-             held up against the values and the ranking."
+            "The model's reasons for the alternative at the top were left out, because none of \
+             them held up against the values and the ranking."
                 .to_string(),
         );
     }

@@ -87,7 +87,8 @@ pub enum RecipeError {
     NoReportItems,
     /// Only one option is left to compare.
     #[error(
-        "Only one option was found, {name}, and a comparison needs two. Name more in the topic."
+        "Only one alternative was found, {name}, and a comparison needs two. Name more in the \
+         topic."
     )]
     OneOption {
         /// The option.
@@ -154,9 +155,9 @@ impl From<RecipeError> for ResearchError {
 fn no_options(since: Option<&str>) -> String {
     match since {
         Some(since) => {
-            format!("No page published since {since} names an option. Try a longer time span.")
+            format!("No page published since {since} names an alternative. Try a longer time span.")
         }
-        None => "No page names an option to compare. Name some in the topic.".to_string(),
+        None => "No page names an alternative to compare. Name some in the topic.".to_string(),
     }
 }
 

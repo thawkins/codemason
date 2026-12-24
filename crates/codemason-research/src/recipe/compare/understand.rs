@@ -93,7 +93,7 @@ pub async fn understand(
     let (mut named, mut notes) = named_options(topic, &options.alternatives, reading.named);
     if named.len() > MAX_ALTERNATIVES {
         notes.push(format!(
-            "You named {} options; the first {MAX_ALTERNATIVES} were used.",
+            "You named {} alternatives; the first {MAX_ALTERNATIVES} were used.",
             named.len()
         ));
         named.truncate(MAX_ALTERNATIVES);
@@ -104,7 +104,7 @@ pub async fn understand(
     let read = reading.count.filter(|count| *count > named.len());
     if let Some(asked) = read.filter(|count| *count > MAX_ALTERNATIVES) {
         notes.push(format!(
-            "You asked for {asked} options; a comparison holds at most {MAX_ALTERNATIVES}."
+            "You asked for {asked} alternatives; a comparison holds at most {MAX_ALTERNATIVES}."
         ));
     }
     let subject = Some(clean_value(&reading.subject)).filter(|subject| !subject.is_empty());
@@ -161,12 +161,12 @@ fn named_options(
         }
         if let Some(at) = place {
             notes.push(format!(
-                "\"{name}\" was taken as one of your options from separate words of the topic."
+                "\"{name}\" was taken as one of your alternatives from separate words of the topic."
             ));
             in_pieces.push((at, name));
         } else {
             notes.push(format!(
-                "\"{name}\" was not taken as one of your options, because the topic does not \
+                "\"{name}\" was not taken as one of your alternatives, because the topic does not \
                  name it in those words."
             ));
         }

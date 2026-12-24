@@ -132,7 +132,7 @@ fn test_a_changed_score_or_plan_order_alone_is_no_change() {
     let changes = comparison_changes(Some(&before()), &now);
     assert_eq!(changes, ComparisonChanges::default());
     let text = changes.markdown("suvs", false);
-    assert!(text.contains("No value, option or ranking changed."));
+    assert!(text.contains("No value, alternative or ranking changed."));
 }
 
 #[test]

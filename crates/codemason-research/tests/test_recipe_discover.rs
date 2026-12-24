@@ -316,7 +316,10 @@ async fn test_twenty_named_options_keep_twelve_and_say_so() {
     let topic = format!("compare {}", all.join(", "));
     let got = read(&topic, &RecipeOptions::default(), reading(&all, None)).await;
     assert_eq!(got.named, all[..12]);
-    assert_eq!(got.notes, ["You named 20 options; the first 12 were used."]);
+    assert_eq!(
+        got.notes,
+        ["You named 20 alternatives; the first 12 were used."]
+    );
     assert!(!needs_search(&got));
 }
 
@@ -327,7 +330,7 @@ async fn test_asking_for_more_than_twelve_is_reported() {
     assert_eq!(got.count, Some(12));
     assert_eq!(
         got.notes,
-        ["You asked for 20 options; a comparison holds at most 12."]
+        ["You asked for 20 alternatives; a comparison holds at most 12."]
     );
 }
 
@@ -352,7 +355,7 @@ async fn test_flags_and_prompt_name_each_option_once() {
 
 /// The note for a name whose words the topic has in two places.
 fn joined(name: &str) -> String {
-    format!("\"{name}\" was taken as one of your options from separate words of the topic.")
+    format!("\"{name}\" was taken as one of your alternatives from separate words of the topic.")
 }
 
 /// Read `topic` with the model listing `listed`, in both orders, which must
@@ -933,7 +936,10 @@ async fn test_fewer_found_than_asked_is_reported() {
         ..brief()
     };
     let got = run(&site, &model, &asked).await.unwrap();
-    assert_eq!(got.notes, ["Only 3 options were found; you asked for 5."]);
+    assert_eq!(
+        got.notes,
+        ["Only 3 alternatives were found; you asked for 5."]
+    );
 }
 
 #[tokio::test]
@@ -1090,7 +1096,7 @@ async fn test_pages_that_name_no_option_stop_the_run() {
     let err = run_dated(recent, true, &[]).await.unwrap_err();
     assert_eq!(
         err.to_string(),
-        "No page published since 2026-01-01 names an option. Try a longer time span."
+        "No page published since 2026-01-01 names an alternative. Try a longer time span."
     );
 }
 
@@ -1212,14 +1218,14 @@ async fn test_finding_nothing_keeps_two_named_options_and_says_why() {
             false,
             Err("no credit"),
             1,
-            "the model could not list the options of any page",
+            "the model could not list the alternatives of any page",
         ),
         (
             web(&pages),
             false,
             Ok("prose".to_string()),
             1,
-            "the model could not list the options of any page",
+            "the model could not list the alternatives of any page",
         ),
     ] {
         let named = ["Ford Puma", "Nissan Juke"];
@@ -1230,7 +1236,7 @@ async fn test_finding_nothing_keeps_two_named_options_and_says_why() {
         assert_eq!(got.pages.len(), read, "{why}");
         assert_eq!(
             got.notes[0],
-            format!("No options were added to yours, because {why}.")
+            format!("No alternatives were added to yours, because {why}.")
         );
     }
 }

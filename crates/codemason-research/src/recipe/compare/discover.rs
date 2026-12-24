@@ -318,7 +318,7 @@ async fn find_options(
         }
         tracing::warn!(error = %e, "research: no options added to the user's");
         notes.push(format!(
-            "No options were added to yours, because {}.",
+            "No alternatives were added to yours, because {}.",
             why_nothing(&e)
         ));
     }
@@ -335,7 +335,7 @@ async fn find_options(
         });
     }
     if chosen.len() < wanted {
-        let found = format!("Only {} options were found", chosen.len());
+        let found = format!("Only {} alternatives were found", chosen.len());
         notes.push(match brief.count {
             Some(_) => format!("{found}; you asked for {wanted}."),
             None => format!("{found}; a comparison at this depth looks for {wanted}."),
@@ -365,7 +365,7 @@ fn why_nothing(error: &RecipeError) -> String {
             "no page names one".to_string()
         }
         RecipeError::BadReply { .. } | RecipeError::Model { .. } => {
-            "the model could not list the options of any page".to_string()
+            "the model could not list the alternatives of any page".to_string()
         }
         RecipeError::NoPages
         | RecipeError::NoReportText
@@ -451,7 +451,7 @@ async fn read_pages(
     queries: &[String],
     deadline: Option<Instant>,
 ) -> (Result<Vec<Source>, RecipeError>, usize) {
-    log.now("searching for options");
+    log.now("searching for alternatives");
     let pages = plan.discovery_pages;
     let pass = log
         .pass(web, &brief.subject, queries, pages, deadline)
@@ -515,8 +515,8 @@ async fn extract_all(
             return Err(e);
         }
         notes.push(format!(
-            "The options on {} of {} pages could not be extracted, so those pages were skipped: \
-             {}.",
+            "The alternatives on {} of {} pages could not be extracted, so those pages were \
+             skipped: {}.",
             skipped.len(),
             pages.len(),
             skipped.join(", ")
@@ -547,7 +547,7 @@ async fn extract_options(
          The comparison:\n{}\n\nThe page:\n{text}",
         described(brief, "The user's own options", &brief.named),
     );
-    let waiting_for = format!("finding options on {}", page_label(page.path_or_url()));
+    let waiting_for = format!("finding alternatives on {}", page_label(page.path_or_url()));
     let mentions: Vec<Mention> = model.ask_json(&waiting_for, &system, &prompt).await?;
     Ok(mentions
         .into_iter()
@@ -597,6 +597,6 @@ async fn pick(
         fenced(&candidates.join("\n")),
     );
     model
-        .ask_json("picking the options", &system, &prompt)
+        .ask_json("picking the alternatives", &system, &prompt)
         .await
 }

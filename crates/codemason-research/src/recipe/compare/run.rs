@@ -39,7 +39,7 @@ use crate::support::{Copies, SitePage, find_copies, site_types};
 /// The stages of a comparison, in order.
 pub const COMPARE_STAGES: &[&str] = &[
     "Understand",
-    "Find options",
+    "Find alternatives",
     "Your check",
     "Research",
     "Fill gaps",
@@ -239,7 +239,7 @@ pub(crate) fn usable(
     plan.properties
         .retain(|property| seen.insert(name_key(&property.name)));
     let missing = if plan.alternatives.is_empty() {
-        "it has no option to compare"
+        "it has no alternative to compare"
     } else if plan.properties.is_empty() {
         "it has no property to compare on"
     } else {
@@ -247,7 +247,7 @@ pub(crate) fn usable(
             let left_out = plan.alternatives.split_off(MAX_ALTERNATIVES);
             let names: Vec<&str> = left_out.iter().map(|option| option.name.as_str()).collect();
             notes.push(format!(
-                "A comparison holds {MAX_ALTERNATIVES} options, so these were left out: {}.",
+                "A comparison holds {MAX_ALTERNATIVES} alternatives, so these were left out: {}.",
                 names.join(", ")
             ));
         }

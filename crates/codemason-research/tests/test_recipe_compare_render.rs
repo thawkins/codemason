@@ -535,7 +535,7 @@ fn test_a_higher_score_from_too_little_is_owned_up_to() {
     comparison.scores = vec![vec![Some(8), Some(9)], vec![None, Some(10)]];
     let report = render_report(&comparison);
     let expected =
-        "Ford Puma scores highest of the options with enough found, with 8.3 out of 10.\n";
+        "Ford Puma scores highest of the alternatives with enough found, with 8.3 out of 10.\n";
     assert!(
         section(&report, "Executive Summary").contains(expected),
         "{report}"

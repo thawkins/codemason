@@ -175,11 +175,11 @@ impl Report<'_> {
         }
         out.push_str(
             "\nThe score is the average of the scores per property, from 0 to 10, counted by \
-             importance. Coverage is how much of the total importance has a score. An option \
-             below 50% is not recommended.\n\nSource support is the average over the values \
-             found for an option, rounded to the nearest tenth. It says how well web pages back \
-             these values, not whether they are true or good, and it does not change the \
-             ranking.",
+             importance. Coverage is how much of the total importance has a score. An \
+             alternative below 50% is not recommended.\n\nSource support is the average over the \
+             values found for an alternative, rounded to the nearest tenth. It says how well web \
+             pages back these values, not whether they are true or good, and it does not change \
+             the ranking.",
         );
         out
     }

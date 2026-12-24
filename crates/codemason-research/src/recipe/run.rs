@@ -104,7 +104,7 @@ pub fn plan_problem(plan: &RecipePlan) -> Option<String> {
     let (checked, limit) = match plan.kind {
         ResearchKind::Compare => (
             super::compare::run::usable(plan.clone(), "", &mut left_out),
-            format!("{MAX_ALTERNATIVES} options"),
+            format!("{MAX_ALTERNATIVES} alternatives"),
         ),
         ResearchKind::Track => (
             super::track::usable(plan.clone(), "", &mut left_out),

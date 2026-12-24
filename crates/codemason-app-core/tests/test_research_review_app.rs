@@ -223,11 +223,11 @@ async fn test_a_plan_with_no_alternatives_cannot_be_approved() {
     // The type is the run's, whatever the list says it is.
     let other_type = tracker("model release");
     for (plan, why) in [
-        (comparison(&[]), "no option"),
-        (comparison(&[" "]), "no option"),
-        (comparison(&many), "more than 12 options"),
+        (comparison(&[]), "no alternative"),
+        (comparison(&[" "]), "no alternative"),
+        (comparison(&many), "more than 12 alternatives"),
         (no_property, "no property"),
-        (other_type, "no option"),
+        (other_type, "no alternative"),
     ] {
         let refused = app.research_review_decide("suvs", ReviewDecision::Approve(plan));
         let reason = refused.expect_err(why);

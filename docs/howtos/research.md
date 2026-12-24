@@ -220,7 +220,7 @@ you type quickly when the name is valid.
 without a typed line:
 
 1. Choose the type: **Report** (what is known about a topic), **Comparison**
-   (which option to choose) or **Tracker** (what changed since the last run).
+   (which alternative to choose) or **Tracker** (what changed since the last run).
 2. Type the topic. When its words look like another type, a line under it offers
    to switch; nothing switches by itself.
 3. Pick the depth. The line under it says how many searches and pages the run
@@ -550,7 +550,7 @@ way, with these differences:
 
 - **Comparison.** Under Alternatives, every value has a score for the pages that
   give it, and a value on which sources disagree loses 2. The Ranking table
-  shows each option's average over the values found, rounded to the nearest
+  shows each alternative's average over the values found, rounded to the nearest
   tenth. A missing value is left out of it. The score never changes the ranking.
 - **Tracker.** Every item in the newsletter and in the current list has a line.
   It counts the pages that report the item or one of its details or, for an
@@ -617,7 +617,7 @@ findings changed, the summary is written to
 in the GUI a snackbar with **View changes**. With `--notify-always` the
 summary and alert come after every run.
 
-For a comparison (`--type compare`), changed values, options added or removed
+For a comparison (`--type compare`), changed values, alternatives added or removed
 and a changed ranking order count as changes; a changed score or source support
 alone does not.
 For a tracker (`--type track`), the alert shows the counts of the new

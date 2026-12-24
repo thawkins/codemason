@@ -209,10 +209,10 @@ impl ComparisonChanges {
         let text = |text: &str| page_text(text, cloak);
         let mut out = format!("# Changes in {name}\n");
         if self.count() == 0 {
-            out.push_str("\nNo value, option or ranking changed.\n");
+            out.push_str("\nNo value, alternative or ranking changed.\n");
         }
         if !self.added.is_empty() || !self.removed.is_empty() {
-            out.push_str("\n## Options\n\n");
+            out.push_str("\n## Alternatives\n\n");
         }
         for (tag, options) in [("new", &self.added), ("removed", &self.removed)] {
             for option in options {
