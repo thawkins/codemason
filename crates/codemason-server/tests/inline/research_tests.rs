@@ -558,3 +558,41 @@ fn documented_request_bodies_are_accepted() {
         ]
     );
 }
+
+/// A panic while a run is prepared ends it as failed and frees its name; a run
+/// that was refused leaves no trace.
+#[tokio::test]
+async fn a_panic_after_a_name_is_registered_frees_it() {
+    let runs = std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
+    let finished = std::sync::Arc::new(tokio::sync::Mutex::new(super::FinishedRuns::new()));
+    let hold = async |name: &str| {
+        let entry = super::ResearchRunEntry::new();
+        runs.lock().await.insert(name.to_string(), entry.clone());
+        super::RunName {
+            name: name.to_string(),
+            entry,
+            runs: runs.clone(),
+            finished: finished.clone(),
+            held: true,
+        }
+    };
+    hold("refused").await.free().await;
+    let held = hold("models").await;
+    let answer = super::to_the_end(async move {
+        let _held = held;
+        panic!("a fault in the preparation")
+    });
+    let status = answer.await.status();
+    assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    let wait = std::time::Duration::from_secs(10);
+    let freed = tokio::time::timeout(wait, async {
+        while !runs.lock().await.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    });
+    assert!(freed.await.is_ok(), "the name stays locked");
+    let finished = finished.lock().await;
+    assert!(finished.get("refused").is_none());
+    let (events, _) = finished.get("models").expect("the run").subscribe(None);
+    assert_eq!(events.last().expect("an event").kind, super::FAILED_EVENT);
+}

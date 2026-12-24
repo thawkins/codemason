@@ -852,8 +852,8 @@ async fn start_continue(
     let manager = ResearchManager::new(research_root(&state));
     // Claimed before the item is touched, so two requests cannot both
     // resume it (FUNC-016).
-    let Some((observer, cancel)) =
-        BroadcastObserver::register_if_absent(&state.research_runs, name.clone()).await
+    let Some((observer, cancel, held)) =
+        BroadcastObserver::register_if_absent(&state, name.clone()).await
     else {
         return error_response(
             StatusCode::CONFLICT,
@@ -881,13 +881,13 @@ async fn start_continue(
         run_req.sources_dir.as_ref(),
         &project_root_for(&state),
     ) {
-        state.research_runs.lock().await.remove(&name);
+        held.free().await;
         return error_response(StatusCode::BAD_REQUEST, refusal).into_response();
     }
     let resumed = match manager.continue_item(&name, message.as_deref()).await {
         Ok(resumed) => resumed,
         Err(e) => {
-            state.research_runs.lock().await.remove(&name);
+            held.free().await;
             return match e {
                 codemason_research::ResearchError::ContinueNotSupported(_) => error_response(
                     StatusCode::BAD_REQUEST,
@@ -927,23 +927,12 @@ async fn start_continue(
         config.web.max_queries,
     )
     .with_cancel(cancel);
-    let runs_registry = state.research_runs.clone();
-    let finished_registry = state.research_finished.clone();
     let run_name = name.clone();
     tokio::spawn(async move {
-        let entry = observer.0.clone();
         let outcome = session
             .run(&run_name, &title, &config, Arc::new(observer))
             .await;
-        finish_background_run(
-            &entry,
-            &runs_registry,
-            &finished_registry,
-            &run_name,
-            "continue",
-            outcome,
-        )
-        .await;
+        held.finish("continue", outcome).await;
     });
     let location = format!("/research/{name}/events");
     (
@@ -1907,8 +1896,8 @@ async fn create_research(
     // duplicate check above only sees completed items). The check and insert
     // run atomically so two concurrent requests cannot both register
     // (FUNC-016).
-    let (observer, cancel) =
-        match BroadcastObserver::register_if_absent(&state.research_runs, req.name.clone()).await {
+    let (observer, cancel, held) =
+        match BroadcastObserver::register_if_absent(&state, req.name.clone()).await {
             Some(registered) => registered,
             None => {
                 return error_response(
@@ -1950,22 +1939,11 @@ async fn create_research(
     // tell a finished run from a dropped connection.
     let name_clone = req.name.clone();
     let title_clone = title.clone();
-    let runs_registry = state.research_runs.clone();
-    let finished_registry = state.research_finished.clone();
     tokio::spawn(async move {
-        let entry = observer.0.clone();
         let outcome = session
             .run(&name_clone, &title_clone, &config, Arc::new(observer))
             .await;
-        finish_background_run(
-            &entry,
-            &runs_registry,
-            &finished_registry,
-            &name_clone,
-            "run",
-            outcome,
-        )
-        .await;
+        held.finish("run", outcome).await;
     });
 
     // Return 202 Accepted with a Location header pointing to the SSE stream.
@@ -1991,8 +1969,68 @@ async fn create_research(
 /// and `PUT /research/{name}` (update) routes.
 struct BroadcastObserver(ResearchRunEntry);
 
-/// The result of registering a run: its observer and its cancel handle.
-type RegisteredRun = (BroadcastObserver, codemason_research::RunCancel);
+/// The result of registering a run: its observer, its cancel handle and its name.
+type RegisteredRun = (BroadcastObserver, codemason_research::RunCancel, RunName);
+
+/// The name of a run in the registry, which is held until the run ends.
+///
+/// Dropped before [`Self::finish`] or [`Self::free`] is through, as by a panic, it
+/// ends the run as failed, so that the name does not stay in progress until the
+/// server restarts.
+struct RunName {
+    name: String,
+    entry: ResearchRunEntry,
+    runs: Arc<tokio::sync::Mutex<std::collections::HashMap<String, ResearchRunEntry>>>,
+    finished: Arc<tokio::sync::Mutex<FinishedRuns>>,
+    held: bool,
+}
+
+impl RunName {
+    /// Free the name of a run that was refused before it started.
+    async fn free(mut self) {
+        self.runs.lock().await.remove(&self.name);
+        self.held = false;
+    }
+
+    /// End the run's stream with `outcome` and free its name; see
+    /// [`finish_background_run`].
+    async fn finish(
+        mut self,
+        step: &str,
+        outcome: Result<codemason_research::RunOutcome, codemason_research::ResearchError>,
+    ) {
+        finish_background_run(
+            &self.entry,
+            &self.runs,
+            &self.finished,
+            &self.name,
+            step,
+            outcome,
+        )
+        .await;
+        self.held = false;
+    }
+}
+
+impl Drop for RunName {
+    fn drop(&mut self) {
+        if !self.held {
+            return;
+        }
+        // Without a runtime the server has ended, and the registry with it.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (name, entry) = (self.name.clone(), self.entry.clone());
+        let (runs, finished) = (self.runs.clone(), self.finished.clone());
+        // A task, because the registry's lock can only be awaited.
+        runtime.spawn(async move {
+            let error = "the run stopped because of an internal error".to_string();
+            let outcome = Err(codemason_research::ResearchError::Recipe(error));
+            finish_background_run(&entry, &runs, &finished, &name, "run", outcome).await;
+        });
+    }
+}
 
 impl BroadcastObserver {
     /// Register a fresh run entry in the run registry, atomically.
@@ -2001,16 +2039,20 @@ impl BroadcastObserver {
     /// lock acquisition, so two concurrent requests for the same name cannot
     /// both register (which would orphan one SSE channel and defeat the 409)
     /// (FUNC-016). Returns `None` when the name is already in flight.
-    async fn register_if_absent(
-        runs: &tokio::sync::Mutex<std::collections::HashMap<String, ResearchRunEntry>>,
-        name: String,
-    ) -> Option<RegisteredRun> {
-        let mut runs = runs.lock().await;
+    async fn register_if_absent(state: &AppState, name: String) -> Option<RegisteredRun> {
+        let mut runs = state.research_runs.lock().await;
         if runs.contains_key(&name) {
             return None;
         }
         let entry = ResearchRunEntry::new();
-        let registered = (Self(entry.clone()), entry.cancel.clone());
+        let held = RunName {
+            name: name.clone(),
+            entry: entry.clone(),
+            runs: state.research_runs.clone(),
+            finished: state.research_finished.clone(),
+            held: true,
+        };
+        let registered = (Self(entry.clone()), entry.cancel.clone(), held);
         runs.insert(name, entry);
         Some(registered)
     }
@@ -2294,8 +2336,8 @@ async fn start_update(
 
     // In-flight guard + SSE broadcast channel (shared with POST /research),
     // registered atomically to close the check-then-insert race (FUNC-016).
-    let (observer, cancel) =
-        match BroadcastObserver::register_if_absent(&state.research_runs, name.clone()).await {
+    let (observer, cancel, held) =
+        match BroadcastObserver::register_if_absent(&state, name.clone()).await {
             Some(registered) => registered,
             None => return in_progress(),
         };
@@ -2303,7 +2345,7 @@ async fn start_update(
     let (item, run_req) = match prepare_update(&state, &name, asked.as_ref()).await {
         Ok(prepared) => prepared,
         Err(resp) => {
-            state.research_runs.lock().await.remove(&name);
+            held.free().await;
             return *resp;
         }
     };
@@ -2342,22 +2384,11 @@ async fn start_update(
     let name_clone = name.clone();
     let title_clone = item.title.clone();
     let replayed = run_req.invocation.clone();
-    let runs_registry = state.research_runs.clone();
-    let finished_registry = state.research_finished.clone();
     tokio::spawn(async move {
-        let entry = observer.0.clone();
         let outcome = session
             .run(&name_clone, &title_clone, &config, Arc::new(observer))
             .await;
-        finish_background_run(
-            &entry,
-            &runs_registry,
-            &finished_registry,
-            &name_clone,
-            "update",
-            outcome,
-        )
-        .await;
+        held.finish("update", outcome).await;
     });
 
     // Return 202 Accepted with a Location header pointing to the SSE stream.

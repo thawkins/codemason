@@ -2080,3 +2080,28 @@ async fn test_a_client_that_leaves_does_not_lock_the_name() {
         assert_eq!(status, StatusCode::ACCEPTED, "{method}: {text}");
     }
 }
+
+/// A run that panics ends as failed, and its name is free again.
+#[tokio::test]
+async fn test_a_panic_in_a_run_frees_the_name() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (mut state, _) = stub_state(&root, true);
+    crate::support::research::break_search(&mut state);
+    finished_report(&root, Some(REPORT_LINE));
+    let update = || auth_put("tok", "/research/models");
+    let (status, text) = answer(&state, update()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+    let free = async {
+        while state.research_runs.lock().await.contains_key("models") {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let wait = std::time::Duration::from_secs(20);
+    let freed = tokio::time::timeout(wait, free).await;
+    assert!(freed.is_ok(), "the name stays locked");
+    let events = run_events(&state, "models").await;
+    let last = events.last().unwrap().to_string();
+    assert!(last.contains("internal error"), "{last}");
+    let (status, text) = answer(&state, update()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+}

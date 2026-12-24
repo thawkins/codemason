@@ -24,6 +24,42 @@ struct StubSearch(Searches);
 /// Gives that page.
 struct StubFetch;
 
+/// A search tool with a fault.
+struct PanickingSearch;
+
+#[async_trait::async_trait]
+impl Tool for PanickingSearch {
+    fn name(&self) -> &'static str {
+        "mf_search"
+    }
+
+    fn description(&self) -> &'static str {
+        "stub"
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({})
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "read"
+    }
+
+    async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
+        panic!("a fault in the search tool")
+    }
+}
+
+/// Make every search of `state`, which nothing shares yet, panic.
+pub fn break_search(state: &mut AppState) {
+    let tools = ToolRegistry::new();
+    tools.register(Arc::new(PanickingSearch));
+    tools.register(Arc::new(StubFetch));
+    let processor =
+        Arc::get_mut(&mut state.session_processor).expect("the state is not shared yet");
+    processor.tool_registry = Arc::new(tools);
+}
+
 /// The page every search finds.
 fn page_text() -> String {
     let filler = "More about small cars and AI models in the news of the day. ".repeat(12);
