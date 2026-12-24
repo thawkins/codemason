@@ -660,9 +660,12 @@ Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>`:
 |--------|--------|
 | `pdf` (default) | The report as a PDF: headings, paragraphs, lists and tables |
 | `docx` | A Word document with the same structure |
-| `html` | One self-contained web page with inline styles |
+| `html` | One self-contained web page with inline styles. Links go to web pages, mail addresses and files beside it only |
 | `bib` | BibTeX entries for the sources the report cites |
 | `ris` | RIS records for the sources the report cites, for Zotero, EndNote or Mendeley |
+
+A document without a list of sources has nothing for `bib` and `ris`: the export says
+so and writes no file.
 
 ```text
 /research export rust-async --format html
@@ -784,7 +787,8 @@ and shows **Edit collection**; **+ New collection** opens the same editor
 (name, instructions, pinned sources as a list - each row has a remove
 button and the last field pins another - and the four defaults). Tags show as
 filter chips after **Show archived**, and the row menu has **Move to
-collection...**. A new run
+collection...**. In a narrow window the collections are one line of chips above the
+table, which scrolls sideways, with **Edit collection** beside the chosen one. A new run
 takes `--collection` and `--tag`.
 
 Over HTTP, `GET /research/_collections` lists collections,
@@ -2324,7 +2328,8 @@ curl -s "http://localhost:9100/research/ai-models/export?format=html&update=true
 ```
 
 - `400 Bad Request` — an unknown format
-- `404 Not Found` — no such item, or it has no newsletter
+- `404 Not Found` — no such item, it has no newsletter, or it has no list of sources for
+  `bib` or `ris`
 
 ### DELETE /research/{name}
 

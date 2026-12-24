@@ -77,7 +77,8 @@
   shows what its last edition found, such as "+4, 2 changed, -1". Older items are
   Reports. **Track changes** in the menu of a finished report turns it into a tracker,
   after it says what that means. When the filters leave nothing, the list says which ones
-  are on, and **Clear filters** clears them. Many tags stay on one line that scrolls, and
+  are on, and **Clear filters** clears them. Many tags or collections stay on one line
+  that scrolls, Tab goes through all rows and scrolls to them, and
   an item that a scheduled update works on shows as running. The schedule form now says "Only notify when
   something changes".
 - Research: `/research update <name> --type track` (and
@@ -193,6 +194,11 @@
   that a tracker does not take. Only `--json` showed it.
 - Research: a title, topic, search query or model name with two backslashes in a row
   keeps both when the item is read again.
+- GUI: a badge for something that went well, such as "complete", is green now.
+  It was pink in the light theme, which looked like an error.
+- Research: an HTML export has links to web pages, mail addresses and files beside it
+  only. Of any other link the words stay. `bib` and `ris` say that a report has no list
+  of sources, instead of writing an empty file.
 - GUI: the menu of a row in **Research > List** stays inside a small window and scrolls.
   Its last entries, **Delete** among them, were below the window's edge.
 - Research: the viewer no longer acts on the item of the same name in the window's
