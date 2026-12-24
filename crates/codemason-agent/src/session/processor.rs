@@ -3119,15 +3119,16 @@ impl SessionProcessor {
     ///
     /// A scheduled run's override (FR-033) wins, so its confinement
     /// cannot be loosened by a project setting. Otherwise a session with a
-    /// stored backend (`sessions.execution_backend`) runs on that: the kind its
-    /// project was set to, or the backend a sandboxed job handed down to its
-    /// sub-agents. With neither, `cfg` is returned as it is.
+    /// stored backend (`sessions.execution_backend`) runs on that: the kind or
+    /// `backends` entry its project was set to, or the backend a sandboxed job
+    /// handed down to its sub-agents. With neither, `cfg` is returned as it is.
     ///
     /// # Errors
     ///
-    /// Returns an error when the stored backend cannot be read, or when that of
-    /// a job is not a sandbox any more. The global backend may be the host, so
-    /// using it instead could take the session out of its sandbox (FR-031).
+    /// Returns an error when the stored backend cannot be read, when its entry
+    /// is not in `backends` any more, or when that of a job is not a sandbox any
+    /// more. The global backend may be the host, so using it instead could take
+    /// the session out of its sandbox (FR-031).
     pub(crate) async fn session_config_for(
         &self,
         cfg: &Arc<codemason_config::Config>,
@@ -3148,12 +3149,12 @@ impl SessionProcessor {
         if let Some(backend) = codemason_config::job_backend(&label) {
             return backend::config_below_job(cfg, backend);
         }
-        match codemason_config::ExecutionBackendKind::from_label(&label) {
-            Some(kind) if kind != cfg.effective_execution_backend() => {
-                Ok(Arc::new(cfg.with_backend_kind(kind)))
-            }
-            Some(_) | None => Ok(Arc::clone(cfg)),
-        }
+        cfg.with_backend(&label).map(Arc::new).with_context(|| {
+            format!(
+                "this session runs tools on the backend `{label}`, which is not a usable \
+                 `backends` entry any more; restore the entry or choose another with /backend"
+            )
+        })
     }
 
     /// Run a blocking storage operation on a dedicated thread to avoid
