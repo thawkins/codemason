@@ -181,6 +181,9 @@
 
 ### Fixed
 
+- Research: an update, or a tracker made from a report, no longer has `--json` or another
+  option of the program, such as `--log-level debug`, in its topic when the item was
+  created with it. An item whose saved topic already holds one keeps it.
 - Research: `Finding N` in the text of a report, in its implications and in its open
   questions is the finding that has that number in the report. The numbers were those
   from before the findings were put in order and cut to the limit, so they named another

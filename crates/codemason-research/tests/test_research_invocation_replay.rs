@@ -314,3 +314,37 @@ fn test_every_recorded_invocation_still_parses() {
         root.display()
     );
 }
+
+// -- Flags of the program, not of the item ----------------------------------
+
+#[test]
+fn from_invocation_keeps_flags_of_the_program_out_of_the_topic() {
+    for recorded in [
+        "cdmn research create x --json heat pump grants",
+        "cdmn research create --json x heat pump grants",
+        "cdmn research create x heat pump grants --json --tier full",
+        "cdmn research create x heat --yes pump --log grants --no-tui --dry-run",
+        "cdmn research create x heat pump grants --log-level debug --model a:b",
+        "cdmn research create x heat pump grants --log-level=debug --agent=general",
+    ] {
+        let req = ResearchRunRequest::from_invocation(recorded).expect(recorded);
+        assert_eq!(
+            (&*req.name, &*req.topic),
+            ("x", "heat pump grants"),
+            "{recorded}"
+        );
+    }
+    let quoted = r#"cdmn research create x "--json" output of "--model" flags"#;
+    let req = ResearchRunRequest::from_invocation(quoted).expect("quoted");
+    assert_eq!(req.topic, "--json output of --model flags");
+}
+
+/// Typed at the slash command they are still refused.
+#[test]
+fn a_typed_create_refuses_flags_of_the_program() {
+    let typed = ResearchCliCommand::parse("create x --json heat pumps");
+    assert!(
+        matches!(&typed, ResearchCliCommand::Invalid(why) if why.contains("--json")),
+        "{typed:?}"
+    );
+}

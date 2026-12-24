@@ -430,8 +430,10 @@ impl ResearchCliCommand {
     /// Parse a recorded invocation for replay (`research update`).
     ///
     /// Unlike [`ResearchCliCommand::parse`], unknown `create` flags are
-    /// tolerated: a CLI-recorded argv can carry global flags such as
-    /// `--log-level`, which must not stop an old run from replaying.
+    /// tolerated: a CLI-recorded argv can carry flags of the program such as
+    /// `--json` or `--log-level`, which must not stop an old run from replaying.
+    /// Those of [`PROGRAM_SWITCHES`] and [`PROGRAM_VALUE_FLAGS`] are left out;
+    /// any other one is topic text.
     #[must_use]
     pub(crate) fn parse_recorded(input: &str) -> Self {
         Self::parse_with(input, false, true)
@@ -997,6 +999,9 @@ impl ResearchCliCommand {
                 "--url-cloak" => url_cloak = true,
                 "--prefer-sites" => prefer_sites = true,
                 "--no-review" => no_review = true,
+                switch if !strict && PROGRAM_SWITCHES.contains(&switch) => {}
+                // Its value is skipped too.
+                flag if !strict && PROGRAM_VALUE_FLAGS.contains(&flag) => i += 1,
                 _ if strict && arg.starts_with("--") => {
                     if rejected.is_none() {
                         rejected = Some(format!("unknown flag `{arg}` for `create`"));
@@ -1755,6 +1760,31 @@ pub const LIFECYCLE_ACTIONS: &[LifecycleAction] = &[
         slash: None,
         http: None,
     },
+];
+
+/// The switches that `cdmn research create` takes for the run of the program and
+/// not for the item: how it prints, asks and starts. A recorded command can hold
+/// them, and a replay leaves them out.
+pub const PROGRAM_SWITCHES: &[&str] = &[
+    "--json",
+    "--log",
+    "--yes",
+    "--no-prompt",
+    "--dry-run",
+    "--wire-matrix",
+    "--no-git-context",
+    "--no-readme-context",
+    "--no-tui",
+    "--gui",
+];
+
+/// As [`PROGRAM_SWITCHES`], for the flags that take a value.
+pub const PROGRAM_VALUE_FLAGS: &[&str] = &[
+    "--model",
+    "--agent",
+    "--log-level",
+    "--config",
+    "--maxsteps",
 ];
 
 /// `create` flags whose next token is their value rather than a positional.
