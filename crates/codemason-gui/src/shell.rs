@@ -52,6 +52,7 @@
 
 mod panel_windows;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -631,6 +632,7 @@ impl Shell {
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
             self.show_panel_windows(ui.ctx(), &palette);
+            self.show_tab_menu(ui.ctx(), &palette);
         });
         workflow_tab::keyboard::hold(ui, &self.app);
         if self.app.palette.is_some() {
@@ -1342,7 +1344,7 @@ impl Shell {
         let mut sessions_rect = None;
         let now = ui.input(|i| i.time);
         let fade = crate::material::motion_time(ui.ctx());
-        // The left column's tabs take no secondary-click menu: their strip is
+        // The left column's tabs do not get craft-ui's menu: their strip is
         // recorded again below, from whichever of its panes draws a body.
         crate::dock_tabs::install(ui.ctx());
         crate::dock_tabs::clear_strip(ui.ctx());
@@ -1365,6 +1367,7 @@ impl Shell {
             .collect();
         let title = |pane: &PaneId| titles.get(pane).cloned().unwrap_or_default();
         let dock_layer = ui.layer_id();
+        let asked = RefCell::new(None);
         let mut content =
             crate::dock_tabs::TabTitles::new(&title, |ui: &mut egui::Ui, pane: &PaneId| {
                 // The strip is the tab row above the body craft-ui gives the
@@ -1428,7 +1431,8 @@ impl Shell {
                     | PaneId::Diff => panel_body(ui, app, *pane, palette),
                 }
             });
-        let mut area = DockArea::new(egui::Id::unique("codemason_dock"));
+        content = content.with_tear_off(&asked);
+        let mut area = DockArea::new(crate::dock_tabs::dock_id());
         if let Some(pane) = raised {
             area = area.raise_panel(pane);
         }
@@ -1488,6 +1492,9 @@ impl Shell {
         }
         if let Some(tab) = go_to {
             self.go_to_tab(ui.ctx(), tab);
+        }
+        if let Some(tear) = asked.take() {
+            self.tear_off(ui.ctx(), tear);
         }
         sessions_rect
     }
@@ -1678,6 +1685,7 @@ impl Shell {
         // A context-menu item chosen last frame acts on the prompt editor
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
+        self.take_tab_menu_keys(ui.ctx());
         // Before anything else looks at the keys.
         self.split_at_tab_key(ui.ctx());
         dialogs::workflow_editor::drop_held_keys(ui.ctx(), &self.app);

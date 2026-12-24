@@ -1,5 +1,4 @@
-//! The dock's tab strips: the titles that fit them, and the suppression of the
-//! secondary-click menu on the left column's.
+//! The dock's tab strips: the titles that fit them, and the menu of a tab.
 //!
 //! # Titles that fit
 //!
@@ -10,7 +9,11 @@
 //! ([`split_count`]), which takes no width. The accessible name stays the full
 //! title.
 //!
-//! # The strip's menu
+//! # The menu of a tab
+//!
+//! A tab whose pane can have a window of its own
+//! ([`crate::dock::PaneId::can_tear_off`]) has the entry [`MOVE_TO_WINDOW`] in its
+//! menu. [`TabTitles::with_tear_off`] puts it above craft-ui's entries.
 //!
 //! craft-ui's docking renderer opens a tab menu on every tab
 //! (`craft_ui::docking`'s `render::group`, `response.context_menu(...)`), and
@@ -23,7 +26,8 @@
 //! at all ([`crate::dock::PaneId::permissions`]), so a menu offering their
 //! group actions says nothing useful and offers the one gesture that would
 //! pull the strip apart. This module takes the secondary button away from the
-//! strip instead of drawing a menu.
+//! strip, and the shell opens a menu with the one entry there instead
+//! ([`take_strip_right_click`]).
 //!
 //! The mechanism is the one [`crate::dialogs::context_menu`] already uses to
 //! keep a right-press off the transcript: an [`egui::plugin::Plugin`] whose
@@ -37,16 +41,20 @@
 //! groups keep craft-ui's menu.
 //!
 //! Dependencies: `egui` (plugin hooks and input events), `craft-ui` (the
-//! dock's content trait) and [`crate::dock`] for the strip the shell records.
+//! dock's content trait), [`crate::dock`] for the strip the shell records, and
+//! this crate's Material menu.
 
 use std::cell::RefCell;
 
 use craft_ui::docking::DockContent;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontId, WidgetText};
+use egui::{Color32, FontId, Id, Pos2, Rect, WidgetText};
 
 use crate::dock::PaneId;
+use crate::material::menu::{menu_frame, menu_item};
 use crate::metrics::text_size;
+use crate::palette::Palette;
+use crate::panel_windows::TearOff;
 
 /// Padding craft-ui puts around a tab's title, both sides together.
 const TAB_PADDING: f32 = 24.0;
@@ -54,6 +62,37 @@ const TAB_PADDING: f32 = 24.0;
 /// The part of the strip craft-ui keeps free for dragging the group, in
 /// points. Its default of 40 cut titles that had room.
 pub const DRAG_BAR_WIDTH: f32 = 8.0;
+
+/// The entry of a tab's menu that shows the pane in a window of its own.
+pub const MOVE_TO_WINDOW: &str = "Move to own window";
+
+/// The least width of the menu of a fixed tab, in points.
+const MENU_MIN_WIDTH: f32 = 180.0;
+
+/// The id of the dock.
+#[must_use]
+pub fn dock_id() -> Id {
+    Id::unique("codemason_dock")
+}
+
+/// The id that craft-ui gives the tab of `pane`.
+fn tab_id(pane: PaneId) -> Id {
+    dock_id().with(("tab", &pane))
+}
+
+/// Where the tab of `pane` is drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the main window.
+/// * `pane` - the pane.
+///
+/// # Returns
+///
+/// The tab's rectangle, or `None` while the dock does not draw it.
+pub(crate) fn tab_rect(ctx: &egui::Context, pane: PaneId) -> Option<Rect> {
+    ctx.read_response(tab_id(pane)).map(|tab| tab.rect)
+}
 
 /// `title` as the two lines of a narrow tab: the pane's name, and its count in
 /// its parentheses.
@@ -83,6 +122,8 @@ pub struct TabTitles<'a, F> {
     body: F,
     /// The panes of the strip being drawn and the room for their tabs.
     strip: RefCell<(Vec<PaneId>, f32)>,
+    /// Where the menu of a tab leaves the request for a window.
+    asked: Option<&'a RefCell<Option<TearOff>>>,
 }
 
 impl<F> std::fmt::Debug for TabTitles<'_, F> {
@@ -109,7 +150,23 @@ impl<'a, F> TabTitles<'a, F> {
             title,
             body,
             strip: RefCell::new((Vec::new(), 0.0)),
+            asked: None,
         }
+    }
+
+    /// Let the tabs ask for a window of their own.
+    ///
+    /// # Arguments
+    ///
+    /// * `asked` - gets the request, to be carried out when the dock is drawn.
+    ///
+    /// # Returns
+    ///
+    /// The content, with [`MOVE_TO_WINDOW`] in the menus of the tabs.
+    #[must_use]
+    pub fn with_tear_off(mut self, asked: &'a RefCell<Option<TearOff>>) -> Self {
+        self.asked = Some(asked);
+        self
     }
 }
 
@@ -129,6 +186,20 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
     ) -> f32 {
         *self.strip.borrow_mut() = (panels.to_vec(), strip_width - DRAG_BAR_WIDTH);
         0.0
+    }
+
+    /// Drawn above craft-ui's own entries, and like them.
+    fn panel_menu(&mut self, ui: &mut egui::Ui, panel: &PaneId) {
+        let Some(asked) = self.asked.filter(|_| panel.can_tear_off()) else {
+            return;
+        };
+        if ui.button(MOVE_TO_WINDOW).clicked() {
+            *asked.borrow_mut() = Some(TearOff {
+                pane: *panel,
+                pointer: None,
+            });
+            ui.close();
+        }
     }
 
     fn label(
@@ -181,7 +252,8 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
     }
 }
 
-/// Where the left column's tab strip was drawn last frame.
+/// Where the left column's tab strip was drawn last frame, and the menu of its
+/// tabs.
 #[derive(Debug, Default)]
 pub struct StripMenuGuard {
     /// The strip's layer and rectangle, while the strip is drawn.
@@ -189,6 +261,10 @@ pub struct StripMenuGuard {
     /// A secondary press landed on the strip and its release has not come
     /// yet, so the release is taken even if the pointer has since left.
     holding: bool,
+    /// Where a right-click on the strip was released, for the shell to take.
+    clicked: Option<Pos2>,
+    /// The tab whose menu is open, and where it opened.
+    menu: Option<(PaneId, Pos2)>,
 }
 
 impl StripMenuGuard {
@@ -209,10 +285,18 @@ impl egui::plugin::Plugin for StripMenuGuard {
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         // The strip is in the main window; the plugin sees every window's input.
         if input.viewport_id != egui::ViewportId::ROOT {
+            // For the menu, a press there is one elsewhere.
+            let is_press = |event: &egui::Event| {
+                matches!(event, egui::Event::PointerButton { pressed: true, .. })
+            };
+            if input.events.iter().any(is_press) {
+                self.menu = None;
+            }
             return;
         }
         // A secondary press on the strip is not a tab menu's; the release that
-        // completes it goes with it, so no widget sees a click either.
+        // completes it goes with it, so no widget sees a click either. The shell
+        // gets it.
         input.events.retain(|event| {
             let egui::Event::PointerButton {
                 pos,
@@ -229,6 +313,7 @@ impl egui::plugin::Plugin for StripMenuGuard {
             }
             if !*pressed && self.holding {
                 self.holding = false;
+                self.clicked = Some(*pos);
                 return false;
             }
             true
@@ -267,4 +352,77 @@ pub fn install(ctx: &egui::Context) {
     if ctx.with_plugin::<StripMenuGuard, _>(|_| ()).is_none() {
         ctx.add_plugin(StripMenuGuard::default());
     }
+}
+
+/// Take the right-click on the left column's tab strip that the guard kept from
+/// craft-ui.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+///
+/// # Returns
+///
+/// Where the button was released, once per click.
+pub fn take_strip_right_click(ctx: &egui::Context) -> Option<Pos2> {
+    ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.clicked.take())
+        .flatten()
+}
+
+/// The menu of a fixed tab.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of any window.
+///
+/// # Returns
+///
+/// The tab whose menu is open and where it opened, or `None` while none is open.
+#[must_use]
+pub fn open_menu(ctx: &egui::Context) -> Option<(PaneId, Pos2)> {
+    ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.menu)
+        .flatten()
+}
+
+/// Open the menu of a fixed tab, or close the one that is open.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `menu` - the tab and where its menu opens; `None` closes it.
+pub(crate) fn set_menu(ctx: &egui::Context, menu: Option<(PaneId, Pos2)>) {
+    ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.menu = menu);
+    ctx.request_repaint();
+}
+
+/// Draw the menu of a fixed tab at `at`. A choice or a press elsewhere closes it.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `at` - the menu's corner.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// Whether [`MOVE_TO_WINDOW`] was chosen.
+pub(crate) fn menu_ui(ctx: &egui::Context, at: Pos2, palette: &Palette) -> bool {
+    let area = egui::Area::new(Id::unique("codemason_tab_menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .show(ctx, |ui| {
+            let menu = menu_frame(palette).show(ui, |ui| {
+                ui.set_min_width(MENU_MIN_WIDTH);
+                menu_item(ui, palette, None, MOVE_TO_WINDOW, None).clicked()
+            });
+            menu.inner
+        });
+    let is_elsewhere = ctx.input(|i| {
+        let at = i.pointer.interact_pos();
+        i.pointer.any_pressed() && at.is_some_and(|at| !area.response.rect.contains(at))
+    });
+    if area.inner || is_elsewhere {
+        set_menu(ctx, None);
+    }
+    area.inner
 }

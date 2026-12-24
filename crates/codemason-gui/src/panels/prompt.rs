@@ -355,6 +355,13 @@ impl PromptInput {
         self.deferred.clear();
     }
 
+    /// Drop the word that is being composed, because its next events go elsewhere.
+    pub(crate) fn stop_composing(&mut self, ctx: &egui::Context, app: &mut App) {
+        if self.composer.is_composing() {
+            self.drop_preedit(ctx, app);
+        }
+    }
+
     /// Prepare this frame's input for the prompt and tell the router where
     /// the keyboard is (see the module docs, "Before routing").
     ///

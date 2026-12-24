@@ -16,6 +16,7 @@ use egui::{Align2, Event, Sense, ViewportId};
 use super::Shell;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
+use crate::dock_tabs;
 use crate::keys::{Focus, take_keyboard_input};
 use crate::metrics::text_size;
 use crate::palette::{Palette, rgb};
@@ -60,6 +61,47 @@ impl Shell {
             self.came_back = None;
         }
         ctx.request_repaint();
+    }
+
+    /// Open the menu of a fixed tab where it was right-clicked, and draw it. It
+    /// closes when a dialog opens or its tab goes away.
+    pub(super) fn show_tab_menu(&mut self, ctx: &egui::Context, palette: &Palette) {
+        if let Some(at) = dock_tabs::take_strip_right_click(ctx) {
+            let is_at = |pane: &PaneId| {
+                self.layout.contains(pane)
+                    && dock_tabs::tab_rect(ctx, *pane).is_some_and(|tab| tab.contains(at))
+            };
+            let tab = PaneId::LEFT_TABS.into_iter().find(is_at);
+            dock_tabs::set_menu(ctx, tab.map(|pane| (pane, at)));
+        }
+        let Some((pane, at)) = dock_tabs::open_menu(ctx) else {
+            return;
+        };
+        let is_drawn = self.layout.contains(&pane) && dock_tabs::tab_rect(ctx, pane).is_some();
+        if !is_drawn || dialogs::replaces_tab_menu(ctx, &self.app) {
+            dock_tabs::set_menu(ctx, None);
+        } else if dock_tabs::menu_ui(ctx, at, palette) {
+            let pointer = None;
+            self.tear_off(ctx, TearOff { pane, pointer });
+        }
+    }
+
+    /// Take what is typed while the menu of a fixed tab is open, before anything
+    /// else reads it. `Esc` closes the menu, and does not stop the running turn.
+    /// The other keys do nothing.
+    pub(super) fn take_tab_menu_keys(&mut self, ctx: &egui::Context) {
+        if dock_tabs::open_menu(ctx).is_none() || dialogs::replaces_tab_menu(ctx, &self.app) {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            dock_tabs::set_menu(ctx, None);
+            // egui drops the focus on every Esc.
+            if ctx.memory(|m| m.had_focus_last_frame(prompt::prompt_id())) {
+                ctx.memory_mut(|m| m.request_focus(prompt::prompt_id()));
+            }
+        }
+        self.prompt.stop_composing(ctx, &mut self.app);
+        ctx.input_mut(|input| drop(take_keyboard_input(input)));
     }
 
     /// Close the window of a pane and put its tab back where it was, in front.

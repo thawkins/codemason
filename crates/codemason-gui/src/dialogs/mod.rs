@@ -410,8 +410,8 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
 }
 
 /// Whether a dialog of any kind is in front of the panes: one of app-core's
-/// ([`active`]), a lock of the prompt, or an overlay of the window
-/// ([`overlay_open`]).
+/// ([`active`]), a lock of the prompt, an overlay of the window
+/// ([`overlay_open`]), or the menu of a fixed tab ([`crate::dock_tabs`]).
 ///
 /// # Arguments
 ///
@@ -423,7 +423,26 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
 /// `true` while the keys are not for the panes.
 #[must_use]
 pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
-    active(app).is_some() || app.is_input_locked() || overlay_open(ctx)
+    active(app).is_some()
+        || app.is_input_locked()
+        || overlay_open(ctx)
+        || crate::dock_tabs::open_menu(ctx).is_some()
+}
+
+/// Whether a dialog or a menu that takes every key is open, for which the menu of
+/// a fixed tab gives way. A lock with nothing to answer, such as a compaction,
+/// is not one.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the keys are for such a dialog.
+pub(crate) fn replaces_tab_menu(ctx: &egui::Context, app: &App) -> bool {
+    active(app).is_some() || app.queue_menu_open || app.queue_show_open || overlay_open(ctx)
 }
 
 /// Whether what is in front of the main window also stops the panel windows

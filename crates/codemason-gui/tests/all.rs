@@ -402,6 +402,8 @@ mod test_spec_menu_gui;
 mod test_spec_widget;
 #[path = "test_swarm_gui.rs"]
 mod test_swarm_gui;
+#[path = "test_tab_tear_off.rs"]
+mod test_tab_tear_off;
 #[path = "test_tasks_panel_gui.rs"]
 mod test_tasks_panel_gui;
 #[path = "test_teams_tui_gui.rs"]
