@@ -216,8 +216,11 @@ async fn test_exported_newsletter_has_its_own_references() {
         assert_eq!(text.matches(label).count(), 2, "{text}");
         assert!(text.contains("https://news.example/Two"), "{text}");
         // One that cites nothing does not take the pages of the report.
-        let path = item.export(format, newest()).await.unwrap();
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "");
+        let error = item.export(format, newest()).await.unwrap_err();
+        let said = "UPDATE-2026-12-22.md has no list of sources to export";
+        assert_eq!(error.to_string(), said);
+        let file = format!("export/UPDATE-2026-12-22.{}", format.extension());
+        assert!(!item.dir().join(file).exists());
     }
 }
 
@@ -308,9 +311,12 @@ async fn test_export_takes_a_report_by_its_file() {
     let kept = "---\nname: models\n---\n\n# Kept\n\nIt cites [#1].\n";
     item.write("REPORT-2026-12-22.md", kept);
     let which = ExportWhich::ReportFile("REPORT-2026-12-22.md".to_string());
-    let path = item.export(ExportFormat::Bibtex, which).await.unwrap();
-    let written = std::fs::read_to_string(path).unwrap();
-    assert_eq!(written, "", "not the sources of the tracker");
+    let error = item.export(ExportFormat::Bibtex, which).await.unwrap_err();
+    let said = error.to_string();
+    assert_eq!(
+        said, "REPORT-2026-12-22.md has no list of sources to export",
+        "not the sources of the tracker"
+    );
 }
 
 /// Only a report in the item's own folder is exported by its file name.

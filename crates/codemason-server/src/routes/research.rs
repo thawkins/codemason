@@ -439,7 +439,7 @@ async fn ask_research(
 
 /// Export item `name`'s newest report, or its newest newsletter: `200` with the
 /// file as an attachment, `400` for an unknown format, `404` when there is no
-/// such item or it has no newsletter.
+/// such item, it has no newsletter, or it has no sources for BibTeX or RIS.
 async fn export_research(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -472,6 +472,7 @@ async fn export_research(
         }
         Err(
             e @ (codemason_research::ExportError::NoReport { .. }
+            | codemason_research::ExportError::NoSources(_)
             | codemason_research::ExportError::NoEdition { .. }),
         ) => return error_response(StatusCode::NOT_FOUND, e.to_string()).into_response(),
         Err(

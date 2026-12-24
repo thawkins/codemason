@@ -16,12 +16,14 @@
 //! - **HTML** is rendered with `pulldown-cmark` into one self-contained page
 //!   with inline CSS. Raw HTML in the report is escaped, never passed through:
 //!   report text comes from fetched web pages, and an exported page must not
-//!   carry their markup or scripts.
+//!   carry their markup or scripts. Links lead to web pages, mail addresses and
+//!   files beside the report only.
 //! - **PDF** and **DOCX** share a small block model ([`Block`]) parsed from the
 //!   same markdown: headings, paragraphs, list items, code and tables. PDF is
 //!   drawn by the existing PDF writer in `codemason-tools-extended`. DOCX is a
 //!   minimal WordprocessingML package written with the `zip` crate the
-//!   workspace already uses for PPTX, so no new dependency is needed.
+//!   workspace already uses for PPTX, so no new dependency is needed. Both show
+//!   the address of a link as words and have no links themselves.
 //! - **BibTeX** and **RIS** list the report's numbered sources, read from its
 //!   `References Index` table (or the `Sources Reference` table of the
 //!   `CORPA` companion, where newer runs write it). When the report cites
@@ -166,6 +168,9 @@ pub enum ExportError {
         /// The file asked for.
         file: String,
     },
+    /// The document has no sources for a format that only lists them.
+    #[error("{0} has no list of sources to export")]
+    NoSources(String),
     /// The item has no newsletter to export.
     #[error(
         "research item '{0}' has no newsletter: only a tracker (--type track) writes one, from \
@@ -204,6 +209,7 @@ impl From<ResearchIoError> for ExportError {
 /// [`ExportError::NoReport`] when it has no report with that file name,
 /// [`ExportError::NoNewsletter`] and [`ExportError::NoEdition`] when there is no
 /// such newsletter,
+/// [`ExportError::NoSources`] when BibTeX or RIS would list nothing,
 /// [`ExportError::Render`] when the format cannot be produced, and
 /// [`ExportError::Io`] when the file cannot be written.
 pub async fn export_item(
@@ -246,7 +252,7 @@ pub async fn export_item(
         .join("export")
         .join(format!("{stem}.{}", format.extension()));
     let references = if matches!(format, ExportFormat::Bibtex | ExportFormat::Ris) {
-        match which {
+        let references = match which {
             ExportWhich::Report => {
                 let companion = ResearchIo::find_corpa_md(root, &name).await.ok();
                 load_references(companion, &body).await
@@ -262,7 +268,12 @@ pub async fn export_item(
             }
             // The item's companion has the numbers of the report.
             ExportWhich::Update { .. } => parse_references(&body),
+        };
+        // The table of a run without sources has a row that says so.
+        if references.iter().all(|source| source.location.is_empty()) {
+            return Err(ExportError::NoSources(format!("{stem}.md")));
         }
+        references
     } else {
         Vec::new()
     };
@@ -545,10 +556,33 @@ th,td{border:1px solid #c4c4c4;padding:.35rem .6rem;text-align:left;vertical-ali
 th{background:#f3f0f4}code,pre{font-family:ui-monospace,Menlo,Consolas,monospace}\
 pre{background:#f6f6f6;padding:.75rem;overflow-x:auto}a{color:#4a3a8c}";
 
+/// Whether the exported page may link to `address`, whose entities the Markdown
+/// parser has decoded.
+fn may_link_to(address: &str) -> bool {
+    // What a browser does first: it drops line breaks and tabs, and control
+    // characters and spaces around the address.
+    let address = address.replace(['\t', '\n', '\r'], "");
+    let address = address.trim_matches(|c: char| c <= ' ');
+    let scheme = address
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .and_then(|start| start.split_once(':'));
+    match scheme {
+        Some((scheme, _)) => ["http", "https", "mailto"]
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known)),
+        // From the root it is a file of the reader's machine, or with two
+        // slashes another host.
+        None => !address.starts_with(['/', '\\']),
+    }
+}
+
 /// Render report markdown as one self-contained HTML page.
 ///
 /// Raw HTML in the markdown is escaped and shown as text, so markup copied
-/// from a fetched page can never run in the exported file.
+/// from a fetched page can never run in the exported file. For the same reason
+/// a link or picture to anything but a web page, a mail address or a file beside
+/// the report is written as its words alone.
 ///
 /// # Arguments
 /// * `title` - the page title.
@@ -558,13 +592,21 @@ pre{background:#f6f6f6;padding:.75rem;overflow-x:auto}a{color:#4a3a8c}";
 /// The HTML document.
 #[must_use]
 pub fn render_html(title: &str, markdown: &str) -> String {
+    // For each open link or picture, whether it stays one.
+    let mut kept = Vec::new();
     let events = Parser::new_ext(
         markdown,
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
     )
-    .map(|event| match event {
-        Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
-        other => other,
+    .filter_map(move |event| match event {
+        Event::Html(t) | Event::InlineHtml(t) => Some(Event::Text(t)),
+        Event::Start(Tag::Link { ref dest_url, .. } | Tag::Image { ref dest_url, .. }) => {
+            let keep = may_link_to(dest_url);
+            kept.push(keep);
+            keep.then_some(event)
+        }
+        Event::End(TagEnd::Link | TagEnd::Image) => kept.pop().unwrap_or(false).then_some(event),
+        other => Some(other),
     });
     let mut body = String::new();
     pulldown_cmark::html::push_html(&mut body, events);

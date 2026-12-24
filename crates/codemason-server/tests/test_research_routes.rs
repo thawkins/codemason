@@ -1875,6 +1875,24 @@ fn finished_report(root: &std::path::Path, invocation: Option<&str>) {
 
 const REPORT_LINE: &str = "/research create models \"AI models\" --depth shallow --tier light";
 
+/// A list of sources is not an empty file when the report has none.
+#[tokio::test]
+async fn test_export_of_sources_that_are_not_there_is_404() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let (state, _) = stub_state(&root, true);
+    finished_report(&root, Some(REPORT_LINE));
+    let path = root.join("models/RESEARCH-2026-12-01.md");
+    let report = std::fs::read_to_string(&path).unwrap();
+    let report = report.split("| # |").next().unwrap();
+    std::fs::write(&path, report).unwrap();
+    for format in ["bib", "ris"] {
+        let uri = format!("/research/models/export?format={format}");
+        let (status, text) = answer(&state, auth_get("tok", &uri)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+        assert!(text.contains("no list of sources"), "{text}");
+    }
+}
+
 /// `{"type": "track"}` makes a tracker of a finished report. After that a plain
 /// PUT updates it, with a newsletter to export.
 #[tokio::test]
