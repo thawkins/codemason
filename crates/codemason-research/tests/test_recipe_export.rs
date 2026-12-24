@@ -343,6 +343,21 @@ async fn test_export_by_file_stays_in_the_folder() {
     assert!(!item.dir().join("export").exists());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn test_export_refuses_a_newsletter_that_leads_out_of_the_folder() {
+    let item = Item::new();
+    let newsletter = item.finished("2026-12-22", &["One"]);
+    let beside = item.0.path().join("private.md");
+    std::fs::rename(&newsletter, &beside).unwrap();
+    std::os::unix::fs::symlink(&beside, &newsletter).unwrap();
+    for which in [newest(), named("2026-12-22")] {
+        let error = item.export(ExportFormat::Html, which).await.unwrap_err();
+        assert!(error.to_string().contains("newsletter"), "{error}");
+    }
+    assert!(!item.dir().join("export").exists());
+}
+
 #[test]
 fn test_update_counts_are_read_from_the_frontmatter() {
     let item = Item::new();

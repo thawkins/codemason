@@ -296,20 +296,23 @@ fn companion_of(root: &Path, name: &ResearchName, file: &str) -> Option<PathBuf>
     file_in_its_folder(&path).ok()
 }
 
-/// The newsletter of `edition`, or the newest one.
+/// The newsletter of `edition`, or the newest one, when it is really in the
+/// item's folder.
 fn update_file(
     root: &Path,
     name: &ResearchName,
     edition: Option<&Edition>,
 ) -> Result<PathBuf, ExportError> {
     match edition {
-        None => {
-            newest_update(root, name).ok_or_else(|| ExportError::NoNewsletter(name.to_string()))
-        }
-        Some(edition) => saved_update(root, name, edition).ok_or_else(|| ExportError::NoEdition {
-            name: name.to_string(),
-            edition: edition.clone(),
-        }),
+        None => newest_update(root, name)
+            .and_then(|path| file_in_its_folder(&path).ok())
+            .ok_or_else(|| ExportError::NoNewsletter(name.to_string())),
+        Some(edition) => saved_update(root, name, edition)
+            .and_then(|path| file_in_its_folder(&path).ok())
+            .ok_or_else(|| ExportError::NoEdition {
+                name: name.to_string(),
+                edition: edition.clone(),
+            }),
     }
 }
 
