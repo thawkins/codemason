@@ -15,7 +15,6 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
@@ -1504,25 +1503,20 @@ fn init_tracing(
     Option<codemason_app_core::log_channel::TuiLogReceiver>,
     bool,
 )> {
-    // `--log-level all` is the operator's "record everything" spelling. It is
-    // not an `EnvFilter` directive, so map it to the `trace` directive before
-    // the filter is parsed: `trace` is the highest verbosity `tracing` defines.
-    let log_directive = if cli.log_level.trim().eq_ignore_ascii_case("all") {
-        "trace"
-    } else {
-        cli.log_level.as_str()
+    let filter = match codemason_app_core::tracing_layer::log_filter(&cli.log_level) {
+        Ok(filter) => filter,
+        Err(_) => {
+            // Surface the fallback: a typo'd --log-level would otherwise be
+            // silently downgraded to `warn` with no hint to the user.
+            // SEC-078: `--log-level` is untrusted argv; neutralise control chars
+            // and escape sequences before echoing it to the terminal.
+            cliprintln_err!(
+                "warning: invalid log level '{}' - falling back to 'warn'",
+                codemason_types::sanitize_terminal::sanitize_terminal(&cli.log_level)
+            );
+            codemason_app_core::tracing_layer::log_filter("warn")?
+        }
     };
-    let filter = EnvFilter::try_new(log_directive).unwrap_or_else(|_| {
-        // Surface the fallback: a typo'd --log-level would otherwise be
-        // silently downgraded to `warn` with no hint to the user.
-        // SEC-078: `--log-level` is untrusted argv; neutralise control chars
-        // and escape sequences before echoing it to the terminal.
-        cliprintln_err!(
-            "warning: invalid log level '{}' - falling back to 'warn'",
-            codemason_types::sanitize_terminal::sanitize_terminal(&cli.log_level)
-        );
-        EnvFilter::new("warn")
-    });
     let gui_will_run = cli.interactive.mode() == Mode::Gui
         && matches!(
             cli.command,

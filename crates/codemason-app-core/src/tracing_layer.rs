@@ -7,9 +7,43 @@
 //!
 //! Depends on `tracing` and `tracing-subscriber`.
 
+use tracing::{Level, Subscriber};
 use tracing_subscriber::Layer;
+use tracing_subscriber::filter::{EnvFilter, ParseError, filter_fn};
+use tracing_subscriber::registry::LookupSpan;
 
 pub use crate::log_channel::{TuiLogReceiver, TuiLogRecord, TuiLogSender, tui_log_channel};
+
+/// The part of the HTTP client that opens connections.
+const CONNECTOR_TARGET: &str = "hyper_util::client::legacy::connect";
+
+/// The filter for every log of the app, from the value of `--log-level`: a level,
+/// `all` for everything, or directives of [`EnvFilter`].
+///
+/// The HTTP client's connector is logged from `info` up only, whatever
+/// `log_level` says. Below that it logs each address it connects to, which can be
+/// that of a proxy, and it does so in tasks of its own, where a caller cannot stop
+/// it. This is a layer beside the [`EnvFilter`] because a more exact directive in
+/// `log_level` would win over one added there.
+///
+/// # Errors
+///
+/// Returns an error when `log_level` is none of these.
+pub fn log_filter<S>(log_level: &str) -> Result<impl Layer<S> + use<S>, ParseError>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+{
+    // `all` is no directive; `trace` is the highest verbosity there is.
+    let directives = if log_level.trim().eq_ignore_ascii_case("all") {
+        "trace"
+    } else {
+        log_level
+    };
+    let connector = filter_fn(|metadata| {
+        *metadata.level() <= Level::INFO || !metadata.target().starts_with(CONNECTOR_TARGET)
+    });
+    Ok(EnvFilter::try_new(directives)?.and_then(connector))
+}
 
 /// A [`tracing_subscriber::Layer`] that sends log records to the log panel.
 ///

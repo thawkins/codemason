@@ -415,7 +415,8 @@ async fn a_login_that_the_proxy_refused_is_sent_once() {
 }
 
 /// A command certainly never began when there was no way to the cluster. Neither
-/// the errors nor the log, `kube`'s own included, tell the proxy's address.
+/// the errors nor the log tell the proxy's address, except for the one part of the
+/// HTTP client that the app does not log.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // The environment must stay as it is.
 async fn a_failing_proxy_is_not_shown() {
@@ -440,7 +441,6 @@ async fn a_failing_proxy_is_not_shown() {
                 .with_writer(move || writer.clone())
                 .finish();
             let guard = tracing::subscriber::set_default(subscriber);
-            tracing::trace!("the log is captured");
             let url = format!("http://me:{TOKEN}@{address}");
             let (settings, _env) = proxied(dir.path(), server, None, &url, None);
             let cluster = connect(&settings).await.unwrap();
@@ -456,7 +456,12 @@ async fn a_failing_proxy_is_not_shown() {
             }
             assert!(read.to_string().contains(reason), "{read}");
             let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-            assert!(log.contains("the log is captured"), "{log}");
+            assert!(log.contains("kube_client"), "kube's log is captured: {log}");
+            // The app's log filter leaves this out; `test_log_filter.rs` in
+            // `codemason-app-core` tests that.
+            let connector = "hyper_util::client::legacy::connect";
+            let log = log.lines().filter(|line| !line.contains(connector));
+            let log: String = log.collect();
             let text = format!("{read} {read:?} {run} {run:?} {log}");
             let (host, _port) = address.split_once(':').unwrap();
             for part in [TOKEN, PROXY_LOGIN, host] {
@@ -690,7 +695,7 @@ async fn secret_values_are_not_logged() {
             "{error}"
         );
         let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        assert!(log.contains("requesting"), "kube's log is captured: {log}");
+        assert!(log.contains("kube_client"), "kube's log is captured: {log}");
         assert!(!log.contains(TOKEN) && !log.contains(encoded), "{log}");
     }
 }

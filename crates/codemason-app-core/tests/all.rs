@@ -347,6 +347,8 @@ mod test_input_transition_spool;
 mod test_input_unicode;
 #[path = "test_layout_extra.rs"]
 mod test_layout_extra;
+#[path = "test_log_filter.rs"]
+mod test_log_filter;
 #[path = "test_loop_dialog.rs"]
 mod test_loop_dialog;
 #[path = "test_markdown.rs"]
