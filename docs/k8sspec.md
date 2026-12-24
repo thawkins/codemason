@@ -154,7 +154,12 @@ On a session's first tool call:
 4. Reuse the pod if it is running with the same `spec-hash` and credential
    values. Otherwise delete it, wait until it is gone, and create a new one.
 5. Create the secret, owned by the new pod. If that fails, delete the pod.
-6. Wait up to 300 s until the container runs.
+6. Wait up to 300 s until the container runs. If it does not, delete the pod: its
+   idle timeout only starts with its container.
+
+A start that has begun runs to its end even if the call is cancelled, so the next
+call finds the running pod. Waiting for a start does not use one of the tool slots
+that all sessions share.
 
 A failure reports the cluster's own reason, such as `ImagePullBackOff`,
 `Unschedulable` or `exceeded quota`. It is repeated to that session for 60 s
@@ -194,7 +199,7 @@ the pod is deleted on Kubernetes, and the container is shut down on LXC and Prox
 
 | Session | Container | Workspace |
 | --- | --- | --- |
-| Open | Removed once it has finished by itself | Kept |
+| Open | Removed once it has finished by itself, or if it never ran and is older than `idle_timeout_minutes` | Kept |
 | Archived | Removed | Kept, because an archived session can be restored |
 | Ended | Removed | Marked `ended-at`, then deleted after `keep_workspace_days` |
 | Another installation's | Never touched | Never touched |
