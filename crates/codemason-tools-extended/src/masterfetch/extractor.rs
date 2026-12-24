@@ -909,8 +909,13 @@ fn find_raw_text_close(html: &str, start: usize, name: &str) -> Option<usize> {
     None
 }
 
-/// Find the position of the `>` that closes the tag starting at `start`.
+/// Find the position of the `>` that closes the tag or comment starting at
+/// `start`.
 fn find_tag_end(html: &str, start: usize) -> Option<usize> {
+    if html[start..].starts_with("<!--") {
+        // A quote or a `>` in a comment means nothing. `<!-->` is a whole one.
+        return html[start + 2..].find("-->").map(|at| start + 2 + at + 2);
+    }
     let bytes = html.as_bytes();
     let mut pos = start + 1;
     let mut in_quote = b'\0';

@@ -815,6 +815,10 @@ fn test_words_of_block_elements_do_not_run_together() {
         "<p><b>one</b> <i>two</i></p>",
         "<p><b>one</b>&nbsp;<i>two</i></p>",
         "<p>1 < 2, one<br>two</p>",
+        // A quote or a tag in a comment is no markup.
+        "<!-- don't cache --><ul><li>one</li><li>two</li></ul>",
+        "<ul><li>one</li><!-- a > \"b --><li>two</li></ul>",
+        "<!--><ul><li>one</li><li>two</li></ul>",
     ] {
         // Long enough for the extractor to keep it.
         let long = "words, and more of them, that fill the element, ".repeat(3);
@@ -828,6 +832,15 @@ fn test_words_of_block_elements_do_not_run_together() {
             words.windows(2).any(|w| w == ["one", "two"]),
             "{inner}: {text}"
         );
+    }
+}
+
+#[test]
+fn test_a_comment_ends_at_its_own_mark() {
+    for comment in ["<!-- don't cache -->", "<!-- <p>old > text</p> -->"] {
+        let text = article_text(&format!("{comment}<p>H<sub>2</sub>O it is.</p>"));
+        assert!(text.contains("H2O it is."), "{text}");
+        assert!(!text.contains("cache") && !text.contains("old"), "{text}");
     }
 }
 
