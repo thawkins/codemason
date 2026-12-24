@@ -270,14 +270,19 @@ silently re-runs the turn on the host (FR-031). A job's `backend` is a kind or t
 id of a `backends` entry, as for `execution_backend`; a value that names nothing
 usable ends the run as an error instead of running it on the host.
 
-The override covers one session, so it is **not a full confinement**:
+The override covers the session of the run. For everything below it:
 
-- A sub-agent that the run starts has a session of its own. It uses the general
-  `execution_backend` setting (or the backend set for its project), not the job's, and
-  so works on the host when that is `local`.
+- In a container the agent of the run cannot start sub-agents itself, since the backend
+  refuses that tool (3.5). They can be started on its session from outside, by the app
+  or the HTTP API.
+- A backend other than `local` is stored with that session, and every sub-agent,
+  teammate, forked skill or workflow below it inherits it, also one that outlives the
+  run. If the stored backend is no sandbox any more, their turns fail instead of
+  running on the host. Sub-agents of a `local` job use the general `execution_backend`
+  setting (or the backend set for its project).
 - A turn of an external ACP agent is relayed to a program on the host before any
   backend is looked at. A run with such an agent and a backend other than `local`
-  therefore ends as an error before it starts.
+  therefore ends as an error before it starts, and such a sub-agent is refused.
 
 ### 3.5 The container backend
 

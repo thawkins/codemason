@@ -126,7 +126,8 @@ fn test_with_backend_resolves_a_kind_or_an_id_and_nothing_else() {
         r#"{ "backends": [
             { "id": "box", "kind": "podman", "image": "img:1" },
             { "id": "sandbox", "kind": "podman", "image": "img:2" },
-            { "id": "broken", "kind": "podmann" }
+            { "id": "broken", "kind": "podmann" },
+            { "id": "job:box", "kind": "podman", "image": "img:3" }
         ] }"#,
     );
     let entry = |label: &str| {
@@ -137,7 +138,8 @@ fn test_with_backend_resolves_a_kind_or_an_id_and_nothing_else() {
     assert_eq!(entry("Sandbox").as_deref(), Some("sandbox"));
 
     // `None`, not a config that would run tools on the host.
-    for label in ["gone", "broken", ""] {
+    // `job:` marks the backend of a job, so an id cannot start with it.
+    for label in ["gone", "broken", "", "job:box"] {
         assert!(cfg.with_backend(label).is_none(), "{label:?}");
     }
 }

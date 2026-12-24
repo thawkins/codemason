@@ -171,7 +171,7 @@ impl SessionProcessor {
     ///
     /// # Errors
     ///
-    /// Returns an error when the session's own backend cannot be resolved.
+    /// As [`Self::session_config_for`].
     pub(crate) async fn remote_backend_for_active(
         &self,
         session_id: &str,

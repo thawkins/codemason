@@ -676,25 +676,23 @@ fn refresh_storage_if_dirty(app: &mut App) {
         }
         Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix bindings not read"),
     }
-    let config = codemason_agent::Config::load_for(&app.cwd_path)
-        .inspect_err(|e| {
+    let config = match codemason_agent::Config::load_for(&app.cwd_path) {
+        Ok(config) => {
+            app.sidebar.default_backend = config.effective_execution_backend();
+            config
+        }
+        Err(e) => {
             tracing::warn!(error = %e, "session sidebar: config not read for the backend");
-        })
-        .ok();
-    if let Some(config) = &config {
-        app.sidebar.default_backend = config.effective_execution_backend();
-    }
+            codemason_agent::Config::default()
+        }
+    };
     match app.storage.session_backends() {
         Ok(backends) => {
             // `backends` is a user-global setting, so one config names the
             // entries of every session.
-            let kind_of = |label: &str| {
-                ExecutionBackendKind::from_label(label)
-                    .or_else(|| config.as_ref()?.backend_entry(label)?.kind_parsed())
-            };
             app.sidebar.backends = backends
                 .into_iter()
-                .filter_map(|(id, label)| kind_of(&label).map(|kind| (id, kind)))
+                .filter_map(|(id, stored)| Some((id, config.stored_backend_kind(&stored)?)))
                 .collect();
         }
         Err(e) => tracing::warn!(error = %e, "session sidebar: session backends not read"),

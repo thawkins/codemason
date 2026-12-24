@@ -77,8 +77,6 @@
 - An automation with an external ACP agent and a `backend` other than `local` ends as
   an error with the reason. Such an agent always works on this computer, so the run
   ignored the sandbox.
-- The docs no longer say that an automation runs only in its `backend`. Sub-agents
-  that its agent starts use the general `execution_backend` setting.
 - An automation that is still running is not started a second time by hand: the
   commands say so and `POST /automation/{id}/run` answers `409`. A scheduled run is
   then listed as `skipped`.
@@ -143,6 +141,12 @@
 - A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
   or repeat that time. A skipped time now runs one hour later and a repeated one at
   the earlier. This applies to `/cron` too.
+- A sub-agent started on the session of an automation in a sandbox (`docker`, `podman`
+  or `remote`), for example over HTTP, works in that sandbox too. It used the general
+  `execution_backend` setting, so its commands could run on this computer. If the
+  sandbox is gone from the config, it fails. An external ACP agent, which always works
+  on this computer, is refused as such a sub-agent. `/backend` does not switch such a
+  session.
 - An automation whose `backend` was a typo or the id of a `backends` entry ran
   its tools on the host instead of in a sandbox. An id now selects that entry. A
   value that matches nothing fails the run before any tool runs, and the run

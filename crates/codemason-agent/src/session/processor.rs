@@ -19,7 +19,7 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -3118,38 +3118,39 @@ impl SessionProcessor {
     /// whole turn: remote routing and every tool dispatch read the result.
     ///
     /// A scheduled run's override (FR-033) wins, so its confinement
-    /// cannot be loosened by a project setting. Otherwise a session created
-    /// in a project with its own backend (`sessions.execution_backend`) runs
-    /// on that kind or `backends` entry. With neither, `cfg` is returned as it
-    /// is.
+    /// cannot be loosened by a project setting. Otherwise a session with a
+    /// stored backend (`sessions.execution_backend`) runs on that: the kind or
+    /// `backends` entry its project was set to, or the backend a sandboxed job
+    /// handed down to its sub-agents. With neither, `cfg` is returned as it is.
     ///
     /// # Errors
     ///
-    /// Returns an error when the session's stored entry is not in `backends`
-    /// any more. The global backend may be the host, so it must not stand in.
+    /// Returns an error when the stored backend cannot be read, when its entry
+    /// is not in `backends` any more, or when that of a job is not a sandbox any
+    /// more. The global backend may be the host, so using it instead could take
+    /// the session out of its sandbox (FR-031).
     pub(crate) async fn session_config_for(
         &self,
         cfg: &Arc<codemason_config::Config>,
         session_id: &str,
     ) -> Result<Arc<codemason_config::Config>> {
-        if crate::scheduled::backend::session_backend_override(session_id).is_some() {
-            return Ok(crate::scheduled::backend::apply_session_backend_override(
-                cfg, session_id,
-            ));
+        use crate::scheduled::backend;
+        if backend::session_backend_override(session_id).is_some() {
+            return Ok(backend::apply_session_backend_override(cfg, session_id));
         }
         let id = session_id.to_string();
-        let stored = match self.storage_op(move |s| s.session_backend(&id)).await {
-            Ok(label) => label,
-            Err(e) => {
-                tracing::warn!(error = %e, "session backend not read; using the global one");
-                None
-            }
-        };
+        let stored = self
+            .storage_op(move |s| s.session_backend(&id))
+            .await
+            .context("the execution backend of the session could not be read")?;
         let Some(label) = stored else {
             return Ok(Arc::clone(cfg));
         };
-        cfg.with_backend(&label).map(Arc::new).ok_or_else(|| {
-            anyhow::anyhow!(
+        if let Some(backend) = codemason_config::job_backend(&label) {
+            return backend::config_below_job(cfg, backend);
+        }
+        cfg.with_backend(&label).map(Arc::new).with_context(|| {
+            format!(
                 "this session runs tools on the backend `{label}`, which is not a usable \
                  `backends` entry any more; restore the entry or choose another with /backend"
             )
@@ -3174,6 +3175,20 @@ impl SessionProcessor {
             .await
             .map_err(|e| anyhow::anyhow!("storage task panicked: {e}"))?
     }
+
+    /// Ends a turn that must not start, because of `error`.
+    async fn refuse_turn(
+        &self,
+        session_id: &str,
+        user_msg_id: &str,
+        error: anyhow::Error,
+    ) -> Result<Message> {
+        self.publish_turn_error(session_id, user_msg_id, &format!("{error:#}"));
+        self.terminate_loop_on_fatal_error(session_id, &error, None)
+            .await;
+        Err(error)
+    }
+
     /// Processes a user message within an agent session.
     ///
     /// Persists the user message, then enters an agentic loop that streams
@@ -3252,6 +3267,9 @@ impl SessionProcessor {
         // instead of routing it to a local codemason LLM provider. A relay failure
         // fails the turn and never falls back to a local provider (FR-036).
         if let Some(acp_agent) = self.acp_agent_for_active(agent) {
+            if let Err(e) = self.refuse_acp_in_confined_job(session_id, agent).await {
+                return self.refuse_turn(session_id, &user_msg.id, e).await;
+            }
             return self
                 .process_acp_turn(session_id, acp_agent, &user_msg, cancel_flag, &run_id)
                 .await;
@@ -3264,20 +3282,7 @@ impl SessionProcessor {
         // the turn locally (FR-031, FR-034).
         let remote = match self.remote_backend_for_active(session_id).await {
             Ok(remote) => remote,
-            Err(e) => {
-                self.event_bus.publish(Event::AgentError {
-                    session_id: session_id.to_string(),
-                    error: e.to_string(),
-                });
-                self.event_bus.publish(Event::MessageEnd {
-                    session_id: session_id.to_string(),
-                    message_id: user_msg.id.clone(),
-                    reason: FinishReason::Stop,
-                });
-                self.terminate_loop_on_fatal_error(session_id, &e, None)
-                    .await;
-                return Err(e);
-            }
+            Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
         };
         if let Some(descriptor) = remote {
             return self

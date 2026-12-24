@@ -92,18 +92,21 @@ run never moves to this computer. Its outcome is `error`, and the history and th
 name the value. A webhook sender still gets `202`, because the run is accepted before
 its backend is resolved.
 
-What it does not cover:
+Good to know:
 
-- **Sub-agents are not covered.** A sub-agent that the job's agent starts uses the
-  general `execution_backend` setting, or the backend chosen for its project in the
-  app, not the job's `backend`. If that is `local`, its commands run on this computer,
-  also when the job names a container. To keep them in a sandbox too, set
-  `execution_backend` as well.
+- **In a container** the job's agent can run commands and work with files. Other tools,
+  such as starting sub-agents, are refused.
+- **Sub-agents** started on the session of a sandboxed job, for example over HTTP, work
+  in the same sandbox, also after the job has ended. If you remove its `backends` entry
+  meanwhile, they stop with an error. `/backend` does not switch such a session.
+  Sub-agents of a `local` job use the general `execution_backend` setting, or the
+  backend chosen for its project in the app.
 - **Without `backend` a job runs on this computer** (`local`), even when
   `execution_backend` names a sandbox. Name the sandbox in the job.
 - **An external ACP agent** (one from `acp.agents`, named by its id or by
   `options.acp` of the agent) always works on this computer. With any backend but
-  `local`, its run ends as an error before it starts.
+  `local`, its run ends as an error before it starts, and a sub-agent of this kind is
+  refused.
 
 ### Changing a job
 
