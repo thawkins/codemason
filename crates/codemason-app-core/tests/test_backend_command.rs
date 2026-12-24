@@ -707,3 +707,30 @@ fn a_session_below_a_sandboxed_job_keeps_the_backend_of_the_job() {
     assert!(text.contains("`sandbox`"), "{text}");
     assert_eq!(active_ids(&app), ["sandbox"]);
 }
+
+#[test]
+fn a_session_below_a_local_job_can_be_moved_to_a_sandbox() {
+    let (_guard, _env, _temp) = enter_project(&format!(
+        r#"{{ "execution_backend": "box", {TWO_REMOTES} }}"#
+    ));
+    let mut app = support::make_app();
+    let cwd = app.cwd_path.display().to_string();
+    app.storage
+        .create_session("below-job", &cwd)
+        .expect("create session");
+    app.storage
+        .set_session_backend("below-job", Some("job:local"))
+        .expect("set backend");
+    app.switch_to_session("below-job").expect("focus session");
+    assert_eq!(app.session.active_backend, "local");
+    app.open_backend_panel();
+    assert_eq!(active_ids(&app), ["local"]);
+
+    pick_in_panel(&mut app, "box");
+
+    assert_eq!(
+        app.storage.session_backend("below-job").expect("read"),
+        Some("box".to_string())
+    );
+    assert_eq!(active_ids(&app), ["box"]);
+}

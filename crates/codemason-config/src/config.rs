@@ -1680,12 +1680,12 @@ impl std::fmt::Display for ExecutionBackendKind {
     }
 }
 
-/// Marks a backend that a sandboxed job stored with the session of its run.
+/// Marks a backend that a job stored with the session of its run.
 ///
 /// The value in `sessions.execution_backend` is otherwise the setting of the
 /// session's project, a kind or the id of a `backends` entry. That one may be
-/// switched, and a kind follows the general setting within its kind; the backend
-/// of a job does neither.
+/// switched, and a kind follows the general setting within its kind; the sandbox
+/// of a job ([`job_sandbox`]) does neither.
 pub const JOB_BACKEND_PREFIX: &str = "job:";
 
 /// The `backend` of the job (a kind or the id of a `backends` entry) in a
@@ -1693,6 +1693,16 @@ pub const JOB_BACKEND_PREFIX: &str = "job:";
 #[must_use]
 pub fn job_backend(stored: &str) -> Option<&str> {
     stored.strip_prefix(JOB_BACKEND_PREFIX)
+}
+
+/// The [`job_backend`] in a session's stored backend when the job was sandboxed,
+/// so `None` for `local`. An id counts whatever its entry is now: a job on an
+/// entry of kind `local` stores `local` and not the id.
+#[must_use]
+pub fn job_sandbox(stored: &str) -> Option<&str> {
+    let is_local =
+        |label| ExecutionBackendKind::from_label(label).is_some_and(ExecutionBackendKind::is_local);
+    job_backend(stored).filter(|label| !is_local(label))
 }
 
 /// A configured execution backend entry in the backend registry (FR-004).
