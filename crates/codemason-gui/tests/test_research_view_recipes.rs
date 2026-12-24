@@ -70,11 +70,27 @@ impl Window {
 
     /// Open the item's `file` in the viewer and wait for what it reads.
     fn open(&mut self, file: &str) {
-        let path = self.item.join(file);
+        self.open_of("topic-a", file);
+    }
+
+    /// Close the viewer.
+    fn close(&mut self) {
+        self.harness.state_mut().app_mut().research_view = None;
+        self.harness.run_steps(3);
+    }
+
+    /// The folder of the project's item `name`.
+    fn folder(&self, name: &str) -> PathBuf {
+        self.item.with_file_name(name)
+    }
+
+    /// [`Self::open`], for the item `name`.
+    fn open_of(&mut self, name: &str, file: &str) {
+        let path = self.folder(name).join(file);
         let text = std::fs::read_to_string(&path).expect("the file");
         let markdown = codemason_research::ResearchIo::split_frontmatter(&text).1;
         self.deliver(Event::OpenResearchView {
-            name: "topic-a".to_string(),
+            name: name.to_string(),
             path,
             markdown,
         });
@@ -159,6 +175,58 @@ impl Window {
         stars.accesskit_node().value().expect("a value")
     }
 
+    /// Whether the viewer has the tab `label`.
+    fn has_tab(&self, label: &str) -> bool {
+        let tab = (self.harness).query_by_role_and_label(Role::Tab, label);
+        tab.is_some()
+    }
+
+    /// Every text that is painted.
+    fn painted(&self) -> Vec<String> {
+        fn texts(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => into.push(text.galley.text().to_string()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, into)),
+                _ => {}
+            }
+        }
+        let mut into = Vec::new();
+        for clipped in &self.harness.output().shapes {
+            texts(&clipped.shape, &mut into);
+        }
+        into
+    }
+
+    /// Follow each of `links`, and see that it is refused and nothing opens it.
+    fn refuses(&mut self, links: &[&str]) {
+        for link in links {
+            let before = self.launched();
+            self.follow(link);
+            assert!(self.says(LINK_NOT_OPENED), "{link}");
+            let opened = &self.harness.output().platform_output.commands;
+            assert!(opened.is_empty(), "{link}: {opened:?}");
+            assert_eq!(self.launched(), before, "{link}");
+        }
+    }
+
+    /// Export the open document as `format`, which is written to `file`.
+    fn export(&mut self, format: &str, file: &str) -> Vec<u8> {
+        self.press(EXPORT_LABEL);
+        self.press(format);
+        let path = self.item.join("export").join(file);
+        for _ in 0..600 {
+            // The file is there before its text is.
+            if let Ok(bytes) = std::fs::read(&path)
+                && !bytes.is_empty()
+            {
+                return bytes;
+            }
+            self.harness.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{file} was not written");
+    }
+
     /// The web pages that were opened.
     fn launched(&self) -> String {
         format!("{:?}", self.harness.state().app().sidebar.launch_log)
@@ -202,6 +270,7 @@ fn test_comparison_opens_on_its_tab() {
         window.says("It costs the least of the three [1]."),
         "and why"
     );
+    assert!(!window.says("Ford Puma: It costs"), "the winner is named");
     for text in ["8.0", "6.9", "6.4", "88%", "100%"] {
         assert!(window.says(text), "the ranking shows {text}");
     }
@@ -322,6 +391,10 @@ fn test_changing_importance_reranks_without_a_model() {
         window.says(comparison_tab::REASONS_FOR_SAVED),
         "whose reasons these are"
     );
+    assert!(
+        window.says("Ford Puma: It costs the least of the three [1]."),
+        "and that they are not about the new winner"
+    );
     assert_eq!(window.files(), files, "nothing is written");
     let app = window.harness.state().app();
     assert!(
@@ -360,6 +433,15 @@ fn test_a_tie_looks_like_a_tie() {
     window.open("RESEARCH-2026-12-22.md");
     assert!(window.says("Ford Puma and Kia Niro are tied at the top, with 8.0 out of 10 each."));
     assert_eq!(window.harness.query_all_by_label("Rank: 1=").count(), 2);
+    // Two lead, so a reason says which of them it is about, as in the report.
+    let reason = "Ford Puma: It costs the least of the three [1].";
+    assert!(window.says(reason), "whom the reason is about");
+    let report = std::fs::read_to_string(window.item.join("RESEARCH-2026-12-22.md"));
+    assert!(
+        report
+            .expect("the report")
+            .contains("- Ford Puma: It costs")
+    );
     assert!(window.harness.query_by_label("Rank: 3").is_some());
 }
 
@@ -583,13 +665,8 @@ fn test_newsletter_links_stay_in_the_folder() {
     assert!(window.says("Corvus Mini"), "it opens on the Report tab");
 }
 
-/// Show the finished `run` of `topic-a`, press `button` on its card, and give the
-/// file that opens to the viewer.
-fn press_on_card(
-    window: &mut Window,
-    run: codemason_app_core::research_progress::ResearchProgress,
-    button: &str,
-) -> PathBuf {
+/// Show the finished `run` of `topic-a` as a card.
+fn show_card(window: &mut Window, run: codemason_app_core::research_progress::ResearchProgress) {
     use codemason_app_core::research_progress::{SessionPhase, encode_cluster_progress_event};
     let phase = SessionPhase::Setup;
     let message = encode_cluster_progress_event("topic-a", "A", phase, "done", "workspace ready");
@@ -604,6 +681,15 @@ fn press_on_card(
     app.research_progress.clear();
     app.research_progress.push(run);
     window.harness.run_steps(3);
+}
+
+/// [`show_card`], press `button` on it, and give the file that opens to the viewer.
+fn press_on_card(
+    window: &mut Window,
+    run: codemason_app_core::research_progress::ResearchProgress,
+    button: &str,
+) -> PathBuf {
+    show_card(window, run);
     window.opening(|window| {
         window.harness.get_by_label(button).click();
         window.harness.run_steps(3);
@@ -701,4 +787,358 @@ fn test_a_narrow_window_shows_long_names_in_two_lines() {
     window.harness.run_steps(4);
     let two_lines = row(&window);
     assert!(two_lines > one_line * 1.5, "{one_line} then {two_lines}");
+}
+
+/// The frontmatter and text of a plain report of `day`. `kind` is its type's line.
+fn plain_report(day: &str, kind: &str, text: &str) -> String {
+    format!(
+        "---\nname: topic-a\ntitle: The first title\ntopic: A\nstatus: complete\n{kind}\
+         created: {day}T09:00:00Z\nmodified: {day}T09:00:00Z\n---\n\n{text}\n"
+    )
+}
+
+/// Links that no document may open, and one that each may.
+const LINKS: &str = "[web](https://news.example/a) and [local](file:///etc/passwd) and \
+                     [up](../secret.html) and [far](../../secret.html) and \
+                     [root](/etc/passwd) and [script](javascript:alert)";
+
+const HOSTILE: [&str; 5] = ["local", "up", "far", "root", "script"];
+
+/// The report on the screen is the one that is exported, in every format, also when
+/// a newer one is there.
+#[test]
+fn test_export_writes_the_open_report() {
+    for older in ["RESEARCH-2026-12-01", "REPORT-2026-12-01"] {
+        let mut window = Window::new();
+        items::write_tracker(&window.item, &["2026-12-22"]);
+        let row = "| # | Type | Path/URL | Title |\n|---|---|---|---|\n\
+                   | 1 | web | https://first.example/a | First page |\n";
+        let text = format!(
+            "# The first title\n\nThe first findings [#1].\n\n## References Index\n\n{row}"
+        );
+        let text = plain_report("2026-12-01", "", &text);
+        std::fs::write(window.item.join(format!("{older}.md")), text).expect("older report");
+        window.open(&format!("{older}.md"));
+        assert!(window.says("The first findings"));
+        for (label, ending) in [
+            ("PDF", "pdf"),
+            ("Word (DOCX)", "docx"),
+            ("HTML page", "html"),
+            ("BibTeX", "bib"),
+            ("RIS", "ris"),
+        ] {
+            let bytes = window.export(label, &format!("{older}.{ending}"));
+            let written = String::from_utf8_lossy(&bytes);
+            match ending {
+                "html" => assert!(written.contains("The first findings"), "{written}"),
+                "bib" | "ris" => assert!(written.contains("https://first.example/a"), "{written}"),
+                _ => {}
+            }
+        }
+        let newest = window.item.join("export/RESEARCH-2026-12-22.html");
+        assert!(!newest.exists(), "only what was open is written");
+        // The newest one is still exported when it is the open one.
+        window.open("RESEARCH-2026-12-22.md");
+        window.press("Report");
+        let html = window.export("HTML page", "RESEARCH-2026-12-22.html");
+        assert!(String::from_utf8_lossy(&html).contains("Corvus Mini"));
+    }
+}
+
+/// A tracker that began from a report keeps that report as it was, with its old type
+/// or none. It is still a document of the tracker.
+#[test]
+fn test_the_first_report_of_a_tracker_keeps_its_tabs() {
+    for kind in ["type: report\n", ""] {
+        for file in ["REPORT-2026-12-01.md", "RESEARCH-2026-12-01.md"] {
+            let mut window = Window::new();
+            items::write_tracker(&window.item, &["2026-12-22"]);
+            let text = plain_report("2026-12-01", kind, &format!("# Old\n\nFirst text. {LINKS}"));
+            std::fs::write(window.item.join(file), text).expect("the first report");
+            let news = format!("---\nedition: 2026-12-22\n---\n\n# News\n\n[older]({file})\n");
+            std::fs::write(window.item.join("UPDATE-2026-12-22.md"), news).expect("newsletter");
+            window.open("RESEARCH-2026-12-22.md");
+            window.opening(|window| window.follow("older"));
+            assert!(window.says("First text."), "{file} is shown");
+            assert!(window.has_tab("Updates"), "{kind:?} {file}");
+            window.refuses(&HOSTILE);
+            window.follow("web");
+            assert!(window.launched().contains("https://news.example/a"));
+            window.press("Updates");
+            assert!(window.harness.query_by_label("2026-12-22").is_some());
+            // It is the open document already, so its tab is all there is to open.
+            window.follow("older");
+            window.settle();
+            assert!(window.says("First text."), "and there again");
+        }
+    }
+}
+
+/// The type is that of the item, also when its newest report says nothing about it.
+#[test]
+fn test_the_tabs_stay_without_a_readable_report() {
+    for newest in [None, Some("no frontmatter"), Some("---\ntype: 7\n---\n")] {
+        let mut window = Window::new();
+        items::write_tracker(&window.item, &["2026-12-22"]);
+        let report = window.item.join("RESEARCH-2026-12-22.md");
+        std::fs::remove_file(&report).expect("the report goes");
+        if let Some(text) = newest {
+            std::fs::write(&report, text).expect("report");
+        }
+        let news = format!("---\nedition: 2026-12-22\n---\n\n# News\n\nThe news. {LINKS}\n");
+        std::fs::write(window.item.join("UPDATE-2026-12-22.md"), news).expect("newsletter");
+        let old = plain_report("2026-12-01", "type: report\n", "First text.");
+        std::fs::write(window.item.join("REPORT-2026-12-01.md"), old).expect("first report");
+        window.open("UPDATE-2026-12-22.md");
+        assert!(window.has_tab("Updates"), "{newest:?}");
+        assert!(window.says("The news.") && window.says(EDITIONS_LABEL));
+        window.refuses(&HOSTILE);
+        window.open("REPORT-2026-12-01.md");
+        assert!(window.has_tab("Updates"), "{newest:?}");
+        assert!(window.says("First text."));
+
+        let mut window = Window::with_comparison();
+        let report = window.item.join("RESEARCH-2026-12-22.md");
+        std::fs::remove_file(&report).expect("the report goes");
+        if let Some(text) = newest {
+            std::fs::write(&report, text).expect("report");
+        }
+        let old = plain_report("2026-12-01", "", "First text.");
+        std::fs::write(window.item.join("RESEARCH-2026-12-01.md"), &old).expect("a report");
+        if newest.is_some() {
+            window.open("RESEARCH-2026-12-01.md");
+            assert!(window.has_tab("Comparison"), "{newest:?}");
+        }
+    }
+}
+
+/// Every document is page and model text: none of them opens a local file.
+#[test]
+fn test_no_document_opens_a_local_file() {
+    let text = format!("# Text\n\nThe text. {LINKS}");
+    let day = "2026-12-22";
+    for kind in ["", "type: report\n", "type: compare\n", "type: track\n"] {
+        let mut window = Window::new();
+        let file = format!("RESEARCH-{day}.md");
+        std::fs::write(window.item.join(&file), plain_report(day, kind, &text)).expect("report");
+        window.open(&file);
+        window.press("Report");
+        assert!(window.says("The text."), "{kind:?}");
+        window.refuses(&HOSTILE);
+        window.follow("web");
+        assert!(window.launched().contains("https://news.example/a"));
+        assert!(!window.says(LINK_NOT_OPENED));
+        std::fs::write(window.item.join("DECK-2026-12-22.md"), &text).expect("deck");
+        window.open("DECK-2026-12-22.md");
+        window.refuses(&HOSTILE);
+    }
+}
+
+/// The tab says of which day its comparison is when that is not the open report's.
+#[test]
+fn test_a_comparison_of_another_day_says_so() {
+    let mut window = Window::with_comparison();
+    assert!(!window.says("2026-12-22. There is none"));
+    assert!(window.says("[1] is source 1 in the report."));
+    let text = std::fs::read_to_string(window.item.join("RESEARCH-2026-12-22.md"));
+    let older = window.item.join("RESEARCH-2026-12-15.md");
+    std::fs::write(older, text.expect("report")).expect("an older report");
+    window.open("RESEARCH-2026-12-15.md");
+    window.press("Comparison");
+    assert!(window.says(PUMA_FIRST));
+    assert!(window.says("This is the comparison of 2026-12-22. There is none of 2026-12-15"));
+    assert!(window.says("[1] is source 1 in the report of 2026-12-22."));
+    assert!(!window.says("[1] is source 1 in the report."));
+}
+
+/// Another item opens at its top, and its grid at its first cell.
+#[test]
+fn test_another_item_opens_at_its_top() {
+    let mut window = Window::new();
+    let day = "2026-12-22";
+    let long = "A line of the report.\n\n".repeat(200);
+    for name in ["topic-a", "topic-b"] {
+        items::write_comparison(&window.folder(name), day, &items::twelve_by_twelve());
+        let folder = window.folder(name);
+        let report = plain_report("2026-12-01", "", &format!("# Top\n\n{long}"));
+        std::fs::write(folder.join("RESEARCH-2026-12-01.md"), report).expect("a long report");
+    }
+    window.harness.set_size(egui::vec2(1000.0, 600.0));
+    let top = |window: &Window| {
+        let stars = window
+            .harness
+            .get_by_label(comparison_tab::IMPORTANCE_LABEL);
+        stars.rect().top()
+    };
+    let file = format!("RESEARCH-{day}.md");
+    window.open_of("topic-a", &file);
+    let at_first = top(&window);
+    let cell = "Example Motors Family Estate 2 Hybrid Touring, Boot space";
+    window.harness.get_by_label_contains(cell).scroll_to_me();
+    window.harness.run_steps(20);
+    window.harness.get_by_label_contains(cell).click();
+    window.harness.run_steps(20);
+    let chosen = "Example Motors Family Estate 2 Hybrid Touring: Boot space";
+    assert!(window.says(chosen), "the cell is chosen");
+    for _ in 0..3 {
+        window.key(Key::PageDown);
+    }
+    window.harness.run_steps(20);
+    assert!(top(&window) < at_first, "the first item is scrolled");
+    window.close();
+    window.open_of("topic-b", &file);
+    assert_eq!(top(&window), at_first, "the other one is at its top");
+    window.focus_stars("Service interval");
+    window.key(Key::Tab);
+    let focused = (window.harness.query_all_by_role(Role::GridCell)).find(|cell| cell.is_focused());
+    let focused = focused.and_then(|cell| cell.accesskit_node().label());
+    let first = "Example Motors Family Estate 1 Hybrid Touring, Price";
+    assert!(
+        focused.as_ref().is_some_and(|name| name.starts_with(first)),
+        "{focused:?}"
+    );
+
+    // The same for the text of a report.
+    window.open_of("topic-a", "RESEARCH-2026-12-01.md");
+    let title = |window: &Window| {
+        let mut titles = window.painted();
+        titles.retain(|text| text == "Top");
+        titles.len()
+    };
+    let both = title(&window);
+    for _ in 0..5 {
+        window.key(Key::PageDown);
+    }
+    window.harness.run_steps(20);
+    assert!(title(&window) < both, "the title is scrolled away");
+    window.close();
+    window.open_of("topic-b", "RESEARCH-2026-12-01.md");
+    assert_eq!(title(&window), both, "the other report is at its top");
+}
+
+/// A tab that was asked for with a file that could not be read is forgotten.
+#[test]
+fn test_a_failed_opening_leaves_no_tab_behind() {
+    use codemason_gui::panels::research_widget::OPEN_COMPARISON_LABEL;
+    let mut window = Window::new();
+    items::write_comparison(&window.item, "2026-12-22", &items::small_suvs());
+    let report = window.item.join("RESEARCH-2026-12-22.md");
+    let text = std::fs::read_to_string(&report).expect("the report");
+    let mut run = runs::begun(ResearchKind::Compare, "topic-a", "A");
+    runs::reach(&mut run, 6);
+    let run = runs::finished(run, "Ford Puma is best", None);
+    show_card(&mut window, run);
+    std::fs::remove_file(&report).expect("the report goes");
+    let mut bus = window.harness.state().app().event_bus.subscribe();
+    window.harness.get_by_label(OPEN_COMPARISON_LABEL).click();
+    window.harness.run_steps(3);
+    let failed = (0..600).any(|_| match bus.try_recv() {
+        Ok(Event::ReportBlock { text, .. }) => text.contains("Error"),
+        Ok(_) => false,
+        Err(_) => {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            false
+        }
+    });
+    assert!(failed, "it is reported");
+    std::fs::write(&report, &text).expect("the report is back");
+    std::fs::write(window.item.join("RESEARCH-2026-12-01.md"), &text).expect("an older one");
+    window.open("RESEARCH-2026-12-01.md");
+    assert!(
+        !window.says(comparison_tab::IMPORTANCE_LABEL),
+        "an older report opens as a report"
+    );
+}
+
+/// The find bar looks through a document, which the Comparison tab is not.
+#[test]
+fn test_the_comparison_has_no_find_bar() {
+    use codemason_gui::dialogs::research_view::{FIND_LABEL, FOOTER_HINT};
+    let mut window = Window::with_comparison();
+    let find = |window: &mut Window| {
+        window
+            .harness
+            .key_press_modifiers(egui::Modifiers::CTRL, Key::F);
+        window.harness.run_steps(4);
+    };
+    find(&mut window);
+    assert!(window.harness.query_by_label(FIND_LABEL).is_none());
+    assert!(!window.says("No matches") && !window.says("Ctrl+F"));
+    window.press("Report");
+    assert!(window.says(FOOTER_HINT));
+    assert!(window.harness.query_by_label(FIND_LABEL).is_none());
+    find(&mut window);
+    assert!(window.harness.query_by_label(FIND_LABEL).is_some());
+    window.press("Comparison");
+    assert!(window.harness.query_by_label(FIND_LABEL).is_none());
+}
+
+/// A value that only one site gives says so in its cell.
+#[test]
+fn test_a_cell_says_when_one_source_has_its_value() {
+    let window = Window::with_comparison();
+    let painted = window.painted();
+    let single = painted.iter().filter(|text| text.starts_with("1 source"));
+    assert_eq!(single.count(), 6, "{painted:?}");
+}
+
+/// The headline says what the item is.
+#[test]
+fn test_the_headline_names_the_type() {
+    let window = Window::with_comparison();
+    assert!(window.says("Research comparison: topic-a"));
+    let mut window = Window::new();
+    items::write_tracker(&window.item, &["2026-12-22"]);
+    window.open("UPDATE-2026-12-22.md");
+    assert!(window.says("Research tracker: topic-a"));
+    let text = plain_report("2026-12-22", "", "Text.");
+    std::fs::create_dir_all(window.folder("topic-c")).expect("item");
+    std::fs::write(
+        window.folder("topic-c").join("RESEARCH-2026-12-22.md"),
+        text,
+    )
+    .expect("report");
+    window.open_of("topic-c", "RESEARCH-2026-12-22.md");
+    assert!(window.says("Research report: topic-c"));
+}
+
+/// The name of a property beside its stars is read in full, in two lines.
+#[test]
+fn test_a_long_property_name_has_two_lines() {
+    let mut window = Window::new();
+    items::write_comparison(&window.item, "2026-12-22", &items::twelve_by_twelve());
+    window.open("RESEARCH-2026-12-22.md");
+    let height = |name: &str| {
+        let labels = window
+            .harness
+            .query_all_by_role_and_label(Role::Label, name);
+        labels
+            .map(|label| label.rect().height())
+            .fold(0.0, f32::max)
+    };
+    let (long, short) = (
+        height("Fuel use in town and on the motorway"),
+        height("Price"),
+    );
+    assert!(long > short * 1.5, "{short} then {long}");
+}
+
+/// The first view of a low window shows who leads the ranking, not its headings
+/// alone.
+#[test]
+fn test_a_low_window_opens_on_the_first_rank() {
+    let mut window = Window::with_comparison();
+    let above = |window: &Window| {
+        let row = window.harness.get_by_label("Alternative: Ford Puma").rect();
+        let reasons = window.harness.get_by_label(comparison_tab::REASONS_LABEL);
+        (row, reasons.rect().top())
+    };
+    let (row, reasons) = above(&window);
+    assert!(reasons < row.top(), "with room the reasons come first");
+    window.harness.set_size(egui::vec2(640.0, 420.0));
+    window.harness.run_steps(4);
+    let (row, reasons) = above(&window);
+    let legend = window.harness.get_by_label_contains("PgUp/PgDn").rect();
+    assert!(row.bottom() < legend.top(), "{row} above {legend}");
+    assert!(reasons > row.bottom(), "the reasons are still there, below");
 }

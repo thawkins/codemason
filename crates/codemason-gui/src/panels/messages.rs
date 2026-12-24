@@ -2476,11 +2476,11 @@ fn open_result(
     path: Option<std::path::PathBuf>,
     tab: crate::dialogs::research_view_tabs::ViewerTab,
 ) {
-    crate::dialogs::research_view::open_on(ctx, name, path.clone(), tab);
-    match path {
-        Some(path) => app.research_open_deck_from_menu(name, &path),
+    match &path {
+        Some(path) => app.research_open_deck_from_menu(name, path),
         None => app.research_open_from_menu(name),
     }
+    crate::dialogs::research_view::open_on(ctx, app, name, path, tab);
 }
 
 /// Whether `block` is thinking, which `ThinkingDisplay::Hidden` leaves out:

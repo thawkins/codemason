@@ -598,9 +598,9 @@ Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>`:
 ```
 
 A new report gets its own dated export, so an earlier export is never
-overwritten. In the GUI, the viewer's **Export** button and the List row
-menu's **Export as ...** entries do the same. On the viewer's **Updates** tab,
-**Export** writes the newsletter that is open.
+overwritten. In the GUI, the List row menu's **Export as ...** entries do the
+same. The viewer's **Export** button writes the document that is open: an older
+report when you opened one, and the open newsletter on the **Updates** tab.
 
 With `--update` it exports the newest newsletter of a tracker (`--type track`)
 to `export/UPDATE-<edition>.<ext>` instead.

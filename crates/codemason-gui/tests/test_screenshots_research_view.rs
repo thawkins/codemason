@@ -96,13 +96,32 @@ fn test_picture_comparison() {
     cars("comparison", |_| {});
 }
 
-/// The grid of the smallest window, which is below the ranking there.
+/// The grid with the focus on its last cell. In the smallest window it is below the
+/// ranking.
 #[test]
 fn test_picture_comparison_grid() {
     cars("comparison-grid", |harness| {
+        let last = "Nissan Juke, Range";
+        harness.get_by_label_contains(last).scroll_to_me();
+        harness.run();
+        harness.get_by_label_contains(last).focus();
+        harness.run();
+    });
+}
+
+/// A report of a day that has no comparison of its own.
+#[test]
+fn test_picture_comparison_of_another_day() {
+    let write = |item: &Path| {
+        items::write_comparison(item, "2026-12-22", &items::small_suvs());
+        let newest = item.join("RESEARCH-2026-12-22.md");
+        std::fs::copy(newest, item.join("RESEARCH-2026-12-15.md")).expect("an older report");
+    };
+    let file = "RESEARCH-2026-12-15.md";
+    pictures("comparison-other-day", file, false, write, |harness| {
         harness
-            .get_by_label_contains("Nissan Juke, Range")
-            .scroll_to_me();
+            .get_by_role_and_label(Role::Tab, "Comparison")
+            .click();
         harness.run();
     });
 }
@@ -194,6 +213,25 @@ fn test_picture_updates_first_run() {
     let write = |item: &Path| items::write_tracker(item, &[]);
     let file = "RESEARCH-2026-12-01.md";
     pictures("updates-first-run", file, false, write, |_| {});
+}
+
+/// The report that a tracker began from, after a press on a link to a local file.
+#[test]
+fn test_picture_first_report() {
+    let write = |item: &Path| {
+        items::write_tracker(item, &EDITIONS);
+        let report = "---\nname: small-suvs\ntitle: AI models\ntopic: AI models\n\
+                      status: complete\ncreated: 2026-12-01T09:00:00Z\n\
+                      modified: 2026-12-01T09:00:00Z\n---\n\n# AI models\n\n\
+                      The report before it was tracked, with [a page](https://news.example/a) \
+                      and [a local file](file:///etc/hosts).\n";
+        std::fs::write(item.join("REPORT-2026-12-01.md"), report).expect("report");
+    };
+    let file = "REPORT-2026-12-01.md";
+    pictures("updates-first-report", file, false, write, |harness| {
+        harness.get_by_label_contains("a local file").click();
+        harness.run();
+    });
 }
 
 /// An action refused, because the item is of another project.

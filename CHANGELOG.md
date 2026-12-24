@@ -63,8 +63,9 @@
   reasons, stars to try another importance without saving it, and a grid of all values in
   which you choose one to see its quotes and pages. It opens a tracker on an **Updates**
   tab with every newsletter, newest first. **Open comparison** and **Open newsletter** on a
-  card lead there, and **Export** writes the document that is open. A link in a newsletter
-  opens a web page or a report of the same item, and nothing else.
+  card lead there, and **Export** writes the document that is open, an older report too, in every
+  format. A report that a tracker began from keeps the tracker's tabs. A link in any
+  document of the viewer opens a web page or a report of the same item, and nothing else.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
   tracker. The report's own pages become its first edition, read in full while

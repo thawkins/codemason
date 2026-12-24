@@ -49,13 +49,15 @@
 //! `codemason-app-core` (the view state), and this crate's Material components,
 //! palette and message renderer.
 
-use codemason_app_core::app::App;
 use codemason_app_core::app::research_ask::WebSourceMeta;
-use codemason_app_core::app::research_documents::{Edition, ItemLink, Reading, Wanted, item_link};
+use codemason_app_core::app::research_documents::{
+    Edition, ItemLink, Reading, Wanted, item_kind, item_link,
+};
 use codemason_app_core::app::research_menu::{
     ResearchKind, ResearchViewMeta, report_path, research_view_meta, without_escapes,
 };
 use codemason_app_core::app::research_review_edit::plain_text;
+use codemason_app_core::app::{App, ResearchViewFind};
 use codemason_app_core::input_event::Key;
 use egui::Id;
 use egui_commonmark::CommonMarkCache;
@@ -78,9 +80,15 @@ use crate::palette::palette_for;
 use crate::panels::keyboard_owner;
 use crate::panels::messages::{PreparedDocument, markdown_section, prepare_document};
 
-/// The dialog's headline, prefixed to the item's name: `Research report:
-/// rust-async`.
+/// The dialog's headline for a report, prefixed to the item's name: `Research
+/// report: rust-async`.
 pub const RESEARCH_VIEW_TITLE: &str = "Research report";
+
+/// The headline for a comparison.
+const COMPARISON_VIEW_TITLE: &str = "Research comparison";
+
+/// The headline for a tracker.
+const TRACKER_VIEW_TITLE: &str = "Research tracker";
 
 /// What the viewer says while an item has a report file with no body yet.
 pub const NO_REPORT_BODY: &str =
@@ -91,6 +99,9 @@ pub const CLOSE_VIEW: &str = "Close";
 
 /// The viewer's key legend.
 pub const FOOTER_HINT: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Ctrl+F find  Esc close";
+
+/// The key legend on the Comparison tab, which has no document to find text in.
+const FOOTER_HINT_NO_FIND: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Esc close";
 
 /// The actions row's buttons (R-40).
 pub const OPEN_FOLDER_LABEL: &str = "Open folder";
@@ -174,6 +185,8 @@ struct Viewer {
     confirm_update: bool,
     /// The type of the open item, which says which tabs there are.
     kind: ResearchKind,
+    /// The day of the report that was opened; `None` when it is another file.
+    day: Option<String>,
     /// The active tab: an index into [`viewer_tabs`].
     tab: usize,
     /// A newsletter was opened, and the report of its item is still being read.
@@ -213,6 +226,8 @@ struct OpenOn {
     /// The file that is opened; `None` for the item's newest report.
     path: Option<std::path::PathBuf>,
     tab: ViewerTab,
+    /// `false` once the file could not be opened.
+    opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The egui memory slot of the tab to open the next item on.
@@ -220,17 +235,30 @@ fn open_on_id() -> Id {
     Id::unique("codemason_research_view_open_on")
 }
 
-/// Open item `name` on `tab` when its file at `path` opens next.
+/// Open item `name` on `tab` when its file at `path`, which `app` has just been
+/// asked to open, is there. If it cannot be read, the tab is forgotten.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
+/// * `app` - the App that opens the file.
 /// * `name` - the item.
 /// * `path` - the file that is opened; `None` for the item's newest report.
 /// * `tab` - the tab. An item that has no such tab opens as usual.
-pub fn open_on(ctx: &egui::Context, name: &str, path: Option<std::path::PathBuf>, tab: ViewerTab) {
-    let name = name.to_string();
-    ctx.data_mut(|d| d.insert_temp(open_on_id(), OpenOn { name, path, tab }));
+pub fn open_on(
+    ctx: &egui::Context,
+    app: &App,
+    name: &str,
+    path: Option<std::path::PathBuf>,
+    tab: ViewerTab,
+) {
+    let asked = OpenOn {
+        name: name.to_string(),
+        path,
+        tab,
+        opening: std::sync::Arc::clone(&app.research_opening),
+    };
+    ctx.data_mut(|d| d.insert_temp(open_on_id(), asked));
 }
 
 /// The egui memory slot of the keys kept from the App.
@@ -298,14 +326,26 @@ fn open_file(
     let dated = |start: &str| Some(file.strip_prefix(start)?.strip_suffix(".md")?.to_string());
     let edition = dated("UPDATE-").and_then(|edition| edition.parse::<Edition>().ok());
     let newest = report_path(&folder);
-    // A newsletter has no type of its own: the item's report says it.
-    let tracker = (edition.as_ref())
-        .and_then(|_| research_view_meta(newest.as_deref()?))
-        .filter(|meta| meta.kind == ResearchKind::Track);
-    let awaits_report = tracker.is_some();
-    let meta = tracker.or_else(|| research_view_meta(&path));
-    let kind = meta.as_ref().map(|meta| meta.kind).unwrap_or_default();
+    // The type is the item's: the report that a tracker began from still has its own.
+    let kind = item_kind(&folder, &path);
+    // The Report tab has the item's report, not its newsletter.
+    let awaits_report = edition.is_some();
+    let of_item = newest.as_deref().and_then(research_view_meta);
+    let meta = if awaits_report {
+        of_item
+    } else {
+        // What Update runs again is the item's command, also over an older report.
+        research_view_meta(&path).map(|opened| match of_item {
+            Some(of_item) => ResearchViewMeta {
+                invocation: of_item.invocation,
+                topic: of_item.topic,
+                ..opened
+            },
+            None => opened,
+        })
+    };
     state.kind = kind;
+    state.day = dated("RESEARCH-").or_else(|| dated("REPORT-"));
     state.awaits_report = awaits_report;
     state.meta = Some(((path.clone(), view.markdown.len()), meta));
     state.tab = 0;
@@ -315,6 +355,7 @@ fn open_file(
     }
     let asked = ctx.data_mut(|d| d.remove_temp::<OpenOn>(open_on_id()));
     if let Some(asked) = asked
+        && asked.opening.load(std::sync::atomic::Ordering::Acquire)
         && asked.name == item.1
         && asked.path.as_ref().is_none_or(|asked| *asked == path)
     {
@@ -322,7 +363,7 @@ fn open_file(
     }
     let wanted = Wanted {
         kind,
-        day: dated("RESEARCH-"),
+        day: state.day.clone(),
         edition,
         report: awaits_report,
     };
@@ -586,12 +627,6 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     }
     let palette = palette_for(app, ctx);
-    let title = format!(
-        "{RESEARCH_VIEW_TITLE}: {}",
-        app.research_view
-            .as_ref()
-            .map_or("", |view| view.name.as_str())
-    );
     // app-core's position before this frame moves it, and the room it reported
     // last frame: a key is what changes it, and the area is moved to match.
     let offset_lines = app
@@ -648,13 +683,21 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             state.sources = Some((name, sources));
         }
     }
+    let headline = match state.kind {
+        ResearchKind::Report => RESEARCH_VIEW_TITLE,
+        ResearchKind::Compare => COMPARISON_VIEW_TITLE,
+        ResearchKind::Track => TRACKER_VIEW_TITLE,
+    };
+    let title = format!(
+        "{headline}: {}",
+        (app.research_view.as_ref()).map_or("", |view| view.name.as_str())
+    );
     let mut action = None;
     let paged = Paged {
         offset: offset_lines,
         room: room_lines,
         by_key: pushed.is_some_and(|(at, _)| at != offset_lines),
     };
-    let drawn = state.active();
     let commands = ctx.output(|o| o.commands.len());
     let mut settled = None;
     let mut close = false;
@@ -671,12 +714,21 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         size,
         |ui| {
             close = dialog_headline_close(ui, &palette, &title, CLOSE_VIEW);
+            if state.active() == ViewerTab::Comparison
+                && let Some(view) = app.research_view.as_mut()
+            {
+                // Its names are in no document, so nothing would be found.
+                view.find = ResearchViewFind::default();
+            }
             action = tools_rows(ui, &palette, app, &mut state);
             primary_tabs(ui, &palette, &tab_labels(state.kind), &mut state.tab);
             ui.add_space(space::SM);
             let width = ui.available_width();
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
-            ui.allocate_ui(egui::vec2(width, body), |ui| {
+            let has_find = state.active() != ViewerTab::Comparison;
+            // Each item keeps where it was scrolled to by itself.
+            let place = Id::unique(("codemason_research_view_item", &item));
+            let draw = |ui: &mut egui::Ui| {
                 // Hold the body's full height, so the actions stay at the
                 // dialog's foot rather than under a short report.
                 ui.set_min_size(egui::vec2(width, body));
@@ -714,8 +766,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                         let mut asked = None;
                         let output = paged.apply(area, row).show(ui, |ui| {
                             let saved = &app.research_documents.comparison;
-                            let draft = &mut state.comparison;
-                            asked = comparison_tab(ui, &palette, saved, draft, body);
+                            let Viewer {
+                                comparison: draft,
+                                day,
+                                ..
+                            } = &mut *state;
+                            let day = day.as_deref();
+                            asked = comparison_tab(ui, &palette, saved, draft, body, day, place);
                         });
                         settled = Some((output, row));
                         asked
@@ -755,9 +812,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 if let Some(asked) = asked {
                     action = Some(ViewAction::Tab(asked));
                 }
-            });
+            };
+            ui.allocate_ui(egui::vec2(width, body), |ui| ui.push_id(place, draw));
             ui.add_space(space::LG);
-            material_hint(ui, &palette, FOOTER_HINT);
+            let hint = if has_find {
+                FOOTER_HINT
+            } else {
+                FOOTER_HINT_NO_FIND
+            };
+            material_hint(ui, &palette, hint);
         },
     );
     // The close button is Esc's click, so both reach app-core the same way.
@@ -803,13 +866,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             action = None;
         }
     }
-    // A link in a document of a comparison or a tracker is page and model text, so it
-    // is not left to egui, which would open anything.
-    let mut links = Vec::new();
-    if state.kind != ResearchKind::Report && matches!(drawn, ViewerTab::Report | ViewerTab::Updates)
-    {
-        links = take_links(ctx, commands);
-    }
+    // Every document here is page and model text, so a link in one is not left to
+    // egui, which would open anything, a local file too.
+    let mut links = take_links(ctx, commands);
     if let Some(ViewAction::Tab(TabAction::OpenLink(target))) = action {
         links.push(target);
         action = None;
@@ -870,8 +929,8 @@ fn follow_link(ctx: &egui::Context, app: &mut App, state: &mut Viewer, target: &
         }
         ItemLink::Report(path) if path == view.path => state.go_to(ViewerTab::Report),
         ItemLink::Report(path) => {
-            open_on(ctx, &name, Some(path.clone()), ViewerTab::Report);
             app.research_open_deck_from_menu(&name, &path);
+            open_on(ctx, app, &name, Some(path), ViewerTab::Report);
         }
         ItemLink::Nowhere => state.refused = Some(LINK_NOT_OPENED.to_string()),
     }
@@ -944,12 +1003,8 @@ fn document_body(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     let area = egui::ScrollArea::vertical();
-    // Each newsletter keeps a place of its own.
-    let area = if document.outlined {
-        area.id_salt(BODY)
-    } else {
-        area.id_salt((BODY, &document.path))
-    };
+    // Each document keeps a place of its own.
+    let area = area.id_salt((BODY, &document.path));
     let jump_to = jump.take().and_then(|section| {
         let above = layout.heights.get(..section)?;
         above.iter().copied().sum::<Option<f32>>()
@@ -1129,7 +1184,7 @@ fn run_action(
         return;
     };
     let name = view.name.clone();
-    let folder = view.base_dir.clone();
+    let (folder, open) = (view.base_dir.clone(), view.path.clone());
     match action {
         ViewAction::OpenFolder => {
             ctx.open_url(egui::OpenUrl::new_tab(format!(
@@ -1151,7 +1206,7 @@ fn run_action(
         // The viewer stays open; the transcript line names the written file.
         ViewAction::Export(format) => match edition {
             Some(edition) => app.research_export_edition_from_menu(&name, edition, format),
-            None => app.research_export_from_menu(&name, format),
+            None => app.research_export_report_from_menu(&name, &open, format),
         },
         ViewAction::Tab(TabAction::Ask(question)) => app.research_ask_from_menu(&name, &question),
         // The run's card in the transcript shows its progress.

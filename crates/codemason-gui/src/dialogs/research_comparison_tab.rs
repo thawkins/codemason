@@ -5,7 +5,8 @@
 //! above them from the ranking alone. The reader can try another importance: that
 //! changes a copy in the window ([`ComparisonDraft`]) and ranks it again. Nothing is
 //! written, and no model is asked. The reasons were written for the saved
-//! importance, so the tab says so once it differs.
+//! importance, so the tab says so once it differs, and names the alternative that
+//! each is about when that is not plainly the winner.
 //!
 //! A cell of the grid shows the value, how well web pages back it, and a `!` when
 //! pages disagree. Choosing one shows every value with its quote and its page.
@@ -17,7 +18,7 @@
 //! this crate's Material components.
 
 use codemason_app_core::app::research_documents::{
-    Cell, CellState, Comparison, Evidence, Ranked, Reading, SavedComparison, cell_support,
+    Cell, CellState, Comparison, Evidence, Ranked, Reading, SavedComparison, cell_support, is_tie,
     option_support, rank_text, standing, support_text, verdict_reasons,
 };
 use codemason_app_core::app::research_review_edit::{plain_name, plain_text};
@@ -56,6 +57,9 @@ pub const REASONS_FOR_SAVED: &str = "Why, written for the saved importance";
 
 /// What an empty cell says.
 pub const NOT_FOUND: &str = "Not found";
+
+/// What a cell says when only one site gives its value.
+const ONE_SOURCE: &str = "1 source";
 
 /// What the `!` of a cell means.
 pub const PAGES_DIFFER: &str = "Pages give different values";
@@ -109,6 +113,10 @@ const DETAIL_WIDTH: f32 = 300.0;
 /// The lowest that the grid gets where the view is not lower still, in points.
 const GRID_MIN_HEIGHT: f32 = 160.0;
 
+/// In a view that is lower than this the reasons are below the ranking, so that it
+/// begins with who leads and not with headings alone, in points.
+const LOW_VIEW: f32 = 240.0;
+
 /// The highest importance.
 const MOST: u8 = 5;
 
@@ -133,8 +141,10 @@ struct Shown {
     ranked: Vec<Ranked>,
     /// What that ranking says.
     standing: String,
-    /// The reasons of the verdict, each on its own.
-    reasons: Vec<String>,
+    /// The reasons of the verdict, each with the place of its alternative.
+    reasons: Vec<(usize, String)>,
+    /// Several alternatives share the top with the saved importance.
+    is_tied: bool,
     /// The names of the alternatives and of the properties.
     alternatives: Vec<String>,
     properties: Vec<String>,
@@ -172,9 +182,10 @@ impl Shown {
         Self {
             saved: plan.properties.iter().map(|p| p.weight).collect(),
             standing: plain_name(&standing(saved, &ranked)),
+            is_tied: matches!(ranked.as_slice(), [first, second, ..] if is_tie(first, second)),
             ranked,
             reasons: (verdict_reasons(saved).iter())
-                .map(|reason| plain_text(&reason.text))
+                .map(|reason| (reason.alternative, plain_text(&reason.text)))
                 .collect(),
             support: (0..alternatives.len())
                 .map(|option| {
@@ -233,9 +244,13 @@ fn grid_cell(
         };
     };
     let value = plain_name(&shown.value);
-    let support = cell_support(comparison, option, property)
-        .map(|support| format!("Source support {}/10", support.score))
-        .unwrap_or_default();
+    let score = cell_support(comparison, option, property).map(|support| support.score);
+    let support = score.map_or_else(String::new, |score| format!("Source support {score}/10"));
+    let supporting = match (cell.state == CellState::Single, score) {
+        (true, Some(score)) => format!("{ONE_SOURCE}, support {score}/10"),
+        (true, None) => ONE_SOURCE.to_string(),
+        (false, _) => support.clone(),
+    };
     let differ = cell.state == CellState::Conflict;
     let said = [differ.then_some(PAGES_DIFFER), Some(support.as_str())];
     let said = said.into_iter().flatten().filter(|text| !text.is_empty());
@@ -249,7 +264,7 @@ fn grid_cell(
         } else {
             value.clone()
         },
-        supporting: support,
+        supporting,
         empty: false,
         name: full,
         tooltip: if differ {
@@ -269,6 +284,8 @@ fn grid_cell(
 /// * `saved` - the comparison as it was read.
 /// * `draft` - the importance being tried and the chosen cell.
 /// * `room` - the height of the part of the body that is in view, in points.
+/// * `opened` - the day of the open report; `None` when another file is open.
+/// * `place` - an id of the open item, which its grid keeps its place under.
 ///
 /// # Returns
 ///
@@ -279,6 +296,8 @@ pub fn comparison_tab(
     saved: &Reading<Option<Box<SavedComparison>>>,
     draft: &mut ComparisonDraft,
     room: f32,
+    opened: Option<&str>,
+    place: Id,
 ) -> Option<TabAction> {
     let saved = match saved {
         Reading::Ready(Some(saved)) => saved,
@@ -299,7 +318,22 @@ pub fn comparison_tab(
     };
     let ComparisonDraft { shown, chosen } = draft;
     let shown = shown.get_or_insert_with(|| Shown::new(&saved.comparison));
-    verdict(ui, palette, shown);
+    let day = plain_text(&saved.day);
+    let other_day = (opened != Some(saved.day.as_str())).then_some(day.as_str());
+    if let Some(day) = other_day {
+        let mut note = format!("This is the comparison of {day}.");
+        if let Some(opened) = opened {
+            note = format!("{note} There is none of {opened}, the day of the open report.");
+        }
+        paragraph(ui, palette, &note);
+        ui.add_space(space::SM);
+    }
+    let text = RichText::new(&shown.standing).size(text_size::LARGE);
+    ui.add(egui::Label::new(text.color(rgb(palette.m3.on_surface))).wrap());
+    let is_low = room < LOW_VIEW;
+    if !is_low {
+        reasons(ui, palette, shown, other_day);
+    }
     ui.add_space(space::MD);
     let width = ui.available_width();
     if width >= RANKING_WIDTH + space::XL + IMPORTANCE_WIDTH {
@@ -314,23 +348,27 @@ pub fn comparison_tab(
         ui.add_space(space::MD);
         importance(ui, palette, shown);
     }
+    if is_low {
+        reasons(ui, palette, shown, other_day);
+    }
     ui.add_space(space::LG);
     // Never taller than the view, or the headings would scroll out of it.
     let height = (room * 0.75).max(GRID_MIN_HEIGHT).min(room);
+    let id = place.with(("grid", &saved.day));
     let width = ui.available_width();
     let mut action = None;
     if width >= 2.0f32.mul_add(COLUMN_WIDTH, NAMES_WIDTH) + space::LG + DETAIL_WIDTH {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = space::LG;
             let left = width - space::LG - DETAIL_WIDTH;
-            column_of(ui, left, |ui| grid(ui, palette, shown, chosen, height));
+            column_of(ui, left, |ui| grid(ui, palette, shown, chosen, height, id));
             action = column_of(ui, DETAIL_WIDTH, |ui| {
                 detail(ui, palette, &saved.comparison, shown, *chosen)
             });
         });
     } else {
         let before = *chosen;
-        grid(ui, palette, shown, chosen, height);
+        grid(ui, palette, shown, chosen, height, id);
         ui.add_space(space::MD);
         if *chosen != before {
             // The pages are below, out of view.
@@ -365,10 +403,9 @@ fn title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     ui.add(egui::Label::new(text.color(rgb(palette.m3.on_surface))).wrap());
 }
 
-/// What the ranking says, and why.
-fn verdict(ui: &mut egui::Ui, palette: &Palette, shown: &Shown) {
-    let text = RichText::new(&shown.standing).size(text_size::LARGE);
-    ui.add(egui::Label::new(text.color(rgb(palette.m3.on_surface))).wrap());
+/// Why the ranking is as it is. `other_day` is the day of the comparison when it is
+/// not that of the open report.
+fn reasons(ui: &mut egui::Ui, palette: &Palette, shown: &Shown, other_day: Option<&str>) {
     if shown.reasons.is_empty() {
         return;
     }
@@ -379,10 +416,18 @@ fn verdict(ui: &mut egui::Ui, palette: &Palette, shown: &Shown) {
         REASONS_LABEL
     };
     title(ui, palette, label);
-    for reason in &shown.reasons {
-        paragraph(ui, palette, &format!("- {reason}"));
+    // Below the name of one winner a reason is about that one.
+    let named = shown.is_tied || shown.is_changed();
+    for (alternative, reason) in &shown.reasons {
+        let text = match shown.alternatives.get(*alternative) {
+            Some(name) if named => format!("- {name}: {reason}"),
+            _ => format!("- {reason}"),
+        };
+        paragraph(ui, palette, &text);
     }
-    material_hint(ui, palette, "[1] is source 1 in the report.");
+    let report = other_day.map_or_else(String::new, |day| format!(" of {day}"));
+    let hint = format!("[1] is source 1 in the report{report}.");
+    material_hint(ui, palette, &hint);
 }
 
 /// The ranking.
@@ -449,15 +494,21 @@ fn importance(ui: &mut egui::Ui, palette: &Palette, shown: &mut Shown) {
         let Some(property) = shown.tried.plan.properties.get_mut(at) else {
             break;
         };
-        let size = Vec2::new(ui.available_width(), rating::HEIGHT);
         let layout = Layout::left_to_right(Align::Center);
+        let label = (ui.available_width() - stars - space::MD).max(0.0);
+        // Names often begin alike, so a long one gets a second line.
+        let font = egui::FontId::proportional(text_size::BODY);
+        let ink = rgb(palette.m3.on_surface);
+        let mut job = LayoutJob::simple(name.clone(), font, ink, label);
+        job.wrap.max_rows = 2;
+        let text = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let height = rating::HEIGHT.max(text.size().y + space::XS);
+        let size = Vec2::new(ui.available_width(), height);
         ui.allocate_ui_with_layout(size, layout, |ui| {
-            let label = (ui.available_width() - stars - space::MD).max(0.0);
-            let row = Vec2::new(label, rating::HEIGHT);
+            let row = Vec2::new(label, height);
             ui.allocate_ui_with_layout(row, layout, |ui| {
                 ui.set_width(label);
-                let text = RichText::new(name).size(text_size::BODY);
-                ui.add(egui::Label::new(text.color(rgb(palette.m3.on_surface))).truncate());
+                ui.add(egui::Label::new(text));
             });
             let id = Id::unique(("codemason_research_view_importance", at));
             let label = format!("{IMPORTANCE_LABEL}: {name}");
@@ -481,15 +532,15 @@ fn importance(ui: &mut egui::Ui, palette: &Palette, shown: &mut Shown) {
     }
 }
 
-/// The grid of what was found.
+/// The grid of what was found. It keeps its place under `id`.
 fn grid(
     ui: &mut egui::Ui,
     palette: &Palette,
     shown: &Shown,
     chosen: &mut Option<Place>,
     height: f32,
+    id: Id,
 ) {
-    let id = Id::unique("codemason_research_view_grid");
     let cells = |(property, option): Place| {
         let cell = shown.cells.get(property).and_then(|row| row.get(option));
         cell.cloned().unwrap_or_default()

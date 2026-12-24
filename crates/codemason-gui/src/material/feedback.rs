@@ -472,7 +472,8 @@ pub(crate) fn swatch_rect(min: egui::Pos2) -> Rect {
 /// * `ui` - the ui to draw in.
 /// * `palette` - the colours.
 /// * `text` - the error, in full.
-/// * `actions` - draws the banner's buttons on one row under the text.
+/// * `actions` - draws the banner's buttons on one row under the text. When it draws
+///   none, the banner ends with the text.
 ///
 /// # Returns
 ///
@@ -497,7 +498,16 @@ pub fn error_banner<R>(
                 )
                 .wrap(),
             );
-            ui.horizontal_wrapped(actions).inner
+            // `horizontal_wrapped` would take the height of a row for no button too.
+            let size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+            let row = egui::Rect::from_min_size(ui.cursor().min, size);
+            let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(layout));
+            let drawn = actions(&mut row);
+            if row.min_rect().is_positive() {
+                ui.advance_cursor_after_rect(row.min_rect());
+            }
+            drawn
         });
     inner
         .response

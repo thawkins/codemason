@@ -4845,7 +4845,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research archive <name>` | Archive a research item |
 | `/research unarchive <name>` | Return an archived item to the list |
 | `/research config` | Print the effective `research` settings as JSON: `codemason.json` with each unset knob and `clarify` filled in from the built-in defaults (a knob with no built-in value, such as `max_search_calls`, stays out) |
-| `/research export <name> [--format pdf\|docx\|html\|bib\|ris]` | Export the newest report (`export.rs`) to `research/<name>/export/RESEARCH-<date>.<ext>`; `pdf` is the default. HTML is one self-contained page rendered by `pulldown-cmark` with raw HTML escaped, never passed through. PDF (`codemason_tools_extended::pdf_write::write_pdf_file`) and DOCX (a minimal WordprocessingML package written with `zip`) share a block model of headings, paragraphs, list items, code and tables; a link keeps its URL in parentheses. BibTeX (`@online`/`@misc`) and RIS (`ELEC`/`GEN`) read the numbered source table (`References Index`, or the `CORPA` companion's `Sources Reference`) and list only the sources the report cites as `[#N]`, or all when it cites none. CLI `cdmn research export <name> --format <fmt>`; HTTP `GET /research/{name}/export?format=` returns the file as an attachment (`400` unknown format, `404` unknown item). GUI: the viewer's **Export** menu and the List row menu's **Export as ...** entries. |
+| `/research export <name> [--format pdf\|docx\|html\|bib\|ris]` | Export the newest report (`export.rs`) to `research/<name>/export/RESEARCH-<date>.<ext>`; `pdf` is the default. HTML is one self-contained page rendered by `pulldown-cmark` with raw HTML escaped, never passed through. PDF (`codemason_tools_extended::pdf_write::write_pdf_file`) and DOCX (a minimal WordprocessingML package written with `zip`) share a block model of headings, paragraphs, list items, code and tables; a link keeps its URL in parentheses. BibTeX (`@online`/`@misc`) and RIS (`ELEC`/`GEN`) read the numbered source table (`References Index`, or the `CORPA` companion's `Sources Reference`) and list only the sources the report cites as `[#N]`, or all when it cites none. CLI `cdmn research export <name> --format <fmt>`; HTTP `GET /research/{name}/export?format=` returns the file as an attachment (`400` unknown format, `404` unknown item). GUI: the viewer's **Export** menu, which writes the document that is open, and the List row menu's **Export as ...** entries. |
 | `/research schedule <name> <daily\|weekly\|monthly\|every <dur>> [--notify-always]`, `/research unschedule <name>` | Re-run an item on the cron scheduler (`research_schedule.rs`). The schedule is the cron event `research-<name>` with the reserved agent `research` and the prompt `/research update <name> [--notify-always]` (no schema change); the scheduler runs that update in its own task instead of spawning an agent, with its own no-double-fire record. The report before and after the run is diffed with `parse_report`/`diff_reports`; when new, added or updated items exist (or `--notify-always`), the summary is written to `research/<name>/CHANGES-<date>.md` and a `ResearchAlert` is published as a sentinel-prefixed `AgentNotice`, which sets `App::research_alert` whatever session is focused. Rescheduling replaces the event. GUI: List row menu **Schedule updates...** (Daily/Weekly/Monthly/Custom segmented buttons - Custom takes a schedule expression with a live **Next run** preview from `research_schedule::schedule_preview`, the parser `cron_add` uses, and cannot be confirmed while it does not parse - and an "Only notify when findings change" checkbox) and **Remove schedule**, next run under the row's status badge, Cron dialog cards with a **Research** badge, "Updates research/<name>" in place of the prompt and an **Open report** action (closes the dialog and opens the item), and a snackbar with **View changes**. The CLI refuses these verbs: schedules fire only while the app runs. |
 | `/research ask <name> <question>` | Answer a question from the item's own sources (`ask.rs`). The `sources/web-NN.md` bodies (NN is the report's `[#N]`) are split into ~3,200-character passages and ranked against the question plus the last two questions by term overlap weighted by rarity (no embeddings); the top 12 go to the model with a system prompt to answer only from them, cite `[#N]`, and begin with `NOT COVERED:` when they do not cover the question. Cited sources not among the passages are recorded in `unknown_citations`. Each `AskTurn` (question, answer, cited, unknown_citations, covered, asked_at) is appended to `research/<name>/ASK.jsonl`. The app uses the session's selected model (`OneShotAskModel` over `send_one_shot`) and publishes the result as a sentinel-prefixed `AgentNotice` that updates `App::research_ask`; a typed command also reports it in the transcript. HTTP `POST /research/{name}/ask` `{question}` returns the turn (`400` empty question or no sources, `404` unknown item, `503` no model, `502` model failure). The CLI refuses the verb. GUI: research viewer tabs **Report / Sources / Ask** (`research_view_tabs.rs`): a source list with the selected source's text; a chat thread (`material::card::chat_bubble`) with citation chips that open the source, a caution chip for an unknown citation, an error banner for a not-covered answer, **Research this further** (continue with the question), and a composer with **Send question**. |
 | `--review-plan` / `/research plan approve\|cancel <name>` | Plan review before searching (`plan_review.rs`). A single-pass run whose `SessionConfig::review_plan` is set and whose session has a `PlanGate` (`with_plan_gate`) decomposes the topic with the web gatherer's decomposer and calls `PlanGate::review(PlanProposal{name, topic, queries})` before any search; `PlanDecision::Approve(queries)` (trimmed, deduplicated; empty = as proposed) is searched through `FixedQueries` with no second decomposition, `Cancel` ends the run as `ResearchError::Cancelled`, and no answer within `review_plan_timeout_secs` (0 = 300) approves the proposal. Iterative and supervisor runs skip review. The app attaches `AppPlanGate`, which keeps the run's oneshot in `App::research_plan_gates` and publishes a sentinel `AgentNotice`; the App shows `App::research_plan` and `research_plan_decide` sends the answer. GUI: modal **Review the research plan** (the queries as a `material::editable` list - one field per query with a remove button, and an add field - **Start research**, **Cancel run**). The CLI, HTTP runs and scheduled updates attach no gate and never pause. |
@@ -5027,34 +5027,49 @@ CSV are refused in the viewer with the message the card gives
 (`App::research_refuse_elsewhere`), since they would act on the item of the same
 name in the window's project.
 
-The viewer's tabs follow the item's type (`research_view_tabs::viewer_tabs`):
+The viewer's tabs and its headline follow the item's type
+(`research_view_tabs::viewer_tabs`), whichever of its files is open. The item's newest
+report says the type (`research_documents::item_kind`). When that cannot be read, the
+item's snapshots, newsletters or comparisons do. So the report that a tracker began from
+keeps the way back to the newsletters, although its own frontmatter still says `report`
+or nothing. The tabs are:
 Report, Sources, Ask and Table for a report, with **Comparison** before them for a
 comparison and **Updates** before them for a tracker. That first tab opens with the
 item's newest report or with a newsletter; an older report opens on Report. A card's
 Open comparison and Open newsletter open their tab, the latter on the edition the
 card names. `app::research_documents` reads `COMPARISON-<date>.json`, the editions
 and the newsletters on the blocking pool. Each read has a number, and an answer whose
-number is no longer waited for is dropped. A file that cannot be read, or that a newer
-version wrote, is an error in its own tab only.
+number is no longer waited for is dropped. A file that cannot be read, that a newer
+version wrote, or that is a link out of the item's folder is an error in its own tab
+only. A tab that was asked for with a file that could not be opened is forgotten. Each
+item keeps its own scroll and grid position.
 
 - **Comparison** states what `Comparison::ranking` says (`standing`: a winner, a tie or
   no recommendation), the verdict's reasons, and the table of rank, score, coverage and
   source support. The importance of each property is set with stars. That changes a copy
   and ranks it again, without a model and without writing a file; the tab says that the
   order is not saved and that the reasons were written for the saved importance, and
-  **Reset importance** restores it. The grid (`material::grid::choice_grid`) has
+  **Reset importance** restores it. Then, and when several alternatives lead, each reason
+  names the alternative it is about, as the report does. When the open report has no
+  comparison of its day, the newest one is shown, with its day. In a low window the
+  reasons are below the ranking. The grid (`material::grid::choice_grid`) has
   properties down and alternatives across, with the names always in view. `!` marks a
-  value on which pages differ, also said in the tooltip and the accessible name. A chosen
+  value on which pages differ, also said in the tooltip and the accessible name, and
+  `1 source` one that a single site gives. A chosen
   cell lists every value with its quote and page. A missing score or source support is
   `-` or left out, never 0. The grid is one Tab stop: arrows, Home and End move, Enter or
   Space chooses, and `research_view::prepare` keeps those keys from the App meanwhile.
+  Ctrl+F does nothing here: the find bar looks through a document.
 - **Updates** lists the finished editions, newest first, beside the open newsletter.
   After a first run it says that there is none yet and leads to the Report tab.
 
-Export writes the document that is open: the open edition on Updates, else the newest
-report. In the documents of a comparison or tracker, a link opens only an http or https
-page (`App::open_url`) or a `RESEARCH-<date>.md` or `REPORT-<date>.md` that is really in
-the item's folder (`item_link`); the viewer says so for any other.
+Export writes the document that is open, in every format: the open edition on Updates,
+else the open report, also when it is not the newest (`ExportWhich::ReportFile`, only for
+a `RESEARCH-<date>.md` or `REPORT-<date>.md` that is really in the item's folder). Its
+title and its references are its own. A `REPORT-<date>.md` has the references of its own
+table only, because the tracker replaced its `CORPA` companion. In every document that the
+viewer shows, a link opens only an http or https page (`App::open_url`) or such a report
+file of the item (`item_link`); the viewer says so for any other.
 
 From the CLI, `cdmn research create`, `continue` and `update` print a readable
 line per phase on stderr (`codemason_research::render_session_event_human`);
