@@ -208,7 +208,21 @@ the pod is deleted on Kubernetes, and the container is shut down on LXC and Prox
 | Open | Removed once it has finished by itself, or if it never ran and is older than `idle_timeout_minutes` | Kept |
 | Archived | Removed | Kept, because an archived session can be restored |
 | Ended | Removed | Marked `ended-at`, then deleted after `keep_workspace_days` |
+| Unknown | Not touched | Kept |
 | Another installation's | Never touched | Never touched |
+
+A session counts as ended only when the session database says that it was deleted: a
+delete records the session's id in the same transaction. An id with neither a session
+nor such a record is **unknown**, for example after a backup was restored, or on a
+second computer with a copy of the database. Its sandbox is shown, and only a person
+can delete it.
+
+Each sandbox names the backend entry that made it, and that entry's
+`keep_workspace_days` and `idle_timeout_minutes` apply, also when several entries use
+one cluster and namespace. A sandbox whose entry is not configured is left alone.
+
+A host whose login fails is not asked again for 6 hours, until its entry changes or
+codemason restarts, so that a login program does not open a window every 5 minutes.
 
 Safety rules:
 
@@ -244,8 +258,8 @@ Safety rules:
 
 - **State:** Starting, Running, Stopped, Failed (with the reason). Stopped means that
   only the workspace is left.
-- **Use:** Open, Archived, Ended, or Other installation.
-- **Select unused** ticks the Archived and Ended rows.
+- **Use:** Open, Archived, Ended, Unknown, or Other installation.
+- **Select unused** ticks the Archived and Ended rows. Unknown rows can be ticked by hand.
 - **Stop** ends the containers and keeps the workspaces. It needs no confirmation.
 - **Delete...** removes containers and workspaces. It first names the sessions and says:
   "Files in these workspaces that were not pushed or copied elsewhere are lost.
@@ -313,6 +327,7 @@ a start that fails. Without it everything works, with a less exact reason.
 | Workspace stuck on a lost node | Fails with the cluster's attach error; the workspace is not deleted |
 | Backend entry removed from the config | Its sandboxes are no longer checked. Idle pods still end by themselves. Workspaces stay until the entry returns or they are deleted by hand |
 | Codemason database lost | Old sandboxes show as another installation's and are not deleted automatically |
+| Codemason database restored from a backup, or copied to a second computer | Sandboxes of sessions it does not know show as unknown and are not deleted automatically |
 
 ## 11. Limits accepted for this version
 

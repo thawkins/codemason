@@ -417,6 +417,7 @@ Nothing in this pull request may name Kubernetes outside `backend/kubernetes/`, 
 pub enum SandboxState { Starting, Running, Stopped, Failed(String) }
 pub struct HostedSandbox {
     pub name: String, pub installation: String, pub session_id: String,
+    pub backend_id: Option<String>,   // the entry that made it; its limits apply
     pub state: SandboxState,
     pub has_container: bool,          // false once only a Kubernetes volume is left
     pub created: Option<DateTime<Utc>>, pub ended_at: Option<DateTime<Utc>>,
@@ -437,12 +438,12 @@ pub trait SandboxHost: Send + Sync {
 }
 pub async fn connect_host(descriptor: &BackendConfig, resolver: &dyn SecretResolver) -> anyhow::Result<Arc<dyn SandboxHost>>;
 
-pub enum SessionPresence { Open, Archived, Missing }
+pub enum SessionPresence { Open, Archived, Deleted, Unknown }  // Deleted: recorded by the delete itself
 impl Storage { pub fn session_presence(&self, ids: &[String]) -> Result<HashMap<String, SessionPresence>>; }
 
-pub enum SandboxUse { Open, Archived, Ended { delete_after: DateTime<Utc> }, OtherInstallation }
+pub enum SandboxUse { Open, Archived, Ended { delete_after: Option<DateTime<Utc>> }, Unknown, OtherInstallation }
 pub struct SandboxRow { pub sandbox: HostedSandbox, pub usage: SandboxUse }
-pub struct Owner<'a> { pub storage: &'a Arc<Storage>, pub installation: &'a str, pub keep: Duration, pub idle: Duration }
+pub struct Owner<'a> { pub storage: &'a Arc<Storage>, pub installation: &'a str, pub limits: &'a HashMap<String, CleanupLimits> }  // keep and idle, by backend id
 pub async fn list_sandboxes(host: &dyn SandboxHost, owner: &Owner<'_>, now: DateTime<Utc>) -> anyhow::Result<Vec<SandboxRow>>;
 pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::Result<()>;
 pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::Result<()>;
@@ -453,7 +454,7 @@ pub struct SandboxJanitor; // start(ConfigSource, Arc<Storage>) -> Self; loop en
 pub fn wake_janitor();
 ```
 
-`stop_sandbox` and `delete_sandbox` refuse an `OtherInstallation` row. A row that is `Ended` but not yet marked shows `now + keep`.
+`stop_sandbox` and `delete_sandbox` refuse an `OtherInstallation` row. A row that is `Ended` but not yet marked shows `now + keep`; one whose entry is not configured has no `delete_after`. Such sandboxes and those of `Unknown` sessions are never changed by a pass.
 
 - [ ] **Step 1: Write the failing tests** on a recording `SandboxHost`:
 
@@ -516,8 +517,8 @@ impl App {
 | Test | Asserts |
 | --- | --- |
 | `opening_does_not_wait_for_the_host` | A host that never answers: returns at once, `Loading` |
-| `rows_show_local_titles` | Open row has its title; a missing one is `(deleted) 4f2c91` |
-| `select_unused_takes_archived_and_ended` | Never Open or other installations |
+| `rows_show_local_titles` | Open row has its title; a deleted one is `(deleted) 4f2c91`, an unknown one `(unknown) 4f2c91` |
+| `select_unused_takes_archived_and_ended` | Never Open, Unknown or other installations; `/sandboxes cleanup` the same |
 | `a_busy_session_cannot_be_selected` | Running turn, also in a sub-agent: `busy`, and `sandbox_run` skips it even if it became busy after selection |
 | `delete_without_yes_only_reports` | `/sandboxes delete <id>` and `/sandboxes cleanup`: no delete call; names given |
 | `a_partial_failure_lists_what_remains` | `notice` names the failed row and reason; the others are gone |
