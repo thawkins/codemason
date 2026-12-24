@@ -181,6 +181,8 @@
 
 ### Fixed
 
+- Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of
+  a new item, and no longer "it has already ended: ended".
 - Research: a tracker no longer lists an item as removed because a page announces its end
   for a later day. It is listed once that day is reached.
 - Web pages: the title and description of a page no longer show HTML entities, such as

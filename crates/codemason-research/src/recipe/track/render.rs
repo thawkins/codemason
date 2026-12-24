@@ -21,6 +21,7 @@ use std::path::Path;
 use chrono::{Datelike, NaiveDate};
 
 use super::baseline::is_report_file;
+use super::words::how_it_already_ended;
 use super::{Change, Changes, Edition, Newsletter, Snapshot, TrackItem, item_support, parse_day};
 use crate::recipe::evidence::Evidence;
 use crate::recipe::markdown::{page_text, put, references_table, web_address};
@@ -515,10 +516,7 @@ fn added_line<'a>(cited: &mut Cited<'a>, item: &'a TrackItem, since: Option<Naiv
     }
     let ending = item.ending.as_ref().map(|ending| &ending.evidence);
     if let Some(ending) = ending {
-        remarks.push(format!(
-            "it has already ended: {}",
-            cited.text(&ending.value)
-        ));
+        remarks.push(format!("it {}", how_it_already_ended(&ending.value)));
     }
     let mut line = format!("**{}**", cited.text(&item.title));
     if !remarks.is_empty() {

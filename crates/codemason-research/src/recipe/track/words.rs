@@ -127,11 +127,7 @@ fn facts(changes: &Changes) -> Vec<String> {
     let added = changes.added.iter().map(|item| {
         let title = clean_name(&item.title);
         match item.ending.as_ref().map(|end| end.evidence.value.as_str()) {
-            Some("ended") => format!("{title} was added, and has already ended."),
-            Some(how) => format!(
-                "{title} was added, and has already ended: it {}.",
-                how_it_ended(how)
-            ),
+            Some(how) => format!("{title} was added, and {}.", how_it_already_ended(how)),
             None if item.ended => format!("{title} was added, and has already ended."),
             None => format!("{title} was added."),
         }
@@ -145,6 +141,14 @@ fn how_it_ended(how: &str) -> String {
     match how {
         "withdrawn" | "replaced" => format!("was {how}"),
         _ => "has ended".to_string(),
+    }
+}
+
+/// [`how_it_ended`] for an item that is new to the reader.
+pub(super) fn how_it_already_ended(how: &str) -> String {
+    match how {
+        "withdrawn" | "replaced" => format!("has already been {how}"),
+        _ => "has already ended".to_string(),
     }
 }
 

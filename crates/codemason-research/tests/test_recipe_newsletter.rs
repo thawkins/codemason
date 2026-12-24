@@ -162,8 +162,27 @@ fn test_old_story_says_first_reported() {
         "{text}"
     );
     assert!(text.contains("**New** - "), "{text}");
-    let over = "**Over** (first reported on 10 December 2026; it has already ended: withdrawn)";
+    let over = "**Over** (first reported on 10 December 2026; it has already been withdrawn)";
     assert!(text.contains(over), "{text}");
+}
+
+#[test]
+fn test_a_new_item_says_once_how_it_ended() {
+    for (how, says) in [
+        ("ended", "it has already ended"),
+        ("withdrawn", "it has already been withdrawn"),
+        ("replaced", "it has already been replaced"),
+        // Written by hand into the snapshot.
+        ("gone", "it has already ended"),
+    ] {
+        let mut over = ended("Over");
+        over.ending.as_mut().unwrap().evidence.value = how.into();
+        let text = update(&Changes {
+            added: vec![over],
+            ..Changes::default()
+        });
+        assert!(text.contains(&format!("; {says}) - ")), "{how}: {text}");
+    }
 }
 
 #[test]

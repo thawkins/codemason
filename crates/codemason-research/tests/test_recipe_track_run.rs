@@ -1171,7 +1171,7 @@ const ALL_FACTS: [&str; 4] = [
     "Model Y was withdrawn.",
     "Model X changed: price from $25 to $30.",
     "Model Z was added.",
-    "Model W was added, and has already ended: it was withdrawn.",
+    "Model W was added, and has already been withdrawn.",
 ];
 
 #[tokio::test]
