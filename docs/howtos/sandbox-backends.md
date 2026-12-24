@@ -278,7 +278,8 @@ The override covers the session of the run. For everything below it:
 - A backend other than `local` is stored with that session, and every sub-agent,
   teammate, forked skill or workflow below it inherits it, also one that outlives the
   run. If the stored backend is no sandbox any more, their turns fail instead of
-  running on the host. Sub-agents of a `local` job use the general `execution_backend`
+  running on the host. Once that session is deleted, nothing can be started below it.
+  Sub-agents of a `local` job use the general `execution_backend`
   setting (or the backend set for its project).
 - A turn of an external ACP agent is relayed to a program on the host before any
   backend is looked at. A run with such an agent and a backend other than `local`

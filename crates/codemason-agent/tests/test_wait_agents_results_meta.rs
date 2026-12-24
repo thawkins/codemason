@@ -88,6 +88,7 @@ fn test_processor_with_panic_provider() -> Arc<SessionProcessor> {
 async fn test_wait_agents_returns_when_background_task_panics() {
     let event_bus = Arc::new(EventBus::new(16));
     let processor = test_processor_with_panic_provider();
+    crate::store_session(&processor, "parent-sess");
     let manager = Arc::new(AgentManager::new(event_bus.clone(), processor, 4, 300));
     let parent_sid = "parent-sess";
 

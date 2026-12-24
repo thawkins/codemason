@@ -352,6 +352,7 @@ async fn spawn_refusal_names_limit_occupancy_and_occupying_tasks() {
 #[tokio::test]
 async fn spawn_background_records_the_effective_model_on_the_entry() {
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "parent");
     mgr.processor()
         .session_manager
         .storage()
