@@ -1016,3 +1016,5 @@ mod test_kubernetes_manifest;
 mod test_sandbox_dispatch;
 #[path = "test_sandbox_lease.rs"]
 mod test_sandbox_lease;
+#[path = "test_sandbox_timeout.rs"]
+mod test_sandbox_timeout;
