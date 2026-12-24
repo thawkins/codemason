@@ -175,6 +175,25 @@ async fn many_short_commands_never_wait_for_the_watchdog() {
     assert!(!sleeps(LIMIT), "a watchdog was left");
 }
 
+/// `dash`, the `sh` of Debian, reports a job that a signal ended. The watchdog is
+/// no part of the command, so its output must not show that.
+#[tokio::test]
+async fn the_watchdog_leaves_no_trace_in_the_output() {
+    let scratch = crate::test_temp_dir().expect("scratch");
+    for shell in shells() {
+        let sandbox = HostShell::new(shell, String::new(), scratch.path());
+        let output = sandbox.bash("echo out", 60).await.expect("a result");
+        let text = output.content;
+        assert!(text.trim_end().ends_with("\n\nout"), "{shell:?}: {text}");
+        let output = sandbox.bash("echo err >&2", 60).await.expect("a result");
+        let text = output.content;
+        assert!(
+            text.trim_end().ends_with("[stderr]\nerr"),
+            "{shell:?}: {text}"
+        );
+    }
+}
+
 /// What the timeout promises: all of the command is killed, and only that
 /// counts as a timeout.
 #[tokio::test]

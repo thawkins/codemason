@@ -362,14 +362,15 @@ const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
 /// has fired, and `wait $w` returns. The last signal ends a `sleep` that began
 /// between the first two: that `sleep` keeps the group, and so the number `$w`,
 /// alive. The watchdog holds none of the output streams, whose end the runtimes
-/// wait for.
+/// wait for. `dash` reports the job that a signal ended while it waits, which would
+/// look like an error of the command.
 fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
     format!(
         "setsid sh -lc {inner} & c=$!; \
          setsid sh -c \"sleep {timeout_secs}; trap '' TERM; kill -KILL -$c\" >/dev/null 2>&1 & w=$!; \
          wait $c; rc=$?; \
          kill -TERM -$w 2>/dev/null; kill -TERM $w 2>/dev/null; \
-         kill -TERM -$w 2>/dev/null; wait $w; \
+         kill -TERM -$w 2>/dev/null; wait $w 2>/dev/null; \
          if [ $? -eq 0 ]; then exit {SANDBOX_TIMEOUT_EXIT}; fi; exit $rc",
         inner = sq(inner)
     )
