@@ -348,7 +348,9 @@ Progress:
     `get_team_guidance` never fill their caches in production.
   - `SessionProcessor::announce_instruction_files` (#38) and
     `history::detect_incomplete_file_task` are never called.
-  - `SnapshotRepo::forget_turn` (drop a turn's git ref) is never called.
+  - `SnapshotRepo::forget_turn` (drop a turn's git ref): resolved, wired
+    (owner decision 2026-12-24). Nothing ever removed an `/undo` snapshot;
+    startup now expires those older than `storage.retention.snapshot_days`.
     (`AgentManager::cancel_all` is in use: workflows call it through
     `cancel_tree`.)
 

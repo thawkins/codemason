@@ -4,7 +4,8 @@
 #![forbid(unsafe_code)]
 
 use codemason_config::retention::{
-    DEFAULT_ACTIVITY_DAYS, DEFAULT_MESSAGE_DAYS, RetentionConfig, StorageConfig,
+    DEFAULT_ACTIVITY_DAYS, DEFAULT_MESSAGE_DAYS, DEFAULT_SNAPSHOT_DAYS, RetentionConfig,
+    StorageConfig,
 };
 
 /// The default config leaves retention off, so the startup prune never runs
@@ -169,4 +170,24 @@ fn retention_message_window_is_none_for_a_zero_day_window() {
         ..RetentionConfig::default()
     };
     assert_eq!(cfg.message_window(), None);
+}
+
+/// `/undo` snapshots expire after 14 days without opting in to message expiry.
+#[test]
+fn retention_snapshot_window_applies_while_retention_is_disabled() {
+    let cfg = RetentionConfig::default();
+    assert!(!cfg.enabled);
+    assert_eq!(cfg.snapshot_days, DEFAULT_SNAPSHOT_DAYS);
+    let day = std::time::Duration::from_hours(24);
+    assert_eq!(cfg.snapshot_window(), Some(day * 14));
+}
+
+/// `snapshot_days: 0` keeps snapshots forever and is a valid, saved setting.
+#[test]
+fn retention_snapshot_days_zero_keeps_snapshots_forever() {
+    let cfg: StorageConfig =
+        serde_json::from_str(r#"{ "retention": { "snapshot_days": 0 } }"#).expect("parse");
+    assert_eq!(cfg.retention.snapshot_window(), None);
+    assert_eq!(cfg.retention.validate(), Vec::<String>::new());
+    assert!(!cfg.is_default());
 }

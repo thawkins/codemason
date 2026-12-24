@@ -149,6 +149,11 @@
 
 ### Fixed
 
+- `/undo` snapshots no longer pile up on disk. Startup now removes the ones older
+  than `storage.retention.snapshot_days` (default 14, `0` keeps them forever)
+  and the snapshot stores of projects and worktrees not used since. This runs
+  whether or not `storage.retention.enabled` is set. Undoing a turn whose
+  snapshot has expired still removes its messages but changes no file.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds

@@ -1772,6 +1772,10 @@ with no events in `activity_days` days (default 30). Deleting rows returns their
 keeps its size until a `VACUUM` - which needs exclusive access, so stop every
 other codemason process first.
 
+The workspace snapshots behind `/undo` expire on their own: startup removes the
+ones older than 14 days, whether or not retention is on. Change the limit with
+`storage.retention.snapshot_days` (`0` keeps them forever).
+
 ---
 
 ## 10. HTTP Server Mode
