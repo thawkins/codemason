@@ -95,6 +95,7 @@ fn found(title: &str, day: &str) -> Found {
         matches: None,
         details: BTreeMap::new(),
         ended: false,
+        end_day: None,
         evidence: page(title, "news.example", day),
     }
 }
@@ -468,7 +469,7 @@ fn test_a_new_page_saying_it_ended_removes_it() {
         run(&priced("$20", "2026-12-10"), vec![end("2026-12-20")]),
         recheck(
             &priced("$20", "2026-12-10"),
-            Recheck::Ended(end("2026-12-20").evidence),
+            Recheck::Ended(end("2026-12-20")),
         ),
     ] {
         assert_eq!(changes.removed.len(), 1);
@@ -503,7 +504,7 @@ fn test_old_page_saying_it_ended_does_not_count() {
     assert_eq!(changes.unconfirmed.len(), 1);
     assert_eq!(next.items, previous.items);
     // From a re-check it is a miss.
-    let (next, changes) = recheck(&previous, Recheck::Ended(end("2026-12-09").evidence));
+    let (next, changes) = recheck(&previous, Recheck::Ended(end("2026-12-09")));
     assert_eq!(changes.removed.len(), 0);
     assert_eq!(next.items[0].misses, 1);
 }
@@ -1032,7 +1033,7 @@ fn test_overruled_undated_end_does_not_count_again() {
         ("2026-12-31", vec![end("")], "unconfirmed"),
     ]);
     assert_eq!(last.items[0].overruled_endings, ["https://end.example/"]);
-    let recheck = BTreeMap::from([("gpt-x".to_string(), Recheck::Ended(end("").evidence))]);
+    let recheck = BTreeMap::from([("gpt-x".to_string(), Recheck::Ended(end("")))]);
     let next = on("2027-01-02");
     let (_, changes) = compare(&last, Matched::default(), recheck, 30, next);
     assert_eq!(outcome(&changes), "unconfirmed");

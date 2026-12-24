@@ -254,7 +254,8 @@ you type quickly when the name is valid.
   record, and writes the current list. Each later run searches again, looks up
   the items it did not find, and writes `UPDATE-<edition>.md` with what was added,
   changed, removed or not confirmed. An item is only called removed when a page
-  says so. An end announced for a later day does not count until that day. A detail
+  says so. An end announced for a later day does not count until that day; the CORPA
+  file lists it under "Dropped Values". A detail
   is only called changed when the earlier value is wrong now: more or less detail,
   or other words, is no change. A newsletter is written by code from the checked
   lists: the model only picks up to three entries as the main news.

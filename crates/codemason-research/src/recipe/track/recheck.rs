@@ -306,7 +306,7 @@ impl Rechecker<'_> {
 /// `found` as the result of a lookup.
 fn as_result(found: Found) -> Recheck {
     if found.ended {
-        Recheck::Ended(found.evidence)
+        Recheck::Ended(found)
     } else {
         Recheck::Confirmed(found)
     }

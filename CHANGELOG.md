@@ -184,7 +184,9 @@
 - Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of
   a new item, and no longer "it has already ended: ended".
 - Research: a tracker no longer lists an item as removed because a page announces its end
-  for a later day. It is listed once that day is reached.
+  for a later day. It is listed once that day is reached. Until then the CORPA file has it
+  under "Dropped Values". Other days in the sentence, such as the last day of support, do
+  not hold back an end.
 - Web pages: the title and description of a page no longer show HTML entities, such as
   `&amp;` in the list of references of a report.
 - Web pages: the words of neighbouring list items, table cells and lines no longer run

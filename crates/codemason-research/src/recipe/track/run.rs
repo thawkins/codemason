@@ -165,7 +165,7 @@ struct Learned {
     notes: Vec<String>,
     /// The pages read.
     pages: Vec<Source>,
-    /// What no quote backs.
+    /// What was dropped.
     unquoted: Vec<Unquoted>,
     /// Titles counted as an item with another title.
     merged: Vec<Merge>,
@@ -690,7 +690,7 @@ impl<'a> Tracker<'a> {
         if totals.search_failed {
             notes.push("Some searches failed, so items can be missing.".to_string());
         }
-        notes.extend(reading_notes(learned.unquoted.len(), &learned.skipped));
+        notes.extend(reading_notes(&learned.unquoted, &learned.skipped));
         notes
     }
 }

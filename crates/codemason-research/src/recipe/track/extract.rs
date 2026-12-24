@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::NaiveDate;
 use futures::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::Value;
@@ -23,7 +24,7 @@ use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::RecipePlan;
 use crate::recipe::web::page_label;
 use crate::source::Source;
-use crate::web_date::only_later_dates;
+use crate::web_date::{day_named_in, only_later_dates};
 
 /// The most earlier items a prompt lists.
 pub(super) const LISTED_ITEMS: usize = 60;
@@ -33,14 +34,16 @@ pub(super) const OTHER_THINGS: &str = "A variant, another version, size or editi
      thing: \"GPT-5 mini\" is not \"GPT-5\", \"iPhone 17 Pro\" is not \"iPhone 17\", and the \
      April update is not the March update.";
 
-/// Something the model read from a page that no quote there backs, or only one
-/// about another item.
+/// Something the model read from a page that does not count: no quote there backs
+/// it, or only one about another item, or it is an end still to come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Unquoted {
     /// The item, as the model names it.
     pub(super) item: String,
     /// What was dropped: "the item", "the end", or a detail and its value.
     pub(super) what: String,
+    /// It is an end announced for a later day, which a quote does back.
+    pub(super) announced: bool,
     /// The page's URL.
     pub(super) url: String,
 }
@@ -50,7 +53,7 @@ pub(super) struct Unquoted {
 pub(super) struct Reading {
     /// The items, in the order of the pages.
     pub(super) found: Vec<Found>,
-    /// What was dropped for want of a quote.
+    /// What was dropped.
     pub(super) unquoted: Vec<Unquoted>,
     /// The sites of pages the model could not read.
     pub(super) skipped: Vec<String>,
@@ -229,12 +232,20 @@ impl<'a> Reader<'a> {
              replaced, on {} or before. An end on a later day is no end: give it as the detail \
              for the end date, when the list has one. The quote for an end must include the \
              item's own name. When the words that say it do not, join neighbouring sentences of \
-             the page, up to {VALUE_CHARS} characters in all.\n\
+             the page, up to {VALUE_CHARS} characters in all. With an end give its \"day\": the \
+             day on which the item itself ends, or its month when the page gives no more. A day \
+             without a year in the page takes the year that the page means. The day is \"\" when \
+             the page gives none for the end itself: other days are not the day of the end. It is \
+             \"\" for \"X has been discontinued, with support until 31 December 2027\", for \"X \
+             has been replaced by Z, on sale from 15 January 2027\" and for \"The conference on 14 \
+             March 2027 has been cancelled\". It is \"2026-12-31\" for \"X runs from 1 April 2022 \
+             to 31 December 2026\".\n\
              Reply with a JSON list of objects, or [] when there is none:\n\
              [{{\"title\": \"its name\", \"same_as\": the id of the earlier item or null, \
              \"quote\": \"the words on the page\", \"details\": [{{\"detail\": the detail's \
              number, \"value\": \"the value\", \"quote\": \"the words on the page\"}}], \
              \"ended\": null or {{\"how\": \"ended\", \"withdrawn\" or \"replaced\", \
+             \"day\": \"YYYY-MM-DD\", \"YYYY-MM\" or \"\", \
              \"quote\": \"the words on the page\"}}}}]\n\n\
              The tracker:\n{}\n\nThe page:\n{text}",
             self.day,
@@ -264,8 +275,7 @@ impl<'a> Reader<'a> {
     /// names this item and no other.
     ///
     /// An end on a day after the edition's is none, whatever the model says: its
-    /// page reports the item as live. For an item that has ended it changes
-    /// nothing, because it is no news of a return.
+    /// page reports the item as live, and [`Found::end_day`] marks it.
     fn check(&self, page: &Source, reply: &[Reported], at: usize, read: &mut Reading) {
         let item = &reply[at];
         let title = clean_name(&item.title);
@@ -288,10 +298,11 @@ impl<'a> Reader<'a> {
         let others = others.chain(rest.iter().map(String::as_str));
         let own = std::iter::once(title.as_str()).chain(known.map(|known| known.title.as_str()));
         let names = Names::new(own.collect(), others);
-        let mut leave_out = |what: String| {
+        let mut leave_out = |what: String, announced: bool| {
             read.unquoted.push(Unquoted {
                 item: title.clone(),
                 what,
+                announced,
                 url: page.path_or_url().to_string(),
             });
         };
@@ -311,21 +322,23 @@ impl<'a> Reader<'a> {
             Evidence::from_page(page, &title, &text(&item.quote))
                 .filter(|report| !names.only_others_in(&report.quote))
         };
-        let is_later = |end: &Evidence| {
-            parse_day(self.day).is_some_and(|day| only_later_dates(&end.quote, day))
-        };
-        if claims_end && evidence.as_ref().is_some_and(is_later) {
-            if known.is_some_and(|known| known.ended) {
-                return;
-            }
-            ended = false;
-            if let Some(end) = &mut evidence {
+        let mut end_day = None;
+        if claims_end
+            && let Some(end) = &mut evidence
+            && let Some(today) = parse_day(self.day)
+        {
+            end_day = day_of_end(&item.ended, &end.quote, today);
+            if let Some(later) = end_day.filter(|day| *day > today) {
+                ended = false;
                 end.value.clone_from(&title);
+                let what = format!("the end, not before {later}: \"{}\"", end.quote);
+                leave_out(what, true);
             }
         }
         // An end that no quote backs is not a sign of life either.
         let Some(evidence) = evidence else {
-            leave_out(if claims_end { "the end" } else { "the item" }.to_string());
+            let what = if claims_end { "the end" } else { "the item" };
+            leave_out(what.to_string(), false);
             return;
         };
         let mut details = BTreeMap::new();
@@ -346,7 +359,10 @@ impl<'a> Reader<'a> {
                 Some(stated) => {
                     details.insert(property.name.clone(), stated);
                 }
-                None => leave_out(format!("{}: {}", property.name, clean_value(&value))),
+                None => {
+                    let what = format!("{}: {}", property.name, clean_value(&value));
+                    leave_out(what, false);
+                }
             }
         }
         read.found.push(Found {
@@ -354,6 +370,7 @@ impl<'a> Reader<'a> {
             matches: id.map(str::to_string),
             details,
             ended,
+            end_day,
             evidence,
         });
     }
@@ -380,6 +397,24 @@ fn claims_end(ended: &Value) -> bool {
             }
         }
     }
+}
+
+/// The day of the end that the reply `ended` claims with `quote`, or the first
+/// day it can be. `None` when the page gives none for the end itself, which is
+/// then over.
+///
+/// The model tells that day from others in the quote, such as the last day of
+/// support. A day that the quote does not name is not believed, and then, as
+/// without a readable one, only later days in the quote make an end still to
+/// come.
+fn day_of_end(ended: &Value, quote: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let given = ended.get("day");
+    let stated = given.and_then(Value::as_str);
+    if given.is_some_and(Value::is_null) || stated.is_some_and(|day| day.trim().is_empty()) {
+        return None;
+    }
+    let named = stated.and_then(|day| day_named_in(quote, day));
+    named.or_else(|| only_later_dates(quote, today))
 }
 
 /// How an item ended, in one of three words.
@@ -419,10 +454,11 @@ pub(super) fn to_list<'a>(earlier: &'a [TrackItem], text: &str) -> Vec<&'a Track
     listed
 }
 
-/// What was dropped for want of a quote, for the CORPA companion.
+/// What was dropped, for the CORPA companion.
 pub(super) fn unquoted_section(unquoted: &[Unquoted], cloak: bool) -> String {
     let mut out = "## Dropped Values\n\nWhat the model read from a page that no quote there \
-                   backs, or only one about another item.\n\n"
+                   backs, or only one about another item, and ends announced for a day after \
+                   this edition's.\n\n"
         .to_string();
     if unquoted.is_empty() {
         out.push_str("_(none)_\n\n");
@@ -444,10 +480,11 @@ pub(super) fn unquoted_section(unquoted: &[Unquoted], cloak: bool) -> String {
     out
 }
 
-/// Sentences about what [`Reader`] left out.
-pub(super) fn reading_notes(unquoted: usize, skipped: &[String]) -> Vec<String> {
+/// Sentences about what [`Reader`] left out. An announced end is not one of the
+/// statements that no quote backs.
+pub(super) fn reading_notes(unquoted: &[Unquoted], skipped: &[String]) -> Vec<String> {
     let mut notes = Vec::new();
-    match unquoted {
+    match unquoted.iter().filter(|dropped| !dropped.announced).count() {
         0 => {}
         1 => notes
             .push("1 statement was dropped, because no quote on the page backs it.".to_string()),

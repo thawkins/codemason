@@ -115,8 +115,18 @@ pub struct Found {
     pub details: BTreeMap<String, Evidence>,
     /// The page says that it ended, was withdrawn or was replaced.
     pub ended: bool,
+    /// The day of the end, when the page gives one, or the first day it can be.
+    /// On a page that does not count as an end it is a day still to come.
+    pub end_day: Option<NaiveDate>,
     /// The words that report it, or its end.
     pub evidence: Evidence,
+}
+
+impl Found {
+    /// Whether the page announces an end for a later day.
+    pub(super) fn announces_end(&self) -> bool {
+        !self.ended && self.end_day.is_some()
+    }
 }
 
 /// The found items, told apart by [`match_items`].

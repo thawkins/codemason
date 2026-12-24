@@ -35,6 +35,7 @@ fn snapshot(text: &str) -> Snapshot {
         matches: None,
         details: BTreeMap::from([("price".into(), evidence.clone())]),
         ended: false,
+        end_day: None,
         evidence,
     };
     let first = Snapshot {
@@ -284,6 +285,7 @@ async fn test_snapshot_with_invisible_marks_has_the_same_items() {
         matches: None,
         details: BTreeMap::from([("price".into(), evidence.clone())]),
         ended: false,
+        end_day: None,
         evidence,
     };
     let matched = match_items(&read.items, vec![again]);

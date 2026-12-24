@@ -20,7 +20,7 @@ pub enum Recheck {
     /// A page reports it.
     Confirmed(Found),
     /// A page says it ended.
-    Ended(Evidence),
+    Ended(Found),
     /// It was looked for, and no page says either.
     NotConfirmed,
 }
@@ -165,15 +165,19 @@ struct Run<'a> {
 impl Run<'_> {
     /// The one of `pages` to believe about whether the item ended.
     ///
-    /// `recorded_ended` is the item's recorded state, `None` for a new item.
+    /// One that announces an end is not asked when the item has ended or another
+    /// page says so. `recorded_ended` is the item's recorded state, `None` for a
+    /// new item.
     fn believed<'a>(&self, pages: &'a [Found], recorded_ended: Option<bool>) -> Option<&'a Found> {
         let day = |page: &Found| self.dates.page(&page.evidence);
         let highest = |pages: Vec<&'a Found>| {
             let keeps = |page: &Found| Some(page.ended) == recorded_ended;
             self.dates.highest(pages, |page| &page.evidence, keeps)
         };
-        let best = highest(pages.iter().collect())?;
-        let undated = pages.iter().filter(|page| day(page).is_none()).collect();
+        let over = recorded_ended == Some(true) || pages.iter().any(|page| page.ended);
+        let asked = pages.iter().filter(|page| !(over && page.announces_end()));
+        let best = highest(asked.clone().collect())?;
+        let undated = asked.filter(|page| day(page).is_none()).collect();
         match highest(undated) {
             Some(end) if !best.ended && end.ended && !self.has_news(pages) => Some(end),
             _ => Some(best),
@@ -181,12 +185,13 @@ impl Run<'_> {
     }
 
     /// Whether a page reports the item as live and is from after the last
-    /// edition's day, which is what an end without a date yields to.
+    /// edition's day, which is what an end without a date yields to. An announced
+    /// end is no such report.
     fn has_news(&self, pages: &[Found]) -> bool {
         let day = |page: &Found| self.dates.page(&page.evidence);
         pages
             .iter()
-            .any(|page| !page.ended && day(page) > self.since)
+            .any(|page| !page.ended && !page.announces_end() && day(page) > self.since)
     }
 
     /// The URLs of the pages without a date that say the item ended.
@@ -208,14 +213,7 @@ fn reports_of(
     dates: Dates,
 ) -> Vec<Found> {
     match recheck {
-        Some(Recheck::Confirmed(page)) => pages.push(page),
-        Some(Recheck::Ended(evidence)) => pages.push(Found {
-            title: item.title.clone(),
-            matches: None,
-            details: BTreeMap::new(),
-            ended: true,
-            evidence,
-        }),
+        Some(Recheck::Confirmed(page) | Recheck::Ended(page)) => pages.push(page),
         Some(Recheck::NotConfirmed) | None => {}
     }
     pages.retain(|page| counts(item, page, dates));

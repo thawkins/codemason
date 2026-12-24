@@ -1466,6 +1466,143 @@ async fn test_an_announced_end_does_not_bring_an_ended_item_back() {
     assert_eq!(item.ending, before);
 }
 
+/// What a page says on 24 December 2026 about the end of Y, the day of that end
+/// in the model's reply, and whether Y has ended.
+fn stated_ends() -> Vec<(&'static str, Option<Value>, bool)> {
+    let support = "Model Y has been discontinued, with support until 31 December 2027.";
+    let replaced = "Model Y has been replaced by Model Z, on sale from 15 January 2027.";
+    let cancelled = "The Model Y conference on 14 March 2027 has been cancelled.";
+    let span = "Model Y runs from 1 April 2022 to 31 December 2026.";
+    let day = |day: &str| Some(json!(day));
+    vec![
+        // The other days in the quote do not matter.
+        (support, day(""), true),
+        (support, Some(Value::Null), true),
+        (replaced, day(""), true),
+        (cancelled, day(" "), true),
+        (
+            "Model Y closed on 1 December, with payments until 31 January 2027.",
+            day("2026-12-01"),
+            true,
+        ),
+        (span, day("2026-12-31"), false),
+        // The page need not give the year.
+        ("Model Y closes on 31 December.", day("2026-12-31"), false),
+        ("Model Y closes on December 31st.", day("2026-12"), false),
+        // Of a month without a day all must be later.
+        ("Model Y closes in January.", day("2027-01"), false),
+        ("Model Y closes in January.", day("2027-01-31"), false),
+        ("Model Y closed in December.", day("2026-12"), true),
+        ("Model Y closed in December.", day("2026-12-31"), true),
+        // Without a day to go by: only later dates in the quote are no end.
+        (support, None, false),
+        (support, day("soon"), false),
+        (support, day("2027-13-45"), false),
+        (support, Some(json!(20_271_231)), false),
+        (span, None, true),
+        // As without one: the quote does not name this day.
+        (support, day("2026-12-20"), false),
+        (
+            "Model Y closed on 31 December 2025.",
+            day("2026-12-31"),
+            true,
+        ),
+        ("Model Y was closed.", day("2027-01-05"), true),
+    ]
+}
+
+/// The item `title` as [`closed`] gives it, with the day of the end.
+fn closed_on(title: &str, quote: &str, day: Option<Value>) -> Value {
+    let mut reply = closed(title, quote);
+    if let Some(day) = day {
+        reply[0]["ended"]["day"] = day;
+    }
+    reply
+}
+
+#[tokio::test]
+async fn test_the_day_of_the_end_decides_and_not_other_days_in_the_quote() {
+    let mut wrong = Vec::new();
+    for (quote, day_of_end, ended) in stated_ends() {
+        let mut tracker = Tracker::new(two_items());
+        tracker.run().await.unwrap();
+        let news = page("news.example/", quote).of(day(20));
+        tracker.on(24, vec![two_items().remove(0), news]);
+        tracker.with_model(Model {
+            reports: vec![(quote, closed_on("Model Y", quote, day_of_end.clone()))],
+            ..Model::default()
+        });
+        let headline = tracker.run().await.unwrap().headline.unwrap();
+        let removed = u32::from(ended);
+        let wanted = format!("0 added, 0 changed, {removed} removed, 0 not confirmed");
+        if headline != wanted {
+            wrong.push(format!("{day_of_end:?}: {quote} {headline}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn test_a_refused_end_is_listed_and_not_counted_as_dropped() {
+    let quote = "Model Y closes on 31 December 2026.";
+    let searched = page("news.example/", quote).of(day(7));
+    let own_page = page("y.example/", quote).of(day(7)).found_by(NEVER);
+    for end in [searched, own_page] {
+        let site = end.url.trim_start_matches("https://").to_string();
+        let (tracker, _) = end_of_y(quote, end).await;
+        let corpa = tracker.only("CORPA-");
+        let dropped = under(&corpa, "Dropped Values");
+        let line = format!("| Model Y | the end, not before 2026-12-31: \"{quote}\" | ");
+        let (_, url) = dropped.split_once(&line).expect(dropped);
+        assert!(url.lines().next().unwrap().contains(&site), "{dropped}");
+        let update = tracker.update("2026-12-08");
+        assert!(!update.contains("dropped"), "{update}");
+    }
+}
+
+/// Another page says that Y has ended: an older one, or one without a date.
+#[tokio::test]
+async fn test_an_announced_end_does_not_overrule_an_end() {
+    let (over, announced) = ("Model Y was closed.", "Model Y closes on 31 December 2026.");
+    for published_at in [Some(day(10)), None] {
+        let mut end = page("end.example/", over);
+        end.published_at = published_at;
+        let news = page("news.example/", announced).of(day(20));
+        let mut tracker = Tracker::new(two_items());
+        tracker.run().await.unwrap();
+        tracker.on(24, vec![two_items().remove(0), news, end]);
+        tracker.with_model(Model {
+            reports: vec![
+                (over, closed("Model Y", over)),
+                (announced, closed("Model Y", announced)),
+            ],
+            ..Model::default()
+        });
+        let headline = tracker.run().await.unwrap().headline.unwrap();
+        let wanted = "0 added, 0 changed, 1 removed, 0 not confirmed";
+        assert_eq!(headline, wanted, "{published_at:?}");
+    }
+}
+
+/// The page has another name for Y, which only the check for other names joins
+/// to it.
+#[tokio::test]
+async fn test_an_announced_end_under_another_name_does_not_bring_an_ended_item_back() {
+    let over = "Model Y was closed.";
+    let (mut tracker, _) = end_of_y(over, page("news.example/", over).of(day(7))).await;
+    let quote = "Yonder closes on 31 December 2026.";
+    let news = page("late.example/", quote).of(day(12));
+    tracker.on(15, vec![two_items().remove(0), news]);
+    tracker.with_model(Model {
+        reports: vec![(quote, closed("Yonder", quote))],
+        merges: vec![vec!["Model Y", "Yonder"]],
+        ..Model::default()
+    });
+    let headline = tracker.run().await.unwrap().headline.unwrap();
+    assert_eq!(headline, "0 added, 0 changed, 0 removed, 0 not confirmed");
+    assert!(tracker.snapshot("2026-12-15").items[1].ended);
+}
+
 #[tokio::test]
 async fn test_model_is_told_how_to_quote_an_end_and_what_is_another_item() {
     let mut tracker = Tracker::new(two_items());
@@ -1479,6 +1616,7 @@ async fn test_model_is_told_how_to_quote_an_end_and_what_is_another_item() {
         let asks = tracker.model.asks(ask);
         assert!(asks[0].contains("must include the item's own name"));
         assert!(asks[0].contains("join neighbouring sentences"));
+        assert!(asks[0].contains("other days are not the day of the end"));
     }
     for ask in [ITEMS, ONE_ITEM, MERGES] {
         let asks = tracker.model.asks(ask);

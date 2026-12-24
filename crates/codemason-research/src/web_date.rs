@@ -78,7 +78,8 @@ static LONG_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A date in a sentence: `YYYY-MM-DD`, also with a time, `D/M/YYYY`,
 /// `D Month YYYY`, `Month D, YYYY` or `Month YYYY`, in this order. A date in
-/// numbers can have `-`, `/` or `.` between them.
+/// numbers can have `-`, `/` or `.` between them. One with the name of a month can
+/// lack the year.
 static DATE_IN_TEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
     const MONTH: &str = r"((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?";
     const DAY: &str = r"(\d{1,2})(?:st|nd|rd|th)?";
@@ -87,47 +88,90 @@ static DATE_IN_TEXT_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?ix) \b (?:
             (\d{{4}}) [-/.] (\d{{1,2}}) [-/.] (\d{{1,2}}) (?: T [\d:]+ Z? )?
             | (\d{{1,2}}) [-/.] (\d{{1,2}}) [-/.] (\d{{4}})
-            | {DAY} [\s-]+ (?:of\s+)? {MONTH} [,\s-]+ (\d{{4}})
-            | {MONTH} \s+ {DAY} ,? \s+ (\d{{4}})
-            | {MONTH} ,? \s+ (\d{{4}})
+            | {DAY} [\s-]+ (?:of\s+)? {MONTH} (?: [,\s-]+ (\d{{4}}) )?
+            | {MONTH} \s+ {DAY} (?: ,? \s+ (\d{{4}}) )?
+            | {MONTH} (?: ,? \s+ (\d{{4}}) )?
         ) \b"
     ))
     .expect("valid date regex") // no-panic-ok: a constant pattern
 });
 
-/// Whether `text` names a date after `day`, and none on or before it.
+/// The first day that `text` can mean, when it names a date and none on or
+/// before `day`.
 ///
 /// A date needs its year. A month without a day is after `day` only when all of
 /// it is. When the day and the month of `1/2/2027` can be swapped, both readings
 /// must be after `day`.
-pub(crate) fn only_later_dates(text: &str, day: NaiveDate) -> bool {
-    let mut dates = DATE_IN_TEXT_RE
-        .captures_iter(text)
-        .filter_map(|date| earliest_reading(&date))
-        .peekable();
-    dates.peek().is_some() && dates.all(|date| date > day)
+pub(crate) fn only_later_dates(text: &str, day: NaiveDate) -> Option<NaiveDate> {
+    let dates = dates_in(text).filter_map(|date| day_of(date.year?, date.month, date.day));
+    dates.min().filter(|first| *first > day)
 }
 
-/// The first day that a match of [`DATE_IN_TEXT_RE`] can mean, or `None` when
-/// there is no such day.
-fn earliest_reading(date: &regex::Captures<'_>) -> Option<NaiveDate> {
-    let number = |at: usize| date.get(at)?.as_str().parse::<u32>().ok(); // INTENTIONAL: no match
-    let month = |at: usize| month_name_to_number(&date.get(at)?.as_str().to_lowercase());
-    let of = |year: Option<u32>, month: Option<u32>, day: Option<u32>| {
-        NaiveDate::from_ymd_opt(i32::try_from(year?).ok()?, month?, day?)
+/// The day that `stated` means, when `text` names it too, or the first day of it
+/// for a month. `stated` is `YYYY-MM-DD` or `YYYY-MM`, and `None` comes back for
+/// anything else.
+///
+/// The text need not give the year. A month in it without a day names every day
+/// of that month, and the first one comes back. For a month in `stated` a day of
+/// it in the text comes back.
+pub(crate) fn day_named_in(text: &str, stated: &str) -> Option<NaiveDate> {
+    let mut parts = stated.trim().splitn(3, '-');
+    let year = parts.next()?.parse().ok()?; // INTENTIONAL: not a date
+    let month = parts.next()?.parse().ok()?; // INTENTIONAL: not a date
+    let day = match parts.next() {
+        Some(day) => Some(day.parse().ok()?), // INTENTIONAL: not a date
+        None => None,
     };
-    if date.get(1).is_some() {
-        of(number(1), number(2), number(3))
-    } else if date.get(4).is_some() {
-        let readings = [(5, 4), (4, 5)].map(|(m, d)| of(number(6), number(m), number(d)));
-        readings.into_iter().flatten().min()
-    } else if date.get(7).is_some() {
-        of(number(9), month(8), number(7))
-    } else if date.get(10).is_some() {
-        of(number(12), month(10), number(11))
-    } else {
-        of(number(14), month(13), Some(1))
-    }
+    day_of(year, month, day)?;
+    let named = dates_in(text).filter(|date| {
+        date.month == month
+            && date.year.is_none_or(|named| named == year)
+            && (day.is_none() || date.day.is_none() || date.day == day)
+    });
+    let named = named.min_by_key(|date| (date.day.is_none(), date.day))?;
+    day_of(year, month, named.day)
+}
+
+/// A date as a sentence gives it.
+#[derive(Debug, Clone, Copy)]
+struct DateInText {
+    year: Option<i32>,
+    month: u32,
+    day: Option<u32>,
+}
+
+/// The dates in `text`, and both readings of one like `1/2/2027`.
+fn dates_in(text: &str) -> impl Iterator<Item = DateInText> {
+    DATE_IN_TEXT_RE
+        .captures_iter(text)
+        .flat_map(|date| {
+            // INTENTIONAL: no match, or a number that no date has.
+            let number = |at: usize| date.get(at)?.as_str().parse::<u32>().ok();
+            let name = |at: usize| month_name_to_number(&date.get(at)?.as_str().to_lowercase());
+            let of = |year: usize, month: Option<u32>, day: Option<u32>| {
+                // INTENTIONAL: a year has four digits here.
+                let year = number(year).and_then(|year| i32::try_from(year).ok());
+                month.map(|month| DateInText { year, month, day })
+            };
+            if date.get(1).is_some() {
+                [of(1, number(2), number(3)), None]
+            } else if date.get(4).is_some() {
+                [of(6, number(5), number(4)), of(6, number(4), number(5))]
+            } else if date.get(7).is_some() {
+                [of(9, name(8), number(7)), None]
+            } else if date.get(10).is_some() {
+                [of(12, name(10), number(11)), None]
+            } else {
+                [of(14, name(13), None), None]
+            }
+        })
+        .flatten()
+}
+
+/// The day, or the first one of the month without `day`. `None` when there is no
+/// such day.
+fn day_of(year: i32, month: u32, day: Option<u32>) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(year, month, day.unwrap_or(1))
 }
 
 /// Extract the most likely publication date from a raw HTML document.
