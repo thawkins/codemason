@@ -102,7 +102,10 @@ fn typing_in_a_panel_window_leaves_the_draft() {
     }
     let app = rig.app();
     assert_eq!(app.session.input, "abc");
-    assert!(app.session.pending_attachments.is_empty());
+    assert_eq!(
+        app.session.pending_attachments,
+        [] as [std::path::PathBuf; 0]
+    );
     assert_eq!(app.session.agent_name, agent);
     assert_eq!(app.session.messages.len(), messages);
     assert!(!app.show_shortcuts);
