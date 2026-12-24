@@ -47,15 +47,24 @@ pub(super) fn draw(ctx: &egui::Context, slot: Id, question: u64) -> Guard {
         // It can be answered from the next frame on.
         ctx.request_repaint();
     }
-    let is_multiple = ctx.input(|i| {
-        let button = egui::PointerButton::Primary;
-        i.pointer.button_double_clicked(button) || i.pointer.button_triple_clicked(button)
-    });
     Guard {
         is_new: last.is_none(),
         takes_keys,
-        takes_clicks: takes_keys && !is_multiple,
+        takes_clicks: takes_keys && !is_multiple_click(ctx),
     }
+}
+
+/// Whether the click of this frame is the second or third of a multiple click.
+/// It cannot answer what the first one brought under the pointer.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn is_multiple_click(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        let button = egui::PointerButton::Primary;
+        i.pointer.button_double_clicked(button) || i.pointer.button_triple_clicked(button)
+    })
 }
 
 /// Which question the dialog of `slot` had on the screen in the frame before.

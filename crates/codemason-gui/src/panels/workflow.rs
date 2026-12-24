@@ -13,8 +13,8 @@
 //!
 //! Only a person decides about a step: `App::request_workflow_action` is called
 //! here for a click or key press on one of the pane's buttons, and by the
-//! question that [`CANCEL_RUN`] opens. The pane starts no run and writes no
-//! workflow file.
+//! question that [`CANCEL_RUN`] opens. [`SHOW_APPROVAL`] only goes to a step that
+//! waits. The pane starts no run and writes no workflow file.
 //!
 //! Names, messages and output come from a workflow file, a model or a command.
 //! They are drawn literally: no Markdown, no links, no images.
@@ -35,7 +35,7 @@ use super::keyboard_owner;
 use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
 use super::workflow_tab::keyboard::{self, Home, pane_id, takes_keyboard};
 use super::workflow_tab::{header, no_active_workflow};
-use crate::dialogs::workflow_cancel;
+use crate::dialogs::{is_multiple_click, workflow_cancel};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
 use crate::material::feedback::{card_divider, error_banner};
@@ -67,6 +67,10 @@ pub const RESUME: &str = "Resume";
 
 /// The button that shows the session of the selected step.
 pub const OPEN_SESSION: &str = "Open session";
+
+/// The button that goes to the next step that waits for a decision. It only
+/// selects the step: it never decides.
+pub const SHOW_APPROVAL: &str = "Show";
 
 /// Accessible name of the list of steps.
 pub const STEPS_LABEL: &str = "Workflow steps";
@@ -121,10 +125,26 @@ const ERROR_CHARS: usize = 600;
 enum Request {
     SelectRun(String),
     SelectStep(String),
+    /// Select this step, which waits for a decision, and bring that into view.
+    ShowApproval(String),
     Act(WorkflowPaneAction),
     /// Ask whether to cancel the run with this id.
     AskCancel(String),
     OpenSession(String),
+}
+
+/// The approval whose details scroll into view when they are drawn next.
+#[derive(Debug, Clone, Default)]
+struct Reveal {
+    run: String,
+    step: String,
+    /// The frame in which it was asked for. It counts only in the next one.
+    frame: u64,
+}
+
+/// The egui memory slot of the [`Reveal`].
+fn reveal_slot() -> Id {
+    Id::unique("codemason_workflow_reveal")
 }
 
 /// The place of the pane in the window, as if nothing was scrolled.
@@ -204,6 +224,17 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     match request {
         Request::SelectRun(id) => app.select_workflow_run(id),
         Request::SelectStep(id) => app.workflow_pane.select_step(Some(id)),
+        Request::ShowApproval(step) => {
+            if let Some(run) = &app.workflow_pane.run {
+                let reveal = Reveal {
+                    run: run.report.run.id.clone(),
+                    step: step.clone(),
+                    frame: ui.ctx().cumulative_frame_nr(),
+                };
+                ui.data_mut(|d| d.insert_temp(reveal_slot(), reveal));
+            }
+            app.workflow_pane.select_step(Some(step));
+        }
         Request::Act(action) => app.request_workflow_action(action),
         Request::AskCancel(id) => workflow_cancel::open(ui.ctx(), &id),
         Request::OpenSession(id) => app.open_workflow_step_session(&id),
@@ -222,6 +253,8 @@ fn pane_body(
     blocked: bool,
     request: &mut Option<Request>,
 ) {
+    // Taken in any case, so that it never scrolls to something drawn later.
+    let reveal = ui.data_mut(|d| d.remove_temp::<Reveal>(reveal_slot()));
     if !pane.runs.is_empty() || pane.run.is_some() {
         run_picker(ui, pane, palette, request);
     }
@@ -307,8 +340,21 @@ fn pane_body(
     let selected = selected.as_deref();
     step_list(ui, palette, run, selected, request);
     if let Some(step) = run.steps.iter().find(|s| Some(s.id.as_str()) == selected) {
-        details(ui, palette, run, step, &mut pane.note, blocked, request);
+        let asked = details(ui, palette, run, step, &mut pane.note, blocked, request);
+        let frame = ui.ctx().cumulative_frame_nr();
+        if reveal.is_some_and(|it| {
+            it.run == run.report.run.id && it.step == step.id && it.frame + 1 == frame
+        }) {
+            bring_into_view(ui, asked);
+        }
     }
+}
+
+/// Scroll the pane to `rect`, or to its top if it is higher than the visible part.
+fn bring_into_view(ui: &egui::Ui, rect: egui::Rect) {
+    let needed = rect.expand(ui.spacing().item_spacing.y).height();
+    let is_higher = needed > ui.clip_rect().height();
+    ui.scroll_to_rect(rect, is_higher.then_some(egui::Align::TOP));
 }
 
 /// An error under `what`, in the pane's banner.
@@ -493,7 +539,16 @@ fn list_id() -> Id {
     Id::unique("codemason_workflow_steps")
 }
 
-/// Every step as a row, under a line that says how many approvals wait.
+/// The first step that waits for a decision after the row `at`, going round to
+/// the start of the list.
+fn next_waiting(run: &RunView, at: Option<usize>) -> Option<&StepView> {
+    let (before, after) = run.steps.split_at(at.map_or(0, |at| at + 1));
+    let mut steps = after.iter().chain(before);
+    steps.find(|step| step.state == StepState::Waiting)
+}
+
+/// Every step as a row, under a line that says how many approvals wait and has
+/// the button to the next of them.
 fn step_list(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -501,6 +556,10 @@ fn step_list(
     selected: Option<&str>,
     request: &mut Option<Request>,
 ) {
+    let at = run
+        .steps
+        .iter()
+        .position(|s| Some(s.id.as_str()) == selected);
     let waiting = run
         .steps
         .iter()
@@ -513,16 +572,26 @@ fn step_list(
         } else {
             format!("{waiting} approvals wait for {who}")
         };
-        icon_line(ui, palette, Icon::Warning, &text);
+        // The button keeps the focus when a message comes or goes above it.
+        ui.push_id("waiting", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.set_row_height(HEIGHT);
+                icon_line(ui, palette, Icon::Warning, &text);
+                let show = pane_button(ui, palette, ButtonKind::Text, None, SHOW_APPROVAL);
+                if show.clicked()
+                    && let Some(step) = next_waiting(run, at)
+                {
+                    // Also after a click, so that a key goes on from here.
+                    show.request_focus();
+                    *request = Some(Request::ShowApproval(step.id.clone()));
+                }
+            });
+        });
     }
     if run.steps.is_empty() {
         return;
     }
 
-    let at = run
-        .steps
-        .iter()
-        .position(|s| Some(s.id.as_str()) == selected);
     let rows = run.steps.iter().enumerate();
     let list = StepList {
         id: list_id(),
@@ -644,7 +713,8 @@ fn list_key(ui: &egui::Ui, list: &Response, at: Option<usize>, rows: usize) -> O
     (Some(to) != at).then_some(to)
 }
 
-/// Everything about the selected step.
+/// Everything about the selected step. Returns the part from its name down to the
+/// decision.
 fn details(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -653,12 +723,13 @@ fn details(
     note: &mut String,
     blocked: bool,
     request: &mut Option<Request>,
-) {
+) -> egui::Rect {
     let m3 = &palette.m3;
     // The state of the details (what is open or scrolled) and their buttons
     // belong to one attempt: a press never lands on a step drawn later.
     ui.push_id((&run.report.run.id, &step.id, step.attempts.len()), |ui| {
         ui.separator();
+        let mut asked = ui.cursor();
         paragraph(ui, &step.id, text_size::LARGE, rgb(m3.on_surface));
         let mut about = format!("{}, {}", kind_of(step), step.state.as_str());
         if step.attempts.len() > 1 {
@@ -669,6 +740,7 @@ fn details(
         let latest = step.attempts.last();
         session_button(ui, palette, latest, OPEN_SESSION, request);
         decision(ui, palette, run, step, note, blocked, request);
+        *asked.bottom_mut() = ui.min_rect().bottom();
         if let Some(attempt) = latest {
             attempt_texts(ui, palette, step, attempt);
         }
@@ -678,7 +750,9 @@ fn details(
                 earlier_attempt(ui, palette, step, attempt, request);
             });
         }
-    });
+        asked
+    })
+    .inner
 }
 
 /// The question of an approval and, while it waits, the note and the buttons
@@ -730,6 +804,11 @@ fn decision(
         }
         let approve = pane_button(ui, palette, ButtonKind::Filled, None, APPROVE);
         let reject = pane_button(ui, palette, ButtonKind::Outlined, None, REJECT);
+        if is_multiple_click(ui.ctx()) {
+            // The first click was for what was here before, such as `Show`,
+            // which scrolls these buttons under the pointer.
+            return;
+        }
         let (step, text) = (step.id.clone(), note.clone());
         let action = if approve.clicked() {
             WorkflowPaneAction::Approve {

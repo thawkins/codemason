@@ -3252,6 +3252,7 @@ has:
 - **Graph:** one card per step with its state, and the links between them. Pan and
   zoom it; click a card to select the step.
 - **Step list:** the same steps. Press Tab to reach it and use the arrow keys.
+  When an approval waits, `Show` above the list takes you to it.
 - **Details of the selected step:** its question, reason, output and earlier
   attempts. `Open session` shows what the step did, in the transcript. When an approval waits,
   type a note if you want one and choose `Approve` or `Reject`.

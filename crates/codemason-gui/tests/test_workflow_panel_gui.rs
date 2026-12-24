@@ -20,7 +20,7 @@ use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card;
 use codemason_gui::panels::workflow::{
     ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, LIST_STALE, NOTE_LABEL,
-    OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
+    OPEN_SESSION, REJECT, RESUME, RUN_LABEL, SHOW_APPROVAL, STALE, STEPS_LABEL, workflow_ui,
 };
 use codemason_gui::panels::workflow_tab::NO_ACTIVE_WORKFLOW;
 use codemason_storage::{
@@ -261,6 +261,13 @@ impl Rig {
         self.harness.get_by_label(label).scroll_to_me();
         self.harness.run_steps(20);
         self.harness.get_by_label(label).click();
+        self.harness.run_steps(3);
+    }
+
+    /// Shows `run-a` with `build` selected, which waits for nobody.
+    fn select_build(&mut self) {
+        let pane = &mut self.harness.state_mut().app_mut().workflow_pane;
+        pane.select_step(Some("build".to_string()));
         self.harness.run_steps(3);
     }
 
@@ -610,6 +617,61 @@ fn a_decision_is_about_the_question_on_screen() {
 }
 
 #[test]
+fn show_goes_through_all_waiting_steps() {
+    let mut rig = rig();
+    rig.select_build();
+    for step in ["accept", "ship", "accept"] {
+        rig.click(SHOW_APPROVAL);
+        assert_eq!(rig.selected(), Some(step));
+    }
+    assert_eq!(rig.stored_exit("run-a", "accept"), None);
+    assert_eq!(rig.stored_exit("run-a", "ship"), None);
+}
+
+#[test]
+fn show_by_keyboard_decides_nothing() {
+    let mut rig = rig();
+    rig.type_draft();
+    rig.select_build();
+    rig.tab_to(Role::Button, SHOW_APPROVAL);
+    for (key, step) in [
+        (Key::Enter, "accept"),
+        (Key::Enter, "ship"),
+        (Key::Space, "accept"),
+    ] {
+        rig.press(key);
+        // The details have scrolled into view.
+        rig.harness.run_steps(20);
+        assert_eq!(rig.selected(), Some(step));
+        let show = rig
+            .harness
+            .get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        assert!(show.is_focused(), "after {key:?}");
+    }
+    assert!(!rig.app().workflow_action_running());
+    assert_eq!(rig.stored_exit("run-a", "accept"), None);
+    assert_eq!(rig.stored_exit("run-a", "ship"), None);
+    let session = &rig.app().session;
+    assert_eq!(session.input, DRAFT);
+    assert!(session.messages.is_empty(), "{:?}", session.messages);
+}
+
+#[test]
+fn show_keeps_the_note_of_its_step_only() {
+    let mut rig = rig();
+    rig.approve_elsewhere("ship");
+    rig.harness.state_mut().app_mut().workflow_pane.note = "for accept".to_string();
+    rig.click(SHOW_APPROVAL);
+    assert_eq!(rig.selected(), Some("accept"));
+    assert_eq!(rig.app().workflow_pane.note, "for accept");
+
+    rig.select_build();
+    rig.harness.state_mut().app_mut().workflow_pane.note = "for build".to_string();
+    rig.click(SHOW_APPROVAL);
+    assert_eq!(rig.app().workflow_pane.note, "");
+}
+
+#[test]
 fn cancel_asks_first() {
     let mut rig = rig();
     rig.click(CANCEL_RUN);
@@ -835,11 +897,22 @@ fn show(app: &mut App, run: RunView, step: &str) {
 
 /// The pane alone, `size` large, over an app that `setup` prepared.
 fn pane(size: egui::Vec2, setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
+    pane_at(0.25, size, setup)
+}
+
+/// [`pane`], in which a frame takes `frame_time` seconds. With the time of
+/// [`pane`], two clicks are never a double click.
+fn pane_at(
+    frame_time: f32,
+    size: egui::Vec2,
+    setup: impl FnOnce(&mut App),
+) -> Harness<'static, App> {
     let mut app = support::make_app();
     app.workflow_pane.shown = true;
     setup(&mut app);
     let palette = palette();
     let mut harness = Harness::builder()
+        .with_step_dt(frame_time)
         .with_size(size)
         .with_context_setup(|ctx| {
             codemason_gui::fonts::install(ctx, craft_ui::fonts::SystemFonts::Off);
@@ -966,6 +1039,8 @@ fn buttons_are_disabled_while_an_action_runs() {
         let button = harness.get_by_role_and_label(Role::Button, action);
         assert!(button.accesskit_node().is_disabled(), "{action}");
     }
+    let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+    assert!(!show.accesskit_node().is_disabled(), "it only selects");
 }
 
 #[test]
@@ -978,7 +1053,15 @@ fn narrow_pane_keeps_actions_reachable() {
         show(app, run, "accept");
     });
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-    for action in [FIT, CANCEL_RUN, RESUME, APPROVE, REJECT, OPEN_SESSION] {
+    for action in [
+        FIT,
+        CANCEL_RUN,
+        RESUME,
+        SHOW_APPROVAL,
+        APPROVE,
+        REJECT,
+        OPEN_SESSION,
+    ] {
         harness
             .get_by_role_and_label(Role::Button, action)
             .scroll_to_me();
@@ -1091,6 +1174,203 @@ fn waiting_approvals_are_announced_above_the_list() {
         show(app, waiting_view(DisplayStatus::Waiting, true), "build");
     });
     harness.get_by_label("1 approval waits for you");
+}
+
+/// A pane so low that the decision starts below its edge.
+const LOW: egui::Vec2 = egui::vec2(900.0, 420.0);
+
+/// Presses [`SHOW_APPROVAL`] with the pointer, scrolled into view.
+fn press_show(harness: &mut Harness<'_, App>) {
+    let show = |harness: &Harness<'_, App>| {
+        let button = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        button.rect().center()
+    };
+    harness
+        .get_by_role_and_label(Role::Button, SHOW_APPROVAL)
+        .scroll_to_me();
+    harness.run_steps(30);
+    let at = show(harness);
+    click_at(harness, at);
+    harness.run_steps(30);
+}
+
+/// Presses and releases the pointer at `at`, in a frame each.
+fn click_at(harness: &mut Harness<'_, App>, at: egui::Pos2) {
+    harness.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+}
+
+/// Where the text or button `label` is.
+fn place(harness: &Harness<'_, App>, label: &str) -> egui::Rect {
+    harness.get_by_label(label).rect()
+}
+
+#[test]
+fn show_goes_to_the_waiting_step() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+    });
+    press_show(&mut harness);
+    let selected = harness.state().workflow_pane.selected_step();
+    assert_eq!(selected, Some("accept"));
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let question = place(&harness, "Is accept fine?");
+    assert!(window.contains_rect(question), "{question}");
+}
+
+#[test]
+fn show_brings_the_decision_into_view() {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    // From another step, and with the step selected already.
+    for selected in ["build", "accept"] {
+        let mut harness = pane(LOW, |app| {
+            show(app, waiting_view(DisplayStatus::Waiting, true), selected);
+        });
+        if selected == "accept" {
+            let approve = place(&harness, APPROVE);
+            assert!(!window.contains_rect(approve), "in view at first");
+        }
+        press_show(&mut harness);
+        let approve = place(&harness, APPROVE);
+        assert!(window.contains_rect(approve), "{selected}: {approve}");
+
+        // Someone scrolls away; a refresh leaves that alone.
+        harness.event(egui::Event::PointerMoved(window.center()));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(60);
+        let away = place(&harness, APPROVE);
+        assert!(!window.contains_rect(away), "{selected}: {away}");
+        let run = waiting_view(DisplayStatus::Waiting, true);
+        harness.state_mut().workflow_pane.run = Some(run);
+        harness.run_steps(30);
+        assert_eq!(place(&harness, APPROVE), away, "{selected}");
+    }
+}
+
+#[test]
+fn show_scrolls_to_no_step_that_is_selected_later() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+    });
+    let at = harness
+        .get_by_role_and_label(Role::Button, SHOW_APPROVAL)
+        .rect()
+        .center();
+    assert!(at.y < LOW.y, "{at}");
+    click_at(&mut harness, at);
+    // Another step is selected before the details are drawn, then this one.
+    for step in ["build", "accept"] {
+        let pane = &mut harness.state_mut().workflow_pane;
+        pane.select_step(Some(step.to_string()));
+        harness.run_steps(30);
+    }
+    let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+    assert_eq!(show.rect().center(), at, "nothing scrolls");
+}
+
+#[test]
+fn show_starts_a_long_question_at_its_top() {
+    let size = egui::vec2(900.0, 300.0);
+    let mut harness = pane(size, |app| {
+        let mut run = waiting_view(DisplayStatus::Waiting, true);
+        run.report.waiting[0].message = "Is this line fine?\n".repeat(40);
+        show(app, run, "build");
+    });
+    press_show(&mut harness);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let heading = place(&harness, "Question");
+    assert!(window.contains_rect(heading), "{heading}");
+    let name = place(&harness, "accept");
+    assert!(window.contains_rect(name), "{name}");
+    let approve = place(&harness, APPROVE);
+    assert!(!window.contains_rect(approve), "all of it fits: {approve}");
+}
+
+#[test]
+fn a_double_click_on_show_decides_nothing() {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let _enter = runtime.enter();
+    // So narrow that Show is at the left edge, as Approve is, and so high that
+    // Show is at the lower edge, where the scroll brings Approve.
+    let (mut harness, at) = (340..700)
+        .step_by(20)
+        .find_map(|height| {
+            let mut harness = pane_at(1.0 / 60.0, egui::vec2(280.0, height as f32), |app| {
+                show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+            });
+            harness.ctx.all_styles_mut(|style| {
+                style.scroll_animation = egui::style::ScrollAnimation::none();
+            });
+            let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+            let at = show.rect().center();
+            click_at(&mut harness, at);
+            harness.run_steps(3);
+            let approve = harness.query_by_label(APPROVE)?.rect();
+            approve.shrink(4.0).contains(at).then_some((harness, at))
+        })
+        .expect("a height at which Approve comes under the pointer");
+    assert!(!harness.state().workflow_action_running());
+
+    // The second and the third click of the same gesture.
+    for click in ["second", "third"] {
+        click_at(&mut harness, at);
+        assert!(
+            !harness.state().workflow_action_running(),
+            "the {click} click decides"
+        );
+    }
+
+    // A click of its own decides.
+    harness.run_steps(60);
+    click_at(&mut harness, at);
+    assert!(harness.state().workflow_action_running());
+}
+
+#[test]
+fn show_is_there_for_a_run_of_another_folder() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, false), "build");
+    });
+    harness.get_by_label("1 approval waits for a decision");
+    press_show(&mut harness);
+    let selected = harness.state().workflow_pane.selected_step();
+    assert_eq!(selected, Some("accept"));
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let question = place(&harness, "Is accept fine?");
+    assert!(window.contains_rect(question), "{question}");
+}
+
+#[test]
+fn show_is_gone_when_nothing_waits() {
+    let shown = |status, exit| {
+        let harness = pane(WIDE, |app| {
+            let steps = vec![attempt("accept", 1, status, exit)];
+            let source = branching().to_string();
+            show(
+                app,
+                view(&source, DisplayStatus::Running, steps, true),
+                "accept",
+            );
+        });
+        let button = harness.query_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        button.is_some()
+    };
+    assert!(shown(WorkflowStepStatus::Waiting, None));
+    assert!(!shown(WorkflowStepStatus::Finished, Some("approved")));
 }
 
 #[test]

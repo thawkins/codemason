@@ -8105,7 +8105,9 @@ From top to bottom:
   only colour), and the links with their exits. A repeat link is dashed. It can
   be panned and zoomed. New states do not move the view.
 - **Step list:** the same steps. It is one Tab stop; the arrow keys, Home and
-  End move the selection.
+  End move the selection. While approvals wait, a line above it says how many, and
+  its `Show` button selects the next of them and scrolls to its question and
+  buttons, but never decides.
 - **Details of the selected step:** `Open session`, question, reason, output
   (the first 32 KB; the step's session has the rest) and earlier attempts, each
   with its own session. A waiting approval has an optional note, `Approve` and

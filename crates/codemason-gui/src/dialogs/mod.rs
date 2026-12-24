@@ -98,6 +98,8 @@ use egui::Id;
 use crate::material::text_field;
 use crate::panels::prompt::prompt_id;
 
+pub(crate) use answer_guard::is_multiple_click;
+
 /// The dialog the App's key handling serves now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveDialog {
