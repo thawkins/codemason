@@ -1,11 +1,11 @@
 //! Who has the keyboard while the Workflow tab is in front.
 //!
 //! While a control of the tab has the focus, nothing that is typed or pasted
-//! reaches the chat's prompt ([`keyboard_owner::register_all_keys`]). The tab
+//! reaches the chat's prompt (`keyboard_owner::register_all_keys`). The tab
 //! also keeps the keyboard when nothing in it has the focus any more: after a
 //! press on a button, the canvas or an empty part, and when the focused control
 //! was disabled or is gone. The home of the side that is shown takes the focus
-//! then ([`Home`]).
+//! then (`Home`).
 //!
 //! The tab has the keyboard only after a person put it there: with a press in
 //! it, with Tab, by going to it ([`take`]), or with a command that opens

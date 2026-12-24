@@ -1017,7 +1017,9 @@ the main chat pane.
 
 - Rest the pointer on a line that runs past the pane's edge to read all of it.
 - **`Scroll`** with the mouse wheel or drag the scrollbar.
-- Press **`Alt+L` | `Cmd+Shift+L`** again to hide the pane.
+- Press **`Alt+L` | `Cmd+Shift+L`** again to give the front back to **Sessions**.
+  When the tab has a window of its own, the shortcut brings that window to the front
+  each time.
 - `Ctrl+PageUp` / `Ctrl+PageDown` scroll the log.
 
 ---
@@ -1075,7 +1077,9 @@ immediately.
 ### Interacting with the TASKS panel
 
 - **`Scroll`** with the mouse wheel or drag the scrollbar.
-- Press **`Alt+I` | `Cmd+Shift+I`** again to hide the pane.
+- Press **`Alt+I` | `Cmd+Shift+I`** again to give the front back to **Sessions**.
+  When the tab has a window of its own, the shortcut brings that window to the front
+  each time.
 
 ---
 
@@ -1154,7 +1158,9 @@ Remember that we prefer tracing over println in this project
   (the **X**, `Esc` or a click outside) with unsaved changes it asks first -
   **Discard changes** closes and loses the edit, **Keep editing** (or `Esc`
   again) goes back to it with the text intact.
-- Press **`Alt+M` | `Cmd+Shift+M`** again to hide the pane.
+- Press **`Alt+M` | `Cmd+Shift+M`** again to give the front back to **Sessions**.
+  When the tab has a window of its own, the shortcut brings that window to the front
+  each time.
 
 ## 13a. Context panel — `Alt+C`
 
@@ -1162,9 +1168,9 @@ The **Context** pane is a pinned tab beside the **Sessions** tab in the left
 column. Click its tab, or press **`Alt+C`**, to bring it to the front; press
 **`Alt+C`** again to give the front back to Sessions. The tab cannot be
 closed, and it keeps its place in the main window, but it can have a window of
-its own (see "Tabs in windows of their own" below). Showing it leaves the other
-panes alone. Hiding
-the sessions sidebar (`Alt+S`) takes the tab with it, so the left column still
+its own, which `Alt+C` then brings to the front each time (see "Tabs in windows
+of their own" below). Showing the tab leaves the other panes alone. Hiding the
+sessions sidebar (`Alt+S`) takes the tab with it, so the left column still
 collapses; `Alt+C` then shows the Context pane on its own.
 
 The Context pane shows what the next request sends to the model:
@@ -1492,8 +1498,10 @@ see "Workflows" in [QUICKSTART.md](QUICKSTART.md).
   The tabs beside **Sessions** in the left column keep their place.
 - **Drag a tab out of the window** to give it a window of its own (see "Tabs in
   windows of their own" below).
-- Close a pane from its tab, or with its shortcut (`Alt+L` | `Cmd+Shift+L` for
-  Log, and so on). A hidden pane comes back where it was.
+- Close **Diff** from its tab or with its `Close diff` button. The tabs beside
+  **Sessions** cannot be closed: their shortcuts (`Alt+L` | `Cmd+Shift+L` for Log, and
+  so on) bring them to the front, and give the front back to **Sessions** when
+  pressed again. A hidden pane comes back where it was.
 - The layout is saved when a drag or resize ends and again when the window
   closes, and is restored on the next start.
 

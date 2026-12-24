@@ -15,7 +15,7 @@
 //! release outside never arrives (X11, Windows), leaving the window is enough.
 //! craft-ui asks about every drag through [`DockContent::resolve_drag`]. For that,
 //! the fixed tabs of the left column are drawn as if they could be moved
-//! ([`permissions`]), and a drop of one inside the window does nothing.
+//! (`permissions`), and a drop of one inside the window does nothing.
 //!
 //! # The menu of a tab
 //!

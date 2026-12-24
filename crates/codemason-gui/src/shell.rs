@@ -8,9 +8,10 @@
 //! ([`crate::panels::research_widget`]), the input queue ([`queue_ui`])
 //! above the prompt editor ([`prompt_ui`]), which edits the App's own input
 //! buffer, the sessions sidebar ([`SessionsView`]), the log panel
-//! ([`log_ui`]), the task list
-//! ([`tasks_ui`]), the memories ([`memory_ui`]), the context-window
-//! breakdown ([`context_ui`]) and the Agents and Teams window tables
+//! ([`crate::panels::log::log_ui`]), the task list
+//! ([`crate::panels::tasks::tasks_ui`]), the memories
+//! ([`crate::panels::memory::memory_ui`]), the context-window
+//! breakdown ([`crate::panels::context::context_ui`]) and the Agents and Teams window tables
 //! (`agents_ui`, `teams_ui`). The queue pane, whose list
 //! is drawn above the prompt, draws a labelled placeholder.
 //!
