@@ -107,13 +107,11 @@ pub(crate) fn only_later_dates(text: &str, day: NaiveDate) -> Option<NaiveDate> 
     dates.min().filter(|first| *first > day)
 }
 
-/// The day that `stated` means, when `text` names it too, or the first day of it
-/// for a month. `stated` is `YYYY-MM-DD` or `YYYY-MM`, and `None` comes back for
-/// anything else.
+/// The day `stated`, when `text` names it or only its month. `stated` is
+/// `YYYY-MM-DD` or `YYYY-MM`, and `None` comes back for anything else.
 ///
-/// The text need not give the year. A month in it without a day names every day
-/// of that month, and the first one comes back. For a month in `stated` a day of
-/// it in the text comes back.
+/// The text need not give the year. For a month in `stated` the day of it that
+/// the text names comes back, or else the first one.
 pub(crate) fn day_named_in(text: &str, stated: &str) -> Option<NaiveDate> {
     let mut parts = stated.trim().splitn(3, '-');
     let year = parts.next()?.parse().ok()?; // INTENTIONAL: not a date
@@ -129,7 +127,7 @@ pub(crate) fn day_named_in(text: &str, stated: &str) -> Option<NaiveDate> {
             && (day.is_none() || date.day.is_none() || date.day == day)
     });
     let named = named.min_by_key(|date| (date.day.is_none(), date.day))?;
-    day_of(year, month, named.day)
+    day_of(year, month, day.or(named.day))
 }
 
 /// A date as a sentence gives it.

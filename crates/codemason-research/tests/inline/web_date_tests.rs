@@ -181,7 +181,7 @@ fn test_day_named_in_needs_the_day_or_its_month_in_the_text() {
         ("closes 5/6/2027", "2027-06-05", "2027-06-05"),
         ("in December: 31 December", "2026-12-31", "2026-12-31"),
         // The month, and a day of the month.
-        ("closes in December", "2026-12-31", "2026-12-01"),
+        ("closes in December", "2026-12-31", "2026-12-31"),
         ("closes in Dec. 2026", " 2026-12 ", "2026-12-01"),
         ("closes 31 December", "2026-12", "2026-12-31"),
         // Another day, month or year, and no date.

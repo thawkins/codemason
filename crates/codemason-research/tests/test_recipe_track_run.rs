@@ -1515,7 +1515,13 @@ fn stated_ends() -> Vec<(&'static str, Option<Value>, bool)> {
         ("Model Y closes in January.", day("2027-01"), false),
         ("Model Y closes in January.", day("2027-01-31"), false),
         ("Model Y closed in December.", day("2026-12"), true),
-        ("Model Y closed in December.", day("2026-12-31"), true),
+        ("Model Y closed in December.", day("2026-12-31"), false),
+        (
+            "Model Y closes at the end of December 2026.",
+            day("2026-12-31"),
+            false,
+        ),
+        ("Model Y closed early in December.", day("2026-12-05"), true),
         // Without a day to go by: only later dates in the quote are no end.
         (support, None, false),
         (support, day("soon"), false),
