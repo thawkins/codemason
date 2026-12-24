@@ -52,6 +52,7 @@ impl Shell {
         if pane == PaneId::Workflow && !self.windows.contains(pane) {
             // Each window has a keyboard of its own.
             keyboard::give_up(ctx, &mut self.app);
+            workflow_editor::drop_waiting_input(ctx);
             self.workflow_call = Some(keyboard::take);
         }
         self.windows.open(ctx, tear);
@@ -123,6 +124,8 @@ impl Shell {
         self.windows.remove(pane);
         if pane == PaneId::Workflow {
             self.workflow_call = None;
+            // It was typed in the window that is closed now.
+            workflow_editor::drop_waiting_input(ctx);
         }
         if pane.is_left_tab() {
             // As after a click on its tab.

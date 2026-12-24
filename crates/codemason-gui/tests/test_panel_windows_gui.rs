@@ -282,6 +282,44 @@ fn an_unsaved_workflow_survives_both_ways() {
     assert_eq!(description(&rig), start, "{seen:?}");
 }
 
+#[test]
+fn input_that_waits_in_a_closing_window_does_not_reach_the_prompt() {
+    let workflow = PaneId::Workflow;
+    let id = viewport_id(workflow);
+    for text in [Event::Text("x".into()), Event::Paste("x".into())] {
+        let mut rig = rig();
+        rig.open_flow();
+        rig.tear_off(workflow);
+        rig.harness
+            .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
+            .focus();
+        rig.steps(3);
+        rig.type_text("draft");
+        assert!(rig.windows.is_focused(id, STEPS_LABEL));
+
+        // The text waits for the frame after the key, which the window never has.
+        rig.windows.push(id, press(CTRL, Key::Z));
+        rig.windows.push(
+            id,
+            Event::PointerButton {
+                pos: pos2(5.0, 5.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        );
+        rig.windows.push(id, text);
+        rig.close_window(workflow);
+        assert_eq!(rig.windows.open(), []);
+        assert_eq!(rig.app().session.input, "draft");
+
+        // Nor does it come up in the next window of the workflow.
+        rig.tear_off(workflow);
+        rig.close_window(workflow);
+        assert_eq!(rig.app().session.input, "draft");
+    }
+}
+
 /// The description of the open workflow.
 fn description(rig: &Rig) -> String {
     rig.document().workflow().description.clone()
