@@ -25,15 +25,17 @@
 //! after the other.
 //!
 //! **When the time runs out** the screen stays for [`CLOSING_SECS`], inert, and
-//! says so. A click in that moment lands on it and does nothing.
+//! says so. A click in that moment lands on it and does nothing, but Esc and the
+//! close button take it away at once.
 //!
 //! **Stray clicks.** A click that was on its way when the screen came up was not
 //! meant for it, so for half a second the pointer does nothing on it, hiding
 //! included. After a press that takes a row or chip away, the same goes for its
 //! place, where the next one now is.
 //!
-//! **Several lists.** Every id carries the name of the run, so that scroll
-//! position, undo and open menus of one list never show in another.
+//! **Several lists.** Every review gets a number, which every id carries, so that
+//! scroll position, undo and open menus of one list never show in another, nor in
+//! a later check of the same run.
 //!
 //! What has been typed and not added, the properties taken off a list, to offer
 //! them again, and which reviews are hidden, is GUI state
@@ -202,6 +204,8 @@ struct Drafts {
 #[derive(Debug)]
 struct Shown {
     review: PendingReview,
+    /// The review's number, for its ids.
+    number: u64,
     /// The frame time it opened at.
     since: f64,
     /// Where a row or chip went away under the pointer, and the frame time until
@@ -213,6 +217,8 @@ struct Shown {
 #[derive(Debug)]
 struct Closing {
     review: PendingReview,
+    /// The number it was shown under.
+    number: u64,
     text: String,
     /// The frame time at which the screen closes.
     until: f64,
@@ -229,6 +235,10 @@ struct Screen {
     hidden: Vec<String>,
     /// By the name of the review.
     drafts: HashMap<String, Drafts>,
+    /// The number of each review that waits, by its name.
+    numbers: HashMap<String, u64>,
+    /// The number given last.
+    last_number: u64,
     /// The frame time of the last key or button press.
     pressed: f64,
     /// Whether the last frame drew the screen.
@@ -339,9 +349,10 @@ pub fn show_at(ctx: &egui::Context, app: &mut App, now: Instant) -> bool {
     if let Some(closing) = &screen.closing {
         screen.drawn = time < closing.until;
         if screen.drawn {
-            draw_closing(ctx, &palette, closing);
+            screen.drawn = !draw_closing(ctx, &palette, closing);
             ctx.request_repaint_after(Duration::from_secs_f64(closing.until - time));
-        } else {
+        }
+        if !screen.drawn {
             screen.closing = None;
             // The next list waits as after a key press.
             screen.pressed = time;
@@ -383,6 +394,7 @@ impl Screen {
         let waits = |name: &String| reviews.iter().any(|review| review.name == *name);
         self.hidden.retain(waits);
         self.drafts.retain(|name, _| waits(name));
+        self.numbers.retain(|name, _| waits(name));
         if !self.asked.as_ref().is_some_and(waits) {
             self.asked = None;
         }
@@ -409,13 +421,20 @@ impl Screen {
                 shown.review = review.clone();
                 self.shown = Some(shown);
             }
-            None => self.close(shown.review, None, time, now),
+            None => self.close(shown.review, shown.number, None, time, now),
         }
     }
 
     /// Leave `review`, which has ended, on screen for a moment, with `reason`
     /// or else with what its clock says.
-    fn close(&mut self, review: PendingReview, reason: Option<String>, time: f64, now: Instant) {
+    fn close(
+        &mut self,
+        review: PendingReview,
+        number: u64,
+        reason: Option<String>,
+        time: f64,
+        now: Instant,
+    ) {
         // The run's clock and this one need not agree to the second.
         let soon = now + Duration::from_secs(1);
         let ran_out = review.deadline.is_some_and(|deadline| deadline <= soon);
@@ -429,6 +448,7 @@ impl Screen {
         self.shown = None;
         self.closing = Some(Closing {
             review,
+            number,
             text,
             until: time + CLOSING_SECS,
         });
@@ -456,10 +476,18 @@ impl Screen {
             }
             next
         };
-        self.shown = review.map(|review| Shown {
-            review: review.clone(),
-            since: time,
-            gone: None,
+        self.shown = review.map(|review| {
+            let last = &mut self.last_number;
+            let number = *self.numbers.entry(review.name.clone()).or_insert_with(|| {
+                *last += 1;
+                *last
+            });
+            Shown {
+                review: review.clone(),
+                number,
+                since: time,
+                gone: None,
+            }
         });
     }
 }
@@ -503,6 +531,7 @@ fn draw_review(
     let review = shown.review.clone();
     let ready = time - shown.since >= GRACE_SECS;
     let name = review.name.clone();
+    let number = shown.number;
     let others = app
         .research_reviews
         .iter()
@@ -517,7 +546,9 @@ fn draw_review(
         go: false,
     };
     let clock = clock_text(&review, now);
-    let hide = draw(ctx, palette, &review, others, &clock, true, &mut frame);
+    let hide = draw(
+        ctx, palette, &review, number, others, &clock, true, &mut frame,
+    );
     if frame.gone
         && ctx.input(|i| i.pointer.any_released())
         && let Some(place) = ctx.pointer_interact_pos()
@@ -548,7 +579,7 @@ fn draw_review(
         .iter_mut()
         .find(|r| r.name == name && r.plan == review.plan);
     let Some(current) = current else {
-        screen.close(review, None, time, now);
+        screen.close(review, number, None, time, now);
         return;
     };
     if changed {
@@ -579,7 +610,7 @@ fn draw_review(
                 frame.drafts.notice = Some(reason);
                 keep(screen, name, frame.drafts);
             } else {
-                screen.close(review, Some(reason), time, now);
+                screen.close(review, number, Some(reason), time, now);
             }
         }
     }
@@ -604,7 +635,11 @@ fn until_next_second(deadline: Instant, now: Instant) -> Duration {
 }
 
 /// Draw the screen of an ended review, which takes clicks and does nothing.
-fn draw_closing(ctx: &egui::Context, palette: &Palette, closing: &Closing) {
+///
+/// # Returns
+///
+/// Whether the reader closed it, by the close button or Esc.
+fn draw_closing(ctx: &egui::Context, palette: &Palette, closing: &Closing) -> bool {
     let mut frame = Frame {
         plan: closing.review.plan.clone(),
         drafts: Drafts::default(),
@@ -614,18 +649,23 @@ fn draw_closing(ctx: &egui::Context, palette: &Palette, closing: &Closing) {
         go: false,
     };
     let (review, text) = (&closing.review, &closing.text);
-    draw(ctx, palette, review, 0, text, false, &mut frame);
+    let number = closing.number;
+    draw(ctx, palette, review, number, 0, text, false, &mut frame)
 }
 
-/// Draw the screen: a fixed title and footer around a body that scrolls.
+/// Draw the screen: a fixed title and footer around a body that scrolls. The ids
+/// carry `number`.
 ///
 /// # Returns
 ///
-/// Whether the reader asked to hide it.
+/// Whether the reader asked to hide it. A click outside does only while
+/// `enabled`.
+#[allow(clippy::too_many_arguments)]
 fn draw(
     ctx: &egui::Context,
     palette: &Palette,
     review: &PendingReview,
+    number: u64,
     others: usize,
     clock: &str,
     enabled: bool,
@@ -635,11 +675,10 @@ fn draw(
         ResearchKind::Track => TRACK_TITLE,
         ResearchKind::Compare | ResearchKind::Report => COMPARE_TITLE,
     };
-    let name = review.name.as_str();
     let (modal, closed) = material_modal_framed(
         ctx,
         palette,
-        &format!("codemason_research_review_modal {name}"),
+        &format!("codemason_research_review_modal {number}"),
         title,
         WIDTH,
         Headline::CloseLeft(HIDE),
@@ -647,13 +686,13 @@ fn draw(
         |ui, frame| {
             identity(ui, palette, review, others);
             ui.add_enabled_ui(enabled, |ui| {
-                let salt = format!("codemason_research_review_list {name}");
+                let salt = format!("codemason_research_review_list {number}");
                 scrolled(ui, &salt, |ui| {
                     ui.spacing_mut().item_spacing.y = space::XS;
                     match frame.plan.kind {
-                        ResearchKind::Track => tracker(ui, palette, name, frame),
+                        ResearchKind::Track => tracker(ui, palette, number, frame),
                         ResearchKind::Compare | ResearchKind::Report => {
-                            comparison(ui, palette, review, frame);
+                            comparison(ui, palette, review, number, frame);
                         }
                     }
                 });
@@ -661,13 +700,14 @@ fn draw(
         },
         |ui, frame| footer(ui, palette, clock, enabled, frame),
     );
-    modal.should_close() || closed
+    let outside = modal.backdrop_response.clicked();
+    (modal.should_close() && (enabled || !outside)) || closed
 }
 
-/// The id of `widget` on the list of the run `name`.
-fn id_of(name: &str, widget: &str) -> Id {
+/// The id of `widget` on the list of review `number`.
+fn id_of(number: u64, widget: &str) -> Id {
     Id::unique("codemason_research_review")
-        .with(name)
+        .with(number)
         .with(widget)
 }
 
@@ -759,8 +799,13 @@ fn basis(topic: &str, plan: &RecipePlan) -> Option<String> {
 }
 
 /// Draw a comparison's alternatives and properties.
-fn comparison(ui: &mut egui::Ui, palette: &Palette, review: &PendingReview, frame: &mut Frame) {
-    let name = review.name.as_str();
+fn comparison(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    review: &PendingReview,
+    number: u64,
+    frame: &mut Frame,
+) {
     if let Some(text) = basis(&review.topic, &frame.plan) {
         wrapped(ui, palette, &text, false);
     }
@@ -775,7 +820,7 @@ fn comparison(ui: &mut egui::Ui, palette: &Palette, review: &PendingReview, fram
         frame.drafts.notice = None;
         frame.gone = true;
     }
-    add_field(ui, palette, name, frame, List::Alternatives);
+    add_field(ui, palette, number, frame, List::Alternatives);
     also_seen(ui, palette, frame);
 
     let count = frame.plan.properties.len();
@@ -783,19 +828,19 @@ fn comparison(ui: &mut egui::Ui, palette: &Palette, review: &PendingReview, fram
     let properties = &mut frame.plan.properties;
     let busy = &mut frame.busy;
     let removed = rows(ui, "properties", count, |ui, index| {
-        let id = id_of(name, "property").with(index);
+        let id = id_of(number, "property").with(index);
         property(ui, palette, id, &mut properties[index], busy)
     });
     if properties.iter().any(|p| p.better == Better::Judgement) {
         wrapped(ui, palette, JUDGEMENT_MEANS, false);
     }
     remove_property(frame, removed);
-    add_field(ui, palette, name, frame, List::Properties);
+    add_field(ui, palette, number, frame, List::Properties);
     removed_properties(ui, palette, frame);
 }
 
 /// Draw a tracker's item kind and details.
-fn tracker(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame) {
+fn tracker(ui: &mut egui::Ui, palette: &Palette, number: u64, frame: &mut Frame) {
     // Room for the label in the field's border.
     ui.add_space(space::MD);
     let kind = &mut frame.plan.item_kind;
@@ -806,7 +851,7 @@ fn tracker(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame) 
     } else {
         plain
     };
-    let id = id_of(name, "item_kind");
+    let id = id_of(number, "item_kind");
     let hint = "One kind of thing, such as a model release or a job opening";
     if outlined_text_field_limited(
         ui,
@@ -837,7 +882,7 @@ fn tracker(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame) 
         row(ui, palette, &texts, 0.0, |_| {})
     });
     remove_property(frame, removed);
-    add_field(ui, palette, name, frame, List::Details);
+    add_field(ui, palette, number, frame, List::Details);
     removed_properties(ui, palette, frame);
 }
 
@@ -1188,9 +1233,9 @@ fn with_drafts(plan: &RecipePlan, drafts: &Drafts) -> Result<RecipePlan, String>
 
 /// Draw the button that adds to `list`, or once it was pressed the field, which
 /// stays for the next name. Enter adds.
-fn add_field(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame, list: List) {
+fn add_field(ui: &mut egui::Ui, palette: &Palette, number: u64, frame: &mut Frame, list: List) {
     let (add, label) = list.labels();
-    let id = id_of(name, label);
+    let id = id_of(number, label);
     let Some(mut text) = list.draft(&mut frame.drafts).take() else {
         ui.add_space(space::XS);
         if focusable_small_button(ui, palette, add, None).clicked() {
@@ -1251,21 +1296,11 @@ fn add_field(ui: &mut egui::Ui, palette: &Palette, name: &str, frame: &mut Frame
     *list.draft(&mut frame.drafts) = Some(text);
 }
 
-/// Why the run could not work from `plan`, in the words of this screen: the
-/// engine calls an alternative an option.
-fn problem_of(plan: &RecipePlan) -> Option<String> {
-    let problem = plan_problem(plan)?;
-    if plan.kind == ResearchKind::Compare && plan.alternatives.is_empty() {
-        return Some("it has no alternative to compare".to_string());
-    }
-    Some(problem)
-}
-
 /// Draw the footer: the clock over why Continue is disabled or what the last
 /// press had to say, and the buttons.
 fn footer(ui: &mut egui::Ui, palette: &Palette, clock: &str, enabled: bool, frame: &mut Frame) {
     let problem = match with_drafts(&frame.plan, &frame.drafts) {
-        Ok(plan) => problem_of(&plan).map(|why| format!("This list cannot be used: {why}.")),
+        Ok(plan) => plan_problem(&plan).map(|why| format!("This list cannot be used: {why}.")),
         Err(refusal) => Some(refusal),
     };
     ui.add_space(space::MD);

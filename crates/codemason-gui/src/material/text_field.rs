@@ -1204,9 +1204,9 @@ fn field(
     )
 }
 
-/// [`field`] with an optional limit in characters, and placeholder text, drawn in the empty editor while it has the
-/// focus (M3: the label sits in the box while the field is empty and idle, so a
-/// placeholder there would be drawn over it).
+/// [`field`] with an optional limit in characters, and placeholder text, drawn in
+/// the empty editor while it has the focus (M3: the label sits in the box while
+/// the field is empty and idle, so a placeholder there would be drawn over it).
 #[allow(clippy::too_many_arguments)]
 fn field_with_placeholder(
     ui: &mut egui::Ui,

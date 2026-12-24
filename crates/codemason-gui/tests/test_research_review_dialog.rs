@@ -801,6 +801,76 @@ fn test_undo_does_not_reach_into_another_list() {
     assert_eq!(field.value().as_deref().unwrap_or_default(), "");
 }
 
+/// A later check of a run with the same name is a new list: it opens at its
+/// top and undo does not bring back what was typed for the earlier one.
+#[test]
+fn test_a_later_check_of_the_same_run_inherits_nothing() {
+    let mut rig = Rig::sized(SMALL);
+    rig.add("suvs", comparison());
+    rig.click(ADD_ALTERNATIVE);
+    for text in ["Kia", " Niro"] {
+        rig.type_into(NEW_ALTERNATIVE, text);
+        rig.settle();
+    }
+    rig.harness.get_by_label(ADD_PROPERTY).scroll_to_me();
+    rig.settle();
+    let title = rig.rect_of("the topic of suvs");
+    assert!(rig.rect("Ford Puma").top() < title.top(), "it is scrolled");
+    rig.harness.state_mut().research_reviews.clear();
+    rig.harness.run_steps(30);
+    assert!(!rig.shows(COMPARE_TITLE));
+
+    rig.add("suvs", comparison());
+    assert!(rig.rect("Ford Puma").top() > title.bottom(), "at the top");
+    rig.click(ADD_ALTERNATIVE);
+    rig.focus(NEW_ALTERNATIVE);
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    rig.settle();
+    let field = rig.harness.get_by_label(NEW_ALTERNATIVE);
+    assert_eq!(field.value().as_deref().unwrap_or_default(), "");
+}
+
+/// The message that a check has ended goes away at once when asked to.
+#[test]
+fn test_the_closing_message_can_be_closed_at_once() {
+    for by_key in [true, false] {
+        let mut rig = Rig::new(comparison());
+        rig.harness.state_mut().research_reviews.clear();
+        rig.harness.run_steps(2);
+        assert!(rig.says("no longer waits"));
+        if by_key {
+            rig.harness.key_press(Key::Escape);
+        } else {
+            rig.harness.get_by_label(HIDE).click();
+        }
+        rig.harness.run_steps(2);
+        assert!(!rig.shows(COMPARE_TITLE), "by key: {by_key}");
+    }
+}
+
+/// The keyboard in an open menu does not scroll the list behind it.
+#[test]
+fn test_the_keyboard_in_a_menu_does_not_scroll_the_list() {
+    let mut plan = comparison();
+    for n in 0..8 {
+        plan.properties
+            .push(property(&format!("Extra {n}"), Better::Lower, 3));
+    }
+    let mut rig = Rig::sized(SMALL);
+    rig.add("suvs", plan);
+    let menu = better_label("Extra 4");
+    rig.harness.get_by_label(&menu).scroll_to_me();
+    rig.settle();
+    let before = rig.rect(&menu);
+    rig.click(&menu);
+    for _ in 0..3 {
+        rig.key(Key::ArrowDown);
+        rig.harness.run_steps(6);
+        assert_eq!(rig.rect(&menu), before);
+    }
+}
+
 /// A click that was on its way when the screen came up does nothing at all.
 #[test]
 fn test_a_click_in_flight_changes_and_hides_nothing() {

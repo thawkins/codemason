@@ -449,10 +449,17 @@ pub(super) fn scrolled(ui: &mut egui::Ui, id_salt: &str, add: impl FnOnce(&mut e
 }
 
 /// Draw `add`, and when the keyboard has moved to one of its widgets, scroll
-/// that into view. One that the pointer went to is in view already.
+/// that into view. One that the pointer went to is in view already, and one on
+/// another layer, such as an open menu, is not in this list.
 fn follow_focus(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let ctx = ui.ctx().clone();
-    let drawn = |id| ctx.viewport(|v| v.this_pass.widgets.get(id).map(|widget| widget.rect));
+    let layer = ui.layer_id();
+    let drawn = |id| {
+        ctx.viewport(|v| {
+            let widget = v.this_pass.widgets.get(id);
+            widget.filter(|w| w.layer_id == layer).map(|w| w.rect)
+        })
+    };
     let focused = || ctx.memory(egui::Memory::focused);
     // The headline's button is drawn before these widgets, the footer's after.
     let headline = focused().filter(|id| drawn(*id).is_some());
