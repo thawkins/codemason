@@ -48,8 +48,9 @@ pub struct HostedSandbox {
     /// Whether there is a container to stop. False once only a workspace is
     /// left, and for a machine that is shut down.
     pub has_container: bool,
-    /// Whether there is a workspace. A container that has lost its own only runs
-    /// on until the files are gone, so a cleanup removes it.
+    /// Whether a workspace was listed. A container that has lost its own only
+    /// runs on until the files are gone, so a cleanup removes it, but not before
+    /// [`SandboxHost::workspace_exists`] has denied that there is one.
     pub has_workspace: bool,
     /// When the container was made, or without one the workspace. A workspace
     /// can be much older than the container that starts on it.
@@ -84,6 +85,11 @@ pub trait SandboxHost: Send + Sync {
     /// Returns [`LoginRefused`] or [`LoginUnanswered`] when the login failed,
     /// here and below.
     async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>>;
+
+    /// Whether there is a workspace with the name of `sandbox` that is not being
+    /// deleted, whoever made it. It asks for the name, because a list leaves out
+    /// what does not say that it is codemason's.
+    async fn workspace_exists(&self, sandbox: &HostedSandbox) -> anyhow::Result<bool>;
 
     /// Ends the container and keeps the workspace.
     async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError>;

@@ -208,12 +208,16 @@ the pod is deleted on Kubernetes, and the container is shut down on LXC and Prox
 | Open | Removed once it has finished by itself, or if it never ran and is older than `idle_timeout_minutes` | Kept |
 | Archived | Removed | Kept, because an archived session can be restored |
 | Ended | Removed | Marked `ended-at`, then deleted after `keep_workspace_days` |
-| Unknown | Not touched | Kept |
+| Unknown | Not touched, unless it has no workspace | Kept |
 | Another installation's | Never touched | Never touched |
 
 A container without a workspace is what an incomplete delete leaves, and it holds no
 files that last. A pass removes it whatever its session is, open and unknown ones
-included, but never one of another installation. Until then the tool calls of an open
+included, and also when its entry is not configured, but never one of another
+installation. Right before that, and before a person deletes such a container, the
+workspace is looked up by its name. If one is there that is not being deleted, for
+example one restored by hand without its labels, or if the lookup fails, nothing is
+removed and the reason is logged or shown. Until then the tool calls of an open
 session can still run in it, and the files they write are lost with it. The next tool
 call after that starts a new container with a new, empty workspace.
 
@@ -225,10 +229,13 @@ can delete it.
 
 Each sandbox names the backend entry that made it, and that entry's
 `keep_workspace_days` and `idle_timeout_minutes` apply, also when several entries use
-one cluster and namespace. A sandbox whose entry is not configured is left alone.
+one cluster and namespace. A sandbox whose entry is not configured is left alone,
+unless it is a container without a workspace.
 
-A host whose login fails is not asked again for 6 hours, until its entry changes or
-codemason restarts, so that a login program does not open a window every 5 minutes.
+A host that refuses the login is not asked again for 6 hours, until its entry changes
+or codemason restarts, so that a login program does not open a window every 5 minutes.
+A login that gives no answer in time may only be slow, so just the second one in a row
+pauses the host in the same way.
 
 Safety rules:
 
@@ -238,6 +245,8 @@ Safety rules:
 - Deletes name the object's UID, so a new object of the same name survives. 15 and
   16 give the equivalent check.
 - Two processes running the pass together is harmless.
+- A list that is not complete is an error. An object that cannot be read takes its
+  whole sandbox out of the list.
 - If a sandbox host cannot be reached, nothing is lost: the next pass finds the same
   objects. One unreachable sandbox host does not hold up the others.
 

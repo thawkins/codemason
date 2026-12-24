@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use codemason_agent::backend::hosted::inventory::{
-    CleanupLimits, Owner, SandboxUse, list_sandboxes,
+    CleanupLimits, Owner, SandboxRow, SandboxUse, delete_sandbox, list_sandboxes,
 };
-use codemason_agent::backend::hosted::janitor::cleanup_pass;
+use codemason_agent::backend::hosted::janitor::{CleanupReport, cleanup_pass};
 use codemason_agent::backend::hosted::{
     HostedSandbox, Left, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState,
     object_name,
@@ -1565,6 +1565,12 @@ fn keeping(days: u64) -> HashMap<String, CleanupLimits> {
 /// Runs one pass for the sessions of [`storage`], from which `gone` was deleted,
 /// keeping workspaces `days`.
 async fn clean(cluster: &Arc<FakeCluster>, days: u64) -> anyhow::Result<usize> {
+    let report = report(cluster, days).await?;
+    assert_eq!(report.errors, [""; 0]);
+    Ok(report.stopped + report.deleted)
+}
+
+async fn report(cluster: &Arc<FakeCluster>, days: u64) -> anyhow::Result<CleanupReport> {
     let storage = storage();
     storage.create_session("gone", "/work").unwrap();
     storage.delete_session("gone").unwrap();
@@ -1573,9 +1579,7 @@ async fn clean(cluster: &Arc<FakeCluster>, days: u64) -> anyhow::Result<usize> {
         installation: "inst-1",
         limits: &keeping(days),
     };
-    let report = cleanup_pass(&host_of(cluster), &owner, chrono::Utc::now()).await?;
-    assert_eq!(report.errors, [""; 0]);
-    Ok(report.stopped + report.deleted)
+    cleanup_pass(&host_of(cluster), &owner, chrono::Utc::now()).await
 }
 
 fn hours_ago(hours: i64) -> k8s_openapi::apimachinery::pkg::apis::meta::v1::Time {
@@ -1963,4 +1967,68 @@ async fn a_pod_whose_volume_is_gone_can_be_removed_and_replaced() {
     let rest = hosted(&cluster, "one").await.unwrap();
     host_of(&cluster).delete(&rest).await.unwrap();
     assert_eq!(hosted(&cluster, "one").await, None);
+}
+
+/// Such as one restored by hand. The session works in it, so its pod must stay.
+#[tokio::test]
+async fn a_volume_that_cannot_be_read_keeps_its_pod() {
+    for session in ["one", "gone", "unheard-of"] {
+        let cluster = Arc::new(FakeCluster::default());
+        let spec = sandbox_spec("inst-1", session);
+        let mut claim = volume(&spec);
+        claim.metadata.annotations = None;
+        cluster.create_volume(&claim).await.unwrap();
+        cluster.create_pod(&pod(&spec)).await.unwrap();
+        assert_eq!(host_of(&cluster).list().await.unwrap(), [], "{session}");
+        assert_eq!(clean(&cluster, 0).await.unwrap(), 0, "{session}");
+        assert!(cluster.pod(&pod_name(session)).await.unwrap().is_some());
+    }
+}
+
+/// The list cannot show it, so it is asked for by name before a pod is removed.
+#[tokio::test]
+async fn a_volume_that_is_not_listed_keeps_its_pod() {
+    for session in ["one", "gone", "unheard-of"] {
+        let cluster = Arc::new(FakeCluster::default());
+        let spec = sandbox_spec("inst-1", session);
+        let mut claim = volume(&spec);
+        claim.metadata.labels = None;
+        cluster.create_volume(&claim).await.unwrap();
+        cluster.create_pod(&pod(&spec)).await.unwrap();
+        let name = pod_name(session);
+        let report = report(&cluster, 0).await.unwrap();
+        assert_eq!((report.stopped, report.deleted), (0, 0), "{session}");
+        let expected = format!("{name}: a workspace of this name is still there");
+        assert!(report.errors[0].starts_with(&expected), "{report:?}");
+
+        // A person's delete asks as well.
+        let row = SandboxRow {
+            sandbox: hosted(&cluster, session).await.unwrap(),
+            usage: SandboxUse::Open,
+        };
+        let refused = delete_sandbox(&host_of(&cluster), &row).await.unwrap_err();
+        assert_eq!(refused.left, Left::Unchanged);
+        assert!(cluster.pod(&name).await.unwrap().is_some(), "{session}");
+    }
+}
+
+#[tokio::test]
+async fn a_pod_stays_when_its_volume_cannot_be_looked_up() {
+    let cluster = Arc::new(FakeCluster::default());
+    let pod = pod(&sandbox_spec("inst-1", "one"));
+    cluster.create_pod(&pod).await.unwrap();
+    cluster.fail("volume", ClusterError::Unclear("HTTP 500".to_string()));
+    let failed = report(&cluster, 0).await.unwrap();
+    assert_eq!((failed.stopped, failed.errors.len()), (0, 1), "{failed:?}");
+    assert!(failed.errors[0].contains("HTTP 500"), "{failed:?}");
+    let row = SandboxRow {
+        sandbox: hosted(&cluster, "one").await.unwrap(),
+        usage: SandboxUse::Open,
+    };
+    let refused = delete_sandbox(&host_of(&cluster), &row).await.unwrap_err();
+    assert_eq!(refused.left, Left::Unchanged);
+    assert!(hosted(&cluster, "one").await.is_some(), "it stays");
+
+    cluster.recover("volume");
+    assert_eq!(clean(&cluster, 0).await.unwrap(), 1, "it is surely alone");
 }

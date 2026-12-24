@@ -396,7 +396,13 @@ impl KubeCluster {
             + Debug,
     {
         let params = ListParams::default().labels(selector);
-        Ok(request(self.api::<K>().list(&params)).await?.items)
+        let list = request(self.api::<K>().list(&params)).await?;
+        // What is missing would be taken for gone.
+        if list.metadata.continue_.is_some_and(|more| !more.is_empty()) {
+            let problem = "its list is not complete".to_string();
+            return Err(ClusterError::Unclear(problem));
+        }
+        Ok(list.items)
     }
 
     async fn delete<K>(

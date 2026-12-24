@@ -179,6 +179,11 @@ impl SandboxHost for KubernetesHost {
         joined(pods, volumes)
     }
 
+    async fn workspace_exists(&self, sandbox: &HostedSandbox) -> anyhow::Result<bool> {
+        let volume = self.checked(self.cluster.volume(&sandbox.name).await)?;
+        Ok(volume.is_some_and(|volume| volume.metadata.deletion_timestamp.is_none()))
+    }
+
     async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         let guard = serde_json::from_str(&sandbox.guard).map_err(ChangeError::unchanged)?;
         self.delete_pod(&sandbox.name, &guard).await
@@ -230,15 +235,12 @@ struct Key {
     backend: Option<String>,
 }
 
-/// Whose sandbox an object is; `None`, and logged, when it does not say.
+/// Whose sandbox an object is; `None` when it does not say.
 fn key(metadata: &ObjectMeta) -> Option<Key> {
     let name = metadata.name.clone()?;
     let value = |map: &Option<BTreeMap<String, String>>, key: &str| map.as_ref()?.get(key).cloned();
     let id = |key| value(&metadata.annotations, key).filter(|id| !id.trim().is_empty());
-    let Some(session) = id(SESSION_ANNOTATION) else {
-        tracing::debug!(object = %name, "names no session; left alone");
-        return None;
-    };
+    let session = id(SESSION_ANNOTATION)?;
     let installation = value(&metadata.labels, INSTALLATION_LABEL).unwrap_or_default();
     Some(Key {
         name,
@@ -257,32 +259,24 @@ struct Parts {
 }
 
 /// The sandboxes that `pods` and `volumes` make up. An object that is being
-/// deleted counts as gone, and one that cannot be read takes its whole sandbox
-/// out of the list, so that nothing touches it.
+/// deleted counts as gone. One that cannot be read, or names no session, takes
+/// whatever has its name out of the list, so that nothing touches it.
 fn joined(
     pods: Vec<Pod>,
     volumes: Vec<PersistentVolumeClaim>,
 ) -> anyhow::Result<Vec<HostedSandbox>> {
     let mut found = BTreeMap::<Key, Parts>::new();
-    let mut unreadable = BTreeSet::<Key>::new();
+    let mut unreadable = BTreeSet::<String>::new();
     for pod in pods {
-        let Some(key) = key(&pod.metadata) else {
-            continue;
-        };
         if pod.metadata.deletion_timestamp.is_some() {
             continue;
         }
-        match pod.metadata.uid.clone() {
-            Some(uid) => found.entry(key).or_default().pod = Some((uid, pod)),
-            None => {
-                unreadable.insert(key);
-            }
+        match (key(&pod.metadata), pod.metadata.uid.clone()) {
+            (Some(key), Some(uid)) => found.entry(key).or_default().pod = Some((uid, pod)),
+            (None, _) | (_, None) => unreadable.extend(pod.metadata.name),
         }
     }
     for volume in volumes {
-        let Some(key) = key(&volume.metadata) else {
-            continue;
-        };
         if volume.metadata.deletion_timestamp.is_some() {
             continue;
         }
@@ -299,21 +293,19 @@ fn joined(
             volume.metadata.uid.clone(),
             volume.metadata.resource_version.clone(),
         );
-        match (ids, ended_at) {
-            ((Some(uid), Some(version)), Ok(ended_at)) => {
+        match (key(&volume.metadata), ids, ended_at) {
+            (Some(key), (Some(uid), Some(version)), Ok(ended_at)) => {
                 let parts = found.entry(key).or_default();
                 parts.volume = Some((VolumeGuard { uid, version }, volume));
                 parts.ended_at = ended_at;
             }
-            (_, Ok(_) | Err(_)) => {
-                unreadable.insert(key);
-            }
+            (Some(_) | None, _, Ok(_) | Err(_)) => unreadable.extend(volume.metadata.name),
         }
     }
-    for key in &unreadable {
-        tracing::warn!(object = %key.name, "a sandbox cannot be read; left alone");
-        found.remove(key);
+    for name in &unreadable {
+        tracing::warn!(object = %name, "cannot be read as a sandbox; left alone");
     }
+    found.retain(|key, _| !unreadable.contains(&key.name));
     found
         .into_iter()
         .map(|(key, parts)| sandbox(key, parts))

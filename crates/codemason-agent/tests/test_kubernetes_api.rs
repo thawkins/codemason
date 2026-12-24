@@ -807,6 +807,27 @@ async fn an_unclear_answer_to_a_create_is_no_refusal() {
     }
 }
 
+/// What is missing from a list would be taken for gone.
+#[tokio::test]
+async fn a_list_that_is_not_complete_is_an_error() {
+    for (metadata, complete) in [
+        (json!({"continue": "more", "remainingItemCount": 3}), false),
+        (json!({"continue": ""}), true),
+        (json!({}), true),
+    ] {
+        let server = MockServer::start().await;
+        let list = json!({"kind": "List", "apiVersion": "v1", "metadata": metadata, "items": []});
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(list))
+            .mount(&server)
+            .await;
+        let cluster = client(&server.uri()).await;
+        let (pods, volumes) = (cluster.pods("").await, cluster.volumes("").await);
+        assert_eq!(pods.is_ok(), complete, "{metadata}: {pods:?}");
+        assert_eq!(volumes.is_ok(), complete, "{metadata}: {volumes:?}");
+    }
+}
+
 /// Neither says anything about the pod, so a wait for it goes on.
 #[tokio::test]
 async fn a_look_without_a_pod_in_it_is_no_missing_pod() {

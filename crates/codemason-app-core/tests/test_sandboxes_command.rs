@@ -119,6 +119,11 @@ impl SandboxHost for Host {
         }
     }
 
+    async fn workspace_exists(&self, sandbox: &HostedSandbox) -> anyhow::Result<bool> {
+        let mut all = self.sandboxes.lock().clone().into_iter();
+        Ok(all.any(|one| one.name == sandbox.name && one.has_workspace))
+    }
+
     async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         self.change("stop", sandbox)?;
         for one in self.sandboxes.lock().iter_mut() {
@@ -799,7 +804,9 @@ async fn a_delete_in_part_is_told_as_a_loss() {
                     another delete removes it.";
     assert_eq!(notice, expected);
     let note = row(&app, DELETED).note(Utc::now()).unwrap();
-    assert!(note.starts_with("Its workspace is deleted"), "{note}");
+    let expected =
+        "Its workspace was not found; if it is gone, the next cleanup removes the container";
+    assert_eq!(note, expected);
     app.close_sandbox_panel();
 
     let text = answer(&mut app, "/sandboxes cleanup --yes").await;
@@ -975,6 +982,65 @@ async fn busy_marks_are_looked_up_again_after_a_failure() {
     })
     .await;
     drop(other);
+}
+
+/// What was logged.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The panel may stay open for hours with a database that cannot be read.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_failed_lookup_of_busy_sessions_is_logged_once() {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logged = tracing::subscriber::set_default(subscriber);
+    let warnings = || {
+        let log = String::from_utf8(log.0.lock().clone()).unwrap();
+        log.matches("cannot tell which sandboxes are in use")
+            .count()
+    };
+    let storage = storage();
+    let host = all(&storage);
+    let Setup {
+        mut app,
+        storage,
+        _env,
+    } = setup(storage, &host);
+    opened(&mut app).await;
+    let rename = |from: &str, to: &str| {
+        let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+        storage.conn_lock_for_test().unwrap().execute_batch(&sql)
+    };
+    for (round, session) in [(1, OPEN), (2, ARCHIVED)] {
+        until(&mut app, "no lookup", |app| !app.has_pending_work()).await;
+        rename("sessions", "hidden").unwrap();
+        let turn = Working::begin(session);
+        // Long enough for a second lookup, 3 s after the first.
+        let begun = std::time::Instant::now();
+        while begun.elapsed() < Duration::from_secs(4) {
+            app.poll_sandbox_result();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(warnings(), round, "once until it works again");
+        rename("hidden", "sessions").unwrap();
+        until(&mut app, "the mark", |app| row(app, session).busy).await;
+        drop(turn);
+    }
 }
 
 // ---------------------------------------------------------------------------

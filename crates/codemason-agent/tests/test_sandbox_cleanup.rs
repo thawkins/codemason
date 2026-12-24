@@ -168,6 +168,11 @@ impl SandboxHost for Recorder {
         }
     }
 
+    async fn workspace_exists(&self, sandbox: &HostedSandbox) -> anyhow::Result<bool> {
+        let mut all = self.sandboxes.lock().clone().into_iter();
+        Ok(all.any(|one| one.name == sandbox.name && one.has_workspace))
+    }
+
     async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         self.change("stop", sandbox, |all, at| {
             all[at].has_container = false;

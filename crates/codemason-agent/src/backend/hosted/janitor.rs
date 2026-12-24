@@ -12,7 +12,8 @@
 //! because the host refuses a change to an object that is no longer as listed.
 //!
 //! A container that has lost its workspace holds nothing to keep, so it is
-//! removed without these questions.
+//! removed without these questions, but only when the host, asked for the
+//! workspace by name, says that there is none.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -28,7 +29,8 @@ use tokio::time::Instant;
 
 use super::inventory::{
     CleanupLimits, HostedBackend, Owner, SandboxRow, SandboxUse, cleanup_limits, delete_sandbox,
-    hosted_backends, later, list_sandboxes, still_used_as_listed, stop_sandbox,
+    hosted_backends, later, list_sandboxes, remove_lone_container, still_used_as_listed,
+    stop_sandbox,
 };
 use super::{
     Left, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState, connect_host,
@@ -80,6 +82,8 @@ pub struct CleanupReport {
 enum Chore {
     /// Remove all of it.
     Delete,
+    /// Remove its container, which has lost its workspace.
+    RemoveLone,
     /// Remove its container, if `stop`, and see to its mark.
     Tidy { stop: bool, mark: Mark },
 }
@@ -103,10 +107,7 @@ impl Chore {
         if ours && sandbox.has_container && !sandbox.has_workspace {
             // What is left of a delete. It holds no files that last, so neither
             // its session nor a limit has a say.
-            return Some(Self::Tidy {
-                stop: true,
-                mark: Mark::Keep,
-            });
+            return Some(Self::RemoveLone);
         }
         let limits = owner.limits_of(sandbox)?;
         // The days count from the later end if the session ends again.
@@ -207,6 +208,10 @@ async fn carry_out(
                 }
                 errors.push(error.into_error());
             }
+        },
+        Chore::RemoveLone => match remove_lone_container(host, row).await {
+            Ok(()) => report.stopped += 1,
+            Err(error) => errors.push(error.into_error()),
         },
         Chore::Tidy { stop, mark } => {
             if stop {

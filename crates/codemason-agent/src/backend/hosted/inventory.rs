@@ -180,6 +180,37 @@ pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> Result<()
     host.stop(&row.sandbox).await
 }
 
+/// Removes the container of `row`, for which no workspace was listed.
+///
+/// # Errors
+///
+/// Returns an error, and removes nothing, for a sandbox of another installation
+/// and unless the host denies that there is a workspace; also when the host fails.
+pub async fn remove_lone_container(
+    host: &dyn SandboxHost,
+    row: &SandboxRow,
+) -> Result<(), ChangeError> {
+    refuse_others(row)?;
+    refuse_workspace(host, &row.sandbox).await?;
+    host.stop(&row.sandbox).await
+}
+
+/// Fails unless the workspace of `sandbox` is surely gone.
+async fn refuse_workspace(
+    host: &dyn SandboxHost,
+    sandbox: &HostedSandbox,
+) -> Result<(), ChangeError> {
+    let cause = match host.workspace_exists(sandbox).await {
+        Ok(false) => return Ok(()),
+        Ok(true) => anyhow::anyhow!(
+            "a workspace of this name is still there, but codemason cannot read it as its own; \
+             nothing was removed"
+        ),
+        Err(error) => error.context("cannot tell whether its workspace is gone"),
+    };
+    Err(ChangeError::unchanged(cause))
+}
+
 /// Removes the container and the workspace of `row`.
 ///
 /// # Errors
@@ -190,6 +221,9 @@ pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> Result<()
 pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> Result<(), ChangeError> {
     refuse_others(row)?;
     let sandbox = &row.sandbox;
+    if !sandbox.has_workspace {
+        refuse_workspace(host, sandbox).await?;
+    }
     let deleted = host.delete(sandbox).await;
     let container_left = matches!(&deleted, Err(error) if error.left == Left::Container);
     if deleted.is_ok() || container_left {
@@ -198,7 +232,7 @@ pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> Result<
             session_id = %sandbox.session_id,
             host = %host.target(),
             container_left,
-            "deleted the workspace of a sandbox"
+            "deleted a sandbox"
         );
     }
     deleted

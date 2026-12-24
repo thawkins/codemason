@@ -164,7 +164,8 @@ impl SandboxPanelRow {
             return Some(reason.to_string());
         }
         if self.row.sandbox.has_container && !self.row.sandbox.has_workspace {
-            let note = "Its workspace is deleted, and the next cleanup removes the container";
+            let note = "Its workspace was not found; if it is gone, the next cleanup removes the \
+                        container";
             return Some(note.to_string());
         }
         match self.row.usage {
@@ -308,6 +309,8 @@ pub struct SandboxJobs {
     working: Option<Vec<String>>,
     /// Whether they are being looked up.
     looking: bool,
+    /// Whether the last lookup failed, which is logged once.
+    blind: bool,
     /// Replaces the configured hosts in tests.
     hosts: Option<Arc<dyn HostSource>>,
 }
@@ -636,12 +639,15 @@ impl App {
         };
         jobs.working = Some(working);
         jobs.looking = true;
+        let blind = jobs.blind;
         let inbox = Arc::clone(&jobs.inbox);
         let storage = Arc::clone(&self.storage);
         runtime.spawn(async move {
             let roots = jobs::working_roots(&storage).await;
             if let Err(error) = &roots {
-                tracing::warn!("cannot tell which sandboxes are in use: {error:#}");
+                if !blind {
+                    tracing::warn!("cannot tell which sandboxes are in use: {error:#}");
+                }
                 tokio::time::sleep(LOOK_AGAIN).await;
             }
             lock(&inbox).push(Message::Busy(roots));
@@ -650,6 +656,7 @@ impl App {
 
     fn mark_busy_sandboxes(&mut self, roots: anyhow::Result<BTreeSet<String>>) {
         self.sandbox_jobs.looking = false;
+        self.sandbox_jobs.blind = roots.is_err();
         let Ok(roots) = roots else {
             // The marks may be wrong, so look again. An action does so itself.
             self.sandbox_jobs.working = None;
