@@ -55,6 +55,7 @@ pub mod material;
 pub mod metrics;
 pub mod page;
 pub mod palette;
+pub mod panel_windows;
 pub mod panels;
 pub mod platform;
 pub mod ribbon;

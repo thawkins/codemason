@@ -7,14 +7,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::message::Message;
+use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::theme_tokens::ThemeCatalog;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::context_menu;
 use codemason_gui::dock_tabs;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::label_selection;
+use codemason_gui::palette::Palette;
 use codemason_gui::panels::keyboard_owner;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::panels::workflow_tab::{keyboard, workflow_tab_ui};
 use egui::{ViewportBuilder, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -466,4 +470,84 @@ fn a_selection_in_each_window_counts_for_its_own() {
     rig.harness.run();
     assert!(rig.windows.has_label(other_window(), HAS_SELECTION));
     assert_eq!(rig.cut_and_copy_reach_app(), (true, true));
+}
+
+/// The Workflow tab in the main window and in the other one, which is drawn first.
+struct TwoTabs {
+    app: App,
+    palette: Palette,
+    /// Whether the other window is open.
+    is_open: bool,
+    /// Whether the main window shows the tab, and not what covers it.
+    is_in_main: bool,
+    /// What the main window does in its next frame.
+    call: Option<fn(&egui::Context, &mut App)>,
+    /// What had the focus at the end of the frame of each window.
+    main_focus: Option<egui::Id>,
+    other_focus: Option<egui::Id>,
+}
+
+#[test]
+fn the_keyboard_of_the_workflow_belongs_to_one_window() {
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, state: &mut TwoTabs| {
+            let ctx = ui.ctx().clone();
+            if let Some(call) = state.call.take() {
+                call(&ctx, &mut state.app);
+            }
+            if state.is_open {
+                show_other_window(&ctx, |ui| {
+                    workflow_tab_ui(ui, &mut state.app, &state.palette);
+                    keyboard::hold(ui, &state.app);
+                    state.other_focus = ui.memory(|m| m.focused());
+                });
+            }
+            if state.is_in_main {
+                workflow_tab_ui(ui, &mut state.app, &state.palette);
+            }
+            keyboard::hold(ui, &state.app);
+            state.main_focus = ui.memory(|m| m.focused());
+        },
+        TwoTabs {
+            app: support::make_app(),
+            palette: Palette::from_tokens(
+                &ThemeCatalog::builtin()
+                    .get("document-light")
+                    .expect("built-in"),
+            ),
+            is_open: false,
+            is_in_main: true,
+            call: None,
+            main_focus: None,
+            other_focus: None,
+        },
+    );
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.state_mut().is_open = true;
+    harness.run_steps(5);
+    assert_eq!(windows.open(), [other_window()]);
+    let focus = |harness: &Harness<'_, TwoTabs>| {
+        let state = harness.state();
+        (state.main_focus, state.other_focus)
+    };
+    assert_eq!(focus(&harness), (None, None));
+
+    // The tab of the window that asks gets the keyboard, and keeps it.
+    harness.state_mut().call = Some(keyboard::request);
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
+    let tab = focus(&harness).0;
+    assert!(tab.is_some());
+
+    // What is held back in the one window is not held back in the other.
+    harness.state_mut().is_in_main = false;
+    harness.state_mut().call = Some(|ctx, app| keyboard::give_up_unless_typing(ctx, app, true));
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
+    let held = focus(&harness).0;
+    assert!(held.is_some() && held != tab, "{held:?}");
 }

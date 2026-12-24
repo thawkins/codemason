@@ -184,6 +184,26 @@ impl PaneId {
         )
     }
 
+    /// Whether the pane can be shown in a window of its own
+    /// ([`crate::panel_windows`]).
+    ///
+    /// # Returns
+    ///
+    /// `true` for the workflow, the diff and the fixed tabs of the left column.
+    #[must_use]
+    pub const fn can_tear_off(self) -> bool {
+        match self {
+            Self::Workflow
+            | Self::Diff
+            | Self::Context
+            | Self::Autofix
+            | Self::Log
+            | Self::Tasks
+            | Self::Memory => true,
+            Self::Messages | Self::Prompt | Self::Sessions | Self::Queue => false,
+        }
+    }
+
     /// The fixed tabs of the left column, after the sessions sidebar, in tab
     /// order.
     pub const LEFT_TABS: [Self; 5] = [
@@ -275,6 +295,32 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
         | PaneId::Diff
         | PaneId::Workflow => false,
     }
+}
+
+/// Set `pane`'s `show_*` flag, and nothing else: app-core's own toggles also
+/// turn the other panels off and drop selections.
+///
+/// # Arguments
+///
+/// * `app` - the App whose panel flag is set.
+/// * `pane` - the fixed tab in question; any other pane has no such flag, and
+///   nothing happens.
+/// * `shown` - the new value.
+pub fn set_flag(app: &mut App, pane: PaneId, shown: bool) {
+    let flag = match pane {
+        PaneId::Context => &mut app.show_context_panel,
+        PaneId::Autofix => &mut app.show_autofix_panel,
+        PaneId::Log => &mut app.show_log,
+        PaneId::Tasks => &mut app.show_tasks_panel,
+        PaneId::Memory => &mut app.show_memory,
+        PaneId::Messages
+        | PaneId::Prompt
+        | PaneId::Sessions
+        | PaneId::Queue
+        | PaneId::Diff
+        | PaneId::Workflow => return,
+    };
+    *flag = shown;
 }
 
 /// Hide `pane` through app-core, as when the user closes it from the
@@ -528,6 +574,30 @@ pub fn pin_left_tabs(
     layout: &mut Layout<PaneId>,
     hidden: &mut HiddenPanes,
 ) -> Result<bool, DockError> {
+    pin_left_tabs_except(layout, hidden, |_| false)
+}
+
+/// [`pin_left_tabs`] without the panes that have a window of their own: they
+/// stay out of the layout, and their places are kept.
+///
+/// # Arguments
+///
+/// * `layout` - the layout to change.
+/// * `hidden` - the remembered locations of hidden panes.
+/// * `is_away` - whether a pane has a window of its own.
+///
+/// # Returns
+///
+/// Whether the layout changed.
+///
+/// # Errors
+///
+/// Returns the [`DockError`] craft-ui reports for the first move.
+pub fn pin_left_tabs_except(
+    layout: &mut Layout<PaneId>,
+    hidden: &mut HiddenPanes,
+    is_away: impl Fn(PaneId) -> bool,
+) -> Result<bool, DockError> {
     if !layout.contains(&PaneId::Sessions) {
         return Ok(false);
     }
@@ -542,6 +612,9 @@ pub fn pin_left_tabs(
     // group ends up in `LEFT_TABS` order whatever order they arrive in.
     let mut after = PaneId::Sessions;
     for pane in PaneId::LEFT_TABS {
+        if is_away(pane) {
+            continue;
+        }
         hidden.remove(&pane);
         let next = match layout.location(&after).map(|at| at.placement) {
             Ok(Placement::Tab { before }) => before,
@@ -719,6 +792,45 @@ pub fn toggle_pane(
         }
     }
     open_default(layout, pane)
+}
+
+/// The layout and the hidden places as they are once `away`, panes in windows of
+/// their own, are back. The windows are not opened again after a restart, so this
+/// is what is saved. What is in front of a tab group stays there.
+///
+/// # Arguments
+///
+/// * `layout` - the layout without the panes.
+/// * `hidden` - the remembered locations, also of those panes.
+/// * `away` - the panes, in the order in which they left the layout.
+///
+/// # Returns
+///
+/// The layout and the hidden places with them. A pane that cannot be put back is
+/// left out, and is shown at its default place later.
+#[must_use]
+pub fn with_panes_back(
+    layout: &Layout<PaneId>,
+    hidden: &HiddenPanes,
+    away: &[PaneId],
+) -> (Layout<PaneId>, HiddenPanes) {
+    let (mut layout, mut hidden) = (layout.clone(), hidden.clone());
+    let is_front = |pane: &PaneId| layout.panel_state(pane) == PanelState::Front;
+    let front: Vec<PaneId> = PaneId::ALL.into_iter().filter(is_front).collect();
+    // The last one first, as its place can be described by one that left before.
+    for pane in away.iter().rev() {
+        if !layout.contains(pane)
+            && let Err(err) = toggle_pane(&mut layout, &mut hidden, *pane)
+        {
+            tracing::warn!(?pane, %err, "tab not put back");
+        }
+    }
+    for pane in front {
+        if let Err(err) = bring_to_front(&mut layout, pane) {
+            tracing::warn!(?pane, %err, "tab not kept in front");
+        }
+    }
+    (layout, hidden)
 }
 
 /// Whether the place `location` describes is still in `layout`: its

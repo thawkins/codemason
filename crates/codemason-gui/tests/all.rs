@@ -214,6 +214,8 @@ mod test_overlays;
 mod test_palette;
 #[path = "test_panel_cards.rs"]
 mod test_panel_cards;
+#[path = "test_panel_windows_gui.rs"]
+mod test_panel_windows_gui;
 #[path = "test_panels.rs"]
 mod test_panels;
 #[path = "test_plan_widget.rs"]

@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use egui::accesskit::Role;
 use egui::mutex::Mutex;
 use egui::{Event, OrderedViewportIdMap, RawInput, ViewportCommand, ViewportId, ViewportInfo};
 use egui_kittest::Node;
@@ -49,10 +50,13 @@ struct Window {
     drawn: Option<Drawn>,
 }
 
-/// The accessibility tree of a window's last frame.
+/// What a window's last frame gave.
 struct Drawn {
+    /// Its accessibility tree.
     tree: Tree,
     pixels_per_point: f32,
+    /// How long the window can wait for its next frame.
+    repaint_delay: std::time::Duration,
 }
 
 impl Window {
@@ -155,6 +159,40 @@ impl FakeWindows {
         })
     }
 
+    /// Whether the one node with `label` in window `id` has that window's
+    /// keyboard focus.
+    #[track_caller]
+    pub fn is_focused(&self, id: ViewportId, label: &str) -> bool {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            window.root(&queue).get_by_label(label).is_focused()
+        })
+    }
+
+    /// The rectangle of the one node with this role and label in window `id`.
+    #[track_caller]
+    pub fn rect(&self, id: ViewportId, role: Role, label: &str) -> egui::Rect {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            window
+                .root(&queue)
+                .get_by_role_and_label(role, label)
+                .rect()
+        })
+    }
+
+    /// How long window `id` can wait for its next frame, as its last one said.
+    #[track_caller]
+    pub fn repaint_delay(&self, id: ViewportId) -> std::time::Duration {
+        self.with(id, |window| {
+            window
+                .drawn
+                .as_ref()
+                .expect("the window was drawn")
+                .repaint_delay
+        })
+    }
+
     /// Press the close button of window `id`: its next input has
     /// [`egui::ViewportEvent::Close`].
     #[track_caller]
@@ -211,8 +249,8 @@ fn draw(windows: &Mutex<Windows>, ctx: &egui::Context, mut viewport: egui::Immed
 
     // An immediate viewport is only drawn with its parent, so eframe paints the
     // parent when the viewport asks for a frame.
-    let wants_frame = |id| output.viewport_output[&id].repaint_delay.is_zero();
-    if wants_frame(ids.this) {
+    let repaint_delay = output.viewport_output[&ids.this].repaint_delay;
+    if repaint_delay.is_zero() {
         ctx.request_repaint_of(ids.parent);
     }
 
@@ -225,11 +263,13 @@ fn draw(windows: &Mutex<Windows>, ctx: &egui::Context, mut viewport: egui::Immed
         Some(drawn) => {
             drawn.tree.update(update);
             drawn.pixels_per_point = output.pixels_per_point;
+            drawn.repaint_delay = repaint_delay;
         }
         None => {
             window.drawn = Some(Drawn {
                 tree: Tree::new(update),
                 pixels_per_point: output.pixels_per_point,
+                repaint_delay,
             });
         }
     }

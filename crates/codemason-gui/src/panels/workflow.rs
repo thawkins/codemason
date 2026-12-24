@@ -143,15 +143,16 @@ struct Reveal {
     pass: u64,
 }
 
-/// The egui memory slot of the [`Reveal`].
-fn reveal_slot() -> Id {
-    Id::unique("codemason_workflow_reveal")
+/// The egui memory slot of the [`Reveal`]. Each window has one of its own, as it
+/// has its own count of passes.
+fn reveal_slot(ctx: &egui::Context) -> Id {
+    Id::unique(("codemason_workflow_reveal", ctx.viewport_id()))
 }
 
 /// The egui memory slot of the rectangle that [`SHOW_APPROVAL`] had when the pointer
-/// pressed it, for as long as the pointer stays in it.
-fn pressed_show_slot() -> Id {
-    Id::unique("codemason_workflow_pressed_show")
+/// pressed it, for as long as the pointer stays in it. It is a place in one window.
+fn pressed_show_slot(ctx: &egui::Context) -> Id {
+    Id::unique(("codemason_workflow_pressed_show", ctx.viewport_id()))
 }
 
 /// Whether the pointer was in `rect` in all of `events`. A pointer that is gone has
@@ -185,7 +186,8 @@ fn note_pressed_show(ctx: &egui::Context, mut rect: egui::Rect) {
         // egui also takes a click just beside a button.
         rect.extend_with(at);
         if stays_in(rect, &events[index..]) {
-            ctx.data_mut(|d| d.insert_temp(pressed_show_slot(), rect));
+            let slot = pressed_show_slot(ctx);
+            ctx.data_mut(|d| d.insert_temp(slot, rect));
         }
     }
 }
@@ -195,13 +197,14 @@ fn note_pressed_show(ctx: &egui::Context, mut rect: egui::Rect) {
 ///
 /// Until then a click does not approve or reject: the scroll after the press can
 /// have brought that button under the pointer, and the person can mean `Show`. Call
-/// it in every frame, before the pane is drawn, also when it is hidden.
+/// it in every frame of the window that shows the pane, before the pane is drawn,
+/// also when it is hidden.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
 pub fn follow_pointer(ctx: &egui::Context) {
-    let slot = pressed_show_slot();
+    let slot = pressed_show_slot(ctx);
     let Some(rect) = ctx.data(|d| d.get_temp::<egui::Rect>(slot)) else {
         return;
     };
@@ -295,7 +298,8 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     step: step.clone(),
                     pass: ui.ctx().cumulative_pass_nr(),
                 };
-                ui.data_mut(|d| d.insert_temp(reveal_slot(), reveal));
+                let slot = reveal_slot(ui.ctx());
+                ui.data_mut(|d| d.insert_temp(slot, reveal));
             }
             app.workflow_pane.select_step(Some(step));
         }
@@ -318,7 +322,8 @@ fn pane_body(
     request: &mut Option<Request>,
 ) {
     // Taken in any case, so that it never scrolls to something drawn later.
-    let reveal = ui.data_mut(|d| d.remove_temp::<Reveal>(reveal_slot()));
+    let slot = reveal_slot(ui.ctx());
+    let reveal = ui.data_mut(|d| d.remove_temp::<Reveal>(slot));
     if !pane.runs.is_empty() || pane.run.is_some() {
         run_picker(ui, pane, palette, request);
     }
@@ -876,7 +881,7 @@ fn decision(
             // which scrolls these buttons under the pointer.
             return;
         }
-        let slot = pressed_show_slot();
+        let slot = pressed_show_slot(ui.ctx());
         let is_at_show = ui.data(|d| d.get_temp::<egui::Rect>(slot)).is_some();
         // A key decides wherever the pointer is.
         let is_pressed = |button: &Response| {
