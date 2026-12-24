@@ -516,73 +516,10 @@ async fn team_create_seed_only_seeds_an_existing_team() {
 // session/cache.rs: SystemPromptCache component coverage
 // ===========================================================================
 
-use codemason_agent::agent::AgentInfo;
 use codemason_agent::session::cache::SystemPromptCache;
 use codemason_agent::tool::ToolRegistry;
 use codemason_agent::tool::plan::PlanEnterTool;
 use serial_test::serial;
-
-#[test]
-#[serial]
-fn cached_validity_get_set_and_invalidate() {
-    use codemason_agent::session::cache::{Cached, current_cache_version};
-    let mut cached: Cached<u32> = Cached::new();
-    assert!(!cached.is_valid(current_cache_version()));
-    assert!(cached.get(current_cache_version()).is_none());
-    cached.set(7);
-    assert!(cached.is_valid(current_cache_version()));
-    assert_eq!(cached.get(current_cache_version()), Some(7));
-    cached.invalidate();
-    assert!(cached.get(current_cache_version()).is_none());
-}
-
-#[test]
-#[serial]
-fn agent_prompt_cache_hits_misses_and_none() {
-    let cache = SystemPromptCache::new();
-    let agent = AgentInfo::new("explore", "explorer");
-
-    // First call runs the compute closure and caches the result.
-    let first = cache
-        .get_agent_prompt(&agent, |_a| Some("prompt".to_string()))
-        .expect("first compute yields a value");
-    assert_eq!(first, "prompt");
-    // Second call returns the same value (a cache hit when the process-global
-    // cache version has not been bumped by a parallel test's `invalidate_all`).
-    let second = cache
-        .get_agent_prompt(&agent, |_a| Some("prompt".to_string()))
-        .expect("second call yields a value");
-    assert_eq!(second, "prompt");
-
-    // A `None` compute result is propagated (and not cached).
-    let other = AgentInfo::new("other", "d");
-    assert!(cache.get_agent_prompt(&other, |_a| None).is_none());
-}
-
-#[test]
-#[serial]
-fn tool_reference_rebuilds_when_the_registry_version_changes() {
-    let registry = ToolRegistry::new();
-    registry.register(Arc::new(PlanEnterTool));
-    let cache = SystemPromptCache::new();
-
-    let first = cache
-        .get_tool_reference(&registry, |_defs| "v1".to_string())
-        .expect("first reference");
-    assert_eq!(first, "v1");
-    // Cache hit on an unchanged registry.
-    let hit = cache
-        .get_tool_reference(&registry, |_defs| panic!("must not recompute"))
-        .expect("hit");
-    assert_eq!(hit, "v1");
-
-    // Registering a tool bumps the version, forcing a rebuild.
-    registry.register(Arc::new(PlanEnterTool));
-    let rebuilt = cache
-        .get_tool_reference(&registry, |_defs| "v2".to_string())
-        .expect("rebuilt reference");
-    assert_eq!(rebuilt, "v2");
-}
 
 #[test]
 #[serial]
@@ -611,63 +548,6 @@ fn tool_definitions_cache_shares_the_allocation() {
         !Arc::ptr_eq(&second, &third),
         "a registry change forces a rebuild"
     );
-}
-
-#[test]
-#[serial]
-fn team_guidance_caches_per_context_hash_and_invalidates() {
-    use codemason_agent::tool::TeamContext;
-    let cache = SystemPromptCache::new();
-    let lead = TeamContext {
-        team_name: "alpha".to_string(),
-        agent_id: "lead".to_string(),
-        is_lead: true,
-    };
-    let first = cache
-        .get_team_guidance(Some(&lead), |_c| "lead-guidance".to_string())
-        .expect("first");
-    assert_eq!(first, "lead-guidance");
-    // Same context hash: cache hit.
-    let hit = cache
-        .get_team_guidance(Some(&lead), |_c| panic!("must not recompute"))
-        .expect("hit");
-    assert_eq!(hit, "lead-guidance");
-
-    // A different team name forces a recompute.
-    let other = TeamContext {
-        team_name: "beta".to_string(),
-        agent_id: "lead".to_string(),
-        is_lead: true,
-    };
-    let changed = cache
-        .get_team_guidance(Some(&other), |_c| "beta-guidance".to_string())
-        .expect("changed");
-    assert_eq!(changed, "beta-guidance");
-
-    // Explicit invalidation forces the next call to recompute even for the
-    // same context.
-    cache.invalidate_team_cache();
-    let after = cache
-        .get_team_guidance(Some(&other), |_c| "recomputed".to_string())
-        .expect("after invalidate");
-    assert_eq!(after, "recomputed");
-}
-
-#[test]
-#[serial]
-fn codeindex_cache_and_full_invalidation_are_callable() {
-    let cache = SystemPromptCache::new();
-    cache
-        .get_codeindex_guidance(true, |_a| "ci".to_string())
-        .expect("populate");
-    cache.invalidate_codeindex_cache();
-    cache.invalidate_tool_cache();
-    cache.invalidate_all();
-    // A call after a full invalidation simply recomputes.
-    let after = cache
-        .get_codeindex_guidance(false, |_a| "off".to_string())
-        .expect("recompute after invalidate_all");
-    assert_eq!(after, "off");
 }
 
 // ===========================================================================

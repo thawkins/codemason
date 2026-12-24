@@ -59,8 +59,8 @@ Location: `process_user_message` in `processor.rs`, before the `loop {`.
    `RunCostSummary` row is computed from merged price entries and published as
    `Event::RunCostSummary`.
 6. **System prompt build** — `build_turn_system_prompt` assembles the agent
-   preset, initiatives, tool reference, codeindex guidance and team guidance
-   via the cached `SystemPromptCache`.
+   preset, initiatives, tool reference, codeindex guidance and team guidance.
+   `SystemPromptCache` keeps the tool definitions and codeindex guidance.
 7. **Chat history build** — `build_turn_chat_messages` returns the provider
    chat messages, whether compression happened, the last reported input token
    count, and the context window. The vector is shared behind an

@@ -341,6 +341,8 @@
   selection is unchanged.
 - Removed the unused `Storage::delete_initiative`. Nothing in the app called
   it; a finished initiative is closed, which keeps its history.
+- Removed the unused parts of the system-prompt cache from `codemason-agent`.
+  Nothing in the app called them, so prompts are unchanged.
 
 ### Security
 
