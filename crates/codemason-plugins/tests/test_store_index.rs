@@ -97,12 +97,18 @@ fn store_endpoint_refuses_malformed_and_hostless() {
 
 #[test]
 fn store_endpoint_try_from_matches_parse() {
-    let endpoint = StoreEndpoint::try_from("https://example.org/i.json").expect("valid");
+    let endpoint = "https://example.org/i.json"
+        .parse::<StoreEndpoint>()
+        .expect("valid");
     assert_eq!(
         endpoint,
         StoreEndpoint::parse("https://example.org/i.json").unwrap()
     );
-    assert!(StoreEndpoint::try_from("http://example.org/i.json").is_err());
+    assert!(
+        "http://example.org/i.json"
+            .parse::<StoreEndpoint>()
+            .is_err()
+    );
 }
 
 // -- StoreCatalog (FR-001) ---------------------------------------------------

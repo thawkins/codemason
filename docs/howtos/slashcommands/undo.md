@@ -38,6 +38,10 @@ Any other argument is ignored; the command proceeds as bare `/undo`.
   `~/.config/codemason/snapshots/`. The project's own `.git` (history, index,
   stash) is never touched. Files matched by `.gitignore` are neither recorded
   nor restored.
+- Snapshots older than 14 days are removed when codemason starts. Undoing a turn
+  whose snapshot has expired removes its messages and changes no file. Set
+  `storage.retention.snapshot_days` in `codemason.json` to keep them for longer,
+  or to `0` to keep them forever (see [config](../config.md)).
 - Undo restores the work tree to the snapshot. Edits you made by hand after
   the turn started are reverted with it; `/redo` brings them back, because redo
   restores the exact state the undo replaced.

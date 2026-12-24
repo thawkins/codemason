@@ -4479,7 +4479,7 @@ impl App {
         // The cached position is checked before use: trimming and inserts
         // move messages, and a scan finds the message again.
         let index = cached_index
-            .filter(|&i| self.session.messages.get(i).is_some_and(&is_run_message))
+            .filter(|&i| self.session.messages.get(i).is_some_and(is_run_message))
             .or_else(|| self.session.messages.iter().position(&is_run_message));
 
         if let Some(i) = index {
