@@ -13,8 +13,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use chrono::Utc;
 use codemason_agent::backend::hosted::inventory::{
-    CleanupLimits, HostedBackend, Owner, SandboxRow, SandboxUse, cleanup_limits, delete_sandbox,
-    hosted_backends, list_sandboxes, still_used_as_listed, stop_sandbox,
+    CleanupLimits, HostedBackend, Inventory, Owner, SandboxRow, SandboxUse, cleanup_limits,
+    delete_sandbox, hosted_backends, list_sandboxes, still_used_as_listed, stop_sandbox,
 };
 use codemason_agent::backend::hosted::janitor::HostSource;
 use codemason_agent::backend::hosted::{
@@ -90,6 +90,8 @@ pub(super) struct Listing {
     pub(super) place: String,
     pub(super) target: String,
     pub(super) rows: Vec<SandboxPanelRow>,
+    /// The names of those that cannot be read.
+    pub(super) unreadable: BTreeSet<String>,
     pub(super) missing_permissions: Vec<String>,
 }
 
@@ -274,7 +276,7 @@ impl Access {
             };
             let missing: Vec<_> = missing.iter().map(|one| clean(one)).collect();
             let rows = self.rows(host.as_ref(), configured).await;
-            let rows = rows.with_context(|| match missing.as_slice() {
+            let (rows, unreadable) = rows.with_context(|| match missing.as_slice() {
                 [] => "cannot list the sandboxes".to_string(),
                 missing => format!("missing permissions: {}", missing.join(", ")),
             })?;
@@ -282,6 +284,7 @@ impl Access {
                 place,
                 target: clean(&host.target()),
                 rows,
+                unreadable,
                 missing_permissions: missing,
             })
         };
@@ -342,11 +345,11 @@ impl Access {
         let read = async {
             let (now, host) = self.host(backend).await?;
             anyhow::ensure!(now == place, "its backend leads to another place now");
-            let rows = self.rows(host.as_ref(), configured).await?;
-            Ok((host, rows))
+            let (rows, unreadable) = self.rows(host.as_ref(), configured).await?;
+            Ok((host, rows, unreadable))
         };
         let read = guarded(within(LIST_LIMIT, read)).await.flatten();
-        let (host, rows) = match read {
+        let (host, rows, unreadable) = match read {
             Ok(read) => read,
             Err(reason) => {
                 self.forget(backend);
@@ -362,6 +365,11 @@ impl Access {
             let label = label(seen, &ids);
             let name = &seen.row.sandbox.name;
             let Some(now) = rows.iter().find(|row| row.row.sandbox.name == *name) else {
+                if unreadable.contains(name) {
+                    let reason = "it is there, but it could not be read".to_string();
+                    outcome.left.push((label, reason));
+                    continue;
+                }
                 let reason = "it is no longer there".to_string();
                 outcome.over.push(name.clone());
                 outcome.left.push((label, reason));
@@ -456,18 +464,23 @@ impl Access {
         }
     }
 
-    /// The sandboxes on `host`, ours first, by title.
+    /// The sandboxes on `host`, ours first, by title, and the names of those that
+    /// cannot be read.
     pub(super) async fn rows(
         &self,
         host: &dyn SandboxHost,
         configured: &Configured,
-    ) -> anyhow::Result<Vec<SandboxPanelRow>> {
+    ) -> anyhow::Result<(Vec<SandboxPanelRow>, BTreeSet<String>)> {
         let owner = Owner {
             storage: &self.storage,
             installation: &configured.installation,
             limits: &configured.limits,
         };
         let listed = list_sandboxes(host, &owner, Utc::now()).await?;
+        let Inventory {
+            rows: listed,
+            unreadable,
+        } = listed;
         let storage = Arc::clone(&self.storage);
         let mut rows = blocking(move || {
             let busy = codemason_agent::session::working::working_roots(&storage)?;
@@ -481,7 +494,7 @@ impl Access {
             let key = |row: &SandboxPanelRow| (row.is_other(), row.title.to_lowercase());
             key(a).cmp(&key(b))
         });
-        Ok(rows)
+        Ok((rows, unreadable))
     }
 
     /// The place `backend` leads to now and the connection to the host there,

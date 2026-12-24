@@ -76,12 +76,20 @@ pub(super) fn error_answer(code: u16, body: &[u8]) -> kube::core::Status {
     status
 }
 
+/// Whether the cluster itself says that the object is not there. A 404 without that
+/// reason is from something in between, such as a gateway without a route, and says
+/// nothing about the object.
+pub(super) fn is_gone(status: &kube::core::Status) -> bool {
+    status.code == 404 && status.reason == "NotFound"
+}
+
 /// An error answer from the cluster.
 pub(super) fn api_error(status: &kube::core::Status) -> ClusterError {
     let text = message_text(&status.message, &status.reason, status.code);
     match status.code {
         401 | 403 => ClusterError::Denied(text),
         429 => ClusterError::Busy(text),
+        404 if !is_gone(status) => ClusterError::Unclear(text),
         // From a gateway, which may have lost the cluster's own answer.
         502 | 504 => ClusterError::Unreachable(text),
         // Also from the cluster itself, whose storage may have timed out after

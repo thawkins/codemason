@@ -6,7 +6,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::MutexGuard;
 use std::time::Duration;
@@ -16,7 +16,8 @@ use chrono::Utc;
 use codemason_agent::backend::hosted::inventory::SandboxUse;
 use codemason_agent::backend::hosted::janitor::HostSource;
 use codemason_agent::backend::hosted::{
-    ChangeError, HostUnreachable, HostedSandbox, Left, LoginRefused, SandboxHost, SandboxState,
+    ChangeError, HostListing, HostUnreachable, HostedSandbox, Left, LoginRefused, SandboxHost,
+    SandboxState,
 };
 use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::session::working::Working;
@@ -46,6 +47,8 @@ struct Host {
     /// only, `unclear` gives no clear answer, `panic` panics.
     failures: Mutex<HashMap<String, String>>,
     missing: Vec<String>,
+    /// The names of its sandboxes that cannot be read.
+    unreadable: Mutex<BTreeSet<String>>,
     /// Why it cannot be listed.
     unlisted: Mutex<Option<String>>,
     /// Lists wait while this is locked.
@@ -110,12 +113,20 @@ impl SandboxHost for Host {
         Ok(self.missing.clone())
     }
 
-    async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>> {
+    async fn list(&self) -> anyhow::Result<HostListing> {
         *self.lists.lock() += 1;
         let _open = self.gate.lock().await;
         match &*self.unlisted.lock() {
             Some(why) => anyhow::bail!(why.clone()),
-            None => Ok(self.sandboxes.lock().clone()),
+            None => {
+                let unreadable = self.unreadable.lock().clone();
+                let mut sandboxes = self.sandboxes.lock().clone();
+                sandboxes.retain(|sandbox| !unreadable.contains(&sandbox.name));
+                Ok(HostListing {
+                    sandboxes,
+                    unreadable,
+                })
+            }
         }
     }
 
@@ -1128,6 +1139,29 @@ async fn a_preview_ends_when_all_it_named_is_gone() {
     assert_eq!(host.changes(), ["delete sb-open"]);
 }
 
+/// The same when it was typed for one session, by its id or the start of it.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_preview_of_one_session_ends_when_its_sandbox_is_gone() {
+    for typed in ["0be9c1", OPEN] {
+        let storage = storage();
+        let host = all(&storage);
+        let Setup { mut app, _env, .. } = setup(storage, &host);
+        answer(&mut app, "/sandboxes delete 0be9c1").await;
+        let before = host.sandboxes.lock().clone();
+        let left = before.iter().filter(|sandbox| sandbox.session_id != OPEN);
+        *host.sandboxes.lock() = left.cloned().collect();
+        let command = format!("/sandboxes delete {typed} --yes");
+        let text = answer(&mut app, &command).await;
+        assert!(text.contains("it is no longer there"), "{text}");
+        // It is used up, so the next `--yes` takes what is there by then.
+        *host.sandboxes.lock() = before;
+        host.sandboxes.lock()[0].name = "sb-new".to_string();
+        let text = answer(&mut app, &command).await;
+        assert_eq!(host.changes(), ["delete sb-new"], "{text}");
+    }
+}
+
 /// The same for one session.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
@@ -1169,6 +1203,69 @@ async fn a_preview_without_a_config_offers_nothing() {
         let text = answer(&mut app, &format!("/sandboxes {command} --yes")).await;
         assert_eq!(host.changes(), [""; 0], "{text}");
         assert!(text.contains("The preview did not offer these"), "{text}");
+    }
+}
+
+/// It has no row, so its name is all that tells of it.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_sandbox_that_cannot_be_read_is_named() {
+    const TEXT: &str = "1 sandbox could not be read and is not shown: sb-open.";
+    let storage = storage();
+    let host = Arc::new(Host::with(vec![sandbox(&storage, OPEN)]));
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    let text = answer(&mut app, "/sandboxes list").await;
+    assert!(!text.contains("could not be read"), "{text}");
+    opened(&mut app).await;
+    assert_eq!(panel(&app).unreadable_text(), None);
+    app.sandbox_set_selected("sb-open", true);
+
+    host.unreadable.lock().insert("sb-open".to_string());
+    let notice = act(&mut app, SandboxAction::Delete).await;
+    assert!(notice.contains("1 not deleted"), "{notice}");
+    assert!(notice.contains("could not be read"), "{notice}");
+    assert!(!notice.contains("no longer there"), "{notice}");
+    assert_eq!(host.changes(), [""; 0]);
+    assert_eq!(panel(&app).rows, []);
+    assert_eq!(panel(&app).unreadable_text().as_deref(), Some(TEXT));
+    app.close_sandbox_panel();
+    for command in ["list", "cleanup", "delete 0be9c1"] {
+        let text = answer(&mut app, &format!("/sandboxes {command}")).await;
+        assert!(text.contains(TEXT), "{command}: {text}");
+    }
+    // A name comes from elsewhere like any other text.
+    host.unreadable.lock().insert("\u{1b}[2Jz|z".to_string());
+    opened(&mut app).await;
+    assert_eq!(
+        panel(&app).unreadable_text().as_deref(),
+        Some("2 sandboxes could not be read and are not shown: z|z, sb-open.")
+    );
+}
+
+/// It may well be there, so what the preview offered still stands.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn an_offered_sandbox_that_cannot_be_read_stays_offered() {
+    for (form, session, name) in [
+        ("cleanup", ARCHIVED, "sb-archived"),
+        ("delete a4c1d2", ARCHIVED, "sb-archived"),
+        ("delete 0be9c1", OPEN, "sb-open"),
+    ] {
+        let storage = storage();
+        let host = Arc::new(Host::with(vec![sandbox(&storage, session)]));
+        let Setup { mut app, _env, .. } = setup(storage, &host);
+        answer(&mut app, &format!("/sandboxes {form}")).await;
+        host.unreadable.lock().insert(name.to_string());
+        let text = answer(&mut app, &format!("/sandboxes {form} --yes")).await;
+        assert!(text.contains("it could not be read"), "{form}: {text}");
+        assert!(!text.contains("no longer there"), "{form}: {text}");
+        assert!(text.contains("The preview still offers"), "{form}: {text}");
+        assert_eq!(host.changes(), [""; 0]);
+
+        host.unreadable.lock().clear();
+        let text = answer(&mut app, &format!("/sandboxes {form} --yes")).await;
+        assert_eq!(host.changes(), [format!("delete {name}")], "{text}");
+        assert!(!text.contains("did not offer"), "{form}: {text}");
     }
 }
 

@@ -11,7 +11,9 @@ use codemason_types::mdtable;
 use futures::future::join_all;
 
 use super::jobs::{Access, Configured, Outcome};
-use super::{SANDBOX_DELETE_WARNING, SandboxAction, SandboxPanelRow, clean, short};
+use super::{
+    SANDBOX_DELETE_WARNING, SandboxAction, SandboxPanelRow, clean, short, unreadable_text,
+};
 
 /// The shortest prefix of a session id that is accepted.
 const MIN_PREFIX: usize = 6;
@@ -78,6 +80,8 @@ struct Site {
     names: String,
     target: String,
     rows: Result<Vec<SandboxPanelRow>, String>,
+    /// The names of the sandboxes there that cannot be read.
+    unreadable: BTreeSet<String>,
 }
 
 impl Site {
@@ -177,6 +181,20 @@ impl Command {
                         if !yes {
                             // It named nothing, so a `--yes` after it has nothing.
                             keep(previews, Some(session), Vec::new());
+                        } else if let Some(key) = open_offer(previews, &session, &sites) {
+                            // Say what became of what the preview offered.
+                            let command = format!("delete {}", clean(&session).replace('`', ""));
+                            let none = Vec::new();
+                            return delete(
+                                access,
+                                &configured,
+                                &sites,
+                                previews,
+                                Some(key),
+                                &command,
+                                none,
+                            )
+                            .await;
                         }
                         return refusal("delete", &problem, &sites);
                     }
@@ -221,6 +239,25 @@ impl Command {
                 .await
             }
         }
+    }
+}
+
+/// The key of the preview that still offers something of `session`, an id or the
+/// start of one, although no sandbox of it is listed. `None` when several do.
+fn open_offer(previews: &Previews, session: &str, sites: &[Site]) -> Option<String> {
+    let mut ours = sites.iter().flat_map(Site::ours);
+    if session.chars().count() < MIN_PREFIX
+        || ours.any(|row| row.row.sandbox.session_id.starts_with(session))
+    {
+        return None;
+    }
+    let typed = Some(session.to_string());
+    let mut open = previews
+        .iter()
+        .filter(|(key, offer)| related(key, &typed) && !offer.is_empty());
+    match (open.next(), open.next()) {
+        (Some((key, _)), None) => key.clone(),
+        (Some(_), Some(_)) | (None, _) => None,
     }
 }
 
@@ -301,9 +338,14 @@ async fn sites(access: &Access, configured: &Configured) -> Vec<Site> {
     let mut sites = join_all(entries.into_iter().map(async |(place, entries)| {
         let index = entries[0];
         let names: Vec<_> = entries.iter().map(|at| ids[*at].clone()).collect();
-        let (place, target, rows) = match access.list(configured, index).await {
-            Ok(listing) => (listing.place, listing.target, Ok(listing.rows)),
-            Err(reason) => (place, String::new(), Err(reason)),
+        let (place, target, rows, unreadable) = match access.list(configured, index).await {
+            Ok(listing) => (
+                listing.place,
+                listing.target,
+                Ok(listing.rows),
+                listing.unreadable,
+            ),
+            Err(reason) => (place, String::new(), Err(reason), BTreeSet::new()),
         };
         Site {
             place,
@@ -311,6 +353,7 @@ async fn sites(access: &Access, configured: &Configured) -> Vec<Site> {
             names: names.join(", "),
             target,
             rows,
+            unreadable,
         }
     }))
     .await;
@@ -542,17 +585,23 @@ fn refusal(form: &str, problem: &str, sites: &[Site]) -> Reply {
     )
 }
 
-/// The backends that could not be listed, and why.
+/// The backends that could not be listed, and why, and the sandboxes that could not
+/// be read.
 fn unlisted(sites: &[Site]) -> String {
-    let failed = sites.iter().filter_map(|site| {
-        let reason = site.rows.as_ref().err()?;
+    let problems = sites.iter().filter_map(|site| {
         let name = md(&site.names);
-        Some(format!(
-            "\n[warn] {name} could not be listed: {}\n",
-            md(reason)
-        ))
+        match &site.rows {
+            Err(reason) => Some(format!(
+                "\n[warn] {name} could not be listed: {}\n",
+                md(reason)
+            )),
+            Ok(_) => {
+                let text = unreadable_text(&site.unreadable)?;
+                Some(format!("\n[warn] {name}: {}\n", md(&text)))
+            }
+        }
     });
-    failed.collect()
+    problems.collect()
 }
 
 /// `text` from elsewhere for use in Markdown: cleaned and shown as it is.

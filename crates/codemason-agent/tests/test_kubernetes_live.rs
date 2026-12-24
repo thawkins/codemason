@@ -812,7 +812,7 @@ async fn live_cleanup() {
     let expected = CleanupReport {
         stopped: 1,
         deleted: 1,
-        errors: vec![],
+        ..CleanupReport::default()
     };
     assert_eq!(report, expected);
 

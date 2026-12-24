@@ -3,7 +3,7 @@
 //!
 //! Depends on the session database.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use codemason_config::{BackendConfig, Config};
 use codemason_storage::storage::SessionPresence;
 
-use super::{ChangeError, HostedSandbox, Left, SandboxHost, host_access};
+use super::{ChangeError, HostListing, HostedSandbox, Left, SandboxHost, host_access};
 use crate::backend::registry::stable_id;
 use crate::storage::Storage;
 
@@ -43,6 +43,15 @@ pub struct SandboxRow {
     pub sandbox: HostedSandbox,
     /// What it is used for.
     pub usage: SandboxUse,
+}
+
+/// The sandboxes on a host with their uses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inventory {
+    /// Every sandbox that can be read, of every installation.
+    pub rows: Vec<SandboxRow>,
+    /// The names of those that cannot: see [`HostListing::unreadable`].
+    pub unreadable: BTreeSet<String>,
 }
 
 /// What a configured backend says about the cleanup of its sandboxes.
@@ -137,17 +146,20 @@ pub async fn list_sandboxes(
     host: &dyn SandboxHost,
     owner: &Owner<'_>,
     now: DateTime<Utc>,
-) -> anyhow::Result<Vec<SandboxRow>> {
+) -> anyhow::Result<Inventory> {
     // Before the sessions: a session is stored before it gets a sandbox, so
     // that none made in between shows as unknown.
-    let sandboxes = host.list().await?;
+    let HostListing {
+        sandboxes,
+        unreadable,
+    } = host.list().await?;
     let ids = sandboxes
         .iter()
         .filter(|sandbox| sandbox.installation == owner.installation)
         .map(|sandbox| sandbox.session_id.clone())
         .collect();
     let sessions = session_presence(owner.storage, ids).await?;
-    sandboxes
+    let rows = sandboxes
         .into_iter()
         .map(|sandbox| {
             let usage = if sandbox.installation == owner.installation {
@@ -166,7 +178,8 @@ pub async fn list_sandboxes(
             };
             Ok(SandboxRow { sandbox, usage })
         })
-        .collect()
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Inventory { rows, unreadable })
 }
 
 /// Ends the container of `row` and keeps its workspace.

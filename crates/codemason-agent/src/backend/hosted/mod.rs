@@ -8,6 +8,7 @@ pub mod inventory;
 pub mod janitor;
 pub mod lease;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -65,6 +66,16 @@ pub struct HostedSandbox {
     pub guard: String,
 }
 
+/// What a host has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostListing {
+    /// Every sandbox that can be read, of every installation.
+    pub sandboxes: Vec<HostedSandbox>,
+    /// The names of those that cannot be read. They are still there, so none of them
+    /// may be called gone, and nothing may touch them.
+    pub unreadable: BTreeSet<String>,
+}
+
 /// A system that sandboxes live on, as the user's login sees it.
 ///
 /// Every change names a [`HostedSandbox`] from [`SandboxHost::list`]. It fails or
@@ -77,14 +88,14 @@ pub trait SandboxHost: Send + Sync {
     /// The permissions that codemason needs there and the user lacks.
     async fn missing_permissions(&self) -> anyhow::Result<Vec<String>>;
 
-    /// Every codemason sandbox, of every installation. An object that cannot be
-    /// read as one is left out.
+    /// Every codemason sandbox, of every installation. One of which any part cannot
+    /// be read is only named, in [`HostListing::unreadable`].
     ///
     /// # Errors
     ///
     /// Returns [`LoginRefused`] or [`LoginUnanswered`] when the login failed,
     /// here and below.
-    async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>>;
+    async fn list(&self) -> anyhow::Result<HostListing>;
 
     /// Whether there is a workspace with the name of `sandbox` that is not being
     /// deleted, whoever made it. It asks for the name, because a list leaves out

@@ -206,6 +206,9 @@ pub struct SandboxPanel {
     pub target: String,
     /// Its sandboxes, of every installation.
     pub rows: Vec<SandboxPanelRow>,
+    /// The names of the sandboxes there that cannot be read, so that they have no
+    /// row: see [`Self::unreadable_text`].
+    pub unreadable: BTreeSet<String>,
     /// The names of the ticked sandboxes.
     pub selected: BTreeSet<String>,
     /// Whether the rows of other installations are shown.
@@ -230,6 +233,7 @@ impl SandboxPanel {
             place: String::new(),
             target: String::new(),
             rows: Vec::new(),
+            unreadable: BTreeSet::new(),
             selected: BTreeSet::new(),
             show_others: false,
             load: SandboxLoad::Loading,
@@ -253,6 +257,12 @@ impl SandboxPanel {
         self.rows.iter().filter(|row| row.is_other()).count()
     }
 
+    /// Which sandboxes there are without a row; `None` when there is none.
+    #[must_use]
+    pub fn unreadable_text(&self) -> Option<String> {
+        unreadable_text(&self.unreadable)
+    }
+
     /// The ticked rows.
     pub fn selected_rows(&self) -> impl Iterator<Item = &SandboxPanelRow> {
         self.rows
@@ -267,6 +277,7 @@ impl SandboxPanel {
             Ok(listing) => listing,
             Err(reason) => {
                 self.rows.clear();
+                self.unreadable.clear();
                 self.selected.clear();
                 self.confirm_delete = false;
                 self.load = SandboxLoad::Failed(reason);
@@ -289,6 +300,7 @@ impl SandboxPanel {
         self.place = listing.place;
         self.target = listing.target;
         self.rows = listing.rows;
+        self.unreadable = listing.unreadable;
         self.missing_permissions = listing.missing_permissions;
         self.load = SandboxLoad::Ready;
     }
@@ -696,6 +708,20 @@ fn short(id: &str, ids: &BTreeSet<&str>) -> String {
 fn label(row: &SandboxPanelRow, ids: &BTreeSet<&str>) -> String {
     let id = clean(&short(&row.row.sandbox.session_id, ids));
     format!("{} ({id})", row.title)
+}
+
+/// Names the sandboxes that a list leaves out; `None` when there is none.
+fn unreadable_text(names: &BTreeSet<String>) -> Option<String> {
+    let (what, are) = match names.len() {
+        0 => return None,
+        1 => ("1 sandbox".to_string(), "is"),
+        count => (format!("{count} sandboxes"), "are"),
+    };
+    let names: Vec<_> = names.iter().map(|name| clean(name)).collect();
+    let names = names.join(", ");
+    Some(format!(
+        "{what} could not be read and {are} not shown: {names}."
+    ))
 }
 
 const fn use_text(usage: SandboxUse) -> &'static str {

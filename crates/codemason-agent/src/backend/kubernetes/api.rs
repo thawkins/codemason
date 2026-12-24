@@ -36,7 +36,7 @@ use codemason_config::KubernetesBackendConfig;
 use codemason_types::panic_guard;
 
 use super::errors::{
-    LOGIN_UNUSABLE, PROXY_UNSUPPORTED, api_error, client_error, config_text, error_answer,
+    LOGIN_UNUSABLE, PROXY_UNSUPPORTED, api_error, client_error, config_text, error_answer, is_gone,
     message_text, request_error, start_error, unreadable_answer, without_values,
 };
 use super::manifest::{CONTAINER, ENDED_AT_ANNOTATION};
@@ -177,7 +177,8 @@ pub trait ClusterApi: Send + Sync {
     /// The events about the pod called `pod` whose UID is `uid`, in no order.
     async fn pod_events(&self, pod: &str, uid: &str) -> Result<Vec<PodEvent>, ClusterError>;
 
-    /// The volume claim called `name`, or `None` when there is none.
+    /// The volume claim called `name`, or `None` when the cluster says that there is
+    /// none. An answer that may come from something in between is an error.
     async fn volume(&self, name: &str) -> Result<Option<PersistentVolumeClaim>, ClusterError>;
 
     /// The volume claims whose labels match `selector`.
@@ -405,6 +406,22 @@ impl KubeCluster {
         Ok(list.items)
     }
 
+    /// The object called `name`, or `None` when the cluster says that there is none.
+    /// `kube`'s own `get_opt` takes every 404 for that.
+    async fn read<K>(&self, name: &str) -> Result<Option<K>, ClusterError>
+    where
+        K: Resource<DynamicType = (), Scope = k8s_openapi::NamespaceResourceScope>
+            + Clone
+            + DeserializeOwned
+            + Debug,
+    {
+        match limited(self.api::<K>().get(name)).await? {
+            Ok(found) => Ok(Some(found)),
+            Err(kube::Error::Api(status)) if is_gone(&status) => Ok(None),
+            Err(error) => Err(request_error(&error)),
+        }
+    }
+
     async fn delete<K>(
         &self,
         name: &str,
@@ -424,11 +441,11 @@ impl KubeCluster {
         });
         match limited(api.delete(name, &params)).await? {
             Ok(_) => Ok(()),
-            Err(kube::Error::Api(status)) if status.code == 404 => Ok(()),
+            Err(kube::Error::Api(status)) if is_gone(&status) => Ok(()),
             Err(kube::Error::Api(status)) if status.code == 409 => {
                 // Most likely another object has the name now. Look, because a
                 // conflict can have other causes.
-                let current = request(api.get_opt(name)).await?;
+                let current = self.read::<K>(name).await?;
                 let current = current.filter(|now| now.meta().uid.as_deref() == Some(uid));
                 match current {
                     None => Ok(()),
@@ -539,7 +556,7 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn pod(&self, name: &str) -> Result<Option<Pod>, ClusterError> {
-        let found: Option<Pod> = request(self.api().get_opt(name)).await?;
+        let found = self.read::<Pod>(name).await?;
         if found.as_ref().is_some_and(|pod| pod.metadata.uid.is_none()) {
             return Err(unreadable_answer());
         }
@@ -571,7 +588,7 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn volume(&self, name: &str) -> Result<Option<PersistentVolumeClaim>, ClusterError> {
-        request(self.api().get_opt(name)).await
+        self.read(name).await
     }
 
     async fn volumes(&self, selector: &str) -> Result<Vec<PersistentVolumeClaim>, ClusterError> {
@@ -604,7 +621,7 @@ impl ClusterApi for KubeCluster {
         let api = self.api::<PersistentVolumeClaim>();
         match limited(api.patch(name, &PatchParams::default(), &Patch::Merge(patch))).await? {
             Ok(_) => Ok(()),
-            Err(kube::Error::Api(status)) if matches!(status.code, 404 | 409) => {
+            Err(kube::Error::Api(status)) if is_gone(&status) || status.code == 409 => {
                 Err(ClusterError::Changed)
             }
             Err(error) => Err(request_error(&error)),
@@ -623,13 +640,16 @@ impl ClusterApi for KubeCluster {
 
     async fn secret(&self, name: &str) -> Result<Option<Secret>, ClusterError> {
         let (code, body) = self.secret_call(SecretCall::Get(name)).await?;
-        match code {
-            200..=299 => serde_json::from_slice(&body)
+        if (200..=299).contains(&code) {
+            return serde_json::from_slice(&body)
                 .map(Some)
-                .map_err(|_| unreadable_answer()),
-            404 => Ok(None),
-            _ => Err(api_error(&error_answer(code, &body))),
+                .map_err(|_| unreadable_answer());
         }
+        let status = error_answer(code, &body);
+        if is_gone(&status) {
+            return Ok(None);
+        }
+        Err(api_error(&status))
     }
 
     async fn create_secret(&self, secret: &Secret) -> Result<(), ClusterError> {

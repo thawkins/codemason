@@ -1549,7 +1549,7 @@ fn host_of(cluster: &Arc<FakeCluster>) -> KubernetesHost {
 }
 
 async fn hosted(cluster: &Arc<FakeCluster>, session: &str) -> Option<HostedSandbox> {
-    let all = host_of(cluster).list().await.unwrap();
+    let all = host_of(cluster).list().await.unwrap().sandboxes;
     all.into_iter().find(|found| found.session_id == session)
 }
 
@@ -1600,7 +1600,7 @@ async fn pods_and_volumes_are_joined() {
     }
     let host = host_of(&cluster);
     assert_eq!(host.target(), "Kubernetes: dev / codemason");
-    assert_eq!(host.list().await.unwrap().len(), 3);
+    assert_eq!(host.list().await.unwrap().sandboxes.len(), 3);
     for (session, state, has_container, size) in [
         ("both", SandboxState::Running, true, Some("10Gi")),
         ("volume", SandboxState::Stopped, false, Some("10Gi")),
@@ -1637,7 +1637,12 @@ async fn an_object_without_a_session_annotation_is_left_out() {
         cluster.create_volume(&claim).await.unwrap();
         cluster.create_pod(&pod).await.unwrap();
     }
-    assert_eq!(host_of(&cluster).list().await.unwrap(), []);
+    let listed = host_of(&cluster).list().await.unwrap();
+    assert_eq!(listed.sandboxes, []);
+    let names = [
+        "pod-0", "pod-1", "pod-2", "volume-0", "volume-1", "volume-2",
+    ];
+    assert!(listed.unreadable.iter().eq(names), "{listed:?}");
     assert_eq!(clean(&cluster, 0).await.unwrap(), 0);
 }
 
@@ -1779,7 +1784,7 @@ async fn an_ended_session_loses_its_pod_and_then_its_volume() {
     assert_eq!(clean(&cluster, 7).await.unwrap(), 1);
     let name = pod_name("gone");
     assert!(cluster.pod(&name).await.unwrap().is_none());
-    let found = host_of(&cluster).list().await.unwrap();
+    let found = host_of(&cluster).list().await.unwrap().sandboxes;
     let ours = found.iter().find(|s| s.installation == "inst-1").unwrap();
     let age = chrono::Utc::now() - ours.ended_at.unwrap();
     assert!(age.num_seconds() < 60, "{age}");
@@ -1859,7 +1864,7 @@ async fn a_sub_agent_uses_the_sandbox_of_its_open_root() {
         limits: &keeping(0),
     };
     let rows = list_sandboxes(&host_of(&cluster), &owner, chrono::Utc::now()).await;
-    let rows = rows.unwrap();
+    let rows = rows.unwrap().rows;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].sandbox.session_id, "one");
     assert_eq!(rows[0].usage, SandboxUse::Open);
@@ -1979,7 +1984,10 @@ async fn a_volume_that_cannot_be_read_keeps_its_pod() {
         claim.metadata.annotations = None;
         cluster.create_volume(&claim).await.unwrap();
         cluster.create_pod(&pod(&spec)).await.unwrap();
-        assert_eq!(host_of(&cluster).list().await.unwrap(), [], "{session}");
+        let listed = host_of(&cluster).list().await.unwrap();
+        assert_eq!(listed.sandboxes, [], "{session}");
+        // One name for both of its objects.
+        assert!(listed.unreadable.iter().eq([&pod_name(session)]));
         assert_eq!(clean(&cluster, 0).await.unwrap(), 0, "{session}");
         assert!(cluster.pod(&pod_name(session)).await.unwrap().is_some());
     }

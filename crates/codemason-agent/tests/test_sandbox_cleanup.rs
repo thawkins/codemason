@@ -7,7 +7,7 @@
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,8 +21,8 @@ use codemason_agent::backend::hosted::janitor::{
     CleanupReport, HostSource, SandboxJanitor, cleanup_pass,
 };
 use codemason_agent::backend::hosted::{
-    ChangeError, HostedSandbox, Left, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost,
-    SandboxState,
+    ChangeError, HostListing, HostedSandbox, Left, LoginRefused, LoginUnanswered, SandboxChanged,
+    SandboxHost, SandboxState,
 };
 use codemason_agent::event::EventBus;
 use codemason_agent::permission::PermissionChecker;
@@ -71,6 +71,8 @@ struct Recorder {
     changes: Mutex<Vec<String>>,
     /// Changes that fail, such as `delete sb-one`.
     failures: Mutex<HashMap<String, Failure>>,
+    /// The names of sandboxes that cannot be read.
+    unreadable: Mutex<BTreeSet<String>>,
     /// The error of every list.
     unlisted: Mutex<Option<Failure>>,
     hangs: bool,
@@ -154,7 +156,7 @@ impl SandboxHost for Recorder {
         Ok(vec![])
     }
 
-    async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>> {
+    async fn list(&self) -> anyhow::Result<HostListing> {
         if let Some(passes) = &self.passes {
             passes.send(Instant::now()).unwrap();
         }
@@ -164,7 +166,10 @@ impl SandboxHost for Recorder {
         let unlisted = *self.unlisted.lock();
         match unlisted {
             Some(why) => Err(failure(why)),
-            None => Ok(self.sandboxes.lock().clone()),
+            None => Ok(HostListing {
+                sandboxes: self.sandboxes.lock().clone(),
+                unreadable: self.unreadable.lock().clone(),
+            }),
         }
     }
 
@@ -290,7 +295,7 @@ async fn another_installation_is_never_touched() {
     let report = cleanup_pass(&host, &owner, day(24)).await.unwrap();
     assert_eq!(report, CleanupReport::default());
 
-    for row in list_sandboxes(&host, &owner, day(24)).await.unwrap() {
+    for row in list_sandboxes(&host, &owner, day(24)).await.unwrap().rows {
         assert_eq!(row.usage, SandboxUse::OtherInstallation);
         for refused in [
             stop_sandbox(&host, &row).await,
@@ -379,7 +384,10 @@ async fn an_ended_session_is_marked_then_deleted() {
 
     let row = list_sandboxes(&host, &owner(&storage, &keeping(7 * DAY)), day(7)).await;
     let delete_after = Some(day(8));
-    assert_eq!(row.unwrap()[0].usage, SandboxUse::Ended { delete_after });
+    assert_eq!(
+        row.unwrap().rows[0].usage,
+        SandboxUse::Ended { delete_after }
+    );
 
     pass(&host, &storage, day(7)).await;
     assert_eq!(host.changes().len(), 2, "kept for 6 days");
@@ -394,7 +402,7 @@ async fn an_unmarked_ended_row_counts_from_now() {
     let host = Recorder::with(vec![sandbox("gone")]);
     let use_with = async |keep: Duration| {
         let rows = list_sandboxes(&host, &owner(&storage, &keeping(keep)), day(1)).await;
-        rows.unwrap().remove(0).usage
+        rows.unwrap().rows.remove(0).usage
     };
     let delete_after = Some(day(8));
     assert_eq!(use_with(7 * DAY).await, SandboxUse::Ended { delete_after });
@@ -486,7 +494,9 @@ async fn a_sandbox_that_changed_is_no_failure() {
     assert_eq!(report.unwrap(), expected);
     // A person who asked for it is told.
     let rows = list_sandboxes(&host, &owner(&storage, &limits), day(1)).await;
-    let error = delete_sandbox(&host, &rows.unwrap()[0]).await.unwrap_err();
+    let error = delete_sandbox(&host, &rows.unwrap().rows[0])
+        .await
+        .unwrap_err();
     assert_eq!(
         error.cause.to_string(),
         "it has changed since it was listed"
@@ -513,7 +523,7 @@ async fn the_sandbox_of_an_unknown_session_is_only_changed_by_hand() {
     assert_eq!(report, CleanupReport::default());
     assert_eq!(host.changes(), [""; 0]);
 
-    let rows = list_sandboxes(&host, &owner, day(24)).await.unwrap();
+    let rows = list_sandboxes(&host, &owner, day(24)).await.unwrap().rows;
     assert!(rows.iter().all(|row| row.usage == SandboxUse::Unknown));
     stop_sandbox(&host, &rows[0]).await.unwrap();
     delete_sandbox(&host, &rows[1]).await.unwrap();
@@ -537,7 +547,7 @@ async fn a_sandbox_without_a_configured_backend_is_left_alone() {
         let report = cleanup_pass(&host, &owner, day(24)).await.unwrap();
         assert_eq!(report, CleanupReport::default());
         assert_eq!(host.changes(), [""; 0], "{backend:?}");
-        let rows = list_sandboxes(&host, &owner, day(24)).await.unwrap();
+        let rows = list_sandboxes(&host, &owner, day(24)).await.unwrap().rows;
         let never = SandboxUse::Ended { delete_after: None };
         assert_eq!(rows[2].usage, never);
     }
@@ -968,4 +978,43 @@ async fn a_container_without_a_workspace_is_removed() {
     let host = Recorder::with(vec![theirs]);
     pass(&host, &storage, day(1)).await;
     assert_eq!(host.changes(), [""; 0]);
+}
+
+/// Nobody may take it for gone, and the log must not fill with it either.
+#[tokio::test(start_paused = true)]
+async fn a_sandbox_that_cannot_be_read_is_logged_once() {
+    let log = crate::test_kubernetes_api::Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _log = tracing::subscriber::set_default(subscriber);
+    let storage = storage();
+    let host = Arc::new(Recorder::default());
+    host.unreadable.lock().insert("sb-odd".to_string());
+    let hosts = Arc::new(Hosts {
+        places: HashMap::from([("a".to_string(), Arc::clone(&host))]),
+        ..Hosts::default()
+    });
+    let (_janitor, _) = start(config(&[("a", "one", 0)]), &storage, &hosts);
+    let said = |name: &str| {
+        let text = log.text();
+        let lines = text.lines().filter(|line| line.contains(name));
+        lines.filter(|line| line.contains("cannot be read")).count()
+    };
+    minutes(16).await;
+    assert_eq!(said("sb-odd"), 1, "{}", log.text());
+    // A pass that fails says nothing about it.
+    *host.unlisted.lock() = Some(Failure::Broken);
+    minutes(5).await;
+    *host.unlisted.lock() = None;
+    host.unreadable.lock().insert("sb-new".to_string());
+    minutes(10).await;
+    assert_eq!((said("sb-odd"), said("sb-new")), (1, 1), "{}", log.text());
+    // It was gone in between, so it is news again.
+    host.unreadable.lock().clear();
+    minutes(5).await;
+    host.unreadable.lock().insert("sb-odd".to_string());
+    minutes(5).await;
+    assert_eq!((said("sb-odd"), said("sb-new")), (2, 1), "{}", log.text());
 }

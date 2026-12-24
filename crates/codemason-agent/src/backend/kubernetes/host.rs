@@ -22,8 +22,8 @@ use super::manifest::{
 use super::start::{Progress, has_run, progress};
 use crate::backend::SecretResolver;
 use crate::backend::hosted::{
-    ChangeError, HostAccess, HostUnreachable, HostedSandbox, Left, LoginRefused, LoginUnanswered,
-    SandboxChanged, SandboxHost, SandboxState,
+    ChangeError, HostAccess, HostListing, HostUnreachable, HostedSandbox, Left, LoginRefused,
+    LoginUnanswered, SandboxChanged, SandboxHost, SandboxState,
 };
 
 /// Finds and reaches clusters for the code all kinds of host share.
@@ -171,7 +171,7 @@ impl SandboxHost for KubernetesHost {
         self.checked(self.cluster.missing_permissions().await)
     }
 
-    async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>> {
+    async fn list(&self) -> anyhow::Result<HostListing> {
         let all = selector(None);
         // One after the other, so that a refused login is sent once.
         let pods = self.checked(self.cluster.pods(&all).await)?;
@@ -260,11 +260,9 @@ struct Parts {
 
 /// The sandboxes that `pods` and `volumes` make up. An object that is being
 /// deleted counts as gone. One that cannot be read, or names no session, takes
-/// whatever has its name out of the list, so that nothing touches it.
-fn joined(
-    pods: Vec<Pod>,
-    volumes: Vec<PersistentVolumeClaim>,
-) -> anyhow::Result<Vec<HostedSandbox>> {
+/// whatever has its name out of the sandboxes, so that nothing touches it, and is
+/// named instead.
+fn joined(pods: Vec<Pod>, volumes: Vec<PersistentVolumeClaim>) -> anyhow::Result<HostListing> {
     let mut found = BTreeMap::<Key, Parts>::new();
     let mut unreadable = BTreeSet::<String>::new();
     for pod in pods {
@@ -302,14 +300,12 @@ fn joined(
             (Some(_) | None, _, Ok(_) | Err(_)) => unreadable.extend(volume.metadata.name),
         }
     }
-    for name in &unreadable {
-        tracing::warn!(object = %name, "cannot be read as a sandbox; left alone");
-    }
     found.retain(|key, _| !unreadable.contains(&key.name));
-    found
-        .into_iter()
-        .map(|(key, parts)| sandbox(key, parts))
-        .collect()
+    let sandboxes = found.into_iter().map(|(key, parts)| sandbox(key, parts));
+    Ok(HostListing {
+        sandboxes: sandboxes.collect::<anyhow::Result<_>>()?,
+        unreadable,
+    })
 }
 
 fn sandbox(key: Key, parts: Parts) -> anyhow::Result<HostedSandbox> {

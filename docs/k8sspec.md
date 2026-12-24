@@ -246,7 +246,8 @@ Safety rules:
   16 give the equivalent check.
 - Two processes running the pass together is harmless.
 - A list that is not complete is an error. An object that cannot be read takes its
-  whole sandbox out of the list.
+  whole sandbox out of the list. The list names it, so that nobody takes it for gone;
+  the log says so once.
 - If a sandbox host cannot be reached, nothing is lost: the next pass finds the same
   objects. One unreachable sandbox host does not hold up the others.
 
@@ -288,6 +289,8 @@ Safety rules:
   - **Deleted in part:** the workspace is deleted and its files are lost, but the
     container may still be there. The next cleanup or another delete removes it.
   - **Possibly deleted:** the sandbox host gave no clear answer.
+- A sandbox that could not be read has no row. The dialog and the text forms name it
+  instead, and it is never called deleted or gone.
 - After a failed login, no connection, no answer in time, or an internal error, the
   rest is not tried.
 - An action is done only at the place whose list was shown, also when the entry leads

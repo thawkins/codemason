@@ -15,7 +15,7 @@
 //! removed without these questions, but only when the host, asked for the
 //! workspace by name, says that there is none.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,6 +75,8 @@ pub struct CleanupReport {
     /// What failed, each with the name of its sandbox. A sandbox that changed
     /// since it was listed is none: the next pass sees it as it is then.
     pub errors: Vec<String>,
+    /// The names of the sandboxes that cannot be read and were left alone.
+    pub unreadable: BTreeSet<String>,
 }
 
 /// What a pass has to do with one sandbox.
@@ -159,9 +161,13 @@ pub async fn cleanup_pass(
     owner: &Owner<'_>,
     now: DateTime<Utc>,
 ) -> anyhow::Result<CleanupReport> {
-    let mut report = CleanupReport::default();
+    let found = list_sandboxes(host, owner, now).await?;
+    let mut report = CleanupReport {
+        unreadable: found.unreadable,
+        ..CleanupReport::default()
+    };
     let mut login_checked = false;
-    for row in list_sandboxes(host, owner, now).await? {
+    for row in found.rows {
         let Some(chore) = Chore::of(&row, owner, now) else {
             continue;
         };
@@ -402,6 +408,9 @@ struct Site {
     failing: bool,
     /// The failures of the last pass that ended, which are logged once.
     errors: Vec<String>,
+    /// The sandboxes that the last pass that ended could not read. Each is logged
+    /// once, until it can be read or is gone.
+    unreadable: BTreeSet<String>,
 }
 
 /// Visits all hosts of `plan` at the same time, so that none holds up another, and
@@ -499,6 +508,13 @@ impl Site {
             }
         }
         self.errors = report.errors;
+        for name in report.unreadable.difference(&self.unreadable) {
+            tracing::warn!(
+                backend = %id, sandbox = %name,
+                "a sandbox cannot be read, so it is left alone"
+            );
+        }
+        self.unreadable = report.unreadable;
     }
 
     /// Connects when needed, then runs [`cleanup_pass`].

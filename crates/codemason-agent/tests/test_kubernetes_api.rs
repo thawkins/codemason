@@ -828,6 +828,46 @@ async fn a_list_that_is_not_complete_is_an_error() {
     }
 }
 
+/// Only the cluster itself knows that an object is gone. A gateway that has lost its
+/// route answers 404 as well, and taking that for gone would remove a pod in use or
+/// report files as deleted.
+#[tokio::test]
+async fn only_the_clusters_own_404_means_gone() {
+    let with_reason = |reason: &str| {
+        let mut status = cluster_status(404, "\"box\" not found");
+        status["reason"] = json!(reason);
+        status.to_string()
+    };
+    for (body, gone) in [
+        (with_reason("NotFound"), true),
+        (with_reason(""), false),
+        (with_reason("Unknown"), false),
+        ("404 page not found".to_string(), false),
+        (String::new(), false),
+        ("{}".to_string(), false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(404).set_body_string(body.as_str()))
+            .mount(&server)
+            .await;
+        let cluster = client(&server.uri()).await;
+        let volume = cluster.volume("box").await;
+        assert_eq!(matches!(volume, Ok(None)), gone, "{body}: {volume:?}");
+        let pod = cluster.pod("box").await;
+        assert_eq!(matches!(pod, Ok(None)), gone, "{body}: {pod:?}");
+        let secret = cluster.secret("box").await;
+        assert_eq!(matches!(secret, Ok(None)), gone, "{body}: {secret:?}");
+        let deleted = cluster.delete_volume("box", "uid", Some("1")).await;
+        assert_eq!(deleted.is_ok(), gone, "{body}: {deleted:?}");
+        let deleted = cluster.delete_pod("box", "uid").await;
+        assert_eq!(deleted.is_ok(), gone, "{body}: {deleted:?}");
+        let marked = cluster.set_ended_at("box", "uid", None, None).await;
+        let changed = matches!(marked, Err(ClusterError::Changed));
+        assert_eq!(changed, gone, "{body}: {marked:?}");
+    }
+}
+
 /// Neither says anything about the pod, so a wait for it goes on.
 #[tokio::test]
 async fn a_look_without_a_pod_in_it_is_no_missing_pod() {
