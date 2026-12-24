@@ -2,21 +2,28 @@
 //!
 //! This crate is pure: no I/O, no async. It owns the types a workflow file
 //! deserializes into ([`model`]), the checks that decide whether a file is
-//! runnable ([`mod@validate`]), the text inserted into prompts ([`template`]) and
-//! the rules for what runs next ([`state`]). Dependencies: `serde`,
-//! `serde_json`, `thiserror`.
+//! runnable ([`mod@validate`]), the text inserted into prompts ([`template`]),
+//! the rules for what runs next ([`state`]), where steps are drawn
+//! ([`mod@layout`]), the edits a person can make to a file ([`edit`]) and how
+//! part of its text is changed ([`mod@splice`]). Dependencies: `serde`, `serde_json`, `thiserror`.
 
 #![deny(unsafe_code)]
 
+pub mod edit;
+pub mod layout;
 pub mod model;
+pub mod splice;
 pub mod state;
 pub mod template;
 pub mod validate;
 
+pub use edit::{Edit, EditError, Edited, apply, free_id, new_text};
+pub use layout::{COLUMN, ROW, layout};
 pub use model::{Exit, Input, Limits, Link, ParseError, Repeat, Role, Step, Workflow, is_valid_id};
+pub use splice::{Rename, SpliceError, splice};
 pub use state::{Outcome, OutputView, RunState, StateError};
 pub use template::{
-    InputError, Reference, TemplateError, references, render, resolve_inputs, skipped_output,
-    split_inputs,
+    InputError, Reference, TemplateError, references, rename_references, render, resolve_inputs,
+    skipped_output, split_inputs,
 };
 pub use validate::{Issue, Severity, validate};

@@ -1,0 +1,306 @@
+//! What the tests of the scheduled job engine share: a scripted provider, and
+//! one process with an engine on a given storage.
+//!
+//! The provider can hold its reply behind a gate, so a test can act while the
+//! agent is busy.
+
+// Each test file includes this module and uses only part of it.
+#![allow(dead_code)]
+
+#[path = "processor_fixture.rs"]
+mod processor_fixture;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Result;
+use codemason_agent::event::EventBus;
+use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
+use codemason_agent::permission::PermissionChecker;
+use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_agent::scheduled::{ConfigSource, EngineTiming, JobEngine};
+use codemason_agent::session::SessionManager;
+use codemason_agent::session::processor::SessionProcessor;
+use codemason_agent::storage::Storage;
+use codemason_agent::task::AgentManager;
+use codemason_agent::tool;
+use codemason_config::{
+    AutomationConfig, AutomationDefinition, AutomationTriggerKind, Capabilities, Config, Cost,
+};
+use futures::stream;
+use tokio::sync::Semaphore;
+
+// ---------------------------------------------------------------------------
+// The scripted provider
+// ---------------------------------------------------------------------------
+
+/// What the provider does with a request.
+#[derive(Clone)]
+pub struct Script {
+    /// The text of the reply.
+    pub reply: String,
+    /// The finish reason of the reply.
+    pub finish: LlmFinishReason,
+    /// Holds every reply until permits are added.
+    pub gate: Option<Arc<Semaphore>>,
+    /// Answer the first request with a tool call, so the agent takes a second
+    /// step. It notices a cancel only between steps.
+    pub two_steps: bool,
+    /// Make that tool call a `Bash` call of this command, once for every agent.
+    pub bash: Option<String>,
+    /// Panic instead of replying.
+    pub panics: bool,
+    /// The messages of the requests received, as text.
+    pub requests: Arc<Mutex<Vec<String>>>,
+    /// The names of the tools each request offered.
+    pub tools: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl Script {
+    pub fn replying() -> Self {
+        Self {
+            reply: "automation done".to_string(),
+            finish: LlmFinishReason::Stop,
+            gate: None,
+            two_steps: false,
+            bash: None,
+            panics: false,
+            requests: Arc::default(),
+            tools: Arc::default(),
+        }
+    }
+
+    pub fn gated() -> Self {
+        Self {
+            gate: Some(Arc::new(Semaphore::new(0))),
+            ..Self::replying()
+        }
+    }
+
+    pub fn gated_two_steps() -> Self {
+        Self {
+            two_steps: true,
+            ..Self::gated()
+        }
+    }
+
+    /// Calls `Bash` with `command` first, then replies.
+    pub fn calling_bash(command: String) -> Self {
+        Self {
+            two_steps: true,
+            bash: Some(command),
+            ..Self::replying()
+        }
+    }
+
+    /// Lets every reply through from now on.
+    pub fn open_gate(&self) {
+        let gate = self.gate.as_ref().expect("a gated script");
+        gate.add_permits(1000);
+    }
+
+    pub fn requests(&self) -> Vec<String> {
+        self.requests.lock().expect("requests").clone()
+    }
+
+    /// Waits until the provider has received `count` requests.
+    pub async fn wait_for_requests(&self, count: usize) {
+        wait_until("the provider is asked", || self.requests().len() >= count).await;
+    }
+}
+
+struct Scripted(Script);
+
+#[async_trait::async_trait]
+impl LlmClient for Scripted {
+    async fn chat(
+        &self,
+        request: ChatRequest,
+    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        let text = format!("{:?}", request.messages);
+        let tools = request.tools.iter().map(|tool| tool.name.clone());
+        self.0.tools.lock().expect("tools").push(tools.collect());
+        let first = {
+            let mut requests = self.0.requests.lock().expect("requests");
+            requests.push(text.clone());
+            match self.0.bash {
+                // The messages of an agent that has made the call name it.
+                Some(_) => !text.contains("call-1"),
+                None => requests.len() == 1,
+            }
+        };
+        assert!(!self.0.panics, "scripted provider panic");
+        if let Some(gate) = &self.0.gate {
+            let _permit = gate.acquire().await.expect("gate");
+        }
+        let events = if first && self.0.two_steps {
+            let id = "call-1".to_string();
+            let (name, args) = match &self.0.bash {
+                Some(command) => ("Bash", serde_json::json!({ "command": command })),
+                None => ("think", serde_json::json!({ "thought": "next" })),
+            };
+            vec![
+                StreamEvent::ToolCallStart {
+                    id: id.clone(),
+                    name: name.to_string(),
+                },
+                StreamEvent::ToolCallDelta {
+                    id: id.clone(),
+                    args_json: args.to_string(),
+                },
+                StreamEvent::ToolCallEnd { id },
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::ToolUse,
+                },
+            ]
+        } else {
+            vec![
+                StreamEvent::TextDelta {
+                    text: self.0.reply.clone(),
+                },
+                StreamEvent::Finish {
+                    reason: self.0.finish.clone(),
+                },
+            ]
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Scripted {
+    fn id(&self) -> &'static str {
+        "ollama"
+    }
+
+    fn name(&self) -> &'static str {
+        "Scripted Mock Ollama"
+    }
+
+    fn default_models(&self) -> Vec<ModelInfo> {
+        vec![ModelInfo {
+            id: "qwen3:latest".to_string(),
+            provider_id: "ollama".to_string(),
+            name: "Qwen3".to_string(),
+            cost: Cost {
+                input: 0.0,
+                output: 0.0,
+            },
+            capabilities: Capabilities {
+                vision: false,
+                tool_use: true,
+                thinking_levels: vec![],
+                reasoning: false,
+                streaming: true,
+            },
+            context_window: 128_000,
+            max_output: Some(8_192),
+            request_multiplier: None,
+            thinking_config: None,
+            max_context_window: None,
+        }]
+    }
+
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, serde_json::Value>,
+    ) -> Result<Box<dyn LlmClient>> {
+        Ok(Box::new(Self(self.0.clone())))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+/// One process that runs scheduled jobs.
+pub struct Process {
+    pub engine: Arc<JobEngine>,
+    pub manager: Arc<AgentManager>,
+    pub processor: Arc<SessionProcessor>,
+}
+
+/// A process launched in `folder` that works on `storage` and has `config` as
+/// its own config. Without a `script` there is no provider, so every agent
+/// fails.
+pub fn process(
+    storage: Arc<Storage>,
+    source: ConfigSource,
+    folder: &Path,
+    script: Option<&Script>,
+    config: Config,
+) -> Process {
+    let mut registry = ProviderRegistry::new();
+    if let Some(script) = script {
+        registry.register(Box::new(Scripted(script.clone())));
+    }
+    let event_bus = Arc::new(EventBus::new(64));
+    let session_manager = Arc::new(SessionManager::new(storage, Arc::clone(&event_bus)));
+    let processor: Arc<SessionProcessor> = Arc::new(processor_fixture::processor(
+        session_manager,
+        Arc::new(registry),
+        Arc::new(tool::create_default_registry()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        Arc::clone(&event_bus),
+        Some(config),
+    ));
+    let manager = Arc::new(AgentManager::new(event_bus, Arc::clone(&processor), 4, 300));
+    assert!(processor.agent_manager.set(Arc::clone(&manager)).is_ok());
+    let engine = JobEngine::with_timing(
+        Arc::clone(&processor),
+        source,
+        folder.to_path_buf(),
+        EngineTiming {
+            heartbeat: Duration::from_millis(50),
+            stale: Duration::from_millis(400),
+            poll: Duration::from_millis(10),
+            mcp_wait: Duration::from_secs(20),
+        },
+    );
+    Process {
+        engine,
+        manager,
+        processor,
+    }
+}
+
+pub async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting until {what}");
+}
+
+pub fn definition(id: &str) -> AutomationDefinition {
+    AutomationDefinition {
+        id: id.to_string(),
+        name: None,
+        agent: None,
+        prompt: "run {{payload}}".to_string(),
+        trigger: AutomationTriggerKind::Webhook,
+        backend: None,
+        dispatch: Vec::new(),
+        enabled: true,
+        webhook_secret_env: None,
+        directory: None,
+    }
+}
+
+pub fn config_with(definitions: Vec<AutomationDefinition>) -> AutomationConfig {
+    AutomationConfig {
+        automations: definitions,
+        ..AutomationConfig::default()
+    }
+}

@@ -19,7 +19,7 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -713,6 +713,8 @@ pub struct SessionProcessor {
     /// Optional MCP client for dynamic MCP tool registration.
     /// Set once after startup via [`SessionProcessor::set_mcp_client`].
     pub mcp_client: std::sync::OnceLock<Arc<tokio::sync::RwLock<crate::mcp::McpClient>>>,
+    /// Whether the launch servers of [`Self::mcp_client`] are still connecting.
+    pub mcp_launch: crate::mcp::launch::McpLaunch,
     /// The connector lifecycle session, owned here so a `/connectors
     /// enable|connect` invocation drives the same tracked connectors
     /// session-start loaded (spec `connectors` T-008; FR-008, FR-012, FR-013,
@@ -752,6 +754,8 @@ pub struct SessionProcessor {
     /// (spec MULTISESSION M8).
     pub project_tool_registries:
         parking_lot::Mutex<std::collections::HashMap<PathBuf, ProjectToolRegistry>>,
+    /// The plugin hosts of the open projects (spec `plugins` FR-008).
+    pub plugin_hosts: crate::plugin_host::PluginHosts,
     /// Optional background task service for the `bg` tool (M3).
     /// Uses `OnceLock` so it can be set after storage is created.
     pub bg_service: std::sync::OnceLock<Arc<crate::background::BackgroundTaskService>>,
@@ -1848,34 +1852,10 @@ impl SessionProcessor {
     /// [`bridge_server_tools`](crate::tool::mcp_tool::bridge_server_tools) so FR-032's
     /// namespacing rule is applied here and in the TUI by one implementation.
     pub async fn set_mcp_client(&self, client: Arc<tokio::sync::RwLock<crate::mcp::McpClient>>) {
-        // Group each connected server's advertised tools before releasing the lock:
-        // the bridge needs the whole list, because a refusal is reported per server.
-        let per_server = {
-            let c = client.read().await;
-            c.servers()
-                .iter()
-                .filter(|server| server.status == crate::mcp::McpStatus::Connected)
-                .map(|server| (server.id.clone(), server.tools.clone()))
-                .collect::<Vec<_>>()
+        let registered = {
+            let guard = client.read().await;
+            self.register_connected_tools(&client, &guard)
         };
-
-        let mut registered = 0usize;
-        for (server_id, tools) in per_server {
-            let bridged =
-                crate::tool::mcp_tool::bridge_server_tools(&server_id, &tools, Arc::clone(&client));
-            if !bridged.refusals.is_empty() {
-                tracing::debug!(
-                    server_id = %server_id,
-                    refused = bridged.refusals.len(),
-                    "Refused MCP tools that break FR-032 (each reported once per source and name)"
-                );
-            }
-            registered += bridged.wrappers.len();
-            for wrapper in bridged.wrappers {
-                self.tool_registry.register(Arc::new(wrapper));
-            }
-        }
-
         if registered > 0 {
             tracing::info!(
                 count = registered,
@@ -1893,6 +1873,104 @@ impl SessionProcessor {
             // handle's tools are registered on their own connect path.
             tracing::debug!("MCP client already published; retained the existing handle");
         }
+    }
+
+    /// Registers the tools of every connected server of `client`, which `guard`
+    /// locks, and returns their number. A tool that is already registered is
+    /// replaced, since the registry is keyed by name.
+    fn register_connected_tools(
+        &self,
+        client: &Arc<tokio::sync::RwLock<crate::mcp::McpClient>>,
+        guard: &crate::mcp::McpClient,
+    ) -> usize {
+        let mut registered = 0usize;
+        for server in guard.servers() {
+            if server.status != crate::mcp::McpStatus::Connected {
+                continue;
+            }
+            // The one MCP bridge, so FR-032's namespacing rule is applied by one
+            // implementation; a refused tool is reported once and simply does
+            // not appear in `wrappers`.
+            let bridged = crate::tool::mcp_tool::bridge_server_tools(
+                &server.id,
+                &server.tools,
+                Arc::clone(client),
+            );
+            if !bridged.refusals.is_empty() {
+                tracing::debug!(
+                    server_id = %server.id,
+                    refused = bridged.refusals.len(),
+                    "Refused MCP tools that break FR-032 (each reported once per source and name)"
+                );
+            }
+            registered += bridged.wrappers.len();
+            for wrapper in bridged.wrappers {
+                self.tool_registry.register(Arc::new(wrapper));
+            }
+        }
+        registered
+    }
+
+    /// Reconcile the tool registry with the live state of the published MCP
+    /// client.
+    ///
+    /// The launch connect loop calls this after each server. Startup
+    /// [`Self::set_mcp_client`] runs before any server is Connected, so without
+    /// this the registry would stay empty of MCP tools and `/tools` (and the
+    /// model's own tool surface) would never list them.
+    pub async fn register_mcp_tools(&self) {
+        if let Some(client) = self.mcp_client.get() {
+            let guard = client.read().await;
+            self.reconcile_mcp_tools(client, &guard);
+        }
+    }
+
+    /// [`Self::register_mcp_tools`] for the app's event loop, which must not
+    /// stall behind the connect loop's write lock: when the client is locked,
+    /// this does nothing. The connect loop then registers the tools itself, and
+    /// any other change repairs the registry at its next trigger.
+    pub fn try_register_mcp_tools(&self) {
+        if let Some(client) = self.mcp_client.get()
+            && let Ok(guard) = client.try_read()
+        {
+            self.reconcile_mcp_tools(client, &guard);
+        }
+    }
+
+    /// The body of [`Self::register_mcp_tools`]. It takes the locked client so
+    /// that the servers cannot change before the registry is up to date; an
+    /// older view could otherwise bring back the tools of a disabled server.
+    ///
+    /// Disconnect works by removal, not just re-registration: dropping the
+    /// connection without dropping the tools would leave dead
+    /// `mcp_<server>_*` wrappers in the registry that can only fail when the
+    /// model calls them, so every registered MCP tool whose server is no
+    /// longer Connected is removed first.
+    fn reconcile_mcp_tools(
+        &self,
+        client: &Arc<tokio::sync::RwLock<crate::mcp::McpClient>>,
+        guard: &crate::mcp::McpClient,
+    ) {
+        // The registered-name prefix of each Connected server
+        // (`mcp_<sanitized-server>_`). Comparing prefixes (not the first
+        // `_`-segment) is what keeps multi-segment ids like `mongodb.mongodb`
+        // (`mcp_mongodb_mongodb_*`) alive.
+        let live: Vec<String> = guard
+            .servers()
+            .iter()
+            .filter(|server| server.status == crate::mcp::McpStatus::Connected)
+            .map(|server| crate::tool::McpToolWrapper::codemason_prefix_for(&server.id))
+            .collect();
+        let stale: Vec<String> = self
+            .tool_registry
+            .list()
+            .into_iter()
+            .filter(|name| name.starts_with("mcp_"))
+            .filter(|name| !live.iter().any(|prefix| name.starts_with(prefix)))
+            .collect();
+        self.tool_registry.remove_all(&stale);
+        self.register_connected_tools(client, guard);
+        self.invalidate_tool_cache();
     }
 
     /// Publish the connector lifecycle session for this processor (spec
@@ -1951,13 +2029,15 @@ impl SessionProcessor {
             .and_then(|statuses| Arc::clone(statuses).downcast::<T>().ok())
     }
 
-    /// Terminate every MCP server connection this session owns.
+    /// Terminate every MCP server connection this session owns, and close the
+    /// plugin hosts.
     ///
     /// The shutdown path (TUI exit, headless run end, signal handler) calls this
     /// so the stdio server children codemason spawned are killed before the process
     /// exits. A no-op when no MCP client was ever published. Idempotent and
     /// best-effort: teardown must never fail on a wedged server.
     pub async fn shutdown_mcp(&self) {
+        self.plugin_hosts.close_all();
         // Other projects' servers (spec MULTISESSION M8) first.
         let projects: Vec<ProjectToolRegistry> = self
             .project_tool_registries
@@ -2011,12 +2091,13 @@ impl SessionProcessor {
     /// [`EpochReason::Compaction`]: crate::tool::lazy_load::EpochReason::Compaction
     /// [`EpochReason::SessionStart`]: crate::tool::lazy_load::EpochReason::SessionStart
     pub fn reset_epoch(&self, session_id: &str, reason: crate::tool::lazy_load::EpochReason) {
+        let registry = self.session_tool_registry(session_id);
         let definitions = self.get_cached_tool_definitions(
-            &self.tool_registry,
+            &registry,
             &AliasTable::default(),
             AdoptedFingerprint::default(),
         );
-        drop(self.start_epoch(session_id, reason, &self.tool_registry, definitions));
+        drop(self.start_epoch(session_id, reason, &registry, definitions));
     }
 
     /// Whether lazy loading is active for `session_id` right now (spec
@@ -2231,7 +2312,7 @@ impl SessionProcessor {
     /// The adopted set the session's lazy surfaces report (spec `metatoolspec`
     /// FR-017, FR-018): the session's stored set, or - when no epoch has started
     /// yet, as before a session's first request - the `SessionStart` base set
-    /// lazy mode would install, built from `self.tool_registry`'s definitions.
+    /// lazy mode would install, built from its project registry's definitions.
     ///
     /// The prospective set is returned, never installed: only an epoch reset
     /// installs one (FR-016), and the first turn starts its epoch from the
@@ -2261,11 +2342,12 @@ impl SessionProcessor {
         if !lazy_active {
             return None;
         }
-        let (catalogue, pinned, _unknown_pins, built_in) = self.epoch_inputs(&self.tool_registry);
+        let registry = self.session_tool_registry(session_id);
+        let (catalogue, pinned, _unknown_pins, built_in) = self.epoch_inputs(&registry);
         Some(crate::tool::lazy_load::AdoptedSet::new(
             0,
             crate::tool::lazy_load::EpochReason::SessionStart,
-            self.tool_registry.definitions(),
+            registry.definitions(),
             catalogue,
             &pinned,
             &built_in,
@@ -2576,7 +2658,8 @@ impl SessionProcessor {
 
     /// The tool registry a session working in `working_dir` uses
     /// (spec MULTISESSION M8): its project's own registry when that project
-    /// has opened its MCP servers, otherwise the base registry.
+    /// has opened its MCP servers, otherwise the base registry - in both cases
+    /// plus the tools of the project's plugins, when its host is open.
     ///
     /// # Arguments
     ///
@@ -2585,16 +2668,185 @@ impl SessionProcessor {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        let mut projects = self.project_tool_registries.lock();
-        let Some(project) = projects.get_mut(&root) else {
-            return Arc::clone(&self.tool_registry);
+        let registry = {
+            let mut projects = self.project_tool_registries.lock();
+            match projects.get_mut(&root) {
+                Some(project) => {
+                    let base_version = self.tool_registry.version();
+                    if project.base_version != base_version {
+                        project.registry =
+                            build_project_registry(&self.tool_registry, &project.wrappers);
+                        project.base_version = base_version;
+                    }
+                    Arc::clone(&project.registry)
+                }
+                None => Arc::clone(&self.tool_registry),
+            }
         };
-        let base_version = self.tool_registry.version();
-        if project.base_version != base_version {
-            project.registry = build_project_registry(&self.tool_registry, &project.wrappers);
-            project.base_version = base_version;
+        self.plugin_hosts.layer(working_dir, registry)
+    }
+
+    /// The tool registry of a stored session's project; the base registry for a
+    /// session that is not stored.
+    fn session_tool_registry(&self, session_id: &str) -> Arc<ToolRegistry> {
+        match self.session_manager.get_session(session_id) {
+            Ok(Some(session)) => self.tool_registry_for(&session.directory),
+            Ok(None) => Arc::clone(&self.tool_registry),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "session not read; using the base tools");
+                Arc::clone(&self.tool_registry)
+            }
         }
-        Arc::clone(&project.registry)
+    }
+
+    /// Starts loading the enabled plugins of the project `working_dir` is in,
+    /// unless its host is open already (spec `plugins` FR-008). Changed plugin
+    /// settings restart it. Returns at once; a turn waits for the result through
+    /// [`Self::plugins_ready`].
+    ///
+    /// # Returns
+    ///
+    /// A lease that keeps the project open for as long as it is held.
+    pub fn open_plugin_host(
+        &self,
+        working_dir: &std::path::Path,
+    ) -> crate::plugin_host::PluginLease {
+        let root = PathBuf::from(codemason_storage::project_root(
+            &working_dir.display().to_string(),
+        ));
+        let config = self
+            .load_config_for(&root)
+            .plugins
+            .clone()
+            .unwrap_or_default();
+        self.plugin_hosts
+            .open(working_dir, &config, &self.tool_registry)
+    }
+
+    /// Opens the plugin host of `working_dir`'s project when needed and waits
+    /// until its plugins have loaded. Each plugin's load is bounded by
+    /// `plugins.max_entry_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session that is shown what the plugins report.
+    /// * `working_dir` - that session's working directory.
+    ///
+    /// # Returns
+    ///
+    /// A lease that keeps the project open for as long as it is held.
+    pub async fn plugins_ready(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+    ) -> crate::plugin_host::PluginLease {
+        let lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts
+            .loaded(working_dir, session_id, &self.event_bus)
+            .await;
+        // A lazy-load epoch keeps the definitions it started with, so a plugin
+        // tool that appeared or changed its parameters since would stay
+        // unreachable or outdated until a compaction.
+        let adopted = self.adopted_sets();
+        let outdated = adopted.get(session_id).is_some_and(|set| {
+            self.tool_registry_for(working_dir)
+                .definitions()
+                .iter()
+                .filter(|tool| tool.name.starts_with("plugin_"))
+                .any(|tool| {
+                    set.catalogue().bundle_of(&tool.name).is_none()
+                        || set
+                            .definition(&tool.name)
+                            .is_some_and(|held| held.parameters != tool.parameters)
+                })
+        });
+        if outdated {
+            adopted.remove_set(session_id);
+        }
+        lease
+    }
+
+    /// Whether `working_dir`'s project runs any plugin JavaScript. Opens the
+    /// project's host when needed, without waiting for the plugins to load.
+    #[must_use]
+    pub fn has_plugin_host(&self, working_dir: &std::path::Path) -> bool {
+        let _lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts.has_host(working_dir)
+    }
+
+    /// The slash commands the plugins of `working_dir`'s project handle in
+    /// JavaScript, each with its plugin's id (spec `plugins` FR-031). Empty until
+    /// the plugins have loaded.
+    #[must_use]
+    pub fn running_plugin_commands(
+        &self,
+        working_dir: &std::path::Path,
+    ) -> Vec<(String, codemason_plugins::PluginCommandDef)> {
+        self.plugin_hosts.commands(working_dir)
+    }
+
+    /// Runs a plugin's JavaScript slash command and waits for its text, loading
+    /// the project's plugins first when needed (spec `plugins` FR-031). The time
+    /// limit is `plugins.max_execution_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session that is shown what the plugin reports.
+    /// * `working_dir` - that session's working directory.
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `name` - the command's own name, without a namespace.
+    /// * `args` - the text typed after the command.
+    ///
+    /// # Returns
+    ///
+    /// The text the command returned, which may be empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the plugin is not loaded or the command fails.
+    pub async fn run_plugin_command(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        plugin_id: &str,
+        name: &str,
+        args: &str,
+    ) -> anyhow::Result<String> {
+        // Not `plugins_ready`: a turn of this session may be running, and it
+        // keeps the tool definitions it started with.
+        let _lease = self.open_plugin_host(working_dir);
+        self.plugin_hosts
+            .loaded(working_dir, session_id, &self.event_bus)
+            .await;
+        self.plugin_hosts
+            .run_command(
+                working_dir,
+                plugin_id,
+                name,
+                args,
+                session_id,
+                &self.event_bus,
+            )
+            .await
+    }
+
+    /// Makes every open project adopt a change to the installed or enabled
+    /// plugins (spec `plugins` FR-011, FR-012). Returns at once; the next turn
+    /// waits for the change.
+    pub fn sync_plugin_hosts(&self) {
+        for root in self.plugin_hosts.sync() {
+            self.open_plugin_host(&root);
+        }
+    }
+
+    /// Closes the plugin host of every project that no session uses any more. A
+    /// project with a running turn stays open.
+    ///
+    /// # Arguments
+    ///
+    /// * `open_dirs` - the working directories of the open sessions.
+    pub fn close_unused_plugin_hosts(&self, open_dirs: &[PathBuf]) {
+        self.plugin_hosts.close_unused(open_dirs);
     }
 
     /// Connects a project's own MCP servers and gives its sessions a tool
@@ -2865,34 +3117,44 @@ impl SessionProcessor {
     /// `cfg` with session `session_id`'s execution backend applied, for a
     /// whole turn: remote routing and every tool dispatch read the result.
     ///
-    /// An automation run's override (FR-033) wins, so its confinement
-    /// cannot be loosened by a project setting. Otherwise a session created
-    /// in a project with its own backend (`sessions.execution_backend`) runs
-    /// on that kind. With neither, `cfg` is returned as it is.
+    /// A scheduled run's override (FR-033) wins, so its confinement
+    /// cannot be loosened by a project setting. Otherwise a session with a
+    /// stored backend (`sessions.execution_backend`) runs on that: the kind or
+    /// `backends` entry its project was set to, or the backend a job handed down
+    /// to its sub-agents. With neither, `cfg` is returned as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the stored backend cannot be read, when its entry
+    /// is not in `backends` any more, or when that of a sandboxed job is not a
+    /// sandbox any more. The global backend may be the host, so using it instead
+    /// could take the session out of its sandbox (FR-031).
     pub(crate) async fn session_config_for(
         &self,
         cfg: &Arc<codemason_config::Config>,
         session_id: &str,
-    ) -> Arc<codemason_config::Config> {
-        if crate::automation::session_backend_override(session_id).is_some() {
-            return crate::automation::apply_session_backend_override(cfg, session_id);
+    ) -> Result<Arc<codemason_config::Config>> {
+        use crate::scheduled::backend;
+        if backend::session_backend_override(session_id).is_some() {
+            return Ok(backend::apply_session_backend_override(cfg, session_id));
         }
         let id = session_id.to_string();
-        let stored = match self.storage_op(move |s| s.session_backend(&id)).await {
-            Ok(label) => label
-                .as_deref()
-                .and_then(codemason_config::ExecutionBackendKind::from_label),
-            Err(e) => {
-                tracing::warn!(error = %e, "session backend not read; using the global one");
-                None
-            }
+        let stored = self
+            .storage_op(move |s| s.session_backend(&id))
+            .await
+            .context("the execution backend of the session could not be read")?;
+        let Some(label) = stored else {
+            return Ok(Arc::clone(cfg));
         };
-        match stored {
-            Some(kind) if kind != cfg.effective_execution_backend() => {
-                Arc::new(cfg.with_backend_kind(kind))
-            }
-            Some(_) | None => Arc::clone(cfg),
+        if let Some(backend) = codemason_config::job_backend(&label) {
+            return backend::config_below_job(cfg, backend);
         }
+        cfg.with_backend(&label).map(Arc::new).with_context(|| {
+            format!(
+                "this session runs tools on the backend `{label}`, which is not a usable \
+                 `backends` entry any more; restore the entry or choose another with /backend"
+            )
+        })
     }
 
     /// Run a blocking storage operation on a dedicated thread to avoid
@@ -2913,6 +3175,20 @@ impl SessionProcessor {
             .await
             .map_err(|e| anyhow::anyhow!("storage task panicked: {e}"))?
     }
+
+    /// Ends a turn that must not start, because of `error`.
+    async fn refuse_turn(
+        &self,
+        session_id: &str,
+        user_msg_id: &str,
+        error: anyhow::Error,
+    ) -> Result<Message> {
+        self.publish_turn_error(session_id, user_msg_id, &format!("{error:#}"));
+        self.terminate_loop_on_fatal_error(session_id, &error, None)
+            .await;
+        Err(error)
+    }
+
     /// Processes a user message within an agent session.
     ///
     /// Persists the user message, then enters an agentic loop that streams
@@ -2991,6 +3267,9 @@ impl SessionProcessor {
         // instead of routing it to a local codemason LLM provider. A relay failure
         // fails the turn and never falls back to a local provider (FR-036).
         if let Some(acp_agent) = self.acp_agent_for_active(agent) {
+            if let Err(e) = self.refuse_acp_in_confined_job(session_id, agent).await {
+                return self.refuse_turn(session_id, &user_msg.id, e).await;
+            }
             return self
                 .process_acp_turn(session_id, acp_agent, &user_msg, cancel_flag, &run_id)
                 .await;
@@ -3001,7 +3280,11 @@ impl SessionProcessor {
         // and mirror its event stream into the local bus. The turn's tools run on
         // the remote host; a relay failure surfaces in the TUI and never re-runs
         // the turn locally (FR-031, FR-034).
-        if let Some(descriptor) = self.remote_backend_for_active(session_id).await {
+        let remote = match self.remote_backend_for_active(session_id).await {
+            Ok(remote) => remote,
+            Err(e) => return self.refuse_turn(session_id, &user_msg.id, e).await,
+        };
+        if let Some(descriptor) = remote {
             return self
                 .process_remote_turn(session_id, &descriptor, &user_msg, cancel_flag, &run_id)
                 .await;
@@ -3012,7 +3295,10 @@ impl SessionProcessor {
         // model/provider, unusable key, client construction failure) is an
         // unrecoverable provider-stage error - terminate an active loop with
         // status `error` and surface the reason; no retry of the stage.
-        let turn = match self.prepare_client(session_id, &user_msg.id, agent).await {
+        let turn = match self
+            .prepare_client(session_id, &user_msg.id, agent, &cancel_flag)
+            .await
+        {
             Ok(turn) => turn,
             Err(e) => {
                 self.terminate_loop_on_fatal_error(session_id, &e, None)

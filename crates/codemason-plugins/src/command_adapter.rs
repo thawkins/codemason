@@ -1,20 +1,20 @@
-//! Adapter registering plugin-contributed slash commands with collision
-//! rejection (spec `plugins` T-012; FR-004, FR-024).
+//! Adapter registering plugin-contributed slash commands without shadowing
+//! existing ones (spec `plugins` T-012; FR-004, FR-024, FR-031).
 //!
 //! A plugin contributes a slash command by declaring it in its manifest
 //! (`commands[]`) or by calling
 //! `codemason.register_command({ name, description, usage?, handler? })` while
 //! its entry point executes. [`PluginCommandAdapter`] is the session-facing
-//! metadata carrier: it exposes the declared `name` (used verbatim as the
-//! slash trigger), `description`, and `usage` so the TUI command surface can
-//! list and dispatch the command.
+//! metadata carrier: it exposes the slash trigger, `description`, and `usage`
+//! so the TUI command surface can list and dispatch the command.
 //!
-//! ## Collision rejection (FR-024)
+//! ## Taken names (FR-024, FR-031)
 //!
-//! Command names register under their declared trigger; a collision with a
-//! built-in `SLASH_COMMANDS` entry, another plugin's command, or a second
-//! declaration of the same name by the same plugin is rejected with
-//! [`PluginError::NameCollision`]. Registration through
+//! A command registers under its declared name. When a built-in
+//! `SLASH_COMMANDS` entry or another plugin's command has that name, it
+//! registers under [`namespaced_command`] instead, so the rest of the plugin
+//! stays usable. A second declaration of the same name by the same plugin is
+//! rejected with [`PluginError::NameCollision`]. Registration through
 //! [`PluginManager::register_plugin_commands`] is all-or-nothing per plugin;
 //! the session records the failure as an `errored` state with cause
 //! `name-collision`.
@@ -45,6 +45,21 @@ use crate::tool_adapter::js_literal;
 /// handler invocation.
 const CMD_ARGS_GLOBAL: &str = "__codemason_plugin_cmd_args";
 
+/// The trigger of a plugin command whose own name is taken (FR-031).
+///
+/// # Arguments
+///
+/// * `plugin_id` - the plugin that contributes the command.
+/// * `name` - the command's own name.
+///
+/// # Returns
+///
+/// `plugin:<plugin_id>:<name>`, without a leading `/`.
+#[must_use]
+pub fn namespaced_command(plugin_id: &str, name: &str) -> String {
+    format!("plugin:{plugin_id}:{name}")
+}
+
 /// A plugin-contributed slash command bridged into the session command
 /// surface (FR-004). Metadata carrier only: registration-time listing,
 /// autocomplete, and usage help read name/description/usage from the
@@ -52,7 +67,8 @@ const CMD_ARGS_GLOBAL: &str = "__codemason_plugin_cmd_args";
 /// is routed through [`PluginManager::execute_command`].
 #[derive(Debug)]
 pub struct PluginCommandAdapter {
-    /// Slash trigger (the command's declared name, without a leading `/`).
+    /// Slash trigger, without a leading `/`: the command's declared name, or
+    /// [`namespaced_command`] when that name is taken.
     name: String,
     /// Owning plugin id.
     plugin_id: String,
@@ -121,8 +137,9 @@ impl PluginManager {
     /// Build adapters for every slash command a loaded plugin contributes
     /// and register them through `register` (the session passes a
     /// command-surface-shaped closure so this crate never imports the TUI
-    /// layer). Collision-free registration returns the registered names; the
-    /// first collision registers nothing and fails (all-or-nothing, FR-024).
+    /// layer). Returns the registered triggers; a name in `existing` registers
+    /// as [`namespaced_command`] (FR-031). A name the plugin declares twice
+    /// registers nothing and fails (all-or-nothing, FR-024).
     ///
     /// `existing` must contain the built-in trigger list plus other loaded
     /// plugins' command names (see
@@ -130,7 +147,8 @@ impl PluginManager {
     ///
     /// # Errors
     ///
-    /// Returns [`PluginError::NameCollision`] on the first clashing name.
+    /// Returns [`PluginError::NameCollision`] for a name declared twice, or when
+    /// the namespaced trigger is taken as well.
     pub fn register_plugin_commands(
         &self,
         plugin_id: &str,
@@ -152,10 +170,17 @@ impl PluginManager {
         let mut ours = BTreeSet::new();
         let mut adapters = Vec::with_capacity(loaded.commands.len());
         for def in &loaded.commands {
-            if existing.contains(&def.decl.name) || !ours.insert(def.decl.name.clone()) {
-                return Err(PluginError::NameCollision(def.decl.name.clone()));
+            let mut adapter = PluginCommandAdapter::new(plugin_id, def.clone());
+            if !ours.insert(adapter.name.clone()) {
+                return Err(PluginError::NameCollision(adapter.name));
             }
-            adapters.push(PluginCommandAdapter::new(plugin_id, def.clone()));
+            if existing.contains(&adapter.name) {
+                adapter.name = namespaced_command(plugin_id, &adapter.name);
+                if existing.contains(&adapter.name) {
+                    return Err(PluginError::NameCollision(adapter.name));
+                }
+            }
+            adapters.push(adapter);
         }
         let names: Vec<String> = adapters.iter().map(|a| a.name().to_string()).collect();
         for adapter in adapters {
@@ -179,39 +204,73 @@ impl PluginManager {
         registry_name: &str,
         args: &str,
     ) -> (Result<String, PluginError>, bool) {
-        let Some((plugin_id, command_name)) = self.find_command(registry_name) else {
-            return (
+        match self.find_command(registry_name) {
+            Some((plugin_id, command_name)) => {
+                self.execute_plugin_command(&plugin_id, &command_name, args)
+            }
+            None => (
                 Err(PluginError::UnknownPlugin(registry_name.to_string())),
                 false,
-            );
+            ),
+        }
+    }
+
+    /// Invoke `command_name` of the plugin `plugin_id`; see
+    /// [`PluginManager::execute_command`]. A command surface that registered the
+    /// command under a namespaced trigger (FR-031) knows it by these two names.
+    ///
+    /// # Arguments
+    ///
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `command_name` - the command's own name.
+    /// * `args` - the text typed after the trigger.
+    ///
+    /// # Returns
+    ///
+    /// The command's text, and whether this call tripped the auto-unload
+    /// threshold. A plugin that is not loaded, or has no such command, is an
+    /// error that does not count as a failure of the plugin.
+    pub fn execute_plugin_command(
+        &mut self,
+        plugin_id: &str,
+        command_name: &str,
+        args: &str,
+    ) -> (Result<String, PluginError>, bool) {
+        let refused = |detail: String| {
+            let plugin = plugin_id.to_string();
+            (Err(PluginError::Script { plugin, detail }), false)
+        };
+        let Some(loaded) = self.get(plugin_id) else {
+            return refused(format!("plugin '{plugin_id}' is not loaded"));
+        };
+        if loaded.state != LifecycleState::Loaded {
+            let cause = loaded.error.as_deref().unwrap_or("unknown cause");
+            return refused(format!("plugin '{plugin_id}' is not loaded: {cause}"));
+        }
+        let Some(def) = loaded
+            .commands
+            .iter()
+            .find(|def| def.decl.name == command_name)
+        else {
+            return refused(format!(
+                "plugin '{plugin_id}' has no command '{command_name}'"
+            ));
         };
 
         // A prompt command has no JavaScript handler: its body is the rendered
         // result. Returning the body here keeps the TUI dispatch uniform - the
         // session decides whether to show it or inject it into the agent (FR-031).
-        if let Some(body) = self.prompt_for(registry_name) {
-            return (
-                Ok(substitute_command_args(
-                    &body,
-                    args,
-                    &plugin_id,
-                    &command_name,
-                )),
-                false,
-            );
+        if let Some(body) = def.prompt() {
+            let text = substitute_command_args(body, args, plugin_id, command_name);
+            return (Ok(text), false);
         }
 
-        let context_result = self
-            .get(&plugin_id)
-            .and_then(|loaded| loaded.context())
-            .ok_or_else(|| PluginError::Script {
-                plugin: plugin_id.clone(),
-                detail: format!("plugin '{plugin_id}' is not loaded"),
-            });
-        let outcome = context_result
-            .and_then(|context| dispatch_command_sandbox(context, &plugin_id, &command_name, args));
+        let Some(context) = loaded.context() else {
+            return refused(format!("plugin '{plugin_id}' has no JavaScript to run"));
+        };
+        let outcome = dispatch_command_sandbox(context, plugin_id, command_name, args);
 
-        let unloaded = self.record_tool_outcome(&plugin_id, outcome.is_ok());
+        let unloaded = self.record_tool_outcome(plugin_id, outcome.is_ok());
         (outcome, unloaded)
     }
 

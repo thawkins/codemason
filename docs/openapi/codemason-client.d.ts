@@ -310,7 +310,7 @@ export class CodemasonClient {
     return this.request<unknown>('GET', `/automation/runs/${encodeURIComponent(id)}`, undefined, true);
   }
 
-  /** POST /automation/{id}/run - Enqueue a manual automation run */
+  /** POST /automation/{id}/run - Start a manual automation run */
   async postAutomationIdRun(id: string): Promise<unknown> {
     return this.request<unknown>('POST', `/automation/${encodeURIComponent(id)}/run`, undefined, true);
   }

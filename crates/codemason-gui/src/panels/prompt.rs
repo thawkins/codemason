@@ -343,6 +343,18 @@ pub struct PromptInput {
 }
 
 impl PromptInput {
+    /// Whether input of the last frame waits for the next
+    /// [`PromptInput::prepare`].
+    pub(crate) const fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
+    /// Forget the input of the last frame that waits for the next
+    /// [`PromptInput::prepare`].
+    pub(crate) fn drop_deferred(&mut self) {
+        self.deferred.clear();
+    }
+
     /// Prepare this frame's input for the prompt and tell the router where
     /// the keyboard is (see the module docs, "Before routing").
     ///
@@ -360,8 +372,8 @@ impl PromptInput {
     /// [`Focus::Modal`] while an app-core modal locks it or the sessions
     /// sidebar has the keyboard, `Focus::QuestionWidget` while one of an
     /// inline question widget's controls has the keyboard (FR-023),
-    /// [`Focus::Widget`] while another text field has the keyboard, else
-    /// [`Focus::Elsewhere`].
+    /// [`Focus::Widget`] while another text field, a panel's own control or a
+    /// divider between two panes has the keyboard, else [`Focus::Elsewhere`].
     pub fn prepare(&mut self, ctx: &egui::Context, app: &mut App) -> Focus {
         if !self.deferred.is_empty() {
             let deferred = std::mem::take(&mut self.deferred);
@@ -447,13 +459,14 @@ impl PromptInput {
             || crate::panels::plan_widget::holds_keyboard(ctx)
             || crate::panels::keyboard_owner::holds_keyboard(ctx);
         // Typing takes the focus only from nobody: never from another widget
-        // or from under a modal.
+        // or from under a modal, nor from a pane that keeps what is typed.
         // A focused button or slider keeps its own navigation keys (a slider
         // steps with the arrows); typing still moves to the prompt.
         let navigation = focused_id.is_none();
         if !focused
             && !other_focused
             && !modal_open
+            && !crate::panels::keyboard_owner::holds_all_keys(ctx)
             && ctx.input(|i| types_into_prompt(&i.events, navigation, widget_owns_keys))
         {
             ctx.memory_mut(|m| m.request_focus(id));
@@ -481,7 +494,14 @@ impl PromptInput {
             // draft (spec `userquestion` FR-023, TC-012). Anywhere else in the
             // widget the prompt still takes typed text, as it does from a
             // focused button (see `types_into_prompt` above).
-            if other_focused || widget_owns_keys {
+            //
+            // So is a divider between two panes. It is not part of
+            // `widget_owns_keys`, because it has nothing to press: a `Space`
+            // on it still goes to the prompt.
+            if other_focused
+                || widget_owns_keys
+                || crate::panels::keyboard_owner::drag_only_focused(ctx)
+            {
                 return Focus::Widget {
                     has_selection: focused_has_selection(ctx),
                 };
@@ -778,7 +798,9 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         .context_menu
         .as_ref()
         .is_some_and(|menu| menu.pane == SelectionPane::Input);
-    let editable = !crate::dialogs::locks_prompt(app) || own_menu_open;
+    let editable = !crate::dialogs::locks_prompt(app)
+        || own_menu_open
+        || crate::dialogs::workflow_editor::has_just_come_up(ui.ctx(), app);
     let queued = app.session.input_queue.len();
     // egui's editor moves its cursor on any button press and drag, so a
     // right-click would drop the selection the context menu's Cut and Copy

@@ -745,6 +745,7 @@ async fn backend_panel_keys_route() {
             },
         ],
         cursor: 0,
+        warning: None,
     });
     assert!(handle_key(&mut app, key(KeyCode::Down)).await.is_none());
     assert_eq!(app.backend_panel.as_ref().expect("open").cursor, 1);

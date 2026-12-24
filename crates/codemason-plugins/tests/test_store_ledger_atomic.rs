@@ -48,3 +48,34 @@ fn test_store_ledger_save_replaces_a_symlink_instead_of_writing_through_it() {
         "temp files left behind: {leftovers:?}"
     );
 }
+
+/// Several plugin hosts update one ledger; no update may overwrite another.
+#[test]
+fn test_store_ledger_concurrent_updates_lose_nothing() {
+    let store = scratch("concurrent");
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let store = &store;
+            scope.spawn(move || {
+                for _ in 0..25 {
+                    StoreLedger::update(store, |ledger| {
+                        ledger.state_mut("shared").counters.tool_invocations += 1;
+                        ledger.state_mut(&format!("p{thread}")).enabled = true;
+                    })
+                    .expect("ledger update");
+                }
+            });
+        }
+    });
+
+    let ledger = StoreLedger::load(&store);
+    assert_eq!(
+        ledger
+            .state("shared")
+            .expect("row")
+            .counters
+            .tool_invocations,
+        200
+    );
+    assert_eq!(ledger.plugins.values().filter(|s| s.enabled).count(), 8);
+}

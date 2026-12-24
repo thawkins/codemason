@@ -28,6 +28,7 @@ use axum::{
 };
 use futures::stream::StreamExt;
 use serde::{Deserialize, Serialize};
+use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::timeout::TimeoutLayer;
@@ -37,6 +38,7 @@ use codemason_agent::{
     agent::{self, AgentInfo},
     event::{Event, EventBus},
     sanitize::redact_secrets,
+    scheduled::JobEngine,
     session::processor::SessionProcessor,
     storage::{SessionCheckout, SessionRow, Storage},
     task::AgentManager,
@@ -100,6 +102,8 @@ pub struct AppState {
     pub storage: Arc<Storage>,
     /// Processor responsible for running chat sessions to completion.
     pub session_processor: Arc<SessionProcessor>,
+    /// The one scheduled job engine of this process.
+    pub job_engine: Arc<JobEngine>,
     /// Bearer token required for authenticating incoming API requests.
     pub auth_token: String,
     /// Per-client rate limiter tracking request counts and window timestamps.
@@ -151,11 +155,33 @@ static SSE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 /// # }
 /// ```
 pub async fn start_server(addr: &str, state: AppState) -> anyhow::Result<()> {
-    tracing::info!("Server auth token configured");
-    let app = router(state);
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = bind(addr).await?;
+    serve_on(listener, state).await
+}
+
+/// Bind the server's listener to `addr`.
+///
+/// Clients can connect from here on, but get no answer until [`serve_on`]
+/// runs, so do nothing slow in between. `cdmn serve` starts its job engine
+/// there: a taken port must not use up a due job.
+///
+/// # Errors
+///
+/// Returns an error if `addr` is not a valid address or cannot be bound.
+pub async fn bind(addr: &str) -> anyhow::Result<TcpListener> {
+    let listener = TcpListener::bind(addr).await?;
     tracing::info!("Server listening on {}", addr);
-    axum::serve(listener, app).await?;
+    Ok(listener)
+}
+
+/// Serve the codemason HTTP/SSE API on a listener from [`bind`].
+///
+/// # Errors
+///
+/// Returns an error if the server fails.
+pub async fn serve_on(listener: TcpListener, state: AppState) -> anyhow::Result<()> {
+    tracing::info!("Server auth token configured");
+    axum::serve(listener, router(state)).await?;
     Ok(())
 }
 
@@ -230,7 +256,7 @@ pub fn router(state: AppState) -> Router {
         // Automation webhook ingress (spec `openhands` T-016; FR-013). Public
         // like `/health`: an external system (a GitHub webhook, a CI job) has no
         // bearer token. The enqueued run still runs through the ordinary
-        // permission-checked agent loop, confined to the automation's backend.
+        // permission-checked agent loop, in the automation's backend.
         .merge(automation::automation_routes())
         // OpenAPI 3.1 document (spec `openhands` FR-007). Public: it describes
         // the API shape and carries no runtime data or credentials, so a client

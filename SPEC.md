@@ -103,7 +103,7 @@ Codemason is in **beta**. The core architecture, tool system,
 GUI, HTTP server, memory system, spec management, skills system, research system,
 multi-agent coordination, security layer, code index semantic graph,
 plugin system, connector system (§19C), execution backends (§19D), the Agent
-Client Protocol client and server (§19E), the automation service (§19F), and
+Client Protocol client and server (§19E), scheduled jobs (§19F), and
 release packaging are functional and under active development. The specification
 below documents the current state of all subsystems.
 
@@ -156,7 +156,7 @@ below documents the current state of all subsystems.
 - [19C. Connector System (Claude-Connector-Equivalent Integrations over MCP)](#19c-connector-system-claude-connector-equivalent-integrations-over-mcp)
 - [19D. Execution Backends (`local` / `docker` / `podman` / `remote`)](#19d-execution-backends-local--docker--podman--remote)
 - [19E. Agent Client Protocol (`codemason-agent/src/acp/`)](#19e-agent-client-protocol-codemason-agentsrcacp)
-- [19F. Automation Service (`codemason-agent/src/automation/`)](#19f-automation-service-codemason-agentsrcautomation)
+- [19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)](#19f-scheduled-jobs-codemason-agentsrcscheduled)
 - [19G. Drift Watcher (`codemason-agent/src/drift/`)](#19g-drift-watcher-codemason-agentsrcdrift)
 - [19H. Workflows (`codemason-workflow`, `codemason-agent/src/workflow/`)](#19h-workflows-codemason-workflow-codemason-agentsrcworkflow)
 
@@ -2540,6 +2540,7 @@ key press that runs it, if any). The actions and their default keys
 `Cmd+Shift+G`), `attach.image` (`Alt+V` | `Cmd+Shift+V`), `session.new`
 (`Ctrl+N` | `Cmd+N`), `teammate.next` (`Alt+Down` | `Cmd+Alt+Down`),
 `teammate.prev` (`Alt+Up` | `Cmd+Alt+Up`), `app.quit` (`Ctrl+D` | `Cmd+Q`),
+`view.transcript` (`Alt+1` | `Cmd+1`), `view.workflow` (`Alt+2` | `Cmd+2`),
 `palette.show` (`Ctrl+P` | `Cmd+P`), `model.cycle_recent` (`F2`),
 `picker.model`, `picker.agent`, `picker.session`, `session.undo`,
 `session.redo`, `prompt.editor` and `help.shortcuts` (no default chord; all
@@ -2778,14 +2779,14 @@ one, cancelling a running agent.
 
 ### 6.1 GUI Layout
 
-The GUI is a set of dockable panes (Messages, Prompt, Sessions, Log,
+The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
 float a pane; the layout persists. The panels below are those panes and the
 modal dialogs:
 
 | Panel | Purpose |
 |-------|---------|
-| Messages | Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
+| Transcript (`Alt+1`) | A tab beside Workflow (19H.7), above the prompt; it cannot be closed or moved. While it is covered and an agent waits for an answer in it, its title says `(answer needed)`. Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
 | Log | Step-numbered tool calls with pretty-printed JSON |
 | Context (`Alt+C`) | A pinned tab in the sessions sidebar's tab group (not closable, floatable or movable; `App::show_context_panel` tracks whether it is in front, and `Alt+C` or a click on the tab brings it there without hiding other panes; it is shown while the sidebar is, or while `Alt+C` has it in front, so hiding the sidebar still collapses the left column). What the next request sends to the model: a header with the share of the window used and `used / window`, one stacked bar with a segment per partition, the tokens sent on the last turn, one row per non-overlapping partition (history with its message count, system prompt, skills, memory, instruction files, built-in tools, MCP tools, tool metadata) with its colour, token estimate and share of the window, the free space and the bytes streamed to and from the model. The history partition is the stored history the agent loads (not the
 frontend's in-memory transcript, which keeps what a compaction replaced), costed
@@ -2845,7 +2846,12 @@ finishes or fails. Each open project has its own services: code index
 (opened when its config enables indexing and it has a `.codemason` directory),
 specs, custom agents, plugin commands, and an MCP client with its own tool
 registry (user-global and plugin servers, stdio servers started in the
-project root; a project's own config still cannot add servers). A
+project root; a project's own config still cannot add servers). The
+JavaScript of a project's enabled plugins runs in one host thread per
+project (`codemason_agent::plugin_host`); its tools are added to that
+project's registry only, and a turn waits for them to load. A plugin's
+JavaScript slash command runs in the same host and reports its text to the
+session that ran it (`SessionProcessor::run_plugin_command`). A
 project's services are released when its last open session closes. Design
 and milestones: `docs/plans/MULTISESSION.md`.
 
@@ -2963,7 +2969,7 @@ saves all three and `Esc` discards.
 | Field | Stored | Unset |
 |-------|--------|-------|
 | Description | `projects.description` (schema 13), up to 80 characters; shown dim after the name on the heading, `codemason (AI coding agent)`, and shortened first when the sidebar is narrow | No parentheses |
-| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker` or `remote`. `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key | The global `execution_backend` |
+| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker`, `remote` or the id of a `backends` entry (listed as `podman: sandbox` when a kind has several). `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key. A stored entry that is not configured any more stays chosen, greyed out, so saving another field keeps it | The global `execution_backend` |
 | Model | `projects.provider_id` / `model_id`: any model of a configured provider | The global model (`selected_model`) |
 
 **Bound dialog fields.** The Properties description, the **New session** name and
@@ -3010,12 +3016,16 @@ when it is created (a sub-agent session copies its parent's, a fork its
 source's), so changing the project's backend affects new sessions only.
 Each turn resolves the session's backend once
 (`SessionProcessor::session_config_for`): an automation's override
-(FR-033) wins, then the stored kind with the configured descriptor for it
-(`Config::with_backend_kind`), then the global one. Remote routing and
+(FR-033) wins, then the stored kind or `backends` entry
+(`Config::with_backend`) or the stored backend of a job (19F.3), then the
+global one. If the stored value cannot be read, or its entry is not in
+`backends` any more, the turn fails: the global backend may be the host. Remote routing and
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
-project's own configuration. `/backend <kind>` on such a session switches that session
-only and leaves the global backend as it is. The same settings are
+project's own configuration. `/backend <kind|id>` on such a session switches that session
+only (one below a sandboxed job cannot be switched, 19F.3) and leaves the global
+backend as it is. It stores the id of the entry
+picked, so a later global switch does not move the session. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
 each with an optional `--project <id>`.
 
@@ -3517,8 +3527,8 @@ reason it failed (FR-014).
 | `/backend [<kind>]` | Open the execution-backend switcher (active backend + each backend's health) or switch to a kind/id directly; `/backend help`. See section 19D (spec `openhands` FR-008) |
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
-| `/automation [list]\|runs <id>\|run <id>\|help` | Manage the automation service (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
-| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|help` | Saved multi-agent workflows: start, approve, cancel and resume runs. `/workflow cancel` also runs while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
+| `/automation [list]\|runs <id>\|run <id>\|help` | List and run the scheduled jobs of the user config (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
+| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
@@ -3707,10 +3717,10 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/providers` | List providers |
 | GET | `/v1/models` | OpenAI-compatible model list (spec `openhands` FR-003) |
 | POST | `/v1/chat/completions` | OpenAI-compatible chat completion; `stream:false` returns JSON, `stream:true` returns `chat.completion.chunk` SSE (spec `openhands` FR-003, FR-011, FR-012) |
-| POST | `/auto/{id}` | Public automation webhook ingress: enqueue a run with the request body as context (spec `openhands` FR-013) |
+| POST | `/auto/{id}` | Public automation webhook ingress: start a run with the request body as context (spec `openhands` FR-013) |
 | GET | `/automation` | List configured automations (bearer) |
 | GET | `/automation/runs/{id}` | List an automation's run history (bearer) |
-| POST | `/automation/{id}/run` | Enqueue a manual run now (bearer) |
+| POST | `/automation/{id}/run` | Start a manual run now; `409` while one is live in the same folder (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research session of `type` `report` (default), `compare` or `track` (returns `202 Accepted` with `Location` header; `503` when a comparison or tracker has no model) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
@@ -7141,8 +7151,17 @@ The connect loop publishes this client-derived status (`connected`, else
 `failed: <reason>`) on its per-server `McpStatusChanged` event, so `/mcp` shows the
 reason as well.
 
-The GUI reconciles the session tool registry against the live client whenever a
-connect settles or a server is enabled/disabled: a registered MCP tool whose
+The loop registers the tools of each server as soon as it is connected
+(`SessionProcessor::connect_launch_mcp_servers`), so they are also offered where no
+GUI runs: `cdmn serve`, `cdmn automation run`, `cdmn run`. A turn fixes its tools when
+it begins, and only a run of a scheduled job waits for the loop (19F.3), by
+`SessionProcessor::mcp_launch`, which is settled once every server is connected, has
+failed or is disabled.
+
+`SessionProcessor::register_mcp_tools` reconciles the tool registry against the live
+client. The loop calls it after each server; the GUI calls the non-blocking
+`try_register_mcp_tools` whenever a connect settles or a server is enabled/disabled.
+A registered MCP tool whose
 `mcp_<sanitized-server>_` name prefix no longer matches any Connected server is
 removed (`ToolRegistry::remove_all`), so a multi-segment id like
 `mongodb.mongodb` (`mcp_mongodb_mongodb_*`) is recognised by prefix match
@@ -7218,7 +7237,8 @@ Active initiatives are injected into the system prompt on every turn under
 `## Active Initiatives`, listing id, progress, and the next pending milestones
 so the agent stays aware of long-term goals across turns and sessions.
 
-Registered under the `storage:write` permission category.
+Registered under the `storage:write` permission category. User guide:
+[`docs/howtos/initiatives.md`](docs/howtos/initiatives.md).
 
 ### 19B.2 Skill Management Tool (`Skill`)
 
@@ -7467,7 +7487,8 @@ trait.
 ### 19D.1 Kinds and defaults
 
 `ExecutionBackendKind` covers `local`, `docker`, `podman`, and `remote`. With no
-`execution_backend` key configured (or an unknown value) the effective kind
+`execution_backend` key configured (or a value that is neither a kind nor the id
+of a `backends` entry, which is warned about, see 19D.6) the effective kind
 resolves to `local`, the host adapter that runs the tool exactly as before
 (FR-019). `local` is a thin pass-through, so selecting it is behaviour-preserving.
 
@@ -7615,8 +7636,11 @@ interactive switcher panel that renders the active backend and a health row for
 every registered backend, and the status bar shows `Backend:<name>` in cyan whenever the active backend is not
 `local`, naming the backend the focused session runs on. Moving the
 cursor and pressing `Enter` switches the active backend (persisting
-`execution_backend`), after which its health is re-reported. `/backend <kind|id>`
-switches directly; `/backend help` renders the usage table. A container backend is
+`execution_backend`), after which its health is re-reported. The saved value is
+the kind label when that resolves to the chosen entry, else the entry's id; an
+entry no value resolves to is refused. Only the entry in use is marked active
+(`BackendRegistry::selected`). `/backend <kind|id>`
+switches directly, and a kind keeps the active entry when it is of that kind; `/backend help` renders the usage table. A container backend is
 offered only when its runtime resolves on `PATH` (FR-026), and the actual tool
 dispatch still resolves the backend from the live config, so the panel is a view
 over the registry rather than a second source of truth.
@@ -7657,7 +7681,11 @@ so the user sees the reasoning.
 
 ### 19D.6 Configuration
 
-The `execution_backend` key accepts a bare label or an inline descriptor, and the
+The `execution_backend` key accepts a bare kind label, the id of a `backends`
+entry (a string, or an object with no `kind`) or an inline descriptor. A value
+that names none of these resolves to `local` and is reported by
+`Config::unknown_execution_backend_warning`: a log warning at startup in every
+mode, a `[warn]` status line in the app and a banner in the `/backend` panel. The
 `backends` array declares the registry entries the switcher (T-005) and the
 container backend read. See §5.2 / `docs/howtos/config.md` §7.36.
 
@@ -7764,75 +7792,193 @@ cdmn acp-server
 
 ---
 
-## 19F. Automation Service (`codemason-agent/src/automation/`)
+## 19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)
 
-The automation service turns a named, schedulable or webhook-triggered agent run
-into a durable, backend-confined unit with run history (spec `openhands` T-016;
-FR-013, FR-014, FR-018, FR-033). It builds on the existing agent loop and the
-cron schedule grammar rather than replacing either (assumption A6).
+A job of the user config runs an agent on a schedule, for a webhook or by hand
+(spec `openhands` T-016; FR-013, FR-014, FR-018, FR-033). Design:
+`docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md`. The config block and
+the commands call a job an automation. It uses the schedule grammar of cron
+(16A.1), but nothing else of it: cron events have their own scheduler and table.
 
 ### 19F.1 Definitions and triggers
 
-An automation is declared under the `automation` block in `codemason.json`
-(`crates/codemason-config/src/automation.rs`, `AutomationConfig`). The service is
-inert unless the block sets `enabled: true` (`Config::automation_enabled`), so a
-project that never opted in starts no scheduler and accepts no webhook. Each
-`AutomationDefinition` carries an id, an agent, a prompt template (with
-`{{payload}}` substituted at run time), a trigger, a backend, and optional
-dispatch targets:
+A job is declared under the `automation` block in the user-global `codemason.json`
+(`crates/codemason-config/src/automation.rs`, `AutomationConfig`); a project config
+may not set it. The service is off when the block is absent or sets
+`enabled: false`; a block that omits `enabled` is on (`Config::automation_enabled`).
+While it is off no job runs, a manual start is refused, a webhook is answered like an
+unknown id and the lists show no next time. Each `AutomationDefinition` carries an id, an agent, a prompt
+template (`{{payload}}` is the webhook body), a trigger, a backend, an optional
+`directory` and optional dispatch targets:
 
-| Trigger | Fires from |
-| ------- | ---------- |
+| Trigger | Starts from |
+| ------- | ----------- |
 | `{ "kind": "webhook" }` | An inbound `POST /auto/<id>` (FR-013) |
-| `{ "kind": "schedule", "schedule": "every 2m" }` | The scheduler's due-time tick (FR-014) |
+| `{ "kind": "schedule", "schedule": "every 2m" }` | The engine's tick, once the time has come (FR-014) |
 
-### 19F.2 Webhook ingress, scheduler, and run history
+Of several jobs with one id, ignoring case, the first is used and the log says so
+once. A job with an invalid schedule never runs, which is also logged once.
 
-- **Webhook ingress (FR-013).** `crates/codemason-server/src/routes/automation.rs`
-  registers `POST /auto/{id}` as a **public** route (like `/health`), because an
-  external system such as a GitHub webhook has no bearer token. The request body
-  is compacted to JSON and supplied to the run as prompt context.
-  - **Credentials.** The request must carry the automation's own secret (named by
-    `webhook_secret_env`) as `Authorization: Bearer` or a GitHub
-    `X-Hub-Signature-256`. An automation with no secret configured answers `403`.
-  - **Uniform refusal.** A missing or wrong credential and an unknown automation id
-    all answer the same `401`, and the credential is checked before the id, so the
-    public route cannot be used to enumerate automations.
-  - **Rate limit.** It is per automation (`webhook:{id}`), so flooding one id does not
-    lock out the others.
-  - **Working directory.** The run executes in the project the server state was built
-    for (the parent of `research_root`), not the process's launch directory.
-- **Scheduler (FR-014).** `AutomationService::spawn_scheduler` ticks every
-  `scheduler_tick_secs`, enqueues a run when a schedule automation's due time
-  passes (skipping one whose previous run is still in flight), and advances its
-  next-due time with `CronSchedule::advance_next_due`. The GUI (`codemason-app-core`)
-  and `cdmn serve` each start one scheduler when the config enables the
-  service.
-- **Run history (FR-018).** `codemason-storage`'s `automation_runs` table records
-  one row per run (`Storage::insert_automation_run` / `finish_automation_run` /
-  `list_automation_runs` / `prune_automation_runs`). A terminal run captures the
-  automation id, trigger kind, start/end times, outcome, selected backend, and
-  an output reference; history is pruned to `run_history_cap`.
+**Webhook ingress (FR-013).** `crates/codemason-server/src/routes/automation.rs`
+registers `POST /auto/{id}` as a **public** route (like `/health`), because an
+external system such as a GitHub webhook has no bearer token. The request body
+is compacted to JSON and supplied to the run as prompt context.
 
-### 19F.3 Backend confinement (FR-033)
+- **Credentials.** The request must carry the job's own secret (named by
+  `webhook_secret_env`) as `Authorization: Bearer` or a GitHub
+  `X-Hub-Signature-256`. A job with no secret configured answers `403`.
+- **Uniform refusal.** A missing or wrong credential, an unknown id and a disabled
+  service all answer the same `401`, so the public route cannot be used to
+  enumerate jobs.
+- **Rate limit.** It is per job (`webhook:{id}`), so flooding one id does not
+  lock out the others.
 
-A run executes only in its configured execution backend. `AutomationService`
-installs the selected descriptor as a per-session override
-(`register_session_backend`) before the run's first turn; the session loop
-applies it (`apply_session_backend_override` in
-`crates/codemason-agent/src/session/loop_steps.rs` and
-`remote_dispatch.rs`), so a container/remote run is routed there and a relay
-failure never silently re-runs it on the host (FR-031). No part of the run
-executes outside the selected backend.
+### 19F.2 The engine
 
-### 19F.4 Third-party dispatch (FR-013)
+Each process has one `JobEngine`. The app always starts it, reads the config anew at
+each tick (`ConfigSource::Live`) and shares the engine with `/webapi`. `cdmn serve`
+keeps its start-up config, `--config` included (`ConfigSource::Fixed`), and starts
+the engine once its port is bound, because a claimed time is used up even if the
+process then ends. With `cdmn serve --config <file>` only the jobs come from that file;
+the agents, the model and the `backends` entries of a run come from the normal config
+files. The shell command builds an engine that never ticks.
 
-`crates/codemason-agent/src/automation/dispatch.rs` builds a provider-shaped payload
+A tick runs every `scheduler_tick_secs`. It closes interrupted runs, then claims and
+starts each due job. While the config has no jobs, a tick only reads the config and
+leaves the database alone. Two tables hold the state (`codemason-storage`,
+`storage/scheduled.rs`, schema version 29):
+
+| Table | Holds |
+| ----- | ----- |
+| `scheduled_timers` | `id`, `directory` (empty for a one-shot), the `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
+| `scheduled_runs` | Job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (the reason), `owner`, `heartbeat_ms`, `suspended` |
+
+The upgrade to version 29 drops the `automation_runs` table that held the earlier
+history, and deletes the sessions of those runs with their sub-agent sessions.
+
+**Timers.** A due time is computed when the timer is created or its text changes, so
+`at 5pm` means one 5pm. An engine writes a timer only when the schedule changes in
+its own config. While the stored text is another one it leaves the job alone and
+logs that once; otherwise a server with an old config and the app would reset each
+other's timer for ever. A timer outlives its job, so a finished one-shot that is
+added again with the same text does not run.
+
+**The claim** is one write transaction (`Storage::claim_scheduled_timer`). It checks
+that the timer still has the due time and text the engine read, looks for a live run
+of the job in the same folder, records the run and moves the timer on. If the check
+fails, another process has the job. A due time of a timer therefore starts at most
+once. A repeating job without `directory` has a timer for each launch folder (19F.3),
+so it runs once in each.
+
+| Start | While a scheduled or manual run is live | While a webhook run is live |
+| ----- | --------------------------------------- | --------------------------- |
+| Schedule | Skipped and recorded; a one-shot stays due | Starts |
+| Manual | Refused (HTTP `409`) | Starts |
+| Webhook | Starts | Starts |
+
+**Missed times.** A time that passed while no engine ran starts one run at the next
+start; a repeating job then goes on with its interval.
+
+**Switched-off jobs.** Another process may have the job on, so an engine that has it
+off moves a repeating timer on only after it has seen the time overdue in 3 ticks and
+for 60 seconds. It never uses up a one-shot. If the engine that saw a time pass while
+the job was off then sees it on, it skips that time, so switching a job on does not
+start it at once. After a restart nothing remembers this, and a one-shot whose time
+has passed runs once.
+
+**Clock changes.** A clock time that does not exist on its day resolves one hour
+later, one that occurs twice to the earlier moment (`codemason_types::parse_schedule`,
+shared with cron).
+
+**Interruption.** The engine that records a run owns it and updates `heartbeat_ms`
+every 10 seconds. A run whose heartbeat is older than 60 seconds is closed as `error`
+with the detail `interrupted: the process running it stopped`, and is not repeated.
+Every write names the owner and changes nothing once the run has ended. An owner that
+finds its run closed, for example after the computer slept, cancels its agent and
+writes, stores and sends nothing.
+
+### 19F.3 A run
+
+**Folder.** `directory` is an absolute path or starts with `~/`. Without it, a
+scheduled run works in the folder its process was launched in, and a repeating job
+has a timer for each such folder. A manual run works in the focused project (app),
+the current folder (shell) or the server's project (HTTP), a webhook run in the
+server's project (the parent of `research_root`). A one-shot runs once overall. A
+folder that does not exist ends the run as `error`.
+
+**Agent.** Each run gets a new session of kind `scheduled_run`, which the session
+lists leave out. `AgentManager::spawn_in_session` starts the agent with the config of
+the job's folder, or that of the process when the folder has no
+`.codemason/codemason.json`. An unknown agent ends the run as `error`. The time
+limit of background agents (`experimental.background_agent_timeout`) applies. A run
+takes no place of their number limit (`experimental.max_background_agents`), but the
+sub-agents it starts do.
+
+**MCP tools.** Before its agent starts, a run waits until the launch connect loop has
+settled (19.4.2), since a missed job starts together with the process. It waits at most
+30 seconds (`EngineTiming::mcp_wait`) and reports its heartbeat meanwhile; then it
+starts without the missing tools and logs a warning. This holds for every trigger. The
+tick and the answer to a request do not wait.
+
+**Backend (FR-033).** `backend` names a kind or the id of a `backends` entry and is
+looked up as `execution_backend` is (19D.6), except that a value that names nothing
+usable ends the run as `error` instead of falling back to the host. Without it the
+run works on the host (`local`). The selected descriptor is a per-session override
+(`scheduled/backend.rs`, `register_session_backend`), installed before the agent
+starts. The session loop applies it (`apply_session_backend_override` in
+`crates/codemason-agent/src/session/loop_steps.rs` and `remote_dispatch.rs`), so a
+relay failure never silently re-runs the turn on the host (FR-031). It stays until
+the agent has released the session: a force-killed task already reads as failed while
+its agent may still work.
+
+The override covers the session of the run. The rest follows from these rules:
+
+- **Sub-agents** work where the job works. The backend is also stored with the session
+  of the run (`sessions.execution_backend`), as `job:` and the job's `backend`. Every
+  session below it (sub-agent, teammate, forked skill, workflow) inherits the value when
+  it is created and keeps it after the run has ended, and so does a fork. The general
+  `execution_backend` and the backend of the project do not apply to these sessions
+  (`SessionProcessor::session_config_for`). A session whose parent was deleted has
+  nothing to inherit from, so `SessionManager::create_child_session` refuses it.
+- **Below a sandboxed job** the value resolves to the entry the job uses. If it cannot
+  be read or is no sandbox any more, the turn fails; it does not fall back to the
+  general setting. `/backend` does not change it.
+- **Below a `local` job**, one without `backend` included, the value is `job:local`
+  (also when the job names an entry of that kind), so these sessions work on the host
+  even when `execution_backend` names a sandbox. `/backend` can move one to a sandbox.
+- **External ACP agents** (19E) work on the host: their turn is relayed before the
+  backend is looked at. If the job's agent is one, by its id or by `options.acp`
+  (`acp_agent_for`), and the backend is not `local`, the run ends as `error` before a
+  session is created. A turn of one below a sandboxed job is refused
+  (`refuse_acp_in_confined_job`).
+- **In a container** the agent of a run cannot start sub-agents itself: the container
+  backend refuses every tool but `Bash` and the file tools. The rules above are for
+  those started on the session of a run from outside (the app, the HTTP API) and for
+  turns after the run.
+
+**Outcome (FR-018).**
+
+| Outcome | When |
+| ------- | ---- |
+| `success` | The agent completed with a full reply |
+| `error` | It failed or timed out, its reply was cut off, it reached its step limit, it could not start, or the run was interrupted |
+| `cancelled` | The agent was cancelled |
+| `skipped` | The run did not start because another one was live |
+
+The reply of a successful run is written to `<run id>.md` in `output_dir`, by default
+`log/automation/` in the job's folder. Then the outcome is stored, the dispatch
+targets are told and the history is pruned to `run_history_cap` runs per job, skipped
+ones included.
+
+### 19F.4 Notifications (FR-013)
+
+`crates/codemason-agent/src/scheduled/notify.rs` builds a provider-shaped payload
 (`payload_for`) for each `DispatchTarget` and POSTs it on run completion. The
 supported kinds are `slack`, `github`, `linear`, `notion`, and `webhook` (a
-generic JSON POST). A target names its credential's environment variable
+generic JSON POST that names the job `job_id`). A target names its credential's environment variable
 (`token_env`); the value is read at dispatch time and never stored or logged
-(FR-035). A target with no `url` is inert.
+(FR-035). A target with no `url` is inert. A failed notification is logged without
+its URL and does not change the outcome. A skipped or interrupted run sends none.
 
 ### 19F.5 Surfaces
 
@@ -7842,6 +7988,11 @@ generic JSON POST). A target names its credential's environment variable
 | CLI | `cdmn automation list\|runs <id>\|run <id>\|help` |
 | HTTP | `POST /auto/{id}` (public), `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` (bearer) |
 | OpenAPI | The three admin routes and the webhook route are in the route table (`crates/codemason-server/src/routes/openapi.rs`) |
+
+`cdmn automation run` waits for the run and prints the reply. It exits with 0 on
+success, 1 when the run failed or could not start, and 2 for wrong usage or an
+unknown id. The lists show the stored next time: `-` until an app or server has
+picked the job up in that folder.
 
 See `docs/howtos/slashcommands/automation.md` for the full manual.
 
@@ -7919,8 +8070,11 @@ A workflow is one JSON file that describes a multi-agent process: steps, the
 links between them, checks, limited retries and human approval. It is run from
 the app (`/workflow`) or from a shell (`cdmn workflow`) with no window needed.
 Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
-`docs/plans/VISUALWORKFLOW.md`. This is phase 1: the file, the runner and the
-commands. The visual editor is a later phase.
+`docs/plans/VISUALWORKFLOW.md`. Built so far: the file, the runner and the
+commands (phase 1), a live view of a run in the app (phase 2, 19H.7; design:
+`docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`), and an editor in
+the app (first part of phase 3, 19H.8; design:
+`docs/superpowers/specs/2026-12-23-workflow-editor-design.md`).
 
 ### 19H.1 Files and format
 
@@ -7971,7 +8125,8 @@ file stem must equal `name`. A project file hides a user file of the same name.
   (4 steps at once).
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
-- `layout` (optional): ignored by the runner.
+- `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
+  Steps without one are arranged. The runner ignores it.
 - Unknown fields are errors, so a typo cannot change behaviour. A file with a
   byte-order mark loads. A step id written twice is an error.
 
@@ -7979,7 +8134,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | --- | --- |
 | `agent` | `done`: the agent completed. `failed`: error, timeout, a reply cut off by the provider, or the agent was cancelled on its own |
 | `command` | `done`: exit code 0. `failed`: any other code, timeout, refused or could not start |
-| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. A reply that does not parse, or an agent that errors, is `uncertain` |
+| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. Only the agent's completion summary is read or, without one, the text after its last tool call. A reply that does not parse, or an agent that errors, is `uncertain` |
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
 | `approval` | `approved`, `rejected` |
 
@@ -8024,7 +8179,8 @@ id (lowercase letters, digits, `-`, `_`); a cycle; duplicate links; no steps;
 `repeat.from` not before the check; `max_attempts` outside 2 to 10; a link from
 inside a loop to a step outside it other than from its check; overlapping loops.
 A warning is shown when two steps can run in parallel and both can change files,
-because all steps share one working folder.
+because all steps share one working folder, and when a prompt, command or message
+is empty.
 
 ### 19H.4 Commands
 
@@ -8040,6 +8196,9 @@ because all steps share one working folder.
 | `reject <run> [step] [note]` | Rejects |
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
+| `view [run]` | Shows a run in the Workflow tab (19H.7), by default the latest one of this folder. In the app only |
+| `edit [name]` | Opens a workflow in the editor (19H.8), or without a name the editor itself. In the app only |
+| `new <name>` | Opens a new workflow in the editor. Nothing is written until it is saved. In the app only |
 
 A run can be named by a unique prefix of its id. Put `--` before a note that
 starts with `-`.
@@ -8067,12 +8226,17 @@ Closing the application interrupts its runs.
   still apply to them. Starting a workflow is the consent, which is why `run`
   lists the agents and commands first. Read the file before running it.
 - **Command steps** are judged as a `Bash` call of the default agent. In the app
-  they ask the person like any command. On the command line nothing ever asks:
-  a command fails its step at once, naming the command, unless a permission rule
-  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
-  deny rules of the default agent (`agent.<name>.permission`) still hold. A
-  program on the safe list also skips the general deny rules. An approval by a
-  hook or the security analyzer does not count.
+  they ask the person like any command, so programs on the built-in safe list
+  (`docs/howtos/bash.md`, layer 1) run without a question. That list also has
+  `cp`, `mv`, `mkdir` and `touch`, which change files. A command joined with
+  `&&`, `||`, `;`, `|`, `&` or a newline is judged part by part, and every part
+  must be on the list. A part with `>`, `<`, a backtick or `$(` never counts as
+  safe. On the command line nothing ever asks: a command fails its step at once,
+  naming the command, unless a permission rule or `--yes` allows it. `--yes` and
+  YOLO skip the general deny rules, but the deny rules of the default agent
+  (`agent.<name>.permission`) still hold. A program on the safe list also skips
+  the general deny rules. An approval by a hook or the security analyzer does
+  not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
   input or output is not a terminal, which an agent's shell never has. There is
@@ -8107,6 +8271,173 @@ an interrupted run only stores the decision until `resume`.
 running commands. Dropping a command ends its whole process tree, with one
 limit on Windows: programs that Git for Windows started through `exec` (such as
 `sleep` or a nested `bash`) can keep running after the step is stopped.
+
+### 19H.7 Live view
+
+The live view is the `Run` side of the Workflow tab, which stands beside the
+Transcript tab above the prompt (`PaneId::Workflow` and `PaneId::Messages`). It
+shows one run while it happens. It never changes a workflow file and starts no
+run. `/workflow view [run]`, `Show Workflow Run` in the command palette and
+starting a run bring it to the front.
+
+`Alt+1` goes to the transcript and `Alt+2` to the workflow (`Cmd+1` and `Cmd+2`
+on macOS; `view.transcript` and `view.workflow` in the action catalog), as a
+click on the tab does. Going to a tab also gives it the keyboard: the prompt, or
+the first control of the side in front. A press on the prompt gives the prompt
+the keyboard and leaves the workflow in front. The Workflow tab cannot be closed.
+It can be moved to another place or window; `Alt+2` brings it to the front there.
+A layout from an older version gets the tab beside the transcript once.
+
+Opening or selecting a session goes to the transcript as `Alt+1` does: from the
+sessions sidebar, `Open session` on a step or an Auto-fix card, the research chip,
+a new session or a fork, `/session` and the shortcuts, also when that session is
+shown already (`App::take_transcript_request`). A new session on a branch of its own is
+made in the background: the transcript comes to the front when it is ready, without
+taking the keyboard. Who moves through the sessions in
+the sidebar by keyboard keeps it there. If the session cannot be opened, the
+workflow stays in front. Sending a prompt and other commands leave it there too, and
+so does a session that the app opens by itself.
+
+The transcript is in front at start, unless the saved layout has the workflow in
+front. The title of a tab says when something in it waits: `Workflow (approval
+waiting)`, unless the run that waits is on screen, and `Transcript (answer
+needed)`. Without a run in progress, and until a
+person opens one, the side says `No active workflow`; the run picker stays usable.
+
+From top to bottom:
+
+- **Run picker:** the 20 newest runs of all folders, plus the shown run if it is
+  older.
+- **Status and buttons:** `Fit` shows the whole graph; `Resume` and `Cancel run`
+  are there only when the run allows them.
+- **Graph:** a card per step with its name, type and state (icon and words, not
+  only colour), and the links with their exits. A repeat link is dashed. It can
+  be panned and zoomed. New states do not move the view.
+- **Step list:** the same steps. It is one Tab stop; the arrow keys, Home and
+  End move the selection. While approvals wait, a line above it says how many, and
+  its `Show` button selects the next of them and scrolls to its question and
+  buttons, but never decides. After a click on `Show`, a click decides only once the
+  pointer has left the place where the button was.
+- **Details of the selected step:** `Open session`, question, reason, output
+  (the first 32 KB; the step's session has the rest) and earlier attempts, each
+  with its own session. A waiting approval has an optional note, `Approve` and
+  `Reject`.
+
+The graph is drawn from the copy of the workflow stored with the run. If that
+copy cannot be read, the pane shows the list of the steps that have started,
+without a graph.
+
+The buttons use the same service calls and rules as the commands, with three
+differences: `Cancel run` asks first; a run of another folder can only be
+viewed, so it cannot be cancelled there either (`/workflow cancel` can); and a
+decision counts only for the attempt on screen, so it is refused when the step
+has been asked again since. A decision on an interrupted run is stored, and the
+run goes on only after `Resume`. Only a click or key press of a person decides;
+no tool can.
+
+The view follows the events of runs in this process. While it is visible it also
+reads the stored run every 3 seconds, which is how it follows a run that
+`cdmn workflow` advances in another process.
+
+### 19H.8 Editor
+
+The editor is the `Edit` side of the Workflow tab. It makes and changes a workflow
+file without writing JSON. `/workflow edit [name]`, `/workflow new <name>` and `Edit
+Workflow` in the command palette bring it to the front, also while the model is
+answering. The switch `Edit` | `Run` changes the side.
+
+The completion of `/workflow` does not offer `edit`, because `edit` is the retired name
+of a tool and no completion may offer one (`uniformtools` FR-033). The command works,
+and the help and the parameter hint name it.
+
+**Opening.** Without an open file the side says `No active workflow`, lists the
+workflows found from the focused session's folder, and has a field for the name of a
+new one. One workflow is open at a time: while one is, `/workflow edit` without a name
+and `Edit Workflow` show that one and no list. `Close` or `/workflow edit <name>` leads
+to another. `Close` closes the file, not the tab.
+
+A new workflow is saved in the nearest `.codemason/workflows` at or above the focused
+session's folder; without one, that folder is made in the session's folder. `new` refuses
+a name whose file exists already there. It does not look in the user config folder, so
+the new file can hide a user file of the same name (19H.1).
+
+**Layout.** From top to bottom: the name, the switch and `Close`; the count of problems
+and `Unsaved changes`; `Undo edit`, `Redo edit`, `Arrange`, `Fit`, `Save` and `Run`; then
+the buttons that add a step, the step list, the graph and the settings. In a pane of
+776 points or more (760 inside its margins) these last ones are side by side, in a
+narrower one they are stacked. When `Save` or `Run` is not available, the reason is
+written below them.
+
+**Editing**
+
+- `Add agent`, `Add command`, `Add check` and `Add approval` add a step with a free id.
+  An agent step or a check takes the first role; without one, the role `worker` with the
+  agent `general` is added in the same change.
+- The settings show the selected step or link, or with nothing selected the
+  description, inputs, roles and limits of the workflow.
+- A link is made by dragging an exit of the selected step to a card, or with `When`,
+  `Go to` and `Add link` in the settings.
+- Renaming a step, role or input also renames its references. A new name is used on
+  Enter or on leaving the field. Deleting a step deletes its links and position; a
+  `repeat.from` or a template that names it stays and is shown as a problem.
+- A file without `layout` is arranged automatically. The first move of a card stores the
+  position of every step, and `Arrange` removes the stored positions.
+- Undo and redo restore the exact text, up to 200 steps back and also past a save.
+  Typing in one field is one step.
+
+An edit replaces only its own part of the text (`codemason-workflow/src/edit.rs`), so
+key order, spacing, line endings and a byte-order mark stay. The new text must parse to
+exactly the intended workflow, or the edit is refused.
+
+| Key | Where | Does |
+| --- | --- | --- |
+| `Ctrl+Z` | Editor | Undo |
+| `Ctrl+Shift+Z`, `Ctrl+Y` | Editor | Redo |
+| `Ctrl+S` | Editor | Save |
+| `Delete`, `Backspace` | Step list, card | Delete the selected step or link |
+| `Alt` + arrow | Step list, card | Move the card by 20 points |
+| Arrows, `Home`, `End` | Step list | Select a step |
+| Arrows | Card | Go to the nearest card in that direction |
+
+On macOS `Cmd` takes the place of `Ctrl`. The keys work while the editor has the
+keyboard, and no key typed there reaches the prompt. Every action can be done without a
+mouse.
+
+**Problems.** The checks of `run` are made after every change. A problem is shown on its
+step, in full in the settings, and in the count. A workflow with errors can be saved, but
+not run; a warning blocks neither. A field that cannot be stored yet, such as a timeout
+that is not a number, blocks both. If the `name` in the file is not the file name, which
+is an error, the settings of the workflow have the button `Use the file name`, which
+corrects it.
+
+**Saving.** The file is replaced in one operation and keeps its permissions. A read-only
+file is refused, and so is a link that leads nowhere or out of its workflows folder. In
+a project a file that is any link is refused when `.codemason` or `workflows` is a link
+too. If the file is no longer the one that was opened or last saved, nothing is written
+and a dialog shows the difference (`-` in the file, `+` in the editor) with `Load from
+disk`, `Overwrite` and `Cancel`; for a deleted file there is nothing to load. Closing,
+opening another workflow and quitting ask first when there are unsaved changes: `Save`,
+`Discard` or `Cancel`.
+
+**Running.** `Run` needs a saved workflow without errors, and the focused session's
+folder must find this same file under this name. A dialog, `Start this workflow?`, asks
+for the inputs, lists every step with its agent, or its full command or message, and then
+the warnings. It does not show the prompts of agents. Hidden characters are written out
+there, so that a command cannot look like another one. Only `Start` starts the run; Enter
+in an input field does not. What starts is exactly the text on screen: if the file has
+changed on disk, the question above is asked instead. The run is then shown on the `Run`
+side.
+
+**Limits**
+
+- Unsaved changes are lost without a question when the app cannot ask: a crash, Ctrl+C
+  in the terminal it was started from, a stop signal, or the system logging out.
+- A file that is not valid workflow JSON cannot be edited; the error and the path are
+  shown.
+- A workflow file cannot be renamed, copied or deleted here, and a run that has started
+  cannot be edited.
+- There is no dry run, and no agent can draft a workflow or use the editor. Both are
+  planned as the second part of phase 3.
 
 ---
 
@@ -8184,7 +8515,7 @@ path = "tests/all.rs"
 ```rust
 // crates/<crate>/tests/all.rs
 #[path = "test_agent_memory_deep.rs"] mod test_agent_memory_deep;
-#[path = "test_automation_dispatch.rs"] mod test_automation_dispatch;
+#[path = "test_scheduled_engine.rs"] mod test_scheduled_engine;
 // ... one `#[path]` line per former top-level test file
 ```
 

@@ -9,6 +9,7 @@ use codemason_agent::{
     agent,
     event::EventBus,
     permission::PermissionChecker,
+    plugin_host::PluginHosts,
     provider,
     session::{SessionManager, processor::SessionProcessor},
     storage::Storage,
@@ -65,6 +66,27 @@ pub fn make_app_with_registry(
     storage: Arc<Storage>,
     provider_registry: Arc<provider::ProviderRegistry>,
 ) -> App {
+    build_app(storage, provider_registry, PluginHosts::default())
+}
+
+/// Build an [`App`] like [`make_app`] whose session processor runs plugins in
+/// `plugin_hosts`. The app shares its processor from the start, so they cannot
+/// be put in later.
+#[allow(dead_code)]
+#[must_use]
+pub fn make_app_with_plugin_hosts(plugin_hosts: PluginHosts) -> App {
+    build_app(
+        Arc::new(Storage::open_in_memory().expect("in-memory storage")),
+        Arc::new(provider::create_default_registry()),
+        plugin_hosts,
+    )
+}
+
+fn build_app(
+    storage: Arc<Storage>,
+    provider_registry: Arc<provider::ProviderRegistry>,
+    plugin_hosts: PluginHosts,
+) -> App {
     codemason_app_core::app::use_scratch_log_root_for_tests();
     let event_bus = Arc::new(EventBus::default());
     let tool_registry = Arc::new(tool::create_default_registry());
@@ -80,11 +102,13 @@ pub fn make_app_with_registry(
         bg_service: std::sync::OnceLock::new(),
         team_managers: Default::default(),
         mcp_client: std::sync::OnceLock::new(),
+        mcp_launch: Default::default(),
         connector_session: tokio::sync::RwLock::new(None),
         connector_statuses: tokio::sync::RwLock::new(None),
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        plugin_hosts,
         mcp_notifications: Default::default(),
         extraction_engine: std::sync::OnceLock::new(),
         stream_config: codemason_agent::StreamConfig::default(),

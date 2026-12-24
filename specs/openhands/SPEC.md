@@ -305,6 +305,8 @@ unauthenticated.
 **FR-033** - The system shall not execute any part of an automation run outside the
 automation's configured execution backend.
 
+Known gap: hooks from the user's config run on the host.
+
 **FR-034** - If a remote backend becomes unreachable part-way through a turn, then the
 system shall surface the failure in the TUI and shall not re-execute that turn's tools
 locally.

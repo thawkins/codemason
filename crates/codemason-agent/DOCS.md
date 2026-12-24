@@ -42,7 +42,6 @@ etc.).
 
 - **acp** — Agent Client Protocol (spec `openhands`): the ACP **client** (`AcpClient`, JSON-RPC on a subprocess's stdio; `relay_turn`) that drives external agents, and the feature-gated ACP **server** (`server::serve_stdio`, behind the `acp-server` feature) that serves ACP-capable editors over codemason's own stdio (FR-015, FR-022, FR-028, FR-036).
 - **agent** — Agent definitions, built-in roster, system-prompt building, OASF custom agent loading.
-- **automation** — Automation service (spec `openhands` T-016).
 - **backend** — Execution backends (spec `openhands`): the `ExecutionBackend` trait, the `local` host adapter, the `docker`/`podman` `ContainerBackend` (sandbox provisioning, workspace volume mount, container tool dispatch), container-runtime detection with `podman` as the default, and the `remote` `RemoteBackend` (drive a second codemason server over REST+SSE and mirror its event stream locally).
 - **background** — Background shell task service (`bg` tool), wake/notify hooks.
 - **bang_command** — `!`-prefixed shell command helpers shared by CLI + TUI.
@@ -67,6 +66,7 @@ etc.).
 - **reference** — `@`-syntax file/dir/URL reference parsing + fuzzy matching.
 - **research_adapter** — Wires agent tool registry into research system gatherers.
 - **sanitize** — Secret redaction (regex + exact-match registry).
+- **scheduled** — Scheduled jobs of the user config (spec `openhands` T-016): the `JobEngine` that claims due times, starts and watches the runs, and the per-session backend setting and notifications of a run.
 - **security** — LLM security analyzer (spec `openhands`).
 - **session** — Session lifecycle, agent loop, history truncation, profiling, streaming. Data-modules rather than drivers: `pending` (the FR-013 `PendingVerdicts` tracker: per session, the call ids currently at a permission prompt, marked by the dispatch pipeline's permission stage before it prompts and settled when the verdict resolves, read by the tool phase's append path through `result_is_appendable` so no tool result is appended for a call whose verdict has not resolved), `tool_input_error` (the FR-008/FR-009 `ToolInputError` value that owns a pre-execution refusal's sentence, record status and therefore its `is_error` flag - both loop gates build it, so a decode failure and a schema violation cannot be worded or recorded differently) and `dispatch` (the FR-012 ordered pipeline: `ToolDispatchContext` owns the turn's borrows so it can be moved into the spawned task, `ToolDispatchPipeline::run` is the one place the stages exist and `denial`/`refusal`/`synthesised` are its three terminal-outcome constructors, `resolve_call`/`resolve_tool_call` run stages 1-3 once per call, and `suggest_tool_name` re-exports `tool_suggestion`'s one FR-021 ranking. Both execution arms call it: the step is a list of slots in the provider's order - a future for a call that runs, a settled outcome for a refused one - drained in one ordered pass after every call is prepared, so the two modes cannot record a call out of order).
 - **skill** — Skill discovery, loading, argument substitution, invocation.

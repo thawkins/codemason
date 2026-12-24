@@ -243,8 +243,9 @@ impl BackgroundCommand {
             let mut inner = self.lock_inner()?;
             inner.cancelled = true;
             if let Some(child) = inner.child.as_mut() {
-                // Signals the whole process tree without awaiting.
-                bash::start_kill_tree(child);
+                // Signals the whole process tree without awaiting. A slow
+                // `taskkill` is followed up by the waiter task, woken below.
+                bash::start_kill_tree(child, bash::TASKKILL_TIMEOUT);
             }
             // R-9: Wake the waiter task so it stops blocking on `child.wait()`
             // and can observe the killed process exiting.
@@ -524,7 +525,14 @@ impl BackgroundCommand {
                     // if not already killed, then keep waiting - `child.wait()`
                     // will return once the killed process exits.
                     _ = cancel_notify.notified() => {
-                        bash::start_kill_tree(child);
+                        if !bash::start_kill_tree(child, bash::TASKKILL_TIMEOUT)
+                            && tokio::time::timeout(bash::TASKKILL_GRACE, child.wait())
+                                .await
+                                .is_err()
+                        {
+                            // INTENTIONAL: the child may have exited just now
+                            let _ = child.start_kill();
+                        }
                     }
                 }
             }

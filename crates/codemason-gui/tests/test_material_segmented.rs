@@ -141,3 +141,43 @@ fn test_material_segmented_field_names_its_radio_group() {
     );
     harness.get_by_role_and_label(egui::accesskit::Role::RadioGroup, "Open access");
 }
+
+/// The keyboard can be given to a segment by its id, and the segment that has it
+/// shows the focus ring over the row's outline.
+#[test]
+fn test_material_segmented_segment_with_the_keyboard_has_the_focus_ring() {
+    use codemason_gui::material::segmented::segment_id;
+    let palette = support_material::palette();
+    let ring = codemason_gui::palette::rgb(palette.m3.secondary);
+    let mut harness = support_material::builder().build_ui_state(
+        move |ui, is_given: &mut bool| {
+            if *is_given {
+                let id = segment_id(ui, 1);
+                ui.memory_mut(|memory| memory.request_focus(id));
+            }
+            segmented_buttons(ui, &palette, &["Edit", "Run"], &mut 0);
+        },
+        false,
+    );
+    // The outline of the row and the rings, in the order of painting.
+    let strokes = |harness: &egui_kittest::Harness<'_, bool>| -> Vec<(egui::Color32, egui::Rect)> {
+        let shapes = harness.output().shapes.iter();
+        shapes
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => {
+                    Some((rect.stroke.color, rect.rect))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(strokes(&harness).iter().all(|(colour, _)| *colour != ring));
+
+    *harness.state_mut() = true;
+    harness.run();
+    assert!(harness.get_by_label("Run").accesskit_node().is_focused());
+    let run = harness.get_by_label("Run").rect();
+    let (colour, last) = *strokes(&harness).last().expect("a stroke");
+    assert_eq!(colour, ring, "on top");
+    assert!(last.contains_rect(run) && last.left() > run.left() - 8.0);
+}

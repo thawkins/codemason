@@ -77,6 +77,7 @@ use crate::panels::queue::queue_ui;
 use crate::panels::sessions::SessionsView;
 use crate::panels::status_bar::status_bar_ui;
 use crate::panels::tasks::tasks_ui;
+use crate::panels::workflow_tab;
 use crate::platform::clipboard;
 use crate::platform::files::{self, FileDialogs};
 use crate::platform::menu::{self, MenuAction};
@@ -102,6 +103,11 @@ struct Sources {
 pub struct Shell {
     app: App,
     prompt: PromptInput,
+    /// What was typed in the same frame as a key of the tabs and waits for the
+    /// next one, see [`Self::split_at_tab_key`].
+    waiting_for_tab: Vec<egui::Event>,
+    /// Whether a dialog was in front when the last frame ended.
+    had_dialog: bool,
     sources: Option<Sources>,
     keys: KeyRouter,
     messages: MessagesView,
@@ -120,6 +126,9 @@ pub struct Shell {
     /// tab, so a panel app-core turned on (`Alt+L`, `/log`, ...) is told from
     /// a tab the user picked.
     left_tab_shown: Option<PaneId>,
+    /// The pane whose window, if it was moved to one, comes to the front of the
+    /// others when the dock is drawn next.
+    raised: Option<PaneId>,
     /// Toggle chords that close panes closed from the dock's chrome, run
     /// through `App::handle_key` after drawing.
     close_keys: Vec<KeyInput>,
@@ -193,6 +202,8 @@ impl Shell {
         Self {
             app,
             prompt: PromptInput::default(),
+            waiting_for_tab: Vec::new(),
+            had_dialog: false,
             sources: None,
             keys: KeyRouter::new(default_keymap(craft_keymap::Platform::current())),
             messages: MessagesView::default(),
@@ -203,6 +214,7 @@ impl Shell {
             layout_dirty: false,
             key_panes: BTreeSet::new(),
             left_tab_shown: None,
+            raised: None,
             close_keys: Vec::new(),
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
@@ -590,10 +602,13 @@ impl Shell {
         if let Some(command) = service_command {
             self.run_service_command(ui.ctx(), command);
         }
+        // Also while the run is hidden, and before a click on it counts.
+        crate::panels::workflow::follow_pointer(ui.ctx());
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
         });
+        workflow_tab::keyboard::hold(ui, &self.app);
         if self.app.palette.is_some() {
             dialogs::palette::set_action_keys(ui.ctx(), self.keys.action_keys());
         }
@@ -615,9 +630,11 @@ impl Shell {
         // The quit confirmation is the outermost modal, so it is drawn in
         // place of every overlay that would otherwise paint over it or take
         // the keys it needs. Their state is untouched and they come back when
-        // the question is answered.
-        let quit_asking = self.app.quit_confirm_open;
-        if !quit_asking {
+        // the question is answered. The same goes for a question of the
+        // workflow editor.
+        let is_asking =
+            self.app.quit_confirm_open || dialogs::workflow_editor::is_in_front(&self.app);
+        if !is_asking {
             dialogs::diff_view::show(ui.ctx(), &mut self.app, &palette);
             dialogs::about::show(ui.ctx(), &palette);
             dialogs::code_index::show(ui.ctx(), &self.app, &palette);
@@ -648,6 +665,7 @@ impl Shell {
                 files::run_trusted(&mut self.app, intent, &folder);
             }
             dialogs::reviews::show(ui.ctx(), &mut self.app, &palette);
+            dialogs::workflow_cancel::show(ui.ctx(), &mut self.app, &palette);
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
             {
@@ -767,10 +785,10 @@ impl Shell {
         // progress and completion modals are the frontmost thing on screen while
         // folders are being removed. One modal at a time: the frame that chose
         // Delete belongs to the Cleanup dialog, the next to the pass.
-        if !quit_asking && !self.pump_cleanup(ui.ctx()) {
+        if !is_asking && !self.pump_cleanup(ui.ctx()) {
             dialogs::cleanup_progress::show(ui.ctx(), &palette);
         }
-        if !quit_asking {
+        if !is_asking {
             dialogs::image_view::show(ui.ctx(), &palette);
         }
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
@@ -846,6 +864,36 @@ impl Shell {
             Ok(false) => {}
             Err(err) => tracing::warn!(%err, "dock visibility sync failed"),
         }
+        // Before the request for the workflow: a run that starts in a session
+        // that has just been opened is shown.
+        if let Some(request) = self.app.take_transcript_request() {
+            self.bring_to_front(ctx, PaneId::Messages);
+            // A person who goes through the sessions in the sidebar stays there.
+            if !(self.app.sidebar.focused && self.app.sidebar.visible) {
+                if request.gets_keyboard {
+                    workflow_tab::keyboard::give_up(ctx, &mut self.app);
+                } else {
+                    let workflow = self.layout.panel_state(&PaneId::Workflow);
+                    let is_covered = workflow != PanelState::Front;
+                    workflow_tab::keyboard::give_up_unless_typing(ctx, &mut self.app, is_covered);
+                }
+            }
+        }
+        if let Some(request) = self.app.take_workflow_tab_request() {
+            self.bring_to_front(ctx, PaneId::Workflow);
+            if request.gets_keyboard {
+                workflow_tab::keyboard::request(ctx, &mut self.app);
+            }
+        }
+        // Jump to the end, and the research chip.
+        if crate::panels::messages::is_scroll_requested(ctx) {
+            self.bring_to_front(ctx, PaneId::Messages);
+        }
+        let is_front = |pane| self.layout.panel_state(&pane) == PanelState::Front;
+        if !is_front(PaneId::Messages) {
+            dialogs::context_menu::clear_transcript_area(ctx);
+        }
+        self.app.note_workflow_tab_front(is_front(PaneId::Workflow));
         // A layout loaded with the sidebar hidden kept the fixed tabs where
         // they were; pin them as soon as the sidebar is back.
         match dock::pin_left_tabs(&mut self.layout, &mut self.hidden) {
@@ -858,6 +906,32 @@ impl Shell {
         }
         self.front_key_panes(ctx);
         self.sync_pinned_tabs(ctx);
+    }
+
+    /// Bring `pane` to the front of its tab group, and its window, if it was
+    /// moved to one, before the others.
+    fn bring_to_front(&mut self, ctx: &egui::Context, pane: PaneId) {
+        match dock::bring_to_front(&mut self.layout, pane) {
+            Ok(true) => {
+                self.layout_dirty = true;
+                ctx.request_repaint();
+            }
+            Ok(false) => {}
+            Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
+        }
+        self.raised = Some(pane);
+    }
+
+    /// Go to the transcript or to the workflow: its tab comes to the front, and
+    /// what is typed goes to the prompt or to the workflow.
+    fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
+        self.bring_to_front(ctx, tab);
+        if tab == PaneId::Workflow {
+            workflow_tab::keyboard::take(ctx, &mut self.app);
+        } else {
+            workflow_tab::keyboard::give_up(ctx, &mut self.app);
+        }
+        ctx.request_repaint();
     }
 
     /// Keep the left column's front tab in step with the App's panel flags.
@@ -1219,6 +1293,8 @@ impl Shell {
         // recorded again below, from whichever of its panes draws a body.
         crate::dock_tabs::install(ui.ctx());
         crate::dock_tabs::clear_strip(ui.ctx());
+        let raised = self.raised.take();
+        let mut go_to = None;
         let Self {
             app,
             messages,
@@ -1236,14 +1312,28 @@ impl Shell {
         let autofix_tab = crate::panels::autofix::tab_title(app);
         let tasks_tab = crate::panels::tasks::tab_title(app);
         let memory_tab = crate::panels::memory::tab_title(app);
+        // What waits for a person is said in the title of its tab, which can be
+        // covered by the other one.
+        let with_notice = |pane: PaneId, notice: Option<&str>| match notice {
+            Some(notice) => format!("{} ({notice})", pane.label()),
+            None => pane.label().to_string(),
+        };
+        let is_covered = layout.panel_state(&PaneId::Messages) != PanelState::Front;
+        let asks = !app.session.questions.is_empty() || app.session.plan_approval_pending.is_some();
+        let answer = (is_covered && asks).then_some("answer needed");
+        let transcript_title = with_notice(PaneId::Messages, answer);
+        let workflow_title = with_notice(PaneId::Workflow, app.workflow_tab_notice());
         let title = |pane: &PaneId| match pane {
             PaneId::Sessions => sessions_tab.clone(),
             PaneId::Context => context_tab.clone(),
             PaneId::Autofix => autofix_tab.clone(),
             PaneId::Tasks => tasks_tab.clone(),
             PaneId::Memory => memory_tab.clone(),
+            PaneId::Messages => transcript_title.clone(),
+            PaneId::Workflow => workflow_title.clone(),
             other => other.label().to_string(),
         };
+        let dock_layer = ui.layer_id();
         let mut content =
             crate::dock_tabs::TabTitles::new(&title, |ui: &mut egui::Ui, pane: &PaneId| {
                 // The strip is the tab row above the body craft-ui gives the
@@ -1295,9 +1385,23 @@ impl Shell {
                     PaneId::Autofix => autofix_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
+                    PaneId::Workflow => {
+                        // What a field clears its border with, behind its label.
+                        let surface = if ui.layer_id() == dock_layer {
+                            palette.m3.surface_container_low
+                        } else {
+                            palette.m3.surface_container_high
+                        };
+                        ui.visuals_mut().panel_fill = crate::palette::rgb(surface);
+                        workflow_tab::workflow_tab_ui(ui, app, palette);
+                    }
                 }
             });
-        let output = DockArea::new(egui::Id::unique("codemason_dock")).show_customized(
+        let mut area = DockArea::new(egui::Id::unique("codemason_dock"));
+        if let Some(pane) = raised {
+            area = area.raise_panel(pane);
+        }
+        let output = area.show_customized(
             ui,
             layout,
             &style,
@@ -1328,7 +1432,10 @@ impl Shell {
                     ui.ctx().request_repaint();
                 }
                 other => {
-                    let activating = matches!(other, Action::Activate { .. });
+                    let activated = match other {
+                        Action::Activate { panel } => Some(panel),
+                        _ => None,
+                    };
                     match self.layout.apply(other) {
                         Ok(_) => self.layout_dirty = true,
                         Err(err) => tracing::debug!(%err, "dock action rejected"),
@@ -1338,12 +1445,18 @@ impl Shell {
                     // frame, so the panel the user is looking at is the one the
                     // flags say. See `sync_pinned_tabs` for the hide side
                     // effects the toggle chords carry.
-                    if activating {
+                    if let Some(PaneId::Messages | PaneId::Workflow) = activated {
+                        go_to = activated;
+                    }
+                    if activated.is_some() {
                         self.left_tab_keys
                             .push(tab_click_keys(&self.layout, &self.app));
                     }
                 }
             }
+        }
+        if let Some(tab) = go_to {
+            self.go_to_tab(ui.ctx(), tab);
         }
         sessions_rect
     }
@@ -1515,12 +1628,32 @@ impl Shell {
         // opens a session); they run inside the runtime context too.
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
+        // Before anything puts input of an earlier frame back. Keys act only
+        // inside a frame, so a dialog that came up between two was opened by an
+        // event, and nobody has seen it. One that a key opened keeps the keys
+        // that follow, except for the questions that must not take them.
+        let came_up_by_itself = !self.had_dialog && dialogs::is_in_front(ui.ctx(), &self.app);
+        if came_up_by_itself
+            || self.app.quit_confirm_open
+            || dialogs::workflow_editor::is_in_front(&self.app)
+        {
+            self.drop_waiting_input(ui.ctx());
+        }
         // A context-menu item chosen last frame acts on the prompt editor
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
+        // Before anything else looks at the keys.
+        self.split_at_tab_key(ui.ctx());
+        dialogs::workflow_editor::drop_held_keys(ui.ctx(), &self.app);
+        // An Esc that ends a drag on a workflow canvas is that drag's: it must
+        // not also stop the running turn or close something.
+        crate::panels::workflow_canvas::take_escape(ui.ctx());
         // The Diff pane's own keys, while it holds the keyboard focus, before
         // the prompt or the App can take them.
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
+        // The workflow editor's keys, while it has the keyboard, before a text
+        // field, the prompt or the App can take them.
+        crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
@@ -1543,9 +1676,13 @@ impl Shell {
         // it takes the keys, not the overlay underneath, or the `y`/`a`/`n` it
         // advertises would never be read. The overlay suspends its own drawing
         // for as long (`memory_edit::show`), so it is not left taking nothing.
-        let overlay_holds_keys = !self.app.quit_confirm_open
-            && !dialogs::locks_prompt(&self.app)
-            && dialogs::overlay_open(ui.ctx());
+        //
+        // A question of the workflow editor is drawn with egui's own widgets, so
+        // the keys are left to those.
+        let overlay_holds_keys = dialogs::workflow_editor::is_in_front(&self.app)
+            || (!self.app.quit_confirm_open
+                && !dialogs::locks_prompt(&self.app)
+                && dialogs::overlay_open(ui.ctx()));
         if !overlay_holds_keys {
             self.route_keys(ui.ctx(), focus);
         }
@@ -1562,6 +1699,7 @@ impl Shell {
         self.show(ui);
         self.run_dialog_keys(ui.ctx());
         clipboard::forward_copies(ui.ctx());
+        self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.
@@ -1660,6 +1798,71 @@ impl Shell {
         }
     }
 
+    /// Forget the input that earlier frames held back, for a dialog that it was
+    /// not meant for. Nothing is held back under a dialog, so all of it was sent
+    /// before the dialog was on the screen: it must not answer it, nor go
+    /// anywhere else later.
+    fn drop_waiting_input(&mut self, ctx: &egui::Context) {
+        self.waiting_for_tab.clear();
+        self.prompt.drop_deferred();
+        crate::panels::workflow_editor::drop_waiting_input(ctx);
+    }
+
+    /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,
+    /// `Alt+2`), that key alone, or what follows it, when the tab that the person
+    /// went to has the keyboard. What is left waits for the next frame.
+    fn split_at_tab_key(&mut self, ctx: &egui::Context) {
+        let mut kept = std::mem::take(&mut self.waiting_for_tab);
+        if !kept.is_empty()
+            && (self.prompt.has_deferred()
+                || crate::panels::workflow_editor::has_waiting_input(ctx))
+        {
+            // What came before the key is not done yet, nor is perhaps the key.
+            kept.extend(ctx.input_mut(crate::keys::take_keyboard_input));
+            self.waiting_for_tab = kept;
+            ctx.request_repaint();
+            return;
+        }
+        // egui moves the focus for a Tab when a frame begins.
+        let moves = kept.iter().rev().find_map(|event| match event {
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.shift_only() => Some(egui::FocusDirection::Previous),
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.is_none() => Some(egui::FocusDirection::Next),
+            _ => None,
+        });
+        if let Some(direction) = moves {
+            ctx.memory_mut(|m| m.move_focus(direction));
+        }
+        ctx.input_mut(|input| drop(input.events.splice(0..0, kept)));
+        // The keys go nowhere under a dialog.
+        if dialogs::is_in_front(ctx, &self.app) {
+            return;
+        }
+        let focus = if ctx.text_edit_focused() {
+            Focus::Widget {
+                has_selection: false,
+            }
+        } else {
+            Focus::Elsewhere
+        };
+        self.waiting_for_tab = ctx.input_mut(|input| {
+            self.keys
+                .split_after(input, focus, &["view.transcript", "view.workflow"])
+        });
+        if !self.waiting_for_tab.is_empty() {
+            ctx.request_repaint();
+        }
+    }
+
     /// Route this frame's key presses to `App::handle_key`.
     ///
     /// Runs before any widget reads input, so a press that runs a keymap
@@ -1675,6 +1878,10 @@ impl Shell {
             .with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.has_selection())
             .unwrap_or(false);
         self.keys.set_label_selection(label_selection);
+        // A pane that has the keyboard to itself: no key may change the draft,
+        // which the person does not look at.
+        let keeps_draft = matches!(focus, Focus::Widget { .. })
+            && crate::panels::keyboard_owner::holds_all_keys(ctx);
         let keys = ctx.input_mut(|input| self.keys.route(input, focus));
         // egui chose where Tab or an arrow moves its focus when the frame
         // began, before the router took the press for the App; with the
@@ -1691,7 +1898,12 @@ impl Shell {
         self.app.esc_stops_turn = matches!(focus, Focus::Prompt { .. })
             || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
         for key in keys {
-            sources.runtime.block_on(self.app.handle_key(key));
+            if dialogs::confirm::is_unseen_quit_move(ctx, &self.app, key) {
+                continue;
+            }
+            if !(keeps_draft && self.app.key_edits_prompt(key)) {
+                sources.runtime.block_on(self.app.handle_key(key));
+            }
         }
         // A modal dialog (or a locked prompt) keeps the keyboard: a keyless
         // action such as the palette must not open over it. Keyed actions
@@ -1699,7 +1911,9 @@ impl Shell {
         let actions = self.keys.take_actions();
         if dialogs::active(&self.app).is_none() && !self.app.is_input_locked() {
             for action in actions {
-                self.run_action(ctx, &action);
+                if !(keeps_draft && self.app.action_edits_prompt(&action)) {
+                    self.run_action(ctx, &action);
+                }
             }
         }
         // An action a palette row handed to the frontend.
@@ -1719,6 +1933,8 @@ impl Shell {
             return;
         }
         match id {
+            "view.transcript" => self.go_to_tab(ctx, PaneId::Messages),
+            "view.workflow" => self.go_to_tab(ctx, PaneId::Workflow),
             "prompt.editor" => self.external_edit.start(ctx, &mut self.app),
             _ => tracing::debug!(action = id, "no handler for the action"),
         }

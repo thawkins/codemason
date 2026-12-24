@@ -62,6 +62,7 @@ async fn seeded_manager(team_name: &str, statuses: &[MemberStatus], timeout: Dur
     drop(store);
 
     let processor = stub_processor(bus.clone());
+    crate::store_session(&processor, "lead-1");
     let mut manager = TeamManager::new(
         team_name,
         "lead-1",

@@ -31,11 +31,11 @@ use axum::{
     routing::post,
 };
 use codemason_agent::agent::AgentInfo;
-use codemason_agent::automation::{clear_session_backend, register_session_backend};
 use codemason_agent::backend::{BackendError, BackendErrorKind};
 use codemason_agent::event::{Event, EventBus, FinishReason};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
+use codemason_agent::scheduled::backend::{clear_session_backend, register_session_backend};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
@@ -824,6 +824,67 @@ async fn remote_turn_uses_the_session_stored_backend() {
     assert!(result.is_ok(), "the stored backend relays: {result:?}");
     assert_eq!(assistant_text(&processor, &session_id), "Hello world");
     handle.abort();
+}
+
+#[tokio::test]
+async fn remote_turn_uses_the_entry_the_session_stores() {
+    // Two entries share the kind; the session names the second one. The first
+    // is unreachable, so relaying to it would fail the turn.
+    let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
+    let mut config = local_config_with_remote("http://127.0.0.1:1");
+    config
+        .backends
+        .extend(local_config_with_remote(&url).backends);
+    let entry = config.backends[1].id.clone();
+    let processor = make_processor(config);
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let agent = AgentInfo::new("general", "General");
+
+    // As a project stores it, and as a sandboxed job does for its sub-agents.
+    for stored in [entry.clone(), format!("job:{entry}")] {
+        let session_id = new_session(&processor, dir.path());
+        processor
+            .session_manager
+            .storage()
+            .set_session_backend(&session_id, Some(&stored))
+            .expect("store backend");
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = processor
+            .process_message(&session_id, "go", &agent, cancel)
+            .await;
+        assert!(result.is_ok(), "`{stored}` relays: {result:?}");
+        assert_eq!(assistant_text(&processor, &session_id), "Hello world");
+    }
+    handle.abort();
+}
+
+#[tokio::test]
+async fn a_turn_fails_when_the_stored_entry_is_gone() {
+    // Running it on the global backend could run its tools on the host.
+    let processor = make_processor(CodemasonConfig::default());
+    let mut rx = processor.event_bus.subscribe();
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let agent = AgentInfo::new("general", "General");
+
+    for stored in ["sandbox", "job:sandbox"] {
+        let session_id = new_session(&processor, dir.path());
+        processor
+            .session_manager
+            .storage()
+            .set_session_backend(&session_id, Some(stored))
+            .expect("store backend");
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let error = processor
+            .process_message(&session_id, "go", &agent, cancel)
+            .await
+            .expect_err("the backend cannot be resolved");
+        assert!(error.to_string().contains("`sandbox`"), "{error}");
+        let events = drain(&mut rx);
+        assert!(events.iter().any(|e| matches!(e, Event::AgentError { .. })));
+        assert!(events.iter().any(|e| matches!(e, Event::MessageEnd { .. })));
+    }
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::agent::AgentMode;
+use codemason_agent::scheduled::StartError;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::team::{
     Mailbox, MailboxMessage, MemberStatus, MessageType, PlanStatus, TeamStore, TransitionCause,
@@ -168,6 +169,10 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
         .map_err(|e| codemason_tools_extended::archdoc::GovCreateRunError::Write(e.to_string()))
     }
 }
+
+/// The longest text of a plugin command that is shown, in bytes. The sandbox
+/// lets a handler return tens of megabytes, which would stall the window.
+const MAX_PLUGIN_COMMAND_OUTPUT: usize = 64 * 1024;
 
 impl App {
     /// Execute one validated `SpecCommand::GovCreate` through the T-012
@@ -1013,9 +1018,11 @@ impl App {
             // Mirrors the subcommands the `/review` arm handles (spec `prreview`).
             "review" => &["on", "off", "model", "status", "help"],
             "drift" => &["on", "off", "label", "export", "help"],
+            // Without `edit`, the old name of a tool (`uniformtools` FR-033).
+            // The help and the parameter hint name it.
             "workflow" => &[
-                "list", "show", "validate", "run", "runs", "status", "approve", "reject", "cancel",
-                "resume", "help",
+                "list", "show", "validate", "run", "new", "runs", "status", "view", "approve",
+                "reject", "cancel", "resume", "help",
             ],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],
@@ -1141,6 +1148,8 @@ impl App {
                 return;
             }
 
+            let filter = filter.to_string();
+            self.adopt_running_plugin_commands();
             let needle = filter.to_lowercase();
 
             // Collect builtin command matches
@@ -1332,34 +1341,14 @@ impl App {
     ///
     /// `/automation` (or `list`) shows the configured automations with their
     /// trigger, backend, and next-due time. `/automation runs <id>` shows an
-    /// automation's run history, `/automation run <id>` enqueues a manual run,
-    /// and `/automation help` renders the usage table. Listing is read-only;
-    /// `run` writes a run-history record and spawns an agent run confined to the
-    /// automation's configured backend (FR-033).
-    ///
-    /// The service handle is built on demand, only for the subcommands that need
-    /// it (`runs`/`run`/`list`), so the purely informational `help` path allocates
-    /// nothing.
-    fn automation_service(
-        &self,
-        config: &codemason_config::AutomationConfig,
-    ) -> std::sync::Arc<codemason_agent::automation::AutomationService> {
-        std::sync::Arc::new(codemason_agent::automation::AutomationService::new(
-            std::sync::Arc::clone(&self.session_processor),
-            config.clone(),
-            self.cwd_path.clone(),
-        ))
-    }
-
+    /// automation's run history, `/automation run <id>` starts a manual run in
+    /// the focused project, and `/automation help` renders the usage table.
+    /// Listing is read-only; `run` writes a run-history record and spawns an
+    /// agent run in the automation's configured backend (FR-033).
     async fn handle_automation_command(&mut self, args: &str) {
-        use codemason_agent::automation::compute_next_due;
-
         let mut parts = args.split_whitespace();
         let sub = parts.next().unwrap_or("").to_lowercase();
         let rest: Vec<&str> = parts.collect();
-
-        let config = self.session_processor.load_config_for(&self.cwd_path);
-        let automation_config = config.automation_config();
 
         match sub.as_str() {
             "help" | "--help" | "-h" => {
@@ -1369,9 +1358,10 @@ impl App {
                      An automation is a named, schedulable or webhook-triggered \
                      agent run (spec `openhands` FR-013, FR-014). The webhook \
                      ingress accepts `POST /auto/<id>`; the scheduler fires \
-                     schedule-triggered automations. Every run is confined to the \
-                     automation's configured execution backend (FR-033) and \
-                     recorded in durable run history (FR-018).\n\n\
+                     schedule-triggered automations. The agent of a run works in \
+                     the automation's configured execution backend (FR-033); \
+                     sub-agents of a sandboxed one work there too. \
+                     Every run is recorded in durable run history (FR-018).\n\n\
                      | Subcommand | Description |\n\
                      |---|---|\n\
                      | `/automation` | List configured automations with trigger, backend, next-due |\n\
@@ -1392,8 +1382,7 @@ impl App {
                     self.status = "automation: usage".to_string();
                     return;
                 };
-                let service = self.automation_service(&automation_config);
-                match service.list_runs(id, 50).await {
+                match self.job_engine.list_runs(id, 50).await {
                     Ok(runs) if runs.is_empty() => {
                         self.append_assistant_text(&format!(
                             "From: /automation runs\n\nNo run history for `{id}`."
@@ -1405,16 +1394,17 @@ impl App {
                             "From: /automation runs\n\nRun history for `{id}` ({}):\n\n",
                             runs.len()
                         );
-                        text.push_str("| Run | Trigger | Outcome | Backend | Started |\n");
-                        text.push_str("|---|---|---|---|---|\n");
+                        text.push_str("| Run | Trigger | Outcome | Backend | Started | Reason |\n");
+                        text.push_str("|---|---|---|---|---|---|\n");
                         for run in &runs {
                             text.push_str(&format!(
-                                "| `{}` | {} | {} | {} | {} |\n",
+                                "| `{}` | {} | {} | {} | {} | {} |\n",
                                 crate::app::mdtable::cell(&run.id),
                                 crate::app::mdtable::cell(run.trigger.as_str()),
                                 run.outcome.map_or("running", |o| o.as_str()),
                                 crate::app::mdtable::cell(&run.backend),
                                 run.started_at.to_rfc3339(),
+                                crate::app::mdtable::cell(run.detail.as_deref().unwrap_or("-")),
                             ));
                         }
                         self.append_assistant_text(&text);
@@ -1436,43 +1426,48 @@ impl App {
                     self.status = "automation: usage".to_string();
                     return;
                 };
-                let service = self.automation_service(&automation_config);
-                if !service.is_enabled() {
-                    self.append_assistant_text(&format!(
-                        "From: /automation run\n\n[warn] The automation service is disabled \
-                         (`automation.enabled: false`)."
-                    ));
-                    self.status = "automation: disabled".to_string();
-                    return;
-                }
-                if service.definition(id).is_none() {
-                    self.append_assistant_text(&format!(
-                        "From: /automation run\n\n[warn] No enabled automation `{id}`."
-                    ));
-                    self.status = "automation: unknown".to_string();
-                    return;
-                }
-                match service.run_now(id).await {
-                    Ok(run) => {
-                        self.append_assistant_text(&format!(
-                            "From: /automation run\n\n[ok] Enqueued run `{}` for `{id}` on backend \
-                             `{}`. It applies to the configured execution backend (FR-033).",
+                let (text, status) = match self.job_engine.run_manual(id, &self.cwd_path).await {
+                    Ok(run) => (
+                        format!(
+                            "[ok] Enqueued run `{}` for `{id}` on backend `{}`. It applies to the \
+                             configured execution backend (FR-033).",
                             run.id, run.backend
-                        ));
-                        self.status = format!("automation: run {id}");
-                    }
-                    Err(e) => {
-                        self.append_assistant_text(&format!(
-                            "From: /automation run\n\n[warn] Failed to enqueue run: {e}"
-                        ));
-                        self.status = "automation: error".to_string();
-                    }
-                }
+                        ),
+                        format!("automation: run {id}"),
+                    ),
+                    Err(StartError::Disabled) => (
+                        "[warn] The automation service is disabled (no `automation` block, or `automation.enabled: false`)."
+                            .to_string(),
+                        "automation: disabled".to_string(),
+                    ),
+                    Err(StartError::UnknownJob(id)) => (
+                        format!("[warn] No enabled automation `{id}`."),
+                        "automation: unknown".to_string(),
+                    ),
+                    Err(StartError::AlreadyRunning(id)) => (
+                        format!("[warn] `{id}` is already running, so no second run was started."),
+                        "automation: already running".to_string(),
+                    ),
+                    Err(StartError::Storage(e)) => (
+                        format!("[warn] Failed to enqueue run: {e}"),
+                        "automation: error".to_string(),
+                    ),
+                };
+                self.append_assistant_text(&format!("From: /automation run\n\n{text}"));
+                self.status = status;
             }
             "" | "list" | "show" => {
-                let service = self.automation_service(&automation_config);
-                let defs = service.definitions();
-                if defs.is_empty() {
+                let jobs = match self.job_engine.jobs().await {
+                    Ok(jobs) => jobs,
+                    Err(e) => {
+                        self.append_assistant_text(&format!(
+                            "From: /automation\n\n[warn] Failed to read the automations: {e}"
+                        ));
+                        self.status = "automation: error".to_string();
+                        return;
+                    }
+                };
+                if jobs.is_empty() {
                     self.append_assistant_text(
                         "From: /automation\n\nNo automations configured. Declare them under the \
                          `automation` block in `codemason.json`.",
@@ -1480,21 +1475,19 @@ impl App {
                     self.status = "automation: 0".to_string();
                     return;
                 }
-                let now = chrono::Utc::now();
+                let service_on = self.job_engine.config().is_enabled();
                 let mut text = format!(
                     "From: /automation\n\nConfigured automations ({}), service {}:\n\n",
-                    defs.len(),
-                    if service.is_enabled() { "on" } else { "off" }
+                    jobs.len(),
+                    if service_on { "on" } else { "off" }
                 );
                 text.push_str("| Id | Trigger | Schedule | Backend | Next due | Running |\n");
                 text.push_str("|---|---|---|---|---|---|\n");
-                for def in defs {
-                    let next_due = def
-                        .trigger
-                        .schedule()
-                        .and_then(|expr| compute_next_due(expr, now))
-                        .map(|t| t.to_rfc3339())
-                        .unwrap_or_else(|| "-".to_string());
+                for job in &jobs {
+                    let def = &job.definition;
+                    let next_due = job
+                        .upcoming()
+                        .map_or_else(|| "-".to_string(), |due| due.to_rfc3339());
                     text.push_str(&format!(
                         "| `{}` | {} | {} | {} | {} | {} |\n",
                         crate::app::mdtable::cell(&def.id),
@@ -1502,15 +1495,11 @@ impl App {
                         crate::app::mdtable::cell(def.trigger.schedule().unwrap_or("-")),
                         crate::app::mdtable::cell(&def.backend_label()),
                         next_due,
-                        if service.is_running(&def.id) {
-                            "yes"
-                        } else {
-                            "no"
-                        },
+                        if job.running { "yes" } else { "no" },
                     ));
                 }
                 self.append_assistant_text(&text);
-                self.status = format!("automation: {}", defs.len());
+                self.status = format!("automation: {}", jobs.len());
             }
             other => {
                 self.append_assistant_text(&format!(
@@ -2789,7 +2778,7 @@ impl App {
         // `(no tools)` instead of a count - matching the assembler's own gate
         // (`agent/mod.rs:2533-2536`) and the zero-tool wire surface the
         // session processor sends for such agents (`processor.rs:1719`).
-        let registry = Arc::clone(&self.session_processor.tool_registry);
+        let registry = self.session_processor.tool_registry_for(&self.cwd_path);
         let tool_free = crate::app::prompt::is_tool_free_agent(&agent);
         let tool_defs = crate::app::prompt::effective_tool_defs(&registry, &agent, subagent_mode);
         let tool_count = tool_defs.len();
@@ -5134,6 +5123,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
 
     /// Run the `/help` slash command.
     pub(crate) fn slash_help(&mut self) {
+        self.adopt_running_plugin_commands();
         let mut help_lines = String::new();
         help_lines.push_str(&codemason_config::i18n::t(
             codemason_config::i18n::MessageKey::HelpHeader,
@@ -8304,6 +8294,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                         config: std::sync::Arc::new(tokio::sync::RwLock::new(config)),
                         storage: self.storage.clone(),
                         session_processor: self.session_processor.clone(),
+                        job_engine: Arc::clone(&self.job_engine),
                         auth_token: token.clone(),
                         rate_limiter: std::sync::Arc::new(tokio::sync::Mutex::new(
                             std::collections::HashMap::new(),
@@ -10053,10 +10044,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     ///
     /// A prompt command (`prompt: Some(body)`) has its body rendered with the
     /// typed arguments substituted and injected into the agent as an ordinary
-    /// user turn. An inline command (`prompt: None`) needs the live plugin
-    /// sandbox, which the TUI does not hold across the async loop, so it reports
-    /// that it can only run via the plugin host and does not act.
+    /// user turn. An inline command (`prompt: None`) runs in the project's plugin
+    /// host.
     fn try_plugin_command(&mut self, cmd: &str, args: &str) -> bool {
+        self.adopt_running_plugin_commands();
         let Some(plugin_cmd) = self
             .plugin_commands
             .iter()
@@ -10067,13 +10058,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         };
 
         let Some(body) = plugin_cmd.prompt.clone() else {
-            self.status = format!("plugin command /{cmd} requires the plugin host");
-            self.append_assistant_text(&format!(
-                "From: /{cmd}\n\n\u{26a0} `/{cmd}` is an inline plugin command \
-                 (JavaScript handler). It is registered by plugin `{}` and must be \
-                 invoked through the plugin host.",
-                plugin_cmd.plugin_id
-            ));
+            self.run_inline_plugin_command(cmd, args, plugin_cmd);
             return true;
         };
 
@@ -10116,6 +10101,61 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             "plugin command",
         ));
         true
+    }
+
+    /// Runs a plugin command that has a JavaScript handler, in the background:
+    /// its result arrives as a report in the session that ran it, and no turn is
+    /// started. Reports instead of acting when the project has no plugin host.
+    fn run_inline_plugin_command(
+        &mut self,
+        cmd: &str,
+        args: &str,
+        command: codemason_agent::plugin::PluginCommand,
+    ) {
+        if !self.session_processor.has_plugin_host(&self.cwd_path) {
+            self.status = format!("plugin command /{cmd} requires the plugin host");
+            self.append_assistant_text(&format!(
+                "From: /{cmd}\n\n\u{26a0} `/{cmd}` is an inline plugin command \
+                 (JavaScript handler). It is registered by plugin `{}` and must be \
+                 invoked through the plugin host.",
+                command.plugin_id
+            ));
+            return;
+        }
+        self.status = format!("plugin command /{cmd}");
+        let heading = format!("From: /{cmd} {args}").trim_end().to_string();
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        let working_dir = self.cwd_path.clone();
+        let args = args.to_string();
+        let processor = self.session_processor.clone();
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            let result = processor
+                .run_plugin_command(
+                    &session_id,
+                    &working_dir,
+                    &command.plugin_id,
+                    &command.name,
+                    &args,
+                )
+                .await;
+            let mut text = match result {
+                Ok(text) if text.trim().is_empty() => "(no output)".to_string(),
+                Ok(text) => text,
+                Err(error) => format!("[err] {error}"),
+            };
+            if text.len() > MAX_PLUGIN_COMMAND_OUTPUT {
+                text.truncate(codemason_types::strutil::floor_char_boundary(
+                    &text,
+                    MAX_PLUGIN_COMMAND_OUTPUT,
+                ));
+                text.push_str("\n\n[output cut at 64 KiB]");
+            }
+            event_bus.publish(codemason_agent::event::Event::ReportBlock {
+                session_id,
+                text: format!("{heading}\n\n{text}"),
+            });
+        });
     }
 
     /// Load and invoke a skill pack by name, exactly as the bare `/<name>`
@@ -10182,7 +10222,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         // restriction (FR-029). The bare `/<name>` form and `/skill <name>`
         // share this function, and the ledger keeps a repeat invocation silent.
         codemason_agent::tool::allowed_tools::report_skill_allowed_tools_once(
-            &self.session_processor.tool_registry,
+            &self.session_processor.tool_registry_for(&self.cwd_path),
             &skill.name,
             &skill.allowed_tools,
         );
@@ -11293,7 +11333,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         // must agree with the registry, so it reports the registered count -
         // `ToolRegistry::list()`, every registered key. Every registered tool is
         // advertised, so registered and visible are the same number.
-        let registered_tools = self.session_processor.tool_registry.list().len();
+        let registered_tools = self
+            .session_processor
+            .tool_registry_for(&self.cwd_path)
+            .list()
+            .len();
         let tool_info = format!("- **Tools registered**: {registered_tools}");
 
         // Cost summary from token usage

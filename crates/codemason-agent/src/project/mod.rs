@@ -306,18 +306,14 @@ impl ProjectManager {
     /// sessions created in the project from now on use. Existing sessions
     /// keep the backend they were created with.
     ///
+    /// `backend` is a kind label or the id of a `backends` entry, which the
+    /// caller has checked ([`codemason_config::Config::with_backend`]).
+    ///
     /// # Errors
     ///
     /// Returns an error if storage fails.
-    pub fn set_backend(
-        &self,
-        project_id: &str,
-        kind: Option<codemason_config::ExecutionBackendKind>,
-    ) -> Result<()> {
-        self.storage.set_project_backend(
-            project_id,
-            kind.map(codemason_config::ExecutionBackendKind::as_str),
-        )?;
+    pub fn set_backend(&self, project_id: &str, backend: Option<&str>) -> Result<()> {
+        self.storage.set_project_backend(project_id, backend)?;
         self.changed(project_id);
         Ok(())
     }

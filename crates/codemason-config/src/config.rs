@@ -1680,6 +1680,31 @@ impl std::fmt::Display for ExecutionBackendKind {
     }
 }
 
+/// Marks a backend that a job stored with the session of its run.
+///
+/// The value in `sessions.execution_backend` is otherwise the setting of the
+/// session's project, a kind or the id of a `backends` entry. That one may be
+/// switched, and a kind follows the general setting within its kind; the sandbox
+/// of a job ([`job_sandbox`]) does neither.
+pub const JOB_BACKEND_PREFIX: &str = "job:";
+
+/// The `backend` of the job (a kind or the id of a `backends` entry) in a
+/// session's stored backend, or `None` when that is not from a job.
+#[must_use]
+pub fn job_backend(stored: &str) -> Option<&str> {
+    stored.strip_prefix(JOB_BACKEND_PREFIX)
+}
+
+/// The [`job_backend`] in a session's stored backend when the job was sandboxed,
+/// so `None` for `local`. An id counts whatever its entry is now: a job on an
+/// entry of kind `local` stores `local` and not the id.
+#[must_use]
+pub fn job_sandbox(stored: &str) -> Option<&str> {
+    let is_local =
+        |label| ExecutionBackendKind::from_label(label).is_some_and(ExecutionBackendKind::is_local);
+    job_backend(stored).filter(|label| !is_local(label))
+}
+
 /// A configured execution backend entry in the backend registry (FR-004).
 ///
 /// T-001 persists the descriptor - id, display name, kind, and the
@@ -1752,9 +1777,9 @@ impl BackendConfig {
 /// { "execution_backend": { "id": "box", "kind": "docker", "image": "...", "workspace": "." } }
 /// ```
 ///
-/// An object entry with an `id` but no `kind` is treated as a selection of a
-/// backend already declared in `backends`; the kind is then resolved from that
-/// entry (T-004) or left unparsed for the caller to report.
+/// A string that is no kind label, or an object with an `id` but no `kind`,
+/// selects the backend declared with that id in `backends`;
+/// [`Config::effective_backend_config`] resolves it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ExecutionBackend {
@@ -2949,15 +2974,23 @@ impl Config {
     ///
     /// Resolves the configured [`Config::execution_backend`] value and falls
     /// back to [`ExecutionBackendKind::Local`] when the key is absent or names
-    /// an unknown kind, so an unconfigured or mistyped session always executes
-    /// on the host under the existing security layers rather than failing to
-    /// resolve a backend.
+    /// neither a kind nor the id of a `backends` entry, so an unconfigured or
+    /// mistyped session always executes on the host under the existing security
+    /// layers rather than failing to resolve a backend. The mistyped case is
+    /// reported by [`Config::unknown_execution_backend_warning`].
     #[must_use]
     pub fn effective_execution_backend(&self) -> ExecutionBackendKind {
-        self.execution_backend
-            .as_ref()
-            .and_then(ExecutionBackend::kind)
+        self.resolved_backend_kind()
             .unwrap_or(ExecutionBackendKind::Local)
+    }
+
+    /// The kind [`Config::execution_backend`] resolves to, directly or through
+    /// the `backends` entry it names; `None` when absent or unusable.
+    fn resolved_backend_kind(&self) -> Option<ExecutionBackendKind> {
+        self.execution_backend
+            .as_ref()?
+            .kind()
+            .or_else(|| self.effective_backend_config()?.kind_parsed())
     }
 
     /// This config with the execution backend switched to `kind`, as a
@@ -2974,17 +3007,57 @@ impl Config {
         config
     }
 
+    /// This config with the execution backend switched to the one a project or
+    /// session stores: a kind label ([`Config::with_backend_kind`]) or the id
+    /// of a `backends` entry.
+    ///
+    /// Returns `None` when `label` is neither, or the id starts with
+    /// [`JOB_BACKEND_PREFIX`]. The caller must not carry on
+    /// with this config then: its own backend may be the host.
+    #[must_use]
+    pub fn with_backend(&self, label: &str) -> Option<Self> {
+        if let Some(kind) = ExecutionBackendKind::from_label(label) {
+            return Some(self.with_backend_kind(kind));
+        }
+        let entry = self.backend_by_id(label)?;
+        entry.kind_parsed()?;
+        // Stored, such an id would read as the backend of a job.
+        if job_backend(&entry.id).is_some() {
+            return None;
+        }
+        let mut config = self.clone();
+        config.execution_backend = Some(ExecutionBackend::Kind(label.to_string()));
+        Some(config)
+    }
+
     /// Whether [`Config::execution_backend`] was set to a value that does not
     /// resolve to a known kind.
     ///
-    /// `true` signals a configuration mistake (a typo or a descriptor whose
-    /// `kind` is missing) that the caller should surface; the effective
-    /// backend still resolves safely to `local` (FR-019).
+    /// `true` signals a configuration mistake (a typo, or an id with no usable
+    /// `backends` entry) that the caller should surface with
+    /// [`Config::unknown_execution_backend_warning`]; the effective backend
+    /// still resolves to `local` (FR-019).
     #[must_use]
     pub fn has_unknown_execution_backend(&self) -> bool {
-        self.execution_backend
-            .as_ref()
-            .is_some_and(|value| value.kind().is_none())
+        self.execution_backend.is_some() && self.resolved_backend_kind().is_none()
+    }
+
+    /// A one-line warning for an `execution_backend` that names no usable
+    /// backend, or `None` when the value resolves or is absent.
+    #[must_use]
+    pub fn unknown_execution_backend_warning(&self) -> Option<String> {
+        if !self.has_unknown_execution_backend() {
+            return None;
+        }
+        let value = self.execution_backend.as_ref()?;
+        let name = match (value.label().trim(), value.id()) {
+            ("", Some(id)) => id,
+            (label, _) => label,
+        };
+        Some(format!(
+            "execution_backend `{name}` is not local, docker, podman, remote or the id of a \
+             usable `backends` entry; tools run on the host"
+        ))
     }
 
     /// The configured backend entry, if any (spec `openhands` T-002; FR-001,
@@ -2992,26 +3065,59 @@ impl Config {
     ///
     /// Handles both config spellings: an inline descriptor
     /// ([`ExecutionBackend::Config`]) is returned as-is, while a bare
-    /// `execution_backend: "podman"` label - or an object that names a registered
-    /// entry by `id` with no `kind` - resolves against [`Config::backends`]. The
+    /// `execution_backend: "podman"` label resolves to the first entry of that
+    /// kind in [`Config::backends`]. A string that is no kind label, or an object
+    /// with an `id` and no `kind`, resolves to the entry with that id. The
     /// container backend reads this for the image and workspace it needs to
     /// provision a sandbox (T-002); the backend registry (T-004) reads the same
     /// entries for health and selection.
     ///
     /// Returns `None` when nothing is configured (or a label names an unknown kind
-    /// or an unregistered id), so the caller falls back to the
+    /// and no registered id), so the caller falls back to the
     /// [`local`](ExecutionBackendKind::Local) default (FR-019).
     #[must_use]
     pub fn effective_backend_config(&self) -> Option<&BackendConfig> {
         match self.execution_backend.as_ref()? {
-            ExecutionBackend::Config(descriptor) => Some(descriptor),
-            ExecutionBackend::Kind(label) => {
-                let kind = ExecutionBackendKind::from_label(label)?;
-                self.backends
-                    .iter()
-                    .find(|entry| entry.kind_parsed() == Some(kind))
+            ExecutionBackend::Config(descriptor) if descriptor.kind.trim().is_empty() => {
+                self.backend_by_id(&descriptor.id).or(Some(descriptor))
             }
+            ExecutionBackend::Config(descriptor) => Some(descriptor),
+            ExecutionBackend::Kind(label) => self.backend_entry(label),
         }
+    }
+
+    /// The `backends` entry that `label` selects: the first one of that kind, or
+    /// the one with that id when `label` is no kind. `None` when there is none.
+    #[must_use]
+    pub fn backend_entry(&self, label: &str) -> Option<&BackendConfig> {
+        match ExecutionBackendKind::from_label(label) {
+            Some(kind) => self
+                .backends
+                .iter()
+                .find(|entry| entry.kind_parsed() == Some(kind)),
+            None => self.backend_by_id(label),
+        }
+    }
+
+    /// The kind of a session's stored backend (`sessions.execution_backend`): a
+    /// kind, the id of a `backends` entry, or what [`job_backend`] reads. `None`
+    /// when it is not usable.
+    #[must_use]
+    pub fn stored_backend_kind(&self, stored: &str) -> Option<ExecutionBackendKind> {
+        let label = job_backend(stored).unwrap_or(stored);
+        ExecutionBackendKind::from_label(label).or_else(|| self.backend_entry(label)?.kind_parsed())
+    }
+
+    /// The `backends` entry with `id`, ignoring case and surrounding spaces as
+    /// kind labels and `/backend <id>` do. A blank id matches nothing.
+    fn backend_by_id(&self, id: &str) -> Option<&BackendConfig> {
+        let id = id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        self.backends
+            .iter()
+            .find(|entry| entry.id.trim().eq_ignore_ascii_case(id))
     }
 
     /// Whether the ACP server endpoint is enabled (spec `openhands` FR-022,
@@ -3052,9 +3158,10 @@ impl Config {
     /// Whether the automation service is enabled (spec `openhands` FR-013,
     /// FR-014, FR-033).
     ///
-    /// `true` only when an explicit `automation` block sets `enabled: true`.
-    /// An absent block leaves the service switched off, so a project that never
-    /// opted in runs no scheduler and accepts no webhooks.
+    /// `true` when an `automation` block is present and does not set
+    /// `enabled: false`; a block that omits `enabled` is on. An absent block
+    /// leaves the service switched off, so a user who never opted in runs no
+    /// jobs and accepts no webhooks.
     #[must_use]
     pub fn automation_enabled(&self) -> bool {
         self.automation

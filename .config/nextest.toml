@@ -129,13 +129,23 @@ test-group = 'test-group-sandbox'
 filter = '(test(/^test_sandbox_secrets::/) | test(/^test_container_backend::/))'
 test-group = 'test-group-sandbox'
 
-# The deck timing cases assert a wall-clock ceiling (NFR-001). Sharing the cores
-# with the rest of the run pushes a 1.3 s case past its 2 s ceiling, so each one
-# takes every test slot and is measured alone.
+# On Windows a dropped command's tree is ended by `taskkill`. Beside a full set
+# of other tests it can need many seconds, and these tests check soon after the
+# kill that the tree is gone, so each runs alone.
 [[profile.default.overrides]]
-filter = 'test(/^test_deck_determinism::.*_within_budget$/)'
+filter = 'test(/::test_(dropped_command_ends_its_grandchildren$|slow_taskkill_)/)'
 threads-required = "num-test-threads"
 
 [[profile.ci.overrides]]
-filter = 'test(/^test_deck_determinism::.*_within_budget$/)'
+filter = 'test(/::test_(dropped_command_ends_its_grandchildren$|slow_taskkill_)/)'
+threads-required = "num-test-threads"
+
+# These hold real work to a wall-clock limit. Beside a full set of other tests
+# they miss it for want of a processor, so each runs alone.
+[[profile.default.overrides]]
+filter = 'test(/(^test_deck_determinism::.*within_budget|::h001_local_phase_timeout_aborts_slow_local_gather)$/)'
+threads-required = "num-test-threads"
+
+[[profile.ci.overrides]]
+filter = 'test(/(^test_deck_determinism::.*within_budget|::h001_local_phase_timeout_aborts_slow_local_gather)$/)'
 threads-required = "num-test-threads"

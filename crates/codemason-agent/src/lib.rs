@@ -19,7 +19,6 @@ pub mod event;
 pub use codemason_types::event::{Event, EventBus, FinishReason};
 pub use codemason_types::startup::StartupTimings;
 pub mod autofix;
-pub mod automation;
 pub mod backend;
 mod child_process;
 pub mod file_ops;
@@ -36,6 +35,7 @@ pub mod permission;
 /// Plugin bridging helpers: surface enabled plugins' MCP servers to the
 /// session (spec `plugins` FR-030).
 pub mod plugin;
+pub mod plugin_host;
 /// Copilot-style pull-request review engine (spec `prreview`).
 pub mod pr_review;
 pub mod project;
@@ -52,6 +52,7 @@ pub use codemason_types::resource;
 pub mod loop_state;
 /// Input sanitization and secret redaction utilities.
 pub mod sanitize;
+pub mod scheduled;
 /// LLM security analyzer: allow/ask/deny verdict with a rationale (spec
 /// `openhands` FR-006, FR-016, FR-017).
 pub mod security;

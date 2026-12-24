@@ -5,7 +5,7 @@
 //! is read from storage, so a service sees the runs of all processes and
 //! several services can work side by side.
 //!
-//! Dependencies: [`super::discovery`] (files), `super::runner` (advancing a
+//! Dependencies: [`super::discovery`] and [`super::files`] (files), `super::runner` (advancing a
 //! run), `super::progress` (rebuilding a run from its records),
 //! `codemason-storage` (run records), `codemason-workflow` (inputs).
 
@@ -24,6 +24,7 @@ use tokio::task::JoinHandle;
 use super::discovery::{
     LoadedWorkflow, WorkflowError, WorkflowInfo, list_workflows, load_workflow,
 };
+use super::files::{self, WorkflowFile};
 use super::progress::Progress;
 use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
@@ -132,6 +133,21 @@ pub struct RunReport {
     pub waiting: Vec<WaitingApproval>,
 }
 
+/// A run as shown in a list of runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunHead {
+    /// The run's id.
+    pub id: String,
+    /// Workflow name.
+    pub name: String,
+    /// Folder the steps run in.
+    pub working_dir: String,
+    /// Where it stands.
+    pub status: DisplayStatus,
+    /// When the run was created, in epoch milliseconds.
+    pub started_ms: i64,
+}
+
 /// An approval that waits for a decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingApproval {
@@ -192,6 +208,101 @@ impl WorkflowService {
             &self.working_dir,
             &self.processor.load_config_cached(),
         )
+    }
+
+    /// Find the workflow called `name` as [`Self::load`] does, and read it.
+    ///
+    /// # Returns
+    ///
+    /// The file and its exact text, which need not be a valid workflow.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::InvalidName`], [`WorkflowError::NotFound`] or
+    /// [`WorkflowError::Io`].
+    pub fn open_file(&self, name: &str) -> Result<(WorkflowFile, String), WorkflowError> {
+        files::open(name, &self.working_dir)
+    }
+
+    /// Where a new workflow called `name` is to be saved: in the nearest
+    /// project's `.codemason/workflows`, or in that folder under this
+    /// service's folder. Writes nothing; [`files::save_file`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::InvalidName`], or [`WorkflowError::Refused`] when the
+    /// name is used there or a save would refuse the folder. A user file of
+    /// that name is no obstacle.
+    pub fn new_file(&self, name: &str) -> Result<WorkflowFile, WorkflowError> {
+        files::new(name, &self.working_dir)
+    }
+
+    /// Load and check `text` for a run, provided that it is what
+    /// [`Self::load`] would run under this name.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Refused`] when the name now leads to another file or
+    /// to none, or when the file does not hold exactly `text`. Otherwise as
+    /// [`load_workflow`].
+    pub fn load_file(
+        &self,
+        file: &WorkflowFile,
+        text: &str,
+    ) -> Result<LoadedWorkflow, WorkflowError> {
+        files::load(
+            file,
+            text,
+            &self.working_dir,
+            &self.processor.load_config_cached(),
+        )
+    }
+
+    /// Check that a run started here under the name of `file` would use this
+    /// same file, whatever it holds.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Refused`] when the name leads to another file or to
+    /// none. Otherwise as [`Self::open_file`].
+    pub fn finds_file(&self, file: &WorkflowFile) -> Result<(), WorkflowError> {
+        files::find_same(file, &self.working_dir).map(|_| ())
+    }
+
+    /// The names a role can use as its agent, sorted: built-in, configured and
+    /// custom. A custom agent named like a built-in one is `custom:<name>`.
+    ///
+    /// Ask [`Self::is_agent_name`] whether a name is one of them: a role can also
+    /// write `custom:<name>` for any other custom agent, which is not listed twice.
+    pub fn agent_names(&self) -> Vec<String> {
+        let config = self.processor.load_config_cached();
+        let (agents, _) = crate::agent::load_all_agents(&self.working_dir);
+        let names: std::collections::BTreeSet<String> = agents
+            .iter()
+            .map(|agent| agent.name.clone())
+            .chain(config.agent.keys().cloned())
+            .collect();
+        names.into_iter().collect()
+    }
+
+    /// Whether a role can use `name` as its agent, given the `names` from
+    /// [`Self::agent_names`]. For [`super::check`], without I/O.
+    ///
+    /// Answers as [`crate::agent::agent_exists`], with one exception: the list
+    /// does not say which names are only configured, so `custom:<name>` is
+    /// accepted for those too. [`Self::load_file`] still refuses it.
+    pub fn is_agent_name(names: &[String], name: &str) -> bool {
+        let listed = |name: &str| names.iter().any(|n| n == name);
+        // `custom:` in front of a built-in name means a custom agent of that
+        // name, which is listed in that form.
+        listed(name)
+            || name.strip_prefix("custom:").is_some_and(|custom| {
+                !custom.starts_with("custom:")
+                    && !crate::agent::builtin_agents()
+                        .iter()
+                        .any(|a| a.name == custom)
+                    && listed(custom)
+            })
     }
 
     /// Start a run.
@@ -264,6 +375,9 @@ impl WorkflowService {
     ///
     /// * `run` - the run's id, or enough of its start to be unique.
     /// * `step` - the approval; needed only when several wait.
+    /// * `attempt` - the attempt of `step` whose question the person saw. The
+    ///   decision is refused when another one waits by now. `None` decides
+    ///   whichever attempt waits.
     /// * `approve` - `false` rejects.
     /// * `note` - what later steps read as the output of the approval.
     /// * `prompts` - as in [`Self::start`], for the steps that run here.
@@ -278,6 +392,7 @@ impl WorkflowService {
         &self,
         run: &str,
         step: Option<&str>,
+        attempt: Option<u32>,
         approve: bool,
         note: &str,
         prompts: PromptMode,
@@ -317,14 +432,20 @@ impl WorkflowService {
             let (id, step, note) = (id.clone(), step.clone(), note.to_string());
             self.processor
                 .storage_op(move |s| {
-                    s.decide_workflow_step(&id, &step, exit.as_str(), &note, now_ms())
+                    s.decide_workflow_step(&id, &step, attempt, exit.as_str(), &note, now_ms())
                 })
                 .await?
         };
         match outcome {
             DecideOutcome::Recorded => {}
             DecideOutcome::NotWaiting => {
-                let why = format!("step `{step}` is not waiting for a decision");
+                let why = match attempt {
+                    Some(attempt) => format!(
+                        "the question you saw (attempt {attempt} of step `{step}`) is not \
+                         waiting for a decision any more; look at the run again"
+                    ),
+                    None => format!("step `{step}` is not waiting for a decision"),
+                };
                 return Err(WorkflowError::Refused(why));
             }
             DecideOutcome::RunEnded => return Err(already_ended(&self.reread(&id).await?)),
@@ -509,6 +630,34 @@ impl WorkflowService {
         Ok(reports)
     }
 
+    /// Like [`Self::runs`], but with only what a list shows, so that it can
+    /// be asked often.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Internal`] when storage fails.
+    pub async fn run_heads(&self, limit: usize) -> Result<Vec<RunHead>, WorkflowError> {
+        let stale_before = self.stale_before();
+        let heads = self
+            .processor
+            .storage_op(move |s| s.workflow_run_heads(None, limit))
+            .await?;
+        Ok(heads
+            .into_iter()
+            .map(|head| RunHead {
+                status: display_status(
+                    head.status,
+                    is_live(head.owner.as_deref(), head.heartbeat_ms, stale_before),
+                    head.has_waiting_step,
+                ),
+                id: head.id,
+                name: head.name,
+                working_dir: head.working_dir,
+                started_ms: head.started_ms,
+            })
+            .collect())
+    }
+
     /// One run, by its id or enough of its start to be unique; `None` for the
     /// newest run that was started in this service's folder.
     ///
@@ -523,10 +672,12 @@ impl WorkflowService {
             None => {
                 let folder = self.working_dir.display().to_string();
                 self.processor
-                    .storage_op(move |s| {
-                        let mut runs = s.workflow_runs(usize::MAX)?.into_iter();
-                        Ok(runs.find(|row| row.working_dir == folder))
-                    })
+                    .storage_op(
+                        move |s| match s.workflow_run_heads(Some(&folder), 1)?.first() {
+                            Some(head) => s.workflow_run(&head.id),
+                            None => Ok(None),
+                        },
+                    )
                     .await?
                     .ok_or_else(|| {
                         let why = "no workflow has been started in this folder";
@@ -613,7 +764,20 @@ impl WorkflowService {
     }
 
     fn is_live(&self, row: &WorkflowRunRow) -> bool {
-        is_live(row, self.stale_before())
+        is_live(row.owner.as_deref(), row.heartbeat_ms, self.stale_before())
+    }
+
+    /// Whether `folder`, as stored with a run, is the folder of this service:
+    /// only then can the run be continued here.
+    #[must_use]
+    pub fn owns_folder(&self, folder: &str) -> bool {
+        // Canonical paths, so that links and a Windows `\\?\` prefix do not
+        // make one folder look like two. A folder that cannot be resolved is
+        // compared as stored.
+        let canonical = |path: &std::path::Path| {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        canonical(std::path::Path::new(folder)) == canonical(&self.working_dir)
     }
 
     /// Refuse a request that would continue `row` from another folder. The
@@ -621,14 +785,7 @@ impl WorkflowService {
     /// the folder of the process that advances them, so a run advanced from a
     /// folder other than its own would run under another project's rules.
     fn ensure_own_folder(&self, row: &WorkflowRunRow) -> Result<(), WorkflowError> {
-        // Canonical paths, so that links and a Windows `\\?\` prefix do not
-        // make one folder look like two. A folder that cannot be resolved is
-        // compared as stored.
-        let canonical = |path: &std::path::Path| {
-            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-        };
-        let own = std::path::Path::new(&row.working_dir);
-        if canonical(own) == canonical(&self.working_dir) {
+        if self.owns_folder(&row.working_dir) {
             return Ok(());
         }
         Err(WorkflowError::Refused(format!(
@@ -672,8 +829,23 @@ fn already_ended(row: &WorkflowRunRow) -> WorkflowError {
 
 /// Whether a runner owns the run and was heard of since `stale_before`, the
 /// same test as storage makes for a claim.
-fn is_live(row: &WorkflowRunRow, stale_before: i64) -> bool {
-    row.owner.is_some() && row.heartbeat_ms >= stale_before
+fn is_live(owner: Option<&str>, heartbeat_ms: i64, stale_before: i64) -> bool {
+    owner.is_some() && heartbeat_ms >= stale_before
+}
+
+/// Where a run stored as `status` stands. `live` is what [`is_live`] says and
+/// `has_waiting_step` whether an approval waits.
+fn display_status(status: WorkflowRunStatus, live: bool, has_waiting_step: bool) -> DisplayStatus {
+    match status {
+        WorkflowRunStatus::Running if live => DisplayStatus::Running,
+        WorkflowRunStatus::Running => DisplayStatus::Interrupted,
+        // Every decision is made, but nobody went on with the run.
+        WorkflowRunStatus::Waiting if !has_waiting_step => DisplayStatus::Interrupted,
+        WorkflowRunStatus::Waiting => DisplayStatus::Waiting,
+        WorkflowRunStatus::Completed => DisplayStatus::Completed,
+        WorkflowRunStatus::Failed => DisplayStatus::Failed,
+        WorkflowRunStatus::Cancelled => DisplayStatus::Cancelled,
+    }
 }
 
 /// Read what the run `row` needs to continue.
@@ -700,16 +872,11 @@ fn read_report(
 ) -> anyhow::Result<RunReport> {
     let steps = storage.workflow_steps(&row.id)?;
     let waiting = waiting_approvals(&row, &steps);
-    let status = match row.status {
-        WorkflowRunStatus::Running if is_live(&row, stale_before) => DisplayStatus::Running,
-        WorkflowRunStatus::Running => DisplayStatus::Interrupted,
-        // Every decision is made, but nobody went on with the run.
-        WorkflowRunStatus::Waiting if waiting.is_empty() => DisplayStatus::Interrupted,
-        WorkflowRunStatus::Waiting => DisplayStatus::Waiting,
-        WorkflowRunStatus::Completed => DisplayStatus::Completed,
-        WorkflowRunStatus::Failed => DisplayStatus::Failed,
-        WorkflowRunStatus::Cancelled => DisplayStatus::Cancelled,
-    };
+    let status = display_status(
+        row.status,
+        is_live(row.owner.as_deref(), row.heartbeat_ms, stale_before),
+        !waiting.is_empty(),
+    );
     Ok(RunReport {
         run: row,
         status,

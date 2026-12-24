@@ -208,19 +208,19 @@ fn session_start_rejects_tool_name_collision_with_builtin() {
     );
 }
 
-/// A command trigger colliding with a built-in makes the whole plugin inert:
-/// tools registered for the same plugin are not left behind.
+/// A plugin whose command has a built-in's name loads with its tools; only the
+/// command's trigger differs (FR-031), and it leaves with the plugin.
 #[test]
-fn session_start_command_collision_rolls_back_tools() {
+fn session_start_namespaces_a_builtin_command_name() {
     let tree = TempTree::new("start-cmd-collision");
     write_plugin(&tree, "todo", TODO_ENTRY);
     enable_in_ledger(&tree, "todo");
 
     let mut surface = TestSurface::default();
-    // `spec` is a real built-in slash command; simulate it as pre-existing.
+    // Simulates a built-in slash command of the same name.
     surface.existing_commands.insert("todo-add".to_string());
 
-    let session = PluginSession::start(
+    let mut session = PluginSession::start(
         tree.dirs(),
         codemason_config::PluginsConfig::default(),
         &mut surface,
@@ -231,20 +231,21 @@ fn session_start_command_collision_rolls_back_tools() {
         .iter()
         .find(|r| r.plugin_id == "todo")
         .expect("outcome");
-    assert!(outcome.error.is_some());
-    assert!(
-        !surface.tools.contains("plugin_todo_add_todo"),
-        "tool from a plugin whose command collided is not registered"
-    );
-    assert_eq!(session.manager().state_of("todo"), LifecycleState::Errored);
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.commands, ["plugin:todo:todo-add"]);
+    assert!(surface.tools.contains("plugin_todo_add_todo"));
+    assert_eq!(session.manager().state_of("todo"), LifecycleState::Loaded);
+
+    session.shutdown(&mut surface);
+    assert_eq!(surface.deregistered_commands, ["plugin:todo:todo-add"]);
+    assert!(surface.tools.is_empty());
 }
 
-/// Two plugins contributing the same tool/command name: the second collides.
+/// Two plugins with the same command name both load; disabling one leaves the
+/// other's command alone.
 #[test]
-fn session_start_second_plugin_collides_on_shared_name() {
+fn session_start_second_plugin_keeps_a_shared_command_name() {
     let tree = TempTree::new("start-cross-collision");
-    // Same tool name under different ids does not collide (names are prefixed),
-    // but the *command* trigger is unprefixed, so it does.
     write_plugin(
         &tree,
         "one",
@@ -259,23 +260,31 @@ fn session_start_second_plugin_collides_on_shared_name() {
     enable_in_ledger(&tree, "two");
 
     let mut surface = TestSurface::default();
-    let session = PluginSession::start(
+    let mut session = PluginSession::start(
         tree.dirs(),
         codemason_config::PluginsConfig::default(),
         &mut surface,
     );
 
-    let errored = session
+    assert!(session.registrations().iter().all(|r| r.error.is_none()));
+    let namespaced = session
         .registrations()
         .iter()
-        .filter(|r| r.error.is_some())
-        .count();
-    assert_eq!(errored, 1, "exactly one of the two collides");
-    // Exactly one registration succeeded with the shared trigger.
+        .find(|r| r.commands != ["shared"])
+        .expect("one of the two is namespaced")
+        .clone();
+    let trigger = format!("plugin:{}:shared", namespaced.plugin_id);
+    assert_eq!(namespaced.commands, [trigger.as_str()]);
     assert_eq!(
-        surface.commands.iter().filter(|c| *c == "shared").count(),
-        1
+        surface.commands,
+        BTreeSet::from(["shared".to_string(), trigger.clone()])
     );
+
+    session
+        .disable(&namespaced.plugin_id, &mut surface)
+        .expect("disable");
+    assert_eq!(surface.deregistered_commands, [trigger]);
+    assert_eq!(surface.commands, BTreeSet::from(["shared".to_string()]));
 }
 
 /// Shutdown unloads loaded plugins and deregisters what session start added.
@@ -436,4 +445,253 @@ fn record_registration_error_marks_errored_and_drops_context() {
     // Unknown id: no panic, no state change.
     manager.record_registration_error("ghost", "ignored".to_string());
     assert!(manager.get("ghost").is_none());
+}
+
+/// Set the ledger's enable flag for `id`, as another session or `/plugins` does.
+fn set_ledger_enabled(tree: &TempTree, id: &str, enabled: bool) {
+    let mut ledger = StoreLedger::load(&tree.store());
+    ledger.state_mut(id).enabled = enabled;
+    ledger.save(&tree.store()).expect("ledger save");
+}
+
+fn start(tree: &TempTree, surface: &mut TestSurface) -> PluginSession {
+    PluginSession::start(
+        tree.dirs(),
+        codemason_config::PluginsConfig::default(),
+        surface,
+    )
+}
+
+/// `sync` adopts a change made to the ledger elsewhere, in both directions.
+#[test]
+fn session_sync_follows_the_ledger() {
+    let tree = TempTree::new("sync");
+    write_plugin(&tree, "weather", WEATHER_ENTRY);
+    write_plugin(&tree, "todo", TODO_ENTRY);
+    set_ledger_enabled(&tree, "weather", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    set_ledger_enabled(&tree, "weather", false);
+    set_ledger_enabled(&tree, "todo", true);
+    let reports = session.sync(&mut surface);
+
+    assert_eq!(reports.len(), 1, "only the newly enabled plugin loads");
+    assert_eq!(reports[0].id, "todo");
+    assert_eq!(
+        surface.tools.iter().collect::<Vec<_>>(),
+        ["plugin_todo_add_todo"]
+    );
+    assert_eq!(surface.commands.iter().collect::<Vec<_>>(), ["todo-add"]);
+    assert!(session.sync(&mut surface).is_empty(), "nothing left to do");
+}
+
+/// A plugin replaced by a new install runs its new code after `sync`.
+#[test]
+fn session_sync_reloads_a_reinstalled_plugin() {
+    let tree = TempTree::new("sync-reinstall");
+    write_plugin(&tree, "weather", WEATHER_ENTRY);
+    set_ledger_enabled(&tree, "weather", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    write_plugin(
+        &tree,
+        "weather",
+        &WEATHER_ENTRY.replace("\"sunny\"", "\"rain\""),
+    );
+    let mut ledger = StoreLedger::load(&tree.store());
+    ledger.state_mut("weather").content_digest = Some("new-content".to_string());
+    ledger.save(&tree.store()).expect("ledger save");
+    session.sync(&mut surface);
+
+    let output = session
+        .execute_tool(
+            "plugin_weather_get_weather",
+            serde_json::json!({}),
+            &mut surface,
+        )
+        .0
+        .expect("call");
+    assert_eq!(output.content, "rain");
+}
+
+/// Repeated failures unload the plugin and take its tools off the surface, and
+/// a later `sync` can load it again without colliding with its old names.
+#[test]
+fn session_execute_tool_deregisters_an_auto_unloaded_plugin() {
+    let tree = TempTree::new("auto-unload");
+    write_plugin(
+        &tree,
+        "broken",
+        r#"codemason.register_tool({ name: "boom", description: "d", handler: function(){ throw new Error("boom"); } });"#,
+    );
+    set_ledger_enabled(&tree, "broken", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    for _ in 0..codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        assert!(surface.tools.contains("plugin_broken_boom"));
+        session
+            .execute_tool("plugin_broken_boom", serde_json::json!({}), &mut surface)
+            .0
+            .expect_err("handler throws");
+    }
+    assert!(surface.tools.is_empty(), "auto-unload removes the tool");
+
+    let reports = session.sync(&mut surface);
+    assert_eq!(reports[0].state, LifecycleState::Loaded);
+    assert!(surface.tools.contains("plugin_broken_boom"));
+}
+
+/// A command is called on the plugin that owns it, even when another plugin has
+/// one of the same name, and repeated failures unload the plugin.
+#[test]
+fn session_execute_command_calls_the_named_plugin() {
+    let tree = TempTree::new("command-owner");
+    write_plugin(
+        &tree,
+        "alpha",
+        r#"codemason.register_command({ name: "go", description: "d", handler: function(a){ return "alpha " + a; } });"#,
+    );
+    write_plugin(
+        &tree,
+        "beta",
+        r#"
+codemason.register_command({ name: "stop", description: "d", handler: function(){ throw new Error("boom"); } });
+codemason.register_tool({ name: "t", description: "d", handler: function(){ return "t"; } });"#,
+    );
+    set_ledger_enabled(&tree, "alpha", true);
+    set_ledger_enabled(&tree, "beta", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    let text = session
+        .execute_command("alpha", "go", "x y", &mut surface)
+        .0
+        .expect("alpha's command");
+    assert_eq!(text, "alpha x y");
+    let wrong_owner = session
+        .execute_command("beta", "go", "", &mut surface)
+        .0
+        .expect_err("beta has no such command");
+    assert!(
+        wrong_owner.to_string().contains("no command 'go'"),
+        "{wrong_owner}"
+    );
+
+    let mut unloaded = false;
+    for _ in 0..codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        assert!(!unloaded, "unloaded too early");
+        let (result, now) = session.execute_command("beta", "stop", "", &mut surface);
+        assert!(result.expect_err("throws").to_string().contains("boom"));
+        unloaded = now;
+    }
+    assert!(unloaded);
+    assert!(surface.tools.is_empty(), "the plugin's tools go too");
+    let gone = session
+        .execute_command("beta", "stop", "", &mut surface)
+        .0
+        .expect_err("unloaded");
+    assert!(gone.to_string().contains("auto-unload"), "{gone}");
+}
+
+/// Calling a declared command of a plugin without JavaScript is refused, and not
+/// held against the plugin.
+#[test]
+fn session_execute_command_without_javascript_is_no_failure() {
+    let tree = TempTree::new("command-no-js");
+    let dir = tree.store().join("inert");
+    std::fs::create_dir_all(&dir).expect("plugin dir");
+    std::fs::write(
+        dir.join("codex-plugin.json"),
+        r#"{ "id": "inert", "name": "inert", "version": "1.0.0", "commands": [{ "name": "x", "description": "d" }] }"#,
+    )
+    .expect("manifest");
+    set_ledger_enabled(&tree, "inert", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    for _ in 0..=codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        let (result, unloaded) = session.execute_command("inert", "x", "", &mut surface);
+        let error = result.expect_err("nothing to run").to_string();
+        assert!(error.contains("no JavaScript to run"), "{error}");
+        assert!(!unloaded);
+    }
+}
+
+/// Draining a plugin's output returns each entry once.
+#[test]
+fn host_calls_are_drained_once() {
+    let calls = codemason_plugins::HostCalls::new();
+    calls.push_message("info", "hello".to_string());
+    calls.push_log("warn", "careful".to_string());
+
+    assert_eq!(calls.take_messages()[0].text, "hello");
+    assert_eq!(calls.take_logs()[0].text, "careful");
+    assert_eq!(calls.take_messages().len(), 0);
+    assert_eq!(calls.take_logs().len(), 0);
+}
+
+/// FR-017: a tool call is bounded by `max_execution_ms`, not by the longer
+/// `max_entry_ms` its plugin was loaded under.
+#[test]
+fn session_tool_call_uses_the_execution_limit() {
+    let tree = TempTree::new("execution-limit");
+    write_plugin(
+        &tree,
+        "slow",
+        r#"codemason.register_tool({ name: "spin", description: "d", handler: function(){ while(true){} } });"#,
+    );
+    set_ledger_enabled(&tree, "slow", true);
+    let config = codemason_config::PluginsConfig {
+        max_execution_ms: 100,
+        max_entry_ms: 6_000,
+        ..codemason_config::PluginsConfig::default()
+    };
+    let mut surface = TestSurface::default();
+    let mut session = PluginSession::start(tree.dirs(), config, &mut surface);
+
+    let started = std::time::Instant::now();
+    session
+        .execute_tool("plugin_slow_spin", serde_json::json!({}), &mut surface)
+        .0
+        .expect_err("the call must time out");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "stopped after {:?}",
+        started.elapsed()
+    );
+}
+
+/// The ledger is shared by every session that runs a plugin; the failures of one
+/// must not unload the healthy copy of another.
+#[test]
+fn session_failures_elsewhere_do_not_unload_this_copy() {
+    let tree = TempTree::new("separate-failures");
+    write_plugin(
+        &tree,
+        "flaky",
+        r#"codemason.register_tool({ name: "fail", description: "d", handler: function(){ throw new Error("no"); } });"#,
+    );
+    set_ledger_enabled(&tree, "flaky", true);
+    let start = |surface: &mut TestSurface| {
+        PluginSession::start(
+            tree.dirs(),
+            codemason_config::PluginsConfig::default(),
+            surface,
+        )
+    };
+    let (mut one, mut two) = (TestSurface::default(), TestSurface::default());
+    let mut first = start(&mut one);
+    let mut second = start(&mut two);
+    let call = |session: &mut PluginSession, surface: &mut TestSurface| {
+        session
+            .execute_tool("plugin_flaky_fail", serde_json::json!({}), surface)
+            .1
+    };
+
+    let unloaded: Vec<bool> = (0..3).map(|_| call(&mut first, &mut one)).collect();
+    assert_eq!(unloaded, [false, false, true]);
+    assert!(!call(&mut second, &mut two), "its first failure");
 }

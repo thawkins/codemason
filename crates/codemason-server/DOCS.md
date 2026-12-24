@@ -40,7 +40,8 @@ and server-sent events so any frontend can drive the agent.
 
 ### Module: routes
 
-- **AppState** (struct) — Shared server state: `event_bus`, `config`, `storage`, `session_processor`, `auth_token`, `rate_limiter`, `coordinator`, `research_runs`, `research_root`.
+- **AppState** (struct) — Shared server state: `event_bus`, `config`, `storage`, `session_processor`, `job_engine`, `auth_token`, `rate_limiter`, `coordinator`, `research_runs`, `research_root`.
+- **bind** (async fn) / **serve_on** (async fn) — The two halves of `start_server`, for a caller that starts work only once the port is bound.
 - **router** (fn) — Build the Axum router with all routes and middleware (auth, timeout, body limit, CORS).
 - **constant_time_eq** (fn) — Constant-time token comparison used by the auth middleware.
 - **redact_config_secrets** (fn) / **REDACTED** (const) — Secret redaction for `GET /config`.
@@ -54,7 +55,7 @@ REST endpoints (all except `/health`, `/openapi.json` and the automation webhook
 - **Events** — `GET /events` (SSE).
 - **Memory** (`/memory`) — `GET /search`, `POST /store`, `DELETE /{id}`, `GET /visualisation` (+ `/graph`, `/tags`, `/heatmap`).
 - **Research** (`/research`) — `GET|POST /`, `GET|PUT|DELETE /{name}`, `GET /{name}/events`.
-- **Automation** — `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run`, `POST /auto/{id}` (webhook).
+- **Automation** — `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` (`409` while a run of the job is live in the same folder), `POST /auto/{id}` (webhook). Both `POST` routes answer `202` with `run_id`, `job_id`, `trigger` and `backend`.
 - **OpenAI-compatible** — `GET /v1/models`, `POST /v1/chat/completions`.
 - **Orchestrator** — `POST /orchestrator/start`, `GET /orchestrator/jobs/{id}`.
 - **Meta** — `GET /health`, `GET /openapi.json`.

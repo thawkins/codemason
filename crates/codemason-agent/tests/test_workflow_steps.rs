@@ -12,7 +12,7 @@ use codemason_agent::permission::{PermissionAction, PermissionChecker, Permissio
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
-use codemason_agent::task::AgentManager;
+use codemason_agent::task::{AgentManager, TaskEntry, TaskStatus};
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput, create_default_registry};
 use codemason_agent::workflow::steps::{
     CommandEnd, PromptMode, StepEnv, StepResult, parse_verdict, run_agent, run_command,
@@ -421,6 +421,98 @@ async fn unparseable_verdict_is_uncertain() {
     assert!(result.reason.is_some());
 }
 
+const CONFIRMED: &str = r#"{"verdict":"confirmed","reason":"it is there"}"#;
+
+/// A step environment whose model writes `before` and reads a file in one
+/// reply, then answers `after`.
+fn text_read_text(before: &'static str, after: &'static str) -> Fixture {
+    let read = ScriptedReply::TextThenToolCall {
+        text: before,
+        name: "Read",
+        args: json!({ "path": "note.txt" }).to_string(),
+    };
+    let f = Setup::replies(vec![read, ScriptedReply::TextOnly(after)]).build(PromptMode::Never);
+    std::fs::write(f.dir.path().join("note.txt"), "The kettle is blue.\n").unwrap();
+    f
+}
+
+#[tokio::test]
+async fn check_reads_the_text_after_its_last_tool_use() {
+    let f = text_read_text("I'll check the file.", CONFIRMED);
+
+    let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+    assert_eq!(result.reason.as_deref(), Some("it is there"));
+    assert_eq!(result.exit, Exit::Confirmed);
+    assert_eq!(result.output, "it is there");
+    let requests = f.requests.lock().unwrap();
+    let seen = format!("{:?}", requests.last().unwrap().messages);
+    assert!(seen.contains("The kettle is blue."), "{seen}");
+}
+
+#[tokio::test]
+async fn check_without_a_clean_final_verdict_is_uncertain() {
+    for (before, after) in [
+        (
+            "I'll check the file.",
+            r#"Looks wrong to me. {"verdict":"confirmed","reason":"it is there"}"#,
+        ),
+        (CONFIRMED, "The file does not say that."),
+        (CONFIRMED, ""),
+    ] {
+        let f = text_read_text(before, after);
+
+        let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+        assert_eq!(result.exit, Exit::Uncertain, "{before:?}, then {after:?}");
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("the agent did not reply with a verdict"),
+            "{before:?}, then {after:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn check_ignores_a_verdict_before_its_last_tool_use() {
+    let f = text_read_text(
+        CONFIRMED,
+        r#"{"verdict":"contradicted","reason":"it is not there"}"#,
+    );
+
+    let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+    assert_eq!(result.reason.as_deref(), Some("it is not there"));
+    assert_eq!(result.exit, Exit::Contradicted);
+}
+
+#[tokio::test]
+async fn check_prefers_its_completion_summary() {
+    let complete = ScriptedReply::TextThenToolCall {
+        text: "I'll check the file.",
+        name: "agent_complete",
+        args: json!({ "summary": CONFIRMED }).to_string(),
+    };
+    let f = Setup::replies(vec![complete]).build(PromptMode::Never);
+
+    let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+    assert_eq!(result.reason.as_deref(), Some("it is there"));
+    assert_eq!(result.exit, Exit::Confirmed);
+}
+
+#[tokio::test]
+async fn agent_step_keeps_its_whole_reply() {
+    // As JSON, the short final text is not taken for narration and nudged.
+    let f = text_read_text("I'll check the file.", r#"{"kettle":"blue"}"#);
+
+    let result = run_agent(&f.env, &role(), "Read it", None, |_| {}).await;
+
+    assert_eq!(result.reason, None);
+    assert_eq!(result.exit, Exit::Done);
+    assert_eq!(result.output, r#"I'll check the file.{"kettle":"blue"}"#);
+}
+
 #[tokio::test]
 async fn role_check_error_is_uncertain() {
     let f = Setup::replies(vec![ScriptedReply::EmptyTruncated]).build(PromptMode::Never);
@@ -452,6 +544,196 @@ async fn finished_tasks_are_released() {
     let result = run_agent(&f.env, &missing, "Build it", None, |_| {}).await;
     assert_eq!(result.exit, Exit::Failed);
     assert!(manager.tasks_snapshot().await.is_empty());
+}
+
+/// The one task of the run session.
+async fn only_task(f: &Fixture) -> TaskEntry {
+    let manager = f.env.processor.agent_manager.get().unwrap();
+    let mut tasks = manager.tasks_snapshot().await;
+    assert_eq!(tasks.len(), 1, "{tasks:?}");
+    tasks.remove(0)
+}
+
+/// The events published so far that end a sub-agent.
+fn agent_ends(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Event> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| {
+            matches!(
+                event,
+                Event::SubagentCancelled { .. }
+                    | Event::SubagentComplete { .. }
+                    | Event::SubagentKilled { .. }
+            )
+        })
+        .collect()
+}
+
+/// The task has ended as `status`, nothing is left to steer it by, and the
+/// next drain of the run session releases it.
+async fn assert_settled(f: &Fixture, status: TaskStatus) {
+    let manager = f.env.processor.agent_manager.get().unwrap();
+    let task = only_task(f).await;
+    assert_eq!(task.status, status);
+    assert!(task.completed_at.is_some());
+    assert!(manager.cancel_flag_for_task(&task.id).is_none());
+    let session = &task.child_session_id;
+    assert!(manager.suspend_flag_for_session(session).is_none());
+    assert!(manager.inbox_notify(session).is_none());
+    assert!(
+        manager
+            .drain_completed(&f.env.run_session_id)
+            .await
+            .is_empty()
+    );
+    assert!(manager.tasks_snapshot().await.is_empty());
+}
+
+#[tokio::test]
+async fn dropped_agent_is_cancelled() {
+    let mut setup = Setup::replies(vec![ScriptedReply::TextOnly("never sent")]);
+    setup.provider.gate = Some(Arc::new(tokio::sync::Semaphore::new(0)));
+    let (started, mut chat) = tokio::sync::mpsc::unbounded_channel();
+    setup.provider.notify_chat = Some(started);
+    let f = setup.build(PromptMode::Never);
+    let mut events = f.env.processor.event_bus.subscribe();
+    let env = f.env.clone();
+    let step =
+        tokio::spawn(async move { run_agent(&env, &role(), "Build it", None, |_| {}).await });
+    chat.recv().await.unwrap();
+    let task = only_task(&f).await;
+    assert_eq!(task.status, TaskStatus::Running);
+    let manager = f.env.processor.agent_manager.get().unwrap();
+    let cancel = manager.cancel_flag_for_task(&task.id).unwrap();
+
+    step.abort();
+    assert!(step.await.unwrap_err().is_cancelled());
+
+    assert_settled(&f, TaskStatus::Cancelled).await;
+    assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+    let ends = agent_ends(&mut events);
+    assert!(
+        matches!(
+            ends.as_slice(),
+            [Event::SubagentCancelled { session_id, task_id }]
+                if *session_id == f.env.run_session_id && *task_id == task.id
+        ),
+        "{ends:?}"
+    );
+}
+
+#[tokio::test]
+async fn panicked_agent_is_failed() {
+    let f = Setup::replies(vec![ScriptedReply::Panic]).build(PromptMode::Never);
+    let mut events = f.env.processor.event_bus.subscribe();
+    let env = f.env.clone();
+
+    let step =
+        tokio::spawn(async move { run_agent(&env, &role(), "Build it", None, |_| {}).await });
+    assert!(step.await.unwrap_err().is_panic());
+
+    let task = only_task(&f).await;
+    assert_settled(&f, TaskStatus::Failed).await;
+    let ends = agent_ends(&mut events);
+    assert!(
+        matches!(
+            ends.as_slice(),
+            [Event::SubagentComplete { task_id, success: false, status, .. }]
+                if *task_id == task.id && status == "failed"
+        ),
+        "{ends:?}"
+    );
+}
+
+/// The caller's own callback runs once the task is registered.
+#[tokio::test]
+async fn agent_whose_session_callback_panics_is_failed() {
+    let f = Setup::default().build(PromptMode::Never);
+    let mut events = f.env.processor.event_bus.subscribe();
+    let env = f.env.clone();
+
+    let step = tokio::spawn(async move {
+        run_agent(&env, &role(), "Build it", None, |_| panic!("callback")).await
+    });
+    assert!(step.await.unwrap_err().is_panic());
+
+    assert_settled(&f, TaskStatus::Failed).await;
+    assert_eq!(agent_ends(&mut events).len(), 1);
+    assert!(f.requests.lock().unwrap().is_empty());
+}
+
+/// A task that was force-killed has ended, and that was reported, before its
+/// caller stops.
+#[tokio::test]
+async fn agent_dropped_after_a_force_kill_ends_once() {
+    let mut setup = Setup::replies(vec![ScriptedReply::TextOnly("never sent")]);
+    setup.provider.gate = Some(Arc::new(tokio::sync::Semaphore::new(0)));
+    let (started, mut chat) = tokio::sync::mpsc::unbounded_channel();
+    setup.provider.notify_chat = Some(started);
+    let f = setup.build(PromptMode::Never);
+    let env = f.env.clone();
+    let step =
+        tokio::spawn(async move { run_agent(&env, &role(), "Build it", None, |_| {}).await });
+    chat.recv().await.unwrap();
+    let mut events = f.env.processor.event_bus.subscribe();
+    let manager = f.env.processor.agent_manager.get().unwrap();
+    let task = only_task(&f).await;
+    manager.kill_task(&task.id).await.unwrap();
+    // The kill is forced after ten seconds.
+    let ended = async {
+        while !only_task(&f).await.status.is_terminal() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), ended)
+        .await
+        .expect("the kill is forced");
+
+    step.abort();
+    assert!(step.await.unwrap_err().is_cancelled());
+
+    assert_settled(&f, TaskStatus::Failed).await;
+    let ends = agent_ends(&mut events);
+    assert!(
+        matches!(
+            ends.as_slice(),
+            [
+                Event::SubagentKilled { force: false, .. },
+                Event::SubagentKilled { force: true, .. }
+            ]
+        ),
+        "{ends:?}"
+    );
+}
+
+/// An agent that ended by itself is reported once, by its own ending.
+#[tokio::test]
+async fn finished_agent_ends_once() {
+    let f = Setup::replies(vec![ScriptedReply::TextOnly("built it")]).build(PromptMode::Never);
+    let mut events = f.env.processor.event_bus.subscribe();
+
+    run_agent(&f.env, &role(), "Build it", None, |_| {}).await;
+    let ends = agent_ends(&mut events);
+    assert!(
+        matches!(
+            ends.as_slice(),
+            [Event::SubagentComplete { success: true, status, .. }] if status == "completed"
+        ),
+        "{ends:?}"
+    );
+
+    let missing = Role {
+        model: Some("missing/model".to_string()),
+        ..role()
+    };
+    run_agent(&f.env, &missing, "Build it", None, |_| {}).await;
+    let ends = agent_ends(&mut events);
+    assert!(
+        matches!(
+            ends.as_slice(),
+            [Event::SubagentComplete { success: false, status, .. }] if status == "failed"
+        ),
+        "{ends:?}"
+    );
 }
 
 /// Steps that run at once drain the same run session, and may ask the same

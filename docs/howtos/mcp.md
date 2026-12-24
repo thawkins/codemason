@@ -511,6 +511,9 @@ arguments in the project file so they travel with the repository.
 - **Tools do not appear** - confirm the server is connected (`/mcp`) and that its
   tools are registered (`/plugins list --mcp`). A server with no tools prints
   `tools: 0` and is still connected.
+- **`cdmn run` does not use a tool** - servers connect in the background, and the
+  first turn does not wait for them. Only a run of an automation waits, up to 30
+  seconds.
 - **A config edit had no effect** - run `/reload mcp` to rebuild the display list
   from config, then `/mcp connect <id>` to connect a newly added server. A
   process that never started needs a restart.

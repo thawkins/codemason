@@ -30,6 +30,10 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Starts the built binary without the variables of the developer's shell.
+#[path = "common/bare_cdmn.rs"]
+mod bare_cdmn;
+
 #[path = "test_cli_config_flag.rs"]
 mod test_cli_config_flag;
 
@@ -47,6 +51,12 @@ mod test_new_cli_command;
 
 #[path = "test_plugins_cli_command.rs"]
 mod test_plugins_cli_command;
+
+#[path = "test_serve_job_engine.rs"]
+mod test_serve_job_engine;
+
+#[path = "test_serve_job_mcp.rs"]
+mod test_serve_job_mcp;
 
 #[path = "test_serve_openai_gate.rs"]
 mod test_serve_openai_gate;

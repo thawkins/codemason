@@ -9,7 +9,9 @@
 //! `App::project_services`. Each such project also gets its own MCP client
 //! (phase B): the user-global and plugin servers, started in the project
 //! root, with its own tool registry, so its sessions see its MCP tools and
-//! not the launch project's. Switching to a session in another project parks
+//! not the launch project's. The JavaScript of a project's enabled plugins
+//! runs in a host of its own too (spec `plugins` FR-008), the launch project's
+//! included. Switching to a session in another project parks
 //! the old project's index, restores or opens the new one, and reloads the
 //! project-scoped lists. A project's services are released when no open
 //! session uses it; the launch project's are kept for the whole run.
@@ -160,6 +162,7 @@ impl App {
         let old_root = root_of(old_directory);
         let new_root = root_of(&self.cwd_path);
         if old_root == new_root {
+            self.follow_plugin_directory();
             return;
         }
         let parked = ProjectServices {
@@ -172,6 +175,7 @@ impl App {
             Some(services) => services,
             None => self.open_project_services(&new_root),
         };
+        self.session_processor.open_plugin_host(&self.cwd_path);
         self.code_index = services.code_index;
         self.code_index_watch_session = services.watch_session;
         self.code_index_enabled = services.code_index_enabled;
@@ -179,7 +183,7 @@ impl App {
         self.spec_manager = Some(Arc::new(codemason_specs::SpecManager::new(
             self.cwd_path.join("specs"),
         )));
-        self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
+        self.resolve_plugin_commands();
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         for diagnostic in self.reload_custom_agents() {
             self.push_log_no_agent(LogLevel::Warn, format!("[agents] {diagnostic}"));
@@ -324,6 +328,13 @@ impl App {
             .filter(|root| **root != launch && !in_use.contains(*root))
             .cloned()
             .collect();
+        let open_dirs: Vec<PathBuf> = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .map(|view| view.directory.clone())
+            .chain([self.cwd_path.clone()])
+            .chain(std::env::current_dir())
+            .collect();
+        self.session_processor.close_unused_plugin_hosts(&open_dirs);
         for root in unused {
             if let Some(services) = self.project_services.remove(&root) {
                 services.stop();

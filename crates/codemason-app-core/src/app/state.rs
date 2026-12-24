@@ -1001,6 +1001,16 @@ fn builtin_and_skill_triggers(working_dir: &std::path::Path) -> BTreeSet<String>
 pub fn plugin_commands_for_surface(
     working_dir: &std::path::Path,
 ) -> Vec<codemason_agent::plugin::PluginCommand> {
+    plugin_commands_with_running(working_dir, &[])
+}
+
+/// [`plugin_commands_for_surface`] plus the commands the `running` plugins
+/// registered in JavaScript.
+#[must_use]
+pub fn plugin_commands_with_running(
+    working_dir: &std::path::Path,
+    running: &[RunningPluginCommand],
+) -> Vec<codemason_agent::plugin::PluginCommand> {
     let mut existing = builtin_and_skill_triggers(working_dir);
     existing.extend(
         codemason_agent::user_command::load_user_commands(working_dir, &existing)
@@ -1008,8 +1018,11 @@ pub fn plugin_commands_for_surface(
             .into_iter()
             .map(|c| c.name),
     );
-    codemason_agent::plugin::plugin_commands(working_dir, &existing)
+    codemason_agent::plugin::plugin_commands_with_running(working_dir, &existing, running)
 }
+
+/// A slash command a running plugin handles in JavaScript, with the plugin's id.
+pub type RunningPluginCommand = (String, codemason_plugins::PluginCommandDef);
 
 /// Resolve the user-defined slash commands (`commands/*.md`) for the current
 /// session. A file whose name is already a built-in command or a
@@ -1405,7 +1418,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "workflow",
-        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|approve|reject|cancel|resume <run> | help",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
     },
 ];
 /// A single entry in the slash-command autocomplete menu.
@@ -4012,10 +4025,12 @@ pub struct App {
     /// for every character. The working directory and skill directories do
     /// not change at runtime.
     pub cached_skill_registry: Option<codemason_agent::skill::SkillRegistry>,
-    /// Slash commands contributed by enabled plugins (FR-031), resolved once at
-    /// startup. Prompt commands carry their body; inline commands (`prompt: None`)
-    /// require the live plugin sandbox and are listed but not dispatchable here.
+    /// Slash commands contributed by enabled plugins (FR-031). Prompt commands
+    /// carry their body; inline commands (`prompt: None`) run in the project's
+    /// plugin host.
     pub plugin_commands: Vec<codemason_agent::plugin::PluginCommand>,
+    /// The running plugins' commands `plugin_commands` was resolved with.
+    pub(crate) running_plugin_commands: Vec<RunningPluginCommand>,
     /// Slash commands defined by `commands/*.md` files in the user-global
     /// config directory and the project's `.codemason/` directory.
     pub user_commands: Vec<codemason_agent::user_command::UserCommand>,
@@ -4230,6 +4245,20 @@ pub struct App {
     pub autofix_panel_read: Arc<std::sync::Mutex<Option<crate::autofix_panel::PanelRead>>>,
     /// When the Auto-fix panel was last refreshed, which paces the refresh.
     pub autofix_panel_read_at: Option<std::time::Instant>,
+    /// The workflow pane, kept current by [`App::refresh_workflow_pane`].
+    /// Boxed, because futures that hold an `App` by value are large already.
+    pub workflow_pane: Box<crate::workflow_pane::WorkflowPane>,
+    /// The workflow editor, kept current by the housekeeping pass. Boxed for
+    /// the same reason.
+    pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
+    /// Which of the two the Workflow tab shows.
+    pub workflow_side: crate::workflow_pane::WorkflowSide,
+    /// The approvals that runs followed here wait for: the session of the run
+    /// and the id of the step.
+    pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
+    /// Set when a person has opened or selected a session since the last
+    /// [`App::take_transcript_request`].
+    pub(crate) transcript_request: Option<super::workflow_tab::TranscriptRequest>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring
@@ -4378,8 +4407,10 @@ pub struct App {
     pub mcp_notification_runtime: codemason_agent::trigger::TriggerRuntime,
     /// The dynamic trigger rule poller started at launch; stopped on quit.
     pub trigger_poller: Option<super::trigger_poller::TriggerPollerHandle>,
-    /// The automation scheduler, when the config enables automation.
-    pub automation_scheduler: Option<codemason_agent::automation::AutomationSchedulerHandle>,
+    /// The one scheduled job engine of this process, also used by `/webapi`.
+    pub job_engine: Arc<codemason_agent::scheduled::JobEngine>,
+    /// Keeps the engine's loop going from launch on; stopped on quit.
+    pub job_engine_handle: Option<codemason_agent::scheduled::EngineHandle>,
     /// Active MCP discovery dialog, if any.
     pub mcp_discover: Option<McpDiscoverState>,
     /// Active `/plugins list` dialog, if any (spec `plugins` FR-009).
@@ -4504,6 +4535,9 @@ pub struct App {
     /// Initialised to `Cancel` and reset to it every time the dialog opens so
     /// a stray `Enter` cannot quit.
     pub quit_confirm_selected: usize,
+    /// How many times the quit confirmation was opened
+    /// ([`App::quit_confirm_number`]).
+    pub(crate) quit_confirm_openings: u64,
     /// The clock the permission answer guard reads, when a test froze it
     /// (`App::advance_permission_clock_for_tests`); `None` reads the real clock.
     pub(crate) permission_clock: Option<std::time::Instant>,
@@ -5575,7 +5609,7 @@ impl App {
             };
             match outcome {
                 Ok(()) => {
-                    self.register_mcp_tools().await;
+                    self.session_processor.try_register_mcp_tools();
                     format!("From: /mcp\n\n[ok] `{server_id}` is connected.")
                 }
                 Err(e) => format!("From: /mcp\n\n[err] `{server_id}` could not connect: {e}"),
@@ -5585,7 +5619,7 @@ impl App {
                 let mut guard = client.write().await;
                 guard.disconnect(server_id).await
             };
-            self.register_mcp_tools().await;
+            self.session_processor.try_register_mcp_tools();
             match outcome {
                 Ok(()) => format!(
                     "From: /mcp\n\n[ok] `{server_id}` is disabled and disconnected. \
@@ -5597,77 +5631,6 @@ impl App {
                 ),
             }
         }
-    }
-
-    /// Reconcile the session tool registry with the live MCP client state.
-    ///
-    /// Called from `set_mcp_server_enabled` (after a live enable/disable) and
-    /// from the housekeeping pass once the startup connect loop reports its
-    /// servers settled. Startup `set_mcp_client` runs before any server is
-    /// Connected, so without this the registry would stay empty of MCP tools and
-    /// `/tools` (and the model's own tool surface) would never list them.
-    ///
-    /// Disconnect works by removal, not just re-registration: dropping the
-    /// connection without dropping the tools would leave dead
-    /// `mcp_<server>_*` wrappers in the registry that can only fail when the
-    /// model calls them, so every registered MCP tool whose server is no
-    /// longer Connected is removed first. The registry is keyed by name, so
-    /// re-registering a live server's tools is idempotent.
-    pub(crate) async fn register_mcp_tools(&self) {
-        let Some(client) = self.session_processor.mcp_client.get() else {
-            return;
-        };
-        let (live_ids, per_server) = {
-            // Non-blocking: this is reached from the event loop (a connect
-            // loop event and the housekeeping pass), which must not stall behind
-            // the connect loop's write lock. A miss leaves the registry stale for
-            // the next reconnect trigger to repair.
-            let Ok(guard) = client.try_read() else {
-                return;
-            };
-            // `live_ids` holds the registered-name prefix of each Connected
-            // server (`mcp_<sanitized-server>_`), so the stale scan below can
-            // prefix-match without re-deriving the sanitization.
-            let mut live_ids = std::collections::HashSet::new();
-            let mut per_server = Vec::new();
-            for server in guard.servers() {
-                if server.status == codemason_agent::mcp::McpStatus::Connected {
-                    live_ids.insert(codemason_agent::tool::McpToolWrapper::codemason_prefix_for(
-                        &server.id,
-                    ));
-                    per_server.push((server.id.clone(), server.tools.clone()));
-                }
-            }
-            (live_ids, per_server)
-        };
-        let registry = &self.session_processor.tool_registry;
-        // A registered MCP tool is stale when its `mcp_<sanitized-server>_`
-        // prefix no longer belongs to any Connected server. Comparing prefixes
-        // (not the first `_`-segment) is what keeps multi-segment ids like
-        // `mongodb.mongodb` (`mcp_mongodb_mongodb_*`) alive.
-        let stale: Vec<String> = registry
-            .list()
-            .into_iter()
-            .filter(|name| name.starts_with("mcp_"))
-            .filter(|name| !live_ids.iter().any(|prefix| name.starts_with(prefix)))
-            .collect();
-        registry.remove_all(&stale);
-        for (server_id, tools) in per_server {
-            // The one MCP bridge, so FR-032's namespacing rule is applied by the
-            // same implementation the startup path uses; a refused tool is
-            // reported once and simply does not appear in `wrappers`.
-            let bridged = codemason_agent::tool::mcp_tool::bridge_server_tools(
-                &server_id,
-                &tools,
-                std::sync::Arc::clone(&client),
-            );
-            for wrapper in bridged.wrappers {
-                self.session_processor
-                    .tool_registry
-                    .register(std::sync::Arc::new(wrapper));
-            }
-        }
-        self.session_processor.invalidate_tool_cache();
     }
 
     /// The live connector lifecycle session session-start published, when one

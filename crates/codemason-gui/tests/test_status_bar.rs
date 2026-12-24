@@ -159,10 +159,9 @@ fn test_status_bar_shows_code_index_busy_indicators() {
     let rig = rig(|_, app| {
         app.code_index_busy = true;
         app.code_index_graph_busy = true;
-        // The refresh due a second after the start clears both, as there is no
-        // index here: on a busy machine that is before the first frame.
-        app.code_index_stats_last_refresh =
-            std::time::Instant::now() + std::time::Duration::from_secs(600);
+        // No index is attached, so a refresh would clear both flags: after one
+        // second, which a loaded machine can take to draw the first frame.
+        app.code_index_stats_last_refresh += std::time::Duration::from_secs(3600);
     });
     rig.harness.get_by_label("BUSY:cdx-idx");
     rig.harness.get_by_label("BUSY:cdx-graph");

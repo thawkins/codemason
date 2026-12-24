@@ -1049,6 +1049,31 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
 }
 
 #[test]
+fn test_autofix_panel_enter_on_a_divider_keeps_the_draft() {
+    let mut rig = rig();
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
+    rig.harness.run();
+    rig.harness.get_by_label(CHECK_NOW).focus();
+    rig.harness.run();
+    let on_a_divider = |rig: &Rig| {
+        let mut dividers = rig.harness.query_all_by_role(Role::Splitter);
+        dividers.any(|divider| divider.is_focused())
+    };
+    for _ in 0..50 {
+        if on_a_divider(&rig) {
+            break;
+        }
+        press(&mut rig, egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    assert!(on_a_divider(&rig), "Tab reaches a divider");
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    let session = &rig.harness.state().app().session;
+    assert!(session.messages.is_empty(), "{:?}", session.messages);
+    assert_eq!(session.input, "/help");
+}
+
+#[test]
 fn test_autofix_panel_check_now_says_when_a_scan_is_running() {
     // A click while a poll runs is folded into the running tick or dropped, so
     // a button that still reads **Check now** and still takes a press looks
@@ -1116,6 +1141,15 @@ fn test_autofix_panel_card_menu_open_session_focuses_the_session() {
     // The card's click opens the request's page; its session - where the
     // fixing happens - was reachable only from the sessions sidebar.
     let mut rig = rig();
+    // The workflow covers the transcript.
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::ALT, egui::Key::Num2);
+    rig.harness.run_steps(3);
+    let front = |rig: &Rig, pane| {
+        let layout = rig.harness.state().layout();
+        layout.panel_state(&pane) == craft_ui::docking::PanelState::Front
+    };
+    assert!(front(&rig, codemason_gui::dock::PaneId::Workflow));
     let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
     right_click(&mut rig, card.center());
     rig.harness
@@ -1126,6 +1160,7 @@ fn test_autofix_panel_card_menu_open_session_focuses_the_session() {
     assert_eq!(app.session.session_id.as_deref(), Some("s-a1"));
     let log = app.sidebar.launch_log.clone().expect("the launch log");
     assert!(log.is_empty(), "opening the session opens no page: {log:?}");
+    assert!(front(&rig, codemason_gui::dock::PaneId::Messages));
 }
 
 #[test]

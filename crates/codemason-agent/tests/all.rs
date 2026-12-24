@@ -60,6 +60,15 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Stores a session with the given `id`, for a test that starts agents from it.
+/// A session cannot be started from one that does not exist.
+pub fn store_session(processor: &codemason_agent::session::processor::SessionProcessor, id: &str) {
+    let storage = processor.session_manager.storage();
+    storage
+        .create_session(id, "/nonexistent/parent")
+        .expect("store the parent session");
+}
+
 #[path = "test_acp_client.rs"]
 mod test_acp_client;
 
@@ -97,18 +106,6 @@ mod test_approval_blocks_result;
 
 #[path = "test_ask_user_default.rs"]
 mod test_ask_user_default;
-
-#[path = "test_automation_dispatch.rs"]
-mod test_automation_dispatch;
-
-#[path = "test_automation_helpers.rs"]
-mod test_automation_helpers;
-
-#[path = "test_automation_runtime.rs"]
-mod test_automation_runtime;
-
-#[path = "test_automation_service.rs"]
-mod test_automation_service;
 
 #[path = "test_backend_misc_more.rs"]
 mod test_backend_misc_more;
@@ -363,6 +360,9 @@ mod test_mcp_http;
 #[path = "test_mcp_http_transport.rs"]
 mod test_mcp_http_transport;
 
+#[path = "test_mcp_launch.rs"]
+mod test_mcp_launch;
+
 #[path = "test_mcp_notification.rs"]
 mod test_mcp_notification;
 
@@ -527,6 +527,18 @@ mod test_run_cost_summary;
 #[path = "test_sandbox_secrets.rs"]
 mod test_sandbox_secrets;
 
+#[path = "test_scheduled_backend.rs"]
+mod test_scheduled_backend;
+
+#[path = "test_scheduled_engine.rs"]
+mod test_scheduled_engine;
+
+#[path = "test_scheduled_notify.rs"]
+mod test_scheduled_notify;
+
+#[path = "test_scheduled_tick.rs"]
+mod test_scheduled_tick;
+
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;
 
@@ -562,6 +574,9 @@ mod test_skill_invoke;
 
 #[path = "test_skill_manage.rs"]
 mod test_skill_manage;
+
+#[path = "test_spawn_in_session_config.rs"]
+mod test_spawn_in_session_config;
 
 #[path = "test_spawn_detached.rs"]
 mod test_spawn_detached;
@@ -975,6 +990,8 @@ mod test_pr_review_prompt;
 #[path = "test_pr_review_reviewer.rs"]
 mod test_pr_review_reviewer;
 
+#[path = "test_plugin_host.rs"]
+mod test_plugin_host;
 #[path = "test_pr_review_worktree.rs"]
 mod test_pr_review_worktree;
 #[path = "test_request_problems.rs"]
@@ -987,6 +1004,8 @@ mod test_team_idle_give_up;
 mod test_team_write_cancellation;
 #[path = "test_workflow_discovery.rs"]
 mod test_workflow_discovery;
+#[path = "test_workflow_files.rs"]
+mod test_workflow_files;
 #[path = "test_workflow_render.rs"]
 mod test_workflow_render;
 #[path = "test_workflow_runner.rs"]

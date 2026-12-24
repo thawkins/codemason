@@ -18,6 +18,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
+use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
     event::EventBus,
@@ -668,7 +669,7 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     // `scan_connector_bridge` is the read-only half (store scan + collision
     // refusal, no connection); the connect loop applies the durable per-server
     // enable ledger to the bridged ids exactly as it does for configured servers.
-    connect_mcp_servers(&config, &session_processor, &event_bus).await;
+    connect_mcp_servers(&config, &session_processor).await;
 
     init_spec_manager(&session_processor, &mut startup);
     if cli.dry_run {
@@ -895,6 +896,9 @@ fn load_and_apply_config(cli: &Cli, startup: &mut StartupTimings) -> Result<Conf
         config_paths = ?config.config_paths,
         "Configuration loaded successfully"
     );
+    if let Some(warning) = config.unknown_execution_backend_warning() {
+        tracing::warn!("{warning}");
+    }
     Ok(config)
 }
 
@@ -1165,11 +1169,16 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
             connectors::run_cli(&args).await?;
         }
         Some(Commands::Automation { args }) => {
-            // Automation service CLI parity surface (spec `openhands` T-016;
-            // FR-018). Lists automations and their run history, or enqueues a
-            // manual run; the run-history reads are synchronous storage calls.
-            let config = ctx.config.read().await.clone();
-            cli::handle_automation_command(&args, Arc::clone(&ctx.storage), &config)?;
+            // Automation CLI parity surface (spec `openhands` T-016; FR-018):
+            // lists automations and their run history, or runs one to its end.
+            let automation = service_config(&*ctx.config.read().await);
+            cli::handle_automation_command(
+                &args,
+                ctx.session_processor,
+                automation,
+                ctx.working_dir,
+            )
+            .await?;
         }
         Some(Commands::Workflow { command }) => {
             workflow_cli::run(command, ctx.session_processor, ctx.working_dir).await?;
@@ -1219,6 +1228,9 @@ async fn run_default_mode(cli: &Cli, ctx: CommandContext<'_>) -> Result<()> {
         )
         .await?;
     } else {
+        // Loaded in the background; the first turn waits for it (spec `plugins`
+        // FR-008). Every other mode opens the host with its first turn.
+        ctx.session_processor.open_plugin_host(&ctx.working_dir);
         launch_gui(
             ctx.event_bus,
             ctx.storage,
@@ -1903,7 +1915,14 @@ fn build_session_processor(
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        plugin_hosts: codemason_agent::plugin_host::PluginHosts::new(
+            codemason_app_core::app::SLASH_COMMANDS
+                .iter()
+                .map(|c| c.trigger.to_string())
+                .collect(),
+        ),
         mcp_notifications: Default::default(),
+        mcp_launch: Default::default(),
         bg_service: std::sync::OnceLock::new(),
         active_spec: tokio::sync::RwLock::new(None),
         spec_manager: std::sync::OnceLock::new(),
@@ -1974,7 +1993,6 @@ fn wire_agent_services(
 async fn connect_mcp_servers(
     config: &Arc<tokio::sync::RwLock<Config>>,
     session_processor: &Arc<SessionProcessor>,
-    event_bus: &Arc<EventBus>,
 ) {
     let (mcp_configs, connector_session) = {
         let working_dir = crate::working_dir();
@@ -1991,7 +2009,6 @@ async fn connect_mcp_servers(
         );
 
         let sp = Arc::clone(&session_processor);
-        let bus = event_bus.clone();
         // Publish the client *before* connecting any server: `/mcp`, the startup
         // report and the tool registry all read it, and the first server's
         // connect can block for seconds. The client is shared, so connecting
@@ -2015,59 +2032,7 @@ async fn connect_mcp_servers(
                 .await;
             sp.set_connector_session(session).await;
         }
-        tokio::spawn(async move {
-            let ledger = codemason_agent::mcp::McpEnableLedger::load();
-            let mut mcp_connected = 0u32;
-            for (id, cfg) in mcp_configs {
-                // A server switched off in the ledger (or in codemason.json) is
-                // registered as disabled so `/mcp` can still list it and offer
-                // to re-enable it, but no child process is spawned.
-                if !codemason_agent::mcp::is_server_enabled(&cfg, &ledger, &id) {
-                    shared_client.write().await.register_disabled(&id, cfg);
-                    bus.publish(codemason_agent::event::Event::McpServerEnabledChanged {
-                        server_id: id,
-                        enabled: false,
-                    });
-                    continue;
-                }
-                let mut mcp_client = shared_client.write().await;
-                let connected = mcp_client.connect(&id, cfg).await.is_ok();
-                if connected {
-                    mcp_connected += 1;
-                }
-                // Read the status back from the client so the published string
-                // is the single source of truth: `connected` on success, else
-                // `failed: <reason>` (the client records every failure path),
-                // matching what `/mcp` and the startup report display.
-                let status = mcp_client
-                    .servers()
-                    .iter()
-                    .find(|server| server.id == id)
-                    .map_or_else(|| "failed".to_string(), |server| server.status.to_string());
-                drop(mcp_client);
-                // Publish per-server status so the TUI (`/mcp`) reflects the
-                // real connection state instead of assuming `disabled`.
-                bus.publish(codemason_agent::event::Event::McpStatusChanged {
-                    server_id: id,
-                    status,
-                });
-            }
-            tracing::info!(
-                connected = mcp_connected,
-                total = mcp_server_count,
-                "MCP servers initialized (background)"
-            );
-            // Completion sentinel: the loop has settled every server. The TUI
-            // uses this empty-id `initialized` event to reconcile the tool
-            // registry against the shared client and to print the one-shot
-            // per-server startup report, once the write lock (which the loop held
-            // across every connect) is free. It does not wake `adopt_mcp_client_state`
-            // for its own sake, but the next housekeeping pass runs it too.
-            bus.publish(codemason_agent::event::Event::McpStatusChanged {
-                server_id: String::new(),
-                status: "initialized".to_string(),
-            });
-        });
+        sp.connect_launch_mcp_servers(shared_client, mcp_configs);
     }
 }
 
@@ -2473,26 +2438,14 @@ async fn serve(
         );
         token
     };
-    // Automation scheduler (spec `openhands` T-016; FR-014): when the
-    // project config enables the subsystem, tick the scheduled
-    // automations for the lifetime of the served process. An
-    // unconfigured project starts no scheduler, so no runs fire. It
-    // shares the session processor, so it is set up before the state
-    // takes ownership of it.
-    let automation_config = {
-        let guard = config.read().await;
-        guard.automation_config()
-    };
-    let _automation_scheduler = if automation_config.is_enabled() {
-        let service = Arc::new(codemason_agent::automation::AutomationService::new(
-            Arc::clone(&session_processor),
-            automation_config,
-            crate::working_dir(),
-        ));
-        Some(service.spawn_scheduler())
-    } else {
-        None
-    };
+    // The scheduled job engine (spec `openhands` T-016; FR-014) keeps the
+    // config the server was started with, including `--config <file>`. It is
+    // started below, once the port is bound.
+    let job_engine = JobEngine::new(
+        Arc::clone(&session_processor),
+        ConfigSource::Fixed(service_config(&*config.read().await)),
+        crate::working_dir(),
+    );
     let orchestrator_registry = codemason_agent::orchestrator::AgentRegistry::new();
     let coordinator = codemason_agent::orchestrator::Coordinator::new(orchestrator_registry);
     // Auto-fix is a per-process background task, not a window feature: a bound
@@ -2519,6 +2472,7 @@ async fn serve(
         config,
         storage,
         session_processor,
+        job_engine: Arc::clone(&job_engine),
         auth_token,
         rate_limiter: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         coordinator: Some(coordinator),
@@ -2532,8 +2486,11 @@ async fn serve(
                 .unwrap_or_else(|| crate::working_dir().join(".codemason/worktrees")),
         ),
     };
-    codemason_server::start_server(&addr, state).await?;
-    Ok(())
+    let listener = codemason_server::routes::bind(&addr).await?;
+    // Only now: the engine claims due jobs at once, and a claimed due time is
+    // lost if the process then ends because the port is taken.
+    let _job_engine_handle = job_engine.start();
+    codemason_server::routes::serve_on(listener, state).await
 }
 
 /// Run a `codemason project` subcommand.

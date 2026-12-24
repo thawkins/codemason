@@ -11,6 +11,12 @@
 //! - [`memory`] is the project's memories ([`crate::dock::PaneId::Memory`]).
 //! - [`context`] is the context-window breakdown ([`crate::dock::PaneId::Context`]).
 //! - [`autofix`] is the watched Auto-fix requests ([`crate::dock::PaneId::Autofix`]).
+//! - [`workflow_tab`] is the workflow editor or a run, beside the transcript
+//!   ([`crate::dock::PaneId::Workflow`]).
+//! - [`workflow`] is a workflow run as a graph.
+//! - [`workflow_canvas`] is the graph of steps and links that both of
+//!   them draw.
+//! - [`workflow_editor`] is the visual editor of a workflow file.
 //! - `research` is the research and deck progress views, drawn above
 //!   the transcript while a `/research` run is going.
 //! - [`question_widget`] is the inline question widget a pending question is
@@ -45,3 +51,7 @@ pub mod sessions;
 pub mod spec_widget;
 pub mod status_bar;
 pub mod tasks;
+pub mod workflow;
+pub mod workflow_canvas;
+pub mod workflow_editor;
+pub mod workflow_tab;

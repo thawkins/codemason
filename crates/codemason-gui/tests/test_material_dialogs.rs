@@ -20,6 +20,7 @@ mod support;
 
 use std::time::Duration;
 
+use codemason_app_core::app::workflow_editor::{Next, Question};
 use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, DeleteWorktree,
     HistoryPickerState, McpDiscoverState, MemoryViewState, ModelPickerEntry, OutputViewLineCache,
@@ -59,6 +60,7 @@ use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::dialogs::stores::{CONNECTORS_TITLE, PLUGIN_STORE_TITLE};
 use codemason_gui::dialogs::theme_editor::editor_title;
+use codemason_gui::dialogs::workflow_editor::UNSAVED_TITLE;
 use codemason_gui::keys::default_keymap;
 use codemason_llm::providers::router_config::{RouterConfig, Tier};
 use codemason_plugins::{PluginListRow, PluginListView, StoreKind};
@@ -131,6 +133,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::CompactPrune => row(Surface::Dialog, open_compact_prune),
         ActiveDialog::ForceCleanup => row(Surface::Dialog, open_force_cleanup),
         ActiveDialog::Rollback => row(Surface::Dialog, open_rollback),
+        ActiveDialog::WorkflowQuestion => row(Surface::Dialog, open_workflow_question),
         ActiveDialog::OutputView => row(Surface::Dialog, open_output_view),
         ActiveDialog::ResearchView => row(Surface::Dialog, open_research_view),
         ActiveDialog::Properties => row(Surface::Dialog, open_properties),
@@ -176,6 +179,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::CompactPrune,
     ActiveDialog::ForceCleanup,
     ActiveDialog::Rollback,
+    ActiveDialog::WorkflowQuestion,
     ActiveDialog::OutputView,
     ActiveDialog::ResearchView,
     ActiveDialog::Properties,
@@ -336,6 +340,7 @@ fn open_backend_panel(app: &mut App) -> String {
             connection: "local-connection".to_string(),
         }],
         cursor: 0,
+        warning: None,
     });
     backend_title("local")
 }
@@ -513,6 +518,12 @@ fn open_rollback(app: &mut App) -> String {
         files: vec!["src/lib.rs".to_string()],
     });
     ROLLBACK_TITLE.to_string()
+}
+
+/// The question about unsaved changes in the workflow editor.
+fn open_workflow_question(app: &mut App) -> String {
+    app.workflow_editor.question = Some(Question::Unsaved(Next::Close));
+    UNSAVED_TITLE.to_string()
 }
 
 /// The tool-output overlay.

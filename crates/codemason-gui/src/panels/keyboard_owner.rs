@@ -18,6 +18,10 @@
 //! equivalent record for the controls they own, because they also have to name
 //! the plan or question a press belongs to. This module is the shared record for
 //! the rest of the panels.
+//!
+//! What is typed from such a control still goes to the prompt. A pane that is
+//! worked in for longer, as the workflow editor, calls `register_all_keys`
+//! instead: then nothing that is typed or pasted reaches the prompt.
 
 use egui::{Id, IdSet};
 
@@ -42,6 +46,8 @@ struct Controls {
     frame: u64,
     /// The egui ids of every control the draws registered.
     ids: IdSet,
+    /// Those of them that keep what is typed and pasted as well.
+    all_keys: IdSet,
 }
 
 /// Record that `id` is a panel control that acts from the keyboard.
@@ -55,6 +61,22 @@ struct Controls {
 /// * `ctx` - the frame's context, whose temporary memory holds the record.
 /// * `id` - the egui id of the control, as drawn.
 pub fn register(ctx: &egui::Context, id: Id) {
+    record(ctx, id, false);
+}
+
+/// [`register`] a control from which nothing may reach the prompt: neither what
+/// is typed nor what is pasted.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record.
+/// * `id` - the egui id of the control, as drawn.
+pub(crate) fn register_all_keys(ctx: &egui::Context, id: Id) {
+    record(ctx, id, true);
+}
+
+/// Put `id` in the record of this frame.
+fn record(ctx: &egui::Context, id: Id, all_keys: bool) {
     let frame = ctx.cumulative_frame_nr();
     ctx.data_mut(|d| {
         let mut record = d
@@ -65,6 +87,9 @@ pub fn register(ctx: &egui::Context, id: Id) {
                 ..Controls::default()
             });
         record.ids.insert(id);
+        if all_keys {
+            record.all_keys.insert(id);
+        }
         d.insert_temp(record_id(), record);
     });
 }
@@ -86,4 +111,60 @@ pub fn holds_keyboard(ctx: &egui::Context) -> bool {
     };
     ctx.data(|d| d.get_temp::<Controls>(record_id()))
         .is_some_and(|record| record.ids.contains(&focused))
+}
+
+/// Whether a control recorded by [`register_all_keys`] holds the keyboard focus.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record the
+///   last draws wrote.
+///
+/// # Returns
+///
+/// `true` while such a control has the focus.
+#[must_use]
+pub(crate) fn holds_all_keys(ctx: &egui::Context) -> bool {
+    let Some(focused) = ctx.memory(|m| m.focused()) else {
+        return false;
+    };
+    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+        .is_some_and(|record| record.all_keys.contains(&focused))
+}
+
+/// Whether the focused widget can be dragged but not pressed, as the dividers
+/// between the panes.
+///
+/// craft-ui draws the dividers, so no panel can [`register`] them. They are Tab
+/// stops that the arrow keys move. `Enter` does nothing on them, and must not
+/// send the prompt's draft instead.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+///
+/// # Returns
+///
+/// `true` while such a widget has the focus.
+#[must_use]
+pub(crate) fn drag_only_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+        .is_some_and(|widget| widget.sense.senses_drag() && !widget.sense.senses_click())
+}
+
+/// Whether [`register`] was called for `id` in the frame being drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record.
+/// * `id` - the egui id of the control.
+///
+/// # Returns
+///
+/// `true` when the control was drawn in this frame and can hold the focus.
+pub(crate) fn registered_now(ctx: &egui::Context, id: Id) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+        .is_some_and(|record| record.frame == frame && record.ids.contains(&id))
 }

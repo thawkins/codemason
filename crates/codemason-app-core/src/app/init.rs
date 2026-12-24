@@ -7,8 +7,13 @@ use std::time::Instant;
 use lru::LruCache;
 
 use codemason_agent::{
-    StartupTimings, agent::AgentInfo, event::EventBus, provider::ProviderRegistry,
-    session::processor::SessionProcessor, storage::Storage,
+    StartupTimings,
+    agent::AgentInfo,
+    event::EventBus,
+    provider::ProviderRegistry,
+    scheduled::{ConfigSource, JobEngine},
+    session::processor::SessionProcessor,
+    storage::Storage,
 };
 
 // State types from app/state.rs
@@ -109,6 +114,10 @@ impl App {
         let cwd = Self::collapse_home_path(&cwd_path);
         let launch_root = codemason_storage::project_root(&cwd_path.display().to_string());
 
+        // `Live`, so that a config change applies at the next tick.
+        let processor = Arc::clone(&session_processor);
+        let job_engine = JobEngine::new(processor, ConfigSource::Live, cwd_path.clone());
+
         let t0 = Instant::now();
         let git_branch = Self::detect_git_branch(&cwd_path);
         sub.record("App: git branch detect", t0.elapsed());
@@ -188,6 +197,7 @@ impl App {
             model_download_state: None,
             cwd,
             plugin_commands: crate::app::state::plugin_commands_for_surface(&cwd_path),
+            running_plugin_commands: Vec::new(),
             user_commands: crate::app::state::user_commands_for_surface(&cwd_path),
             cwd_path: cwd_path.clone(),
             launch_root,
@@ -252,6 +262,11 @@ impl App {
             autofix_panel: crate::autofix_panel::AutofixPanelView::default(),
             autofix_panel_read: std::sync::Arc::new(std::sync::Mutex::new(None)),
             autofix_panel_read_at: None,
+            workflow_pane: Box::default(),
+            workflow_editor: Box::default(),
+            workflow_side: Default::default(),
+            workflow_approvals: Default::default(),
+            transcript_request: None,
             log_entries: Vec::new(),
             log_line_cache: Vec::new(),
             log_seq: 0,
@@ -316,6 +331,7 @@ impl App {
             quit_armed: false,
             quit_confirm_open: false,
             quit_confirm_selected: crate::app::QUIT_CONFIRM_CANCEL,
+            quit_confirm_openings: 0,
             permission_clock: None,
             context_menu: None,
             context_menu_message: None,
@@ -400,7 +416,8 @@ impl App {
                 codemason_agent::trigger::TriggerRuntimeConfig::default(),
             ),
             trigger_poller: None,
-            automation_scheduler: None,
+            job_engine,
+            job_engine_handle: None,
             spec_manager: None,
             startup_timings: Some(sub),
             config_paths: app_config.config_paths.clone(),

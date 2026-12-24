@@ -137,16 +137,14 @@ Progress:
   `resolve_acp_agent` (superseded by `acp_agent_for`, which never falls back
   to `default_agent`), both `stores_mut`, `invalidate_compiled_caches` and
   `global_instructions_dir`. Kept `is_denied`, `is_inject_and_run`.
-  Owner decisions open:
-  - `has_unknown_execution_backend`: meant to let a caller warn about a
-    mistyped `execution_backend`; nothing shows that warning. Wire it up or
-    delete it.
-  - `automation_enabled`: SPEC.md and `docs/howtos/config.md` say automation
-    is off unless an `automation` block sets `enabled: true`, and this
-    function implements that. Production ignores it: `automation_config()`
-    defaults the switch to on (`automation.rs`). Harmless today (no block
-    means no automations), but spec and code disagree; decide which is right
-    before deleting the function.
+  Resolved, wired:
+  - `has_unknown_execution_backend`: a mistyped `execution_backend` is
+    reported at startup and in the `/backend` panel, and the id of a
+    `backends` entry is accepted as the docs said.
+  - `automation_enabled`: automation is on when an `automation` block is
+    present and does not set `enabled: false`. The scheduled job engine of the
+    app, `cdmn serve` and `cdmn automation` takes its switch from this
+    function, so no block means no job runs, and the docs say the same.
 - `codemason-storage`: done. Removed `ActivityLog::next_seq`,
   `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
   use `read_run`/`last_seq`), and the background-task writers
@@ -169,8 +167,9 @@ Progress:
     `storage.retention.enabled` is set, the same opt-in as messages.
     `run_last_activity` is still unused: the expiry finds stale runs in one
     query and never needed it.
-  - `delete_initiative`: initiatives can be created and updated but never
-    deleted.
+  - `delete_initiative`: deleted (owner decision 2026-12-24). The
+    `initiative` tool ends a goal with `close`, which keeps its history;
+    nothing ever deleted one.
 - `codemason-tools-core`: done. Removed `edit_log_summary` (superseded by
   `edit_log_stats`, which `/editlog show` uses) and `clear_edit_logs`
   (superseded by `clear_edit_log_contents`, which `/editlog clear` uses).
@@ -183,9 +182,11 @@ Progress:
   - `HostApiInstall::with_config`: wired (owner decision 2026-12-22). The
     loader and `/plugins test` attach the plugin's own
     `plugins.config.<pluginid>` section of `codemason.json`; before,
-    `codemason.config.get` always returned `undefined`. Plugin JavaScript
-    itself still runs only inside `/plugins` commands: no live session starts
-    a lasting `PluginSession`, so plugin tools are not offered to the agent.
+    `codemason.config.get` always returned `undefined`.
+  - `PluginSession` in live sessions: wired (owner decision 2026-12-22, one
+    host per project). `codemason_agent::plugin_host` keeps a session per open
+    project, offers its tools to the agent and runs its JavaScript slash
+    commands.
 - `codemason-surface`, `codemason-tools-vcs`, `codemason-server`: done.
   Removed `store_entry_is_dir` (its own doc pointed callers to
   `store_entry_dir`, which avoids the SEC-025 check-then-use race) and
@@ -310,7 +311,7 @@ Progress:
   `TaskStore::update_task_blocking` (the last one,
   `Mailbox::mark_all_read_blocking`, went with #70, which moved the team
   tools' writes into one spawned job per tool instead). Kept as test seams or accessors that
-  mirror a used sibling: `AcpClient::is_alive`, `AutomationService::get_run`,
+  mirror a used sibling: `AcpClient::is_alive`,
   `ContainerBackend::injected_env_summary` (the secret-redaction tests read
   it), `RemoteBackend::has_url`, `HttpMcpClient::is_disconnected`, the
   `StructuredMemory` builders, `Coordinator::metrics_snapshot` /
@@ -347,8 +348,9 @@ Progress:
     `get_team_guidance` never fill their caches in production.
   - `SessionProcessor::announce_instruction_files` (#38) and
     `history::detect_incomplete_file_task` are never called.
-  - `AgentManager::cancel_all` (cancel a parent's child tasks) and
-    `SnapshotRepo::forget_turn` (drop a turn's git ref) are never called.
+  - `SnapshotRepo::forget_turn` (drop a turn's git ref) is never called.
+    (`AgentManager::cancel_all` is in use: workflows call it through
+    `cancel_tree`.)
 
 ## Execution order and verification
 

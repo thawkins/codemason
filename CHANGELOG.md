@@ -138,6 +138,56 @@
   browser that starts, and on Windows, such pages are skipped as before, and the report's
   notes say so once. Tried with Chrome and Edge on Linux; Chromium was not tried, and one
   installed as a snap may not work. `mf_fetch` works as before when the agent calls it.
+- Workflow editor: make and change a workflow in the app, by mouse or by keyboard only.
+  `/workflow new <name>`, `/workflow edit [name]` or `Edit Workflow` in the command
+  palette open the `Edit` side of the Workflow tab, with a graph, a step list, settings,
+  the problems found, and undo and redo. A save changes only the edited part of the file.
+  If the file has changed on disk, the editor shows the difference and asks. `Run` lists
+  the inputs, steps and warnings and starts nothing until you press `Start`. Closing,
+  opening another workflow and quitting ask first when there are unsaved changes. An empty
+  prompt, command or message is now a warning, also in `validate` and `run`. See
+  SPEC.md section 19H.8 and the Workflows section of QUICKSTART.md.
+- Transcript and Workflow are two tabs above the prompt. `Alt+1` and `Alt+2`
+  (`Cmd+1` and `Cmd+2` on macOS) go to one and give it the keyboard. The live view
+  of a run is now in the Workflow tab, and starting a run shows it. The tab can be
+  moved but not closed, and a saved layout gets it beside the transcript once.
+  Opening or selecting a session goes to the transcript.
+- Workflow tab: watch a workflow run as a graph while it happens. Open it with
+  `/workflow view [run]` (also while the model is answering) or `Show Workflow
+  Run` in the command palette. It shows each step's state, question, reason,
+  output and earlier attempts, opens a step's session, and has buttons to
+  approve, reject, resume and cancel; cancel asks first. It also follows a run
+  started with `cdmn workflow` in a shell. A run of another folder can only be
+  viewed. Every step can also be reached by keyboard from the step list. `Show`
+  beside "1 approval waits for you" goes to the step that waits and never
+  decides.
+- Plugin tools work in chat sessions. The JavaScript of enabled plugins used to
+  run only inside `/plugins` commands, so the agent never saw the tools. Each
+  open project now runs its plugins in a host of its own, in the app,
+  `cdmn run` and `cdmn serve`: the tools are offered as `plugin_<id>_<tool>`,
+  ask for permission by default (sub-agents that run without prompts excepted),
+  and stay in the project the plugin belongs to.
+  Adding, removing, enabling or disabling a plugin applies to every open
+  project without a restart. A plugin that comes with a cloned repository still
+  does nothing until you enable it.
+- Slash commands that a plugin defines in JavaScript run in the app. They used
+  to print that they need the plugin host. The command runs in the background
+  and its result appears in the session that ran it, without starting an agent
+  turn. Commands that a plugin registers only while its code runs, with no entry
+  in its manifest, now appear in the `/` menu and in `/help` as well.
+- A plugin whose command has the name of a built-in or of another plugin's
+  command loads. It used to be refused whole, tools included; now only that
+  command gets the longer name `/plugin:<id>:<name>`.
+- An automation can name the folder it runs in: `directory`, an absolute path or
+  one that starts with `~/`. The run uses the config of that folder, if it has one.
+- `/automation runs`, `cdmn automation runs` and the HTTP run list give the reason
+  of a failed or skipped run.
+- Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
+  spaces is refused, and reopening the dialog starts from an empty field.
+- A how-to manual for initiatives, the long-term goals the agent keeps between
+  sessions: `docs/howtos/initiatives.md` covers setting one up, tracking it and
+  closing it. The tool reference now shows that a checkpoint names a milestone by
+  its id (`ms-1`), not by its title.
 
 ### Changed
 
@@ -147,6 +197,48 @@
   a time limit of its own may search for 10 minutes, not 3.
 - Research: PDFs are always read. `--use-pdf` and `use_pdf` are still accepted and do
   nothing, and are gone from the help, completion and the Create screen.
+- **Old automation runs are deleted.** At the first start of this version, the run
+  history of automations and the sessions of those runs, archived ones included, are
+  removed and cannot be brought back. All other sessions stay, and so do the
+  automations in your config.
+  - Close every older app and server before the first start. An older one that is
+    still open can no longer record automation runs, and an older version that opens
+    the database again creates the old table again. It also has its own schedule, so it
+    can run automations a second time.
+  - Remove a one-time automation (`at ...`) that has already run before you upgrade,
+    because nothing remembers that it ran. One with a past date runs at the first
+    start, and `at 5pm` runs at the next 5pm.
+- Automations run on a new engine that the app, `cdmn serve` and the shell share. A
+  due time is stored in the database and starts one run, even with several windows
+  and servers open. The exception is a repeating automation without `directory`: it
+  runs once in each folder an app or server was started in. Set `directory` to have
+  it run once. A time that passed while nothing was open is made up for by one run at
+  the next start. A run whose app or server was closed is listed as an error with the
+  reason `interrupted`.
+- `cdmn automation run <id>` runs the job, prints the reply and exits with 0, or 1
+  when the run failed. It used to record a failure and start nothing. An unknown id
+  now exits with 2.
+- An automation with an external ACP agent and a `backend` other than `local` ends as
+  an error with the reason. Such an agent always works on this computer, so the run
+  ignored the sandbox.
+- An automation that is still running is not started a second time by hand: the
+  commands say so and `POST /automation/{id}/run` answers `409`. A scheduled run is
+  then listed as `skipped`.
+- HTTP answers about automation runs, and the generic `webhook` notification, name
+  the job `job_id` instead of `automation_id`.
+- An automation's run counts as failed when the reply was cut off or the agent
+  reached its step limit, and it obeys the time limit of background agents
+  (`experimental.background_agent_timeout`). It takes none of the places of
+  `experimental.max_background_agents`; the sub-agents it starts do.
+- The app applies a change to the `automation` block without a restart. `cdmn serve`
+  still needs one.
+- A cron run uses the agents and model from the config of its own folder, if that has
+  one, instead of those of the project the app was started in.
+- Workflows: a check by an agent reads its verdict only from the agent's final
+  text: its completion summary or, without one, what it wrote after its last
+  tool call. A sentence before a tool call used to spoil a correct verdict after
+  it. A `confirmed` written only before a tool call no longer counts; without a
+  verdict in the final text the check is `uncertain`.
 - Team tools (#70): `team_approve_plan`, `team_submit_plan`,
   `team_shutdown_ack`, `team_shutdown_teammate` (disk-only path),
   `team_message`, `team_broadcast`, `team_cleanup`, `team_assign_task` and
@@ -260,6 +352,81 @@
 - Research: a decimal number such as 9.5 or v2.1 in a finding is no longer split
   into two paragraphs, and a finding or a concept heading that starts with one
   keeps it.
+- The tools of your MCP servers are available without the app too: in `cdmn serve`,
+  `cdmn automation run` and `cdmn run`. They were never offered there.
+- An automation that starts together with the app or server waits up to 30 seconds
+  for your MCP servers to connect, and then starts without the missing ones. It used
+  to run without their tools and could still be listed as `success`.
+- When two processes opened an older database at the same time, one could fail at
+  once with "database is locked". It now waits for the other to finish the upgrade.
+- `cdmn serve` opens its port before it starts automations. With the port taken, a
+  due automation was used up without a run.
+- A schedule with a clock time (`at 2:30am`) was refused on the day the clocks skip
+  or repeat that time. A skipped time now runs one hour later and a repeated one at
+  the earlier. This applies to `/cron` too.
+- A sub-agent started on the session of an automation in a sandbox (`docker`, `podman`
+  or `remote`), for example over HTTP, works in that sandbox too. It used the general
+  `execution_backend` setting, so its commands could run on this computer. If the
+  sandbox is gone from the config, it fails. An external ACP agent, which always works
+  on this computer, is refused as such a sub-agent. `/backend` does not switch such a
+  session.
+- A sub-agent, teammate, forked skill or workflow is no longer started for a session
+  that was deleted meanwhile. The backend stored with that session was lost, so its
+  commands could run on this computer instead of in the sandbox.
+- A sub-agent of an automation that runs on this computer, also one without `backend`,
+  works on this computer too. It used the general `execution_backend` setting or the
+  backend of its project, so with a remote one its work was sent to that server. With a
+  container there, such a sub-agent now leaves the container; to keep everything in a
+  sandbox, name it as the `backend` of the automation.
+- An automation whose `backend` was a typo or the id of a `backends` entry ran
+  its tools on the host instead of in a sandbox. An id now selects that entry. A
+  value that matches nothing fails the run before any tool runs, and the run
+  history says why.
+- `/backend` can switch between two `backends` entries of the same kind. Picking
+  the second one used to select the first, or report that it was already active,
+  and the panel marked both as active. The entry's id is now saved when the kind
+  alone would select another entry.
+- A project, and a session of a project with its own backend, can use one of
+  several `backends` entries of the same kind. They stored only the kind, so they
+  always got the first entry or the global one. Choose an entry in the project's
+  Properties, with `/project backend <id>` or with `/backend` in the session.
+  Stored kinds keep working. When a stored entry is removed from the config the
+  session's turns fail with a message instead of running on the global backend.
+- `execution_backend` accepts the id of a `backends` entry, as the docs said.
+  Such a config used to run tools on the host instead of in that sandbox, with
+  no warning. A value that matches nothing still runs them on the host, but now
+  warns at startup and in the `/backend` panel, and `/backend local` replaces it.
+- Without an `automation` block in the config the automation service is off: no
+  automation starts, also not by hand or by webhook, and the background check for
+  due ones leaves the database alone. The docs now agree on the switch: a block
+  that is present is on unless it sets `enabled: false`; several pages wrongly
+  said it needed `enabled: true`.
+- An automation scheduled once (`at <time>`) started again on every scheduler
+  tick after its time had passed, 30 seconds apart by default, and again after
+  each restart. It now runs once.
+- After you answered a permission question of a workflow step or a background
+  sub-agent in an idle session, the status line stayed at `processing`, even once
+  the work had ended. It now returns to `ready`.
+- `Enter` on a focused divider between two panes sent the prompt's draft. It now
+  does nothing; the arrow keys still move the divider.
+- The ring around a select with the keyboard cut its label in half.
+- At a zoom such as 150 % the outline of a text field or select ran through its label
+  as a faint line.
+- A click on the research chip whose session is gone now says so in the status line.
+- A sub-agent whose caller was stopped or crashed, such as the agent of a
+  cancelled workflow step, stayed listed as running until the app was closed. It
+  is now listed as cancelled or failed.
+- Choosing an option in a menu field by key left the menu open. It now closes and
+  the field has the keyboard again.
+- On a busy Windows machine, a command that timed out or was cancelled could
+  leave the programs it had started running. The shell was killed after three
+  seconds even when `taskkill` was still working, and without the shell
+  `taskkill` could not find the rest. It now gets to finish in the background.
+- On Windows without Git Bash, every `Bash` tool command failed because
+  PowerShell could not parse the script CodeMason ran it with. Commands now run,
+  return their exit code (1 when a PowerShell command fails without starting a
+  program), and the folder and environment variables carry over to the session's
+  next command.
 - `cd` and `export` in a `Bash` tool command now carry over to the session's next
   command, as documented. The command ran in a child shell, so both were lost
   when it ended. They also carry over from a `!command`, and when the command
@@ -275,6 +442,15 @@
   section of the new `plugins.config` block in the user-global
   `codemason.json`, on `/plugins enable` and `/plugins test` alike. The plugin
   guide now says the call returns JSON text to parse, not a JSON value.
+- A plugin tool call is limited by `plugins.max_execution_ms` (5 seconds) as
+  documented. It used to get the entry point's `max_entry_ms` (10 seconds), and
+  changing `max_execution_ms` had no effect.
+- Three failed calls in a row unload a plugin only in the session host where they
+  happened. The count was shared, so failures in one project could unload the
+  working copy in another.
+- `/tools list`, the Context panel and the prompt preview show the tools of the
+  focused project. They showed the launch project's, so another project's MCP
+  tools were missing.
 - A `git status` that CodeMason ran in the background could leave an empty
   `index.lock` in the repository, after which `git add` and `git commit` failed
   with "Unable to create ... index.lock: File exists". The project context
@@ -347,12 +523,20 @@
   `gave_up_reason`.
 - Swarm: the end of a swarm no longer marks the open subtask of a failed
   teammate as completed, and its tally counts each subtask once.
+- The theme editor's GUI tests failed now and then on a busy machine, when a
+  background pass of the window fell due in the last redraw they allowed. They now
+  allow for it.
+- Two `/osinfo` tests failed now and then on Windows, where the boot time is
+  worked out from the uptime and can differ by a second between two readings.
+  They now allow for that second.
 
 ### Removed
 
 - Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
+- Removed the unused `Storage::delete_initiative`. Nothing in the app called
+  it; a finished initiative is closed, which keeps its history.
 
 ### Security
 

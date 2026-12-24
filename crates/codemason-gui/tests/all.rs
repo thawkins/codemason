@@ -212,6 +212,8 @@ mod test_material_segmented;
 mod test_material_select;
 #[path = "test_material_sheet.rs"]
 mod test_material_sheet;
+#[path = "test_material_step_card.rs"]
+mod test_material_step_card;
 #[path = "test_material_stepper.rs"]
 mod test_material_stepper;
 #[path = "test_material_strip.rs"]
@@ -441,6 +443,20 @@ mod test_tool_list_gui;
 mod test_websearch_dialog_gui;
 #[path = "test_websearch_test_dialog_gui.rs"]
 mod test_websearch_test_dialog_gui;
+#[path = "test_workflow_canvas.rs"]
+mod test_workflow_canvas;
+#[path = "test_workflow_editor_dialogs_gui.rs"]
+mod test_workflow_editor_dialogs_gui;
+#[path = "test_workflow_editor_gui.rs"]
+mod test_workflow_editor_gui;
+#[path = "test_workflow_panel_gui.rs"]
+mod test_workflow_panel_gui;
+#[path = "test_workflow_settings_gui.rs"]
+mod test_workflow_settings_gui;
+#[path = "test_workflow_story_gui.rs"]
+mod test_workflow_story_gui;
+#[path = "test_workflow_tabs_gui.rs"]
+mod test_workflow_tabs_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 

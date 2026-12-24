@@ -38,8 +38,8 @@ mod test_activity_projection_branches;
 #[path = "test_autofix_text.rs"]
 mod test_autofix_text;
 
-#[path = "test_automation_run.rs"]
-mod test_automation_run;
+#[path = "test_scheduled_run.rs"]
+mod test_scheduled_run;
 
 #[path = "test_caret.rs"]
 mod test_caret;
@@ -49,6 +49,9 @@ mod test_canonical_tool_parts;
 
 #[path = "test_cli_out_macros.rs"]
 mod test_cli_out_macros;
+
+#[path = "test_cron_clock_change.rs"]
+mod test_cron_clock_change;
 
 #[path = "test_cron_every_no_start.rs"]
 mod test_cron_every_no_start;

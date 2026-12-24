@@ -403,3 +403,136 @@ fn test_the_enter_target_is_selected_for_screen_readers() {
         Some(false)
     );
 }
+
+#[test]
+fn test_a_key_that_is_held_down_since_before_does_not_answer() {
+    // The Enter that answers another question can still be down when this one
+    // opens. The window then repeats the press.
+    let (_runtime, mut harness) = rig(|_| {});
+    harness.run();
+    let hold = |harness: &mut Harness<'static, Shell>| {
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+        harness.step();
+    };
+    hold(&mut harness);
+    harness.state_mut().app_mut().request_quit();
+    harness.step();
+    harness.state_mut().app_mut().quit_confirm_toggle();
+    for _ in 0..5 {
+        hold(&mut harness);
+    }
+    assert!(shown(&harness), "the question is still asked");
+    assert!(harness.state().app().is_running);
+}
+
+#[test]
+fn test_a_click_that_began_before_does_not_answer() {
+    let (_runtime, mut harness) = rig(|app| app.request_quit());
+    harness.run();
+    let at = harness.get_by_label(QUIT_ACTION).rect().center();
+    harness.state_mut().app_mut().quit_confirm_cancel();
+    harness.hover_at(at);
+    harness.run_steps(5);
+    let push = |harness: &mut Harness<'static, Shell>, pressed: bool| {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    };
+    push(&mut harness, true);
+    harness.state_mut().app_mut().request_quit();
+    harness.run_steps(3);
+    push(&mut harness, false);
+    harness.run_steps(3);
+    assert!(shown(&harness), "the question is still asked");
+    assert!(harness.state().app().is_running);
+
+    // The whole click counts.
+    push(&mut harness, true);
+    push(&mut harness, false);
+    harness.step();
+    assert!(!harness.state().app().is_running);
+}
+
+#[test]
+fn test_keys_pressed_before_the_dialog_is_shown_do_not_quit() {
+    let (_runtime, mut harness) = rig(|_| {});
+    harness.run();
+    harness.state_mut().app_mut().request_quit();
+    // Both arrive before the first frame that shows the question.
+    for key in [egui::Key::ArrowRight, egui::Key::Enter] {
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+    harness.run_steps(3);
+    assert!(harness.state().app().is_running);
+}
+
+/// A press as egui reports it, with the release.
+fn push_key(harness: &mut Harness<'static, Shell>, key: egui::Key) {
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+}
+
+/// The question is closed and asked again before the next drawing: nobody has
+/// seen the new one when the arrow arrives, so Enter must not find `Quit`.
+#[test]
+fn test_a_question_asked_again_before_it_is_drawn_is_a_new_one() {
+    use egui::Key;
+    let draft = "/quit ";
+    for in_one_frame in [true, false] {
+        let (_runtime, mut harness) = rig(|app| {
+            app.session.input = draft.to_string();
+            app.session.input_cursor = draft.len();
+            app.request_quit();
+        });
+        harness.run();
+        assert!(shown(&harness));
+
+        if in_one_frame {
+            // Escape closes it, and Enter sends the draft behind it.
+            push_key(&mut harness, Key::Escape);
+            push_key(&mut harness, Key::Enter);
+        } else {
+            let app = harness.state_mut().app_mut();
+            app.quit_confirm_cancel();
+            app.request_quit();
+        }
+        push_key(&mut harness, Key::ArrowRight);
+        harness.step();
+        let app = harness.state().app();
+        assert!(app.quit_confirm_open, "it asks again: {in_one_frame}");
+        assert!(!app.quit_confirm_is_quit(), "{in_one_frame}");
+        assert_eq!(app.session.input.is_empty(), in_one_frame);
+
+        // It is on the screen now, so the arrows count.
+        press_key(&mut harness, Key::ArrowRight);
+        assert!(harness.state().app().quit_confirm_is_quit());
+        press_key(&mut harness, Key::Enter);
+        assert!(!harness.state().app().is_running);
+    }
+}

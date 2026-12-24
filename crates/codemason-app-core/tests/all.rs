@@ -855,6 +855,8 @@ mod test_history_merge;
 mod test_merge_it;
 #[path = "test_model_picker_fallback_window.rs"]
 mod test_model_picker_fallback_window;
+#[path = "test_plugin_hosts.rs"]
+mod test_plugin_hosts;
 #[path = "test_quit_confirmation.rs"]
 mod test_quit_confirmation;
 #[path = "test_slash_mid_turn.rs"]
@@ -867,5 +869,13 @@ mod test_ui_command;
 mod test_ui_command_toggle_parity;
 #[path = "test_workflow_command.rs"]
 mod test_workflow_command;
+#[path = "test_workflow_document.rs"]
+mod test_workflow_document;
+#[path = "test_workflow_editor.rs"]
+mod test_workflow_editor;
+#[path = "test_workflow_pane.rs"]
+mod test_workflow_pane;
+#[path = "test_workflow_tab.rs"]
+mod test_workflow_tab;
 #[path = "test_wrap_it.rs"]
 mod test_wrap_it;

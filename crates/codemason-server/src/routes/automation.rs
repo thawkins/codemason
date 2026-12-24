@@ -3,22 +3,19 @@
 //! Two surfaces:
 //!
 //! - **Webhook ingress** (FR-013): `POST /auto/{id}` accepts a JSON (or plain
-//!   text) payload from an external system, enqueues an agent run for the named
+//!   text) payload from an external system, starts an agent run for the named
 //!   automation with the payload supplied as prompt context, and returns `202
 //!   Accepted` with the new run id. The ingress is **public** (like `/health`)
 //!   because an external system such as a GitHub webhook has no bearer token;
 //!   the run itself executes through the same permission-checked agent loop as
-//!   any other turn, confined to the automation's configured backend (FR-033).
+//!   any other turn, in the automation's configured backend (FR-033).
 //! - **Run history** (FR-018): `GET /automation` lists the configured
 //!   automations and their next-due times; `GET /automation/runs/{id}` lists an
-//!   automation's run records; `POST /automation/{id}/run` enqueues a manual run.
+//!   automation's run records; `POST /automation/{id}/run` starts a manual run.
 //!   These are authenticated like the rest of the REST API.
 //!
-//! The service is built per request from the shared [`AppState`] (its config,
-//! storage, and session processor); no per-request state is retained beyond the
-//! durable run-history rows.
-
-use std::sync::Arc;
+//! Every route asks the process's one job engine, [`AppState::job_engine`]. Its
+//! config decides which automations there are, not [`AppState::config`].
 
 use axum::{
     Json, Router,
@@ -28,10 +25,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::Utc;
 use serde_json::{Value, json};
 
-use codemason_agent::automation::{AutomationService, backend_descriptor, compute_next_due};
+use codemason_agent::scheduled::StartError;
+use codemason_agent::scheduled::backend::{UnknownBackend, backend_descriptor};
+use codemason_types::ScheduledRun;
 
 use super::{
     AppState, bearer_token, check_rate_limit, constant_time_eq, error_response,
@@ -75,27 +73,16 @@ pub fn working_dir(state: &AppState) -> std::path::PathBuf {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()))
 }
 
-/// Build an automation service from the shared state (FR-013).
-///
-/// The automation definitions come from the server's live config (the same
-/// `AppState::config` every other route reads), so a `--config` server and a
-/// test fixture behave identically.
-async fn service(state: &AppState) -> AutomationService {
-    let automation = state.config.read().await.automation_config();
-    AutomationService::new(
-        Arc::clone(&state.session_processor),
-        automation,
-        working_dir(state),
-    )
-}
-
 /// A backend-config descriptor for a backend label (FR-033). Exposed for
 /// diagnostics and tests.
-#[must_use]
+///
+/// # Errors
+///
+/// As [`backend_descriptor`]: the label selects no usable backend.
 pub fn descriptor_for(
     config: &codemason_config::Config,
     label: &str,
-) -> codemason_config::BackendConfig {
+) -> Result<codemason_config::BackendConfig, UnknownBackend> {
     backend_descriptor(config, label)
 }
 
@@ -133,27 +120,25 @@ async fn webhook_ingest(
     if let Some(rate_limited) = check_rate_limit(&state, &format!("webhook:{id}")).await {
         return rate_limited.into_response();
     }
-    let svc = Arc::new(service(&state).await);
+    let engine = &state.job_engine;
     // RS-07: the credential check runs before the existence check, and an
     // unknown id (or a disabled service) is refused exactly like a wrong
     // credential, so the public ingress cannot enumerate automation ids.
-    let Some(definition) = svc.definition(&id).filter(|_| svc.is_enabled()) else {
+    let Some(definition) = engine
+        .definition(&id)
+        .filter(|_| engine.config().is_enabled())
+    else {
         return invalid_webhook_credential();
     };
     let secret_env = definition.webhook_secret_env.clone();
     if let Some(refusal) = webhook_secret_refusal(&id, secret_env.as_deref(), &headers, &body) {
         return refusal;
     }
-    if let Some(response) = guard_automation(&svc, &id) {
-        return response;
-    }
     let payload = payload_text(&body);
-    match svc
-        .enqueue(&id, codemason_types::AutomationTrigger::Webhook, &payload)
-        .await
-    {
+    let folder = working_dir(&state);
+    match engine.run_webhook(&id, &folder, &payload).await {
         Ok(run) => accepted_run(&run),
-        Err(e) => internal_error_response("automation webhook enqueue", e).into_response(),
+        Err(e) => refused_start(e),
     }
 }
 
@@ -232,38 +217,35 @@ fn hmac_sha256_hex(secret: &str, body: &[u8]) -> Option<String> {
     )
 }
 
-/// Refuse an enabled-definition request early: `503` when the service is disabled
-/// and `404` when no enabled automation has that id (FR-013, FR-018). Returns the
-/// refusal response, or `None` when the request may proceed.
-fn guard_automation(svc: &AutomationService, id: &str) -> Option<Response> {
-    if !svc.is_enabled() {
-        return Some(
-            error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "automation service is disabled",
-            )
-            .into_response(),
-        );
-    }
-    if svc.definition(id).is_none() {
-        return Some(
-            error_response(
-                StatusCode::NOT_FOUND,
-                format!("no enabled automation `{id}`"),
-            )
-            .into_response(),
-        );
-    }
-    None
+/// The answer for a run that was not started (FR-013, FR-018).
+fn refused_start(error: StartError) -> Response {
+    let (status, message) = match error {
+        StartError::Disabled => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "automation service is disabled".to_string(),
+        ),
+        StartError::UnknownJob(id) => (
+            StatusCode::NOT_FOUND,
+            format!("no enabled automation `{id}`"),
+        ),
+        StartError::AlreadyRunning(id) => (
+            StatusCode::CONFLICT,
+            format!("automation `{id}` is already running"),
+        ),
+        StartError::Storage(e) => {
+            return internal_error_response("automation run", e).into_response();
+        }
+    };
+    error_response(status, message).into_response()
 }
 
-/// The `202 Accepted` body naming the enqueued run (FR-013, FR-018).
-fn accepted_run(run: &codemason_types::AutomationRun) -> Response {
+/// The `202 Accepted` body naming the started run (FR-013, FR-018).
+fn accepted_run(run: &ScheduledRun) -> Response {
     (
         StatusCode::ACCEPTED,
         Json(json!({
             "run_id": run.id,
-            "automation_id": run.automation_id,
+            "job_id": run.job_id,
             "trigger": run.trigger.as_str(),
             "backend": run.backend,
         })),
@@ -273,17 +255,14 @@ fn accepted_run(run: &codemason_types::AutomationRun) -> Response {
 
 /// `GET /automation` - list configured automations (FR-014, FR-018).
 async fn list_automations(State(state): State<AppState>) -> Response {
-    let svc = service(&state).await;
-    let now = Utc::now();
-    let rows: Vec<Value> = svc
-        .definitions()
+    let jobs = match state.job_engine.jobs().await {
+        Ok(jobs) => jobs,
+        Err(e) => return internal_error_response("automation list", e).into_response(),
+    };
+    let rows: Vec<Value> = jobs
         .iter()
-        .map(|def| {
-            let next_due = def
-                .trigger
-                .schedule()
-                .and_then(|expr| compute_next_due(expr, now))
-                .map(|t| t.to_rfc3339());
+        .map(|job| {
+            let def = &job.definition;
             json!({
                 "id": def.id,
                 "name": def.display_name(),
@@ -291,8 +270,8 @@ async fn list_automations(State(state): State<AppState>) -> Response {
                 "schedule": def.trigger.schedule(),
                 "backend": def.backend_label(),
                 "enabled": def.enabled,
-                "next_due": next_due,
-                "running": svc.is_running(&def.id),
+                "next_due": job.upcoming().map(|due| due.to_rfc3339()),
+                "running": job.running,
             })
         })
         .collect();
@@ -302,21 +281,17 @@ async fn list_automations(State(state): State<AppState>) -> Response {
 /// `GET /automation/runs/{id}` - an automation's run history, newest first
 /// (FR-018).
 async fn list_runs(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let svc = service(&state).await;
-    match svc.list_runs(&id, 100).await {
+    match state.job_engine.list_runs(&id, 100).await {
         Ok(runs) => serialize_response(&runs, "automation runs").into_response(),
         Err(e) => internal_error_response("automation runs", e).into_response(),
     }
 }
 
-/// `POST /automation/{id}/run` - enqueue a manual run (FR-018).
+/// `POST /automation/{id}/run` - start a manual run (FR-018).
 async fn run_now(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    let svc = Arc::new(service(&state).await);
-    if let Some(response) = guard_automation(&svc, &id) {
-        return response;
-    }
-    match svc.run_now(&id).await {
+    let folder = working_dir(&state);
+    match state.job_engine.run_manual(&id, &folder).await {
         Ok(run) => accepted_run(&run),
-        Err(e) => internal_error_response("automation run", e).into_response(),
+        Err(e) => refused_start(e),
     }
 }

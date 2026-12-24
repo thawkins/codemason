@@ -26,20 +26,56 @@ use crate::pr_review::compose::code_span;
 /// Most characters of a description or reason shown on a line.
 const MAX_LINE_CHARS: usize = 300;
 
-/// `text` with the characters that could control a terminal or reorder text
-/// written out. They are not dropped: a person who reads a command before it
-/// runs must see everything that is in it.
-fn visible(text: &str) -> String {
+/// `text` with the characters written out that could control a terminal, reorder
+/// text or be drawn as nothing. They are not dropped: a person who reads a
+/// command before it runs must see everything that is in it. The joiners inside
+/// an emoji are written out too.
+///
+/// The result is plain text, not Markdown. It keeps its line breaks, but the
+/// `\r` of a `\r\n` is written out.
+///
+/// # Arguments
+///
+/// * `text` - untrusted text from a workflow file.
+#[must_use]
+pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut buffer = [0; 4];
-    for c in text.replace("\r\n", "\n").chars() {
-        if sanitize_terminal(c.encode_utf8(&mut buffer)).is_empty() {
+    for c in text.chars() {
+        if is_invisible(c) || sanitize_terminal(c.encode_utf8(&mut buffer)).is_empty() {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
     }
     out
+}
+
+/// Whether `c` is usually drawn as nothing: what egui does not draw
+/// (`invisible_char` in epaint), what Unicode calls `Default_Ignorable_Code_Point`,
+/// the separators and controls that have no picture, and the blank of Braille.
+const fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\r' | '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
 }
 
 /// Untrusted `text` as a code span on one line, cut to a readable length.
@@ -56,7 +92,7 @@ pub fn code(text: &str) -> String {
 /// paragraph, not a list.
 #[must_use]
 pub fn block(text: &str) -> String {
-    let text = visible(text);
+    let text = visible(&text.replace("\r\n", "\n"));
     let text = text.trim_matches('\n');
     if text.trim().is_empty() {
         return "    (empty)\n".to_string();

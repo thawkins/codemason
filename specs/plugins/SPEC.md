@@ -77,8 +77,8 @@ reviewer can overturn it deliberately.
   `unsupported_capabilities` and reported, not silently dropped.
 - **A3 - Plugins never execute until enabled and permitted.** Discovery and `/plugins
   list` parse manifests only; JavaScript code executes only for an **enabled** plugin
-  during session start, or inside `/plugins test`. Disabling takes effect without a
-  restart.
+  in a project a session has open, or inside `/plugins test`. Disabling takes effect
+  without a restart.
 - **A4 - The host API is versioned and additive.** The API object presented to plugin
   code is `codemason` with `api_version: 1`. Version 1 is additive-only: fields and
   functions may be added, never removed or retyped. Plugin code declares the API
@@ -207,7 +207,12 @@ before selecting `<subpath>`, so the installed files are the ones that ref carri
 validating its descriptor, checking its declared host-API version against the host's,
 allocating a fresh script context from the sandbox pool, injecting the host API, and
 executing its entry point, and shall record the plugin's lifecycle state as `loaded` or
-`errored` with the cause.
+`errored` with the cause. Plugins run in one host per open project: the first turn (or
+the app opening the project) starts it, each turn waits for its loads before the tool
+list is built, and in the app it ends when no open session or running turn uses the
+project (`cdmn serve` keeps it until the server stops). A change of the `plugins`
+settings restarts it at the next turn. Its tools are offered only to that project's
+sessions. The project is the directory whose store the session's `/plugins` commands use.
 
 **FR-009** — When `/plugins list` is invoked, the system shall print one row per
 discovered plugin showing id, name, version, dialect, state (`disabled`, `enabled`,
@@ -222,13 +227,14 @@ pointing at a package file, shall refuse non-`https` URLs, and shall refuse inst
 when a plugin with the same id already exists unless `--force` is supplied.
 
 **FR-011** — When `/plugins enable <pluginid>` is invoked, the system shall mark the
-plugin enabled, shall immediately attempt to load it into the current session using the
-same procedure as session-start loading, and shall report the resulting state.
+plugin enabled, shall immediately attempt to load it using the same procedure as
+session-start loading, and shall report the resulting state. Every open project's host
+then loads it.
 
 **FR-012** — When `/plugins disable <pluginid>` is invoked, the system shall mark the
 plugin disabled, shall unload it from the current session, shall deregister every tool
 and command the plugin contributed, and shall confirm how many tools and commands were
-deregistered.
+deregistered. Every open project's host then unloads it.
 
 **FR-013** — When `/plugins test <pluginid>` is invoked, the system shall load the plugin
 into an isolated test harness, shall execute its entry point with a captured message
@@ -289,8 +295,10 @@ during `/plugins list`, or during `/plugins add`; manifest parsing only.
 
 **FR-024** — The system shall not allow plugin JavaScript code to obtain the host API of
 another plugin, to contribute a tool whose name collides with a built-in tool or with a
-tool of another plugin, or to register a slash command whose name collides with an
-existing slash command; collisions shall be rejected and recorded.
+tool of another plugin, or to replace an existing slash command. A colliding tool, and a
+tool or command the plugin declares twice, shall be rejected and recorded; a command whose
+name is taken by something else registers under a namespaced trigger (FR-031) and the
+plugin loads.
 
 **FR-025** — The system shall not silently ignore a manifest containing capabilities the
 host API cannot satisfy; it shall record them as unsupported capabilities and report them
@@ -349,8 +357,11 @@ free registers under that bare name, and a colliding name registers under the na
 `plugin:<plugin-id>:<name>` trigger so a plugin can never shadow a built-in slash command, a
 skill, or another plugin. The commands appear in the `/` autocomplete menu and in `/help`. A
 disabled plugin contributes nothing (FR-016); a plugin whose manifest cannot be parsed
-contributes nothing. An inline command requires the live plugin sandbox, so a surface without
-one reports that it must be invoked through the plugin host rather than acting.
+contributes nothing. A command that only `codemason.register_command` declares joins the
+surface once its plugin has loaded, and leaves when it unloads. An inline command runs in the
+project's plugin host (FR-008) without holding up the app: its text, or its failure, is shown
+as a report in the session that ran it, and no agent turn starts. In a project without a
+plugin host it reports that it must be invoked through the plugin host rather than acting.
 
 **FR-032** — The system shall bridge a plugin's `agents` section into the session's agent
 discovery. Each declared agent profile (a string, or a list of strings, resolved relative to

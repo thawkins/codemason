@@ -265,6 +265,12 @@ impl SessionManager {
     /// sub-agent, teammate or forked skill. It records `parent_id`, so it is
     /// archived with its parent and never listed as a top-level session.
     ///
+    /// The child takes over the backend stored with its parent. Without the
+    /// parent it would run on the general one, which may be the host, so a
+    /// sandboxed parent that was deleted meanwhile must not get a child
+    /// (FR-031). An empty `parent_id` means that no session is open in the app;
+    /// the child then has nothing to take over.
+    ///
     /// # Errors
     ///
     /// Returns an error if the parent does not exist or the insert fails.
@@ -302,6 +308,14 @@ impl SessionManager {
         let directory_text = directory.display().to_string();
         self.storage
             .create_session_with(&id, &directory_text, parent_id, kind)?;
+        // Checked after the insert: a parent that is deleted from here on takes
+        // the child with it, so none can slip in between.
+        if let Some(parent) = parent_id.filter(|parent| !parent.is_empty())
+            && self.storage.get_session(parent)?.is_none()
+        {
+            self.storage.delete_session(&id)?;
+            anyhow::bail!("the session `{parent}` that starts this one does not exist any more");
+        }
         // Storage attached the session to a project record (its parent's, or
         // the one its directory resolves to); report that id.
         let project_id = self

@@ -1583,11 +1583,16 @@ event stream into the local GUI (FR-021).
 }
 ```
 
-The `execution_backend` key accepts either a bare label (`local`, `docker`,
-`podman`, `remote`) or an inline descriptor object (`{ "id", "kind", "image",
-"workspace" }`). An object that names a registered `id` (with no `kind`)
-resolves its kind from the matching `backends` entry. An absent or unknown value
-resolves safely to `local`.
+The `execution_backend` key accepts a bare kind label (`local`, `docker`,
+`podman`, `remote`), the `id` of a `backends` entry, or an inline descriptor
+object (`{ "id", "kind", "image", "workspace" }`). A kind label selects the first
+`backends` entry of that kind; an id, as a string or as an object with no `kind`,
+selects that entry. Case is ignored, and a kind label wins over an entry with the
+same id.
+
+An absent value means `local`. So does a value that matches nothing, such as a
+typo, which means **tools run on the host**: codemason warns about it in the log
+and the status bar at startup, and in the `/backend` panel.
 
 #### `BackendConfig` schema
 
@@ -1756,9 +1761,10 @@ JSON object (FR-011). Both paths preserve the permission checks (FR-038).
 
 ### 7.39 `automation`
 
-Automation service configuration (spec `openhands` FR-013, FR-014, FR-018,
-FR-033). Absent by default; the service is inert unless a present block sets
-`enabled: true`.
+Jobs that run an agent on a schedule or for a webhook (spec `openhands` FR-013,
+FR-014, FR-018, FR-033). Absent by default, which leaves the service inert; a
+present block is on unless it sets `enabled: false`. Read from the user-global
+config only.
 
 ```jsonc
 {
@@ -1782,8 +1788,9 @@ FR-033). Absent by default; the service is inert unless a present block sets
       },
       {
         "id": "nightly",
-        "trigger": { "kind": "schedule", "schedule": "every 2m" },
-        "backend": "local"
+        "trigger": { "kind": "schedule", "schedule": "every 24h" },
+        "backend": "local",
+        "directory": "~/Projects/site"
       }
     ]
   }
@@ -1792,24 +1799,25 @@ FR-033). Absent by default; the service is inert unless a present block sets
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `true` (only when the block is present) | Master switch. An **absent** block leaves the service inert; `Config::automation_enabled` reads presence. |
-| `run_history_cap` | `usize` | `500` | Run-history records retained per automation; older records are pruned. |
-| `scheduler_tick_secs` | `u64` | `30` | Scheduler tick interval in seconds. |
-| `output_dir` | `Option<PathBuf>` | `None` | Override for the run-output directory (default `<working_dir>/log/automation/`). |
+| `enabled` | `bool` | `true` (only when the block is present) | Master switch: `false` switches every job off. An **absent** block leaves the service inert. |
+| `run_history_cap` | `usize` | `500` | Run records kept per job, skipped runs included; older ones are deleted. |
+| `scheduler_tick_secs` | `u64` | `30` | How often due jobs are looked for, in seconds. |
+| `output_dir` | `Option<PathBuf>` | `None` | Folder for the replies of successful runs (default `log/automation/` in the folder the job runs in). |
 | `automations` | `Vec<AutomationDefinition>` | `[]` | The registered automations. |
 
 Each automation definition:
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `id` | `String` | required | Unique id; also the webhook URL segment (`POST /auto/<id>`). |
+| `id` | `String` | required | Unique id; also the webhook URL segment (`POST /auto/<id>`). Of two jobs with one id (upper and lower case count as the same) only the first is used. |
 | `name` | `Option<String>` | `None` | Display name (falls back to the id). |
-| `agent` | `Option<String>` | `None` | Agent to run (falls back to `defaultAgent`). |
+| `agent` | `Option<String>` | `None` | Agent to run (falls back to `defaultAgent`). The config of the job's folder counts, if it has one. |
 | `prompt` | `String` | `""` | Prompt template; `{{payload}}` is replaced with the trigger payload. |
 | `trigger` | `AutomationTriggerKind` | required | `{ "kind": "webhook" }` or `{ "kind": "schedule", "schedule": "every 2m" }`. |
-| `backend` | `Option<String>` | `None` (`local`) | Execution backend the run is confined to (FR-033). |
+| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Its sub-agents work where the job works. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
+| `directory` | `Option<PathBuf>` | `None` | Folder the job runs in: an absolute path, or `~/...` for one in your home folder. Default: the folder the app or server was started in for a scheduled run; the focused project, the shell's folder or the server's project for a run started by hand or by a webhook. |
 | `dispatch` | `Vec<DispatchTarget>` | `[]` | Third-party notifications on run completion. |
-| `enabled` | `bool` | `true` | Whether the automation is active. |
+| `enabled` | `bool` | `true` | `false` switches this job off. |
 | `webhook_secret_env` | `Option<String>` | `None` | Env var holding this automation's webhook secret. `POST /auto/<id>` needs `Authorization: Bearer <secret>` or `X-Hub-Signature-256: sha256=<HMAC-SHA256 of the body>`; without a secret every webhook is refused. |
 
 Each dispatch target: `kind` (`slack`/`github`/`linear`/`notion`/`webhook`),
@@ -1817,7 +1825,21 @@ optional `url`, optional `token_env` (the environment variable holding the
 bearer token - the value is never stored, FR-035), and optional `target` (a
 channel, repository, or database id). A target with no `url` is inert.
 
-See `docs/howtos/slashcommands/automation.md` for the surfaces.
+What to expect from a job:
+
+- A repeating job without `directory` runs once in each folder an app or server was
+  started in. Set `directory` to have it run once.
+- Its next time is stored in the database and survives a restart. A time that
+  passed while nothing was open is made up for by one run at the next start.
+- A run obeys the time limit of background agents
+  (`experimental.background_agent_timeout`).
+- The app applies a change to this block at its next check. A running `cdmn serve`
+  keeps the config it started with, so restart it after changing a job.
+- A one-time job (`at ...`) runs once overall. To run it again, change its schedule
+  text; adding it again with the same text does nothing.
+
+See [the `/automation` page](slashcommands/automation.md) for the commands, the
+outcomes of a run and what happens when a job is switched off.
 
 ---
 

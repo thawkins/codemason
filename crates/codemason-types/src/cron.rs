@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use chrono::{DateTime, FixedOffset, Offset, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDateTime, Offset, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Seconds per minute.
@@ -859,9 +859,10 @@ fn parse_timestamp(s: &str) -> Result<DateTime<Utc>, ScheduleParseError> {
 /// - `5am`, `5pm tomorrow` - optional `today` / `tomorrow` suffix
 ///
 /// When no day is specified, the next upcoming occurrence is used: if the
-/// time today has not yet passed, today is used; otherwise tomorrow.
+/// time today has not yet passed, today is used; otherwise tomorrow. See
+/// [`resolve_wall_clock`] for a time at which the clocks change.
 fn parse_natural_time(s: &str) -> Result<DateTime<Utc>, ()> {
-    use chrono::{Local, NaiveTime, TimeZone};
+    use chrono::{Local, NaiveTime};
 
     let lower = s.trim().to_lowercase();
 
@@ -960,11 +961,34 @@ fn parse_natural_time(s: &str) -> Result<DateTime<Utc>, ()> {
     let target_naive =
         target_date.and_time(NaiveTime::from_hms_opt(hour24, minute, second).ok_or(())?);
 
-    Ok(Local
-        .from_local_datetime(&target_naive)
-        .single()
-        .ok_or(())?
-        .with_timezone(&Utc))
+    resolve_wall_clock(&Local, target_naive).ok_or(())
+}
+
+/// The moment a clock in `zone` shows `wall_clock`, also when the clocks change.
+///
+/// Where the clocks are set back and show it twice, the earlier moment counts.
+/// Where they are set forward and skip it, it is the moment they show the time
+/// one hour later. Returns `None` if they skip that as well.
+#[doc(hidden)]
+#[must_use]
+pub fn resolve_wall_clock<Tz: TimeZone>(
+    zone: &Tz,
+    wall_clock: NaiveDateTime,
+) -> Option<DateTime<Utc>> {
+    let shown_at = |time: NaiveDateTime| {
+        // `Local` does not put the earlier moment first, and it also calls the
+        // end of the repeated hour ambiguous, which the clocks show only once.
+        // So each candidate is checked against what the clocks show then.
+        let found = zone.from_local_datetime(&time);
+        [found.clone().earliest(), found.latest()]
+            .into_iter()
+            .flatten()
+            .map(|at| at.with_timezone(&Utc))
+            .filter(|at| at.with_timezone(zone).naive_local() == time)
+            .min()
+    };
+    shown_at(wall_clock)
+        .or_else(|| shown_at(wall_clock.checked_add_signed(chrono::Duration::hours(1))?))
 }
 
 /// Upper bound on how far [`advance_to_future`] will skip ahead in one step.

@@ -5,6 +5,7 @@
 #[path = "support_material.rs"]
 mod support_material;
 
+use codemason_gui::material::select::select;
 use codemason_gui::material::text_field::{
     DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_bound_field, outlined_dense_field,
     outlined_editable_value, outlined_revealable_secret_field_with_id, outlined_text_area,
@@ -1109,5 +1110,83 @@ fn test_material_text_field_text_is_level_with_its_box() {
     ];
     for (kind, offset) in offsets {
         assert!(offset.abs() <= 0.75, "{kind}: {offsets:?}");
+    }
+}
+
+/// How opaque `shape` is drawn at `at`, from 0 to 255, on a screen with `scale`
+/// pixels to a point. The shape is made into triangles as the window does it.
+fn opacity_at(ctx: &egui::Context, shape: &egui::Shape, at: egui::Pos2, scale: f32) -> f32 {
+    let clipped = egui::epaint::ClippedShape::new(egui::Rect::EVERYTHING, shape.clone());
+    let mut most = 0.0_f32;
+    for primitive in ctx.tessellate(vec![clipped], scale) {
+        let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive else {
+            continue;
+        };
+        for corners in mesh.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[corners[i] as usize]);
+            let area = (b.pos - a.pos).rot90().dot(c.pos - a.pos);
+            let of_b = (at - a.pos).rot90().dot(c.pos - a.pos) / area;
+            let of_c = (b.pos - a.pos).rot90().dot(at - a.pos) / area;
+            let of_a = 1.0 - of_b - of_c;
+            if of_a >= 0.0 && of_b >= 0.0 && of_c >= 0.0 {
+                let alpha = |corner: egui::epaint::Vertex| f32::from(corner.color.a());
+                let parts = [of_a * alpha(a), of_b * alpha(b), of_c * alpha(c)];
+                most = most.max(parts.iter().sum());
+            }
+        }
+    }
+    most
+}
+
+/// The label sits in a gap of the outline. At a zoom such as 150 % the outline
+/// covers part of one more row of pixels, which must not run through the label.
+#[test]
+fn test_material_text_field_outline_never_crosses_the_label() {
+    let palette = support_material::palette();
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5] {
+        for offset in [0.0, 0.3, 0.5, 0.8] {
+            let mut harness = support_material::builder()
+                .with_size(egui::vec2(400.0, 200.0))
+                .with_pixels_per_point(scale)
+                .build_ui(move |ui| {
+                    ui.add_space(20.0 + offset);
+                    let mut text = "notes".to_string();
+                    outlined_text_field(ui, &palette, "Session name", &mut text, None, false);
+                    ui.add_space(20.0);
+                    let id = egui::Id::unique("fruit");
+                    select(ui, &palette, id, "Fruit", &["Apple"], &mut 0);
+                });
+            harness.run();
+            let background = harness.ctx.global_style().visuals.panel_fill;
+            let shapes = harness.output().shapes.iter().map(|it| &it.shape);
+            let rects = shapes.filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) => Some((shape, rect)),
+                _ => None,
+            });
+            let (outlines, others): (Vec<_>, Vec<_>) =
+                rects.partition(|(_, it)| it.stroke.width > 0.0 && it.rect.height() > 40.0);
+            let is_gap = |it: &egui::epaint::RectShape| {
+                it.fill == background && it.rect.height() < 10.0 && it.rect.width() < 200.0
+            };
+            let gaps: Vec<_> = others.into_iter().filter(|(_, it)| is_gap(it)).collect();
+            assert_eq!(
+                (outlines.len(), gaps.len()),
+                (2, 2),
+                "one of each per field"
+            );
+            for ((outline, field), (gap, strip)) in outlines.into_iter().zip(gaps) {
+                let first = ((field.rect.top() - 5.0) * scale).floor();
+                for row in 0..20_u8 {
+                    let y = (first + f32::from(row) + 0.5) / scale;
+                    let at = egui::pos2(strip.rect.center().x, y);
+                    let is_drawn = opacity_at(&harness.ctx, outline, at, scale) >= 1.0;
+                    let hidden = opacity_at(&harness.ctx, gap, at, scale);
+                    assert!(
+                        !is_drawn || hidden > 254.0,
+                        "scale {scale}, offset {offset}: the outline shows at {y}, hidden {hidden}"
+                    );
+                }
+            }
+        }
     }
 }

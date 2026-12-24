@@ -2328,7 +2328,7 @@ impl App {
         forge: Option<codemason_agent::project::RemoteKind>,
         filter: Option<&str>,
     ) -> Option<(String, crate::tool_list_view::ToolTableView)> {
-        let registry = &self.session_processor.tool_registry;
+        let registry = &self.session_processor.tool_registry_for(&self.cwd_path);
         let defs = registry.definitions();
         if defs.is_empty() {
             let empty = crate::tool_list_view::ToolTableView::default();

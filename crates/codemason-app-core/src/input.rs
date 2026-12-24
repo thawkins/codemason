@@ -1124,7 +1124,8 @@ fn slash_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
             app.set_cursor_char_index_clamped(app.input_len_chars());
             None
         }
-        Key::Char(c) => {
+        // As in `prompt_key`, an unbound chord types nothing.
+        Key::Char(c) if key.mods.types_text() => {
             app.insert_char_at_cursor(c);
             None
         }
@@ -1223,7 +1224,8 @@ fn file_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         Key::Home => Some(InputAction::MoveCursorHome),
         Key::End => Some(InputAction::MoveCursorEnd),
         Key::Delete => Some(InputAction::Delete),
-        Key::Char(c) => {
+        // As in `prompt_key`, an unbound chord types nothing.
+        Key::Char(c) if key.mods.types_text() => {
             app.insert_char_at_cursor(c);
             None
         }
@@ -1448,14 +1450,11 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         // into the input buffer (FR-022, FR-031). ALT was otherwise unbound for
         // `q`, so no other key behaviour changes (NFR-009).
         Key::Char('q') if key.mods.contains(Modifiers::ALT) => Some(InputAction::OpenQueueMenu),
-        // An Alt+character the arms above do not bind (e.g. Alt+Z) is
-        // ignored, never typed into the input buffer (NFR-002). Ctrl+Alt is
-        // left alone, since some terminals report AltGr characters that way.
-        Key::Char(_)
-            if key.mods.contains(Modifiers::ALT) && !key.mods.contains(Modifiers::CTRL) =>
-        {
-            None
-        }
+        // An Alt+character, Ctrl+character or Cmd+character the arms above do
+        // not bind (e.g. Alt+Z, Ctrl+Z) is ignored, never typed into the input
+        // buffer (NFR-002). Ctrl+Alt is left alone, since some terminals report
+        // AltGr characters that way.
+        Key::Char(_) if !key.mods.types_text() => None,
         Key::Char(c) => {
             if app.is_input_locked() {
                 app.status = "busy - wait for the current turn to finish".to_string();
@@ -1526,6 +1525,70 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
             Some(InputAction::CancelAgent)
         }
         _ => None,
+    }
+}
+
+impl App {
+    /// Whether [`App::handle_key`] would change the prompt or its attachments
+    /// for `key`, when nothing else has the keyboard.
+    ///
+    /// A frontend asks this for a pane that has the keyboard to itself, so that
+    /// the draft is not changed unseen. It says what `prompt_key` does; a test
+    /// presses every key to keep the two in step.
+    ///
+    /// # Arguments
+    /// * `key` - the key press.
+    ///
+    /// # Returns
+    /// `true` for a key that types, deletes, cuts, pastes, attaches, sends or
+    /// brings back an earlier message. Moving the caret changes nothing.
+    #[must_use]
+    pub fn key_edits_prompt(&self, key: KeyInput) -> bool {
+        let Modifiers {
+            ctrl, alt, shift, ..
+        } = key.mods;
+        match key.key {
+            Key::Enter | Key::Backspace | Key::Delete => true,
+            // The history of messages.
+            Key::Up | Key::Down => !ctrl && !alt && !shift,
+            // An image becomes an attachment, a text is pasted.
+            Key::Char('v') if ctrl || alt => true,
+            // It cancels a running turn, and cuts without one.
+            Key::Char('x') if ctrl => !self.session.is_processing,
+            // Selecting, moving, copying, quitting and a new session, which has
+            // a prompt of its own.
+            Key::Char('a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'n') if ctrl => false,
+            // Deleting a word, to the end of the line, or the line.
+            Key::Char('w' | 'k' | 'u') if ctrl => true,
+            Key::Char(_) => key.mods.types_text(),
+            Key::Esc
+            | Key::Tab
+            | Key::BackTab
+            | Key::Left
+            | Key::Right
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::F(_)
+            | Key::Other => false,
+        }
+    }
+
+    /// [`App::key_edits_prompt`] for the action `id` of the catalog.
+    ///
+    /// # Arguments
+    /// * `id` - the action's id, e.g. `attach.image`.
+    ///
+    /// # Returns
+    /// `true` when the action changes the prompt or its attachments.
+    #[must_use]
+    pub fn action_edits_prompt(&self, id: &str) -> bool {
+        // The frontend runs this one, without a key.
+        id == "prompt.editor"
+            || crate::shortcuts::action(id)
+                .and_then(|action| action.key)
+                .is_some_and(|key| self.key_edits_prompt(key))
     }
 }
 

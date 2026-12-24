@@ -573,7 +573,7 @@ impl App {
         std::sync::Arc<Vec<codemason_types::llm::ToolDefinition>>,
         Option<codemason_agent::tool::lazy_load::AdoptedSet>,
     ) {
-        let registry = &self.session_processor.tool_registry;
+        let registry = &self.session_processor.tool_registry_for(&self.cwd_path);
         // `display_adopted_set` also answers for a session that has not sent a
         // request yet (no stored epoch), so the Context panel's sent/deferred
         // split matches what the first request will advertise in lazy mode.
@@ -689,7 +689,7 @@ impl App {
     /// per-item breakdown.
     fn live_context_partitions(&self) -> LiveContextPartitions {
         let echo_reasoning = self.reasoning_is_sent();
-        let registry = &self.session_processor.tool_registry;
+        let registry = &self.session_processor.tool_registry_for(&self.cwd_path);
         let (defs, adopted) = self.advertised_tool_definitions();
         // The tool lists show every tool the session can advertise: the ones the
         // next request sends (sent/pinned/loaded) marked `Some(true)` and the
@@ -1805,14 +1805,34 @@ impl App {
         );
         self.event_bus
             .publish(codemason_agent::event::Event::PermissionReplied {
-                session_id: req.session_id,
+                session_id: req.session_id.clone(),
                 request_id: req.id,
                 allowed,
                 decision,
             });
         self.note_permission_front();
         if self.session.permission_queue.is_empty() {
+            self.status_after_permissions(self.is_current_session(&req.session_id));
+        }
+    }
+
+    /// Say on the status line what this session does once no permission
+    /// request is left.
+    ///
+    /// A workflow step or a background sub-agent can ask here while the
+    /// session is idle. No turn of the session ends after such an answer, so
+    /// `processing` would stay for good.
+    ///
+    /// # Arguments
+    ///
+    /// * `goes_on` - whether the session itself asked, and now works on.
+    pub(super) fn status_after_permissions(&mut self, goes_on: bool) {
+        if goes_on {
             self.set_status_working("processing");
+        } else {
+            // A progress line, which a turn or compaction replaces.
+            self.status = "ready".to_string();
+            self.refresh_progress_status();
         }
     }
 
@@ -1886,6 +1906,9 @@ impl App {
             // key while it asks, so no character may reach the input buffer
             // behind it.
             || self.quit_confirm_open
+            // A question of the workflow editor is a dialog too, also while its
+            // answer is carried out.
+            || self.workflow_question().is_some()
             // The queue-entry panel (ALT-Q `Show` row) is a modal overlay too:
             // every key is routed to it, so no character may reach the input
             // buffer while it is open.
@@ -4753,7 +4776,8 @@ impl App {
             "status" => Some("[clear]".to_string()),
             "drift" => Some("[on|off|label <value>|export <path>|help]".to_string()),
             "workflow" => Some(
-                "[list|show <name>|validate <name>|run <name> [key=value ...]|runs|status [run]|\
+                "[list|show <name>|validate <name>|run <name> [key=value ...]|\
+                 edit [name]|new <name>|runs|status [run]|view [run]|\
                  approve <run> [step] [note]|reject <run> [step] [note]|cancel <run>|resume <run>|help]"
                     .to_string(),
             ),
@@ -5886,8 +5910,13 @@ impl App {
         // consumers (`cwd_path`, e.g. the research manager root) follow the
         // resumed session's directory.
         if !session.directory.is_empty() {
-            self.cwd_path = Self::expand_home_path(std::path::Path::new(&session.directory));
+            let directory = Self::expand_home_path(std::path::Path::new(&session.directory));
+            let moved = directory != self.cwd_path;
+            self.cwd_path = directory;
             self.cwd = Self::collapse_home_path(&self.cwd_path);
+            if moved {
+                self.follow_plugin_directory();
+            }
         }
         self.session.directory = self.cwd_path.clone();
 
@@ -6602,6 +6631,15 @@ impl App {
             }
             "picker.session" => {
                 self.open_palette_scoped(PaletteScope::Session);
+                true
+            }
+            "workflow.edit" => {
+                self.open_workflow_editor();
+                true
+            }
+            "workflow.view" => {
+                self.open_workflow_pane(None);
+                self.workflow_pane.asked_for = true;
                 true
             }
             "model.cycle_recent" => {

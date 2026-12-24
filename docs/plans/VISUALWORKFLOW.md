@@ -3,7 +3,12 @@
 Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 `/workflow` and `cdmn workflow`) is built on branch `claude/visual-workflow-management-17747f`
 and documented in SPEC.md section 19H; a run with a real model completed on
-2026-12-22. Phases 2 to 5 are planned in section 6 and not started.
+2026-12-22. Phase 2 (live view) was merged on 2026-12-23 (pull request 319) and is
+documented in SPEC.md section 19H.7. Phase 3 is split into two pull requests: the
+editor is built on branch `claude/workflow-editor`, not merged, and documented in
+SPEC.md section 19H.8; the dry run and drafting by an agent are not started. A look at
+phases 2 and 3 in a real window is still to be done. Phases 4 and 5 are planned in
+section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -260,9 +265,9 @@ and treat its published performance figures as unverified.
 
 | Phase | Delivers | Done when | Status |
 | --- | --- | --- | --- |
-| 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built 2026-12-22, not merged |
-| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Not started |
-| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Not started |
+| 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
+| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built and merged 2026-12-23; look in a real window still to be done |
+| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | First part (editor) built 2026-12-24, not merged; second part (dry run, drafting by an agent) not started |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
 
@@ -281,15 +286,36 @@ User documentation: SPEC.md section 19H and QUICKSTART.md.
 
 A real-model run on 2026-12-22 stopped at the approval with exit code 3, and
 approving it from a new process completed it. In that run the reviewing agent gave
-no verdict, so the check was `uncertain`. The cause is not known; look at it before
-phase 2, because a check that is often uncertain makes a poor demonstration.
+no verdict, so the check was `uncertain`. On 2026-12-23, 8 of 8 real checks were read
+correctly, so that result was not reproduced. They led to a fault in the code: when the
+agent did not give its verdict in `agent_complete`, all the text of its run was
+joined, so a sentence before a tool call spoiled a correct verdict after it. A check
+now reads only the text after the agent's last tool call. This is a likely cause of
+the original `uncertain`, not a proven one.
 
 Known problems are filed as GitHub issues
 [299](https://github.com/thawkins/codemason/issues/299),
 [307](https://github.com/thawkins/codemason/issues/307) and
 [308](https://github.com/thawkins/codemason/issues/308).
 
-### 6.2 Phase 2: live view
+### 6.2 Phase 2: live view (built)
+
+Design: [2026-12-22-workflow-live-view-design.md](../superpowers/specs/2026-12-22-workflow-live-view-design.md).
+User documentation: SPEC.md section 19H.7 and QUICKSTART.md.
+
+On 2026-12-23 the application was driven in the window test harness with real
+storage, a real runner and a real model, in 6 runs: running, failed, repeated and
+waiting steps, a decision from the pane, a run of another process, a run of another
+folder, and interrupt and resume. That harness has no real window, so window
+focus, a real mouse or trackpad and dragging the pane are still to be looked at.
+
+Known limits: in a graph of about seven columns `Fit` makes the text on the cards
+very small, and unreadable in a narrow pane; zoom in or use the step list. The run
+picker does not say which folder a run belongs to.
+
+Both problems under "Fix first" are fixed.
+
+What was planned:
 
 **Goal:** see a run as a graph while it happens, without being able to change the
 file.
@@ -329,7 +355,20 @@ events; a run owned by another process; `egui_kittest` tests of the pane by keyb
 
 **Not included:** any change to a workflow file.
 
-### 6.3 Phase 3: editor
+### 6.3 Phase 3: editor (first part built, not merged)
+
+Design: [2026-12-23-workflow-editor-design.md](../superpowers/specs/2026-12-23-workflow-editor-design.md).
+User documentation: SPEC.md section 19H.8 and QUICKSTART.md.
+
+The phase is split into two pull requests. The first has points 1 to 7 below and is
+built. The second has points 8 (dry run) and 9 (drafting by an agent) and is not
+started. Both problems under "Fix first" are fixed.
+
+The editor was driven in the window test harness, by mouse and by keyboard only, with
+real files and a real runner but without a model. That harness has no real window, so
+window focus and a real mouse or trackpad are still to be looked at.
+
+What was planned:
 
 **Goal:** make and change a workflow without writing JSON, while keeping the file
 readable in review.

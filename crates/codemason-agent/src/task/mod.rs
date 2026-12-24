@@ -25,13 +25,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use chrono::{DateTime, Utc};
+use codemason_config::Config;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentMode, ModelRef};
 use crate::event::{Event, EventBus, FinishReason};
 use crate::message::{Message, MessagePart, ToolCallStatus};
-use crate::session::processor::SessionProcessor;
+use crate::session::processor::{DEFAULT_MAX_STEPS, SessionProcessor};
 
 /// Persist a completed sub-agent's FULL untruncated output to
 /// `log/subagents/<task-id>.md` under `working_dir` (the durable recovery
@@ -395,6 +396,10 @@ impl std::fmt::Display for ReportStatus {
     }
 }
 
+/// Starts the parent id under which the job engine registers the agent of a
+/// run (see [`crate::scheduled`]). The id of a session never starts with it.
+pub(crate) const JOB_RUN_PARENT_PREFIX: &str = "scheduled-";
+
 /// Returns `true` when `entry` occupies one slot of the background
 /// concurrency limit (FR-011, FR-030).
 ///
@@ -407,9 +412,14 @@ impl std::fmt::Display for ReportStatus {
 /// suspended task keeps its wall-clock budget and can resume at any time, so
 /// letting it free a slot would let a later resume push occupancy silently over
 /// the limit.
+///
+/// The agent of a job run occupies none: the limit bounds what a model may
+/// start, and a job is the user's own instruction. The sub-agents that such a
+/// run starts have its session as their parent and do occupy one.
 fn occupies_limit(entry: &TaskEntry) -> bool {
     entry.background
         && !entry.detached
+        && !entry.parent_session_id.starts_with(JOB_RUN_PARENT_PREFIX)
         && matches!(entry.status, TaskStatus::Running | TaskStatus::Suspended)
 }
 
@@ -538,6 +548,9 @@ pub struct TaskResult {
     pub entry: TaskEntry,
     /// Full response text from the sub-agent.
     pub response: String,
+    /// What the sub-agent said last: its completion summary, or else only the
+    /// text after its last tool call. Empty when there is neither.
+    pub final_text: String,
 }
 
 /// Manages sub-agent task lifecycle, tracking, and background execution.
@@ -771,6 +784,96 @@ impl Drop for SessionReservation {
     }
 }
 
+/// Settles the task of a foreground sub-agent whose caller never gets to do it:
+/// the future of [`AgentManager::spawn_sync_with_allowed_tools`] was dropped or
+/// panicked. Without this the task would read as running for the rest of the
+/// process.
+///
+/// The agent's turn is part of that future, and its tool calls are aborted with
+/// it, so nothing of the agent itself runs on. The cancel flag is set for work
+/// that only looks at the flag.
+struct ForegroundGuard<'a> {
+    manager: &'a AgentManager,
+    parent_session_id: &'a str,
+    task_id: &'a str,
+    child_session_id: &'a str,
+    start: Instant,
+    /// Whether the task still has to be settled here.
+    armed: bool,
+}
+
+impl ForegroundGuard<'_> {
+    /// Leave the task alone: its caller has settled it and reports its end.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ForegroundGuard<'_> {
+    /// Must neither block nor panic: it can run while the thread unwinds.
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let manager = self.manager;
+        if let Some((_, flag)) = manager.cancel_flags.remove(self.task_id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let panicked = std::thread::panicking();
+        let status = if panicked {
+            TaskStatus::Failed
+        } else {
+            TaskStatus::Cancelled
+        };
+        // A task that a forced kill already ended keeps that end, which was
+        // published then. An entry that is gone was not reported by anyone.
+        let mut already_ended = false;
+        if let Some(mut entry) = manager.tasks.get_mut(self.task_id) {
+            already_ended = entry.status.is_terminal();
+            if !already_ended {
+                entry.status = status.clone();
+                entry.completed_at = Some(Utc::now());
+                if panicked {
+                    entry.error = Some(Arc::from(AGENT_PANICKED));
+                }
+            }
+            // No caller is left to report to; the next drain reaps the entry.
+            entry.reported = true;
+        }
+        manager
+            .has_pending_background
+            .store(true, Ordering::Relaxed);
+        manager.suspend_flags.remove(self.child_session_id);
+        manager.inboxes.remove(self.child_session_id);
+        if already_ended {
+            return;
+        }
+        let session_id = self.parent_session_id.to_string();
+        let task_id = self.task_id.to_string();
+        manager.event_bus.publish(if panicked {
+            Event::SubagentComplete {
+                session_id,
+                task_id,
+                child_session_id: self.child_session_id.to_string(),
+                summary: format!("Error: {AGENT_PANICKED}"),
+                success: false,
+                duration_ms: self.start.elapsed().as_millis() as u64,
+                finish_reason: "error".to_string(),
+                status: status.as_str().to_string(),
+                output_file: None,
+            }
+        } else {
+            Event::SubagentCancelled {
+                session_id,
+                task_id,
+            }
+        });
+    }
+}
+
+/// The error of a foreground sub-agent that ended in a panic.
+const AGENT_PANICKED: &str = "the sub-agent stopped because of an internal error (panic)";
+
 impl AgentManager {
     /// Creates a new task manager.
     pub fn new(
@@ -842,6 +945,9 @@ impl AgentManager {
     /// [`Event::SubagentStart`]: two spawns of one parent can publish events
     /// that differ only in their ids, and an error carries no entry.
     ///
+    /// Dropping the future stops the agent and records it as cancelled; a panic
+    /// in it records the agent as failed.
+    ///
     /// Used by the pull-request review to keep its request small enough for
     /// models with a limited context window: the reviewing agent still runs as
     /// the built-in `general` agent, but only the review-relevant tool surface
@@ -870,8 +976,13 @@ impl AgentManager {
         let child_sid = child_session.id.clone();
 
         // Register task entry
-        let model =
-            self.resolve_subagent_model(agent_name, model_override, working_dir, "sub-agent");
+        let model = self.resolve_subagent_model(
+            agent_name,
+            model_override,
+            working_dir,
+            &self.processor.load_config_cached(),
+            "sub-agent",
+        );
         let entry = build_task_entry(
             &task_id,
             parent_session_id,
@@ -884,6 +995,15 @@ impl AgentManager {
             model,
         );
         self.tasks.insert(task_id.clone(), entry);
+        // Declared before the run, so that a drop stops the agent first.
+        let mut guard = ForegroundGuard {
+            manager: self,
+            parent_session_id,
+            task_id: &task_id,
+            child_session_id: &child_sid,
+            start,
+            armed: true,
+        };
         // P-11: a spawn_sync task is never injected by `drain_completed` (it
         // is not background - its result is returned inline). It is marked
         // `reported` when it finishes and the pending flag is armed then, so
@@ -947,7 +1067,9 @@ impl AgentManager {
 
         // Update task entry and publish completion
         match result {
-            Ok(response) => {
+            Ok(message) => {
+                let response = subagent_deliverable_text(&message);
+                let final_text = subagent_final_text(&message);
                 let summary = truncate_str(&response, 2000).into_owned();
                 // The loop returns `Ok` for a cancelled turn too; the recorded
                 // terminal reason is what tells a cancel from a real finish.
@@ -972,6 +1094,7 @@ impl AgentManager {
                     entry.reported = true;
                     entry.value().clone()
                 };
+                guard.disarm();
                 self.has_pending_background.store(true, Ordering::Relaxed);
                 self.cancel_flags.remove(&task_id);
                 self.suspend_flags.remove(&child_sid);
@@ -1001,6 +1124,7 @@ impl AgentManager {
                 Ok(TaskResult {
                     entry: snapshot,
                     response,
+                    final_text,
                 })
             }
             Err(e) => {
@@ -1022,6 +1146,7 @@ impl AgentManager {
                         entry.reported = true;
                     }
                 }
+                guard.disarm();
                 self.has_pending_background.store(true, Ordering::Relaxed);
                 self.cancel_flags.remove(&task_id);
                 self.suspend_flags.remove(&child_sid);
@@ -1029,7 +1154,7 @@ impl AgentManager {
                 self.event_bus.publish(Event::SubagentComplete {
                     session_id: parent_session_id.to_string(),
                     task_id: task_id.clone(),
-                    child_session_id: child_sid,
+                    child_session_id: child_sid.clone(),
                     summary: format!("Error: {error_msg}"),
                     success: false,
                     duration_ms,
@@ -1077,6 +1202,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
+            self.processor.load_config_cached(),
             |_| std::future::ready(Ok(())),
         )
         .await
@@ -1120,6 +1246,7 @@ impl AgentManager {
             false,
             time_bound_secs,
             None,
+            self.processor.load_config_cached(),
             setup,
         )
         .await
@@ -1151,15 +1278,17 @@ impl AgentManager {
             true,
             time_bound_secs,
             None,
+            self.processor.load_config_cached(),
             |_| std::future::ready(Ok(())),
         )
         .await
     }
 
     /// Runs one background turn in a session that already exists and has no
-    /// parent, so a run started by the cron scheduler is a session of its own
-    /// (one the user can open) instead of an invisible child of a session that
-    /// does not exist.
+    /// parent, so a run of a scheduled job (cron or automation) is a session of
+    /// its own (one the user can open) instead of an invisible child of a
+    /// session that does not exist. The job may live in another project, so the
+    /// agent and model are resolved from the config of `working_dir`.
     ///
     /// No session is created: the reservation's session is the caller's own,
     /// created with [`codemason_storage::SessionKind::Cron`], and the caller
@@ -1196,6 +1325,7 @@ impl AgentManager {
                 false,
                 None,
                 Some(session_id),
+                self.processor.load_config_for(working_dir),
                 |_| std::future::ready(Ok(())),
             )
             .await;
@@ -1317,6 +1447,7 @@ impl AgentManager {
                 true,
                 None,
                 Some(child_session_id.to_string()),
+                self.processor.load_config_cached(),
                 |_| std::future::ready(Ok(())),
             )
             .await?;
@@ -1338,6 +1469,7 @@ impl AgentManager {
         detached: bool,
         time_bound_secs: Option<u64>,
         existing_child: Option<String>,
+        config: Arc<Config>,
         setup: F,
     ) -> anyhow::Result<TaskEntry>
     where
@@ -1421,6 +1553,7 @@ impl AgentManager {
             agent_name,
             model_override,
             working_dir,
+            &config,
             "background agent",
         );
         let entry = build_task_entry(
@@ -1499,7 +1632,7 @@ impl AgentManager {
             let role = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::agent::resolve_agent_with_customs_and_model(
                     &agent,
-                    &processor.load_config_cached(),
+                    &config,
                     &working_dir_buf,
                     &processor.provider_registry,
                 )
@@ -1507,7 +1640,6 @@ impl AgentManager {
             }))
             .unwrap_or(crate::agent::AgentRole::Standard);
             let inner = tokio::spawn(async move {
-                let config = processor_inner.load_config_cached();
                 let mut agent_info = match crate::agent::resolve_agent_with_customs_and_model(
                     &agent,
                     &config,
@@ -2382,6 +2514,7 @@ impl AgentManager {
         agent_name: &str,
         model_override: Option<&str>,
         working_dir: &std::path::Path,
+        config: &Config,
         log_kind: &str,
     ) -> Option<String> {
         // Resolution queries the provider registry (a provider's
@@ -2389,10 +2522,9 @@ impl AgentManager {
         // the spawn caller down with it: the run itself resolves inside its
         // spawned task, where the panic surfaces as a task failure.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let config = self.processor.load_config_cached();
             let resolved = crate::agent::resolve_agent_with_customs_and_model(
                 agent_name,
-                &config,
+                config,
                 working_dir,
                 &self.processor.provider_registry,
             )
@@ -2418,7 +2550,7 @@ impl AgentManager {
         cancel_flag: Arc<AtomicBool>,
         working_dir: &std::path::Path,
         allowed_tools: Option<&[&str]>,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Message> {
         let config = self.processor.load_config_cached();
         let agent = crate::agent::resolve_agent_with_customs_and_model(
             agent_name,
@@ -2434,12 +2566,9 @@ impl AgentManager {
 
         apply_model_override(&mut agent, model_override, &self.processor, "sub-agent");
 
-        let response_msg = self
-            .processor
+        self.processor
             .process_message(child_session_id, task_prompt, &agent, cancel_flag)
-            .await?;
-
-        Ok(subagent_deliverable_text(&response_msg))
+            .await
     }
 
     /// Test-only helper: open an inbox for `child_session_id` as a running
@@ -2477,7 +2606,38 @@ impl AgentManager {
 /// ordinary assistant text for agents that answered directly without calling
 /// the completion tool.
 fn subagent_deliverable_text(message: &Message) -> String {
-    let summary = message.parts.iter().rev().find_map(|part| match part {
+    completion_summary(message).map_or_else(|| message.text_content(), str::to_string)
+}
+
+/// What a sub-agent said last: its completion summary, or else only the text
+/// after its last tool call.
+///
+/// The message holds every step of the run in order, and each step's text
+/// comes before its tool calls. Text before the last call was therefore written
+/// without that call's result.
+fn subagent_final_text(message: &Message) -> String {
+    if let Some(summary) = completion_summary(message) {
+        return summary.to_string();
+    }
+    let after_last_call = message
+        .parts
+        .iter()
+        .rposition(|part| matches!(part, MessagePart::ToolCall { .. }))
+        .map_or(0, |last_call| last_call + 1);
+    message.parts[after_last_call..]
+        .iter()
+        .filter_map(|part| match part {
+            MessagePart::Text { text } => Some(text.as_str()),
+            MessagePart::ToolCall { .. }
+            | MessagePart::Reasoning { .. }
+            | MessagePart::Image(_) => None,
+        })
+        .collect()
+}
+
+/// The non-empty summary of a completed `agent_complete` call.
+fn completion_summary(message: &Message) -> Option<&str> {
+    message.parts.iter().rev().find_map(|part| match part {
         MessagePart::ToolCall { tool, state, .. }
             if tool == "agent_complete" && state.status == ToolCallStatus::Completed =>
         {
@@ -2489,8 +2649,7 @@ fn subagent_deliverable_text(message: &Message) -> String {
                 .filter(|summary| !summary.is_empty())
         }
         _ => None,
-    });
-    summary.map_or_else(|| message.text_content(), str::to_string)
+    })
 }
 
 /// Parse a `provider/model` or `provider:model` string into a [`ModelRef`].
@@ -2542,6 +2701,57 @@ fn apply_model_override(
                 );
                 agent.model = Some(model_ref);
             }
+        }
+    }
+}
+
+/// The steps a run of `agent` in `working_dir` may take under `config`,
+/// resolved as the run does it.
+pub(crate) fn agent_max_steps(
+    processor: &SessionProcessor,
+    config: &Config,
+    agent: &str,
+    working_dir: &std::path::Path,
+) -> u32 {
+    crate::agent::resolve_agent_with_customs_and_model(
+        agent,
+        config,
+        working_dir,
+        &processor.provider_registry,
+    )
+    // INTENTIONAL: the run itself resolves the agent next and reports the error.
+    .ok()
+    .and_then(|agent| agent.max_steps)
+    .unwrap_or(DEFAULT_MAX_STEPS)
+}
+
+/// Why the reply of a finished agent cannot be used, or `None` when it can:
+/// a sub-agent also returns `Ok` when it was cancelled, cut off or stopped by
+/// its limit of `max_steps`.
+pub(crate) fn incomplete_reply(
+    processor: &SessionProcessor,
+    entry: &TaskEntry,
+    max_steps: u32,
+) -> Option<String> {
+    if entry.status != TaskStatus::Completed {
+        return Some(format!("the agent was {}", entry.status));
+    }
+    // The finish reason does not show the limit: it stays that of the last
+    // step taken. The loop counts a step before it checks the limit, so only
+    // a run stopped there has counted more steps than it may take. The shared
+    // loop can drop a plain-text reply given on the last allowed step, which
+    // then reads as failed here: the safe direction.
+    if processor.event_bus.current_step(&entry.child_session_id) > u64::from(max_steps) {
+        return Some(format!("the agent reached its limit of {max_steps} steps"));
+    }
+    let Some(reason) = processor.last_message_end_reason(&entry.child_session_id) else {
+        return Some("the agent stopped without finishing its reply".to_string());
+    };
+    let label = crate::session::finish_reason_label(&reason);
+    match ReportStatus::from_finish_reason_label(label) {
+        ReportStatus::Complete => None,
+        ReportStatus::Continued | ReportStatus::Truncated => {
+            Some(format!("the agent's reply was cut off ({label})"))
         }
     }
 }

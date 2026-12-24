@@ -523,9 +523,10 @@ pub enum Focus {
     /// the App and stays in the input for egui.
     Elsewhere,
     /// Another widget than the prompt has the keyboard and no modal is open:
-    /// a text field, or one of an inline question widget's controls (spec
-    /// `userquestion` FR-023). It keeps its typing and editing keys, and
-    /// Ctrl+C/Ctrl+X while a text field has a selection, as the prompt does;
+    /// a text field, one of an inline question widget's controls (spec
+    /// `userquestion` FR-023), or a divider between two panes. It keeps its
+    /// typing and editing keys, and Ctrl+C/Ctrl+X while a text field has a
+    /// selection, as the prompt does;
     /// Esc, function keys, PageUp/PageDown, the TUI Alt chords and
     /// Ctrl+C/Ctrl+X without a selection still reach the App.
     ///
@@ -581,7 +582,7 @@ pub enum Focus {
 }
 
 /// Routes a frame's key events: keymap commands first, then unbound keys.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct KeyRouter {
     keymap: Keymap,
     dispatcher: Dispatcher,
@@ -667,6 +668,86 @@ impl KeyRouter {
     /// user's `"<leader> x"` bindings, see [`load_leader_bindings`]).
     pub fn bind_after_leader(&mut self, bindings: std::collections::BTreeMap<char, String>) {
         self.leader_bindings.extend(bindings);
+    }
+
+    /// Take what a person pressed and typed after the first press that runs one
+    /// of `actions` out of `input`, and the press itself when something was
+    /// typed before it.
+    ///
+    /// The action changes who has the keyboard, and all that a frame has is for
+    /// the same one. The rest is for the next frame.
+    ///
+    /// # Arguments
+    ///
+    /// * `input` - the frame's input, before it is routed.
+    /// * `focus` - where the keyboard is.
+    /// * `actions` - the ids of the actions.
+    ///
+    /// # Returns
+    ///
+    /// The events, in order; none when there is no such press, or nothing else.
+    pub fn split_after(
+        &self,
+        input: &mut egui::InputState,
+        focus: Focus,
+        actions: &[&str],
+    ) -> Vec<egui::Event> {
+        if input.events.iter().filter(|e| is_keyboard_input(e)).count() < 2 {
+            return Vec::new();
+        }
+        let is_no_press = |e: &egui::Event| {
+            !is_keyboard_input(e) || matches!(e, egui::Event::Key { pressed: false, .. })
+        };
+        let is_plain =
+            |mods: egui::Modifiers| !(mods.alt || mods.ctrl || mods.command || mods.mac_cmd);
+        // Most presses only type, and need no copy of the router (below). A
+        // person can have bound such a key all the same.
+        let has_plain_key = actions.iter().any(|id| {
+            let bindings = self.keymap.bindings(&CommandRef::new(*id));
+            bindings.iter().any(|it| it.trigger.chord.is_plain())
+        });
+        let mut is_after_leader = self.pending_leader();
+        let mut is_after_other = false;
+        for at in 0..input.events.len() {
+            let event = &input.events[at];
+            if is_no_press(event) {
+                continue;
+            }
+            let is_first = !std::mem::replace(&mut is_after_other, true);
+            let egui::Event::Key { key, modifiers, .. } = event else {
+                continue;
+            };
+            let is_leader = self
+                .leader
+                .is_some_and(|(leader, mods)| *key == leader && same_modifiers(*modifiers, mods));
+            let can_run = std::mem::replace(&mut is_after_leader, is_leader);
+            if !can_run && !has_plain_key && is_plain(*modifiers) {
+                continue;
+            }
+            // Which keys run an action is known to the router alone (the user's
+            // bindings, the leader), so a copy of it is asked.
+            let mut until_here = input.clone();
+            until_here.events.truncate(at + 1);
+            let mut router = self.clone();
+            router.route(&mut until_here, focus);
+            let mut ran = router.take_actions().into_iter();
+            if !ran.any(|id| actions.contains(&id.as_str())) {
+                continue;
+            }
+            // What the press itself typed follows it at once.
+            let is_typed = matches!(input.events.get(at + 1), Some(egui::Event::Text(_)));
+            let end = at + 1 + usize::from(is_typed);
+            let start = if is_first { end } else { at };
+            if input.events[start..].iter().all(is_no_press) {
+                return Vec::new();
+            }
+            let rest = input.events.split_off(start);
+            let until_here = std::mem::replace(&mut input.events, rest);
+            let later = take_keyboard_input(input);
+            input.events.splice(0..0, until_here);
+            return later;
+        }
+        Vec::new()
     }
 
     /// Whether the leader was pressed and the router waits for the next key.
@@ -1028,6 +1109,12 @@ impl KeyRouter {
             if typing && (typed_text || !forwards_while_typing(key)) {
                 continue;
             }
+            // App-core types a Ctrl+Alt+character, which is how a terminal
+            // reports AltGr. egui reports what AltGr typed as a Text, so a
+            // press without one is a chord that is bound to nothing.
+            if !typed_text && matches!(key.key, Key::Char(_)) && key.mods.ctrl && key.mods.alt {
+                continue;
+            }
             keys.push(key);
         }
         let mut index = 0;
@@ -1042,6 +1129,38 @@ impl KeyRouter {
         keys.extend(raw.into_iter().filter(|k| !self.moved_keys.contains(k)));
         keys
     }
+}
+
+/// Whether an event is a key press or text. (A pointer event has already
+/// acted on what is under it when a frame begins.)
+fn is_keyboard_input(event: &egui::Event) -> bool {
+    use egui::Event;
+    matches!(
+        event,
+        Event::Key { .. }
+            | Event::Text(_)
+            | Event::Ime(_)
+            | Event::Copy
+            | Event::Cut
+            | Event::Paste(_)
+            | Event::PasteImage(_)
+    )
+}
+
+/// Take every key press and all text out of `input`.
+///
+/// # Arguments
+///
+/// * `input` - the frame's input.
+///
+/// # Returns
+///
+/// The events, in order.
+pub(crate) fn take_keyboard_input(input: &mut egui::InputState) -> Vec<egui::Event> {
+    let events = std::mem::take(&mut input.events);
+    let (keyboard, others) = events.into_iter().partition(is_keyboard_input);
+    input.events = others;
+    keyboard
 }
 
 /// The keys that run an action after the leader by default: each catalog

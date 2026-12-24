@@ -26,6 +26,7 @@ codemason-tools-core = { path = "../codemason-tools-core" }
 codemason-tools-extended = { path = "../codemason-tools-extended" }
 codemason-tools-vcs = { path = "../codemason-tools-vcs" }
 codemason-types = { path = "../codemason-types" }
+codemason-workflow = { path = "../codemason-workflow" }
 anyhow = { workspace = true }
 arboard = { workspace = true }
 async-trait = { workspace = true }
@@ -75,6 +76,7 @@ unicode-width = "0.2"
 ctor = { workspace = true }
 axum = { workspace = true }
 criterion = { workspace = true }
+dunce = "1.0"
 filetime = "0.2"
 parking_lot = { workspace = true }
 # `test-util` pauses the clock of a research review, which waits 5 minutes.

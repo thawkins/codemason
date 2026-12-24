@@ -101,6 +101,7 @@ fn overlay_automation_block_wins_wholesale() {
             dispatch: Vec::new(),
             enabled: true,
             webhook_secret_env: None,
+            directory: None,
         }],
         ..AutomationConfig::default()
     };

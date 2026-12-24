@@ -93,7 +93,7 @@ implemented in `crates/codemason-app-core/src/app/slash.rs`
 | ---- | ----------- |
 | `/backend` | Open the switcher panel: the active backend and every registered backend's health. |
 | `/backend show` / `/backend list` | Alias of `/backend`. |
-| `/backend <kind>` | Switch directly to a backend *kind* (`local`, `docker`, `podman`, `remote`). Persists the bare kind label. |
+| `/backend <kind>` | Switch directly to a backend *kind* (`local`, `docker`, `podman`, `remote`). Keeps the active entry when it is of that kind, else takes the first `backends` entry of the kind. |
 | `/backend <id>` | Switch directly to a backend by its registered *id* (a `backends` entry, or an inline `execution_backend` descriptor). |
 | `/backend help` | Print the usage table. Read-only; changes no state. |
 
@@ -134,19 +134,30 @@ Health is computed from the config and the host, with a live probe only for
 
 ### 2.4 Persistence
 
-A successful switch writes `execution_backend: "<kind>"` into the user-global
+A successful switch writes `execution_backend` into the user-global
 config (or the explicit `--config <file>` in that mode; `persist_active_backend`
 / `backend_config_path`) using an atomic temp-file-then-rename update. It is
 never written to a project-local `.codemason/codemason.json`: a project file may
 not set `execution_backend` or `backends`, since repository content could
 otherwise point a stored credential at its own server or downgrade the sandbox.
 To give one project its own backend, set it in that project's properties in the
-sessions sidebar, which are stored in your own database. The per-turn config cache is then invalidated, so
+sessions sidebar or with `/project backend <kind|id>`, which are stored in your own database. The per-turn config cache is then invalidated, so
 the change takes effect on the **next** turn. After a switch the status bar shows
-`Backend:<kind>` in cyan.
+`Backend:<kind>` in cyan, or the entry's id for a session with its own backend.
 
-Because the persistence is by **kind label**, a descriptor-free switch such as
-`/backend docker` writes the bare label. To carry an image, workspace, URL, or
+The value written is the **kind label** when that alone selects the chosen entry:
+it resolves to the first `backends` entry of the kind. For any other entry it is
+the entry's **id** (`"sandbox"`, or `{"id": "docker"}` when the id is itself a
+kind label). An entry that no value can select, because it has no `id` of its
+own, is refused.
+
+A session of a project with its own backend stores the backend itself
+(`sessions.execution_backend`), by the entry's id, so it can use any entry whatever the global one is. If that entry is
+later removed from `backends`, the session's turns fail with a message naming it:
+they do not move to the global backend, which may be the host. Restore the entry
+or choose another with `/backend`.
+
+A descriptor-free switch such as `/backend docker` writes the bare label. To carry an image, workspace, URL, or
 key, declare a full descriptor in the `backends` array (or as an inline
 `execution_backend` object) and select it with `/backend <id>`.
 
@@ -211,9 +222,9 @@ pub fn resolve_backend_with_secrets(
   wired to the encrypted credential store.
 - `remote` -> a `RemoteBackend`.
 - An absent or unknown `execution_backend` key resolves to **`local`**
-  (`Config::effective_execution_backend`, FR-019); a typo is flagged by
-  `Config::has_unknown_execution_backend` rather than mis-resolving onto a more
-  capable backend.
+  (`Config::effective_execution_backend`, FR-019). A value that is neither a kind
+  nor the id of a `backends` entry is reported at startup and in the `/backend`
+  panel (`Config::unknown_execution_backend_warning`).
 
 Resolved backends are cached per `(kind, descriptor, working dir, credential set)`
 so a session reuses one instance.
@@ -238,9 +249,9 @@ is of the form
 
 ### 3.4 The per-session override
 
-Automation runs (spec `openhands` T-016, FR-033) need to confine a run to a
-specific backend regardless of the ambient config. This is done with a
-process-global map in `crates/codemason-agent/src/automation/mod.rs`:
+An automation (spec `openhands` T-016, FR-033) can name the backend its agent works
+in, regardless of the ambient config. This is done with a
+process-global map in `crates/codemason-agent/src/scheduled/backend.rs`:
 
 ```rust
 pub fn register_session_backend(session_id: &str, descriptor: BackendConfig);
@@ -251,11 +262,27 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
 
 `apply_session_backend_override` is applied once per turn in
 `crates/codemason-agent/src/session/loop_steps.rs` (before hooks are parsed), so the
-whole turn - and every tool dispatch in it - is confined to the run's configured
+whole turn - and every tool dispatch of the run's agent in it - uses the job's
 backend. A run with no override returns the shared `Arc` unchanged, so the common
 path stays allocation-free; a run with an override gets a modified clone whose
 `execution_backend` names the selected descriptor. A relay failure therefore never
-silently re-runs the turn on the host (FR-031).
+silently re-runs the turn on the host (FR-031). A job's `backend` is a kind or the
+id of a `backends` entry, as for `execution_backend`; a value that names nothing
+usable ends the run as an error instead of running it on the host.
+
+The override covers the session of the run. For everything below it:
+
+- In a container the agent of the run cannot start sub-agents itself, since the backend
+  refuses that tool (3.5). They can be started on its session from outside, by the app
+  or the HTTP API.
+- The backend is stored with that session, and every sub-agent, teammate, forked skill
+  or workflow below it inherits it, also one that outlives the run. If a stored sandbox
+  is no sandbox any more, their turns fail instead of running on the host. Below a
+  `local` job they run on the host, whatever `execution_backend` or the project names.
+  Once that session is deleted, nothing can be started below it.
+- A turn of an external ACP agent is relayed to a program on the host before any
+  backend is looked at. A run with such an agent and a backend other than `local`
+  therefore ends as an error before it starts, and such a sub-agent is refused.
 
 ### 3.5 The container backend
 
@@ -533,8 +560,9 @@ with `Up`/`Down` and press `Enter` on `sandbox` - or select it in one step:
 /backend sandbox
 ```
 
-Either way, codemason persists `execution_backend: "sandbox"` to the config file and
-the status bar now shows `Backend:podman`. The change applies to the **next** turn.
+Either way, codemason persists `execution_backend: "podman"` to the config file (the
+kind is enough while `sandbox` is the first Podman entry; otherwise it saves the id)
+and the status bar now shows `Backend:podman`. The change applies to the **next** turn.
 
 ### Step 6 - Run a turn and observe the sandbox
 

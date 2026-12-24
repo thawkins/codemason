@@ -73,10 +73,13 @@ messages, write log lines, and read files **inside its own directory only**.
 
 - Host API is **version 1**, additive-only.
 - A plugin is **enabled when installed** (`/plugins add` records the enable
-  flag), so it loads and contributes at the next session start; `/plugins
-  disable` turns it off. An existing plugin whose ledger row is absent stays
-  disabled.
-- **Disable takes effect immediately** in the running session (no restart).
+  flag), so its tools are available from the next message; `/plugins disable`
+  turns it off. An existing plugin whose ledger row is absent stays disabled.
+- **Add, remove, enable and disable take effect without a restart**, in every
+  open project. A change made with `codemason plugins` in a terminal is picked
+  up when the app next starts or runs one of those commands itself.
+- **Each open project runs its plugins separately** (section 6.5), so a plugin
+  stored in one project is never offered in another.
 - Plugin code is untrusted by default; every failure is contained so it can
   never terminate the codemason process.
 
@@ -193,7 +196,7 @@ Enable/disable state and usage counters persist in a per-store
 
 Ids absent from the ledger are treated as **disabled with zero counters** (the
 default); `/plugins add` records a freshly installed plugin **enabled**, so it
-loads at the next session start until explicitly disabled.
+loads in every session until explicitly disabled.
 
 ### Discovery rules
 
@@ -502,6 +505,10 @@ The gate is built from the plugin's declared permissions plus the
 Deep recursion trips a 1 MiB engine stack before the heap ceiling, so plugin
 code cannot overflow the host stack via JS recursion.
 
+A timed-out call ends the call, not the plugin. After 3 failed calls in a row
+the plugin is unloaded and its tools disappear; any `/plugins` add, remove,
+enable or disable tries it again.
+
 ### 6.4 What the sandbox denies
 
 - Filesystem access outside the plugin directory
@@ -512,6 +519,33 @@ code cannot overflow the host stack via JS recursion.
 - Everything not explicitly exposed through the `codemason` object.
 
 ---
+
+### 6.5 When plugin code runs
+
+Each open project with an enabled JavaScript plugin has one plugin host: a
+background thread that loads the plugins once and keeps them, with their
+variables. In the app that lasts until no open session uses the project and no
+turn is running in it; `cdmn serve` keeps it until the server stops. A
+user-global plugin therefore has separate state in each project, and starts
+afresh when the `plugins` settings in `codemason.json` change.
+
+- A turn waits for its project's plugins to finish loading, then offers their
+  tools as `plugin_<id>_<tool>` under the permission `plugin:<id>`, which asks
+  by default. Sub-agents that run without prompts are not asked for these tools
+  either; add a deny rule to stop them.
+- Calls in one project run one at a time.
+- `codemason.message.*` text appears in the session as a notice, and
+  `codemason.log` text goes to the application log.
+- A slash command with a JavaScript handler runs in the background in the app,
+  under the same time limit as a tool. Its result, cut at 64 KiB, appears in the
+  session that ran it and no agent turn starts. You ran it yourself, so it does not ask for
+  permission. A failure is shown as `[err]`; repeated ones unload the plugin.
+- A command that only the plugin's code registers, with no `commands[]` entry in
+  the manifest, joins the `/` menu when the plugin has loaded. Its name must not
+  contain spaces.
+- A command named like a built-in one, a skill, one of your own commands or
+  another plugin's command runs as `/plugin:<id>:<name>`. The rest of the plugin
+  is not affected.
 
 ## 7. Managing Plugins
 
@@ -536,7 +570,7 @@ one set of handlers:
 | Form | Description |
 | --- | --- |
 | `list [--verbose]` | Open the interactive plugin panel. The table is pinned at the top - a fixed column heading and separator above a scrollable block-cursor list - and the capability blocks (contributions, unsupported capabilities, errors, and a totals summary) are listed at the end of the same scrollable body. Each row shows id, name, version, dialect, state (`disabled`/`enabled`/`loaded`/`errored`), the contributed tool/command/skill/agent/hook counts, and the `MCP` server / `MCP Tools` tool counts; an enabled plugin's row is tinted yellow. `Up`/`Down` (or `k`/`j`) move the cursor, `Home`/`End` jump to the ends, `Space` toggles the highlighted plugin's enabled state (enable/disable, reporting the outcome on a feedback line), and `Esc` closes. `--verbose` (alias `-v`) appends the per-plugin usage-counter block. The panel and the `codemason plugins list` CLI text share one discovery path, so the two cannot disagree. |
-| `add <source> [--force]` | Install and validate a plugin; reports id and dialect. Recorded **enabled**, so it loads at the next session start. Refuses a duplicate id unless `--force`. |
+| `add <source> [--force]` | Install and validate a plugin; reports id and dialect. Recorded **enabled**, so its tools are available from the next message. Refuses a duplicate id unless `--force`. |
 | `remove <pluginid>` | Uninstall from the store. **Refused while the plugin is enabled.** |
 | `enable <pluginid>` | Mark enabled, load into the current session, register tools and commands. States the declared permissions and the outcome. |
 | `disable <pluginid>` | Mark disabled, unload, deregister every contributed tool and command, confirming how many of each were removed. Files are **not** deleted. |
@@ -1142,8 +1176,10 @@ executes.
 ### 11.3 Execution containment
 
 - Discovery and `/plugins list` parse manifests only; nothing executes.
-- JavaScript executes only for an **enabled** plugin during session start, or
-  inside `/plugins test`.
+- JavaScript executes only for an **enabled** plugin, or inside
+  `/plugins test`. A plugin that comes with a cloned repository stays off until
+  you enable it on your machine: the flag is read from the user-global ledger,
+  and must name that plugin's own folder.
 - Every plugin failure is contained; a plugin can never terminate the codemason
   process.
 - Host-level traces of capability use and gate decisions are emitted at
@@ -1176,7 +1212,7 @@ a plugin without registering anything in the live session.
 | Manifest parse failure | Plugin marked `errored` with cause `manifest-parse` and the JSON error position; never loads. |
 | Entry-point execution failure | Plugin marked `errored` with cause `entry` and the JS exception message; partial tool registration is deregistered. |
 | Tool-invocation failure (exception, timeout, memory ceiling, bad return) | Fails the individual call and is recorded in the usage counters; the plugin state is unchanged **unless** consecutive failures reach the auto-unload threshold (default 3), when the plugin is auto-unloaded and marked `errored`. |
-| Name collision | Registration is all-or-nothing per plugin; the plugin is marked `errored` with cause `name-collision` and contributes nothing. |
+| Name collision (a tool name that is taken, or a tool or command declared twice by the plugin) | Registration is all-or-nothing per plugin; the plugin is marked `errored` with cause `name-collision` and contributes nothing. |
 | Version mismatch (`api_version` newer than host) | Refused at enable/test time with a version-mismatch report. |
 | `/plugins` argument errors, unknown ids, duplicate add without `--force` | Reported as `[err]` rows in the message window; no state changes. |
 
@@ -1215,7 +1251,7 @@ at an 800 ms budget).
 | `plugin add: no plugin manifest found in <dir>` | The installed tree carries no manifest codemason recognises | Check for `.claude-plugin/plugin.json`, `claude-plugin.json`, `.codex-plugin/plugin.json`, `codex-plugin.json`, or a `plugin.json` with a top-level `"codex"` marker. A Claude-dialect plugin's only manifest is the *nested* `.claude-plugin/plugin.json`, so a source that names a subdirectory without it fails: point the source at the directory that actually holds the manifest |
 | `plugin requires host API vN` | Declared `api_version` newer than 1 | Lower the declaration to `1` |
 | Enable reports cause `entry` | Entry point threw or timed out | Run `/plugins test <id>` for the exception/timeout detail |
-| Enable reports cause `name-collision` | A command name collides with a built-in trigger, or a tool/command is declared twice by the same plugin | Rename the contribution |
+| Enable reports cause `name-collision` | A tool or command is declared twice by the same plugin. A command name that something else has is not an error: it runs as `/plugin:<id>:<name>` | Rename the contribution |
 | Tool call fails with a serialisation error | Handler returned a value `JSON.stringify` cannot serialise (e.g. cyclic) | Return a plain object or string |
 | `[err] Plugin subsystem is disabled` | `plugins.enabled` is `false` | Set `plugins.enabled: true` in `codemason.json` |
 | A capability is missing from the `codemason` object | The plugin's `plugins.permissions` grant omits that group | Add the capability (or `"*"`) to the grant list |
