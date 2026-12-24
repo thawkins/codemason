@@ -34,6 +34,15 @@
   of a run is now in the Workflow tab, and starting a run shows it. The tab can be
   moved but not closed, and a saved layout gets it beside the transcript once.
   Opening or selecting a session goes to the transcript.
+- Tabs in windows of their own: `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`,
+  `Tasks` and `Memory` can each be moved out of the main window, for example to
+  another monitor. Drag the tab out and let go, or use `Move to own window` in its
+  right-click menu, or `Move <tab> to Own Window` in the command palette. Closing the
+  window puts the tab back, and `Bring All Tabs Back` in the palette does so for all.
+  A tab's shortcut brings its window to the front; on Wayland the desktop may only mark
+  it as wanting attention. Dialogs appear in the main window, and nothing typed in
+  another window goes into the prompt. The windows are not opened again after a restart.
+  See SPEC.md section 6.1d and "Tabs in windows of their own" in GUI-QUICKSTART.md.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
@@ -69,6 +78,12 @@
 
 ### Changed
 
+- A `Workflow` or `Diff` tab that is let go outside the window opens in a window of its
+  own. It used to float inside the main window; hold `Ctrl` (`Cmd` on macOS) while you
+  let go inside to float it.
+- A tab dropped on the top or bottom edge of the panes makes a row in the middle column
+  only, as the preview shows while you drag. The row used to go over the whole window,
+  the sessions sidebar included.
 - **Old automation runs are deleted.** At the first start of this version, the run
   history of automations and the sessions of those runs, archived ones included, are
   removed and cannot be brought back. All other sessions stay, and so do the
@@ -145,6 +160,10 @@
 
 ### Fixed
 
+- The Log panel's entries were written to its log file again each time the panel was
+  opened. Each entry is now written once.
+- `Esc` while a tab is dragged only cancels the drag. It could also stop the running
+  turn.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds

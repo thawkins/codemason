@@ -49,8 +49,9 @@
 //! groups keep craft-ui's menu.
 //!
 //! Dependencies: `egui` (plugin hooks and input events), `craft-ui` (the
-//! dock's content trait), [`crate::dock`] for the strip the shell records, and
-//! this crate's Material menu.
+//! dock's content trait), [`crate::dock`] for the panes, [`crate::panel_windows`]
+//! for the request for a window, [`crate::panels::workflow_canvas`] for the record
+//! of a drag that `Esc` ends, and this crate's Material menu and drag label.
 
 use std::cell::RefCell;
 

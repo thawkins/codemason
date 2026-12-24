@@ -994,7 +994,7 @@ You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 
 ## 10. Log panel — `Alt+L` | `Cmd+Shift+L`
 
-Press **`Alt+L` | `Cmd+Shift+L`** to toggle the **Log pane**, docked on the right by default.
+Press **`Alt+L` | `Cmd+Shift+L`** to toggle the **Log pane**, a tab beside **Sessions** in the left column.
 
 The Log panel shows a time-stamped (local time), color-coded stream of runtime
 events:
@@ -1161,7 +1161,9 @@ Remember that we prefer tracing over println in this project
 The **Context** pane is a pinned tab beside the **Sessions** tab in the left
 column. Click its tab, or press **`Alt+C`**, to bring it to the front; press
 **`Alt+C`** again to give the front back to Sessions. The tab cannot be
-closed, floated or moved, and showing it leaves the other panes alone. Hiding
+closed, and it keeps its place in the main window, but it can have a window of
+its own (see "Tabs in windows of their own" below). Showing it leaves the other
+panes alone. Hiding
 the sessions sidebar (`Alt+S`) takes the tab with it, so the left column still
 collapses; `Alt+C` then shows the Context pane on its own.
 
@@ -1485,8 +1487,11 @@ split beside them. Workflow is a tab beside the transcript; it can be moved, but
 not closed. Its `Edit` side makes and changes workflows, its `Run` side shows a run;
 see "Workflows" in [QUICKSTART.md](QUICKSTART.md).
 
-- **Drag a tab** to move a pane: next to another pane, into another pane's tab
-  group, or out of the window frame to float it.
+- **Drag a tab** to move a pane: next to another pane or into another pane's tab
+  group. Hold `Ctrl` | `Cmd` while you let go to float it over the other panes.
+  The tabs beside **Sessions** in the left column keep their place.
+- **Drag a tab out of the window** to give it a window of its own (see "Tabs in
+  windows of their own" below).
 - Close a pane from its tab, or with its shortcut (`Alt+L` | `Cmd+Shift+L` for
   Log, and so on). A hidden pane comes back where it was.
 - The layout is saved when a drag or resize ends and again when the window
@@ -1505,6 +1510,42 @@ The panes and their shortcuts:
 | `Alt+S`       | -             | Sessions  | Session sidebar                                   |
 
 `Alt+O` toggles autopilot.
+
+### Tabs in windows of their own
+
+`Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each have
+a window of their own, for example on a second monitor. There are three ways to open
+one:
+
+- **Drag the tab** out of the codemason window. When
+  `Let go to open in its own window` appears, let go. On Windows and on Linux with X11
+  the window opens as soon as the pointer leaves the main one. `Esc` cancels the drag.
+- **Right-click the tab** and choose `Move to own window`.
+- **Command palette** (`Ctrl+P` | `Cmd+P`): `Move Log to Own Window`, and the same for
+  the other tabs. `Diff` needs an open diff.
+
+**Close the window** to put the tab back where it was. `Bring All Tabs Back` in the
+command palette does that for all of them. The windows are not opened again after a
+restart: the tabs are then back in the main window.
+
+What is different in such a window:
+
+- The tab's shortcut (`Alt+2`, `Alt+L` and so on) brings the window to the front. On
+  Wayland the desktop may only mark the window as wanting attention.
+- What you type there never goes into the prompt. Shortcuts such as `Ctrl+P` still
+  work.
+- Dialogs open in the main window, which comes to the front. Until you have answered,
+  the other windows are dimmed and say `Waiting for an answer in the main window`. A
+  permission request does not dim them, and no key you press there answers it.
+- Hiding the sessions sidebar does not close the windows. Closing the main window
+  closes them all.
+
+If a tab cannot be dragged out, use its menu or the command palette:
+
+- A maximized window on a single screen leaves no place to let go.
+- While the sessions sidebar floats, the tabs beside it cannot be dragged out.
+- The top edge of the left column's tabs belongs to the whole group, which stays where
+  it is. Drag a tab by its name.
 
 ## Window and layout reset
 

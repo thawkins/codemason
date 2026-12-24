@@ -27,6 +27,13 @@
 //! front instead of displacing the others, and the shell turns the panel they
 //! cover off when the user picks another tab.
 //!
+//! # Windows of their own
+//!
+//! The panes of [`PaneId::can_tear_off`], the fixed tabs among them, can be shown
+//! in a window of their own instead ([`crate::panel_windows`]). The fixed tabs have
+//! a menu for it and can be dragged out ([`crate::dock_tabs`]). A pane with a window
+//! is not in the layout; [`with_panes_back`] puts it there for the saved file.
+//!
 //! The shell renders the layout with craft-ui's `DockArea` and maps each
 //! pane to its panel (`crate::panels`).
 //!
