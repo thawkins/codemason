@@ -149,6 +149,9 @@
 
 ### Fixed
 
+- CI: Clippy and Rustdoc pass again on Rust 1.101.0, which CI has used since
+  2026-12-24. Doc links that the new version resolves differently now work on
+  1.100.1 and 1.101.0.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds
