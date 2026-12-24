@@ -443,6 +443,19 @@ fn browse_panel_key(app: &mut App, key: KeyInput) -> KeyResult {
         }
         return KeyResult::Done(None);
     }
+
+    // The Sandboxes panel: `Esc` withdraws the question before a deletion, then
+    // closes the panel. The dialog's own controls take the other keys.
+    if let Some(panel) = app.sandbox_panel.as_mut() {
+        if key.key == Key::Esc {
+            if panel.confirm_delete {
+                panel.confirm_delete = false;
+            } else {
+                app.close_sandbox_panel();
+            }
+        }
+        return KeyResult::Done(None);
+    }
     KeyResult::Pass
 }
 

@@ -123,6 +123,7 @@ impl App {
             || option_outstanding(&self.connector_catalogue_install_result)
             || option_outstanding(&self.code_index_bg_result)
             || queue_outstanding(&self.websearch_test_result)
+            || self.sandbox_jobs.outstanding()
             || option_outstanding(&self.active_tasks_reconcile_result)
             || queue_outstanding(&self.subagent_launch_results)
             || queue_outstanding(&self.startup_notices)

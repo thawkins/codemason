@@ -1032,6 +1032,7 @@ impl App {
                 "kubernetes",
                 "help",
             ],
+            "sandboxes" => &["list", "stop", "delete", "cleanup", "help"],
             "automation" => &["list", "runs", "run", "help"],
             // FR-033: the one `/tools` table `commands_info` publishes, the
             // parameter hint and the handler all read. A hand-written copy here
@@ -3552,6 +3553,7 @@ impl App {
             "db" => self.handle_db_command(args),
             "stats" => self.handle_stats_command(args),
             "backend" => self.handle_backend_command(args),
+            "sandboxes" => self.handle_sandboxes_command(args),
             "automation" => self.handle_automation_command(args).await,
             "about" => self.slash_about(),
             "agent" => {

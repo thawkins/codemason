@@ -333,6 +333,8 @@ async fn dispatch_tool_leaf(
     tool_input: Value,
     tool_ctx: &ToolContext,
 ) -> anyhow::Result<crate::tool::ToolOutput> {
+    // A tool can also run without a turn, as a step of a workflow does.
+    let _working = super::working::Working::begin(&tool_ctx.session_id);
     let backend = backend_for_call(tool_ctx).await?;
     // Kept for the shell-created request check below; only `Bash` needs it.
     let command = (tool.name() == "Bash")
@@ -3317,6 +3319,7 @@ impl SessionProcessor {
         let session_id_arc: std::sync::Arc<str> = std::sync::Arc::from(session_id);
         #[allow(clippy::needless_borrow)]
         let session_id: &str = &session_id_arc;
+        let _working = super::working::Working::begin(session_id);
 
         // 1. Store user message, then start the turn's activity-log run.
         let run_id = self.store_turn_user_message(session_id, &user_msg).await?;

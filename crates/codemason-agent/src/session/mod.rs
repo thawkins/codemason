@@ -42,6 +42,7 @@ pub mod tool_input_error;
 pub mod tool_suggestion;
 pub mod turn_snapshot;
 pub mod verification;
+pub mod working;
 
 use crate::event::FinishReason;
 

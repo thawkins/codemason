@@ -250,6 +250,8 @@ impl App {
                 codemason_connectors::catalogue_enrich::NetworkManifestSource::new(),
             ),
             backend_panel: None,
+            sandbox_panel: None,
+            sandbox_jobs: super::SandboxJobs::default(),
             show_log,
             show_tasks_panel: false,
             show_memory: false,

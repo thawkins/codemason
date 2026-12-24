@@ -81,6 +81,9 @@ impl App {
             // Surface the loop-rollback outcome (status + message window).
             self.poll_rollback_result();
 
+            // Apply what the Sandboxes panel and `/sandboxes` read and did.
+            self.poll_sandbox_result();
+
             // Surface the /websearch test engine-diagnostic outcome.
             self.poll_websearch_test_result();
 

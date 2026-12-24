@@ -9,9 +9,11 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
+use codemason_config::{BackendConfig, Config};
 use codemason_storage::storage::SessionPresence;
 
-use super::{HostedSandbox, SandboxHost};
+use super::{HostedSandbox, SandboxHost, host_access};
+use crate::backend::registry::stable_id;
 use crate::storage::Storage;
 
 /// What the session of a sandbox is to this installation.
@@ -50,6 +52,60 @@ pub struct CleanupLimits {
     pub keep: Duration,
     /// How long a container may take to run at all.
     pub idle: Duration,
+}
+
+/// A configured backend whose sandboxes live on another system.
+#[derive(Clone)]
+pub struct HostedBackend {
+    /// The id that its sandboxes carry.
+    pub id: String,
+    /// Its entry in the config.
+    pub descriptor: BackendConfig,
+    /// Whether it is the backend that `config` selects.
+    pub selected: bool,
+}
+
+/// The hosted backends of `config`: its entries, and the selected backend when
+/// that is written out instead of naming one.
+#[must_use]
+pub fn hosted_backends(config: &Config) -> Vec<HostedBackend> {
+    let selected = config.effective_backend_config();
+    let is_selected = |entry: &BackendConfig| selected.is_some_and(|one| std::ptr::eq(one, entry));
+    let written_out = selected.filter(|_| !config.backends.iter().any(is_selected));
+    config
+        .backends
+        .iter()
+        .chain(written_out)
+        .filter(|descriptor| host_access(descriptor).is_some())
+        .filter_map(|descriptor| {
+            Some(HostedBackend {
+                id: stable_id(descriptor, descriptor.kind_parsed()?),
+                descriptor: descriptor.clone(),
+                selected: is_selected(descriptor),
+            })
+        })
+        .collect()
+}
+
+/// The limits of `backends` by their ids.
+///
+/// Nothing keeps two entries from having one id. Which of them made a sandbox
+/// cannot be told then, so the longer limits hold.
+#[must_use]
+pub fn cleanup_limits(backends: &[HostedBackend]) -> HashMap<String, CleanupLimits> {
+    let mut all = HashMap::<String, CleanupLimits>::new();
+    for backend in backends {
+        let limits = backend.descriptor.sandbox_limits().cloned();
+        let limits = limits.unwrap_or_default();
+        let (keep, idle) = (limits.keep_workspace(), limits.idle_timeout());
+        all.entry(backend.id.clone())
+            .and_modify(|known| {
+                known.keep = known.keep.max(keep);
+                known.idle = known.idle.max(idle);
+            })
+            .or_insert(CleanupLimits { keep, idle });
+    }
+    all
 }
 
 /// Whose sandboxes are looked after, and for how long.
@@ -156,8 +212,28 @@ fn refuse_others(row: &SandboxRow) -> anyhow::Result<()> {
     }
 }
 
+/// Whether the session of `row` is still what it was when `row` was listed. Ask
+/// right before a change, because changing others may have taken a while.
+///
+/// # Errors
+///
+/// Returns an error when the session database cannot be read.
+pub async fn still_used_as_listed(
+    storage: &Arc<Storage>,
+    row: &SandboxRow,
+) -> anyhow::Result<bool> {
+    let id = row.sandbox.session_id.clone();
+    let sessions = session_presence(storage, vec![id]).await?;
+    Ok(match presence_of(&sessions, &row.sandbox)? {
+        SessionPresence::Open => row.usage == SandboxUse::Open,
+        SessionPresence::Archived => row.usage == SandboxUse::Archived,
+        SessionPresence::Deleted => matches!(row.usage, SandboxUse::Ended { .. }),
+        SessionPresence::Unknown => row.usage == SandboxUse::Unknown,
+    })
+}
+
 /// What is stored of the sessions `ids` at this moment.
-pub(super) async fn session_presence(
+async fn session_presence(
     storage: &Arc<Storage>,
     ids: Vec<String>,
 ) -> anyhow::Result<HashMap<String, SessionPresence>> {
@@ -171,7 +247,7 @@ pub(super) async fn session_presence(
 
 /// The session of `sandbox` in `sessions`. No answer is an error, never a
 /// session that was deleted.
-pub(super) fn presence_of(
+fn presence_of(
     sessions: &HashMap<String, SessionPresence>,
     sandbox: &HostedSandbox,
 ) -> anyhow::Result<SessionPresence> {

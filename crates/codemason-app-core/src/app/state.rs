@@ -1077,6 +1077,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Execution backend: /backend [<kind>] | open the switcher, or switch to a kind",
     },
     SlashCommandDef {
+        trigger: "sandboxes",
+        description: "Sandboxes on other systems: /sandboxes | list | stop <session> | delete <session> [--yes] | cleanup [--yes] | help",
+    },
+    SlashCommandDef {
         trigger: "automation",
         description: "Automation service: /automation [list] | runs <id> | run <id> | help",
     },
@@ -4208,6 +4212,11 @@ pub struct App {
     /// (spec `openhands` FR-008). `None` when no panel is showing; while it is
     /// `Some` the panel swallows every keystroke and locks the input field.
     pub backend_panel: Option<BackendPanelState>,
+    /// The Sandboxes panel (`/sandboxes`), present while it is open. Boxed to
+    /// keep `App` small.
+    pub sandbox_panel: Option<Box<super::SandboxPanel>>,
+    /// The background work of that panel and of `/sandboxes`.
+    pub sandbox_jobs: super::SandboxJobs,
     /// Whether the log panel is visible.
     pub show_log: bool,
     /// Whether the TASKS side panel is visible.

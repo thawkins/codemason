@@ -18,22 +18,20 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use codemason_config::{BackendConfig, Config};
-use codemason_storage::storage::SessionPresence;
 use futures::future::join_all;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use super::inventory::{
-    CleanupLimits, Owner, SandboxRow, SandboxUse, delete_sandbox, later, list_sandboxes,
-    presence_of, session_presence, stop_sandbox,
+    CleanupLimits, HostedBackend, Owner, SandboxRow, SandboxUse, cleanup_limits, delete_sandbox,
+    hosted_backends, later, list_sandboxes, still_used_as_listed, stop_sandbox,
 };
 use super::{
     LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState, connect_host,
     host_access,
 };
 use crate::backend::StorageSecretResolver;
-use crate::backend::registry::stable_id;
 use crate::storage::Storage;
 
 /// The time between two passes.
@@ -154,15 +152,7 @@ pub async fn cleanup_pass(
             continue;
         };
         // Again, because changing the others may have taken a while.
-        let id = row.sandbox.session_id.clone();
-        let sessions = session_presence(owner.storage, vec![id]).await?;
-        let unchanged = match presence_of(&sessions, &row.sandbox)? {
-            SessionPresence::Open => row.usage == SandboxUse::Open,
-            SessionPresence::Archived => row.usage == SandboxUse::Archived,
-            SessionPresence::Deleted => matches!(row.usage, SandboxUse::Ended { .. }),
-            SessionPresence::Unknown => row.usage == SandboxUse::Unknown,
-        };
-        if !unchanged {
+        if !still_used_as_listed(owner.storage, &row).await? {
             continue;
         }
         for error in carry_out(host, &row, chore, &mut report).await {
@@ -231,8 +221,19 @@ pub trait HostSource: Send + Sync {
 }
 
 /// The real hosts, with the credentials of the session database.
-struct ConfiguredHosts {
+#[derive(Debug)]
+pub struct ConfiguredHosts {
     resolver: StorageSecretResolver,
+}
+
+impl ConfiguredHosts {
+    /// The hosts, with the credentials that `storage` holds.
+    #[must_use]
+    pub fn new(storage: Arc<Storage>) -> Self {
+        Self {
+            resolver: StorageSecretResolver::new(storage),
+        }
+    }
 }
 
 #[async_trait]
@@ -269,8 +270,8 @@ impl SandboxJanitor {
         config: impl Fn() -> anyhow::Result<Arc<Config>> + Send + Sync + 'static,
         storage: Arc<Storage>,
     ) -> Self {
-        let resolver = StorageSecretResolver::new(Arc::clone(&storage));
-        Self::start_with(config, storage, Arc::new(ConfiguredHosts { resolver }))
+        let hosts = ConfiguredHosts::new(Arc::clone(&storage));
+        Self::start_with(config, storage, Arc::new(hosts))
     }
 
     /// [`Self::start`] with other hosts.
@@ -343,37 +344,19 @@ struct Plan {
 
 impl Plan {
     fn of(config: &Config, hosts: &dyn HostSource) -> Self {
+        let backends = hosted_backends(config);
         let mut plan = Self {
             targets: BTreeMap::new(),
-            limits: HashMap::new(),
+            limits: cleanup_limits(&backends),
         };
-        // The selected backend need not be one of the entries.
-        let entries = config
-            .backends
-            .iter()
-            .chain(config.effective_backend_config());
-        for descriptor in entries {
-            let Some(kind) = descriptor.kind_parsed() else {
-                continue;
-            };
-            let (place, problem) = match hosts.place(descriptor) {
+        for HostedBackend { id, descriptor, .. } in backends {
+            let (place, problem) = match hosts.place(&descriptor) {
                 None => continue,
                 Some(Ok(place)) => (place, None),
-                Some(Err(error)) => (format!("entry {}", descriptor.id), Some(error)),
+                Some(Err(error)) => (format!("entry {id}"), Some(error)),
             };
-            let limits = descriptor.sandbox_limits().cloned().unwrap_or_default();
-            let (keep, idle) = (limits.keep_workspace(), limits.idle_timeout());
-            // Nothing keeps two entries from having one id. Which of them made a
-            // sandbox cannot be told then, so the longer limits hold.
-            plan.limits
-                .entry(stable_id(descriptor, kind))
-                .and_modify(|known| {
-                    known.keep = known.keep.max(keep);
-                    known.idle = known.idle.max(idle);
-                })
-                .or_insert(CleanupLimits { keep, idle });
-            plan.targets.entry(place).or_insert_with(|| Target {
-                descriptor: descriptor.clone(),
+            plan.targets.entry(place).or_insert(Target {
+                descriptor,
                 problem,
             });
         }

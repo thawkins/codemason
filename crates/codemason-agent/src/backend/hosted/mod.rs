@@ -134,13 +134,32 @@ pub(in crate::backend) trait HostAccess: Sync {
 
 /// The hosts there are; `None` for a backend that has none.
 fn host_access(descriptor: &BackendConfig) -> Option<&'static dyn HostAccess> {
-    match descriptor.kind_parsed()? {
+    host_of(descriptor.kind_parsed()?)
+}
+
+fn host_of(kind: ExecutionBackendKind) -> Option<&'static dyn HostAccess> {
+    match kind {
         ExecutionBackendKind::Local
         | ExecutionBackendKind::Docker
         | ExecutionBackendKind::Podman
         | ExecutionBackendKind::Remote => None,
         ExecutionBackendKind::Kubernetes => Some(&KubernetesAccess),
     }
+}
+
+/// The kinds of backend whose sandboxes live on another system.
+#[must_use]
+pub fn hosted_kinds() -> Vec<ExecutionBackendKind> {
+    [
+        ExecutionBackendKind::Local,
+        ExecutionBackendKind::Docker,
+        ExecutionBackendKind::Podman,
+        ExecutionBackendKind::Remote,
+        ExecutionBackendKind::Kubernetes,
+    ]
+    .into_iter()
+    .filter(|kind| host_of(*kind).is_some())
+    .collect()
 }
 
 /// Connects to the system that the sandboxes of `descriptor` live on. This can
