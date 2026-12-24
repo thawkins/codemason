@@ -18,6 +18,7 @@ mod text;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use codemason_agent::backend::hosted::SandboxState;
@@ -29,7 +30,7 @@ use tokio::task::AbortHandle;
 
 use super::state::{App, LogLevel};
 use jobs::{Access, Connections, Listing, Outcome, guarded};
-use text::Command;
+use text::{Command, Previews};
 
 /// What a person is told before workspaces are deleted.
 pub const SANDBOX_DELETE_WARNING: &str = "Files in these workspaces that were not pushed or \
@@ -40,6 +41,9 @@ const BUSY: &str = "in use: a turn, a sub-agent or a workflow of its session is 
 
 /// Why a sandbox of someone else cannot be changed.
 const OTHERS: &str = "it belongs to another codemason installation";
+
+/// How long to wait after the database could not tell which sessions work.
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
 
 /// Most characters shown of a text that comes from elsewhere.
 const MAX_SHOWN_CHARS: usize = 300;
@@ -159,6 +163,10 @@ impl SandboxPanelRow {
         if let Some(reason) = self.blocked() {
             return Some(reason.to_string());
         }
+        if self.row.sandbox.has_container && !self.row.sandbox.has_workspace {
+            let note = "Its workspace is deleted, and the next cleanup removes the container";
+            return Some(note.to_string());
+        }
         match self.row.usage {
             SandboxUse::Open | SandboxUse::Archived | SandboxUse::OtherInstallation => None,
             SandboxUse::Ended { delete_after: None } => Some(
@@ -190,6 +198,9 @@ pub struct SandboxPanel {
     pub backends: Vec<String>,
     /// Which of [`Self::backends`] is shown.
     pub backend: usize,
+    /// Where its rows were read, as [`HostSource::place`] says. An action is done
+    /// only there.
+    pub place: String,
     /// The system its sandboxes live on, such as "Kubernetes: dev / codemason".
     pub target: String,
     /// Its sandboxes, of every installation.
@@ -215,6 +226,7 @@ impl SandboxPanel {
         Self {
             backends: Vec::new(),
             backend: 0,
+            place: String::new(),
             target: String::new(),
             rows: Vec::new(),
             selected: BTreeSet::new(),
@@ -273,6 +285,7 @@ impl SandboxPanel {
             self.selected = kept;
             self.confirm_delete = false;
         }
+        self.place = listing.place;
         self.target = listing.target;
         self.rows = listing.rows;
         self.missing_permissions = listing.missing_permissions;
@@ -289,6 +302,8 @@ pub struct SandboxJobs {
     /// The list job, which is ended when nobody waits for it any more.
     listing: Option<AbortHandle>,
     connections: Connections,
+    /// What the previews of the command offered. The command that runs holds it.
+    previews: Arc<tokio::sync::Mutex<Previews>>,
     /// The working sessions that the `busy` marks were last asked for.
     working: Option<Vec<String>>,
     /// Whether they are being looked up.
@@ -321,7 +336,8 @@ type Inbox = Arc<Mutex<Vec<Message>>>;
 enum Message {
     /// An answer for the panel, asked for in this generation.
     Panel(u64, Answer),
-    /// The marks that show which sessions work: their root sessions.
+    /// The marks that show which sessions work: their root sessions. An error
+    /// comes after a pause, and they are asked for again.
     Busy(anyhow::Result<BTreeSet<String>>),
     /// What a command says, in the session it was typed in.
     Report {
@@ -335,8 +351,8 @@ enum Answer {
     /// The configured backends and the one that is shown.
     Backends(Vec<String>, usize),
     Listed(Result<Listing, String>),
-    /// The outcome of an action, and the list after it.
-    Changed(Outcome, Result<Listing, String>),
+    /// An action, its outcome, and the list after it.
+    Changed(SandboxAction, Outcome, Result<Listing, String>),
 }
 
 impl App {
@@ -436,20 +452,18 @@ impl App {
         panel.working = Some(action);
         panel.notice = None;
         let wanted = (panel.backend, backend);
+        let place = panel.place.clone();
         let generation = self.sandbox_jobs.supersede();
         let inbox = Arc::clone(&self.sandbox_jobs.inbox);
         runtime.spawn(async move {
-            let titles: Vec<_> = seen.iter().map(|row| row.title.clone()).collect();
-            let run = guarded(access.change_shown(&wanted, action, seen)).await;
+            let run = guarded(access.change_shown(&wanted, &place, action, seen.clone())).await;
             let (outcome, listing) = run.unwrap_or_else(|reason| {
-                let left = titles.into_iter().map(|title| (title, reason.clone()));
-                let outcome = Outcome {
-                    done: Vec::new(),
-                    left: left.collect(),
-                };
+                // The changes catch their own panics, so none was begun.
+                let mut outcome = Outcome::default();
+                outcome.leave(&seen, &reason);
                 (outcome, Err(reason))
             });
-            let answer = Answer::Changed(outcome, listing);
+            let answer = Answer::Changed(action, outcome, listing);
             lock(&inbox).push(Message::Panel(generation, answer));
         });
     }
@@ -497,12 +511,23 @@ impl App {
             tracing::error!("`/sandboxes` was run outside the runtime");
             return;
         };
+        // One at a time: a `--yes` must know what the preview before it said.
+        let previews = Arc::clone(&self.sandbox_jobs.previews);
+        let Ok(mut previews) = previews.try_lock_owned() else {
+            self.append_assistant_text(
+                "From: /sandboxes\n\n[warn] Another `/sandboxes` command is still running, so \
+                 nothing was done. Try again when it has answered.",
+            );
+            self.status = "sandboxes: nothing done".to_string();
+            return;
+        };
         self.status = "sandboxes: working...".to_string();
         let origin = self.session.session_id.clone();
         let access = self.sandbox_access();
         let inbox = Arc::clone(&self.sandbox_jobs.inbox);
         runtime.spawn(async move {
-            let run = guarded(command.run(&access)).await;
+            let run = guarded(command.run(&access, &mut previews)).await;
+            drop(previews);
             let (text, status) = run.unwrap_or_else(|reason| {
                 let text = format!("From: /sandboxes\n\n[err] {reason}");
                 (text, "sandboxes: failed".to_string())
@@ -567,10 +592,10 @@ impl App {
         let current = generation == self.sandbox_jobs.generation;
         let Some(panel) = self.sandbox_panel.as_mut().filter(|_| current) else {
             // Nobody sees how a stop or delete ended, so it goes to the log.
-            if let Answer::Changed(outcome, _) = answer
-                && !outcome.left.is_empty()
+            if let Answer::Changed(action, outcome, _) = answer
+                && !outcome.problems(action).is_empty()
             {
-                let text = format!("sandboxes: {}", outcome.remaining());
+                let text = format!("sandboxes: {}", outcome.remaining(action));
                 self.push_log_no_agent(LogLevel::Warn, text);
             }
             return;
@@ -581,10 +606,10 @@ impl App {
                 panel.backend = index;
             }
             Answer::Listed(listing) => panel.adopt(listing),
-            Answer::Changed(outcome, listing) => {
-                let action = panel.working.take();
+            Answer::Changed(action, outcome, listing) => {
+                panel.working = None;
                 panel.adopt(listing);
-                panel.notice = Some(outcome.notice(action.unwrap_or(SandboxAction::Stop)));
+                panel.notice = Some(outcome.notice(action));
             }
         }
         // The marks of new rows can be older than they are.
@@ -615,19 +640,20 @@ impl App {
         let storage = Arc::clone(&self.storage);
         runtime.spawn(async move {
             let roots = jobs::working_roots(&storage).await;
+            if let Err(error) = &roots {
+                tracing::warn!("cannot tell which sandboxes are in use: {error:#}");
+                tokio::time::sleep(LOOK_AGAIN).await;
+            }
             lock(&inbox).push(Message::Busy(roots));
         });
     }
 
     fn mark_busy_sandboxes(&mut self, roots: anyhow::Result<BTreeSet<String>>) {
         self.sandbox_jobs.looking = false;
-        let roots = match roots {
-            Ok(roots) => roots,
-            Err(error) => {
-                // An action looks again itself, and does nothing when it cannot.
-                tracing::warn!("cannot tell which sandboxes are in use: {error:#}");
-                return;
-            }
+        let Ok(roots) = roots else {
+            // The marks may be wrong, so look again. An action does so itself.
+            self.sandbox_jobs.working = None;
+            return;
         };
         let rows = self.sandbox_panel.iter_mut().flat_map(|p| &mut p.rows);
         for row in rows {
@@ -642,6 +668,27 @@ fn same_sandbox(new: &SandboxRow, old: &SandboxRow) -> bool {
     new.sandbox.session_id == old.sandbox.session_id
         && new.sandbox.installation == old.sandbox.installation
         && std::mem::discriminant(&new.usage) == std::mem::discriminant(&old.usage)
+}
+
+/// The start of `id` that is long enough to name it among `ids`.
+fn short(id: &str, ids: &BTreeSet<&str>) -> String {
+    let length = id.chars().count();
+    (8..length)
+        .map(|end| id.chars().take(end).collect::<String>())
+        .find(|start| {
+            ids.iter()
+                .filter(|id| id.starts_with(start.as_str()))
+                .count()
+                == 1
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// How a result names `row`: titles repeat, so with the id of its session, which
+/// is cut as far as `ids` allow.
+fn label(row: &SandboxPanelRow, ids: &BTreeSet<&str>) -> String {
+    let id = clean(&short(&row.row.sandbox.session_id, ids));
+    format!("{} ({id})", row.title)
 }
 
 const fn use_text(usage: SandboxUse) -> &'static str {

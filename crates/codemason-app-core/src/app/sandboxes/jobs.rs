@@ -18,14 +18,15 @@ use codemason_agent::backend::hosted::inventory::{
 };
 use codemason_agent::backend::hosted::janitor::HostSource;
 use codemason_agent::backend::hosted::{
-    LoginRefused, LoginUnanswered, SandboxHost, SandboxState, hosted_kinds,
+    HostUnreachable, Left, LoginRefused, LoginUnanswered, SandboxHost, SandboxState, hosted_kinds,
 };
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use futures::FutureExt as _;
 
 use super::{
-    BUSY, OTHERS, SandboxAction, SandboxPanelRow, clean, lock, reason_of, same_sandbox, use_text,
+    BUSY, OTHERS, SandboxAction, SandboxPanelRow, clean, label, lock, reason_of, same_sandbox,
+    use_text,
 };
 
 /// How long reading a list may take, with a login that waits for the user.
@@ -39,8 +40,9 @@ const CHANGE_LIMIT: Duration = Duration::from_mins(1);
 type Connection = Arc<tokio::sync::Mutex<Option<Arc<dyn SandboxHost>>>>;
 
 /// The connections by the text of their entry, kept so that a refresh or a second
-/// command needs no login.
-pub(super) type Connections = Arc<Mutex<HashMap<String, Connection>>>;
+/// command needs no login. Each is with its place, because a file outside the
+/// config can make an entry lead elsewhere.
+pub(super) type Connections = Arc<Mutex<HashMap<String, (String, Connection)>>>;
 
 /// What the jobs work with.
 pub(super) struct Access {
@@ -84,6 +86,8 @@ impl Configured {
 
 /// The sandboxes on one host.
 pub(super) struct Listing {
+    /// [`HostSource::place`] of the host.
+    pub(super) place: String,
     pub(super) target: String,
     pub(super) rows: Vec<SandboxPanelRow>,
     pub(super) missing_permissions: Vec<String>,
@@ -92,28 +96,78 @@ pub(super) struct Listing {
 /// How an action ended.
 #[derive(Default)]
 pub(super) struct Outcome {
-    /// The titles of the sandboxes that were changed.
+    /// The names of the sandboxes that were changed.
     pub(super) done: Vec<String>,
-    /// The titles of the others, each with the reason.
+    /// Those that lost their workspace while the container may still be there,
+    /// each with the reason.
+    pub(super) in_part: Vec<(String, String)>,
+    /// Those of which nobody can tell, each with the reason.
+    pub(super) unclear: Vec<(String, String)>,
+    /// Those that were left as they are, each with the reason.
     pub(super) left: Vec<(String, String)>,
 }
 
+/// Sandboxes for which an action did not go as asked, all in the same way.
+pub(super) struct Problem<'a> {
+    /// What became of them, such as "not deleted".
+    pub(super) what: &'static str,
+    /// What that means for the user; empty when `what` says it all.
+    pub(super) meaning: &'static str,
+    /// Their names, each with the reason.
+    pub(super) which: &'a [(String, String)],
+}
+
 impl Outcome {
-    /// What was not done, and why.
-    pub(super) fn remaining(&self) -> String {
-        let left = self.left.iter();
-        let left: Vec<_> = left.map(|(title, why)| format!("{title}: {why}")).collect();
-        left.join("; ")
+    /// What did not go as asked, the worst first.
+    pub(super) fn problems(&self, action: SandboxAction) -> Vec<Problem<'_>> {
+        let (unclear, left) = match action {
+            SandboxAction::Stop => ("possibly stopped", "not stopped"),
+            SandboxAction::Delete => ("possibly deleted", "not deleted"),
+        };
+        let all = [
+            Problem {
+                what: "deleted in part",
+                meaning: "The files are lost. The container may still be there; the next \
+                          cleanup or another delete removes it.",
+                which: &self.in_part,
+            },
+            Problem {
+                what: unclear,
+                meaning: "There was no clear answer. A new list shows what is there.",
+                which: &self.unclear,
+            },
+            Problem {
+                what: left,
+                meaning: "",
+                which: &self.left,
+            },
+        ];
+        let some = all.into_iter();
+        some.filter(|problem| !problem.which.is_empty()).collect()
+    }
+
+    /// The problems on one line; empty when there is none.
+    pub(super) fn remaining(&self, action: SandboxAction) -> String {
+        let problems = self.problems(action).into_iter().map(|problem| {
+            let which = problem.which.iter();
+            let which: Vec<_> = which.map(|(name, why)| format!("{name}: {why}")).collect();
+            let text = format!("{} {}: {}", which.len(), problem.what, which.join("; "));
+            if problem.meaning.is_empty() {
+                text
+            } else {
+                format!("{text}. {}", problem.meaning)
+            }
+        });
+        problems.collect::<Vec<_>>().join(" ")
     }
 
     /// The whole of it on one line.
     pub(super) fn notice(&self, action: SandboxAction) -> String {
         let (done, past) = (self.done.len(), action.past());
-        if self.left.is_empty() {
-            return format!("{done} {past}.");
+        match self.remaining(action).as_str() {
+            "" => format!("{done} {past}."),
+            remaining => format!("{done} {past}, {remaining}"),
         }
-        let left = self.left.len();
-        format!("{done} {past}, {left} not {past}: {}", self.remaining())
     }
 }
 
@@ -128,6 +182,11 @@ pub(super) async fn guarded<T>(job: impl Future<Output = T>) -> Result<T, String
 
 fn login_failed(error: &anyhow::Error) -> bool {
     error.is::<LoginRefused>() || error.is::<LoginUnanswered>()
+}
+
+/// Whether the next request to the same host would most likely fail like this one.
+fn host_failed(error: &anyhow::Error) -> bool {
+    login_failed(error) || error.is::<HostUnreachable>()
 }
 
 /// The root sessions of all sessions that work in this process at the moment.
@@ -198,7 +257,7 @@ impl Access {
     ) -> Result<Listing, String> {
         let backend = &configured.backends[index];
         let read = async {
-            let host = self.host(backend).await?;
+            let (place, host) = self.host(backend).await?;
             // First, because a missing permission can be why the list fails.
             let missing = match host.missing_permissions().await {
                 Ok(missing) => missing,
@@ -217,6 +276,7 @@ impl Access {
                 missing => format!("missing permissions: {}", missing.join(", ")),
             })?;
             Ok(Listing {
+                place,
                 target: clean(&host.target()),
                 rows,
                 missing_permissions: missing,
@@ -229,10 +289,12 @@ impl Access {
         listing
     }
 
-    /// Does `action` to `seen`, rows of the backend `wanted`, and lists it again.
+    /// Does `action` to `seen`, rows of the backend `wanted` at `place`, and lists
+    /// it again.
     pub(super) async fn change_shown(
         &self,
         wanted: &(usize, String),
+        place: &str,
         action: SandboxAction,
         seen: Vec<SandboxPanelRow>,
     ) -> (Outcome, Result<Listing, String>) {
@@ -242,8 +304,10 @@ impl Access {
         };
         match found {
             Ok((configured, index)) => {
-                let outcome = self.change(&configured, index, action, seen).await;
-                (outcome, self.list(&configured, index).await)
+                let outcome = self.change(&configured, index, place, action, seen).await;
+                // On its own, so that the outcome survives a panic.
+                let listing = guarded(self.list(&configured, index)).await.flatten();
+                (outcome, listing)
             }
             Err(reason) => {
                 let mut outcome = Outcome::default();
@@ -254,26 +318,32 @@ impl Access {
     }
 
     /// Does `action` to `seen`, rows of the backend at `index`, one after the
-    /// other.
+    /// other. Nothing is done when the backend no longer leads to `place`, where
+    /// they were seen.
     ///
     /// It lists again first. A sandbox that is not as it was seen, or that is in
-    /// use, is left alone. After a failed login or no answer the rest is left
-    /// too, so that neither happens once for each.
+    /// use, is left alone. After a failed login, no answer or a panic the rest is
+    /// left too, so that none of these happens once for each.
+    ///
+    /// A panic is caught around each step, so that what was done is still told.
     pub(super) async fn change(
         &self,
         configured: &Configured,
         index: usize,
+        place: &str,
         action: SandboxAction,
         seen: Vec<SandboxPanelRow>,
     ) -> Outcome {
         let mut outcome = Outcome::default();
         let backend = &configured.backends[index];
         let read = async {
-            let host = self.host(backend).await?;
+            let (now, host) = self.host(backend).await?;
+            anyhow::ensure!(now == place, "its backend leads to another place now");
             let rows = self.rows(host.as_ref(), configured).await?;
             Ok((host, rows))
         };
-        let (host, rows) = match within(LIST_LIMIT, read).await {
+        let read = guarded(within(LIST_LIMIT, read)).await.flatten();
+        let (host, rows) = match read {
             Ok(read) => read,
             Err(reason) => {
                 self.forget(backend);
@@ -281,38 +351,51 @@ impl Access {
                 return outcome;
             }
         };
+        let ids = seen.iter().map(|row| row.row.sandbox.session_id.as_str());
+        let ids: BTreeSet<_> = ids.collect();
         let mut waiting = seen.as_slice();
         while let [seen, rest @ ..] = waiting {
             waiting = rest;
+            let label = label(seen, &ids);
             let name = &seen.row.sandbox.name;
             let Some(now) = rows.iter().find(|row| row.row.sandbox.name == *name) else {
                 let reason = "it is no longer there".to_string();
-                outcome.left.push((seen.title.clone(), reason));
+                outcome.left.push((label, reason));
                 continue;
             };
-            if let Some(reason) = self.objection(action, &seen.row, &now.row).await {
-                outcome.left.push((seen.title.clone(), reason));
+            let objection = guarded(self.objection(action, &seen.row, &now.row)).await;
+            if let Some(reason) = objection.unwrap_or_else(Some) {
+                outcome.left.push((label, reason));
                 continue;
             }
-            let change = async {
+            let change = guarded(async {
                 match action {
                     SandboxAction::Stop => stop_sandbox(host.as_ref(), &now.row).await,
                     SandboxAction::Delete => delete_sandbox(host.as_ref(), &now.row).await,
                 }
-            };
-            let (reason, give_up) = match tokio::time::timeout(CHANGE_LIMIT, change).await {
-                Ok(Ok(())) => {
-                    outcome.done.push(seen.title.clone());
+            });
+            let (how, reason, give_up) = match tokio::time::timeout(CHANGE_LIMIT, change).await {
+                Ok(Ok(Ok(()))) => {
+                    outcome.done.push(label);
                     continue;
                 }
-                Ok(Err(error)) => (reason_of(&error), login_failed(&error)),
+                Ok(Ok(Err(error))) => {
+                    let cause = &error.cause;
+                    (error.left, reason_of(cause), host_failed(cause))
+                }
+                // It can have happened after the host was asked.
+                Ok(Err(panic)) => (Left::Unknown, panic, true),
                 Err(_) => {
-                    let limit = CHANGE_LIMIT.as_secs();
-                    let reason = format!("no answer within {limit} s; it may still be done");
-                    (reason, true)
+                    let reason = format!("no answer within {} s", CHANGE_LIMIT.as_secs());
+                    (Left::Unknown, reason, true)
                 }
             };
-            outcome.left.push((seen.title.clone(), reason));
+            let group = match how {
+                Left::Unchanged => &mut outcome.left,
+                Left::Container => &mut outcome.in_part,
+                Left::Unknown => &mut outcome.unclear,
+            };
+            group.push((label, reason));
             if give_up {
                 self.forget(backend);
                 outcome.leave(waiting, "not tried, because the one before it failed");
@@ -393,19 +476,34 @@ impl Access {
         Ok(rows)
     }
 
-    /// The connection to the host of `backend`, made when there is none.
-    pub(super) async fn host(
+    /// The place `backend` leads to now and the connection to the host there,
+    /// made when there is none.
+    async fn host(
         &self,
         backend: &HostedBackend,
-    ) -> anyhow::Result<Arc<dyn SandboxHost>> {
+    ) -> anyhow::Result<(String, Arc<dyn SandboxHost>)> {
         let entry = serde_json::to_string(&backend.descriptor)?;
-        let connection = Arc::clone(lock(&self.connections).entry(entry).or_default());
+        let (hosts, descriptor) = (Arc::clone(&self.hosts), backend.descriptor.clone());
+        // Reads the files that name the host.
+        let place = blocking(move || {
+            let place = hosts.place(&descriptor);
+            place.context("its kind of backend has no sandboxes elsewhere")?
+        })
+        .await?;
+        let connection = {
+            let mut connections = lock(&self.connections);
+            let kept = connections.entry(entry).or_default();
+            if kept.0 != place {
+                *kept = (place.clone(), Connection::default());
+            }
+            Arc::clone(&kept.1)
+        };
         let mut connection = connection.lock().await;
         if let Some(host) = &*connection {
-            return Ok(Arc::clone(host));
+            return Ok((place, Arc::clone(host)));
         }
         let host = self.hosts.connect(&backend.descriptor).await?;
-        Ok(Arc::clone(connection.insert(host)))
+        Ok((place, Arc::clone(connection.insert(host))))
     }
 
     /// Makes the next use of `backend` connect again: its login may be the cause
@@ -418,8 +516,11 @@ impl Access {
 }
 
 impl Outcome {
-    fn leave(&mut self, rows: &[SandboxPanelRow], reason: &str) {
-        let left = rows.iter().map(|row| (row.title.clone(), reason.into()));
+    /// Notes that `rows` were left alone, all for `reason`.
+    pub(super) fn leave(&mut self, rows: &[SandboxPanelRow], reason: &str) {
+        let ids = rows.iter().map(|row| row.row.sandbox.session_id.as_str());
+        let ids: BTreeSet<_> = ids.collect();
+        let left = rows.iter().map(|row| (label(row, &ids), reason.into()));
         self.left.extend(left);
     }
 }

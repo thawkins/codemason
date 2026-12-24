@@ -48,6 +48,9 @@ pub struct HostedSandbox {
     /// Whether there is a container to stop. False once only a workspace is
     /// left, and for a machine that is shut down.
     pub has_container: bool,
+    /// Whether there is a workspace. A container that has lost its own only runs
+    /// on until the files are gone, so a cleanup removes it.
+    pub has_workspace: bool,
     /// When the container was made, or without one the workspace. A workspace
     /// can be much older than the container that starts on it.
     pub created: Option<DateTime<Utc>>,
@@ -83,12 +86,12 @@ pub trait SandboxHost: Send + Sync {
     async fn list(&self) -> anyhow::Result<Vec<HostedSandbox>>;
 
     /// Ends the container and keeps the workspace.
-    async fn stop(&self, sandbox: &HostedSandbox) -> anyhow::Result<()>;
+    async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError>;
 
     /// Removes the container and the workspace. Fails with [`SandboxChanged`]
     /// when the workspace has changed since it was listed, because it may be in
     /// use again.
-    async fn delete(&self, sandbox: &HostedSandbox) -> anyhow::Result<()>;
+    async fn delete(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError>;
 
     /// Records when the session ended, or removes that record. Does nothing when
     /// there is no workspace. Fails with [`SandboxChanged`] when the workspace has
@@ -98,6 +101,49 @@ pub trait SandboxHost: Send + Sync {
         sandbox: &HostedSandbox,
         at: Option<DateTime<Utc>>,
     ) -> anyhow::Result<()>;
+}
+
+/// How a stop or delete that failed left the sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Left {
+    /// As it was.
+    #[error("nothing was changed")]
+    Unchanged,
+    /// Without its workspace, whose files are lost.
+    #[error("its workspace is deleted, but its container may still be there")]
+    Container,
+    /// Nobody can tell: the request was sent and has no clear answer.
+    #[error("it is not known whether that was done")]
+    Unknown,
+}
+
+/// A stop or delete that failed.
+#[derive(Debug)]
+pub struct ChangeError {
+    /// What it did all the same.
+    pub left: Left,
+    /// Why it failed. It can be one of the errors below.
+    pub cause: anyhow::Error,
+}
+
+impl ChangeError {
+    /// A failure that changed nothing for certain.
+    #[must_use]
+    pub fn unchanged(cause: impl Into<anyhow::Error>) -> Self {
+        Self {
+            left: Left::Unchanged,
+            cause: cause.into(),
+        }
+    }
+
+    /// The cause, which also says how the sandbox was left if it was changed.
+    #[must_use]
+    pub fn into_error(self) -> anyhow::Error {
+        match self.left {
+            Left::Unchanged => self.cause,
+            left @ (Left::Container | Left::Unknown) => self.cause.context(left),
+        }
+    }
 }
 
 /// The host refused the login or a permission. The cleanup does not try again
@@ -111,6 +157,11 @@ pub struct LoginRefused(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct LoginUnanswered(pub String);
+
+/// The host cannot be reached or gave no answer, and no login can be to blame.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct HostUnreachable(pub String);
 
 /// The sandbox is gone or in use again, so nothing was done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

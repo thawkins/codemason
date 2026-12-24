@@ -21,7 +21,8 @@ use codemason_agent::backend::hosted::janitor::{
     CleanupReport, HostSource, SandboxJanitor, cleanup_pass,
 };
 use codemason_agent::backend::hosted::{
-    HostedSandbox, LoginRefused, SandboxChanged, SandboxHost, SandboxState,
+    ChangeError, HostedSandbox, Left, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost,
+    SandboxState,
 };
 use codemason_agent::event::EventBus;
 use codemason_agent::permission::PermissionChecker;
@@ -52,6 +53,7 @@ fn sandbox(session: &str) -> HostedSandbox {
         backend_id: Some("a".to_string()),
         state: SandboxState::Running,
         has_container: true,
+        has_workspace: true,
         created: Some(day(1)),
         ended_at: None,
         workspace_size: Some("10Gi".to_string()),
@@ -82,11 +84,17 @@ enum Failure {
     Broken,
     Login,
     Changed,
+    /// The workspace goes, the container stays.
+    Partly,
+    /// The same, and the login program gave no answer.
+    PartlyUnanswered,
+    Unknown,
 }
 
 fn failure(failure: Failure) -> anyhow::Error {
     match failure {
-        Failure::Broken => anyhow::anyhow!("broken"),
+        Failure::Broken | Failure::Partly | Failure::Unknown => anyhow::anyhow!("broken"),
+        Failure::PartlyUnanswered => LoginUnanswered("silence".to_string()).into(),
         Failure::Login => LoginRefused("no".to_string()).into(),
         Failure::Changed => SandboxChanged.into(),
     }
@@ -109,14 +117,25 @@ impl Recorder {
         what: &str,
         sandbox: &HostedSandbox,
         apply: impl FnOnce(&mut Vec<HostedSandbox>, usize),
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), ChangeError> {
         let change = format!("{what} {}", sandbox.name);
         if let Some(hook) = &*self.hook.lock() {
             hook(&change);
         }
         self.changes.lock().push(change.clone());
         if let Some(why) = self.failures.lock().get(&change) {
-            return Err(failure(*why));
+            let left = match why {
+                Failure::Broken | Failure::Login | Failure::Changed => Left::Unchanged,
+                Failure::Partly | Failure::PartlyUnanswered => Left::Container,
+                Failure::Unknown => Left::Unknown,
+            };
+            if left == Left::Container {
+                let mut all = self.sandboxes.lock();
+                let hit = all.iter_mut().find(|s| s.guard == sandbox.guard);
+                hit.expect("a listed sandbox").has_workspace = false;
+            }
+            let cause = failure(*why);
+            return Err(ChangeError { left, cause });
         }
         let mut sandboxes = self.sandboxes.lock();
         let at = sandboxes.iter().position(|s| s.guard == sandbox.guard);
@@ -149,14 +168,14 @@ impl SandboxHost for Recorder {
         }
     }
 
-    async fn stop(&self, sandbox: &HostedSandbox) -> anyhow::Result<()> {
+    async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         self.change("stop", sandbox, |all, at| {
             all[at].has_container = false;
             all[at].state = SandboxState::Stopped;
         })
     }
 
-    async fn delete(&self, sandbox: &HostedSandbox) -> anyhow::Result<()> {
+    async fn delete(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         self.change("delete", sandbox, |all, at| drop(all.remove(at)))
     }
 
@@ -167,6 +186,7 @@ impl SandboxHost for Recorder {
     ) -> anyhow::Result<()> {
         let what = if at.is_some() { "mark" } else { "unmark" };
         self.change(what, sandbox, |all, index| all[index].ended_at = at)
+            .map_err(ChangeError::into_error)
     }
 }
 
@@ -271,7 +291,9 @@ async fn another_installation_is_never_touched() {
             stop_sandbox(&host, &row).await,
             delete_sandbox(&host, &row).await,
         ] {
-            let error = refused.unwrap_err().to_string();
+            let error = refused.unwrap_err();
+            assert_eq!(error.left, Left::Unchanged);
+            let error = error.into_error().to_string();
             assert!(error.contains("another codemason installation"), "{error}");
         }
     }
@@ -460,7 +482,10 @@ async fn a_sandbox_that_changed_is_no_failure() {
     // A person who asked for it is told.
     let rows = list_sandboxes(&host, &owner(&storage, &limits), day(1)).await;
     let error = delete_sandbox(&host, &rows.unwrap()[0]).await.unwrap_err();
-    assert_eq!(error.to_string(), "it has changed since it was listed");
+    assert_eq!(
+        error.cause.to_string(),
+        "it has changed since it was listed"
+    );
 }
 
 /// Neither a session row nor a record of its deletion: only a person may act.
@@ -864,4 +889,78 @@ async fn no_pass_runs_while_the_override_file_is_unusable() {
     std::fs::write(&file, "{ broken").unwrap();
     minutes(6).await;
     assert_eq!(warnings(), 2, "{}", log.text());
+}
+
+/// The files are lost, so the pass counts the delete, and the next one removes
+/// what is left.
+#[tokio::test]
+async fn a_delete_that_leaves_the_container_is_counted_and_finished() {
+    let storage = storage();
+    let host = Recorder::with(vec![sandbox("gone")]);
+    let partly = ("delete sb-gone".to_string(), Failure::Partly);
+    host.failures.lock().extend([partly]);
+    let limits = keeping(Duration::ZERO);
+    let owner = owner(&storage, &limits);
+    let report = cleanup_pass(&host, &owner, day(1)).await.unwrap();
+    assert_eq!((report.deleted, report.stopped), (1, 0));
+    let expected =
+        "sb-gone: its workspace is deleted, but its container may still be there: broken";
+    assert_eq!(report.errors, [expected]);
+
+    let report = cleanup_pass(&host, &owner, day(1)).await.unwrap();
+    assert_eq!((report.deleted, report.stopped), (0, 1));
+    assert_eq!(report.errors, [""; 0]);
+    assert_eq!(host.changes(), ["delete sb-gone", "stop sb-gone"]);
+}
+
+#[tokio::test]
+async fn a_delete_without_a_clear_answer_is_not_counted() {
+    let storage = storage();
+    let limits = keeping(Duration::ZERO);
+    let host = Recorder::with(vec![sandbox("gone")]);
+    let unknown = ("delete sb-gone".to_string(), Failure::Unknown);
+    host.failures.lock().extend([unknown]);
+    let report = cleanup_pass(&host, &owner(&storage, &limits), day(1)).await;
+    let report = report.unwrap();
+    assert_eq!(report.deleted, 0);
+    let expected = "sb-gone: it is not known whether that was done: broken";
+    assert_eq!(report.errors, [expected]);
+
+    // A login that gave no answer ends the pass; its error tells of the loss.
+    let unanswered = ("delete sb-gone".to_string(), Failure::PartlyUnanswered);
+    host.failures.lock().extend([unanswered]);
+    let error = cleanup_pass(&host, &owner(&storage, &limits), day(1)).await;
+    let error = error.unwrap_err();
+    assert!(error.is::<LoginUnanswered>(), "{error:#}");
+    assert!(format!("{error:#}").contains("its workspace is deleted"));
+}
+
+/// It only runs on until its files are gone, whatever its session is.
+#[tokio::test]
+async fn a_container_without_a_workspace_is_removed() {
+    let storage = storage();
+    for (session, backend) in [
+        ("open", Some("a")),
+        ("archived", Some("a")),
+        ("gone", Some("a")),
+        ("unheard-of", Some("a")),
+        ("open", Some("not configured")),
+        ("open", None),
+    ] {
+        let host = Recorder::with(vec![HostedSandbox {
+            has_workspace: false,
+            backend_id: backend.map(str::to_string),
+            ..sandbox(session)
+        }]);
+        assert_eq!(pass(&host, &storage, day(1)).await.stopped, 1, "{session}");
+        assert_eq!(host.changes(), [format!("stop sb-{session}")]);
+    }
+    let theirs = HostedSandbox {
+        has_workspace: false,
+        installation: "inst-2".to_string(),
+        ..sandbox("open")
+    };
+    let host = Recorder::with(vec![theirs]);
+    pass(&host, &storage, day(1)).await;
+    assert_eq!(host.changes(), [""; 0]);
 }

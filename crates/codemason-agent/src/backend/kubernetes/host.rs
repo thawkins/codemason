@@ -22,8 +22,8 @@ use super::manifest::{
 use super::start::{Progress, has_run, progress};
 use crate::backend::SecretResolver;
 use crate::backend::hosted::{
-    HostAccess, HostedSandbox, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost,
-    SandboxState,
+    ChangeError, HostAccess, HostUnreachable, HostedSandbox, Left, LoginRefused, LoginUnanswered,
+    SandboxChanged, SandboxHost, SandboxState,
 };
 
 /// Finds and reaches clusters for the code all kinds of host share.
@@ -69,15 +69,34 @@ fn host_error(error: ClusterError, login_program: bool) -> anyhow::Error {
         ClusterError::Denied(_) => LoginRefused(error.to_string()).into(),
         ClusterError::Timeout(_) if login_program => LoginUnanswered(error.to_string()).into(),
         ClusterError::Changed => SandboxChanged.into(),
+        ClusterError::Unreachable(_) | ClusterError::Timeout(_) => {
+            HostUnreachable(error.to_string()).into()
+        }
         ClusterError::Config(_)
-        | ClusterError::Unreachable(_)
         | ClusterError::Rejected(_)
         | ClusterError::Unclear(_)
         | ClusterError::Busy(_)
         | ClusterError::NotStarted(_)
         | ClusterError::TooLong
+        | ClusterError::OutcomeUnknown(_) => error.into(),
+    }
+}
+
+/// How a request to delete one object that ended in `error` left it.
+fn left_by(error: &ClusterError) -> Left {
+    match error {
+        // Its answer was lost, or says nothing: the cluster may have done it.
+        ClusterError::Unreachable(_)
+        | ClusterError::Unclear(_)
         | ClusterError::OutcomeUnknown(_)
-        | ClusterError::Timeout(_) => error.into(),
+        | ClusterError::Timeout(_) => Left::Unknown,
+        ClusterError::Config(_)
+        | ClusterError::Denied(_)
+        | ClusterError::Rejected(_)
+        | ClusterError::Changed
+        | ClusterError::Busy(_)
+        | ClusterError::NotStarted(_)
+        | ClusterError::TooLong => Left::Unchanged,
     }
 }
 
@@ -124,9 +143,19 @@ impl KubernetesHost {
         result.map_err(|error| host_error(error, self.login_program))
     }
 
-    async fn delete_pod(&self, name: &str, guard: &Guard) -> anyhow::Result<()> {
+    fn change_error(&self, error: ClusterError) -> ChangeError {
+        ChangeError {
+            left: left_by(&error),
+            cause: host_error(error, self.login_program),
+        }
+    }
+
+    async fn delete_pod(&self, name: &str, guard: &Guard) -> Result<(), ChangeError> {
         match &guard.pod {
-            Some(uid) => self.checked(self.cluster.delete_pod(name, uid).await),
+            Some(uid) => {
+                let deleted = self.cluster.delete_pod(name, uid).await;
+                deleted.map_err(|error| self.change_error(error))
+            }
             None => Ok(()),
         }
     }
@@ -150,23 +179,28 @@ impl SandboxHost for KubernetesHost {
         joined(pods, volumes)
     }
 
-    async fn stop(&self, sandbox: &HostedSandbox) -> anyhow::Result<()> {
-        let guard = serde_json::from_str(&sandbox.guard)?;
+    async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
+        let guard = serde_json::from_str(&sandbox.guard).map_err(ChangeError::unchanged)?;
         self.delete_pod(&sandbox.name, &guard).await
     }
 
-    async fn delete(&self, sandbox: &HostedSandbox) -> anyhow::Result<()> {
-        let guard: Guard = serde_json::from_str(&sandbox.guard)?;
+    async fn delete(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
+        let guard: Guard = serde_json::from_str(&sandbox.guard).map_err(ChangeError::unchanged)?;
         // The volume first: if it was taken into use again, its pod must stay
         // too. The cluster keeps a volume until its pod is gone.
-        if let Some(VolumeGuard { uid, version }) = &guard.volume {
-            let deleted = self
-                .cluster
-                .delete_volume(&sandbox.name, uid, Some(version))
-                .await;
-            self.checked(deleted)?;
-        }
-        self.delete_pod(&sandbox.name, &guard).await
+        let Some(VolumeGuard { uid, version }) = &guard.volume else {
+            return self.delete_pod(&sandbox.name, &guard).await;
+        };
+        self.cluster
+            .delete_volume(&sandbox.name, uid, Some(version))
+            .await
+            .map_err(|error| self.change_error(error))?;
+        // From here on the files are lost, whatever becomes of the pod.
+        let deleted = self.delete_pod(&sandbox.name, &guard).await;
+        deleted.map_err(|error| ChangeError {
+            left: Left::Container,
+            ..error
+        })
     }
 
     async fn set_ended_at(
@@ -309,6 +343,7 @@ fn sandbox(key: Key, parts: Parts) -> anyhow::Result<HostedSandbox> {
         backend_id: key.backend,
         state: pod.as_ref().map_or(SandboxState::Stopped, state),
         has_container: pod.is_some(),
+        has_workspace: volume.is_some(),
         created,
         ended_at: parts.ended_at,
         workspace_size,

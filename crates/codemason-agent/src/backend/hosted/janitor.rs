@@ -10,6 +10,9 @@
 //! backend that made the sandbox must be configured, and each session is looked
 //! up again right before its sandbox is changed. Several processes may run a pass at once,
 //! because the host refuses a change to an object that is no longer as listed.
+//!
+//! A container that has lost its workspace holds nothing to keep, so it is
+//! removed without these questions.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -28,7 +31,7 @@ use super::inventory::{
     hosted_backends, later, list_sandboxes, still_used_as_listed, stop_sandbox,
 };
 use super::{
-    LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState, connect_host,
+    Left, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState, connect_host,
     host_access,
 };
 use crate::backend::StorageSecretResolver;
@@ -64,7 +67,8 @@ pub async fn woken() {
 pub struct CleanupReport {
     /// Containers removed, whose workspaces were kept.
     pub stopped: usize,
-    /// Sandboxes deleted with their workspaces.
+    /// Sandboxes whose workspaces were deleted. If the container is still there,
+    /// [`Self::errors`] names it too, and the next pass removes it.
     pub deleted: usize,
     /// What failed, each with the name of its sandbox. A sandbox that changed
     /// since it was listed is none: the next pass sees it as it is then.
@@ -95,6 +99,15 @@ impl Chore {
     /// What spec 7.7 asks for `row` at `now`; `None` for nothing.
     fn of(row: &SandboxRow, owner: &Owner<'_>, now: DateTime<Utc>) -> Option<Self> {
         let sandbox = &row.sandbox;
+        let ours = row.usage != SandboxUse::OtherInstallation;
+        if ours && sandbox.has_container && !sandbox.has_workspace {
+            // What is left of a delete. It holds no files that last, so neither
+            // its session nor a limit has a say.
+            return Some(Self::Tidy {
+                stop: true,
+                mark: Mark::Keep,
+            });
+        }
         let limits = owner.limits_of(sandbox)?;
         // The days count from the later end if the session ends again.
         let unmark = match sandbox.ended_at {
@@ -188,13 +201,18 @@ async fn carry_out(
     match chore {
         Chore::Delete => match delete_sandbox(host, row).await {
             Ok(()) => report.deleted += 1,
-            Err(error) => errors.push(error),
+            Err(error) => {
+                if error.left == Left::Container {
+                    report.deleted += 1;
+                }
+                errors.push(error.into_error());
+            }
         },
         Chore::Tidy { stop, mark } => {
             if stop {
                 match stop_sandbox(host, row).await {
                     Ok(()) => report.stopped += 1,
-                    Err(error) => errors.push(error),
+                    Err(error) => errors.push(error.into_error()),
                 }
             }
             let marked = match mark {

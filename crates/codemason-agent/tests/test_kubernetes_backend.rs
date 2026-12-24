@@ -11,7 +11,7 @@ use codemason_agent::backend::hosted::inventory::{
 };
 use codemason_agent::backend::hosted::janitor::cleanup_pass;
 use codemason_agent::backend::hosted::{
-    HostedSandbox, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState,
+    HostedSandbox, Left, LoginRefused, LoginUnanswered, SandboxChanged, SandboxHost, SandboxState,
     object_name,
 };
 use codemason_agent::backend::kubernetes::fake::FakeCluster;
@@ -1810,7 +1810,8 @@ async fn a_volume_that_changed_since_the_list_is_kept() {
 
     list(&backend, "one").await.unwrap();
     let refused = host.delete(&listed).await.unwrap_err();
-    assert!(refused.is::<SandboxChanged>(), "{refused}");
+    assert!(refused.cause.is::<SandboxChanged>(), "{refused:?}");
+    assert_eq!(refused.left, Left::Unchanged);
     let refused = host.set_ended_at(&listed, Some(now)).await.unwrap_err();
     assert!(refused.is::<SandboxChanged>(), "{refused}");
     assert_eq!(left(&cluster).await, (true, true));
@@ -1883,4 +1884,83 @@ async fn a_pass_lists_each_kind_once_and_stops_at_a_refused_login() {
         assert!(!error.is::<LoginRefused>(), "{error}");
         assert_eq!(error.is::<LoginUnanswered>(), login_program);
     }
+}
+
+/// The volume goes first, so a delete can fail after the files are lost.
+#[tokio::test]
+async fn a_failed_delete_says_what_it_did() {
+    let denied = || ClusterError::Denied("no".to_string());
+    let rejected = || ClusterError::Rejected("no".to_string());
+    let unclear = || ClusterError::Unclear("HTTP 500".to_string());
+    let unreachable = || ClusterError::Unreachable("reset".to_string());
+    for (call, error, left) in [
+        ("delete_volume", denied(), Left::Unchanged),
+        ("delete_volume", rejected(), Left::Unchanged),
+        ("delete_volume", unclear(), Left::Unknown),
+        ("delete_volume", unreachable(), Left::Unknown),
+        ("delete_volume", ClusterError::Timeout(30), Left::Unknown),
+        ("delete_pod", denied(), Left::Container),
+        ("delete_pod", rejected(), Left::Container),
+        ("delete_pod", unclear(), Left::Container),
+        ("delete_pod", ClusterError::Timeout(30), Left::Container),
+    ] {
+        let cluster = Arc::new(FakeCluster::default());
+        let spec = sandbox_spec("inst-1", "one");
+        cluster.create_volume(&volume(&spec)).await.unwrap();
+        cluster.create_pod(&pod(&spec)).await.unwrap();
+        cluster.fail(call, error.clone());
+        let found = hosted(&cluster, "one").await.unwrap();
+        let failed = host_of(&cluster).delete(&found).await.unwrap_err();
+        assert_eq!(failed.left, left, "{call}: {error}");
+    }
+    // A stop, and a delete of what an earlier one left, only touch the pod.
+    for (error, left) in [
+        (rejected(), Left::Unchanged),
+        (unclear(), Left::Unknown),
+        (ClusterError::Timeout(30), Left::Unknown),
+    ] {
+        let cluster = Arc::new(FakeCluster::default());
+        let pod = pod(&sandbox_spec("inst-1", "one"));
+        cluster.create_pod(&pod).await.unwrap();
+        cluster.fail("delete_pod", error);
+        let found = hosted(&cluster, "one").await.unwrap();
+        let host = host_of(&cluster);
+        assert_eq!(host.stop(&found).await.unwrap_err().left, left);
+        assert_eq!(host.delete(&found).await.unwrap_err().left, left);
+    }
+}
+
+/// The pod runs on without a volume. It must not keep an open session in a
+/// workspace that is lost.
+#[tokio::test(start_paused = true)]
+async fn a_pod_whose_volume_is_gone_can_be_removed_and_replaced() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    let whole = hosted(&cluster, "one").await.unwrap();
+    assert!(whole.has_workspace);
+    cluster.fail("delete_pod", ClusterError::Rejected("no".to_string()));
+    let failed = host_of(&cluster).delete(&whole).await.unwrap_err();
+    assert_eq!(failed.left, Left::Container);
+    cluster.recover("delete_pod");
+
+    let rest = hosted(&cluster, "one").await.expect("it is still listed");
+    assert_eq!((rest.has_container, rest.has_workspace), (true, false));
+    // Until it is removed, the calls of its session still run in it.
+    list(&backend, "one").await.unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 1);
+
+    assert_eq!(clean(&cluster, 7).await.unwrap(), 1, "a pass removes it");
+    assert_eq!(hosted(&cluster, "one").await, None);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    list(&backend, "one").await.unwrap();
+    let new = hosted(&cluster, "one").await.unwrap();
+    assert!(new.has_container && new.has_workspace, "a new, empty one");
+
+    // A person can remove it too.
+    cluster.fail("delete_pod", ClusterError::Rejected("no".to_string()));
+    host_of(&cluster).delete(&new).await.unwrap_err();
+    cluster.recover("delete_pod");
+    let rest = hosted(&cluster, "one").await.unwrap();
+    host_of(&cluster).delete(&rest).await.unwrap();
+    assert_eq!(hosted(&cluster, "one").await, None);
 }

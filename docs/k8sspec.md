@@ -211,6 +211,12 @@ the pod is deleted on Kubernetes, and the container is shut down on LXC and Prox
 | Unknown | Not touched | Kept |
 | Another installation's | Never touched | Never touched |
 
+A container without a workspace is what an incomplete delete leaves, and it holds no
+files that last. A pass removes it whatever its session is, open and unknown ones
+included, but never one of another installation. Until then the tool calls of an open
+session can still run in it, and the files they write are lost with it. The next tool
+call after that starts a new container with a new, empty workspace.
+
 A session counts as ended only when the session database says that it was deleted: a
 delete records the session's id in the same transaction. An id with neither a session
 nor such a record is **unknown**, for example after a backup was restored, or on a
@@ -267,13 +273,30 @@ Safety rules:
 - A row in use by a running turn cannot be stopped or deleted. It says why.
 - Rows of other installations can be seen but not selected.
 - Listing and deleting never block the window. The dialog has loading, empty and
-  error states, and a partial failure lists what remains and why.
+  error states.
+- A failure says for each session why, and which of these holds:
+  - **Not deleted:** nothing was changed.
+  - **Deleted in part:** the workspace is deleted and its files are lost, but the
+    container may still be there. The next cleanup or another delete removes it.
+  - **Possibly deleted:** the sandbox host gave no clear answer.
+- After a failed login, no connection, no answer in time, or an internal error, the
+  rest is not tried.
+- An action is done only at the place whose list was shown, also when the entry leads
+  elsewhere by then.
 - Clicking an Open row's title opens that session.
 - It is built from `codemason_gui::material` components.
 
 Text forms: `/sandboxes list`, `/sandboxes stop <session>`, `/sandboxes delete <session>
 --yes`, `/sandboxes cleanup --yes` (all unused), `/sandboxes help`. Without `--yes` the
 last two only say what they would delete.
+
+After such a preview, the next `--yes` of the same form deletes at most what the
+preview offered: the same sandboxes, unchanged and with the same use. It names what it
+left alone because the preview did not offer it, for example because the session was
+archived since or its backend could not be listed then. A preview serves one `--yes`.
+Without a preview, `--yes` takes everything that the form covers at that moment. The
+preview and the answer to a stop say that turns in another running codemason are not
+seen.
 
 ### 7.9 Elsewhere in the app
 

@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use codemason_config::{BackendConfig, Config};
 use codemason_storage::storage::SessionPresence;
 
-use super::{HostedSandbox, SandboxHost, host_access};
+use super::{ChangeError, HostedSandbox, Left, SandboxHost, host_access};
 use crate::backend::registry::stable_id;
 use crate::storage::Storage;
 
@@ -175,7 +175,7 @@ pub async fn list_sandboxes(
 ///
 /// Returns an error for a sandbox of another installation, and when the host
 /// fails.
-pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::Result<()> {
+pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> Result<(), ChangeError> {
     refuse_others(row)?;
     host.stop(&row.sandbox).await
 }
@@ -185,30 +185,35 @@ pub async fn stop_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::R
 /// # Errors
 ///
 /// Returns an error for a sandbox of another installation, when the workspace
-/// has changed since it was listed, and when the host fails.
-pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> anyhow::Result<()> {
+/// has changed since it was listed, and when the host fails. The workspace can be
+/// deleted all the same: see [`ChangeError::left`].
+pub async fn delete_sandbox(host: &dyn SandboxHost, row: &SandboxRow) -> Result<(), ChangeError> {
     refuse_others(row)?;
     let sandbox = &row.sandbox;
-    host.delete(sandbox).await?;
-    tracing::info!(
-        sandbox = %sandbox.name,
-        session_id = %sandbox.session_id,
-        host = %host.target(),
-        "deleted a sandbox and its workspace"
-    );
-    Ok(())
+    let deleted = host.delete(sandbox).await;
+    let container_left = matches!(&deleted, Err(error) if error.left == Left::Container);
+    if deleted.is_ok() || container_left {
+        tracing::info!(
+            sandbox = %sandbox.name,
+            session_id = %sandbox.session_id,
+            host = %host.target(),
+            container_left,
+            "deleted the workspace of a sandbox"
+        );
+    }
+    deleted
 }
 
-fn refuse_others(row: &SandboxRow) -> anyhow::Result<()> {
+fn refuse_others(row: &SandboxRow) -> Result<(), ChangeError> {
     match row.usage {
         SandboxUse::Open
         | SandboxUse::Archived
         | SandboxUse::Ended { .. }
         | SandboxUse::Unknown => Ok(()),
-        SandboxUse::OtherInstallation => anyhow::bail!(
+        SandboxUse::OtherInstallation => Err(ChangeError::unchanged(anyhow::anyhow!(
             "sandbox `{}` belongs to another codemason installation",
             row.sandbox.name
-        ),
+        ))),
     }
 }
 

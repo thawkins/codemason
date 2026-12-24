@@ -15,7 +15,9 @@ use async_trait::async_trait;
 use chrono::Utc;
 use codemason_agent::backend::hosted::inventory::SandboxUse;
 use codemason_agent::backend::hosted::janitor::HostSource;
-use codemason_agent::backend::hosted::{HostedSandbox, LoginRefused, SandboxHost, SandboxState};
+use codemason_agent::backend::hosted::{
+    ChangeError, HostUnreachable, HostedSandbox, Left, LoginRefused, SandboxHost, SandboxState,
+};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::session::working::Working;
 use codemason_agent::storage::Storage;
@@ -40,7 +42,8 @@ type Hook = Box<dyn Fn(&str) + Send + Sync>;
 struct Host {
     sandboxes: Mutex<Vec<HostedSandbox>>,
     changes: Mutex<Vec<String>>,
-    /// Why a change fails, such as `delete sb-one`.
+    /// Why a change fails, such as `delete sb-one`: `partly` deletes the workspace
+    /// only, `unclear` gives no clear answer, `panic` panics.
     failures: Mutex<HashMap<String, String>>,
     missing: Vec<String>,
     /// Why it cannot be listed.
@@ -50,6 +53,8 @@ struct Host {
     /// Called with each change before it happens.
     hook: Mutex<Option<Hook>>,
     lists: Mutex<usize>,
+    /// Whether deletes are begun and never end.
+    stuck: Mutex<bool>,
 }
 
 impl Host {
@@ -64,17 +69,34 @@ impl Host {
         self.changes.lock().clone()
     }
 
-    fn change(&self, what: &str, sandbox: &HostedSandbox) -> anyhow::Result<()> {
+    fn change(&self, what: &str, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         let change = format!("{what} {}", sandbox.name);
         if let Some(hook) = &*self.hook.lock() {
             hook(&change);
         }
         self.changes.lock().push(change.clone());
-        match self.failures.lock().get(&change).map(String::as_str) {
-            Some("login") => Err(LoginRefused("login refused".to_string()).into()),
-            Some(why) => anyhow::bail!(why.to_string()),
-            None => Ok(()),
-        }
+        let failure = self.failures.lock().get(&change).cloned();
+        let (left, cause) = match failure.as_deref() {
+            None => return Ok(()),
+            Some("panic") => panic!("a bug in the host"),
+            Some("login") => {
+                let refused = LoginRefused("login refused".to_string());
+                (Left::Unchanged, refused.into())
+            }
+            Some("away") => {
+                let away = HostUnreachable("cluster is away".to_string());
+                (Left::Unknown, away.into())
+            }
+            Some("partly") => {
+                let mut all = self.sandboxes.lock();
+                let hit = all.iter_mut().find(|s| s.name == sandbox.name).unwrap();
+                hit.has_workspace = false;
+                (Left::Container, anyhow::anyhow!("pod is stuck"))
+            }
+            Some("unclear") => (Left::Unknown, anyhow::anyhow!("HTTP 500")),
+            Some(why) => (Left::Unchanged, anyhow::anyhow!(why.to_string())),
+        };
+        Err(ChangeError { left, cause })
     }
 }
 
@@ -97,7 +119,7 @@ impl SandboxHost for Host {
         }
     }
 
-    async fn stop(&self, sandbox: &HostedSandbox) -> anyhow::Result<()> {
+    async fn stop(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         self.change("stop", sandbox)?;
         for one in self.sandboxes.lock().iter_mut() {
             if one.name == sandbox.name {
@@ -108,8 +130,11 @@ impl SandboxHost for Host {
         Ok(())
     }
 
-    async fn delete(&self, sandbox: &HostedSandbox) -> anyhow::Result<()> {
+    async fn delete(&self, sandbox: &HostedSandbox) -> Result<(), ChangeError> {
         self.change("delete", sandbox)?;
+        if *self.stuck.lock() {
+            std::future::pending::<()>().await;
+        }
         self.sandboxes.lock().retain(|s| s.name != sandbox.name);
         Ok(())
     }
@@ -120,6 +145,7 @@ impl SandboxHost for Host {
         _at: Option<chrono::DateTime<Utc>>,
     ) -> anyhow::Result<()> {
         self.change("mark", sandbox)
+            .map_err(ChangeError::into_error)
     }
 }
 
@@ -129,15 +155,20 @@ struct Hosts {
     by_id: HashMap<String, Arc<Host>>,
     /// Entries whose login never ends.
     hangs: HashSet<String>,
+    /// What replaces a place, as an edit of a file outside the config does.
+    moved: Arc<Mutex<HashMap<String, String>>>,
+    connects: Arc<Mutex<usize>>,
 }
 
 #[async_trait]
 impl HostSource for Hosts {
     fn place(&self, descriptor: &BackendConfig) -> Option<anyhow::Result<String>> {
-        Some(Ok(descriptor.url.clone().unwrap_or_default()))
+        let place = descriptor.url.clone().unwrap_or_default();
+        Some(Ok(self.moved.lock().get(&place).cloned().unwrap_or(place)))
     }
 
     async fn connect(&self, descriptor: &BackendConfig) -> anyhow::Result<Arc<dyn SandboxHost>> {
+        *self.connects.lock() += 1;
         if self.hangs.contains(&descriptor.id) {
             std::future::pending::<()>().await;
         }
@@ -220,6 +251,7 @@ fn sandbox(storage: &Storage, session: &str) -> HostedSandbox {
         backend_id: Some("a".to_string()),
         state: SandboxState::Running,
         has_container: true,
+        has_workspace: true,
         created: Some(Utc::now() - chrono::Duration::hours(50)),
         ended_at: None,
         workspace_size: Some("10Gi".to_string()),
@@ -564,7 +596,7 @@ async fn a_busy_session_cannot_be_selected() {
     let turn = Working::begin("child");
     let notice = act(&mut app, SandboxAction::Delete).await;
     assert!(
-        notice.contains("Fix login redirect: in use"),
+        notice.contains("Fix login redirect (0be9c1f2): in use"),
         "it says why: {notice}"
     );
     assert_eq!(host.changes(), [""; 0]);
@@ -645,7 +677,7 @@ async fn a_partial_failure_lists_what_remains() {
     let notice = act(&mut app, SandboxAction::Delete).await;
     assert_eq!(
         notice,
-        "1 deleted, 1 not deleted: (deleted) 4f2c91: volume is stuck"
+        "1 deleted, 1 not deleted: (deleted) 4f2c91 (4f2c91aa): volume is stuck"
     );
     let left: Vec<_> = panel(&app).rows.iter().map(|r| &r.title).collect();
     assert!(!left.iter().any(|title| *title == "Old experiment"));
@@ -685,7 +717,7 @@ async fn a_sandbox_whose_use_changed_is_left_alone() {
     app.sandbox_select_unused();
     storage.unarchive_session(ARCHIVED).unwrap();
     let notice = act(&mut app, SandboxAction::Delete).await;
-    let expected = "Old experiment: its use has changed from Archived to Open";
+    let expected = "Old experiment (a4c1d2e3): its use has changed from Archived to Open";
     assert!(notice.contains(expected), "{notice}");
     assert_eq!(host.changes(), ["delete sb-deleted"]);
     assert!(panel(&app).selected.is_empty(), "it is unticked");
@@ -750,9 +782,328 @@ async fn a_refresh_unticks_what_has_changed() {
     assert!(!panel(&app).confirm_delete);
 }
 
+/// `not deleted` would let the user look for files that are gone.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_delete_in_part_is_told_as_a_loss() {
+    let storage = storage();
+    let host = all(&storage);
+    let partly = ("delete sb-deleted".to_string(), "partly".to_string());
+    host.failures.lock().extend([partly]);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    opened(&mut app).await;
+    app.sandbox_select_unused();
+    let notice = act(&mut app, SandboxAction::Delete).await;
+    let expected = "1 deleted, 1 deleted in part: (deleted) 4f2c91 (4f2c91aa): pod is stuck. \
+                    The files are lost. The container may still be there; the next cleanup or \
+                    another delete removes it.";
+    assert_eq!(notice, expected);
+    let note = row(&app, DELETED).note(Utc::now()).unwrap();
+    assert!(note.starts_with("Its workspace is deleted"), "{note}");
+    app.close_sandbox_panel();
+
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert!(
+        text.contains("deleted in part. The files are lost."),
+        "{text}"
+    );
+    assert!(!text.contains("not deleted"), "{text}");
+    assert_eq!(app.status, "sandboxes: 0 deleted, 1 deleted in part");
+    // Another delete does remove it.
+    host.failures.lock().clear();
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert!(text.contains("[ok] These were deleted:"), "{text}");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_change_without_a_clear_answer_is_told_so() {
+    let storage = storage();
+    let host = all(&storage);
+    let unclear = ["delete sb-deleted", "stop sb-open"];
+    let unclear = unclear.map(|change| (change.to_string(), "unclear".to_string()));
+    host.failures.lock().extend(unclear);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    opened(&mut app).await;
+    app.sandbox_select_unused();
+    let notice = act(&mut app, SandboxAction::Delete).await;
+    let expected = "1 deleted, 1 possibly deleted: (deleted) 4f2c91 (4f2c91aa): HTTP 500. \
+                    There was no clear answer. A new list shows what is there.";
+    assert_eq!(notice, expected);
+    app.close_sandbox_panel();
+    let text = answer(&mut app, "/sandboxes stop 0be9c1").await;
+    assert!(text.contains("These were possibly stopped"), "{text}");
+    assert!(!text.contains("not stopped"), "{text}");
+}
+
+/// The host was asked, but does not answer in time.
+#[tokio::test(start_paused = true)]
+#[allow(clippy::await_holding_lock)]
+async fn a_change_that_takes_too_long_may_be_done() {
+    let storage = storage();
+    let host = all(&storage);
+    *host.stuck.lock() = true;
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    app.execute_slash_command("/sandboxes cleanup --yes").await;
+    let before = app.session.messages.len();
+    // A second command could not tell what the first has done.
+    app.execute_slash_command("/sandboxes cleanup --yes").await;
+    let refused = app.session.messages.last().unwrap().text_content();
+    assert!(refused.contains("still running"), "{refused}");
+    let begun = tokio::time::Instant::now();
+    while app.session.messages.len() < before + 2 {
+        assert!(begun.elapsed() < Duration::from_mins(10), "no answer");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        app.poll_sandbox_result();
+    }
+    let text = app.session.messages.last().unwrap().text_content();
+    assert!(text.contains("possibly deleted") && text.contains("no answer within 60 s"));
+    assert!(text.contains("not tried"), "{text}");
+    assert_eq!(host.changes().len(), 1);
+}
+
+/// What was done before it is still told.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_panic_does_not_lose_what_was_done() {
+    let storage = storage();
+    let host = all(&storage);
+    // `(deleted) 4f2c91` and `(unknown) 77e0b5` are listed before it.
+    let panic = ("delete sb-unknown".to_string(), "panic".to_string());
+    host.failures.lock().extend([panic]);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    opened(&mut app).await;
+    app.sandbox_select_unused();
+    app.sandbox_set_selected(&name(UNKNOWN), true);
+    let notice = act(&mut app, SandboxAction::Delete).await;
+    assert_eq!(host.changes(), ["delete sb-deleted", "delete sb-unknown"]);
+    assert!(
+        notice.starts_with("1 deleted, 1 possibly deleted: (unknown) 77e0b5 (77e0b5c4): an"),
+        "{notice}"
+    );
+    let expected = "1 not deleted: Old experiment (a4c1d2e3): not tried";
+    assert!(notice.contains(expected), "{notice}");
+    assert_eq!(panel(&app).load, SandboxLoad::Ready, "the list still works");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_host_that_is_away_is_not_asked_for_each() {
+    let storage = storage();
+    let host = all(&storage);
+    let away = [ARCHIVED, DELETED]
+        .map(|session| (format!("delete {}", name(session)), "away".to_string()));
+    host.failures.lock().extend(away);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert_eq!(host.changes().len(), 1, "{text}");
+    assert!(text.contains("cluster is away") && text.contains("not tried"));
+}
+
+/// A file outside the config decides where an entry leads.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn an_entry_that_leads_elsewhere_changes_nothing_there() {
+    let storage = storage();
+    let host = all(&storage);
+    let hosts = Hosts {
+        by_id: HashMap::from([("a".to_string(), Arc::clone(&host))]),
+        ..Hosts::default()
+    };
+    let (moved, connects) = (Arc::clone(&hosts.moved), Arc::clone(&hosts.connects));
+    let Setup { mut app, _env, .. } = setup_with(storage, hosts, vec![entry("a", "one")]);
+    opened(&mut app).await;
+    app.sandbox_refresh();
+    until(&mut app, "the list", |app| {
+        panel(app).load == SandboxLoad::Ready
+    })
+    .await;
+    assert_eq!(*connects.lock(), 1, "the connection is kept");
+
+    moved.lock().insert("one".to_string(), "two".to_string());
+    app.sandbox_set_selected(&name(OPEN), true);
+    let notice = act(&mut app, SandboxAction::Stop).await;
+    assert!(notice.contains("leads to another place"), "{notice}");
+    assert_eq!(host.changes(), [""; 0]);
+    assert!(*connects.lock() > 1, "the old connection is not used");
+    // The list after it is of the new place.
+    app.sandbox_set_selected(&name(OPEN), true);
+    assert_eq!(act(&mut app, SandboxAction::Stop).await, "1 stopped.");
+
+    // A list alone does not use the old connection either.
+    let before = *connects.lock();
+    moved.lock().clear();
+    app.sandbox_refresh();
+    until(&mut app, "the list", |app| {
+        panel(app).load == SandboxLoad::Ready
+    })
+    .await;
+    assert_eq!(*connects.lock(), before + 1);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn busy_marks_are_looked_up_again_after_a_failure() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup {
+        mut app,
+        storage,
+        _env,
+    } = setup(storage, &host);
+    opened(&mut app).await;
+    let turn = Working::begin(OPEN);
+    until(&mut app, "the mark", |app| {
+        row(app, OPEN).busy && !app.has_pending_work()
+    })
+    .await;
+    let rename = |from: &str, to: &str| {
+        let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+        storage.conn_lock_for_test().unwrap().execute_batch(&sql)
+    };
+    rename("sessions", "hidden").unwrap();
+    // Only a session that works makes the lookup read the database.
+    let other = Working::begin(ARCHIVED);
+    drop(turn);
+    app.poll_sandbox_result();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    app.poll_sandbox_result();
+    assert!(row(&app, OPEN).busy, "it could not be looked up");
+    rename("hidden", "sessions").unwrap();
+    until(&mut app, "the marks", |app| {
+        !row(app, OPEN).busy && row(app, ARCHIVED).busy
+    })
+    .await;
+    drop(other);
+}
+
 // ---------------------------------------------------------------------------
 // The command
 // ---------------------------------------------------------------------------
+
+/// The user agreed to what the preview named, and to nothing else.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_cleanup_deletes_no_more_than_its_preview_named() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup {
+        mut app,
+        storage,
+        _env,
+    } = setup(storage, &host);
+    let text = answer(&mut app, "/sandboxes cleanup").await;
+    assert!(text.contains("another running codemason"), "{text}");
+    storage.archive_session(OPEN).unwrap();
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    let mut changes = host.changes();
+    changes.sort();
+    assert_eq!(changes, ["delete sb-archived", "delete sb-deleted"]);
+    assert!(text.contains("The preview did not offer these"), "{text}");
+    assert!(text.contains("Fix login redirect"), "{text}");
+    assert!(text.contains("Run `/sandboxes cleanup` again"), "{text}");
+
+    // The preview has served its `--yes`.
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert!(!text.contains("The preview"), "{text}");
+    assert_eq!(host.changes().last().unwrap(), "delete sb-open");
+}
+
+/// By name, guard and use, each as it was shown.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_cleanup_leaves_what_changed_since_its_preview() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup {
+        mut app,
+        storage,
+        _env,
+    } = setup(storage, &host);
+    answer(&mut app, "/sandboxes cleanup").await;
+    storage.delete_session(ARCHIVED).unwrap();
+    for sandbox in host.sandboxes.lock().iter_mut() {
+        if sandbox.session_id == DELETED {
+            sandbox.guard.push_str("-new");
+        }
+    }
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert_eq!(host.changes(), [""; 0], "{text}");
+    assert!(text.contains("from Archived to Ended"), "{text}");
+    assert!(text.contains("changed since it was listed"), "{text}");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_backend_missing_from_the_preview_is_not_touched() {
+    let storage = storage();
+    let (host, away) = (all(&storage), all(&storage));
+    *away.unlisted.lock() = Some("cluster is away".to_string());
+    let hosts = Hosts {
+        by_id: HashMap::from([
+            ("a".to_string(), Arc::clone(&host)),
+            ("b".to_string(), Arc::clone(&away)),
+        ]),
+        ..Hosts::default()
+    };
+    let entries = vec![entry("a", "one"), entry("b", "two")];
+    let Setup { mut app, _env, .. } = setup_with(storage, hosts, entries);
+    answer(&mut app, "/sandboxes cleanup").await;
+    // It is not certain that this names one session, so nothing is shown.
+    answer(&mut app, "/sandboxes delete 0be9c1").await;
+    *away.unlisted.lock() = None;
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert_eq!(host.changes().len(), 2, "{text}");
+    assert_eq!(away.changes(), [""; 0], "{text}");
+    assert!(text.contains("The preview did not offer these"), "{text}");
+    let text = answer(&mut app, "/sandboxes delete 0be9c1 --yes").await;
+    assert_eq!(
+        (host.changes().len(), away.changes().len()),
+        (2, 0),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_delete_takes_no_more_than_its_preview_named() {
+    let storage = storage();
+    let host = all(&storage);
+    let second = HostedSandbox {
+        name: "sb-second".to_string(),
+        ..sandbox(&storage, OPEN)
+    };
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    answer(&mut app, "/sandboxes delete 0be9c1").await;
+    host.sandboxes.lock().push(second);
+    // The preview of another form does not count.
+    answer(&mut app, "/sandboxes cleanup").await;
+    let command = format!("/sandboxes delete {OPEN} --yes");
+    let text = answer(&mut app, &command).await;
+    assert_eq!(host.changes(), ["delete sb-open"]);
+    assert!(text.contains("The preview did not offer these"), "{text}");
+    answer(&mut app, &command).await;
+    assert_eq!(host.changes(), ["delete sb-open", "delete sb-second"]);
+}
+
+/// One that was in use then was said to be left alone.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn what_a_preview_would_leave_alone_stays() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    let turn = Working::begin(OPEN);
+    let text = answer(&mut app, "/sandboxes delete 0be9c1").await;
+    assert!(text.contains("Nothing can be deleted"), "{text}");
+    drop(turn);
+    let text = answer(&mut app, "/sandboxes delete 0be9c1 --yes").await;
+    assert_eq!(host.changes(), [""; 0], "{text}");
+    assert!(text.contains("The preview did not offer these"), "{text}");
+    let text = answer(&mut app, "/sandboxes stop 0be9c1").await;
+    assert!(text.contains("Fix login redirect (0be9c1f2)"), "{text}");
+    assert!(text.contains("another running codemason"), "{text}");
+}
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
