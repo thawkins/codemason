@@ -866,3 +866,37 @@ fn test_jsonld_non_object_value_skipped() {
     let md = extract_metadata(html);
     assert_eq!(md.title.as_deref(), Some("Real Title"));
 }
+
+// ---------------------------------------------------------------------------
+// Entities
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_entities_of_a_title_are_decoded_once() {
+    for (written, title) in [
+        ("BUS &amp; Free Schemes", "BUS & Free Schemes"),
+        ("It&#39;s &#x201C;new&#X201d;", "It's \u{201c}new\u{201d}"),
+        ("Costs &pound;5 &ndash; now", "Costs \u{a3}5 \u{2013} now"),
+        ("A&nbsp;B", "A\u{a0}B"),
+        // One that is shown as text stays one.
+        ("The &amp;amp; entity", "The &amp; entity"),
+        // No entities.
+        (
+            "AT&T; Q&A &unknown; & more &#0; &#xD800; &",
+            "AT&T; Q&A &unknown; & more &#0; &#xD800; &",
+        ),
+    ] {
+        let titled = format!("<html><head><title>{written}</title></head></html>");
+        assert_eq!(extract_metadata(&titled).title.as_deref(), Some(title));
+        let meta = format!(
+            r#"<meta property="og:title" content="{written}"><meta name="description" content="{written}">"#
+        );
+        let meta = extract_metadata(&meta);
+        assert_eq!(meta.title.as_deref(), Some(title));
+        assert_eq!(meta.description.as_deref(), Some(title));
+        let json = format!(
+            r#"<script type="application/ld+json">{{"@type":"Article","headline":"{written}"}}</script>"#
+        );
+        assert_eq!(extract_metadata(&json).title.as_deref(), Some(title));
+    }
+}

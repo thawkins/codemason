@@ -181,6 +181,8 @@
 
 ### Fixed
 
+- Web pages: the title and description of a page no longer show HTML entities, such as
+  `&amp;` in the list of references of a report.
 - Web pages: the words of neighbouring list items, table cells and lines no longer run
   together in the text of a page, as in "competentthe". It applies to `/research`,
   `webfetch` and the other tools that read pages.
