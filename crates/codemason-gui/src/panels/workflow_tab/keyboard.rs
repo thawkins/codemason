@@ -56,9 +56,10 @@ struct Owner {
     covered: Option<Id>,
 }
 
-/// The egui memory slot of the [`Owner`].
-fn owner_slot() -> Id {
-    Id::unique("codemason_workflow_tab_keyboard")
+/// The egui memory slot of the [`Owner`]. Each window has a slot of its own, as
+/// for the other two: it has its own focus and its own count of frames.
+fn owner_slot(ctx: &egui::Context) -> Id {
+    Id::unique(("codemason_workflow_tab_keyboard", ctx.viewport_id()))
 }
 
 /// A person has asked for the pane, which gets the keyboard once it can be used,
@@ -81,8 +82,8 @@ struct Request {
 }
 
 /// The egui memory slot of the [`Request`].
-fn request_slot() -> Id {
-    Id::unique("codemason_workflow_tab_request")
+fn request_slot(ctx: &egui::Context) -> Id {
+    Id::unique(("codemason_workflow_tab_request", ctx.viewport_id()))
 }
 
 /// What is typed goes nowhere, because the tab was covered while the person typed
@@ -96,8 +97,8 @@ struct Held {
 }
 
 /// The egui memory slot of [`Held`].
-fn held_slot() -> Id {
-    Id::unique("codemason_workflow_tab_held")
+fn held_slot(ctx: &egui::Context) -> Id {
+    Id::unique(("codemason_workflow_tab_held", ctx.viewport_id()))
 }
 
 /// The id of what has the focus meanwhile.
@@ -156,10 +157,11 @@ pub(crate) fn give_up(ctx: &egui::Context, app: &mut App) {
     if in_sidebar(app) {
         sessions_sidebar_state::unfocus(app);
     }
+    let (owner, request, held) = (owner_slot(ctx), request_slot(ctx), held_slot(ctx));
     ctx.data_mut(|d| {
-        d.remove::<Owner>(owner_slot());
-        d.remove::<Request>(request_slot());
-        d.remove::<Held>(held_slot());
+        d.remove::<Owner>(owner);
+        d.remove::<Request>(request);
+        d.remove::<Held>(held);
     });
     ctx.memory_mut(|m| m.request_focus(prompt_id()));
 }
@@ -174,7 +176,8 @@ pub(crate) fn give_up(ctx: &egui::Context, app: &mut App) {
 /// * `app` - the App with the prompt.
 /// * `is_covered` - whether the tab can no longer be seen.
 pub(crate) fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: bool) {
-    let is_held = ctx.data(|d| d.get_temp::<Held>(held_slot())).is_some();
+    let slot = held_slot(ctx);
+    let is_held = ctx.data(|d| d.get_temp::<Held>(slot)).is_some();
     if !is_held && last_owner(ctx).is_none() {
         give_up(ctx, app);
     } else if is_covered {
@@ -182,7 +185,7 @@ pub(crate) fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_cover
             prompt: prompt_state(app),
             has_focus: false,
         };
-        ctx.data_mut(|d| d.insert_temp(held_slot(), held));
+        ctx.data_mut(|d| d.insert_temp(slot, held));
     }
 }
 
@@ -196,7 +199,8 @@ pub(crate) fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_cover
 /// * `app` - the App with the prompt.
 pub(crate) fn hold(ui: &egui::Ui, app: &App) {
     let ctx = ui.ctx();
-    let Some(mut held) = ctx.data(|d| d.get_temp::<Held>(held_slot())) else {
+    let slot = held_slot(ctx);
+    let Some(mut held) = ctx.data(|d| d.get_temp::<Held>(slot)) else {
         return;
     };
     let id = held_id();
@@ -211,7 +215,7 @@ pub(crate) fn hold(ui: &egui::Ui, app: &App) {
         focused == Some(prompt_id()) || held.prompt != prompt_state(app)
     };
     if has_left || in_sidebar(app) || (!is_covered && pressed_at(ctx).is_some()) {
-        ctx.data_mut(|d| d.remove::<Held>(held_slot()));
+        ctx.data_mut(|d| d.remove::<Held>(slot));
         ctx.memory_mut(|m| m.surrender_focus(id));
         return;
     }
@@ -220,7 +224,7 @@ pub(crate) fn hold(ui: &egui::Ui, app: &App) {
         ctx.request_repaint();
     }
     held.has_focus = !is_covered;
-    ctx.data_mut(|d| d.insert_temp(held_slot(), held));
+    ctx.data_mut(|d| d.insert_temp(slot, held));
     if held.has_focus {
         let place = egui::Rect::from_min_size(ui.max_rect().min, egui::Vec2::ZERO);
         let holder = ui.interact(place, id, egui::Sense::focusable_noninteractive());
@@ -232,7 +236,8 @@ pub(crate) fn hold(ui: &egui::Ui, app: &App) {
 /// The [`Owner`], if the tab was drawn in this frame or in the last one.
 fn last_owner(ctx: &egui::Context) -> Option<Owner> {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<Owner>(owner_slot()))
+    let slot = owner_slot(ctx);
+    ctx.data(|d| d.get_temp::<Owner>(slot))
         .filter(|owner| owner.frame + 1 >= frame)
 }
 
@@ -251,16 +256,18 @@ fn ask(ctx: &egui::Context, app: &mut App, at_once: bool) {
         was_covered: is_covered(ctx, app),
         at_once,
     };
+    let (slot, held) = (request_slot(ctx), held_slot(ctx));
     ctx.data_mut(|d| {
-        d.insert_temp(request_slot(), request);
-        d.remove::<Held>(held_slot());
+        d.insert_temp(slot, request);
+        d.remove::<Held>(held);
     });
 }
 
 /// The [`Request`] that is still open.
 fn open_request(ctx: &egui::Context) -> Option<Request> {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<Request>(request_slot()))
+    let slot = request_slot(ctx);
+    ctx.data(|d| d.get_temp::<Request>(slot))
         .filter(|request| request.frame + 1 >= frame)
 }
 
@@ -280,13 +287,14 @@ fn take_request(
     let Some(mut request) = open_request(ctx) else {
         return false;
     };
-    ctx.data_mut(|d| d.remove::<Request>(request_slot()));
+    let slot = request_slot(ctx);
+    ctx.data_mut(|d| d.remove::<Request>(slot));
     let frame = ctx.cumulative_frame_nr();
     if request.at_once {
         // The palette that it was chosen in still covers the tab for a frame.
         if is_covered && !is_elsewhere {
             request.frame = frame;
-            ctx.data_mut(|d| d.insert_temp(request_slot(), request));
+            ctx.data_mut(|d| d.insert_temp(slot, request));
             ctx.request_repaint();
         }
         return !is_elsewhere && !is_covered;
@@ -312,7 +320,7 @@ fn take_request(
     }
     request.frame = frame;
     request.was_covered = is_covered;
-    ctx.data_mut(|d| d.insert_temp(request_slot(), request));
+    ctx.data_mut(|d| d.insert_temp(slot, request));
     // What is read and what is open in front of the pane wake the window
     // themselves; a dialog still takes the focus in the frame after it closed.
     if is_ready && !has_dialog(ctx, app) {
@@ -348,7 +356,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
     } = home;
     let ctx = ui.ctx();
     let frame = ctx.cumulative_frame_nr();
-    let slot = owner_slot();
+    let slot = owner_slot(ctx);
     let last = last_owner(ctx);
     let owner = last.map(|owner| owner.control);
     let was_covered = last.and_then(|owner| owner.covered);
@@ -426,7 +434,8 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
 /// * `ctx` - the frame's context.
 #[must_use]
 pub(crate) fn waits_for_keyboard(ctx: &egui::Context) -> bool {
-    let is_held = ctx.data(|d| d.get_temp::<Held>(held_slot())).is_some();
+    let slot = held_slot(ctx);
+    let is_held = ctx.data(|d| d.get_temp::<Held>(slot)).is_some();
     is_held || last_owner(ctx).is_some_and(|owner| owner.covered.is_some())
 }
 

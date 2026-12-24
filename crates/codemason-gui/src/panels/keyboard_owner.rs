@@ -25,13 +25,16 @@
 
 use egui::{Id, IdSet};
 
-/// The temporary-memory id of the record.
+/// The temporary-memory id of the record of the window being drawn.
+///
+/// All windows share that memory, but each has a focus and a frame count of its
+/// own, so one record for all would be started anew by every window.
 ///
 /// # Returns
 ///
 /// The id [`holds_keyboard`] reads and [`register`] writes.
-fn record_id() -> Id {
-    Id::unique("codemason_panel_keyboard_controls")
+fn record_id(ctx: &egui::Context) -> Id {
+    Id::unique(("codemason_panel_keyboard_controls", ctx.viewport_id()))
 }
 
 /// The controls the panels had on the frame that last drew them.
@@ -78,9 +81,10 @@ pub(crate) fn register_all_keys(ctx: &egui::Context, id: Id) {
 /// Put `id` in the record of this frame.
 fn record(ctx: &egui::Context, id: Id, all_keys: bool) {
     let frame = ctx.cumulative_frame_nr();
+    let slot = record_id(ctx);
     ctx.data_mut(|d| {
         let mut record = d
-            .get_temp::<Controls>(record_id())
+            .get_temp::<Controls>(slot)
             .filter(|record| record.frame == frame)
             .unwrap_or(Controls {
                 frame,
@@ -90,7 +94,7 @@ fn record(ctx: &egui::Context, id: Id, all_keys: bool) {
         if all_keys {
             record.all_keys.insert(id);
         }
-        d.insert_temp(record_id(), record);
+        d.insert_temp(slot, record);
     });
 }
 
@@ -109,7 +113,8 @@ pub fn holds_keyboard(ctx: &egui::Context) -> bool {
     let Some(focused) = ctx.memory(|m| m.focused()) else {
         return false;
     };
-    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+    let slot = record_id(ctx);
+    ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.ids.contains(&focused))
 }
 
@@ -128,7 +133,8 @@ pub(crate) fn holds_all_keys(ctx: &egui::Context) -> bool {
     let Some(focused) = ctx.memory(|m| m.focused()) else {
         return false;
     };
-    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+    let slot = record_id(ctx);
+    ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.all_keys.contains(&focused))
 }
 
@@ -165,6 +171,7 @@ pub(crate) fn drag_only_focused(ctx: &egui::Context) -> bool {
 /// `true` when the control was drawn in this frame and can hold the focus.
 pub(crate) fn registered_now(ctx: &egui::Context, id: Id) -> bool {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+    let slot = record_id(ctx);
+    ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.frame == frame && record.ids.contains(&id))
 }

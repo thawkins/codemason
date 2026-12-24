@@ -207,6 +207,10 @@ impl egui::plugin::Plugin for StripMenuGuard {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // The strip is in the main window; the plugin sees every window's input.
+        if input.viewport_id != egui::ViewportId::ROOT {
+            return;
+        }
         // A secondary press on the strip is not a tab menu's; the release that
         // completes it goes with it, so no widget sees a click either.
         input.events.retain(|event| {

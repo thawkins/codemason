@@ -208,6 +208,11 @@ impl egui::plugin::Plugin for TranscriptSelection {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // The transcript is in the main window; the plugin sees every window's
+        // input.
+        if input.viewport_id != egui::ViewportId::ROOT {
+            return;
+        }
         // egui's label selection reacts to a press of any button, so a
         // right-press on the transcript never reaches it.
         input.events.retain(|event| {
@@ -236,6 +241,9 @@ impl egui::plugin::Plugin for TranscriptSelection {
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
+        if ctx.viewport_id() != egui::ViewportId::ROOT {
+            return;
+        }
         if ctx.input(|i| i.pointer.primary_pressed()) {
             self.text = None;
         }
