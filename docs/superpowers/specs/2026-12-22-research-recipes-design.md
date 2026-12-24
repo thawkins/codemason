@@ -455,7 +455,7 @@ the same in other words ("$20" and "from 20 USD"), or with more, less or another
 the detail ("March 2027" and "31 March 2027"). A change is one where the earlier value is
 wrong now ("7,500" to "9,000" for the same thing, "open" to "closed"). The model can only
 turn a change into no change, and the recorded value stays. Two values that each hold
-numbers and have none in common are always a change.
+numbers and have none in common are always a change. "7.5k" and "7,500" are the same number.
 
 A removed item stays in the snapshot as ended, so it cannot come back as Added. If
 it does return, it is Changed, with "is back".

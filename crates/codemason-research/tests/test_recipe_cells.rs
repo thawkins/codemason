@@ -995,6 +995,40 @@ async fn test_values_without_a_number_in_common_stay_a_conflict() {
     );
 }
 
+/// The state of a conflict of `a` and `b` after the model puts them together.
+async fn put_together(a: &str, b: &str) -> CellState {
+    let values: &[&[(&str, &str)]] = &[&[(a, "a.com"), (b, "b.com")]];
+    let reply = json!([{"property": 0, "choice": 0, "same": [1]}]);
+    resolved(reply, values).await[0].state
+}
+
+#[tokio::test]
+async fn test_a_number_in_another_notation_is_the_same_number() {
+    let mut wrong = Vec::new();
+    for (a, b, state) in [
+        ("7.5k", "7,500", CellState::Agreed),
+        ("5 million", "5,000,000", CellState::Agreed),
+        ("26 thousand", "26,000 GBP", CellState::Agreed),
+        ("1 April", "01 April", CellState::Agreed),
+        ("1.25 bn", "1,250 million", CellState::Agreed),
+        // A bare "m" is million or metres.
+        ("5m", "5,000,000", CellState::Agreed),
+        ("5m", "5 metres", CellState::Agreed),
+        ("0.50", "0.5 GBP", CellState::Agreed),
+        ("7.5k", "7,600", CellState::Conflict),
+        ("5 million", "5 thousand", CellState::Conflict),
+        ("5 million", "5 GBP", CellState::Conflict),
+        ("10 April", "1 April", CellState::Conflict),
+        ("-5 degrees", "5 degrees", CellState::Conflict),
+    ] {
+        let got = put_together(a, b).await;
+        if got != state {
+            wrong.push(format!("{a} and {b}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[tokio::test]
 async fn test_an_unusable_list_of_fitting_values_changes_nothing() {
     let values: &[&[(&str, &str)]] = &[&[("firm", "a.com"), ("hard", "b.com")]];

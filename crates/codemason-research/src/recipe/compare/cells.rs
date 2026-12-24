@@ -568,6 +568,42 @@ impl Number {
                 Some(scale @ (Scale::Thousand | Scale::Billion)) => value.scale == Some(scale),
             }
     }
+
+    /// The size of this number written out in one way, so that equal sizes are
+    /// equal texts: "7.5k" and "7,500" are both "7500.".
+    ///
+    /// A bare "m" is read both ways, as million and as no scale (metres), so "5m"
+    /// has two sizes and is the same number as "5 million" and as "5 metres".
+    fn sizes(&self) -> Vec<String> {
+        let zeros: &[usize] = match self.scale {
+            None => &[0],
+            Some(Scale::Thousand) => &[3],
+            Some(Scale::Million) => &[6],
+            Some(Scale::Billion) => &[9],
+            Some(Scale::M) => &[0, 6],
+        };
+        zeros.iter().map(|zeros| self.scaled(*zeros)).collect()
+    }
+
+    /// The digits with the point moved right by `zeros` places, and without the
+    /// zeros that add nothing at either end. A comma left by [`join_thousands`]
+    /// is a decimal one. What has more than one point is no size and stays as it
+    /// is, such as the version "1.2.3".
+    fn scaled(&self, zeros: usize) -> String {
+        let points = ['.', ','];
+        let (sign, digits) = match self.digits.strip_prefix('-') {
+            Some(digits) => ("-", digits),
+            None => ("", self.digits.as_str()),
+        };
+        let (whole, part) = digits.split_once(points).unwrap_or((digits, ""));
+        if part.contains(points) {
+            return self.digits.clone();
+        }
+        let (moved, part) = part.split_at(zeros.min(part.len()));
+        let whole = format!("{whole}{moved:0<zeros$}");
+        let (whole, part) = (whole.trim_start_matches('0'), part.trim_end_matches('0'));
+        format!("{sign}{whole}.{part}")
+    }
 }
 
 /// The numbers in `text`, with their thousands joined: "1,216.5" and
@@ -609,21 +645,12 @@ fn numbers(text: &str) -> Vec<Number> {
 
 /// Whether `a` and `b` each hold numbers and have none in common, so that they
 /// cannot be one value in other words: "349 litres" and "475 litres", but not
-/// "March 2027" and "31 March 2027".
+/// "March 2027" and "31 March 2027". It is their size that counts, not how they
+/// are written: "7.5k" is "7,500", and "01" is "1".
 pub(crate) fn numbers_differ(a: &str, b: &str) -> bool {
-    let shortest = |text| {
-        let mut numbers = numbers(text);
-        for Number { digits, .. } in &mut numbers {
-            if digits.contains('.') {
-                let end = digits.trim_end_matches('0').trim_end_matches('.').len();
-                digits.truncate(end);
-            }
-        }
-        numbers
-    };
-    let (a, b) = (shortest(a), shortest(b));
-    let same = |a: &Number, b: &Number| a.supports(b) || b.supports(a);
-    !a.is_empty() && !b.is_empty() && !a.iter().any(|a| b.iter().any(|b| same(a, b)))
+    let sizes = |text| -> Vec<String> { numbers(text).iter().flat_map(Number::sizes).collect() };
+    let (a, b) = (sizes(a), sizes(b));
+    !a.is_empty() && !b.is_empty() && !a.iter().any(|size| b.contains(size))
 }
 
 /// Whether every number of `text` is in one of the texts of `backing`, with its
@@ -774,8 +801,9 @@ pub async fn resolve_conflicts(
     let system = format!("You check facts for a comparison. {REPLY_RULES}");
     let prompt = format!(
         "The pages' values disagree, at least in their words, for the properties of the option at \
-         the end. For each property, choose the value most likely to be right for this option now: go by how \
-         directly the quote states it, how many sites give it and how recent the page is.\n\
+         the end. For each property, choose the value most likely to be right for this option \
+         now: go by how directly the quote states it, how many sites give it and how recent the \
+         page is.\n\
          Then list the other values that mean the same as the chosen one or fit with it, such as \
          \"4-star\" and \"4/5\", \"456 litres\" and \"up to 456 litres\", or two reviewers who \
          both find the ride comfortable. Values that a reader could not both believe differ, such \
