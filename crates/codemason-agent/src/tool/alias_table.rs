@@ -49,6 +49,7 @@
 //! [`BUILTIN_PROVIDER_ALIASES`]: crate::tool::alias_table::BUILTIN_PROVIDER_ALIASES
 //! [`resolve_inbound_tool_name`]: crate::tool::alias_table::resolve_inbound_tool_name
 //! [`AliasTable`]: crate::tool::alias_table::AliasTable
+//! [`Tool`]: crate::tool::Tool
 
 use std::sync::Arc;
 

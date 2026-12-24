@@ -277,6 +277,14 @@ impl std::fmt::Display for CatalogueEndpoint {
     }
 }
 
+impl std::str::FromStr for CatalogueEndpoint {
+    type Err = CatalogueEndpointError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value)
+    }
+}
+
 impl TryFrom<&str> for CatalogueEndpoint {
     type Error = CatalogueEndpointError;
 

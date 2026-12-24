@@ -105,6 +105,17 @@ fn store_endpoint_try_from_matches_parse() {
     assert!(StoreEndpoint::try_from("http://example.org/i.json").is_err());
 }
 
+#[test]
+fn store_endpoint_from_str_matches_parse() {
+    let endpoint: StoreEndpoint = "https://example.org/i.json".parse().expect("valid");
+    assert_eq!(endpoint.as_str(), "https://example.org/i.json");
+    assert!(
+        "http://example.org/i.json"
+            .parse::<StoreEndpoint>()
+            .is_err()
+    );
+}
+
 // -- StoreCatalog (FR-001) ---------------------------------------------------
 
 #[test]

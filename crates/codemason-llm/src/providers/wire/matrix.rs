@@ -24,6 +24,7 @@
 //! assert the exact bytes.
 //!
 //! [`profile_for`]: crate::providers::wire::profile_table::profile_for
+//! [`ToolEnvelope::as_str`]: crate::providers::wire::ToolEnvelope::as_str
 
 use std::fmt;
 

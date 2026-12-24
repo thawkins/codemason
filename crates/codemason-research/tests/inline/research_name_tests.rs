@@ -220,3 +220,10 @@ fn non_traversal_invalid_character_still_surfaces_correctly() {
         "expected InvalidCharacter, got {err:?}"
     );
 }
+
+#[test]
+fn from_str_applies_the_name_rules() {
+    let name: ResearchName = "rust-2024".parse().expect("valid");
+    assert_eq!(name, ResearchName::try_new("rust-2024").unwrap());
+    assert!("../rust".parse::<ResearchName>().is_err());
+}

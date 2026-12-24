@@ -240,7 +240,7 @@ pub fn table_tab(
     ui.add_space(space::SM);
     if let Some((done, total)) = state.running {
         #[allow(clippy::cast_precision_loss)] // source counts are small
-        let share = (total > 0).then(|| done as f32 / total as f32);
+        let share = (total > 0).then_some(done as f32 / total as f32);
         linear_progress(ui, palette, share);
         crate::dialogs::material_hint(ui, palette, &format!("{done}/{total} sources"));
     } else {

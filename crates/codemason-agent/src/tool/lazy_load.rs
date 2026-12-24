@@ -8,7 +8,7 @@
 //!
 //! Bundles are derived from the registry, never hand-maintained:
 //!
-//! - the always-sent `core` bundle ([`CORE_TOOLS`](crate::tool::lazy_load::CORE_TOOLS), named by
+//! - the always-sent `core` bundle ([`CORE_TOOLS`], named by
 //!   [`codemason_config::CORE_BUNDLE_NAME`]);
 //! - one bundle per permission family, the leading segment of
 //!   [`Tool::permission_category`] (`file:read` -> `file`, `team:manage` ->
@@ -32,6 +32,7 @@
 //! registry types in this module.
 //!
 //! [`ToolCatalogue`]: crate::tool::lazy_load::ToolCatalogue
+//! [`CORE_TOOLS`]: crate::tool::lazy_load::CORE_TOOLS
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};

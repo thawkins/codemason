@@ -8,7 +8,7 @@
 //! `End`/`Delete` with nothing to move: the caret was always after the last
 //! character.
 //!
-//! [`TextCaret`](crate::caret::TextCaret) is the missing half - a position in characters - and
+//! [`TextCaret`] is the missing half - a position in characters - and
 //! [`CaretEdit`] names what a key press asks of the text, so every such field
 //! shares one implementation of the editing rules instead of re-deriving them
 //! (and the two crates that own those values can both use it).
@@ -19,6 +19,7 @@
 //! Dependencies: none (no crate outside this one).
 //!
 //! [`CaretEdit`]: crate::caret::CaretEdit
+//! [`TextCaret`]: crate::caret::TextCaret
 
 /// A caret position in a one-line text value, in characters from the start.
 ///

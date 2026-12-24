@@ -238,6 +238,17 @@ fn endpoint_display_and_try_from_match_parse() {
     assert_eq!(endpoint.as_str(), DEFAULT_CLAUDE_CATALOGUE_URL);
 }
 
+#[test]
+fn endpoint_from_str_matches_parse() {
+    let endpoint: CatalogueEndpoint = DEFAULT_CLAUDE_CATALOGUE_URL.parse().expect("valid");
+    assert_eq!(endpoint.as_str(), DEFAULT_CLAUDE_CATALOGUE_URL);
+    assert!(
+        "http://example.org/c.json"
+            .parse::<CatalogueEndpoint>()
+            .is_err()
+    );
+}
+
 // -- NFR-001: the default-endpoint literal lives in exactly one source file ----
 
 /// Recursively collect every `.rs` file under `root`.

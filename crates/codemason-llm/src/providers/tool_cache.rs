@@ -10,7 +10,7 @@
 //! family's declared [`ToolWireProfile`]. This module adds the caching on top:
 //! the cache is keyed by the [`ToolFormat`] the caller passes in and a content
 //! fingerprint of the tool definitions, so a hit returns the very same `Arc` a
-//! miss would have built (FR-003). A process-global [`OnceLock`](std::sync::OnceLock) cache is used
+//! miss would have built (FR-003). A process-global [`OnceLock`] cache is used
 //! (rather than a field on `ChatRequest`) to keep the public `LlmClient::chat`
 //! signature and `codemason-types` structs unchanged.
 //!
@@ -18,6 +18,7 @@
 //! [`ToolWireProfile`]: crate::providers::wire::ToolWireProfile
 //! [`encode_tools`]: crate::providers::wire::encode::encode_tools
 //! [`ToolDefinition`]: codemason_types::llm::ToolDefinition
+//! [`OnceLock`]: std::sync::OnceLock
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

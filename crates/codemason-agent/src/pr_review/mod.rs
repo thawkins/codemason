@@ -2,7 +2,7 @@
 //!
 //! The pure parts - diff parsing (`diff`), prompt construction and answer
 //! parsing (`prompt`) and review composition (`compose`) - take strings and
-//! values; the I/O (GitHub, git, model) lives in [`PrReviewer`](crate::pr_review::PrReviewer).
+//! values; the I/O (GitHub, git, model) lives in [`PrReviewer`].
 //!
 //! [`PrReviewer::prepare`] runs one review up to (not including) posting. It
 //! reads the pull request and every page of its changed files (FR-013), picks
@@ -26,6 +26,7 @@
 //! [`PrReviewer::run`]: crate::pr_review::PrReviewer::run
 //! [`PrReviewer::post`]: crate::pr_review::PrReviewer::post
 //! [`PrReviewer::prepare`]: crate::pr_review::PrReviewer::prepare
+//! [`PrReviewer`]: crate::pr_review::PrReviewer
 
 /// Compose the review body, inline comments and suggestion blocks.
 pub mod compose;
