@@ -339,7 +339,7 @@ impl App {
             research_view: None,
             research_list_rows: None,
             research_list_scan: Arc::new(std::sync::Mutex::new(None)),
-            research_list_live: 0,
+            research_list_live: Default::default(),
             research_list_claimed: Vec::new(),
             active_bench_task_id: None,
             active_bench_summary: None,

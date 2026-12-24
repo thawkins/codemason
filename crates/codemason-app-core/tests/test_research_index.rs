@@ -643,3 +643,31 @@ async fn test_the_list_knows_the_items_that_a_scheduled_update_holds() {
     }
     panic!("the rows were not read again within 3s");
 }
+
+/// One run can end while another starts, and then as many run as before. The rows
+/// are read again all the same.
+#[tokio::test]
+async fn test_the_list_reads_again_when_another_run_takes_the_place_of_one() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let scratch = Scratch::new("rescan-swap");
+    let mut app: App = support::make_app();
+    app.cwd_path = scratch.root.clone();
+    app.open_research_list();
+    settle(&mut app).await;
+    app.begin_research_progress(ResearchProgress::new("first", "a topic"));
+    app.rescan_research_list_after_runs();
+    typed(&scratch, "first", "");
+    if let Some(run) = app.research_progress.last_mut() {
+        run.done = true;
+    }
+    app.begin_research_progress(ResearchProgress::new("second", "a topic"));
+    app.rescan_research_list_after_runs();
+    for _ in 0..600 {
+        app.poll_research_list();
+        if rows_of(&app).iter().any(|row| row.name == "first") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the finished run's item was not read within 3s");
+}

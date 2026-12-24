@@ -81,14 +81,18 @@ impl Drop for ItemRunClaim {
 /// Their names, in no order. The disk is only looked at while something is held.
 #[must_use]
 pub fn claimed_items(research_root: &Path) -> Vec<String> {
-    let held = claims()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if held.is_empty() {
+    let held = || {
+        claims()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if held().is_empty() {
         return Vec::new();
     }
+    // Without the lock: a slow disk must not hold up a run that starts or ends.
     let root = absolute(research_root);
-    held.iter()
+    held()
+        .iter()
         .filter(|item| item.parent() == Some(&root))
         .filter_map(|item| Some(item.file_name()?.to_str()?.to_string()))
         .collect()

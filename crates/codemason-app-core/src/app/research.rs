@@ -1694,6 +1694,13 @@ impl App {
         &self.research_list_claimed
     }
 
+    /// Forget what the Research menu's List shows, because it is closed. Until it is
+    /// opened again nothing is looked up for it.
+    pub fn close_research_list(&mut self) {
+        self.research_list_rows = None;
+        self.research_list_claimed.clear();
+    }
+
     /// Read the List's rows again when one of this project's runs has finished
     /// since the last pass, keeping the rows shown until the new scan lands.
     ///
@@ -1701,21 +1708,16 @@ impl App {
     /// running row and is not shown with the status it wrote until the dialog
     /// is opened again.
     pub fn rescan_research_list_after_runs(&mut self) {
-        // Only the List shows them, so nothing is looked up before it was opened.
+        // Only the List shows them, so nothing is looked up while it is closed.
         let claimed = match &self.research_list_rows {
             Some(scan) => codemason_research::run_claim::claimed_items(&scan.root),
             None => Vec::new(),
         };
-        let cards: Vec<&str> = self
-            .research_runs_in_project()
-            .map(|run| run.name.as_str())
-            .collect();
-        let without_card = claimed
-            .iter()
-            .filter(|name| !cards.contains(&name.as_str()));
-        let live = cards.len() + without_card.count();
+        let cards = self.research_runs_in_project().map(|run| run.name.clone());
+        let live: std::collections::BTreeSet<String> = cards.chain(claimed.clone()).collect();
         self.research_list_claimed = claimed;
-        let finished = live < self.research_list_live;
+        // By name: another run can have started in the place of one that ended.
+        let finished = !self.research_list_live.is_subset(&live);
         self.research_list_live = live;
         if finished && self.research_list_rows.is_some() {
             self.scan_research_list();

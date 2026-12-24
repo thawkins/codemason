@@ -749,6 +749,9 @@ impl Shell {
                     }
                 }
             }
+            if !dialogs::research_list::is_open(ui.ctx()) {
+                self.app.close_research_list();
+            }
             if let Some(pick) = dialogs::template::show(ui.ctx(), &palette) {
                 self.app
                     .apply_template(&pick.name, &pick.text, &pick.placeholders);

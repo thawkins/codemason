@@ -4566,8 +4566,8 @@ pub struct App {
     /// Active `/research open` markdown viewer overlay state.
     pub research_view: Option<ResearchViewState>,
     /// The Research menu's List dialog: the rows its last scan read and the
-    /// `research/` folder they are from, `None`
-    /// while a scan is running (and before one has been asked for).
+    /// `research/` folder they are from, `None` while a scan is running and while
+    /// the dialog is closed.
     ///
     /// [`App::open_research_list`] clears this and reads the project's items on
     /// the blocking pool, so the frame that opens the dialog does not wait for
@@ -4578,10 +4578,11 @@ pub struct App {
     /// [`App::poll_research_list`] to apply.
     pub research_list_scan:
         Arc<std::sync::Mutex<Option<crate::app::research_menu::ResearchListScan>>>,
-    /// How many of this project's runs were live at the last housekeeping
-    /// pass, those without a card included: when the count drops, a run has finished and the List's rows are
-    /// read again so its row shows the status it wrote to disk.
-    pub research_list_live: usize,
+    /// The items of this project's runs that were live at the last housekeeping
+    /// pass, those without a card included: when one is gone, a run has finished
+    /// and the List's rows are read again so its row shows the status it wrote to
+    /// disk.
+    pub research_list_live: std::collections::BTreeSet<String>,
     /// This project's items that something in the process held at the last
     /// housekeeping pass, for [`App::research_claimed`].
     pub research_list_claimed: Vec<String>,
