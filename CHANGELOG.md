@@ -308,6 +308,8 @@
 - Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
+- Removed the unused `Storage::delete_initiative`. Nothing in the app called
+  it; a finished initiative is closed, which keeps its history.
 
 ### Security
 

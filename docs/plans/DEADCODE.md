@@ -167,8 +167,9 @@ Progress:
     `storage.retention.enabled` is set, the same opt-in as messages.
     `run_last_activity` is still unused: the expiry finds stale runs in one
     query and never needed it.
-  - `delete_initiative`: initiatives can be created and updated but never
-    deleted.
+  - `delete_initiative`: deleted (owner decision 2026-12-24). The
+    `initiative` tool ends a goal with `close`, which keeps its history;
+    nothing ever deleted one.
 - `codemason-tools-core`: done. Removed `edit_log_summary` (superseded by
   `edit_log_stats`, which `/editlog show` uses) and `clear_edit_logs`
   (superseded by `clear_edit_log_contents`, which `/editlog clear` uses).
