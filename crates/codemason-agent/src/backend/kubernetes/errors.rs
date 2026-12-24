@@ -23,6 +23,9 @@ pub(super) const PROXY_UNSUPPORTED: &str = "a proxy is set for the cluster, whic
      supported: remove `proxy-url` from the kubeconfig, or start codemason without HTTPS_PROXY \
      and https_proxy";
 
+/// Says no more, because the cause quotes the credential.
+pub(super) const LOGIN_UNUSABLE: &str = "the login in the kubeconfig cannot be used";
+
 /// The failure of a request other than starting a command.
 pub(super) fn request_error(error: &kube::Error) -> ClusterError {
     if let Some(login) = find::<AuthError>(error) {
@@ -75,8 +78,8 @@ pub(super) fn start_error(error: &kube::Error) -> ClusterError {
             let text = message_text(&status.message, &status.reason, status.code);
             // `kube` also makes a status from the answer of a gateway, which
             // may have lost the cluster's own after the command began.
-            // Other JSON parses as a status too, but does not say "Failure".
-            let is_status = status.status == Some(StatusSummary::Failure);
+            // Other JSON parses as a status too, but lacks "Failure" or a code.
+            let is_status = status.status == Some(StatusSummary::Failure) && status.code >= 400;
             let from_cluster = is_status && status.reason != "Failed to parse error data";
             match status.code {
                 502 | 504 => ClusterError::OutcomeUnknown(text),
@@ -159,7 +162,7 @@ fn login_text(error: &AuthError) -> String {
         AuthError::AuthExecParse(_) | AuthError::ExecPluginFailed => {
             "the login program printed no valid credential".to_string()
         }
-        _ => "the login in the kubeconfig cannot be used".to_string(),
+        _ => LOGIN_UNUSABLE.to_string(),
     }
 }
 

@@ -9,6 +9,7 @@
 
 use std::convert::Infallible;
 use std::fmt::Debug;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,10 +33,11 @@ use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use codemason_config::KubernetesBackendConfig;
+use codemason_types::panic_guard;
 
 use super::errors::{
-    PROXY_UNSUPPORTED, api_error, client_error, config_text, error_answer, message_text,
-    request_error, start_error, unreadable_answer, without_values,
+    LOGIN_UNUSABLE, PROXY_UNSUPPORTED, api_error, client_error, config_text, error_answer,
+    message_text, request_error, start_error, unreadable_answer, without_values,
 };
 use super::manifest::{CONTAINER, ENDED_AT_ANNOTATION};
 use crate::backend::{SandboxCommand, SandboxOutput};
@@ -245,7 +247,11 @@ pub async fn connect(
     // Reads files and waits for the login program without yielding.
     let build = tokio::task::spawn_blocking(move || {
         let config = client_config(&settings).map_err(ClusterError::Config)?;
-        Client::try_from(config).map_err(|error| client_error(&error))
+        // It panics on a token that is no valid header.
+        let built = panic_guard::run(AssertUnwindSafe(|| Client::try_from(config)));
+        built
+            .map_err(|_| ClusterError::Config(LOGIN_UNUSABLE.to_string()))?
+            .map_err(|error| client_error(&error))
     });
     let client = tokio::time::timeout(LOGIN_TIMEOUT, build)
         .await

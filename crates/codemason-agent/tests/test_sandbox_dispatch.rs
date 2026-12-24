@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 struct Recorded {
     script: String,
     stdin: Option<String>,
+    timeout: Duration,
 }
 
 /// A sandbox that records calls and answers every command with `exit_code`.
@@ -66,6 +67,7 @@ impl Sandbox for RecordingSandbox {
         self.commands.lock().expect("lock").push(Recorded {
             script: command.script.to_string(),
             stdin: command.stdin.map(str::to_string),
+            timeout: command.timeout,
         });
         Ok(SandboxOutput {
             exit_code: self.exit_code,
@@ -208,6 +210,25 @@ async fn file_content_travels_on_stdin() {
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].stdin.as_deref(), Some("aGVsbG8="));
     assert!(!commands[0].script.contains("aGVsbG8="));
+}
+
+/// `Bash` gets ten seconds more than its own limit, so that the watchdog in the
+/// sandbox ends the command first.
+#[tokio::test]
+async fn every_command_has_a_time_limit() {
+    for (tool, input, seconds) in [
+        ("Bash", json!({ "command": "ls", "timeout": 7 }), 17),
+        ("Bash", json!({ "command": "ls" }), 130),
+        ("read", json!({ "path": "a.txt" }), 120),
+        ("Write", json!({ "path": "a.txt", "content": "x" }), 120),
+    ] {
+        let sandbox = RecordingSandbox::new(0);
+        dispatch(&sandbox, &NamedTool::new(tool), input)
+            .await
+            .expect("dispatch");
+        let commands = sandbox.commands.lock().expect("lock");
+        assert_eq!(commands[0].timeout, Duration::from_secs(seconds), "{tool}");
+    }
 }
 
 #[tokio::test]

@@ -574,6 +574,7 @@ pub(crate) fn sq(value: &str) -> String {
 fn base64_std(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
+
 /// Package a routed file/search tool result.
 fn file_output(
     output: SandboxOutput,

@@ -19,6 +19,7 @@ use codemason_agent::backend::kubernetes::{
 };
 use codemason_agent::backend::{ResolvedSecret, SandboxCommand, SandboxOutput};
 use codemason_config::KubernetesBackendConfig;
+use codemason_types::panic_guard;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -289,6 +290,29 @@ async fn errors_carry_no_credentials() {
     }
 }
 
+/// `kube` panics on a token that is no valid header. The panic hooks print and
+/// log every panic that is not marked as contained.
+#[tokio::test]
+async fn a_malformed_token_is_a_contained_panic() {
+    let _env = Env::with(&[]);
+    let dir = crate::test_temp_dir().unwrap();
+    let user = format!("{{token: \"{TOKEN}\\n\"}}");
+    let file = kubeconfig(dir.path(), "https://127.0.0.1:1", &user);
+    let contained = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&contained);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |_| {
+        seen.lock().unwrap().push(panic_guard::is_active());
+    }));
+    let result = connect(&settings(&file, "dev")).await.err();
+    std::panic::set_hook(hook);
+    assert_eq!(*contained.lock().unwrap(), [true]);
+    assert!(
+        matches!(result, Some(ClusterError::Config(_))),
+        "{result:?}"
+    );
+}
+
 /// The cluster's own message may quote the object it was sent.
 #[tokio::test]
 async fn a_refused_secret_does_not_show_its_values() {
@@ -445,11 +469,14 @@ async fn an_exec_is_never_repeated() {
     let json = |code| cluster_status(code, "busy").to_string();
     // What a gateway might send: JSON, but not the cluster's.
     let other_json = r#"{"message": "upstream closed"}"#.to_string();
+    // The cluster's own answer always has its code.
+    let no_code = r#"{"status": "Failure", "message": "upstream closed"}"#.to_string();
     for (code, body, started) in [
         (500, "upstream closed".to_string(), true),
         (503, "upstream closed".to_string(), true),
         (503, String::new(), true),
         (503, other_json, true),
+        (503, no_code, true),
         (503, json(503), false),
         (504, String::new(), true),
         (504, json(504), true),
