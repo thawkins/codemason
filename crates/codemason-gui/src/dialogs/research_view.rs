@@ -491,7 +491,9 @@ pub fn draw_sections(
     let spacing = ui.spacing().item_spacing.y;
     let visible = viewport.expand2(egui::vec2(0.0, DRAW_MARGIN));
     let mut top = 0.0;
-    for (section, height) in prepared.sections.iter().zip(layout.heights.iter_mut()) {
+    for (at, (section, height)) in
+        (prepared.sections.iter().zip(layout.heights.iter_mut())).enumerate()
+    {
         match *height {
             Some(h) if top + h < visible.min.y || top > visible.max.y => {
                 // `allocate_space` adds the item spacing itself, and `h`
@@ -500,8 +502,10 @@ pub fn draw_sections(
                 top += h;
             }
             _ => {
+                // The renderer numbers the tables of a section from 0, so without an
+                // id of its own two sections would share a table's columns.
                 let drawn = ui
-                    .scope(|ui| {
+                    .push_id(at, |ui| {
                         markdown_section(ui, cache, section, prepared.has_table, root);
                     })
                     .response

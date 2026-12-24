@@ -161,3 +161,23 @@ fn test_research_view_outline_and_find_keep_the_backslashes_of_code() {
     assert_eq!(find(r"\d+\.\d+"), vec![0, 1]);
     assert_eq!(find(r"\\server\share"), vec![1]);
 }
+
+/// Two tables in different sections keep their own columns. When they shared one
+/// place for them, each frame changed it and asked for another frame, for ever.
+#[test]
+fn test_a_report_with_two_tables_comes_to_rest() {
+    let document = prepare_document(
+        "# Tables\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n## More\n\n\
+         | A much longer heading | C | D |\n|---|---|---|\n| 1 | 2 | 3 |\n",
+    );
+    assert_eq!(document.sections.len(), 2);
+    let rig = Arc::new(Mutex::new(Rig {
+        cache: egui_commonmark::CommonMarkCache::default(),
+        layout: SectionLayout::default(),
+        document,
+        viewport_height: 600.0,
+        measured: 0.0,
+    }));
+    // `Harness::run` fails when the window does not come to rest.
+    assert!(draw(&rig, 600.0, 2) > 0.0);
+}
