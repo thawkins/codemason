@@ -488,60 +488,56 @@ fn entries(text: &str) -> Vec<&str> {
     entries
 }
 
+/// The regex `pattern`, compiled once into `cell`.
+fn compiled(cell: &'static OnceLock<Regex>, pattern: &'static str) -> &'static Regex {
+    // INVARIANT: the patterns are constants, so the call cannot fail at runtime.
+    cell.get_or_init(|| Regex::new(pattern).expect("valid regex")) // no-panic-ok: constant patterns
+}
+
 /// "Finding 3", "Findings 3", "finding #3".
 fn head_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-    RE.get_or_init(|| Regex::new(r"(?i)\b(findings?)\s+#?(\d+)").expect("valid regex"))
+    compiled(&RE, r"(?i)\b(findings?)\s+#?(\d+)")
 }
 
 /// The label a finding can start with: "**Finding 3:**", "### Finding 3 - ".
 fn label_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-        Regex::new(
-            r"^\s*(?:\d+\.\s+)?(?:#+\s*)?(?:\*\*Headline:\*\*\s*)?(?:\*\*)?Finding\s+#?(\d+)\s*(?:\*\*|[:.](?:\s|\*)|[-\x{2013}\x{2014}]\s)",
-        )
-        .expect("valid regex")
-    })
+    compiled(
+        &RE,
+        concat!(
+            r"^\s*(?:\d+\.\s+)?(?:#+\s*)?(?:\*\*Headline:\*\*\s*)?(?:\*\*)?",
+            r"Finding\s+#?(\d+)\s*(?:\*\*|[:.](?:\s|\*)|[-\x{2013}\x{2014}]\s)",
+        ),
+    )
 }
 
 /// What joins two references.
 fn join_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-        Regex::new(r"^(?: ?, ?(?:(?:and|or|&) )?| (?:and|or|&) | ?/ ?)").expect("valid regex")
-    })
+    compiled(&RE, r"^(?: ?, ?(?:(?:and|or|&) )?| (?:and|or|&) | ?/ ?)")
 }
 
 /// A number without the word before it.
 fn bare_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-    RE.get_or_init(|| Regex::new(r"^#?(\d+)").expect("valid regex"))
+    compiled(&RE, r"^#?(\d+)")
 }
 
 /// The end of a range: "-5", or with an en dash.
 fn range_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-    RE.get_or_init(|| Regex::new(r"^ ?[-\x{2013}] ?(\d+)").expect("valid regex"))
+    compiled(&RE, r"^ ?[-\x{2013}] ?(\d+)")
 }
 
 /// A remark in brackets.
 fn remark_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-    RE.get_or_init(|| Regex::new(r"^ ?\(([^()\n]+)\)").expect("valid regex"))
+    compiled(&RE, r"^ ?\(([^()\n]+)\)")
 }
 
 /// What makes digits a part of something else than a finding's number.
 fn part_of_more_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-        Regex::new(r"^(?:\w|%|[.,]\d|[-\x{2013}]\w)").expect("valid regex")
-    })
+    compiled(&RE, r"^(?:\w|%|[.,]\d|[-\x{2013}]\w)")
 }
