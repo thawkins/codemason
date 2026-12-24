@@ -1095,8 +1095,8 @@ fn the_title_of_an_open_session_opens_it() {
     assert!(app.sandbox_panel.is_none());
 }
 
-#[test]
-fn the_backend_dialog_has_a_button_for_it() {
+/// The window with the `/backend` dialog open.
+fn backend_dialog() -> Rig {
     let mut rig = Rig::closed();
     rig.app().backend_panel = Some(BackendPanelState {
         rows: vec![BackendPanelRow {
@@ -1115,11 +1115,10 @@ fn the_backend_dialog_has_a_button_for_it() {
     rig.harness.run_steps(3);
     rig.harness
         .get_by_role_and_label(Role::Dialog, &backend_title("local"));
-    assert!(enabled(&rig.harness, SWITCH));
-    rig.harness
-        .get_by_role_and_label(Role::Button, SANDBOXES)
-        .click();
-    rig.harness.run_steps(3);
+    rig
+}
+
+fn assert_sandboxes_opened(mut rig: Rig) {
     assert!(rig.app().backend_panel.is_none());
     rig.harness
         .get_by_role_and_label(Role::Dialog, SANDBOXES_TITLE);
@@ -1127,6 +1126,28 @@ fn the_backend_dialog_has_a_button_for_it() {
         let panel = app.sandbox_panel.as_ref();
         panel.is_some_and(|panel| panel.rows.len() == 2)
     });
+}
+
+#[test]
+fn the_backend_dialog_has_a_button_for_it() {
+    let mut rig = backend_dialog();
+    assert!(enabled(&rig.harness, SWITCH));
+    rig.harness
+        .get_by_role_and_label(Role::Button, SANDBOXES)
+        .click();
+    rig.harness.run_steps(3);
+    assert_sandboxes_opened(rig);
+}
+
+#[test]
+fn the_backend_dialog_has_a_key_for_it() {
+    let mut rig = backend_dialog();
+    let hint = "Up/Down move  Enter switch  S sandboxes  Esc close";
+    assert!(has(&rig.harness, hint));
+    rig.harness.key_press(egui::Key::S);
+    rig.harness.event(egui::Event::Text("s".to_string()));
+    rig.harness.run_steps(3);
+    assert_sandboxes_opened(rig);
 }
 
 #[test]

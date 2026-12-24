@@ -253,7 +253,7 @@ Safety rules:
 
 ### 7.8 The Sandboxes dialog (all three backends)
 
-`/sandboxes` or the **Sandboxes** button in the `/backend` dialog opens it.
+`/sandboxes`, or the **Sandboxes** button or `S` in the `/backend` dialog, opens it.
 
 ```text
 +- Sandboxes ------------------------------------------------- x -+

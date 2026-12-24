@@ -50,6 +50,7 @@ the message input field stays locked.
 | --- | --- |
 | `Up` / `Down` | Move the block cursor between rows |
 | `Enter` | Switch the active backend to the highlighted row |
+| `S` | Open the Sandboxes dialog |
 | `Esc` | Close the panel |
 
 A row whose health is not `ok` is dimmed and **cannot** be selected: the switch

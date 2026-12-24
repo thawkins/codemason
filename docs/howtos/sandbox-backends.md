@@ -111,6 +111,7 @@ health, and a secret-free connection summary; the active row carries an
 | --- | ------ |
 | `Up` / `Down` | Move the block cursor between rows. |
 | `Enter` | Switch the active backend to the highlighted row. |
+| `S` | Open the Sandboxes dialog. |
 | `Esc` | Close the panel. |
 
 While the panel is open it owns the keyboard and the message input field stays
