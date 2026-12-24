@@ -181,6 +181,9 @@
 
 ### Fixed
 
+- Research: a tracker no longer reports a detail as changed when the new value only says
+  more, less or another part of it, such as "March 2027" and "31 March 2027". A change is
+  one where the earlier value is wrong now.
 - Research: an update, or a tracker made from a report, no longer has `--json` or another
   option of the program, such as `--log-level debug`, in its topic when the item was
   created with it. An item whose saved topic already holds one keeps it.

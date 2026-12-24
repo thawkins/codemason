@@ -558,7 +558,7 @@ pub fn items_to_recheck<'a>(
     items
 }
 
-/// Take back changes whose two values mean the same.
+/// Take back changes whose two values can both be true.
 ///
 /// The earlier value returns in `snapshot` and in `changes`, with its evidence,
 /// its dates and the pages known to be replaced. The page of the change taken

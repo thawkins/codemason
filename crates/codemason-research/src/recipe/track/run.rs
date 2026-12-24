@@ -27,7 +27,7 @@ use super::render::{current_sources, items};
 use super::search::plan_queries;
 use super::setup::{agree_plan, saved_plan};
 use super::snapshot::{StartedFrom, add_copies, sort_sites};
-use super::words::{first_facts, pick_facts, same_meaning};
+use super::words::{both_hold, first_facts, pick_facts};
 use super::write::{Conversion, EditionFiles};
 use super::{
     Changes, Edition, Extras, Matched, Newsletter, Recheck, SNAPSHOT_VERSION, Snapshot, compare,
@@ -527,7 +527,7 @@ impl<'a> Tracker<'a> {
         if self.first {
             return Ok((snapshot, changes));
         }
-        match same_meaning(&self.ctx.model, &changes).await {
+        match both_hold(&self.ctx.model, &changes).await {
             Ok(same) => {
                 take_back_changes(&self.previous, &mut snapshot, &mut changes, &same);
             }

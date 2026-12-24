@@ -1080,6 +1080,44 @@ async fn test_meaning_check_can_only_remove_changes() {
     assert_eq!(tracker.model.asks(SAME).len(), 1, "one ask for all changes");
 }
 
+/// The changes left when X's price goes from `before` to `after` and the model
+/// says that both hold.
+async fn both_hold(before: &str, after: &str) -> (Tracker, String) {
+    let x = |price| format!("Model X is out.\nModel X price is {price}.");
+    let mut tracker = Tracker::new(vec![page("x.example/", &x(before))]);
+    tracker.run().await.unwrap();
+    tracker.on(8, vec![page("x.example/", &x(after)).of(day(7))]);
+    tracker.with_model(Model {
+        same: Some(json!([0])),
+        ..Model::default()
+    });
+    let headline = tracker.run().await.unwrap().headline.unwrap();
+    (tracker, headline)
+}
+
+#[tokio::test]
+async fn test_values_without_a_number_in_common_stay_a_change() {
+    for (before, after, changed) in [
+        ("7,500", "9,000", 1),
+        ("March 2027", "31 March 2027", 0),
+        ("free for some, others get a loan", "available to all", 0),
+        ("free", "20 USD", 0),
+    ] {
+        let (_, headline) = both_hold(before, after).await;
+        let wanted = format!("0 added, {changed} changed, 0 removed, 0 not confirmed");
+        assert_eq!(headline, wanted, "{before} to {after}");
+    }
+}
+
+#[tokio::test]
+async fn test_the_meaning_check_asks_whether_both_values_can_hold() {
+    let (tracker, _) = both_hold("March 2027", "31 March 2027").await;
+    let ask = &tracker.model.asks(SAME)[0];
+    for part in ["can both be true", "more detail", "another part"] {
+        assert!(ask.contains(part), "{part} is missing: {ask}");
+    }
+}
+
 #[tokio::test]
 async fn test_failed_meaning_check_keeps_the_changes_and_says_so() {
     let (tracker, outcome) = two_changes(Model {

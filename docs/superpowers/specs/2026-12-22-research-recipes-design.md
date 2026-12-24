@@ -444,14 +444,18 @@ refreshes the values. To compare a different set, create a new item.
 | Heading | Rule |
 |---|---|
 | **Added** | Matches no earlier item. If its date is before the last edition, it says "first reported on (date)". |
-| **Changed** | At least one recorded detail has a different value, with a quote for the new one. Different wording alone is not a change. |
+| **Changed** | At least one recorded detail has a different value, with a quote for the new one, and the two cannot both be true. Different wording, or more or less detail, is not a change. |
 | **Removed** | A page read in this run, in the search or a re-check, says it ended, was withdrawn or was replaced, with a quote. A dead page is not evidence. |
 | **Not confirmed this time** | Not found and no evidence either way. Carried forward, with the number of editions it has been unconfirmed. |
 | **Unchanged** | Counted, not listed. |
 
 Details are compared after ignoring case, spacing and end punctuation. For what
-still differs, one model call may rule that two values mean the same ("$20" and
-"from 20 USD"). It can only turn a change into no change.
+still differs, one model call may rule that the earlier and the new value can both be true:
+the same in other words ("$20" and "from 20 USD"), or with more, less or another part of
+the detail ("March 2027" and "31 March 2027"). A change is one where the earlier value is
+wrong now ("7,500" to "9,000" for the same thing, "open" to "closed"). The model can only
+turn a change into no change, and the recorded value stays. Two values that each hold
+numbers and have none in common are always a change.
 
 A removed item stays in the snapshot as ended, so it cannot come back as Added. If
 it does return, it is Changed, with "is back".

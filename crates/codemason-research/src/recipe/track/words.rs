@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::Changes;
+use crate::recipe::compare::cells::numbers_differ;
 use crate::recipe::evidence::{clean_name, clean_text, clean_value, fenced};
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 
@@ -147,7 +148,10 @@ fn how_it_ended(how: &str) -> String {
     }
 }
 
-/// Ask which of the changed details only say the same in other words.
+/// Ask for which of the changed details the earlier and the new value can both be
+/// true: the same in other words, or with more, less or another part of the
+/// detail. Values that each hold numbers and have none in common stay a change,
+/// whatever the model says.
 ///
 /// # Returns
 /// The item id and detail name of each, for
@@ -156,7 +160,7 @@ fn how_it_ended(how: &str) -> String {
 ///
 /// # Errors
 /// The errors of [`RecipeModel::ask_json`].
-pub(super) async fn same_meaning(
+pub(super) async fn both_hold(
     model: &RecipeModel,
     changes: &Changes,
 ) -> Result<BTreeSet<(String, String)>, RecipeError> {
@@ -184,8 +188,12 @@ pub(super) async fn same_meaning(
     let system = format!("You compare recorded values. {REPLY_RULES}");
     let prompt = format!(
         "Each numbered line at the end has an earlier and a new value of one detail. Give the \
-         numbers of the lines whose two values mean the same in other words, such as \"$20\" \
-         and \"from 20 USD\". When in doubt, leave the line out.\n\
+         numbers of the lines whose two values can both be true: they say the same in other \
+         words, such as \"$20\" and \"from 20 USD\", or the new one only gives more detail, less \
+         detail or another part of it, such as \"March 2027\" and \"31 March 2027\", or \"free for \
+         low incomes, a loan for others\" and \"open to all households\". Leave out a line where \
+         something changed, so that the earlier value is wrong now, such as \"open\" and \
+         \"closed\", or \"7,500\" and \"9,000\" for the same thing.\n\
          Reply with a JSON list of numbers, or [] when there is none.\n\nThe values:\n{}",
         fenced(&listed.join("\n")),
     );
@@ -195,6 +203,7 @@ pub(super) async fn same_meaning(
     Ok(same
         .iter()
         .filter_map(|at| details.get(index(at)?))
+        .filter(|(_, detail)| !numbers_differ(&detail.before.value, &detail.after.value))
         .map(|(change, detail)| (change.item.id.clone(), detail.name.clone()))
         .collect())
 }
