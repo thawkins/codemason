@@ -188,11 +188,39 @@ impl App {
     /// Open the `/backend` switcher panel, snapshotting the registry (FR-008).
     pub fn open_backend_panel(&mut self) {
         let config = codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default();
-        self.backend_panel = Some(BackendPanelState::build(
-            &config,
-            &self.cwd_path,
-            &self.session.active_backend,
-        ));
+        self.backend_panel = Some(self.snapshot_backend_panel(&config));
+    }
+
+    /// The panel for the focused session. A session below a sandboxed job runs
+    /// on the entry of the job, not on the one the config selects.
+    fn snapshot_backend_panel(&self, config: &codemason_config::Config) -> BackendPanelState {
+        let mut panel =
+            BackendPanelState::build(config, &self.cwd_path, &self.session.active_backend);
+        if let Some(backend) = self.job_backend_of_session() {
+            let entry = config.backend_entry(&backend).map(|entry| &entry.id);
+            let used = panel.rows.iter().position(|row| match entry {
+                Some(id) => row.id == *id,
+                None => row.kind == backend.trim().to_ascii_lowercase(),
+            });
+            for (index, row) in panel.rows.iter_mut().enumerate() {
+                row.active = Some(index) == used;
+            }
+            panel.cursor = used.unwrap_or(0);
+        }
+        panel
+    }
+
+    /// The backend of the sandboxed job that the focused session belongs to.
+    fn job_backend_of_session(&self) -> Option<String> {
+        let id = self.session.session_id.as_deref()?;
+        let stored = match self.storage.session_backend(id) {
+            Ok(stored) => stored?,
+            Err(e) => {
+                tracing::warn!(error = %e, "session backend not read");
+                return None;
+            }
+        };
+        codemason_config::job_backend(&stored).map(str::to_string)
     }
 
     /// Dismiss the `/backend` panel (`Esc`).
@@ -231,9 +259,8 @@ impl App {
         self.activate_backend_row(&id, kind, health, detail.as_deref());
         // Re-snapshot the panel so the active marker follows a successful switch
         // (a refused switch leaves the previous active row correct).
-        let active = self.session.active_backend.clone();
         let config = self.session_processor.load_config_for(&self.cwd_path);
-        self.backend_panel = Some(BackendPanelState::build(&config, &self.cwd_path, &active));
+        self.backend_panel = Some(self.snapshot_backend_panel(&config));
     }
 
     /// Ensure the active backend for this session matches `kind`, without an
@@ -319,6 +346,15 @@ impl App {
         // since this one last looked: use the config as it is now, not the
         // cached value.
         let current = codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default();
+        // A sub-agent of a sandboxed job stays in the sandbox of the job.
+        if let Some(backend) = self.job_backend_of_session() {
+            self.append_assistant_text(&format!(
+                "From: /backend\n[warn] This session belongs to a job with the backend \
+                 `{backend}` and stays there; nothing was changed."
+            ));
+            self.status = "backend: set by the job".to_string();
+            return;
+        }
         // A session created in a project with its own backend keeps that
         // backend whatever the global one is, so the switch applies to it
         // alone and the global setting is left as it is.

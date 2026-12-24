@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
-use codemason_config::{AcpAgentConfig, Config};
+use codemason_config::{AcpAgentConfig, Config, job_backend};
 
 use crate::acp::{self, AcpError, AcpUpdate};
 use crate::agent::AgentInfo;
@@ -129,6 +129,34 @@ impl SessionProcessor {
     #[must_use]
     pub(crate) fn acp_agent_for_active(&self, agent: &AgentInfo) -> Option<AcpAgentConfig> {
         acp_agent_for(&self.load_config_cached(), agent).cloned()
+    }
+
+    /// Refuses an ACP turn of `agent` in a session of a sandboxed job (FR-033).
+    ///
+    /// An ACP agent is a program on this computer and works there, whatever the
+    /// backend of the session. The job itself is checked before it starts; this
+    /// is for its sub-agents, and for a config that changed since. Any other
+    /// session may use an ACP agent, also in a project with its own backend.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the turn must not start, or when that cannot be
+    /// read from storage.
+    pub(crate) async fn refuse_acp_in_confined_job(
+        &self,
+        session_id: &str,
+        agent: &AgentInfo,
+    ) -> anyhow::Result<()> {
+        let id = session_id.to_string();
+        let stored = self.storage_op(move |s| s.session_backend(&id)).await?;
+        if let Some(backend) = stored.as_deref().and_then(job_backend) {
+            anyhow::bail!(
+                "agent `{}` is an external ACP agent, which works on this computer and not in \
+                 backend `{backend}` of the job",
+                agent.name
+            );
+        }
+        Ok(())
     }
 
     /// Relay one turn to an external ACP agent and render its streamed updates.

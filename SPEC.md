@@ -3016,11 +3016,12 @@ source's), so changing the project's backend affects new sessions only.
 Each turn resolves the session's backend once
 (`SessionProcessor::session_config_for`): an automation's override
 (FR-033) wins, then the stored kind with the configured descriptor for it
-(`Config::with_backend_kind`), then the global one. Remote routing and
+(`Config::with_backend_kind`) or the stored backend of a job (19F.3), then the
+global one. Remote routing and
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
 project's own configuration. `/backend <kind>` on such a session switches that session
-only and leaves the global backend as it is. Only the kind is stored, so such a
+only (one below a sandboxed job cannot be switched, 19F.3) and leaves the global backend as it is. Only the kind is stored, so such a
 session cannot choose between `backends` entries of one kind; the reply warns
 when the entry it will use is not the one picked. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
@@ -7737,14 +7738,27 @@ relay failure never silently re-runs the turn on the host (FR-031). It stays unt
 the agent has released the session: a force-killed task already reads as failed while
 its agent may still work.
 
-The override covers the session of the run, not everything the run does:
+The override covers the session of the run. The rest follows from these rules:
 
-- A sub-agent that the run starts has its own session and uses the general
-  `execution_backend` (or the backend of its project), so it can work on the host.
-- A turn of an external ACP agent (19E) is relayed to a program on the host before the
+- **Sub-agents.** A backend other than `local` is also stored with the session of the
+  run (`sessions.execution_backend`), as `job:` and the job's `backend`. Every session
+  below it (sub-agent, teammate, forked skill, workflow) inherits the value when it is
+  created and keeps it after the run has ended. It resolves to the entry the job uses.
+  If it cannot be read or is no sandbox any more, the turn fails; it does not fall back
+  to the general setting (`SessionProcessor::session_config_for`). `/backend` does not
+  change it, and a fork of such a session keeps it.
+- **A `local` job** stores nothing, so its sub-agents use the general
+  `execution_backend` (or the backend of its project). Storing `local` would take them
+  out of a sandbox that the setting names.
+- **External ACP agents** (19E) work on the host: their turn is relayed before the
   backend is looked at. If the job's agent is one, by its id or by `options.acp`
   (`acp_agent_for`), and the backend is not `local`, the run ends as `error` before a
-  session is created.
+  session is created. A turn of one below a sandboxed job is refused
+  (`refuse_acp_in_confined_job`).
+- **In a container** the agent of a run cannot start sub-agents itself: the container
+  backend refuses every tool but `Bash` and the file tools. The rules above are for
+  those started on the session of a run from outside (the app, the HTTP API) and for
+  turns after the run.
 
 **Outcome (FR-018).**
 
