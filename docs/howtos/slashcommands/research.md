@@ -100,7 +100,7 @@ step reports as a `title` `RunStep` event.
 | `--local-phase-timeout-secs N` | Local phase budget. |
 | `--search-max-retries N` | Search retry count (default 2). |
 | `--search-retry-base-delay-ms N` | Retry backoff base (default 200). |
-| `--max-web-results N` | Pages a search with `--mode competitive`, and pages for a follow-up pass of other reports. |
+| `--max-web-results N` | Pages a search with `--mode competitive`, and pages for a follow-up pass of other reports (3 to 10 to fill gaps). |
 | `--max-search-calls N` | Search-call cap. |
 | `--max-queries N` | Cap on the queries produced by topic decomposition (default 20; `0` = unbounded). Per-run override of `research.max_queries`. |
 | `--max-local-sources N` | Local source cap. |

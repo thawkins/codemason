@@ -2461,10 +2461,9 @@ researchers coordinated by a lead supervisor), or `competitive`
 (supervisor graph specialised for comparing entities named in the topic; to have
 alternatives found and scored, use `--type compare`). In `supervisor`
 and `competitive` modes, `--max-concurrent-research-units N` caps the
-number of parallel researchers (default 5). `--summarization-model` (GUI
-`/research create` only)
+number of parallel researchers (default 5). `--summarization-model`
 selects a lightweight model for per-page webpage summaries, and
-`--evaluate` (GUI `/research create` only) appends a deterministic quality scorecard to the final report.
+`--evaluate` appends a deterministic quality scorecard to the final report.
 
 The report is written to a **dated** file, `research/<name>/RESEARCH-<YYYY-MM-DD>.md`,
 alongside the QA companion `CORPA-<YYYY-MM-DD>.md`. The primary report is named
@@ -3306,12 +3305,12 @@ Configuration" for the full schema):
   `final_report_model`, `research.supervisor.max_concurrent_research_units`
   and `research.evaluate.enabled` set the default for every run. A per-run
   flag wins (`--research-model`, `--compression-model`,
-  `--final-report-model`, `--max-concurrent-research-units`, and `--evaluate`
-  on the GUI `/research create`). Each model override (`provider:model`)
+  `--final-report-model`, `--max-concurrent-research-units`, and
+  `--evaluate`). Each model override (`provider:model`)
   selects the model for its phase; an unset phase uses the active model
   (compression falls back to the research model).
   The per-page summarization model has no config key; pass
-  `--summarization-model` to the GUI `/research create` command.
+  `--summarization-model` to `research create`.
 
 ```jsonc
 {

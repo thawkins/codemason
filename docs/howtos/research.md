@@ -328,7 +328,8 @@ preserved on the replayed run. The same replay is available from the CLI
 makes a finished report the first edition of a tracker on the same topic. Add
 `--property <text>` (repeatable) to say what to watch, and `--no-review` to
 skip the pause that reviews it. An item that is a tracker already keeps its
-list: the command updates it and says that `--property` is not used.
+list: the command updates it and says that `--property` is not used, on the run's
+card in the app and as a line of `cdmn research update`.
 
 ```text
 /research update rust-async --type track --property "stable release"
@@ -356,13 +357,13 @@ summary's words. Convert a report soon to have its pages read in full.
   `REPORT-<date>.md`, which is never taken as the current report. Its `CORPA`
   companion and `sources/` are then replaced, as by any re-run.
 - The recorded command becomes a tracker's, so later updates and schedules run
-  the tracker. Options only a report takes, such as `--tier`, are dropped, and
-  the run's log names them.
+  the tracker. Options only a report takes, such as `--tier`, are dropped. The
+  log on the run's card names them, and `cdmn research update` prints them.
 - Until the newsletter is written the item stays a report. A run that is
   stopped or fails leaves the report and its command as they were.
   Files that something else changed or added meanwhile are left alone.
 - A conversion that was killed is continued from its `SNAPSHOT-<report
-  date>.json`, and `--property` is then not used, which the run's log says. If
+  date>.json`, and `--property` is then not used, which the card and the command line say. If
   the report was run again since, the newer report is converted and the old
   snapshot stays unused. Where the two have the same date the run stops at once
   and names the file to move away.
@@ -1485,7 +1486,7 @@ These flags control the performance and resilience of the gathering phases.
 | `--search-max-retries N` | 2 | Retries per failed sub-query. `0` disables retries. |
 | `--search-retry-base-delay-ms N` | 200 | First retry delay in ms, doubled each retry (200, 400, 800...). |
 | `--max-search-calls N` | none | Hard, run-scoped cap on total web-search calls, shared via `Arc` across every supervisor/competitive researcher and gather pass. A run-scoped query cache memoises identical sub-queries so parallel researchers reuse cached hits instead of re-issuing paid calls. |
-| `--max-web-results N` | shallow 6 / standard 9 / deep 15 | Pages a search with `--mode competitive`, and pages for a follow-up pass of the other reports (a gap or a chapter). It does not limit the main search of those reports; see [section 6](#6-depth-and-iterations). A comparison or tracker does not use it. |
+| `--max-web-results N` | shallow 6 / standard 9 / deep 15 | Pages a search with `--mode competitive`, and pages for a follow-up pass of the other reports: as given for a chapter, and at least 3 and at most 10 to fill gaps. It does not limit the main search of those reports; see [section 6](#6-depth-and-iterations). A comparison or tracker does not use it. |
 | `--max-queries N` | `research.max_queries` (20) | Cap on the number of search queries the topic-decomposition step may produce. The cap bounds the model request, the heuristic fallback, and the queries the gatherer actually searches. `0` means unbounded (still subject to the decomposer's hard upper bound of 20). |
 | `--max-concepts N` | `research.max_concepts` (5) | Output cap on the `## Concepts` list. Entries are ordered most-relevant-first before truncation. `0` means unbounded. |
 | `--max-findings N` | `research.max_findings` (20) | Output cap on the `## Findings` list. Entries are ordered most-relevant-first before truncation. `0` means unbounded. |
@@ -1853,14 +1854,16 @@ one contributing engine the merge keeps its full budget.
 
 ### Fetch budget
 
-By default the width sweep runs **uncapped**: every unique candidate URL
+A report of the depths `standard` and `deep` runs its width sweep **uncapped**: every unique candidate URL
 that passes the relevance pre-filter is fetched, and every sub-query
 search asks the engines for their maximum result page (e.g. OpenAlex
 returns up to 75 results per query). Volume is bounded by the per-fetch
 timeout (`--fetch-timeout-secs`) and the fetch concurrency
 (`--fetch-concurrently`), not by a hard cap — a separate cap would only
 discard candidates the search already paid for. `capped` in the
-width-sweep summary is therefore 0 on normal runs.
+width-sweep summary is therefore 0 on these runs.
+
+A `shallow` report asks each sub-query search for at most 3 pages.
 
 Competitive (comparison) runs (`--mode competitive`) cap the volume:
 each sub-query search asks for at most the web budget

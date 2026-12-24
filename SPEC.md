@@ -4571,7 +4571,10 @@ item's frontmatter records it as `type:`; an item without that line is a report.
   (`ResearchRunRequest::for_update`) reads the items of a finished report from its
   own saved pages and writes the first newsletter in the same run. No other type
   can be changed. An item that is a tracker already is updated and keeps its list;
-  the run says that `--property` is not used.
+  the run says that `--property` is not used, as a note on its card.
+  `cdmn research` prints a line on stderr for each `RecipeEvent::Note` and for each
+  run step with the status `dropped`, which names the options of the report that a
+  tracker does not take. `--json` prints every event on stdout instead.
 - **`--age`** limits the pages of all three types and counts back from the start of
   each run. The own page of a tracked item is read however old it is.
 - **Site rules.** Every request for a page is checked against `robots.txt` and
@@ -5327,8 +5330,8 @@ of re-issuing paid search calls. In competitive mode the researcher count is
 capped at `max_concurrent_research_units` (one sub-topic per extracted
 entity, truncated to the cap). `--max-web-results`, or without it a number from
 `--depth` (shallow 6 / standard 9 / deep 15), is the number of pages a search in
-competitive mode, and the number of pages of a follow-up pass (gap fill or
-chapter) in the other reports. It does not limit the main search of those: a
+competitive mode, and the number of pages of a follow-up pass in the other
+reports: as it is for the chapters, and kept within 3 to 10 for the gap fill. It does not limit the main search of those: a
 shallow report reads up to 3 pages a query, and the others every relevant page.
 
 ---

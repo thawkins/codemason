@@ -86,8 +86,8 @@
   the project's source vault has them and else from the texts saved with the
   report. The same run writes a newsletter with what changed since. Every edition links to the
   report. `--property` names what to watch and `--no-review` skips the review.
-  An item that is a tracker already keeps its list: the run says that `--property` is
-  not used, and `PUT /research/{name}` refuses `properties` with 400.
+  An item that is a tracker already keeps its list: the run's card and
+  `cdmn research update` say that `--property` is not used, and `PUT /research/{name}` refuses `properties` with 400.
   A run that is stopped or fails leaves the report as it was, and files that
   something else changed meanwhile alone.
 - Research: schedules alert on what each type finds. A tracker's alert shows the
@@ -187,9 +187,12 @@
   Line breaks and tabs in the topic, brief or title are spaces from the first run on.
   Before, only the update read them so.
 - Research over HTTP: a client that disconnects while an update or a continued run is
-  prepared no longer leaves the item in progress until the server restarts.
-- Research: a title or topic with two backslashes in a row keeps both when the item
-  is read again.
+  prepared no longer leaves the item in progress until the server restarts. Neither
+  does a run that ends in an internal error: its events end with `failed`.
+- Research: `cdmn research` prints what a run does not do as asked, such as options
+  that a tracker does not take. Only `--json` showed it.
+- Research: a title, topic, search query or model name with two backslashes in a row
+  keeps both when the item is read again.
 - GUI: the menu of a row in **Research > List** stays inside a small window and scrolls.
   Its last entries, **Delete** among them, were below the window's edge.
 - Research: the viewer no longer acts on the item of the same name in the window's
