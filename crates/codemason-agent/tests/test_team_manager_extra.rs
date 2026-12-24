@@ -63,6 +63,7 @@ fn stub_manager(
     drop(store);
 
     let processor = stub_processor(bus.clone());
+    crate::store_session(&processor, lead_session);
     let mut manager = TeamManager::new(
         team_name,
         lead_session,

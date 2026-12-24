@@ -279,6 +279,7 @@ The override covers the session of the run. For everything below it:
   or workflow below it inherits it, also one that outlives the run. If a stored sandbox
   is no sandbox any more, their turns fail instead of running on the host. Below a
   `local` job they run on the host, whatever `execution_backend` or the project names.
+  Once that session is deleted, nothing can be started below it.
 - A turn of an external ACP agent is relayed to a program on the host before any
   backend is looked at. A run with such an agent and a backend other than `local`
   therefore ends as an error before it starts, and such a sub-agent is refused.

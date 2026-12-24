@@ -74,6 +74,7 @@ fn live_team_manager(
     drop(store);
 
     let processor = manager_support::stub_processor(bus.clone());
+    crate::store_session(&processor, lead_session);
     // FR-008: the spawn loop records member status through the manager, so the
     // manager must carry the self handle `into_arc` installs.
     let manager = TeamManager::into_arc(TeamManager::new(

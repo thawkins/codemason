@@ -163,6 +163,9 @@
   sandbox is gone from the config, it fails. An external ACP agent, which always works
   on this computer, is refused as such a sub-agent. `/backend` does not switch such a
   session.
+- A sub-agent, teammate, forked skill or workflow is no longer started for a session
+  that was deleted meanwhile. The backend stored with that session was lost, so its
+  commands could run on this computer instead of in the sandbox.
 - A sub-agent of an automation that runs on this computer, also one without `backend`,
   works on this computer too. It used the general `execution_backend` setting or the
   backend of its project, so with a remote one its work was sent to that server. With a

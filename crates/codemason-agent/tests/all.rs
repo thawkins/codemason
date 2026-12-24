@@ -60,6 +60,15 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Stores a session with the given `id`, for a test that starts agents from it.
+/// A session cannot be started from one that does not exist.
+pub fn store_session(processor: &codemason_agent::session::processor::SessionProcessor, id: &str) {
+    let storage = processor.session_manager.storage();
+    storage
+        .create_session(id, "/nonexistent/parent")
+        .expect("store the parent session");
+}
+
 #[path = "test_acp_client.rs"]
 mod test_acp_client;
 

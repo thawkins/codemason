@@ -7747,7 +7747,8 @@ The override covers the session of the run. The rest follows from these rules:
   session below it (sub-agent, teammate, forked skill, workflow) inherits the value when
   it is created and keeps it after the run has ended, and so does a fork. The general
   `execution_backend` and the backend of the project do not apply to these sessions
-  (`SessionProcessor::session_config_for`).
+  (`SessionProcessor::session_config_for`). A session whose parent was deleted has
+  nothing to inherit from, so `SessionManager::create_child_session` refuses it.
 - **Below a sandboxed job** the value resolves to the entry the job uses. If it cannot
   be read or is no sandbox any more, the turn fails; it does not fall back to the
   general setting. `/backend` does not change it.
