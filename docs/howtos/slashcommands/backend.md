@@ -115,7 +115,7 @@ Return to the host:
 
 ## Output
 
-- The panel renders a bordered modal titled `Execution backend - active: <kind>`;
+- The panel renders a bordered modal titled `Backend - active: <kind>`;
   the active row carries an `[active]` marker.
 - A switch appends an `From: /backend` message bubble and sets the status to
   `backend: <kind>`.

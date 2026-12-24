@@ -36,6 +36,7 @@ use codemason_gui::dialogs::progress::{DOWNLOAD_LABEL, LOADING_LABEL};
 use codemason_gui::dialogs::stores::{CONNECTORS_TITLE, PLUGIN_STORE_TITLE, RESULTS_LABEL};
 use codemason_gui::dialogs::{ActiveDialog, active};
 use codemason_gui::keys::default_keymap;
+use codemason_gui::material::dialog::HEADLINE_SIZE;
 use codemason_gui::metrics::text_size;
 use codemason_gui::panels::messages::MESSAGES_LABEL;
 use codemason_gui::panels::prompt::{PROMPT_LABEL, prompt_id};
@@ -238,6 +239,34 @@ fn test_backend_panel_renders_and_down_moves_the_cursor() {
     harness.get_by_label(CLOSE).click();
     harness.run();
     assert!(harness.state().app().backend_panel.is_none());
+}
+
+/// The title is one line that is cut at the close button, so it must fit there.
+#[test]
+fn test_backend_panel_shows_the_whole_name_of_the_active_backend() {
+    for kind in ["none", "local", "docker", "podman", "remote", "kubernetes"] {
+        let (_rt, _events, mut harness) = rig(|app| {
+            app.backend_panel = Some(BackendPanelState {
+                rows: vec![backend_row("dev", kind, true)],
+                cursor: 0,
+                warning: None,
+            });
+        });
+        codemason_gui::fonts::install(&harness.ctx, craft_ui::fonts::SystemFonts::Off);
+        harness.run();
+        let title = backend_title(kind);
+        assert!(title.ends_with(kind), "{title}");
+        let font = egui::FontId::proportional(HEADLINE_SIZE);
+        let needed = harness.ctx.fonts_mut(|fonts| {
+            let galley = fonts.layout_no_wrap(title.clone(), font, egui::Color32::BLACK);
+            galley.size().x
+        });
+        let room = harness
+            .get_by_role_and_label(Role::Label, &title)
+            .rect()
+            .width();
+        assert!(needed <= room, "`{title}` needs {needed}, has {room}");
+    }
 }
 
 /// The reason a backend cannot be used is shown whole, for every kind: the row

@@ -62,10 +62,11 @@ pub const CLOSE: &str = "Close";
 /// Width of a list dialog's content, in points.
 const WIDTH: f32 = 440.0;
 
-/// The `/backend` title, naming the active backend's kind, as the TUI's.
+/// The `/backend` title, naming the active backend's kind. It is short because a
+/// headline is one line, which is cut at the close button.
 #[must_use]
 pub fn backend_title(active_kind: &str) -> String {
-    format!("Execution backend - active: {active_kind}")
+    format!("Backend - active: {active_kind}")
 }
 
 /// The TUI's source label of a discovered server.

@@ -103,7 +103,7 @@ The selector is matched case-insensitively against a row's `id` **or** its
 ### 2.2 The switcher panel
 
 With no argument the command opens a **modal switcher panel** titled
-`Execution backend - active: <kind>`. Each row carries the backend's `id`, kind,
+`Backend - active: <kind>`. Each row carries the backend's `id`, kind,
 health, and a secret-free connection summary; the active row carries an
 `[active]` marker.
 
