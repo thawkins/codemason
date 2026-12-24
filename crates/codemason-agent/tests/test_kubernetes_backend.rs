@@ -528,6 +528,7 @@ async fn a_pod_whose_creation_is_unknown_is_deleted() {
     for lost in [
         ClusterError::Timeout(30),
         ClusterError::Unreachable("connection reset".to_string()),
+        ClusterError::Unclear("HTTP 503".to_string()),
     ] {
         let (cluster, backend) = new();
         cluster.lose_created_pod(lost.clone());
@@ -560,6 +561,85 @@ async fn a_pod_of_another_make_is_not_deleted() {
     let (error, ()) = tokio::join!(list_error(&backend, "one"), other);
     assert!(error.contains("within 30 s"), "{error}");
     assert_eq!(left(&cluster).await, (true, false));
+}
+
+/// A second codemason on the same database made the same pod in the meantime. The
+/// cluster's refusal is clear, so that pod is not taken for a lost one.
+#[tokio::test(start_paused = true)]
+async fn a_refused_pod_is_not_looked_for() {
+    let (cluster, backend) = new();
+    let other = backend_with(&cluster, &descriptor(), TOKEN);
+    cluster.delay_next("create_pod", Duration::from_secs(5));
+    let second = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        list(&other, "one").await.unwrap();
+    };
+    let (error, ()) = tokio::join!(list_error(&backend, "one"), second);
+    assert!(error.contains("already exists"), "{error}");
+    assert_eq!(left(&cluster).await, (true, true));
+}
+
+/// The errors that say nothing about the pod itself.
+fn brief_errors() -> [ClusterError; 3] {
+    [
+        ClusterError::Timeout(30),
+        ClusterError::Unreachable("connection reset".to_string()),
+        ClusterError::Unclear("HTTP 503".to_string()),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_look_at_a_starting_pod_does_not_end_the_start() {
+    for brief in brief_errors() {
+        let (cluster, backend) = new();
+        cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+        let events = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            cluster.fail("pod", brief.clone());
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            cluster.set_pod_status(&pod_name("one"), running());
+            cluster.recover("pod");
+        };
+        let (result, ()) = tokio::join!(list(&backend, "one"), events);
+        result.unwrap();
+        assert_eq!(count(&cluster, "create_pod"), 1);
+        assert_eq!(count(&cluster, "delete_pod"), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cluster_that_stays_away_ends_the_start_at_the_limit() {
+    for brief in brief_errors() {
+        let (cluster, backend) = new();
+        cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+        let started = Instant::now();
+        let events = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            cluster.fail("pod", brief.clone());
+        };
+        let (error, ()) = tokio::join!(list_error(&backend, "one"), events);
+        assert!(error.contains("within 300 s"), "{error}");
+        assert!(error.contains(&brief.to_string()), "{error}");
+        assert!((300..305).contains(&started.elapsed().as_secs()), "{error}");
+        cluster.recover("pod");
+        assert_eq!(left(&cluster).await, (false, false));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_look_at_a_starting_pod_ends_the_start() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+    let started = Instant::now();
+    let events = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        cluster.fail("pod", ClusterError::Denied("Unauthorized".to_string()));
+    };
+    let (error, ()) = tokio::join!(list_error(&backend, "one"), events);
+    assert!(error.contains("Unauthorized"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(8));
+    cluster.recover("pod");
+    assert_eq!(left(&cluster).await, (false, false));
 }
 
 /// Some clusters add a container of their own to every pod.
@@ -779,6 +859,7 @@ async fn nothing_runs_on_the_host() {
         ClusterError::Unreachable(text()),
         ClusterError::Denied(text()),
         ClusterError::Rejected(text()),
+        ClusterError::Unclear(text()),
         ClusterError::NotStarted(text()),
         ClusterError::TooLong,
         ClusterError::OutcomeUnknown(text()),

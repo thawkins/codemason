@@ -478,6 +478,39 @@ async fn a_gateway_error_is_no_refusal() {
     }
 }
 
+/// Only a refusal proves that no pod was made: a server error can come after the
+/// cluster stored it, and an answer that cannot be read says nothing.
+#[tokio::test]
+async fn an_unclear_answer_to_a_create_is_no_refusal() {
+    let json = |code| cluster_status(code, "busy").to_string();
+    for (code, body, unclear) in [
+        (500, "closed".to_string(), true),
+        (503, String::new(), true),
+        (520, "<html>".to_string(), true),
+        (500, json(500), true),
+        (201, "<html>".to_string(), true),
+        // Reads as a pod, but not as one that was stored.
+        (201, "{}".to_string(), true),
+        (400, json(400), false),
+        (409, json(409), false),
+        (422, json(422), false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(code).set_body_string(body.as_str()))
+            .mount(&server)
+            .await;
+        let cluster = client(&server.uri()).await;
+        let error = cluster.create_pod(&pod(&spec("s"))).await.unwrap_err();
+        let expected = if unclear {
+            matches!(error, ClusterError::Unclear(_))
+        } else {
+            matches!(error, ClusterError::Rejected(_))
+        };
+        assert!(expected, "{code} {body:?}: {error:?}");
+    }
+}
+
 /// `kube` repeats a request answered with 503 or 504 unless told not to. A
 /// gateway also sends such codes when it lost the cluster's answer, so only
 /// the cluster's own refusal proves that nothing ran.

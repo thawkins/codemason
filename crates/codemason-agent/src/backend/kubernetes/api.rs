@@ -86,6 +86,10 @@ pub enum ClusterError {
     /// The cluster answered with another error.
     #[error("the cluster rejected the request: {0}")]
     Rejected(String),
+    /// A server error, or an answer that cannot be read. The cluster may have
+    /// done what was asked.
+    #[error("the cluster gave no clear answer: {0}")]
+    Unclear(String),
     /// The command never began, so it is safe to start it again.
     #[error("the command was not started: {0}")]
     NotStarted(String),
@@ -455,7 +459,12 @@ impl ClusterApi for KubeCluster {
     }
 
     async fn create_pod(&self, pod: &Pod) -> Result<Pod, ClusterError> {
-        request(self.api().create(&PostParams::default(), pod)).await
+        let made: Pod = request(self.api().create(&PostParams::default(), pod)).await?;
+        // Any JSON object reads as a pod, also one from a gateway.
+        if made.metadata.uid.is_none() {
+            return Err(unreadable_answer());
+        }
+        Ok(made)
     }
 
     async fn delete_pod(&self, name: &str, uid: &str) -> Result<(), ClusterError> {

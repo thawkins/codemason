@@ -362,7 +362,7 @@ fn start_failure(reason: &str) -> BackendError {
 /// The error of a command that gave no result.
 fn run_failure(error: &ClusterError) -> BackendError {
     let message = match error {
-        ClusterError::OutcomeUnknown(_) | ClusterError::Timeout(_) => {
+        ClusterError::OutcomeUnknown(_) | ClusterError::Timeout(_) | ClusterError::Unclear(_) => {
             format!("{error}. The command may have run, so it was not repeated.")
         }
         ClusterError::Config(_)

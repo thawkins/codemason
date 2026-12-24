@@ -80,7 +80,7 @@ pub(super) async fn start_pod(
         Err(error) => {
             if matches!(
                 error,
-                ClusterError::Timeout(_) | ClusterError::Unreachable(_)
+                ClusterError::Timeout(_) | ClusterError::Unreachable(_) | ClusterError::Unclear(_)
             ) {
                 delete_unconfirmed(cluster, name, &wanted).await;
             }
@@ -184,7 +184,9 @@ async fn wait_until_gone(
     }
 }
 
-/// Waits until the pod with `uid` runs. Fails at once when it never will.
+/// Waits until the pod with `uid` runs. Fails at once when it never will, or
+/// when the cluster refuses to show it. Any other failure to look at it says
+/// nothing about the pod, so the wait goes on.
 async fn wait_until_running(
     cluster: &dyn ClusterApi,
     name: &str,
@@ -193,24 +195,43 @@ async fn wait_until_running(
 ) -> Result<(), StartError> {
     let mut pull_failing = None;
     loop {
-        let pod = cluster.pod(name).await?;
-        let Some(pod) = pod.filter(|pod| pod.metadata.uid.as_deref() == Some(uid)) else {
-            return Err(StartError::Other("its pod was deleted".to_string()));
-        };
-        let reason = match progress(&pod) {
-            Progress::Running => return Ok(()),
-            Progress::Failed(reason) => return Err(StartError::Other(reason)),
-            Progress::PullFailing(reason) => {
-                let since = *pull_failing.get_or_insert_with(Instant::now);
-                if since.elapsed() >= PULL_LIMIT {
-                    return Err(StartError::Other(reason));
+        let reason = match cluster.pod(name).await {
+            Ok(pod) => {
+                let Some(pod) = pod.filter(|pod| pod.metadata.uid.as_deref() == Some(uid)) else {
+                    return Err(StartError::Other("its pod was deleted".to_string()));
+                };
+                match progress(&pod) {
+                    Progress::Running => return Ok(()),
+                    Progress::Failed(reason) => return Err(StartError::Other(reason)),
+                    Progress::PullFailing(reason) => {
+                        let since = *pull_failing.get_or_insert_with(Instant::now);
+                        if since.elapsed() >= PULL_LIMIT {
+                            return Err(StartError::Other(reason));
+                        }
+                        reason
+                    }
+                    Progress::Waiting(reason) => {
+                        pull_failing = None;
+                        reason
+                    }
                 }
-                reason
             }
-            Progress::Waiting(reason) => {
-                pull_failing = None;
-                reason
+            Err(
+                error @ (ClusterError::Unreachable(_)
+                | ClusterError::Timeout(_)
+                | ClusterError::Unclear(_)),
+            ) => {
+                tracing::debug!(pod = %name, %error, "cannot look at the starting pod");
+                error.to_string()
             }
+            Err(
+                error @ (ClusterError::Config(_)
+                | ClusterError::Denied(_)
+                | ClusterError::Rejected(_)
+                | ClusterError::NotStarted(_)
+                | ClusterError::TooLong
+                | ClusterError::OutcomeUnknown(_)),
+            ) => return Err(error.into()),
         };
         if Instant::now() >= deadline {
             let limit = START_LIMIT.as_secs();

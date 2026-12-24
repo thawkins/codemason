@@ -44,8 +44,9 @@ pub(super) fn request_error(error: &kube::Error) -> ClusterError {
     }
 }
 
+/// The cluster answered, but not with anything that tells what it did.
 pub(super) fn unreadable_answer() -> ClusterError {
-    ClusterError::Rejected("its answer could not be read".to_string())
+    ClusterError::Unclear("its answer could not be read".to_string())
 }
 
 /// The error in `body`, answered with HTTP `code`.
@@ -65,6 +66,9 @@ pub(super) fn api_error(status: &kube::core::Status) -> ClusterError {
         401 | 403 => ClusterError::Denied(text),
         // From a gateway, which may have lost the cluster's own answer.
         502 | 504 => ClusterError::Unreachable(text),
+        // Also from the cluster itself, whose storage may have timed out after
+        // it kept the object.
+        500.. => ClusterError::Unclear(text),
         _ => ClusterError::Rejected(text),
     }
 }
