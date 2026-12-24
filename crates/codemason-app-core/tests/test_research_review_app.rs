@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::event::Event;
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::provider::{ModelInfo, Provider};
-use codemason_agent::tool::{Tool, ToolContext, ToolOutput, ToolRegistry};
+use codemason_agent::tool::{Tool, ToolContext, ToolOutput};
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_review::{
     PendingReview, RESEARCH_REVIEW_NOTICE, REVIEW_TIME,
@@ -478,11 +478,11 @@ fn offline_app(dir: &Path) -> App {
         provider_id: "ollama".to_string(),
         model_id: "qwen3:latest".to_string(),
     });
-    let registry = ToolRegistry::new();
+    // The app shares its processor from the start, so its registry stays.
+    let registry = &app.session_processor.tool_registry;
+    registry.remove_all(&registry.list());
     registry.register(Arc::new(Offline("websearch")));
     registry.register(Arc::new(Offline("webfetch")));
-    let processor = Arc::get_mut(&mut app.session_processor).expect("the only owner");
-    processor.tool_registry = Arc::new(registry);
     app
 }
 

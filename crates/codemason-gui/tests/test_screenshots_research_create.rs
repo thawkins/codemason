@@ -67,6 +67,11 @@ fn add(harness: &mut Harness<'static>, label: &str, names: &str) {
 /// Pick `span` from the Published dropdown.
 fn publish(harness: &mut Harness<'static>, span: &str) {
     click(harness, PUBLISHED_LABEL);
+    // The menu scrolls, and the last entry begins out of view.
+    harness
+        .get_by_role_and_label(Role::MenuItem, span)
+        .scroll_to_me();
+    harness.run();
     harness.get_by_role_and_label(Role::MenuItem, span).click();
     harness.run();
 }

@@ -1533,8 +1533,10 @@ fn stub_state(
     root: &std::path::Path,
     model: bool,
 ) -> (AppState, crate::support::research::Searches) {
-    let mut state = research_state("tok", root);
-    let searches = crate::support::research::stub_research(&mut state, model);
+    let providers = crate::support::research::providers(model);
+    let mut state = crate::support::test_state_with_providers("tok", providers);
+    state.research_root = std::sync::Arc::new(root.to_path_buf());
+    let searches = crate::support::research::stub_research(&state);
     (state, searches)
 }
 
@@ -2103,8 +2105,8 @@ async fn test_a_client_that_leaves_does_not_lock_the_name() {
 #[tokio::test]
 async fn test_a_panic_in_a_run_frees_the_name() {
     let root = crate::research_sandbox::isolated_research_root();
-    let (mut state, _) = stub_state(&root, true);
-    crate::support::research::break_search(&mut state);
+    let (state, _) = stub_state(&root, true);
+    crate::support::research::break_search(&state);
     finished_report(&root, Some(REPORT_LINE));
     let update = || auth_put("tok", "/research/models");
     let (status, text) = answer(&state, update()).await;

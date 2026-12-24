@@ -66,12 +66,19 @@ pub fn job_engine(processor: &Arc<SessionProcessor>, config: &Config) -> Arc<Job
 /// router (see the module docs).
 #[must_use]
 pub fn test_state(token: &str) -> AppState {
+    test_state_with_providers(token, ProviderRegistry::new())
+}
+
+/// [`test_state`] with `providers`. The state shares its processor with its job
+/// engine from the start, so they cannot be put in later.
+#[must_use]
+pub fn test_state_with_providers(token: &str, providers: ProviderRegistry) -> AppState {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let event_bus = Arc::new(EventBus::new(16));
     let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));
     let processor = Arc::new(SessionProcessor {
         session_manager,
-        provider_registry: Arc::new(ProviderRegistry::new()),
+        provider_registry: Arc::new(providers),
         tool_registry: Arc::new(ToolRegistry::new()),
         permission_checker: Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
         event_bus: event_bus.clone(),

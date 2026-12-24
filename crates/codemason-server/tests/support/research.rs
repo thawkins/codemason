@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use codemason_agent::llm::{ChatContent, ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
-use codemason_agent::tool::{Tool, ToolContext, ToolOutput, ToolRegistry};
+use codemason_agent::tool::{Tool, ToolContext, ToolOutput};
 use codemason_agent::{Capabilities, Cost};
 use codemason_server::routes::AppState;
 use serde_json::{Value, json};
@@ -50,14 +50,10 @@ impl Tool for PanickingSearch {
     }
 }
 
-/// Make every search of `state`, which nothing shares yet, panic.
-pub fn break_search(state: &mut AppState) {
-    let tools = ToolRegistry::new();
+/// Make every search of `state`, which has the stub web, panic.
+pub fn break_search(state: &AppState) {
+    let tools = &state.session_processor.tool_registry;
     tools.register(Arc::new(PanickingSearch));
-    tools.register(Arc::new(StubFetch));
-    let processor =
-        Arc::get_mut(&mut state.session_processor).expect("the state is not shared yet");
-    processor.tool_registry = Arc::new(tools);
 }
 
 /// The page every search finds.
@@ -255,23 +251,24 @@ impl Provider for ScriptedModel {
     }
 }
 
-/// Give `state`, which nothing shares yet, the stub web, and the scripted model
-/// when `model` is set.
-///
-/// # Returns
-/// The searches of the runs that follow.
-pub fn stub_research(state: &mut AppState, model: bool) -> Searches {
-    let searches = Searches::default();
-    let tools = ToolRegistry::new();
-    tools.register(Arc::new(StubSearch(searches.clone())));
-    tools.register(Arc::new(StubFetch));
+/// The providers of a test: the scripted model, or none.
+#[must_use]
+pub fn providers(model: bool) -> ProviderRegistry {
     let mut providers = ProviderRegistry::new();
     if model {
         providers.register(Box::new(ScriptedModel));
     }
-    let processor =
-        Arc::get_mut(&mut state.session_processor).expect("the state is not shared yet");
-    processor.tool_registry = Arc::new(tools);
-    processor.provider_registry = Arc::new(providers);
+    providers
+}
+
+/// Give `state`, which has no tools yet, the stub web.
+///
+/// # Returns
+/// The searches of the runs that follow.
+pub fn stub_research(state: &AppState) -> Searches {
+    let searches = Searches::default();
+    let tools = &state.session_processor.tool_registry;
+    tools.register(Arc::new(StubSearch(searches.clone())));
+    tools.register(Arc::new(StubFetch));
     searches
 }

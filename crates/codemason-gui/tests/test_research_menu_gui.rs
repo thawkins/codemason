@@ -373,6 +373,10 @@ fn type_custom_span(harness: &mut Harness<'static, Shell>, span: &str) {
         .get_by_role_and_label(Role::ComboBox, PUBLISHED_LABEL)
         .click();
     harness.run();
+    // The last entry of a menu that scrolls.
+    let custom = harness.get_by_role_and_label(Role::MenuItem, "Custom");
+    custom.scroll_to_me();
+    harness.run();
     harness
         .get_by_role_and_label(Role::MenuItem, "Custom")
         .click();
