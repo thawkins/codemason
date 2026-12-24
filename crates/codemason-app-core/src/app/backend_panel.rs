@@ -212,7 +212,7 @@ impl App {
     fn snapshot_backend_panel(&self, config: &codemason_config::Config) -> BackendPanelState {
         let mut panel =
             BackendPanelState::build(config, &self.cwd_path, &self.session.active_backend);
-        if let Some(backend) = self.job_backend_of_session() {
+        if let Some(backend) = self.job_sandbox_of_session() {
             let entry = config.backend_entry(&backend).map(|entry| &entry.id);
             let used = panel.rows.iter().position(|row| match entry {
                 Some(id) => row.id == *id,
@@ -226,8 +226,9 @@ impl App {
         panel
     }
 
-    /// The backend of the sandboxed job that the focused session belongs to.
-    fn job_backend_of_session(&self) -> Option<String> {
+    /// The sandbox of the job that the focused session belongs to. `None` below a
+    /// `local` job: such a session may be moved to a sandbox.
+    fn job_sandbox_of_session(&self) -> Option<String> {
         let id = self.session.session_id.as_deref()?;
         let stored = match self.storage.session_backend(id) {
             Ok(stored) => stored?,
@@ -236,7 +237,7 @@ impl App {
                 return None;
             }
         };
-        codemason_config::job_backend(&stored).map(str::to_string)
+        codemason_config::job_sandbox(&stored).map(str::to_string)
     }
 
     /// Dismiss the `/backend` panel (`Esc`).
@@ -363,7 +364,7 @@ impl App {
         // cached value.
         let current = codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default();
         // A sub-agent of a sandboxed job stays in the sandbox of the job.
-        if let Some(backend) = self.job_backend_of_session() {
+        if let Some(backend) = self.job_sandbox_of_session() {
             self.append_assistant_text(&format!(
                 "From: /backend\n[warn] This session belongs to a job with the backend \
                  `{backend}` and stays there; nothing was changed."
@@ -391,7 +392,7 @@ impl App {
                     self.clear_resolved_status(BACKEND_NOT_SAVED);
                     self.append_assistant_text(&format!(
                         "From: /backend\n[ok] This session now runs tools on **{kind}** \
-                         (`{id}`). Its project sets its backend, so the global backend \
+                         (`{id}`). It has a backend of its own, so the global backend \
                          is unchanged. The change applies to the next turn."
                     ));
                 }

@@ -54,7 +54,8 @@ checkout must be inside the launch directory or a `dirs.allowed_roots` entry.";
 
 /// An execution backend a project can store, see
 /// [`App::project_backend_choices`].
-// `pub`, which clippy suggests, fails the `unreachable_pub` check in CI.
+// `unreachable_pub`, which CI denies, rejects the `pub` that clippy's
+// `redundant_pub_crate` suggests here.
 #[allow(clippy::redundant_pub_crate)]
 #[derive(Debug)]
 pub(crate) struct ProjectBackendChoice {

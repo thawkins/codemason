@@ -150,6 +150,11 @@
 - A sub-agent, teammate, forked skill or workflow is no longer started for a session
   that was deleted meanwhile. The backend stored with that session was lost, so its
   commands could run on this computer instead of in the sandbox.
+- A sub-agent of an automation that runs on this computer, also one without `backend`,
+  works on this computer too. It used the general `execution_backend` setting or the
+  backend of its project, so with a remote one its work was sent to that server. With a
+  container there, such a sub-agent now leaves the container; to keep everything in a
+  sandbox, name it as the `backend` of the automation.
 - An automation whose `backend` was a typo or the id of a `backends` entry ran
   its tools on the host instead of in a sandbox. An id now selects that entry. A
   value that matches nothing fails the run before any tool runs, and the run
