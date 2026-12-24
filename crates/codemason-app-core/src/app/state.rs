@@ -4218,6 +4218,8 @@ pub struct App {
     pub show_context_panel: bool,
     /// Whether the Auto-fix panel is visible (toggled via Alt+X).
     pub show_autofix_panel: bool,
+    /// The panels in windows of their own; see `App::note_panels_in_windows`.
+    pub(crate) panels_in_windows: crate::app::PanelsInWindows,
     /// The Auto-fix panel's last read: the watched requests and the
     /// watcher's state, refreshed by `App::refresh_autofix_panel` while the
     /// panel is shown so a frame only draws.

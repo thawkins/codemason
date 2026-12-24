@@ -255,6 +255,7 @@ impl App {
             show_memory: false,
             show_context_panel: false,
             show_autofix_panel: false,
+            panels_in_windows: Default::default(),
             autofix_panel: crate::autofix_panel::AutofixPanelView::default(),
             autofix_panel_read: std::sync::Arc::new(std::sync::Mutex::new(None)),
             autofix_panel_read_at: None,

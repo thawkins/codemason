@@ -10,8 +10,10 @@ pub use self::state::*;
 mod helpers;
 mod housekeeping;
 mod output_content;
+mod panel_windows;
 mod pending;
 pub mod quit;
+pub use self::panel_windows::PanelsInWindows;
 #[doc(hidden)]
 pub use helpers::short_id;
 pub use helpers::{hard_break_lines, image_dimensions_or_placeholder, sanitize_for_display};

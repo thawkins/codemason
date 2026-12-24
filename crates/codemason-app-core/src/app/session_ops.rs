@@ -873,11 +873,11 @@ impl App {
     /// snapshot is deposited into [`crate::app::SessionView::context_snapshot_result`] and
     /// adopted by [`App::poll_context_snapshot_refresh`] on a later frame.
     pub fn schedule_context_snapshot_refresh(&mut self) {
-        // Only schedule when the panel is actually open: the snapshot exists
+        // Only schedule when the panel is actually open (shown, or in a window): the snapshot exists
         // purely for the panel render, and skipping while closed also keeps
         // non-TUI code paths that poll without a tokio reactor (unit tests,
         // headless flows) from reaching `spawn_blocking` needlessly.
-        if self.session.context_refresh_inflight || !self.show_context_panel {
+        if self.session.context_refresh_inflight || !self.context_panel_open() {
             return;
         }
         self.session.context_refresh_inflight = true;
@@ -6982,7 +6982,7 @@ impl App {
         // mirror `log_line_cache`) do not grow without bound over a long
         // session.
         self.trim_log_entries_if_needed();
-        if self.show_log {
+        if self.log_panel_open() {
             if let Some(ref path) = self.log_window_path {
                 self.append_log_entry_to_spool(path, level, &message);
             }
@@ -7095,7 +7095,7 @@ impl App {
     /// syscall per entry.
     pub(crate) fn spool_log_window_history(&mut self) {
         use std::io::Write;
-        if !self.show_log {
+        if !self.log_panel_open() {
             return;
         }
         let Some(ref path) = self.log_window_path else {
