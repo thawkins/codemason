@@ -1962,6 +1962,7 @@ so an untouched `codemason.json` round-trips byte-identically.
 | `retention.activity_days` | `u32` | `30` | Days an activity-log run is kept after its last event (`/alog list`). Expired at startup while `enabled` is `true`. Must be `>= 1`; a zero-day window is skipped with a warning rather than expiring every run. |
 | `retention.autofix_days` | `u32` | `30` | Days an Auto-fix event row is kept. The commit a binding is currently on is never expired, whatever its age. |
 | `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age, so a quiet binding does not lose its short history. |
+| `retention.snapshot_days` | `u32` | `14` | Days a [`/undo`](slashcommands/undo.md) workspace snapshot is kept. Applied at every startup whatever `enabled` says. `0` keeps snapshots forever. |
 
 **Auto-fix bookkeeping is pruned whatever `enabled` says.** Auto-fix records one
 row per item it acted on per commit (`autofix_events`) plus a row per request it
@@ -1969,6 +1970,11 @@ has ever bound (`session_request_history`); neither is a transcript, so both are
 expired on the same startup pass. Requests a binding still references, and the
 commit a binding is on now, are never removed - dropping those would make the
 watcher re-wake the session about work it already has.
+
+**`/undo` snapshots expire whatever `enabled` says.** Each one is a recovery
+copy of a work tree, and they add up to gigabytes. Once a turn's snapshot has
+expired, `/undo` still removes the turn's messages but changes no file. Your
+own files are never touched by the expiry.
 
 **Sessions are kept.** The prune deletes from `messages_fts`,
 `message_fts_keys` and `messages` in one transaction and never touches

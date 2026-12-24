@@ -75,6 +75,10 @@
   of a failed or skipped run.
 - Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
   spaces is refused, and reopening the dialog starts from an empty field.
+- A how-to manual for initiatives, the long-term goals the agent keeps between
+  sessions: `docs/howtos/initiatives.md` covers setting one up, tracking it and
+  closing it. The tool reference now shows that a checkpoint names a milestone by
+  its id (`ms-1`), not by its title.
 
 ### Changed
 
@@ -164,6 +168,11 @@
   opened. Each entry is now written once.
 - `Esc` while a tab is dragged only cancels the drag. It could also stop the running
   turn.
+- `/undo` snapshots no longer pile up on disk. Startup now removes the ones older
+  than `storage.retention.snapshot_days` (default 14, `0` keeps them forever)
+  and the snapshot stores of projects and worktrees not used since. This runs
+  whether or not `storage.retention.enabled` is set. Undoing a turn whose
+  snapshot has expired still removes its messages but changes no file.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds
@@ -347,6 +356,8 @@
 - Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
+- Removed the unused `Storage::delete_initiative`. Nothing in the app called
+  it; a finished initiative is closed, which keeps its history.
 
 ### Security
 

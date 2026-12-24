@@ -1160,6 +1160,14 @@ and removes the turn's messages; `/redo` reverses it
   (`git add --all` + `git write-tree`) kept alive by the ref
   `refs/codemason/<session>/<user message id>`. The project's `.gitignore` is
   honoured.
+- **Expiry.** At startup, in the background, `turn_snapshot::expire_older_than`
+  drops every snapshot older than `storage.retention.snapshot_days` (default
+  14, `0` keeps them forever), whether or not `retention.enabled` is set, in
+  every project's store. The age is the modification time of the snapshot's ref
+  file, so expiry runs `git gc` with `gc.packRefs=false`. A store with no
+  snapshot left that has not been used within the window is removed, which also
+  covers deleted projects and worktrees. A failure in one store is logged at
+  `warn!` and the others continue.
 - **When.** Once per turn, for a top-level run on the `local` backend whose
   working directory is inside a git work tree. A sub-agent's own session is not
   recorded; its file changes fall inside the parent turn's snapshot. A snapshot
@@ -1824,13 +1832,18 @@ provider entry (`thinking`, `env`, `models`) still merges.
   // (`autofix_events`, `session_request_history`) on every start, whether or
   // not message retention is enabled: it is machine-written dedup, never a
   // transcript.
+  //
+  // `snapshot_days` removes `/undo` workspace snapshots older than this on
+  // every start, also whether or not retention is enabled (section 3.10).
+  // 0 keeps them forever.
   "storage": {
     "retention": {
       "enabled": false,
       "message_days": 14,
       "activity_days": 30,
       "autofix_days": 30,
-      "autofix_commits": 50
+      "autofix_commits": 50,
+      "snapshot_days": 14
     }
   },
   // Tool-name alias resolution (spec `uniformtools` FR-015). `aliases: true`
@@ -2125,6 +2138,7 @@ age-based expiry. The `storage` section makes that opt-in explicit:
 | `retention.message_days` | `u32` | `14` | Window, in days, a message survives. Must be `>= 1`. |
 | `retention.autofix_days` | `u32` | `30` | Window, in days, an `autofix_events` row survives. The current binding's own commit is never expired, whatever its age. |
 | `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age. |
+| `retention.snapshot_days` | `u32` | `14` | Window, in days, a `/undo` workspace snapshot survives. Applied at every startup whatever `enabled` says; `0` keeps snapshots forever (section 3.10). |
 
 Rules:
 
@@ -7099,7 +7113,8 @@ Active initiatives are injected into the system prompt on every turn under
 `## Active Initiatives`, listing id, progress, and the next pending milestones
 so the agent stays aware of long-term goals across turns and sessions.
 
-Registered under the `storage:write` permission category.
+Registered under the `storage:write` permission category. User guide:
+[`docs/howtos/initiatives.md`](docs/howtos/initiatives.md).
 
 ### 19B.2 Skill Management Tool (`Skill`)
 

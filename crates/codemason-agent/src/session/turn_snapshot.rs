@@ -16,12 +16,16 @@
 //! startup. A directory that is not inside a git work tree is never recorded,
 //! which keeps a session started in a home directory from snapshotting it.
 //!
+//! Nothing else ever removes a snapshot, so [`expire_older_than`] drops the ones
+//! past an age limit at startup. A snapshot's age is the modification time of
+//! its ref file: a tree object carries no date.
+//!
 //! Depends on the `git` executable and on `tokio` for the subprocesses.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -133,6 +137,8 @@ impl SnapshotRepo {
             .env("GIT_DIR", &self.git_dir)
             .env("GIT_WORK_TREE", &self.root)
             .env_remove("GIT_INDEX_FILE")
+            // Expiry reads a snapshot's age from its loose ref file.
+            .env("GIT_DEFAULT_REF_FORMAT", "files")
             .current_dir(&self.root)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -258,6 +264,155 @@ impl SnapshotRepo {
         self.git(&["update-ref", "-d", &turn_ref(session_id, message_id)])
             .await
             .map(drop)
+    }
+}
+
+/// Suffix of a shadow repository that is being removed.
+const EXPIRED_SUFFIX: &str = ".expired";
+
+/// What one expiry pass removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExpiryReport {
+    /// Turn snapshots dropped.
+    pub turns: usize,
+    /// Shadow repositories removed because no turn was left in them.
+    pub stores: usize,
+    /// Shadow repositories that could not be processed; each is logged.
+    pub failed: usize,
+}
+
+/// Drops every turn snapshot older than `max_age` from the store named by
+/// [`enable`], in every project, and frees its disk space.
+///
+/// Does nothing when snapshots are disabled.
+///
+/// # Errors
+///
+/// Returns an error when the store cannot be listed. A failure in one shadow
+/// repository is logged and counted in [`ExpiryReport::failed`] instead.
+pub async fn expire_older_than(max_age: Duration) -> Result<ExpiryReport> {
+    match STORE_ROOT.get() {
+        Some(store_root) => expire_in_store(store_root, max_age).await,
+        None => Ok(ExpiryReport::default()),
+    }
+}
+
+/// [`expire_older_than`] for an explicit `store_root`.
+///
+/// # Errors
+///
+/// As for [`expire_older_than`].
+pub async fn expire_in_store(store_root: &Path, max_age: Duration) -> Result<ExpiryReport> {
+    let mut report = ExpiryReport::default();
+    let mut entries = match tokio::fs::read_dir(store_root).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
+        Err(e) => return Err(e).context("could not list the snapshot store"),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let result = if is_store_name(&name) {
+            expire_repo(entry.path(), max_age, &mut report).await
+        } else if name.strip_suffix(EXPIRED_SUFFIX).is_some_and(is_store_name) {
+            // An earlier removal was interrupted.
+            tokio::fs::remove_dir_all(entry.path())
+                .await
+                .context("could not finish removing an expired snapshot store")
+        } else {
+            continue;
+        };
+        if let Err(e) = result {
+            report.failed += 1;
+            tracing::warn!(store = %name, error = %format!("{e:#}"), "snapshot expiry failed");
+        }
+    }
+    Ok(report)
+}
+
+/// Whether `name` is a directory name [`SnapshotRepo::in_store`] produces.
+fn is_store_name(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Expires the old turns of one shadow repository, then either removes it (no
+/// turn left, not used within `max_age`) or has git free the dropped objects.
+async fn expire_repo(git_dir: PathBuf, max_age: Duration, report: &mut ExpiryReport) -> Result<()> {
+    // The directory name is a one-way hash, so the project is unknown here. No
+    // command below touches the work tree; git only needs an existing one.
+    let repo = SnapshotRepo {
+        root: git_dir.clone(),
+        git_dir,
+    };
+    let mut dropped = 0;
+    for (session, message) in expired_turns(&repo.git_dir, max_age).await? {
+        repo.forget_turn(&session, &message).await?;
+        dropped += 1;
+        report.turns += 1;
+    }
+
+    // Asking git, not the ref directory, also counts refs it has packed.
+    let turns_left = !repo
+        .git(&["for-each-ref", "--count=1", "refs/codemason"])
+        .await?
+        .is_empty();
+    // An undo writes the index, and the state it replaced is held for `/redo`
+    // without a ref, so a recently written index keeps the repository.
+    let index = repo.git_dir.join("index");
+    if !turns_left && is_older_than(&index, max_age).await? {
+        let _guard = repo.lock().await;
+        // Renamed first: a removal cut short must not leave a repository that
+        // looks usable but has lost objects.
+        let doomed = repo.git_dir.with_extension(&EXPIRED_SUFFIX[1..]);
+        tokio::fs::rename(&repo.git_dir, &doomed)
+            .await
+            .context("could not set aside an expired snapshot store")?;
+        tokio::fs::remove_dir_all(&doomed)
+            .await
+            .context("could not remove an expired snapshot store")?;
+        report.stores += 1;
+    } else if dropped > 0 {
+        // `gc.packRefs` stays off because packing loses the ref files' times.
+        // Unreferenced objects written within `max_age` are kept: another turn
+        // may be about to name them, or `/redo` may need them.
+        let prune = format!("--prune={}.seconds.ago", max_age.as_secs());
+        repo.git(&["-c", "gc.packRefs=false", "gc", "--quiet", &prune])
+            .await?;
+    }
+    Ok(())
+}
+
+/// The `(session, message)` ref components of the turns older than `max_age`.
+async fn expired_turns(git_dir: &Path, max_age: Duration) -> Result<Vec<(String, String)>> {
+    let mut expired = Vec::new();
+    let mut sessions = match tokio::fs::read_dir(git_dir.join("refs/codemason")).await {
+        Ok(sessions) => sessions,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(expired),
+        Err(e) => return Err(e).context("could not list the recorded turns"),
+    };
+    while let Some(session) = sessions.next_entry().await? {
+        let mut turns = tokio::fs::read_dir(session.path()).await?;
+        while let Some(turn) = turns.next_entry().await? {
+            let message = turn.file_name().to_string_lossy().into_owned();
+            // `<ref>.lock` is git's own, and never a ref: an id has no dot.
+            if !message.contains('.') && is_older_than(&turn.path(), max_age).await? {
+                let session = session.file_name().to_string_lossy().into_owned();
+                expired.push((session, message));
+            }
+        }
+    }
+    Ok(expired)
+}
+
+/// Whether `path` was last modified more than `max_age` ago.
+///
+/// A missing file counts as old, a time in the future as new.
+async fn is_older_than(path: &Path, max_age: Duration) -> Result<bool> {
+    match tokio::fs::metadata(path).await {
+        Ok(meta) => Ok(SystemTime::now()
+            .duration_since(meta.modified()?)
+            .is_ok_and(|age| age > max_age)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e).context("could not read a snapshot's age"),
     }
 }
 

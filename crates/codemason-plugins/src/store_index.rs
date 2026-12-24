@@ -293,14 +293,6 @@ impl std::str::FromStr for StoreEndpoint {
     }
 }
 
-impl TryFrom<&str> for StoreEndpoint {
-    type Error = StoreEndpointError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}
-
 /// A refused store-index endpoint (FR-024).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StoreEndpointError {

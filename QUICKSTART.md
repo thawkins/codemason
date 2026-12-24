@@ -905,6 +905,11 @@ scope works inside its working directory only: its file tools cannot reach
 outside it and bash cannot write outside it.
 See [`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
 
+For a goal that takes days or weeks, ask the agent to create an **initiative**:
+a goal with milestones and a progress figure that every later session in the
+same folder is reminded of, until you close it. See
+[`docs/howtos/initiatives.md`](docs/howtos/initiatives.md).
+
 GCF (Graph Compact Format) token-efficient tool-result encoding is off by
 default. Toggle it with the `/gcf on|off` slash command (persists
 `gcf.enabled` to your config file), inspect the effective state and source
@@ -1766,6 +1771,10 @@ expired. While it is on, startup also expires activity-log runs (`/alog list`)
 with no events in `activity_days` days (default 30). Deleting rows returns their pages to SQLite's freelist, so `codemason.db`
 keeps its size until a `VACUUM` - which needs exclusive access, so stop every
 other codemason process first.
+
+The workspace snapshots behind `/undo` expire on their own: startup removes the
+ones older than 14 days, whether or not retention is on. Change the limit with
+`storage.retention.snapshot_days` (`0` keeps them forever).
 
 ---
 

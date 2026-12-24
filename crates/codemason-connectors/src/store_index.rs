@@ -285,14 +285,6 @@ impl std::str::FromStr for CatalogueEndpoint {
     }
 }
 
-impl TryFrom<&str> for CatalogueEndpoint {
-    type Error = CatalogueEndpointError;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}
-
 /// A refused connector catalogue endpoint (FR-037).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CatalogueEndpointError {
