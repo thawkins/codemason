@@ -2,6 +2,7 @@
 //! volume and one secret per session.
 
 mod api;
+mod errors;
 #[doc(hidden)]
 pub mod fake;
 mod manifest;
