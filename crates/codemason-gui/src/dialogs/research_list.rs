@@ -85,7 +85,7 @@ use crate::material::checkbox::checkbox;
 use crate::material::chip::{ChipKind, chip};
 use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
-use crate::material::menu::{menu_frame, menu_item};
+use crate::material::menu::{SURFACE_PADDING, menu_frame, menu_item};
 use crate::material::segmented::segmented_buttons;
 use crate::material::table::{
     HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
@@ -193,6 +193,9 @@ const TABLE_BESIDE_DRAWER: f32 = 660.0;
 
 /// Width of the search field, in points.
 const SEARCH_WIDTH: f32 = 320.0;
+
+/// Width of a row's menu, in points: its longest entry with some room.
+const MENU_WIDTH: f32 = 240.0;
 
 /// Width of the dialog, in points.
 const WIDTH: f32 = 980.0;
@@ -1240,14 +1243,24 @@ fn row_menu(
         ));
     }
     egui::Popup::menu(&response)
+        .width(MENU_WIDTH)
         .frame(menu_frame(palette))
         .show(|ui| {
             let mut picked = None;
-            for (label, kind) in entries {
-                if menu_item(ui, palette, None, &label, None).clicked() {
-                    picked = Some(kind);
-                }
-            }
+            // The entries are higher than a small window. The area asks for the whole
+            // room, or it would settle for what is left below the button.
+            let edge = SURFACE_PADDING + space::SM;
+            let room = ui.ctx().content_rect().height() - edge - edge;
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .min_scrolled_height(room)
+                .show(ui, |ui| {
+                    for (label, kind) in entries {
+                        if menu_item(ui, palette, None, &label, None).clicked() {
+                            picked = Some(kind);
+                        }
+                    }
+                });
             picked
         })
         .and_then(|shown| shown.inner)

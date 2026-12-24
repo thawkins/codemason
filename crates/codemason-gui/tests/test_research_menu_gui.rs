@@ -2858,3 +2858,53 @@ fn test_research_view_reads_the_folder_of_the_open_item() {
         assert!(!shows(other), "{tab} shows nothing of the other item");
     }
 }
+
+/// Write item `name` with `lines` more in its frontmatter, and an empty file for
+/// each of `files` beside its report.
+fn typed_item(scratch: &Scratch, name: &str, status: &str, lines: &str, files: &[(&str, &str)]) {
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(&dir).expect("item dir");
+    let report = format!(
+        "---\nname: {name}\ntitle: About {name}\ntopic: About {name}\nstatus: {status}\n{lines}\
+         created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# {name}\n"
+    );
+    std::fs::write(dir.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).expect("file");
+    }
+}
+
+/// Click what is labelled `label`.
+fn press(harness: &mut Harness<'static, Shell>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run();
+}
+
+/// Open the menu of row `name`.
+fn open_menu(harness: &mut Harness<'static, Shell>, name: &str) {
+    press(harness, &format!("{MORE_LABEL} {name}"));
+}
+
+/// A row's menu is inside the smallest window, and its last entry can be reached.
+#[test]
+fn test_a_row_menu_fits_the_smallest_window() {
+    let scratch = Scratch::new("list-menu-smallest");
+    typed_item(&scratch, "a-report", "complete", "", &[]);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 420.0));
+    harness.run();
+    open_list(&mut harness);
+    open_menu(&mut harness, "a-report");
+    for label in [DELETE_LABEL, "Open folder"] {
+        harness.get_by_label(label).scroll_to_me();
+        harness.run();
+        let entry = harness.get_by_label(label).rect();
+        let window = harness.ctx.content_rect();
+        assert!(window.contains_rect(entry), "{label}: {entry:?}");
+        assert!(entry.width() < 300.0, "{label}: {entry:?}");
+    }
+    harness.get_by_label(DELETE_LABEL).scroll_to_me();
+    harness.run();
+    press(&mut harness, DELETE_LABEL);
+    harness.get_by_label_contains("This cannot be undone");
+}

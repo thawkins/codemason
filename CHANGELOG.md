@@ -159,6 +159,8 @@
 
 ### Fixed
 
+- GUI: the menu of a row in **Research > List** stays inside a small window and scrolls.
+  Its last entries, **Delete** among them, were below the window's edge.
 - Research: the viewer no longer acts on the item of the same name in the window's
   project when the open item belongs to another one. Its tabs show the open item, and
   Build deck, Update, Export, Ask, Research this further and the Table tab's buttons
