@@ -2432,10 +2432,9 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         action,
     } = click;
     let here = app.cwd_path.join("research").join(&name);
-    let elsewhere = folder.as_ref().is_some_and(|folder| *folder != here);
-    if elsewhere && acts_in_project(&action) {
-        app.status =
-            format!("research: '{name}' belongs to another project; open that project to do this");
+    if acts_in_project(&action)
+        && (folder.as_ref()).is_some_and(|folder| app.research_refuse_elsewhere(&name, folder))
+    {
         return;
     }
     match action {

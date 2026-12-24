@@ -96,7 +96,16 @@ impl crate::app::App {
     /// # Arguments
     /// * `name` - the research item.
     pub fn research_ask_load(&mut self, name: &str) {
-        let root = self.cwd_path.join("research");
+        self.research_ask_load_from(self.cwd_path.join("research"), name);
+    }
+
+    /// As [`Self::research_ask_load`], for an item of the project whose research
+    /// folder is `root`.
+    ///
+    /// # Arguments
+    /// * `root` - the `research` folder that has the item.
+    /// * `name` - the research item.
+    pub fn research_ask_load_from(&mut self, root: std::path::PathBuf, name: &str) {
         if self.research_ask.name == name && self.research_ask.root == root {
             return;
         }
@@ -231,16 +240,19 @@ impl crate::app::App {
 
     /// The web sources of item `name`, for the viewer's Sources tab.
     ///
+    /// # Arguments
+    /// * `root` - the `research` folder that has the item.
+    /// * `name` - the research item.
+    ///
     /// # Returns
     /// Each source's metadata and body text; empty when there are none.
     #[must_use]
-    pub fn research_sources(&self, name: &str) -> Vec<(WebSourceMeta, String)> {
+    pub fn research_sources(root: &std::path::Path, name: &str) -> Vec<(WebSourceMeta, String)> {
         let Ok(valid) = ResearchName::try_new(name) else {
             return Vec::new();
         };
-        let root = self.cwd_path.join("research");
-        let dir = ResearchIo::sources_dir(&root, &valid);
-        codemason_research::cluster::load_cited_web_sources(&root, &valid)
+        let dir = ResearchIo::sources_dir(root, &valid);
+        codemason_research::cluster::load_cited_web_sources(root, &valid)
             .unwrap_or_default()
             .into_iter()
             .map(|meta| {

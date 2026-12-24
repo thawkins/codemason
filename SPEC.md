@@ -5019,7 +5019,13 @@ top is exact because each section is measured once drawn. Ctrl+F opens a find
 bar (`ResearchViewState::find`, set by app-core, which owns the viewer's keys):
 typing or Enter moves to the next section holding the text, and Esc closes the
 bar before the viewer. Token use is not shown: a run totals it (R-16) but the
-item does not record it.
+item does not record it. The open item can belong to another project than the
+window's (a run's card opens it from its own folder). Its Sources, Ask and Table
+tabs then read that folder (`ResearchViewState::research_root`), and Build deck,
+Update, Export, Send question, Research this further, Extract table and Export
+CSV are refused in the viewer with the message the card gives
+(`App::research_refuse_elsewhere`), since they would act on the item of the same
+name in the window's project.
 
 From the CLI, `cdmn research create`, `continue` and `update` print a readable
 line per phase on stderr (`codemason_research::render_session_event_human`);

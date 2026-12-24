@@ -1608,7 +1608,9 @@ refused because the name was taken, Retry is refused too. Only a report has
 The buttons that open something use the folder that the run wrote to, also when the
 window has moved to another project. **Build deck**, **Retry**, **Continue** and
 **Schedule** start work in the window's project, so they are refused there: open the
-project of the run first.
+project of the run first. The viewer works the same way: it shows the item's own report,
+sources, questions and table, and refuses **Build deck**, **Update**, **Export**, a new
+question and a new table for an item of another project.
 
 The status bar shows the same step, `Research: 4 of 7`, with the number of runs
 when there are several. A run that waits for you comes first, `Research: waiting

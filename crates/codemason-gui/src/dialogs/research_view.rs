@@ -59,6 +59,7 @@ use crate::dialogs::research_view_tabs::{
 use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
 use crate::material::button::focusable_small_button;
 use crate::material::dialog::dialog_headline_close;
+use crate::material::feedback::error_banner;
 use crate::material::list::dense_item_option;
 use crate::material::tabs::primary_tabs;
 use crate::material::text_field::outlined_dense_field;
@@ -143,6 +144,8 @@ struct Viewer {
     /// The find bar's text, and which of its matches the body is on.
     find_text: String,
     find_at: usize,
+    /// Why the last action was refused, until another one is asked for.
+    refused: Option<String>,
     /// Whether the actions row is asking to confirm Update.
     confirm_update: bool,
     /// The active tab: an index into
@@ -170,6 +173,28 @@ enum ViewAction {
     Export(codemason_app_core::app::research_menu::ExportFormat),
     /// A Sources or Ask tab action (gap G4).
     Tab(TabAction),
+}
+
+impl ViewAction {
+    /// Whether the action starts or writes something in the window's project,
+    /// where the name of an item of another project is a different item or none.
+    const fn acts_in_project(&self) -> bool {
+        match self {
+            Self::BuildDeck
+            | Self::Update
+            | Self::Export(_)
+            | Self::Tab(
+                TabAction::Ask(_)
+                | TabAction::ResearchFurther(_)
+                | TabAction::Extract(_)
+                | TabAction::ExportCsv,
+            ) => true,
+            Self::OpenFolder
+            | Self::CopyPath
+            | Self::OpenDeck(_)
+            | Self::Tab(TabAction::ShowSource(_) | TabAction::SuggestColumns) => false,
+        }
+    }
 }
 
 /// The headings of `sections` that start one, with the section index, its
@@ -360,6 +385,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             state.find_text.clear();
             state.find_at = 0;
             state.confirm_update = false;
+            state.refused = None;
             state.tab = 0;
             state.source = None;
             // A different report (another project's item of the same name, or
@@ -367,12 +393,18 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             state.sources = None;
         }
     }
-    // The Ask thread and the sources belong to the open item.
-    if let Some(name) = app.research_view.as_ref().map(|view| view.name.clone()) {
-        app.research_ask_load(&name);
-        app.research_extract_load(&name);
+    // The Ask thread and the sources belong to the open item, which can be one
+    // of another project than the window's.
+    let item = app.research_view.as_ref().map(|view| {
+        let root = view.research_root().map(std::path::Path::to_path_buf);
+        let root = root.unwrap_or_else(|| app.cwd_path.join("research"));
+        (root, view.name.clone())
+    });
+    if let Some((root, name)) = item.clone() {
+        app.research_ask_load_from(root.clone(), &name);
+        app.research_extract_load_from(root.clone(), &name);
         if state.sources.as_ref().is_none_or(|(n, _)| *n != name) {
-            let sources = app.research_sources(&name);
+            let sources = App::research_sources(&root, &name);
             state.sources = Some((name, sources));
         }
     }
@@ -546,10 +578,22 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     // Suggestions fill the Table tab's own state.
     if let Some(ViewAction::Tab(TabAction::SuggestColumns)) = action {
-        if let Some(name) = app.research_view.as_ref().map(|view| view.name.clone()) {
-            state.table.suggestions = Some(app.research_extract_suggestions(&name));
+        if let Some((root, name)) = &item {
+            state.table.suggestions = Some(App::research_extract_suggestions(root, name));
         }
         action = None;
+    }
+    if let (Some(asked), Some(view)) = (&action, app.research_view.as_ref()) {
+        let (name, folder) = (view.name.clone(), view.base_dir.clone());
+        let refused = asked.acts_in_project() && app.research_refuse_elsewhere(&name, &folder);
+        state.refused = refused.then(|| app.status.replacen("research: ", "", 1));
+        if refused {
+            // The question was not sent, so it stays in its field.
+            if let Some(ViewAction::Tab(TabAction::Ask(question))) = action {
+                state.composer = question;
+            }
+            action = None;
+        }
     }
     if let (Some((output, row)), Some(view)) = (settled, app.research_view.as_mut()) {
         let room = (output.content_size.y - output.inner_rect.height()).max(0.0);
@@ -659,6 +703,11 @@ fn tools_rows(
                 }
             }
         });
+    }
+    if let Some(refused) = &state.refused {
+        ui.add_space(space::XS);
+        error_banner(ui, palette, refused, |_| {});
+        ui.add_space(space::XS);
     }
     let Some(view) = app.research_view.as_mut() else {
         return action;

@@ -4813,6 +4813,18 @@ pub struct ResearchViewFind {
 }
 
 impl ResearchViewState {
+    /// The `research` folder that has the open item, which can be the one of
+    /// another project than the window's.
+    ///
+    /// # Returns
+    ///
+    /// `None` when the open document is not in the folder of its item.
+    #[must_use]
+    pub fn research_root(&self) -> Option<&std::path::Path> {
+        let named = self.base_dir.file_name()? == self.name.as_str();
+        self.base_dir.parent().filter(|_| named)
+    }
+
     /// Scroll the view by `delta` lines. Positive deltas move toward older
     /// content (increase offset), negative deltas move toward newer content.
     pub fn scroll_by(&mut self, delta: i16) {

@@ -2672,3 +2672,189 @@ fn test_research_card_starts_runs_in_its_own_project() {
         assert_ne!(after, cards, "{case}: a run was started or refused");
     }
 }
+
+/// What the viewer's buttons do in the project of the window, with the presses
+/// that do it: the tab to choose first, and the buttons in order.
+fn viewer_actions() -> Vec<(&'static str, Vec<&'static str>)> {
+    use codemason_gui::dialogs::research_table_tab::{EXPORT_CSV, EXTRACT_BUTTON};
+    use codemason_gui::dialogs::research_view::{
+        BUILD_DECK_LABEL, CONFIRM_UPDATE_LABEL, EXPORT_LABEL, UPDATE_LABEL as UPDATE,
+    };
+    use codemason_gui::dialogs::research_view_tabs::{ASK_BUTTON, RESEARCH_FURTHER};
+    vec![
+        ("Report", vec![BUILD_DECK_LABEL]),
+        ("Report", vec![UPDATE, CONFIRM_UPDATE_LABEL]),
+        ("Report", vec![EXPORT_LABEL, "HTML page"]),
+        ("Ask", vec![ASK_BUTTON]),
+        ("Ask", vec![RESEARCH_FURTHER]),
+        ("Table", vec![EXTRACT_BUTTON]),
+        ("Table", vec![EXPORT_CSV]),
+    ]
+}
+
+/// An item with a report, a source, a recorded question and a saved table, whose
+/// texts all name `mark`.
+fn item_with_everything(scratch: &Scratch, name: &str, mark: &str) {
+    let line = format!("/research create {name} {mark}");
+    item_with(scratch, name, "complete", Some(&line));
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(dir.join("sources")).expect("sources dir");
+    let source = format!(
+        "# Web source\n\n- URL: https://site.example/a\n- Title: Source of {mark}\n\n\
+         ```text\nText of {mark}.\n```\n"
+    );
+    std::fs::write(dir.join("sources/web-01.md"), source).expect("source");
+    let turn = codemason_app_core::app::research_ask::AskTurn {
+        question: format!("What is {mark}?"),
+        answer: format!("Answer of {mark}."),
+        cited: Vec::new(),
+        unknown_citations: Vec::new(),
+        covered: true,
+        asked_at: chrono::Utc::now(),
+    };
+    let turn = serde_json::to_string(&turn).expect("turn");
+    std::fs::write(dir.join("ASK.jsonl"), format!("{turn}\n")).expect("thread");
+    let table = format!(
+        r#"{{"columns":[{{"name":"Speed","instruction":"How fast?"}}],"rows":[
+            {{"source":1,"title":"Source of {mark}","url":"https://site.example/a",
+             "cells":[{{"value":"value of {mark}","quote":"Text","verified":true}}]}}]}}"#
+    );
+    std::fs::write(dir.join("TABLE.json"), table).expect("table");
+}
+
+/// Open the newest report of `topic-a` under `project` in the viewer, on `tab`,
+/// and press `buttons` one after the other. A button that is not there is left
+/// out: an action that is refused at once asks nothing.
+fn press_in_viewer(
+    runtime: &tokio::runtime::Runtime,
+    harness: &mut Harness<'static, Shell>,
+    project: &std::path::Path,
+    tab: &str,
+    buttons: &[&str],
+) {
+    use codemason_gui::dialogs::research_view_tabs::ASK_FIELD_LABEL;
+    let path = project.join("research/topic-a/RESEARCH-2025-02-14.md");
+    let app = harness.state_mut().app_mut();
+    app.session.selected_model = None;
+    runtime.block_on(app.handle_event(Event::OpenResearchView {
+        name: "topic-a".to_string(),
+        path,
+        markdown: "# topic-a\n\nThe text.\n".to_string(),
+    }));
+    harness.run_steps(3);
+    if tab != "Report" {
+        harness.get_by_label(tab).click();
+        harness.run_steps(3);
+    }
+    if tab == "Ask" {
+        harness.get_by_label(ASK_FIELD_LABEL).click();
+        harness.run_steps(2);
+        harness.get_by_label(ASK_FIELD_LABEL).type_text("Why?");
+        harness.run_steps(2);
+    }
+    for button in buttons {
+        if let Some(node) = harness.query_by_label(button) {
+            node.click();
+        }
+        harness.run_steps(3);
+    }
+    let settle = std::time::Duration::from_millis(100);
+    runtime.block_on(async { tokio::time::sleep(settle).await });
+    harness.run_steps(3);
+}
+
+/// The window's project can have an item of the same name as the open one. No
+/// button of the viewer works on that item instead: it says that the item is of
+/// another project, and both projects stay as they were.
+#[test]
+fn test_research_view_of_another_project_changes_nothing() {
+    let mut wrong = Vec::new();
+    for (tab, buttons) in viewer_actions() {
+        let there = Scratch::new("view-there");
+        let here = Scratch::new("view-here");
+        item_with_everything(&there, "topic-a", "there");
+        item_with_everything(&here, "topic-a", "here");
+        let (runtime, mut harness) = rig(here.dir.dir());
+        let before = (tree(here.dir.dir()), tree(there.dir.dir()));
+        press_in_viewer(&runtime, &mut harness, there.dir.dir(), tab, &buttons);
+
+        let app = harness.state().app();
+        let said = |text: &str| harness.query_all_by_label_contains(text).next().is_some();
+        for (holds, what) in [
+            (
+                app.status.contains("belongs to another project"),
+                "it is refused",
+            ),
+            (
+                said("'topic-a' belongs to another project"),
+                "the viewer says so",
+            ),
+            (app.research_view.is_some(), "the viewer stays open"),
+            (app.research_progress.is_empty(), "no run starts"),
+            (app.research_ask.error.is_none(), "no question is asked"),
+            (app.research_extract.error.is_none(), "no table is made"),
+            (
+                tree(here.dir.dir()) == before.0,
+                "the window's project is as it was",
+            ),
+            (
+                tree(there.dir.dir()) == before.1,
+                "the item's project is as it was",
+            ),
+        ] {
+            if !holds {
+                wrong.push(format!("{tab} {buttons:?}: not true that {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same buttons go on working in the item's own project.
+#[test]
+fn test_research_view_acts_in_its_own_project() {
+    for (tab, buttons) in viewer_actions() {
+        let own = Scratch::new("view-own");
+        item_with_everything(&own, "topic-a", "own");
+        let (runtime, mut harness) = rig(own.dir.dir());
+        let before = tree(own.dir.dir());
+        press_in_viewer(&runtime, &mut harness, own.dir.dir(), tab, &buttons);
+        let export = own
+            .dir
+            .dir()
+            .join("research/topic-a/export/RESEARCH-2025-02-14.html");
+        if buttons.contains(&"HTML page") {
+            wait_for_file(&mut harness, &export);
+        }
+        let app = harness.state().app();
+        assert!(!app.status.contains("another project"), "{tab} {buttons:?}");
+        let acted = !app.research_progress.is_empty()
+            || app.research_ask.error.is_some()
+            || app.research_extract.error.is_some()
+            || tree(own.dir.dir()) != before;
+        assert!(acted, "{tab} {buttons:?} did nothing: {}", app.status);
+    }
+}
+
+/// The other tabs show the open item, not the one of the same name in the
+/// window's project.
+#[test]
+fn test_research_view_reads_the_folder_of_the_open_item() {
+    let there = Scratch::new("view-read-there");
+    let here = Scratch::new("view-read-here");
+    item_with_everything(&there, "topic-a", "there");
+    item_with_everything(&here, "topic-a", "here");
+    let (runtime, mut harness) = rig(here.dir.dir());
+    for (tab, own, other) in [
+        ("Sources", "Source of there", "Source of here"),
+        ("Ask", "Answer of there.", "Answer of here."),
+        ("Table", "value of there", "value of here"),
+    ] {
+        press_in_viewer(&runtime, &mut harness, there.dir.dir(), "Report", &[]);
+        harness.get_by_label(tab).click();
+        harness.run_steps(3);
+        let shows = |text: &str| harness.query_all_by_label_contains(text).next().is_some();
+        assert!(shows(own), "{tab} shows the open item");
+        assert!(!shows(other), "{tab} shows nothing of the other item");
+    }
+}

@@ -110,7 +110,16 @@ impl crate::app::App {
     /// # Arguments
     /// * `name` - the item the viewer shows.
     pub fn research_extract_load(&mut self, name: &str) {
-        let root = self.cwd_path.join("research");
+        self.research_extract_load_from(self.cwd_path.join("research"), name);
+    }
+
+    /// As [`Self::research_extract_load`], for an item of the project whose
+    /// research folder is `root`.
+    ///
+    /// # Arguments
+    /// * `root` - the `research` folder that has the item.
+    /// * `name` - the item the viewer shows.
+    pub fn research_extract_load_from(&mut self, root: std::path::PathBuf, name: &str) {
         if self.research_extract.name == name && self.research_extract.root == root {
             return;
         }
@@ -153,10 +162,11 @@ impl crate::app::App {
         }
     }
 
-    /// Columns to offer for `name`: its report's own section headings.
+    /// Columns to offer for `name`, an item in the `research` folder `root`: its
+    /// report's own section headings.
     #[must_use]
-    pub fn research_extract_suggestions(&self, name: &str) -> Vec<ExtractColumn> {
-        codemason_research::extract::suggest_columns(&self.cwd_path.join("research"), name)
+    pub fn research_extract_suggestions(root: &std::path::Path, name: &str) -> Vec<ExtractColumn> {
+        codemason_research::extract::suggest_columns(root, name)
     }
 
     /// Extract `name`'s table with `columns`, from the Table tab.

@@ -152,6 +152,10 @@
 
 ### Fixed
 
+- Research: the viewer no longer acts on the item of the same name in the window's
+  project when the open item belongs to another one. Its tabs show the open item, and
+  Build deck, Update, Export, Ask, Research this further and the Table tab's buttons
+  say that it belongs to another project.
 - Research: **Retry** on the card of a run started from **Research > Create** runs the
   same command again. Quotes and backslashes in the topic or a name were changed.
 - An `--age` value that ends in an accented letter, an emoji or another wide

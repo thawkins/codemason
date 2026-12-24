@@ -1970,6 +1970,27 @@ impl App {
         }
     }
 
+    /// Refuse to start or write something for the item `name` whose folder is
+    /// `folder`, when that is not in this window's project. There the name is a
+    /// different item or none. The status line says why.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name.
+    /// * `folder` - the item's own folder.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the action was refused, so the caller must not run it.
+    pub fn research_refuse_elsewhere(&mut self, name: &str, folder: &std::path::Path) -> bool {
+        if folder == self.cwd_path.join("research").join(name) {
+            return false;
+        }
+        self.status =
+            format!("research: '{name}' belongs to another project; open that project to do this");
+        true
+    }
+
     /// Refuse a Research menu action that would start work while a turn is
     /// executing, reporting why.
     ///
