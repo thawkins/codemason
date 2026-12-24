@@ -101,6 +101,7 @@ const ITEMS: &str = "List the items of the tracker";
 const PICKS: &str = "entries that matter most";
 
 /// Reads each line "X is out." as an item, and "X price is V." as its price.
+/// "X closes on 5 December 2026." is its end.
 #[derive(Default)]
 struct Model {
     /// Stop the run at the first ask whose prompt holds this.
@@ -137,7 +138,12 @@ impl Model {
                 json!({"detail": 0, "value": value, "quote": quote})
             });
             let details: Vec<Value> = details.into_iter().collect();
-            Some(json!({"title": title, "same_as": id, "quote": line, "details": details}))
+            let end = format!("{title} closes on 5 December 2026.");
+            let ended = page.contains(&end);
+            let ended = ended.then(|| json!({"how": "ended", "day": "2026-12-05", "quote": end}));
+            Some(json!({
+                "title": title, "same_as": id, "quote": line, "details": details, "ended": ended,
+            }))
         });
         items.collect()
     }
@@ -537,6 +543,22 @@ async fn test_a_report_becomes_the_first_edition() {
         ]
     );
     assert_eq!(stages[2].1, StageState::Done);
+}
+
+/// The report is of 1 December, and the tracker is made on the 8th.
+#[tokio::test]
+async fn test_the_reports_pages_are_read_as_on_its_day() {
+    let closes = "Model Y is out.\nModel Y closes on 5 December 2026.";
+    let mut item = Item::report(&[page("y.example", closes)]);
+    let pages = vec![page("y.example", closes)];
+    item.on(8, pages).convert().await.expect("a tracker");
+    assert!(!item.snapshot("2026-12-01").items[0].ended);
+    assert!(item.snapshot("2026-12-08").items[0].ended);
+    let update = item.read("UPDATE-2026-12-08.md");
+    assert!(under(&update, "Removed").contains("Model Y"), "{update}");
+    let reads = item.model.asks(ITEMS);
+    assert!(reads[0].0.contains("Today: 2026-12-01"), "{}", reads[0].0);
+    assert!(reads[1].0.contains("Today: 2026-12-08"), "{}", reads[1].0);
 }
 
 #[tokio::test]
