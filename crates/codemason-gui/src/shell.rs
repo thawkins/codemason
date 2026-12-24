@@ -1620,6 +1620,7 @@ impl Shell {
         // opens a session); they run inside the runtime context too.
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
+        crate::label_selection::install(ui.ctx());
         // Before anything puts input of an earlier frame back. Keys act only
         // inside a frame, so a dialog that came up between two was opened by an
         // event, and nobody has seen it. One that a key opened keeps the keys
@@ -1866,10 +1867,8 @@ impl Shell {
         let Some(sources) = self.sources.as_ref() else {
             return;
         };
-        let label_selection = ctx
-            .with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.has_selection())
-            .unwrap_or(false);
-        self.keys.set_label_selection(label_selection);
+        self.keys
+            .set_label_selection(crate::label_selection::has_selection(ctx));
         // A pane that has the keyboard to itself: no key may change the draft,
         // which the person does not look at.
         let keeps_draft = matches!(focus, Focus::Widget { .. })

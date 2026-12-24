@@ -49,6 +49,7 @@ pub mod gpu;
 pub mod icons;
 pub mod image_load;
 pub mod keys;
+pub mod label_selection;
 pub mod main_thread;
 pub mod material;
 pub mod metrics;
