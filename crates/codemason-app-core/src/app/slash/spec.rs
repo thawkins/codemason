@@ -1232,11 +1232,6 @@ impl App {
                             .replace(spec_id.clone())
                     })
                 });
-                // P-24: invalidate the cached spec section so the
-                // next turn re-reads the newly-activated spec.
-                self.session_processor
-                    .system_prompt_cache()
-                    .invalidate_spec_cache();
                 let _ = self // INTENTIONAL: in-memory state is authoritative
                     .session_processor
                     .spec_manager

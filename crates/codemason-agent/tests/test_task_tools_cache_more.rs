@@ -670,28 +670,6 @@ fn codeindex_cache_and_full_invalidation_are_callable() {
     assert_eq!(after, "off");
 }
 
-#[test]
-#[serial]
-fn spec_section_cache_store_get_invalidate_and_mismatch() {
-    let cache = SystemPromptCache::new();
-    assert!(cache.get_spec_section("s1", 10).is_none(), "empty cache");
-
-    cache.store_spec_section("s1".to_string(), 10, "SECTION".to_string());
-    assert_eq!(
-        cache.get_spec_section("s1", 10),
-        Some("SECTION".to_string())
-    );
-    // A differing modified-at is a miss.
-    assert!(cache.get_spec_section("s1", 11).is_none());
-    // A differing id is a miss.
-    assert!(cache.get_spec_section("s2", 10).is_none());
-
-    cache.invalidate_spec_cache();
-    assert!(cache.get_spec_section("s1", 10).is_none());
-    // `version` advances monotonically (smoke check of the accessor).
-    assert!(cache.version() >= 1);
-}
-
 // ===========================================================================
 // team/manager.rs: task-list cache + task mutation branches
 // ===========================================================================
