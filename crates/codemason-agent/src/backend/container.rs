@@ -145,18 +145,8 @@ impl ContainerBackend {
             .kind_parsed()
             .and_then(ContainerRuntime::from_kind)
             .unwrap_or_default();
-        let image = descriptor
-            .image
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let workspace = descriptor
-            .workspace
-            .as_deref()
-            .map(str::trim)
-            .filter(|w| w.starts_with('/'))
-            .unwrap_or(CONTAINER_WORKSPACE)
-            .to_string();
+        let image = container_image(descriptor);
+        let workspace = container_workspace(descriptor);
         let credential_names = credential_names(descriptor);
         let (container, volume) = sandbox_names(
             runtime,
@@ -626,6 +616,26 @@ impl Sandbox for ContainerBackend {
             stderr: output.stderr,
         })
     }
+}
+
+/// The container image `descriptor` names, if any.
+pub(super) fn container_image(descriptor: &BackendConfig) -> Option<String> {
+    descriptor
+        .image
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The container-side workspace mount point of `descriptor`.
+pub(super) fn container_workspace(descriptor: &BackendConfig) -> String {
+    descriptor
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|w| w.starts_with('/'))
+        .unwrap_or(CONTAINER_WORKSPACE)
+        .to_string()
 }
 
 /// Derive the sandbox container and volume names for a descriptor.

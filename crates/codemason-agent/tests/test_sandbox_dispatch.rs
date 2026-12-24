@@ -26,8 +26,10 @@ struct Recorded {
     timeout: Duration,
 }
 
-/// A sandbox that records calls and answers every command with `exit_code`.
+/// A sandbox that records calls and answers every command with `exit_code`, or
+/// fails without one.
 struct RecordingSandbox {
+    kind: ExecutionBackendKind,
     exit_code: Option<i32>,
     ready_calls: AtomicUsize,
     commands: Mutex<Vec<Recorded>>,
@@ -36,6 +38,7 @@ struct RecordingSandbox {
 impl RecordingSandbox {
     fn new(exit_code: i32) -> Self {
         Self {
+            kind: ExecutionBackendKind::Kubernetes,
             exit_code: Some(exit_code),
             ready_calls: AtomicUsize::new(0),
             commands: Mutex::new(Vec::new()),
@@ -46,7 +49,7 @@ impl RecordingSandbox {
 #[async_trait]
 impl Sandbox for RecordingSandbox {
     fn kind(&self) -> ExecutionBackendKind {
-        ExecutionBackendKind::Kubernetes
+        self.kind
     }
 
     fn workspace(&self) -> &'static str {
@@ -69,6 +72,7 @@ impl Sandbox for RecordingSandbox {
             stdin: command.stdin.map(str::to_string),
             timeout: command.timeout,
         });
+        anyhow::ensure!(self.exit_code.is_some(), "no answer");
         Ok(SandboxOutput {
             exit_code: self.exit_code,
             stdout: b"out\n".to_vec(),
@@ -78,13 +82,13 @@ impl Sandbox for RecordingSandbox {
 }
 
 /// A tool double: a name, and a count of host executions.
-struct NamedTool {
+pub struct NamedTool {
     name: &'static str,
-    runs: AtomicUsize,
+    pub runs: AtomicUsize,
 }
 
 impl NamedTool {
-    fn new(name: &'static str) -> Self {
+    pub fn new(name: &'static str) -> Self {
         Self {
             name,
             runs: AtomicUsize::new(0),
@@ -119,7 +123,7 @@ impl Tool for NamedTool {
     }
 }
 
-fn ctx() -> ToolContext {
+pub fn ctx() -> ToolContext {
     ToolContext {
         session_id: "sandbox-test".to_string(),
         working_dir: std::env::current_dir().expect("cwd"),
@@ -244,4 +248,82 @@ async fn an_exit_code_reaches_the_metadata() {
     assert_eq!(metadata["exit_code"], 3);
     assert_eq!(metadata["backend"], "kubernetes");
     assert_eq!(metadata["container"], "recording-pod");
+}
+
+/// What the model is shown of a failure. A container's texts must not change;
+/// a pod's say "pod" and include the cause.
+#[tokio::test]
+async fn failures_name_the_kind_of_sandbox() {
+    let bash = json!({ "command": "ls" });
+    let read = |path: &str| json!({ "path": path });
+    let refused = |noun: &str| {
+        format!(
+            "failed (Unavailable): the {noun} execution backend cannot dispatch the 'web_fetch' \
+             tool inside a sandbox; it was not executed on the host (FR-031). Run this tool \
+             through the local backend instead."
+        )
+    };
+    for (tool, input, exit_code, container, pod) in [
+        (
+            "Bash",
+            bash,
+            None,
+            "container 'recording-pod' (runtime docker) failed to execute the command".to_string(),
+            "pod 'recording-pod' failed to execute the command: no answer".to_string(),
+        ),
+        (
+            "read",
+            read("a"),
+            None,
+            "container 'recording-pod' (runtime docker) failed to execute 'read'".to_string(),
+            "pod 'recording-pod' failed to execute 'read': no answer".to_string(),
+        ),
+        (
+            "read",
+            read("a"),
+            Some(1),
+            "container 'docker' sandbox 'read' failed (exit 1): out".to_string(),
+            "pod 'kubernetes' sandbox 'read' failed (exit 1): out".to_string(),
+        ),
+        (
+            "read",
+            read("../a"),
+            Some(0),
+            "path '../a' escapes the container workspace '/projects' via '..' (FR-035)".to_string(),
+            "path '../a' escapes the pod workspace '/projects' via '..' (FR-035)".to_string(),
+        ),
+        (
+            "read",
+            read("/etc/a"),
+            Some(0),
+            "path '/etc/a' is outside the container workspace '/projects'; container file tools \
+             are confined to the mounted workspace (FR-035)"
+                .to_string(),
+            "path '/etc/a' is outside the pod workspace '/projects'; pod file tools are confined \
+             to the mounted workspace (FR-035)"
+                .to_string(),
+        ),
+        (
+            "web_fetch",
+            json!({}),
+            Some(0),
+            format!("execution backend 'docker' {}", refused("container")),
+            format!("execution backend 'kubernetes' {}", refused("pod")),
+        ),
+    ] {
+        for (kind, expected) in [
+            (ExecutionBackendKind::Docker, container),
+            (ExecutionBackendKind::Kubernetes, pod),
+        ] {
+            let sandbox = RecordingSandbox {
+                kind,
+                exit_code,
+                ..RecordingSandbox::new(0)
+            };
+            let error = dispatch(&sandbox, &NamedTool::new(tool), input.clone())
+                .await
+                .expect_err("a failure");
+            assert_eq!(error.to_string(), expected);
+        }
+    }
 }

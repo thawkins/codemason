@@ -20,6 +20,7 @@ use codemason_agent::backend::kubernetes::{
 use codemason_agent::backend::{ResolvedSecret, SandboxCommand, SandboxOutput};
 use codemason_config::KubernetesBackendConfig;
 use codemason_types::panic_guard;
+use k8s_openapi::api::core::v1::PodStatus;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -499,6 +500,15 @@ async fn an_exec_is_never_repeated() {
     }
 }
 
+/// The script is part of the request's address. No other pod would take it.
+#[tokio::test]
+async fn a_script_over_the_limit_is_not_sent() {
+    let cluster = client("http://127.0.0.1:1").await;
+    let script = "x".repeat(70 * 1024);
+    let result = cluster.exec("box", command(&script)).await;
+    assert_eq!(result, Err(ClusterError::TooLong));
+}
+
 /// No connection at all proves that nothing ran; one that ends after the
 /// request was sent does not.
 #[tokio::test]
@@ -730,4 +740,26 @@ async fn the_fake_runs_scripted_commands() {
         .map(|exec| exec.script)
         .collect();
     assert_eq!(scripts, ["id", "one", "two"]);
+
+    let ended: PodStatus = serde_json::from_value(json!({"phase": "Succeeded"})).unwrap();
+    cluster.set_pod_status(&name, ended);
+    let refused = cluster.exec(&name, command("three")).await;
+    assert!(matches!(refused, Err(ClusterError::NotStarted(_))));
+}
+
+/// A cluster removes a pod some time after the request, and its secret later.
+#[tokio::test]
+async fn the_fake_keeps_deleted_objects_for_a_while() {
+    let cluster = FakeCluster::default();
+    let made = cluster.create_pod(&pod(&spec("a"))).await.unwrap();
+    let (name, uid) = (made.metadata.name.unwrap(), made.metadata.uid.unwrap());
+    let owned = secret(&spec("a"), &uid, &[]);
+    cluster.create_secret(&owned).await.unwrap();
+    cluster.keep_deleted(1);
+    cluster.delete_pod(&name, &uid).await.unwrap();
+    let leaving = cluster.pod(&name).await.unwrap().unwrap();
+    assert!(leaving.metadata.deletion_timestamp.is_some());
+    assert_eq!(cluster.pod(&name).await, Ok(None));
+    assert!(cluster.secret(&name).await.unwrap().is_some());
+    assert!(cluster.secret(&name).await.unwrap().is_none());
 }

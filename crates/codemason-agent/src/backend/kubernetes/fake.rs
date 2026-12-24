@@ -3,7 +3,8 @@
 //! [`FakeCluster`] keeps objects in maps and follows the rules of a real
 //! cluster that the backend relies on: a new UID for every object, a refusal
 //! to create a name twice, deletes by UID, and removal of a secret with the pod
-//! that owns it. A created pod runs at once.
+//! that owns it. A created pod runs at once, and a deleted one is gone at once,
+//! unless told otherwise.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
@@ -11,7 +12,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod, PodStatus, Secret};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
+use k8s_openapi::jiff::Timestamp;
 use kube::ResourceExt as _;
 use parking_lot::Mutex;
 
@@ -43,6 +45,10 @@ struct State {
     pods: BTreeMap<String, Pod>,
     volumes: BTreeMap<String, PersistentVolumeClaim>,
     secrets: BTreeMap<String, Secret>,
+    new_pod_status: Option<PodStatus>,
+    kept_reads: usize,
+    /// Reads left before a deleted object is gone, by method and name.
+    leaving: BTreeMap<(&'static str, String), usize>,
     missing: Vec<String>,
     created: usize,
     calls: Vec<String>,
@@ -57,6 +63,19 @@ impl State {
         self.calls
             .push(format!("{call} {argument}").trim_end().to_string());
         self.failures.get(call).cloned().map_or(Ok(()), Err)
+    }
+
+    /// Whether a deleted object is gone at this read of it.
+    fn has_left(&mut self, call: &'static str, name: &str) -> bool {
+        let key = (call, name.to_string());
+        match self.leaving.get_mut(&key) {
+            None => false,
+            Some(0) => self.leaving.remove(&key).is_some(),
+            Some(reads) => {
+                *reads -= 1;
+                false
+            }
+        }
     }
 
     /// The metadata of a newly stored object.
@@ -104,6 +123,17 @@ impl FakeCluster {
         self.state.lock().missing = missing;
     }
 
+    /// Sets the status of every pod created from now on.
+    pub fn set_new_pod_status(&self, status: PodStatus) {
+        self.state.lock().new_pod_status = Some(status);
+    }
+
+    /// Lets a pod deleted from now on, and then its secret, be read `reads`
+    /// more times before it is gone.
+    pub fn keep_deleted(&self, reads: usize) {
+        self.state.lock().kept_reads = reads;
+    }
+
     /// Replaces the status of the pod called `name`, if there is one.
     pub fn set_pod_status(&self, name: &str, status: PodStatus) {
         if let Some(pod) = self.state.lock().pods.get_mut(name) {
@@ -123,6 +153,9 @@ impl ClusterApi for FakeCluster {
     async fn pod(&self, name: &str) -> Result<Option<Pod>, ClusterError> {
         let mut state = self.state.lock();
         state.enter("pod", name)?;
+        if state.has_left("pod", name) {
+            state.pods.remove(name);
+        }
         Ok(state.pods.get(name).cloned())
     }
 
@@ -137,13 +170,14 @@ impl ClusterApi for FakeCluster {
         let name = pod.name_any();
         state.enter("create_pod", &name)?;
         refuse_existing(&state.pods, &name)?;
+        let running = PodStatus {
+            phase: Some("Running".to_string()),
+            ..PodStatus::default()
+        };
         let pod = Pod {
             metadata: state.stored(&pod.metadata),
             spec: pod.spec.clone(),
-            status: Some(PodStatus {
-                phase: Some("Running".to_string()),
-                ..PodStatus::default()
-            }),
+            status: Some(state.new_pod_status.clone().unwrap_or(running)),
         };
         state.pods.insert(name, pod.clone());
         Ok(pod)
@@ -152,6 +186,17 @@ impl ClusterApi for FakeCluster {
     async fn delete_pod(&self, name: &str, uid: &str) -> Result<(), ClusterError> {
         let mut state = self.state.lock();
         state.enter("delete_pod", name)?;
+        let reads = state.kept_reads;
+        if reads > 0 {
+            if let Some(pod) = state.pods.get_mut(name)
+                && pod.metadata.uid.as_deref() == Some(uid)
+            {
+                pod.metadata.deletion_timestamp = Some(Time(Timestamp::now()));
+                state.leaving.insert(("pod", name.to_string()), reads);
+                state.leaving.insert(("secret", name.to_string()), reads);
+            }
+            return Ok(());
+        }
         remove(&mut state.pods, name, uid);
         let owned = |secret: &Secret| secret.owner_references().iter().any(|o| o.uid == uid);
         state.secrets.retain(|_, secret| !owned(secret));
@@ -212,6 +257,9 @@ impl ClusterApi for FakeCluster {
     async fn secret(&self, name: &str) -> Result<Option<Secret>, ClusterError> {
         let mut state = self.state.lock();
         state.enter("secret", name)?;
+        if state.has_left("secret", name) {
+            state.secrets.remove(name);
+        }
         Ok(state.secrets.get(name).cloned())
     }
 
@@ -242,8 +290,10 @@ impl ClusterApi for FakeCluster {
             timeout: command.timeout,
         });
         state.enter("exec", pod)?;
-        if !state.pods.contains_key(pod) {
-            return Err(ClusterError::NotStarted(format!("pod `{pod}` not found")));
+        let status = state.pods.get(pod).and_then(|pod| pod.status.as_ref());
+        if status.and_then(|status| status.phase.as_deref()) != Some("Running") {
+            let reason = format!("pod `{pod}` does not run");
+            return Err(ClusterError::NotStarted(reason));
         }
         state.results.pop_front().unwrap_or_else(|| {
             Ok(SandboxOutput {

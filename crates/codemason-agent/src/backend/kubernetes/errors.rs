@@ -67,8 +67,9 @@ pub(super) fn api_error(status: &kube::core::Status) -> ClusterError {
     }
 }
 
-/// The failure to start a command. It is [`ClusterError::NotStarted`] only when
-/// the request was never sent or the cluster itself refused it.
+/// The failure to start a command. It is [`ClusterError::NotStarted`] or
+/// [`ClusterError::TooLong`] only when the request was never sent or the cluster
+/// itself refused it.
 pub(super) fn start_error(error: &kube::Error) -> ClusterError {
     if let Some(login) = find::<AuthError>(error) {
         return ClusterError::NotStarted(login_text(login));
@@ -92,9 +93,7 @@ pub(super) fn start_error(error: &kube::Error) -> ClusterError {
             ClusterError::NotStarted(format!("the server does not run commands (HTTP {code})"))
         }
         // The script is part of the address, whose length is limited.
-        kube::Error::BuildRequest(_) => ClusterError::NotStarted(
-            "it is too long for one request to the cluster (64 KiB, encoded)".to_string(),
-        ),
+        kube::Error::BuildRequest(_) => ClusterError::TooLong,
         kube::Error::Service(_) => {
             let text = connection_text(error);
             // How `hyper` words a failure to connect; its type is not public

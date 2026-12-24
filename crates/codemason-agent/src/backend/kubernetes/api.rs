@@ -89,6 +89,13 @@ pub enum ClusterError {
     /// The command never began, so it is safe to start it again.
     #[error("the command was not started: {0}")]
     NotStarted(String),
+    /// The command cannot be sent, so it never began, and never will in another
+    /// pod either: the script is part of the request's address.
+    #[error(
+        "the command was not started: it is too long for one request to the cluster (64 KiB, \
+         encoded)"
+    )]
+    TooLong,
     /// The command began, or may have, and its result was lost. It must not be
     /// repeated.
     #[error("the outcome of the command is unknown: {0}")]
@@ -148,8 +155,8 @@ pub trait ClusterApi: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`ClusterError::NotStarted`] only when the command certainly never
-    /// began. After [`ClusterError::OutcomeUnknown`] and
+    /// [`ClusterError::NotStarted`] and [`ClusterError::TooLong`] only when the
+    /// command certainly never began. After [`ClusterError::OutcomeUnknown`] and
     /// [`ClusterError::Timeout`] it may have run, or may still be running.
     async fn exec(
         &self,

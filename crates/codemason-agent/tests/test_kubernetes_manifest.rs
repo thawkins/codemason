@@ -108,6 +108,7 @@ fn the_pod_meets_the_restricted_standard() {
     let security = body.security_context.expect("pod security context");
     assert_eq!(security.run_as_non_root, Some(true));
     assert_eq!(security.run_as_user, Some(1000));
+    assert_eq!(security.run_as_group, Some(1000));
     assert_eq!(security.fs_group, Some(1000));
     assert_eq!(
         security.seccomp_profile.expect("seccomp").type_,
@@ -196,8 +197,8 @@ fn no_secret_value_is_in_the_pod() {
         .env
         .clone()
         .expect("env");
-    assert_eq!(env.len(), 2);
-    for (var, expected) in env.iter().zip(&spec.credential_names) {
+    assert_eq!(env.len(), 3);
+    for (var, expected) in env[1..].iter().zip(&spec.credential_names) {
         assert_eq!(&var.name, expected);
         assert!(var.value.is_none());
         let key = var
@@ -219,11 +220,18 @@ fn no_secret_value_is_in_the_pod() {
 }
 
 #[test]
-fn a_pod_without_credentials_has_no_environment() {
+fn a_pod_without_credentials_references_no_secret() {
     let mut spec = spec();
     spec.credential_names.clear();
     let body = pod(&spec).spec.expect("spec");
-    assert!(body.containers[0].env.is_none());
+    assert!(body.containers[0].env_from.is_none());
+    assert!(body.volumes.iter().flatten().all(|v| v.secret.is_none()));
+    // Only the home folder: the user has none in the image's `/etc/passwd`.
+    let env = body.containers[0].env.as_ref().expect("env");
+    assert_eq!(env.len(), 1);
+    assert_eq!(env[0].name, "HOME");
+    assert_eq!(env[0].value.as_deref(), Some("/tmp"));
+    assert!(env[0].value_from.is_none());
 }
 
 #[test]

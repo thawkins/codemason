@@ -40,15 +40,20 @@ impl Lease {
     #[doc(hidden)]
     #[must_use]
     pub fn watch_in(&self, dir: &str, idle: Duration, interval: Duration) -> String {
+        // It looks twice before the end: a call may have left a lease behind the
+        // first look.
         format!(
             r#"d={dir}; mkdir -p "$d"; : > "$d/$(( $(date +%s) + {idle} ))"
 trap 'exit 0' TERM INT
-while :; do
-  now=$(date +%s); live=0
+live() {{
+  now=$(date +%s); found=1
   for f in "$d"/*; do
-    if [ "${{f##*/}}" -gt "$now" ] 2>/dev/null; then live=1; else rm -f "$f"; fi
+    if [ "${{f##*/}}" -gt "$now" ] 2>/dev/null; then found=0; else rm -f "$f"; fi
   done
-  [ "$live" = 1 ] || {on_expiry}
+  return $found
+}}
+while :; do
+  live || live || {on_expiry}
   sleep {interval} & wait $!
 done
 "#,

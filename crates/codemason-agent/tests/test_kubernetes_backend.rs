@@ -1,0 +1,606 @@
+//! `KubernetesBackend` on the in-memory cluster (spec `k8sspec` sections 7.4 to
+//! 7.6, 9 and 10). Waits run on paused time.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use codemason_agent::backend::hosted::object_name;
+use codemason_agent::backend::kubernetes::fake::FakeCluster;
+use codemason_agent::backend::kubernetes::{ClusterApi, ClusterError, KubernetesBackend};
+use codemason_agent::backend::{
+    BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend, MapSecretResolver,
+    SandboxOutput,
+};
+use codemason_agent::storage::Storage;
+use codemason_agent::tool::ToolOutput;
+use codemason_config::{BackendConfig, KubernetesBackendConfig};
+use codemason_storage::storage::SessionKind;
+use k8s_openapi::api::core::v1::PodStatus;
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+use crate::test_sandbox_dispatch::{NamedTool, ctx};
+
+const TOKEN: &str = "ghp_fixture_value";
+
+/// A session database with the sessions `one`, `two` and `child`, a sub-agent
+/// of `one`, all in one directory.
+fn storage() -> Arc<Storage> {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.create_session("one", "/work").unwrap();
+    storage.create_session("two", "/work").unwrap();
+    storage
+        .create_session_with("child", "/work", Some("one"), SessionKind::Subagent)
+        .unwrap();
+    Arc::new(storage)
+}
+
+fn descriptor() -> BackendConfig {
+    BackendConfig {
+        id: "dev".to_string(),
+        kind: "kubernetes".to_string(),
+        image: Some("alpine".to_string()),
+        credentials: vec!["GITHUB_TOKEN".to_string()],
+        kubernetes: Some(KubernetesBackendConfig::default()),
+        ..BackendConfig::default()
+    }
+}
+
+/// The backend of a freshly started codemason.
+fn backend_with(cluster: &Arc<FakeCluster>, config: &BackendConfig, token: &str) -> Backend {
+    let resolver = MapSecretResolver::default().with("GITHUB_TOKEN", token);
+    KubernetesBackend::new(
+        config,
+        "inst-1".to_string(),
+        Some(storage()),
+        Arc::new(resolver),
+    )
+    .with_cluster(Arc::clone(cluster) as Arc<dyn ClusterApi>)
+}
+
+type Backend = KubernetesBackend;
+
+fn new() -> (Arc<FakeCluster>, Backend) {
+    let cluster = Arc::new(FakeCluster::default());
+    let backend = backend_with(&cluster, &descriptor(), TOKEN);
+    (cluster, backend)
+}
+
+fn pod_name(session: &str) -> String {
+    object_name("inst-1", "dev", session)
+}
+
+/// Not `Bash`: checking its command starts a program, which paused time ends.
+async fn list(backend: &Backend, session: &str) -> anyhow::Result<ToolOutput> {
+    let tool = NamedTool::new("list");
+    let result = call(backend, session, &tool, json!({})).await;
+    assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "ran on the host");
+    result
+}
+
+async fn call(
+    backend: &Backend,
+    session: &str,
+    tool: &NamedTool,
+    input: Value,
+) -> anyhow::Result<ToolOutput> {
+    let mut ctx = ctx();
+    ctx.session_id = session.to_string();
+    let call = BackendToolCall {
+        tool,
+        input,
+        ctx: &ctx,
+    };
+    backend.execute_tool(call).await
+}
+
+/// What the model is shown of a failed call.
+async fn list_error(backend: &Backend, session: &str) -> String {
+    let error = list(backend, session).await.unwrap_err();
+    let text = error.to_string();
+    assert!(!format!("{error:?}").contains(TOKEN), "{text}");
+    text
+}
+
+/// The names of the calls that changed the cluster, in order.
+fn changes(cluster: &FakeCluster) -> Vec<String> {
+    let calls = cluster.calls().into_iter();
+    calls
+        .filter_map(|call| {
+            let name = call.split(' ').next()?.to_string();
+            let read = ["pod", "volume", "secret", "exec"].contains(&name.as_str());
+            (!read).then_some(name)
+        })
+        .collect()
+}
+
+fn count(cluster: &FakeCluster, wanted: &str) -> usize {
+    let changes = changes(cluster);
+    changes.iter().filter(|name| *name == wanted).count()
+}
+
+fn status(value: Value) -> PodStatus {
+    serde_json::from_value(value).unwrap()
+}
+
+fn waiting(reason: &str, message: &str) -> PodStatus {
+    status(json!({"phase": "Pending", "containerStatuses": [{
+        "name": "sandbox", "image": "alpine", "imageID": "", "ready": false, "restartCount": 0,
+        "state": {"waiting": {"reason": reason, "message": message}},
+    }]}))
+}
+
+fn running() -> PodStatus {
+    status(json!({"phase": "Running"}))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_call_starts_one_sandbox() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    assert_eq!(cluster.execs()[0].pod, pod_name("one"));
+    let created = ["create_volume", "create_pod", "create_secret"];
+    assert_eq!(changes(&cluster), created);
+    list(&backend, "one").await.unwrap();
+    assert_eq!(changes(&cluster), created);
+}
+
+/// The lease is the call's own time limit (120 s, and 10 s for the backstop)
+/// plus the idle timeout of one hour.
+#[tokio::test]
+async fn every_command_renews_the_lease() {
+    let (cluster, backend) = new();
+    let tool = NamedTool::new("Bash");
+    let output = call(&backend, "one", &tool, json!({"command": "ls"})).await;
+    assert_eq!(
+        output.unwrap().metadata.unwrap()["container"],
+        pod_name("one")
+    );
+    let script = &cluster.execs()[0].script;
+    assert!(script.contains("$(date +%s) + 3730"), "{script}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn parallel_first_calls_start_one_pod() {
+    let (cluster, backend) = new();
+    let calls = (0..8).map(|_| list(&backend, "one"));
+    for result in futures::future::join_all(calls).await {
+        result.unwrap();
+    }
+    assert_eq!(count(&cluster, "create_pod"), 1);
+    assert_eq!(cluster.execs().len(), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sessions_have_separate_pods() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    list(&backend, "two").await.unwrap();
+    let pods: Vec<String> = cluster.execs().into_iter().map(|exec| exec.pod).collect();
+    assert_eq!(pods, [pod_name("one"), pod_name("two")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_start_does_not_hold_up_other_sessions() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("ContainerCreating", ""));
+    let slow = list(&backend, "one");
+    let other = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        cluster.set_new_pod_status(running());
+        let started = Instant::now();
+        list(&backend, "two").await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        cluster.set_pod_status(&pod_name("one"), running());
+    };
+    let (slow, ()) = tokio::join!(slow, other);
+    slow.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sub_agent_uses_its_parents_pod() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    list(&backend, "child").await.unwrap();
+    assert_eq!(cluster.execs()[1].pod, pod_name("one"));
+    assert_eq!(count(&cluster, "create_pod"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_session_database_fails() {
+    let cluster = Arc::new(FakeCluster::default());
+    let resolver = Arc::new(MapSecretResolver::default());
+    let backend = KubernetesBackend::new(&descriptor(), "inst-1".to_string(), None, resolver)
+        .with_cluster(Arc::clone(&cluster) as Arc<dyn ClusterApi>);
+    let error = list(&backend, "one").await.unwrap_err();
+    let error = error.downcast_ref::<BackendError>().unwrap();
+    assert_eq!(error.error_kind(), BackendErrorKind::Provision);
+    assert_eq!(cluster.calls(), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_credential_creates_nothing() {
+    let (cluster, _) = new();
+    let mut config = descriptor();
+    config.credentials.push("NPM_TOKEN".to_string());
+    let backend = backend_with(&cluster, &config, TOKEN);
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("NPM_TOKEN"), "{error}");
+    assert_eq!(changes(&cluster), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_image_creates_nothing() {
+    let (cluster, _) = new();
+    let config = BackendConfig {
+        image: Some(" ".to_string()),
+        ..descriptor()
+    };
+    let error = list_error(&backend_with(&cluster, &config, TOKEN), "one").await;
+    assert!(error.contains("`image`"), "{error}");
+    assert_eq!(changes(&cluster), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_credentials_need_no_secret() {
+    let (cluster, _) = new();
+    let config = BackendConfig {
+        credentials: vec![],
+        ..descriptor()
+    };
+    list(&backend_with(&cluster, &config, TOKEN), "one")
+        .await
+        .unwrap();
+    assert_eq!(changes(&cluster), ["create_volume", "create_pod"]);
+    // A restarted codemason uses the pod again.
+    list(&backend_with(&cluster, &config, TOKEN), "one")
+        .await
+        .unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 1);
+    let calls = cluster.calls();
+    assert!(!calls.iter().any(|call| call.contains("secret")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_secret_removes_the_pod() {
+    let (cluster, backend) = new();
+    cluster.fail(
+        "create_secret",
+        ClusterError::Rejected("exceeded quota".to_string()),
+    );
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("exceeded quota"), "{error}");
+    assert_eq!(count(&cluster, "delete_pod"), 1);
+    assert_eq!(cluster.pod(&pod_name("one")).await, Ok(None));
+}
+
+/// A restarted codemason finds the pod it left running.
+#[tokio::test(start_paused = true)]
+async fn an_unchanged_pod_is_used_again() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    list(&backend_with(&cluster, &descriptor(), TOKEN), "one")
+        .await
+        .unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 1);
+    assert_eq!(count(&cluster, "delete_pod"), 0);
+}
+
+/// Asserts that a new codemason with `config` and `token` replaces the pod of
+/// session `one`, while the cluster takes a while to remove the old objects.
+async fn assert_replaced(cluster: &Arc<FakeCluster>, config: &BackendConfig, token: &str) {
+    let name = pod_name("one");
+    let volume = cluster.volume(&name).await.unwrap().unwrap();
+    let old = cluster.pod(&name).await.unwrap().unwrap();
+    let before = cluster.calls().len();
+    cluster.keep_deleted(3);
+    list(&backend_with(cluster, config, token), "one")
+        .await
+        .unwrap();
+    let made = ["delete_pod", "create_pod", "create_secret"];
+    let calls = cluster.calls().split_off(before);
+    let changed: Vec<&str> = calls
+        .iter()
+        .filter_map(|call| call.split(' ').next())
+        .filter(|name| name.contains('_'))
+        .collect();
+    assert_eq!(changed, made);
+    let new = cluster.pod(&name).await.unwrap().unwrap();
+    assert_ne!(new.metadata.uid, old.metadata.uid);
+    let kept = cluster.volume(&name).await.unwrap().unwrap();
+    assert_eq!(kept.metadata.uid, volume.metadata.uid);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_changed_image_replaces_the_pod_and_keeps_the_volume() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    let config = BackendConfig {
+        image: Some("debian".to_string()),
+        ..descriptor()
+    };
+    assert_replaced(&cluster, &config, TOKEN).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_changed_credential_value_replaces_the_pod() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    assert_replaced(&cluster, &descriptor(), "ghp_rotated_value").await;
+}
+
+/// The idle timeout ended the pod, and codemason was restarted since.
+#[tokio::test(start_paused = true)]
+async fn a_finished_pod_is_replaced() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+    assert_replaced(&cluster, &descriptor(), TOKEN).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_pod_that_stays_is_reported() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Failed"})));
+    cluster.keep_deleted(10_000);
+    let started = Instant::now();
+    let error = list_error(&backend_with(&cluster, &descriptor(), TOKEN), "one").await;
+    assert!(error.contains("the old pod was not removed"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(310));
+    assert_eq!(count(&cluster, "create_pod"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ended_mark_is_removed_on_use() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    // An unmarked volume needs no change.
+    list(&backend_with(&cluster, &descriptor(), TOKEN), "one")
+        .await
+        .unwrap();
+    assert_eq!(count(&cluster, "set_ended_at"), 0);
+    let name = pod_name("one");
+    let now = chrono::Utc::now();
+    cluster.set_ended_at(&name, Some(now)).await.unwrap();
+    list(&backend_with(&cluster, &descriptor(), TOKEN), "one")
+        .await
+        .unwrap();
+    let volume = cluster.volume(&name).await.unwrap().unwrap();
+    let annotations = volume.metadata.annotations.unwrap();
+    assert!(!annotations.contains_key("codemason.dev/ended-at"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_clusters_reason_is_reported() {
+    let unschedulable = status(json!({"phase": "Pending", "conditions": [{
+        "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+        "message": "0/1 nodes are available",
+    }]}));
+    let ended = status(json!({"phase": "Failed", "containerStatuses": [{
+        "name": "sandbox", "image": "alpine", "imageID": "", "ready": false, "restartCount": 0,
+        "state": {"terminated": {"exitCode": 128, "reason": "StartError", "message": "no sh"}},
+    }]}));
+    let evicted = status(json!({"phase": "Failed", "reason": "Evicted"}));
+    for (status, parts, from, to) in [
+        (
+            waiting("ImagePullBackOff", "Back-off pulling image"),
+            vec!["ImagePullBackOff", "Back-off pulling image"],
+            30,
+            35,
+        ),
+        (waiting("ErrImagePull", ""), vec!["ErrImagePull"], 30, 35),
+        (
+            waiting("InvalidImageName", ""),
+            vec!["InvalidImageName"],
+            0,
+            5,
+        ),
+        (
+            waiting("CreateContainerError", ""),
+            vec!["CreateContainerError"],
+            0,
+            5,
+        ),
+        (ended, vec!["StartError", "no sh"], 0, 5),
+        (evicted, vec!["Evicted"], 0, 5),
+        (
+            unschedulable,
+            vec!["Unschedulable", "0/1 nodes are available"],
+            300,
+            305,
+        ),
+    ] {
+        let (cluster, backend) = new();
+        cluster.set_new_pod_status(status);
+        let started = Instant::now();
+        let error = list_error(&backend, "one").await;
+        let elapsed = started.elapsed().as_secs();
+        for part in parts {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+        assert!((from..to).contains(&elapsed), "{elapsed} s: {error}");
+    }
+}
+
+/// The pod waits for its secret, which is created after it.
+#[tokio::test(start_paused = true)]
+async fn a_pod_waiting_for_its_secret_is_waited_for() {
+    let (cluster, backend) = new();
+    cluster.set_new_pod_status(waiting("CreateContainerConfigError", "secret not found"));
+    let start = async {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        cluster.set_pod_status(&pod_name("one"), running());
+    };
+    let (result, ()) = tokio::join!(list(&backend, "one"), start);
+    result.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_is_replayed_for_60_seconds() {
+    let (cluster, backend) = new();
+    let quota = ClusterError::Rejected("exceeded quota".to_string());
+    cluster.fail("create_pod", quota);
+    let first = list_error(&backend, "one").await;
+    let calls = cluster.calls();
+    tokio::time::advance(Duration::from_secs(59)).await;
+    assert_eq!(list_error(&backend, "one").await, first);
+    assert_eq!(cluster.calls(), calls);
+    // Another session has not failed yet.
+    list_error(&backend, "two").await;
+    assert_eq!(count(&cluster, "create_pod"), 2);
+    cluster.recover("create_pod");
+    tokio::time::advance(Duration::from_secs(2)).await;
+    list(&backend, "one").await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_vanished_pod_is_replaced_once() {
+    let (cluster, backend) = new();
+    let name = pod_name("one");
+    list(&backend, "one").await.unwrap();
+    let vanish = async || {
+        let pod = cluster.pod(&name).await.unwrap().unwrap();
+        let uid = pod.metadata.uid.unwrap();
+        cluster.delete_pod(&name, &uid).await.unwrap();
+    };
+    vanish().await;
+    list(&backend, "one").await.unwrap();
+    assert_eq!(count(&cluster, "create_pod"), 2);
+    assert_eq!(cluster.execs().len(), 3);
+
+    vanish().await;
+    cluster.next_exec(Err(ClusterError::NotStarted("no container".to_string())));
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("no container"), "{error}");
+    assert_eq!(count(&cluster, "create_pod"), 3);
+    assert_eq!(cluster.execs().len(), 5);
+}
+
+/// The pods of parallel calls vanish together, and one new pod serves them.
+#[tokio::test(start_paused = true)]
+async fn parallel_calls_replace_a_vanished_pod_once() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    cluster.set_pod_status(&pod_name("one"), status(json!({"phase": "Succeeded"})));
+    let calls = (0..8).map(|_| list(&backend, "one"));
+    for result in futures::future::join_all(calls).await {
+        result.unwrap();
+    }
+    assert_eq!(count(&cluster, "create_pod"), 2);
+}
+
+/// Deleting a pod that still runs would end the other commands in it.
+#[tokio::test(start_paused = true)]
+async fn a_running_pod_is_not_replaced() {
+    let (cluster, backend) = new();
+    list(&backend, "one").await.unwrap();
+    cluster.next_exec(Err(ClusterError::NotStarted("no connection".to_string())));
+    list(&backend, "one").await.unwrap();
+    assert_eq!(cluster.execs().len(), 3);
+    assert_eq!(count(&cluster, "delete_pod"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_script_that_is_too_long_is_not_retried() {
+    let (cluster, backend) = new();
+    cluster.next_exec(Err(ClusterError::TooLong));
+    let error = list_error(&backend, "one").await;
+    assert!(error.contains("too long"), "{error}");
+    assert_eq!(cluster.execs().len(), 1);
+    assert_eq!(count(&cluster, "create_pod"), 1);
+    assert_eq!(count(&cluster, "delete_pod"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_is_not_repeated() {
+    for lost in [
+        ClusterError::OutcomeUnknown("connection reset".to_string()),
+        ClusterError::Timeout(130),
+    ] {
+        let (cluster, backend) = new();
+        cluster.next_exec(Err(lost.clone()));
+        let error = list_error(&backend, "one").await;
+        assert!(error.contains(&lost.to_string()), "{error}");
+        assert!(error.contains("may have run"), "{error}");
+        assert_eq!(cluster.execs().len(), 1);
+        assert_eq!(count(&cluster, "create_pod"), 1);
+    }
+}
+
+/// How a pod deleted during a command reports it: the command did run.
+#[tokio::test]
+async fn a_killed_command_is_a_result() {
+    let (cluster, backend) = new();
+    cluster.next_exec(Ok(SandboxOutput {
+        exit_code: Some(137),
+        stdout: b"partial".to_vec(),
+        stderr: Vec::new(),
+    }));
+    let tool = NamedTool::new("Bash");
+    let output = call(&backend, "one", &tool, json!({"command": "ls"})).await;
+    assert_eq!(output.unwrap().metadata.unwrap()["exit_code"], 137);
+    assert_eq!(cluster.execs().len(), 1);
+}
+
+/// `kube` does not renew every login, so a refused or slow one connects anew.
+#[tokio::test(start_paused = true)]
+async fn a_refused_login_connects_again() {
+    for (refusal, connects) in [
+        (ClusterError::Denied("Unauthorized".to_string()), 2),
+        (ClusterError::Timeout(30), 2),
+        (ClusterError::Rejected("exceeded quota".to_string()), 1),
+    ] {
+        let cluster = Arc::new(FakeCluster::default());
+        let connected = Arc::new(AtomicUsize::new(0));
+        let (shared, counter) = (Arc::clone(&cluster), Arc::clone(&connected));
+        let backend = backend_with(&cluster, &descriptor(), TOKEN).with_connector(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&shared) as Arc<dyn ClusterApi>)
+        });
+        cluster.fail("volume", refusal);
+        list_error(&backend, "one").await;
+        cluster.recover("volume");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        list(&backend, "one").await.unwrap();
+        assert_eq!(connected.load(Ordering::SeqCst), connects);
+    }
+}
+
+#[tokio::test]
+async fn nothing_runs_on_the_host() {
+    let text = || "reason".to_string();
+    let errors = [
+        ClusterError::Config(text()),
+        ClusterError::Unreachable(text()),
+        ClusterError::Denied(text()),
+        ClusterError::Rejected(text()),
+        ClusterError::NotStarted(text()),
+        ClusterError::TooLong,
+        ClusterError::OutcomeUnknown(text()),
+        ClusterError::Timeout(30),
+    ];
+    let steps = [
+        "volume",
+        "create_volume",
+        "pod",
+        "create_pod",
+        "create_secret",
+        "exec",
+    ];
+    for error in &errors {
+        for step in steps {
+            let (cluster, backend) = new();
+            cluster.fail(step, error.clone());
+            for tool in ["Bash", "read"] {
+                let tool = NamedTool::new(tool);
+                let input = json!({"command": "ls", "path": "a.txt"});
+                let result = call(&backend, "one", &tool, input).await;
+                let text = format!("{:#}", result.unwrap_err());
+                assert!(text.contains(&error.to_string()), "{step}: {text}");
+                assert_eq!(tool.runs.load(Ordering::SeqCst), 0, "{step}: {error:?}");
+            }
+        }
+    }
+}

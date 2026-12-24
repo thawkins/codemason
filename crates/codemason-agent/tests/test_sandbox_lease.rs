@@ -76,6 +76,21 @@ fn a_short_call_does_not_shorten_a_long_lease() {
     assert!(ended.is_none(), "the long lease was lost: {ended:?}");
 }
 
+/// A call can arrive while the watch script looks at the old leases. Here the
+/// removal of the expired lease makes a new one, which that look has missed.
+#[test]
+fn a_lease_made_during_the_check_is_seen() {
+    let dir = lease_dir("late");
+    let watch = POD_LEASE.watch_in(&dir, SECOND, SECOND);
+    let script = format!("rm() {{ : > '{dir}/9999999999'; command rm \"$@\"; }}\n{watch}");
+    let mut watch = sh(&script).stdin(Stdio::null()).spawn().expect("sh");
+    std::thread::sleep(Duration::from_secs(4));
+    let ended = watch.try_wait().expect("wait");
+    let _ = watch.kill();
+    let _ = watch.wait();
+    assert!(ended.is_none(), "the new lease was missed: {ended:?}");
+}
+
 #[test]
 fn a_leased_script_keeps_its_exit_code() {
     let status = sh(&POD_LEASE.hold_in(&lease_dir("exit"), "exit 7", SECOND))

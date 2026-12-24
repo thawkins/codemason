@@ -29,7 +29,8 @@ const MANAGED_BY: &str = "codemason";
 const INSTALLATION_LABEL: &str = "codemason.dev/installation";
 const SESSION_ANNOTATION: &str = "codemason.dev/session-id";
 const BACKEND_ANNOTATION: &str = "codemason.dev/backend-id";
-const HASH_ANNOTATION: &str = "codemason.dev/spec-hash";
+/// On the pod: the [`spec_hash`] it was made with.
+pub(super) const HASH_ANNOTATION: &str = "codemason.dev/spec-hash";
 /// On the volume: when the session ended.
 pub(super) const ENDED_AT_ANNOTATION: &str = "codemason.dev/ended-at";
 /// Name of the pod's one container.
@@ -185,6 +186,7 @@ fn pod_template(spec: &SandboxSpec) -> Pod {
             restart_policy: Some("Never".to_string()),
             security_context: Some(PodSecurityContext {
                 fs_group: Some(SANDBOX_UID),
+                run_as_group: Some(SANDBOX_UID),
                 run_as_non_root: Some(true),
                 run_as_user: Some(SANDBOX_UID),
                 seccomp_profile: Some(SeccompProfile {
@@ -211,10 +213,14 @@ fn pod_template(spec: &SandboxSpec) -> Pod {
 /// The one container: the lease watch script, on the workspace.
 fn container(spec: &SandboxSpec) -> Container {
     let secret_name = name(spec);
-    let env: Vec<EnvVar> = spec
-        .credential_names
-        .iter()
-        .map(|name| EnvVar {
+    // The image need not know the user, whose home would then be `/`.
+    let home = EnvVar {
+        name: "HOME".to_string(),
+        value: Some("/tmp".to_string()),
+        ..EnvVar::default()
+    };
+    let env = std::iter::once(home)
+        .chain(spec.credential_names.iter().map(|name| EnvVar {
             name: name.clone(),
             value_from: Some(EnvVarSource {
                 secret_key_ref: Some(SecretKeySelector {
@@ -225,7 +231,7 @@ fn container(spec: &SandboxSpec) -> Container {
                 ..EnvVarSource::default()
             }),
             ..EnvVar::default()
-        })
+        }))
         .collect();
     let limits = &spec.cluster.limits;
     let resources = BTreeMap::from([
@@ -241,7 +247,7 @@ fn container(spec: &SandboxSpec) -> Container {
             POD_LEASE.watch(limits.idle_timeout()),
         ]),
         working_dir: Some(spec.workspace.clone()),
-        env: (!env.is_empty()).then_some(env),
+        env: Some(env),
         resources: Some(ResourceRequirements {
             requests: Some(resources.clone()),
             limits: Some(resources),

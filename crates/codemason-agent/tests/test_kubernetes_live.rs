@@ -11,12 +11,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use codemason_agent::backend::kubernetes::{
-    ClusterApi, ClusterError, SandboxSpec, connect, secret, volume,
+    ClusterApi, ClusterError, KubernetesBackend, SandboxSpec, connect, secret, volume,
 };
-use codemason_agent::backend::{ResolvedSecret, SandboxCommand};
-use codemason_config::KubernetesBackendConfig;
+use codemason_agent::backend::{
+    BackendToolCall, ExecutionBackend, MapSecretResolver, ResolvedSecret, SandboxCommand,
+};
+use codemason_agent::storage::Storage;
+use codemason_config::{BackendConfig, KubernetesBackendConfig};
 use k8s_openapi::api::core::v1::Pod;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use crate::test_sandbox_dispatch::{NamedTool, ctx};
 
 const IMAGE: &str = "docker.io/library/alpine:3.22";
 const START_LIMIT: Duration = Duration::from_secs(120);
@@ -426,4 +431,88 @@ async fn live_missing_permissions_and_login_program() {
         matches!(refused, Err(ClusterError::Denied(_))),
         "{refused:?}"
     );
+}
+
+/// A session's tools share one pod and its workspace, from the first call on.
+#[tokio::test]
+#[ignore = "needs a kind cluster"]
+async fn live_backend() {
+    const TOKEN: &str = "fixture-credential-value";
+    let namespace = Namespace::new();
+    // Spec section 13: the pod is accepted under the strictest standard.
+    kubectl(&[
+        "label",
+        "namespace",
+        &namespace.name,
+        "pod-security.kubernetes.io/enforce=restricted",
+    ]);
+    let storage = Storage::open_in_memory().unwrap();
+    storage.create_session("live", "/work").unwrap();
+    let descriptor = BackendConfig {
+        id: "dev".to_string(),
+        kind: "kubernetes".to_string(),
+        image: Some(IMAGE.to_string()),
+        credentials: vec!["LIVE_TOKEN".to_string()],
+        kubernetes: Some(namespace.settings()),
+        ..BackendConfig::default()
+    };
+    let storage = Arc::new(storage);
+    let backend = |token: &str| {
+        KubernetesBackend::new(
+            &descriptor,
+            "inst-live".to_string(),
+            Some(Arc::clone(&storage)),
+            Arc::new(MapSecretResolver::default().with("LIVE_TOKEN", token)),
+        )
+    };
+    let mut ctx = ctx();
+    ctx.session_id = "live".to_string();
+    let run = async |backend: &KubernetesBackend, tool: &'static str, input: Value| {
+        let tool = NamedTool::new(tool);
+        let call = BackendToolCall {
+            tool: &tool,
+            input,
+            ctx: &ctx,
+        };
+        backend.execute_tool(call).await.unwrap()
+    };
+
+    let first = backend(TOKEN);
+    let started = Instant::now();
+    let script = "hostname; id -u; id -g; echo $HOME; echo ${#LIVE_TOKEN}";
+    let output = run(&first, "Bash", json!({"command": script})).await;
+    eprintln!("first call: {:?}\n{}", started.elapsed(), output.content);
+    let metadata = output.metadata.unwrap();
+    let pod = metadata["container"].as_str().unwrap();
+    let expected = format!("{pod}\n1000\n1000\n/tmp\n{}\n", TOKEN.len());
+    assert!(output.content.contains(&expected), "{}", output.content);
+
+    let text = "line one\n  $HOME 'two'\n";
+    let file = json!({"path": "notes/a.txt", "content": text});
+    run(&first, "Write", file).await;
+    let read = run(&first, "read", json!({"path": "notes/a.txt"})).await;
+    assert!(read.content.contains(text.trim_end()), "{}", read.content);
+    let output = run(&first, "Bash", json!({"command": "cat notes/a.txt"})).await;
+    assert!(output.content.contains(text), "{}", output.content);
+
+    // A new credential value replaces the pod, and the workspace stays.
+    let second = backend("another-fixture-value");
+    let started = Instant::now();
+    let script = "echo ${#LIVE_TOKEN}; cat notes/a.txt";
+    let output = run(&second, "Bash", json!({"command": script})).await;
+    eprintln!("replaced: {:?}", started.elapsed());
+    let expected = format!("21\n{text}");
+    assert!(output.content.contains(&expected), "{}", output.content);
+
+    // A pod that vanished between two calls is replaced.
+    let cluster = namespace.client().await;
+    let uid = cluster.pod(pod).await.unwrap().unwrap().metadata.uid;
+    cluster.delete_pod(pod, &uid.unwrap()).await.unwrap();
+    let deadline = Instant::now() + START_LIMIT;
+    while cluster.pod(pod).await.unwrap().is_some() {
+        assert!(Instant::now() < deadline, "the pod was not deleted");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let output = run(&second, "Bash", json!({"command": "cat notes/a.txt"})).await;
+    assert!(output.content.contains(text), "{}", output.content);
 }

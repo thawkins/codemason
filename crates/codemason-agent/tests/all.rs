@@ -1006,6 +1006,8 @@ mod test_workflow_steps;
 
 #[path = "test_kubernetes_api.rs"]
 mod test_kubernetes_api;
+#[path = "test_kubernetes_backend.rs"]
+mod test_kubernetes_backend;
 #[path = "test_kubernetes_live.rs"]
 mod test_kubernetes_live;
 #[path = "test_kubernetes_manifest.rs"]

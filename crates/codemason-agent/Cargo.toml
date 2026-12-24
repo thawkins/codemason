@@ -103,6 +103,8 @@ version = "3.5"
 chrono = { workspace = true }
 
 [dev-dependencies]
+# Pauses time in the waits of `tests/test_kubernetes_backend.rs`.
+tokio = { workspace = true, features = ["test-util"] }
 ctor = { workspace = true }
 # Only the `#[cfg(test)]` compaction-runner tests and `tests/` use it.
 tokio-stream = { workspace = true }

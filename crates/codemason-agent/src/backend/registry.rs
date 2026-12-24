@@ -367,7 +367,7 @@ impl BackendRegistryEntry {
 
 /// The registry id for a descriptor: its trimmed `id`, or the kind label when the
 /// id is empty (so a descriptor with no id is still addressable).
-fn stable_id(descriptor: &BackendConfig, kind: ExecutionBackendKind) -> String {
+pub(super) fn stable_id(descriptor: &BackendConfig, kind: ExecutionBackendKind) -> String {
     let id = descriptor.id.trim();
     if id.is_empty() {
         kind.as_str().to_string()

@@ -152,12 +152,7 @@ pub async fn execute_in_sandbox(
                 },
             )
             .await
-            .with_context(|| {
-                format!(
-                    "container '{name}' (runtime {}) failed to execute the command",
-                    sandbox.kind()
-                )
-            })?;
+            .map_err(|error| exec_failure(sandbox.kind(), &name, "the command", error))?;
         let elapsed = started.elapsed();
         if output.exit_code == Some(SANDBOX_TIMEOUT_EXIT)
             && elapsed >= Duration::from_secs(timeout_secs)
@@ -174,7 +169,12 @@ pub async fn execute_in_sandbox(
     }
 
     // 2. The file/search subset the sandbox can serve through `exec`.
-    if let Some(script) = container_script(&tool_name, &call.input, sandbox.workspace())? {
+    if let Some(script) = container_script(
+        &tool_name,
+        &call.input,
+        sandbox.workspace(),
+        noun(sandbox.kind()),
+    )? {
         let name = sandbox.ensure_ready(&call.ctx.session_id).await?;
         let output = sandbox
             .exec(
@@ -186,11 +186,8 @@ pub async fn execute_in_sandbox(
                 },
             )
             .await
-            .with_context(|| {
-                format!(
-                    "container '{name}' (runtime {}) failed to execute '{tool_name}'",
-                    sandbox.kind()
-                )
+            .map_err(|error| {
+                exec_failure(sandbox.kind(), &name, &format!("'{tool_name}'"), error)
             })?;
         return file_output(output, &tool_name, sandbox.kind());
     }
@@ -199,18 +196,55 @@ pub async fn execute_in_sandbox(
     tracing::warn!(
         backend = sandbox.kind().as_str(),
         tool = %tool_name,
-        "container backend has no adapter for this tool; refusing (no host fallback)"
+        "{} backend has no adapter for this tool; refusing (no host fallback)",
+        noun(sandbox.kind())
     );
     Err(BackendError::new(
         sandbox.kind(),
         BackendErrorKind::Unavailable,
         format!(
-            "the container execution backend cannot dispatch the '{tool_name}' tool inside \
+            "the {} execution backend cannot dispatch the '{tool_name}' tool inside \
                  a sandbox; it was not executed on the host (FR-031). Run this tool through the \
-                 local backend instead."
+                 local backend instead.",
+            noun(sandbox.kind())
         ),
     )
     .into())
+}
+
+/// What messages call a sandbox of `kind`.
+const fn noun(kind: ExecutionBackendKind) -> &'static str {
+    match kind {
+        ExecutionBackendKind::Kubernetes => "pod",
+        ExecutionBackendKind::Local
+        | ExecutionBackendKind::Docker
+        | ExecutionBackendKind::Podman
+        | ExecutionBackendKind::Remote => "container",
+    }
+}
+
+/// Says that `what` could not be run in the sandbox called `name`.
+fn exec_failure(
+    kind: ExecutionBackendKind,
+    name: &str,
+    what: &str,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let noun = noun(kind);
+    let text = match kind {
+        // The model is shown only this text, and it must learn from the cause
+        // whether the command may have run.
+        ExecutionBackendKind::Kubernetes => {
+            format!("{noun} '{name}' failed to execute {what}: {error}")
+        }
+        ExecutionBackendKind::Local
+        | ExecutionBackendKind::Docker
+        | ExecutionBackendKind::Podman
+        | ExecutionBackendKind::Remote => {
+            format!("{noun} '{name}' (runtime {kind}) failed to execute {what}")
+        }
+    };
+    error.context(text)
 }
 
 /// Format a `Bash` result the way the host `Bash` tool does.
@@ -360,23 +394,25 @@ pub fn container_script_for_test(
     input: &Value,
     workspace: &str,
 ) -> anyhow::Result<Option<ContainerScript>> {
-    container_script(tool, input, workspace)
+    container_script(tool, input, workspace, "container")
 }
 
 /// Translate a core file/search tool into a sandbox `sh -lc` script.
 ///
 /// Returns `Ok(None)` when the tool is not routable through the sandbox, in which
 /// case the caller refuses it. Every path is confined to `workspace`, so a routed
-/// tool cannot read or write a host path (FR-020, FR-035).
+/// tool cannot read or write a host path (FR-020, FR-035). `noun` is what
+/// messages call the sandbox.
 fn container_script(
     tool: &str,
     input: &Value,
     workspace: &str,
+    noun: &str,
 ) -> anyhow::Result<Option<ContainerScript>> {
     let mut stdin: Option<String> = None;
     let script = match tool {
         "read" => {
-            let path = container_path(workspace, required_str(input, "path")?)?;
+            let path = container_path(noun, workspace, required_str(input, "path")?)?;
             let start = input["start_line"].as_u64();
             let num = input["num_lines"].as_u64();
             let end = input["end_line"].as_u64();
@@ -400,7 +436,7 @@ fn container_script(
             )
         }
         "create" | "Write" => {
-            let path = container_path(workspace, required_str(input, "path")?)?;
+            let path = container_path(noun, workspace, required_str(input, "path")?)?;
             let content = required_str(input, "content")?;
             stdin = Some(base64_std(content.as_bytes()));
             format!(
@@ -409,7 +445,7 @@ fn container_script(
             )
         }
         "append_to_file" => {
-            let path = container_path(workspace, required_str(input, "path")?)?;
+            let path = container_path(noun, workspace, required_str(input, "path")?)?;
             let content = required_str(input, "content")?;
             stdin = Some(base64_std(content.as_bytes()));
             format!(
@@ -422,14 +458,14 @@ fn container_script(
             if raw.contains('*') || raw.contains('?') {
                 anyhow::bail!("'rm' does not accept wildcards; provide a single file path");
             }
-            let path = container_path(workspace, raw)?;
+            let path = container_path(noun, workspace, raw)?;
             format!(
                 "f={path}; if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then echo \"Error: $f is a directory\"; exit 1; fi; rm -f \"$f\" && echo \"removed $f\"",
                 path = sq(&path),
             )
         }
         "make_directory" => {
-            let path = container_path(workspace, required_str(input, "path")?)?;
+            let path = container_path(noun, workspace, required_str(input, "path")?)?;
             format!(
                 "mkdir -p {path} && echo \"created {path}\"",
                 path = sq(&path)
@@ -437,7 +473,7 @@ fn container_script(
         }
         "list" => {
             let raw = input["path"].as_str().unwrap_or(".");
-            let path = container_path(workspace, raw)?;
+            let path = container_path(noun, workspace, raw)?;
             let depth = input["depth"].as_u64().unwrap_or(2).clamp(1, 10);
             format!(
                 "if [ ! -d {path} ]; then echo \"Error: not a directory: {path}\"; exit 1; fi; \
@@ -448,7 +484,7 @@ fn container_script(
         "Glob" => {
             let pattern = required_str(input, "pattern")?;
             let base = match input["path"].as_str() {
-                Some(raw) => container_path(workspace, raw)?,
+                Some(raw) => container_path(noun, workspace, raw)?,
                 None => workspace.to_string(),
             };
             let (predicate, argument) = glob_predicate(pattern, &base);
@@ -464,7 +500,7 @@ fn container_script(
         "Grep" => {
             let pattern = required_str(input, "pattern")?;
             let base = match input["path"].as_str() {
-                Some(raw) => container_path(workspace, raw)?,
+                Some(raw) => container_path(noun, workspace, raw)?,
                 None => workspace.to_string(),
             };
             let mut flags = String::from("-rIn");
@@ -500,7 +536,7 @@ fn container_script(
 /// creates later (the sandbox itself is disposable). Rejecting `..` before the
 /// absolute-path prefix test is what stops `/workspace/../../etc/passwd` from
 /// passing a naive `starts_with(workspace)` check (SEC-041).
-fn container_path(workspace: &str, raw: &str) -> anyhow::Result<String> {
+fn container_path(noun: &str, workspace: &str, raw: &str) -> anyhow::Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         anyhow::bail!("path must not be empty");
@@ -511,7 +547,7 @@ fn container_path(workspace: &str, raw: &str) -> anyhow::Result<String> {
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
         anyhow::bail!(
-            "path '{trimmed}' escapes the container workspace '{workspace}' via '..' (FR-035)"
+            "path '{trimmed}' escapes the {noun} workspace '{workspace}' via '..' (FR-035)"
         );
     }
     // An in-container path is POSIX: `/etc/passwd` is absolute there even
@@ -522,7 +558,7 @@ fn container_path(workspace: &str, raw: &str) -> anyhow::Result<String> {
             return Ok(trimmed.to_string());
         }
         anyhow::bail!(
-            "path '{trimmed}' is outside the container workspace '{workspace}'; container file \
+            "path '{trimmed}' is outside the {noun} workspace '{workspace}'; {noun} file \
              tools are confined to the mounted workspace (FR-035)"
         );
     }
@@ -594,7 +630,10 @@ fn file_output(
     let line_count = body.lines().count();
 
     if output.exit_code != Some(0) {
-        anyhow::bail!("container '{kind}' sandbox '{tool}' failed (exit {exit_code}): {body}");
+        anyhow::bail!(
+            "{} '{kind}' sandbox '{tool}' failed (exit {exit_code}): {body}",
+            noun(kind)
+        );
     }
     Ok(ToolOutput {
         content: if body.is_empty() {
