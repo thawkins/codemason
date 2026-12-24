@@ -18,7 +18,7 @@ use codemason_gui::shell::PROMPT_LABEL;
 use craft_ui::docking::{Action, Layout, PanelState};
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, ViewportId, pos2, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use rig::{CTRL, Rig, beside, press, rig, rig_with};
 
 /// The first entry that craft-ui puts in the menu of a tab that can be moved.
@@ -546,6 +546,96 @@ fn a_dialog_ends_the_drag() {
         assert!(rig.windows.open().is_empty(), "{pane:?}");
         assert_eq!(layout(&rig), before, "{pane:?}");
     }
+}
+
+#[test]
+fn a_dialog_gets_the_first_escape_of_a_drag() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        drag(&mut rig, pane, OUTSIDE);
+        rig.app_mut().show_shortcuts = true;
+        rig.steps(1);
+        frame(&mut rig, [press(Modifiers::NONE, Key::Escape)]);
+        assert!(!rig.app().show_shortcuts, "{pane:?}");
+    }
+}
+
+#[test]
+fn a_drag_does_not_go_on_after_a_dialog() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        let before = layout(&rig);
+        drag(&mut rig, pane, OUTSIDE);
+        rig.app_mut().show_shortcuts = true;
+        rig.steps(2);
+        // Closed with the button still down.
+        rig.app_mut().show_shortcuts = false;
+        rig.steps(2);
+        frame(&mut rig, [Event::PointerMoved(OUTSIDE + vec2(0.0, 5.0))]);
+        assert!(!has_drag_label(&rig), "{pane:?}");
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.steps(3);
+        assert_eq!(rig.windows.open(), [], "{pane:?}");
+        assert_eq!(layout(&rig), before, "{pane:?}");
+    }
+}
+
+#[test]
+fn escape_cancels_the_drag_of_an_icon() {
+    let mut icons = beside();
+    icons
+        .apply(Action::MovePanel {
+            panel: PaneId::Diff,
+            to: craft_ui::docking::Target::NewDock {
+                side: craft_ui::docking::Side::End,
+            },
+        })
+        .expect("a column");
+    let panel = PaneId::Diff;
+    let iconic = true;
+    let icon = Action::SetIconic { panel, iconic };
+    icons.apply(icon).expect("icons");
+    let mut rig = rig_with(&icons);
+    focus_prompt(&mut rig);
+    let is_stopped = run_turn(&mut rig);
+    rig.steps(2);
+    let before = layout(&rig);
+    let buttons = rig.harness.query_all_by_role(Role::Button);
+    let names: Vec<_> = buttons
+        .filter_map(|it| it.accesskit_node().label())
+        .collect();
+    let name = names.iter().find(|name| name.starts_with("Diff"));
+    let name = name.unwrap_or_else(|| panic!("no icon in {names:?}"));
+    let icon = rig.harness.get_by_role_and_label(Role::Button, name).rect();
+    drag_from(&mut rig, icon.center(), OUTSIDE);
+    assert!(has_drag_label(&rig));
+
+    frame(&mut rig, [press(Modifiers::NONE, Key::Escape)]);
+    assert!(!has_drag_label(&rig));
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    rig.steps(3);
+    assert!(!is_stopped.load(Ordering::Relaxed));
+    assert_eq!(rig.windows.open(), []);
+    assert_eq!(layout(&rig), before);
+}
+
+#[test]
+fn a_drop_on_the_top_edge_stays_beside_the_sidebar() {
+    let mut rig = rig();
+    let sidebar = tab_at(&rig, PaneId::Sessions);
+    // The edge is the line along the top of the transcript's tabs.
+    let title = rig.find_tab(PaneId::Messages).expect("a tab");
+    let tab = rig.harness.get_by_role_and_label(Role::Tab, &title);
+    let at = pos2(800.0, tab.rect().top() + 1.0);
+    drag(&mut rig, PaneId::Diff, at);
+    frame(&mut rig, [button(at, false)]);
+    rig.steps(3);
+    let diff = tab_at(&rig, PaneId::Diff);
+    assert_eq!(diff.y, sidebar.y, "a row along the top");
+    assert_eq!(tab_at(&rig, PaneId::Sessions), sidebar, "not above it");
+    let chat = tab_at(&rig, PaneId::Messages);
+    assert!(chat.y > diff.y + 100.0, "above the transcript");
+    assert!((chat.x - diff.x).abs() < 40.0, "{chat} {diff}");
 }
 
 #[test]

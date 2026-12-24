@@ -56,6 +56,7 @@ use std::cell::RefCell;
 
 use craft_ui::docking::{
     DockContent, DockStyle, DropFeedback, DropRequest, Layout, Permissions, cancel_drag,
+    is_dragging,
 };
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Id, Pos2, Rect, WidgetText};
@@ -235,7 +236,8 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
         if request.whole_group {
             return is_fixed_group(request).then(DropFeedback::default);
         }
-        note_drag(ctx, tab_id(pane));
+        // An icon of a collapsed column is dragged under another id than a tab.
+        note_drag(ctx, ctx.dragged_id().unwrap_or_else(|| tab_id(pane)));
         if !pane.can_tear_off() || !is_outside(ctx, request.pointer) {
             return pane.is_left_tab().then(DropFeedback::default);
         }
@@ -349,13 +351,17 @@ pub(crate) fn permissions(
     }
 }
 
-/// End the drag of a tab, which goes back to its place.
+/// End the drag of a tab or a group, which goes back to its place. Without one,
+/// nothing happens.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the context of the main window.
 pub(crate) fn end_drag(ctx: &egui::Context) {
-    cancel_drag::<PaneId>(ctx, dock_id());
+    // `cancel_drag` alone would also end the resizing of a pane.
+    if is_dragging::<PaneId>(ctx, dock_id()) {
+        cancel_drag::<PaneId>(ctx, dock_id());
+    }
 }
 
 /// Where the left column's tab strip was drawn last frame, and the menu of its

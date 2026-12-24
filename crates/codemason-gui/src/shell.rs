@@ -1480,6 +1480,10 @@ impl Shell {
                         _ => None,
                     };
                     // The dock draws the fixed tabs as if they could be moved.
+                    // With the real permissions, a drop on the top or bottom edge
+                    // makes a row in the centre column only, as its preview shows.
+                    // With craft-ui's defaults the row went over the whole window,
+                    // the sidebar included.
                     match self
                         .layout
                         .apply_with_permissions(other, |pane| pane.permissions())
@@ -1758,6 +1762,10 @@ impl Shell {
         }
         self.show(ui);
         self.run_dialog_keys(ui.ctx());
+        // The keys and the pointer are the dialog's from the next frame on.
+        if dialogs::replaces_tab_menu(ui.ctx(), &self.app) {
+            crate::dock_tabs::end_drag(ui.ctx());
+        }
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
         // Whatever has opened the dialog, it is answered in the main window.
