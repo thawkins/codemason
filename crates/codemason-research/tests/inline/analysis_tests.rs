@@ -121,6 +121,30 @@ fn parse_analysis_response_renumbers_every_section() {
     assert_eq!(result.open_questions, ["Is Finding 2 right?"]);
 }
 
+/// What orders the findings reads the same references as what rewrites them.
+#[test]
+fn reorder_reads_a_count_as_no_dependency_and_every_reference_as_one() {
+    let ordered = |first: &str| {
+        let findings = [first, "Two.", "Three."].map(String::from);
+        reorder_findings_by_dependency(&findings)
+    };
+    for count in [
+        "Finding 3 suppliers took a year.",
+        "It took a year: finding 3 suppliers was hard.",
+        "Finding 3.5 million homes is hard.",
+    ] {
+        assert_eq!(ordered(count), [count, "Two.", "Three."]);
+    }
+    assert_eq!(
+        ordered("Finding 3 directly contradicts this."),
+        ["Two.", "Three.", "Finding 2 directly contradicts this."]
+    );
+    assert_eq!(
+        ordered("It builds on Findings 2 and 3."),
+        ["Two.", "Three.", "It builds on Findings 1 and 2."]
+    );
+}
+
 /// The other sections, and what an audit says, follow the cap.
 #[test]
 fn cap_findings_renumbers_every_section() {

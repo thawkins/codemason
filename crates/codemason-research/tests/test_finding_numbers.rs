@@ -110,10 +110,42 @@ fn test_a_dropped_finding_in_a_sentence_keeps_the_words_around_it() {
     });
 }
 
+/// Any word can follow the number, also where a sentence starts.
+#[test]
+fn test_a_finding_that_starts_a_sentence_is_renumbered_before_any_word() {
+    let cases = [
+        (
+            "Finding 12 directly contradicts this.",
+            "An omitted finding directly contradicts this.",
+        ),
+        (
+            "Finding 12 details the loan scheme.",
+            "An omitted finding details the loan scheme.",
+        ),
+        (
+            "It fell. Finding 12 therefore carries weight.",
+            "It fell. An omitted finding therefore carries weight.",
+        ),
+        (
+            "It fell (Finding 12 traces why); Finding 2 sharpens it.",
+            "It fell (An omitted finding traces why); Finding 2 sharpens it.",
+        ),
+    ];
+    check_all(&cases, |text| {
+        first_of(20, 8, text, "No direct dependencies.").0
+    });
+}
+
 #[test]
 fn test_numbers_that_name_no_finding_stay() {
     for text in [
         "Finding 13 suppliers took a year.",
+        "Finding 3 suppliers took a year.",
+        "Finding 12 new suppliers took a year.",
+        "Finding 12 to 14 suppliers took a year.",
+        "Finding 12 million homes is hard.",
+        "Finding 200 rural volunteers took a year.",
+        "It took a year: finding 3 suppliers was hard.",
         "They kept finding 12 errors a day [#12].",
         "Finding 3.5 million homes is hard.",
         "Finding 12% more is rare.",

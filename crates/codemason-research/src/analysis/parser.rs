@@ -4,6 +4,7 @@
 //!
 //! These helpers were previously inline in `analysis.rs`.
 
+use super::numbering::named_in;
 use super::{AnalysisOutcome, AnalysisResult, FindingNumbers, SourceBody};
 use crate::document::CrossReference;
 use crate::item::strip_control_chars;
@@ -30,13 +31,6 @@ fn date_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
     RE.get_or_init(|| Regex::new(r"(\d{4}-\d{2}-\d{2})").expect("valid date regex"))
-}
-
-/// Cached `finding N` dependency pattern used by the reordering pass.
-fn finding_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
-    RE.get_or_init(|| Regex::new(r"(?i)\bfinding\s+(\d+)\b").expect("valid regex"))
 }
 
 pub(super) fn parse_analysis_response(text: &str) -> AnalysisResult {
@@ -466,14 +460,9 @@ fn dependency_numbers(findings: &[String]) -> FindingNumbers {
     // Build an adjacency list: edge i -> j means finding i depends on finding j,
     // so j must come before i.
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); findings.len()];
-    let finding_re = finding_re();
     for (idx, finding) in findings.iter().enumerate() {
-        for cap in finding_re.captures_iter(finding) {
-            let dep_num: usize = cap[1].parse().unwrap_or(0);
-            if dep_num == 0 || dep_num > findings.len() {
-                continue;
-            }
-            let dep_idx = dep_num - 1;
+        for number in named_in(finding, findings.len()) {
+            let dep_idx = number - 1;
             if dep_idx != idx && !adj[idx].contains(&dep_idx) {
                 adj[idx].push(dep_idx);
             }

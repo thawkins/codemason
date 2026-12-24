@@ -9,7 +9,8 @@ use super::{
     select_top_relevance_sources, truncation_detail,
 };
 use crate::analysis::{
-    AnalysisEngine, AnalysisOutcome, AnalysisResult, LlmAnalysisEngine, build_source_bodies,
+    AnalysisEngine, AnalysisOutcome, AnalysisResult, FindingNumbers, LlmAnalysisEngine,
+    build_source_bodies,
 };
 use crate::cite_checker::{CitationCheckResult, check_citations, mark_unsupported_citations};
 use crate::contradiction::{
@@ -22,7 +23,7 @@ use crate::document::ResearchDocument;
 use crate::item::ResearchItem;
 use crate::locus::{analyze_loci, investigate_depth};
 use crate::patcher::{PatchResult, build_surgical_patches};
-use crate::readability::{PolishResult, ReadabilityAudit, audit_readability, polish_analysis};
+use crate::readability::{PolishResult, ReadabilityAudit, audit_readability, polish_with_numbers};
 use crate::recipe::run::Card;
 use crate::reconcile::{build_cross_locus_reconcile, build_source_tensions};
 use crate::research_name::ResearchName;
@@ -730,14 +731,17 @@ impl ResearchSession {
         // Apply deterministic final edits to the narrative before assembly:
         // strip control characters, normalize whitespace, and remove empty
         // paragraphs. This runs for every tier that includes the step.
-        if let Some(pr) = router.run_step_if(RunStep::Polish, router_observer, || {
-            let pr = polish_analysis(&mut synth.analysis);
+        if let Some((pr, numbers)) = router.run_step_if(RunStep::Polish, router_observer, || {
+            let (pr, numbers) = polish_with_numbers(&mut synth.analysis);
             observer.on_event(SessionEvent::Synthesis(SynthesisEvent::Polish {
                 result: pr.clone(),
             }));
-            pr
+            (pr, numbers)
         }) {
             synth.polish_result = pr;
+            if let Some(numbers) = numbers {
+                Self::renumber_audits(&numbers, synth);
+            }
         }
 
         // -- Readability Audit (T-015) ----------------------------------
@@ -761,13 +765,19 @@ impl ResearchSession {
         // about a finding names it by its old number.
         let max_findings = config.analysis.max_findings;
         let numbers = crate::analysis::cap_findings(&mut synth.analysis, max_findings, sources);
+        Self::renumber_audits(&numbers, synth);
+        numbers.apply_to_texts(&mut synth.readability_audit.issues);
+    }
+
+    /// Rewrite the finding numbers in what the critics, the patcher and the cite
+    /// check wrote.
+    fn renumber_audits(numbers: &FindingNumbers, synth: &mut SynthesisArtifacts) {
         let audits = synth.synthesis_audit.critic_reports.iter_mut();
         numbers.apply_to_texts(audits.flat_map(|r| r.issues.iter_mut().chain(&mut r.gaps)));
         let patches = synth.patch_result.patches.iter_mut();
         numbers.apply_to_texts(patches.map(|patch| &mut patch.reason));
         numbers.apply_to_texts(&mut synth.cite_check.failed_claims);
         numbers.apply_to_texts(&mut synth.cite_check.issues);
-        numbers.apply_to_texts(&mut synth.readability_audit.issues);
     }
 
     /// Build the `RESEARCH.md` document from the run state and every stage

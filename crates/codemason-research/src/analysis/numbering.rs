@@ -18,10 +18,11 @@ use regex::Regex;
 
 use super::AnalysisResult;
 
-/// Words that can follow the number of a finding: "Finding 3 shows". After
-/// another word a number at the start of a sentence can count something, as in
-/// "Finding 3 suppliers took a year", so it is left alone.
-const WORDS_AFTER_A_NUMBER: &str = "about above addresses adds after again against agrees aligns alone also and answers applies \
+/// Words that can follow the number of a "finding 3" written small: "finding 3
+/// shows". Before another word the number counts something, as in "kept finding
+/// 3 errors a day".
+const WORDS_AFTER_A_NUMBER: &str = "\
+    about above addresses adds after again against agrees aligns alone also and answers applies \
     are argues as assumes at because before below both builds but by calls came can challenges \
     cites clarifies comes compares complements concerns concludes confirmed confirms conflicts \
     connects contains contradicts contrasts corroborates could covers demonstrates depends \
@@ -134,7 +135,7 @@ impl FindingNumbers {
         let mut kept = String::with_capacity(text.len());
         let (mut dropped, mut dropped_last) = (false, false);
         for entry in entries(text) {
-            let runs: Vec<Run> = self.runs(entry, true).collect();
+            let runs: Vec<Run> = runs(entry, true, self.new.len()).collect();
             let named = |run| self.shown(entry, run, Some(own), true).is_some();
             dropped_last = !runs.is_empty() && !runs.iter().any(named);
             dropped |= dropped_last;
@@ -167,7 +168,7 @@ impl FindingNumbers {
     fn rewrite(&self, text: &str, own: Option<usize>, depends: bool) -> String {
         let mut out = String::with_capacity(text.len());
         let mut from = 0;
-        for run in self.runs(text, depends) {
+        for run in runs(text, depends, self.new.len()) {
             let named = self.shown(text, &run, own, true);
             let before = &text[from..run.at.start];
             let opening = ["(", "(see ", "(See "]
@@ -286,70 +287,100 @@ impl FindingNumbers {
     fn new_number(&self, old: usize) -> Option<usize> {
         *self.new.get(old.checked_sub(1)?)?
     }
+}
 
-    /// The references in `text`, in order.
-    fn runs<'t>(&'t self, text: &'t str, depends: bool) -> impl Iterator<Item = Run> + 't {
-        let mut from = 0;
-        std::iter::from_fn(move || {
-            loop {
-                let head = head_re().captures_at(text, from)?;
-                let whole = head.get(0)?;
-                from = whole.end();
-                let (word, number) = (head.get(1)?, head.get(2)?);
-                let capital = word.as_str().starts_with('F');
-                let named = capital && (depends || !starts_sentence(&text[..whole.start()]));
-                let Some(first) = item(text, number.range(), is_plural(word.as_str())) else {
-                    continue;
-                };
-                if !named && counts_a_word(&text[first.end..]) {
-                    continue;
-                }
-                let run = self.run(
-                    text,
-                    whole.start(),
-                    capital,
-                    first,
-                    is_plural(word.as_str()),
-                );
-                from = run.at.end;
-                return Some(run);
-            }
-        })
-    }
+/// The numbers that `finding`, one of `count`, names, without the one of its own
+/// label.
+pub(super) fn named_in(finding: &str, count: usize) -> Vec<usize> {
+    let label = label_re().captures(finding).and_then(|label| label.get(1));
+    let body = &finding[label.map_or(0, |number| number.end())..];
+    let depends = crate::diagram::dependency_range(body).unwrap_or(body.len()..body.len());
+    let before = runs(&body[..depends.start], false, count);
+    let within = runs(&body[depends.clone()], true, count);
+    let after = runs(&body[depends.end..], false, count);
+    before
+        .chain(within)
+        .chain(after)
+        .flat_map(|run| run.items)
+        .flat_map(|item| item.first..=item.last.min(count))
+        .filter(|number| (1..=count).contains(number))
+        .collect()
+}
 
-    /// The reference that starts with `first`, with those joined to it.
-    fn run(&self, text: &str, start: usize, capital: bool, first: Item, plural: bool) -> Run {
-        let mut end = first.end;
-        let mut items = vec![first];
-        let mut plural = plural;
-        while let Some(join) = join_re().find(&text[end..]) {
-            let at = end + join.end();
-            let next = if let Some(head) = head_re().captures(&text[at..])
-                && let (Some(whole), Some(word), Some(number)) =
-                    (head.get(0), head.get(1), head.get(2))
-                && whole.start() == 0
-            {
-                plural = is_plural(word.as_str());
-                item(text, at + number.start()..at + number.end(), plural)
-            } else if let Some(number) = bare_re().captures(&text[at..]).and_then(|n| n.get(1)) {
-                // "Finding 3 and 4", but not "Finding 3 and 4 suppliers".
-                item(text, at + number.start()..at + number.end(), plural).filter(|next| {
-                    next.first <= self.new.len() && (plural || !counts_a_word(&text[next.end..]))
-                })
+/// The references in `text`, in order, to findings of a list of `count`. All
+/// that reads or rewrites a reference goes through here.
+///
+/// "Finding 3" is a reference before any word, unless it starts a sentence and
+/// the number counts what follows: "Finding 3 suppliers took a year". The text
+/// of `depends`, a dependency paragraph, holds no such sentence.
+fn runs(text: &str, depends: bool, count: usize) -> impl Iterator<Item = Run> + '_ {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let head = head_re().captures_at(text, from)?;
+            let whole = head.get(0)?;
+            from = whole.end();
+            let (word, number) = (head.get(1)?, head.get(2)?);
+            let capital = word.as_str().starts_with('F');
+            let plural = is_plural(word.as_str());
+            let Some(first) = item(text, number.range(), plural) else {
+                continue;
+            };
+            let after = &text[first.end..];
+            let counts = if !capital {
+                counts_a_word(after)
+            } else if depends || !starts_sentence(&text[..whole.start()]) {
+                false
             } else {
-                None
+                // A number past the list more likely counts than names.
+                count_re().is_match(after) || (first.first > count && counts_a_word(after))
             };
-            let Some(next) = next else {
-                break;
-            };
-            end = next.end;
-            items.push(next);
+            if counts {
+                continue;
+            }
+            let run = joined(text, whole.start(), capital, first, plural, count);
+            from = run.at.end;
+            return Some(run);
         }
-        Run {
-            at: start..end,
-            capital,
-            items,
-        }
+    })
+}
+
+/// The reference that starts with `first`, with those joined to it.
+fn joined(
+    text: &str,
+    start: usize,
+    capital: bool,
+    first: Item,
+    mut plural: bool,
+    count: usize,
+) -> Run {
+    let mut end = first.end;
+    let mut items = vec![first];
+    while let Some(join) = join_re().find(&text[end..]) {
+        let at = end + join.end();
+        let next = if let Some(head) = head_re().captures(&text[at..])
+            && let (Some(whole), Some(word), Some(number)) = (head.get(0), head.get(1), head.get(2))
+            && whole.start() == 0
+        {
+            plural = is_plural(word.as_str());
+            item(text, at + number.start()..at + number.end(), plural)
+        } else if let Some(number) = bare_re().captures(&text[at..]).and_then(|n| n.get(1)) {
+            // "Finding 3 and 4", but not "Finding 3 and 4 suppliers".
+            item(text, at + number.start()..at + number.end(), plural)
+                .filter(|next| next.first <= count && (plural || !counts_a_word(&text[next.end..])))
+        } else {
+            None
+        };
+        let Some(next) = next else {
+            break;
+        };
+        end = next.end;
+        items.push(next);
+    }
+    Run {
+        at: start..end,
+        capital,
+        items,
     }
 }
 
@@ -423,8 +454,8 @@ fn is_plural(word: &str) -> bool {
     word.ends_with(['s', 'S'])
 }
 
-/// Whether `after`, the text after a number, goes on with a word that the number
-/// can count.
+/// Whether `after`, the text after a number, goes on with a word other than
+/// [`WORDS_AFTER_A_NUMBER`], so that the number can count it.
 fn counts_a_word(after: &str) -> bool {
     let next = after.trim_start_matches(' ');
     if next.len() == after.len() {
@@ -522,6 +553,28 @@ fn join_re() -> &'static Regex {
 fn bare_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     compiled(&RE, r"^#?(\d+)")
+}
+
+/// What the number before it counts: " suppliers", " new homes", " to 5 days". Of
+/// the nouns, those that are as often a verb ("Finding 3 results from") are left
+/// out: a wrong number does more harm than a missed count.
+fn count_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    compiled(
+        &RE,
+        concat!(
+            r"(?i)^ (?:(?:to|or) \d+ )?",
+            r"(?:(?:additional|affordable|different|extra|good|local|more|new|other|separate",
+            r"|similar|suitable) )?",
+            r"(?:alternatives|articles|bugs|buildings|candidates|cities|clients|companies",
+            r"|contractors|councils|countries|customers|days|defects|developers|employees",
+            r"|engineers|errors|examples|families|files|firms|homes|hospitals|hours|houses",
+            r"|households|installers|items|minutes|months|options|participants|people",
+            r"|products|properties|providers|regions|respondents|schools|sites|staff",
+            r"|suppliers|towns|users|vendors|volunteers|ways|weeks|workers|years",
+            r"|hundred|thousand|million|billion|per ?cent)\b",
+        ),
+    )
 }
 
 /// The end of a range: "-5", or with an en dash.

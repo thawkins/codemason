@@ -3083,6 +3083,90 @@ fn verify_and_polish_marks_unsupported_citations_instead_of_aborting() {
     assert_eq!(synth.cite_check.failed_claims.len(), 2);
 }
 
+/// What the audits wrote about a finding follows it when the polish step drops an
+/// empty finding before it.
+#[test]
+fn verify_and_polish_renumbers_the_audits_after_an_empty_finding() {
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+    let router_observer = TierRouterToSessionObserver::new(observer.clone());
+    let mut router = TierRouter::new_with_mode(
+        "polish",
+        "polish",
+        "topic",
+        crate::run_config::Tier::Full,
+        crate::run_config::ResearchMode::default(),
+    );
+    while let Some(step) = router.next_step() {
+        if step == RunStep::Polish {
+            break;
+        }
+        router.start_step(step, &router_observer);
+        router.finish_step(step, &router_observer);
+    }
+    assert_eq!(router.next_step(), Some(RunStep::Polish));
+
+    let about = || vec!["Finding 3 cites no source".to_string()];
+    let mut synth = SynthesisArtifacts {
+        analysis: AnalysisResult {
+            summary: "Finding 3 leads.".to_string(),
+            findings: ["One.", " ", "Three."].map(String::from).to_vec(),
+            ..AnalysisResult::default()
+        },
+        synth_outcome: SynthesizeOutcome::Llm,
+        final_model_label: None,
+        synthesis_audit: crate::synthesis::SynthesisAudit {
+            critic_reports: vec![crate::synthesis::CriticReport {
+                issues: about(),
+                gaps: about(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        patch_result: PatchResult {
+            patches: vec![crate::patcher::SurgicalPatch {
+                reason: about().remove(0),
+                ..Default::default()
+            }],
+            ..PatchResult::empty()
+        },
+        cite_check: CitationCheckResult {
+            failed_claims: about(),
+            issues: about(),
+            ..CitationCheckResult::empty()
+        },
+        polish_result: PolishResult::empty(),
+        readability_audit: ReadabilityAudit::empty(),
+    };
+
+    ResearchSession::verify_and_polish(
+        &SessionConfig::default(),
+        &observer,
+        &[],
+        &mut synth,
+        &mut router,
+        &router_observer,
+    );
+
+    assert_eq!(synth.analysis.summary, "Finding 2 leads.");
+    let critic = &synth.synthesis_audit.critic_reports[0];
+    let reason = [synth.patch_result.patches[0].reason.clone()];
+    for texts in [
+        &critic.issues[..],
+        &critic.gaps,
+        &reason,
+        &synth.cite_check.failed_claims,
+        &synth.cite_check.issues,
+    ] {
+        assert_eq!(texts, ["Finding 2 cites no source"]);
+    }
+    // The readability audit comes after the polish, so it had the new numbers.
+    let readability = &synth.readability_audit.issues;
+    assert!(
+        readability[1].starts_with("Finding 2 is missing"),
+        "{readability:?}"
+    );
+}
+
 /// R-07: separate gather passes each number bodies from `web-01`, so two web
 /// sources can carry the same `body_path`. `write_document` numbers the files
 /// by position, so the concept-citation map must use that position too, not

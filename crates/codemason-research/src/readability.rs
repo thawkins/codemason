@@ -104,6 +104,14 @@ impl ReadabilityAudit {
 /// The function mutates `analysis` in place and returns an auditable list of
 /// changes. It is safe to call on an empty analysis.
 pub fn polish_analysis(analysis: &mut AnalysisResult) -> PolishResult {
+    polish_with_numbers(analysis).0
+}
+
+/// [`polish_analysis`], with the new numbers of the findings when it dropped an
+/// empty one, for what was written about them elsewhere.
+pub(crate) fn polish_with_numbers(
+    analysis: &mut AnalysisResult,
+) -> (PolishResult, Option<FindingNumbers>) {
     let mut result = PolishResult::empty();
 
     // Summary.
@@ -143,10 +151,12 @@ pub fn polish_analysis(analysis: &mut AnalysisResult) -> PolishResult {
         polished_findings.push(polished);
         kept.push(idx);
     }
+    let mut renumbered = None;
     if kept.len() < polished_findings.len() {
         let numbers = FindingNumbers::of_order(kept, polished_findings.len());
         analysis.findings = numbers.apply_to_findings(&polished_findings);
         numbers.apply_to_sections(analysis);
+        renumbered = Some(numbers);
     } else {
         analysis.findings = polished_findings;
     }
@@ -209,7 +219,7 @@ pub fn polish_analysis(analysis: &mut AnalysisResult) -> PolishResult {
         );
     }
 
-    result
+    (result, renumbered)
 }
 
 /// Remove control characters, trim trailing whitespace on each line, and
