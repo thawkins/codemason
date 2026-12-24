@@ -1771,10 +1771,16 @@ impl App {
     ///
     /// * `name` - the item's name, as the List dialog's row carries it.
     pub fn research_update_from_menu(&mut self, name: &str) {
+        self.research_update_as(name, None);
+    }
+
+    /// Run `/research update <name>`, with `--type track` when `track` is given.
+    fn research_update_as(&mut self, name: &str, track: Option<codemason_research::TrackFrom>) {
         // Each menu action is a command of its own, so it opens its own report
         // block, exactly as `research_create_from_menu` does.
         self.session.force_new_message = true;
-        let invocation = format!("/research update {name}");
+        let kind = if track.is_some() { " --type track" } else { "" };
+        let invocation = format!("/research update {name}{kind}");
         if self.research_menu_refuse_while_busy("/research update", name, UPDATE_TOPIC, &invocation)
         {
             return;
@@ -1782,10 +1788,21 @@ impl App {
         self.dispatch_research_command(
             codemason_research::cli::ResearchCliCommand::Update {
                 name: name.to_string(),
-                track: None,
+                track,
             },
             invocation,
         );
+    }
+
+    /// Turn the finished report `name` into a tracker, as `/research update <name>
+    /// --type track` does: what to watch is reviewed first, and the item stays a
+    /// report until the first newsletter is written.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    pub fn research_track_from_menu(&mut self, name: &str) {
+        self.research_update_as(name, Some(codemason_research::TrackFrom::default()));
     }
 
     /// Continue the research item `name`, as `/research continue <name>

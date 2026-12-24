@@ -739,8 +739,12 @@ was found and offers what fits its type: **Open report**, **Open comparison** or
 **Open newsletter**, **Build deck** for a report, **Schedule** for a tracker, and
 **Open folder**. A failed card states the error with **Retry** and **Copy
 error**. **Research > List** searches and
-sorts items, shows archived ones behind **Show archived**, and has a menu per
-row (View deck, Open folder, Copy path, Update, Archive/Unarchive, Delete). The
+sorts items, names the type of each, keeps the types you choose with **Reports**,
+**Comparisons** and **Trackers**, shows archived ones behind **Show archived**, and has a
+menu per row (View deck, Open folder, Copy path, Update, Track changes, Archive/Unarchive,
+Delete). A tracker shows what its last edition found, such as `+4, 2 changed, -1`.
+**Track changes** turns a finished report into a tracker, after telling you what that
+means. The
 report viewer shows the item's status and sources, the same actions, an
 outline of headings, and **Ctrl+F** to find text. For a comparison it opens on
 **Comparison**: the ranking, stars to try another importance (never saved), and a

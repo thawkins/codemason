@@ -18,6 +18,7 @@
 
 use std::time::{Duration, Instant};
 
+use codemason_app_core::app::research_menu::kind_name;
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::research_progress::{
     Depth, RecipeProgress, ResearchKind, ResearchProgress, RowView, StageState, StageView, tally,
@@ -142,12 +143,7 @@ impl Standing {
 
 /// The card's heading: the run's type and name, as in `Comparison: small-suvs`.
 pub(super) fn heading(progress: &ResearchProgress) -> String {
-    let kind = match progress.kind {
-        ResearchKind::Report => "Report",
-        ResearchKind::Compare => "Comparison",
-        ResearchKind::Track => "Tracker",
-    };
-    format!("{kind}: {}", progress.name)
+    format!("{}: {}", kind_name(progress.kind), progress.name)
 }
 
 /// The step a run is in and what it does there.

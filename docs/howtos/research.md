@@ -273,6 +273,9 @@ skip the pause that reviews it.
 /research update rust-async --type track --property "stable release"
 ```
 
+In the GUI, choose **Track changes** in the menu of a finished report in
+**Research > List**.
+
 1. You agree what to watch, as on a tracker's first run.
 2. The items are read from the report's own pages. Nothing is searched or
    fetched, and neither the depth's item limit nor `--age` applies.
@@ -437,6 +440,12 @@ List research items, newest first.
 
 The default output is a fixed-width `NAME/TITLE/STATUS/CREATED/MODIFIED`
 table; JSON is available behind a `--json` flag (CLI and HTTP).
+
+In the GUI, **Research > List** also names the type of each item and, for a
+tracker, what its last edition found: `+4, 2 changed, -1` is four items added, two
+changed and one removed. The chips **Reports**, **Comparisons** and **Trackers** show
+only the types you choose. When nothing is left, **Show all items** clears the
+filters.
 
 ### 4.4 `/research show <name>`
 
@@ -633,8 +642,8 @@ between runs, because the days in between are then not searched.
 
 Scheduling an item again replaces its schedule. Runs fire only while the app
 is open. In the GUI, the List row menu's **Schedule updates...** opens a form
-with Daily / Weekly / Monthly and an "Only notify when findings change" box;
-a scheduled row shows its next run under its status and offers
+with Daily / Weekly / Monthly and an "Only notify when something changes"
+box; a scheduled row shows its next run under its status and offers
 **Remove schedule**.
 
 ### 4.6C `/research ask <name> <question>`
@@ -712,7 +721,7 @@ each collection with its item count. Choosing a collection filters the table
 and shows **Edit collection**; **+ New collection** opens the same editor
 (name, instructions, pinned sources as a list - each row has a remove
 button and the last field pins another - and the four defaults). Tags show as
-filter chips beside **Show archived**, and the row menu has **Move to
+filter chips after **Show archived**, and the row menu has **Move to
 collection...**. A new run
 takes `--collection` and `--tag`.
 

@@ -11,8 +11,8 @@ mod support;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_menu::{
-    ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, research_index, search_and_sort,
-    with_live_runs,
+    ResearchKind, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, research_index,
+    search_and_sort, with_live_runs,
 };
 
 /// A scratch project directory holding the research items a test writes,
@@ -180,7 +180,10 @@ fn test_research_index_merges_live_runs() {
     );
     let rows = with_live_runs(
         &scratch.rows(),
-        [("kept", "kept topic"), ("fresh", "a new topic")],
+        [
+            ("kept", "kept topic", ResearchKind::Report),
+            ("fresh", "a new topic", ResearchKind::Track),
+        ],
     );
     let named: Vec<(&str, &str, &str)> = rows
         .iter()
@@ -434,4 +437,167 @@ async fn test_research_list_reads_again_when_a_run_finishes() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     panic!("the finished run's item was not read within 3s");
+}
+
+/// Write `file` of item `name` with `lines` more in its frontmatter.
+fn typed(scratch: &Scratch, name: &str, lines: &str) {
+    let dir = scratch.research().join(name);
+    std::fs::create_dir_all(&dir).expect("item dir");
+    let report = format!(
+        "---\nname: {name}\ntitle: {name}\ntopic: a topic\nstatus: complete\n{lines}\
+         created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# {name}\n"
+    );
+    std::fs::write(dir.join("RESEARCH-2026-12-01.md"), report).expect("report");
+}
+
+/// The type of each row, by name.
+fn kinds(rows: &[ResearchRow]) -> std::collections::BTreeMap<&str, ResearchKind> {
+    rows.iter()
+        .map(|row| (row.name.as_str(), row.kind))
+        .collect()
+}
+
+/// The type is the one that the viewer finds: the newest report says it, and the
+/// item's files do when no report can be read.
+#[test]
+fn test_row_type_from_frontmatter() {
+    let scratch = Scratch::new("types");
+    typed(&scratch, "a-report", "type: report\n");
+    typed(&scratch, "a-comparison", "type: compare\n");
+    typed(&scratch, "a-tracker", "type: track\n");
+    for (name, file) in [
+        ("broken-tracker", "SNAPSHOT-2026-12-01.json"),
+        ("broken-comparison", "COMPARISON-2026-12-01.json"),
+        ("only-a-deck", "DECK-2026-12-01.md"),
+    ] {
+        scratch.dir(name);
+        std::fs::write(scratch.research().join(name).join(file), "{}").expect("file");
+    }
+    let rows = scratch.rows();
+    let expected = [
+        ("a-comparison", ResearchKind::Compare),
+        ("a-report", ResearchKind::Report),
+        ("a-tracker", ResearchKind::Track),
+        ("broken-comparison", ResearchKind::Compare),
+        ("broken-tracker", ResearchKind::Track),
+        ("only-a-deck", ResearchKind::Report),
+    ];
+    assert_eq!(kinds(&rows), expected.into());
+}
+
+#[test]
+fn test_old_items_are_reports_even_competitive_ones() {
+    let scratch = Scratch::new("old-types");
+    typed(&scratch, "plain", "");
+    let line = "invocation: \"/research create rivals three rivals --mode competitive\"\n";
+    typed(&scratch, "rivals", line);
+    let rows = scratch.rows();
+    let expected = [
+        ("plain", ResearchKind::Report),
+        ("rivals", ResearchKind::Report),
+    ];
+    assert_eq!(kinds(&rows), expected.into());
+}
+
+/// The counts are those of the newest finished edition. What is not known is left
+/// out and never shown as zero.
+#[test]
+fn test_tracker_row_shows_last_counts() {
+    let scratch = Scratch::new("counts");
+    let edition = |name: &str, edition: &str, counts: &str, finished: bool| {
+        let dir = scratch.research().join(name);
+        let news = format!("---\nedition: {edition}\n{counts}\n---\n\n# News\n");
+        std::fs::write(dir.join(format!("UPDATE-{edition}.md")), news).expect("newsletter");
+        if finished {
+            std::fs::write(dir.join(format!("SNAPSHOT-{edition}.json")), "{}").expect("snapshot");
+        }
+    };
+    let of = |added: usize, changed: usize, removed: usize, unconfirmed: usize| {
+        format!(
+            "counts: {added} added, {changed} changed, {removed} removed, \
+             {unconfirmed} not confirmed"
+        )
+    };
+    for name in ["first-run", "full", "quiet", "some", "unreadable", "news"] {
+        typed(&scratch, name, "type: track\n");
+    }
+    edition("full", "2026-12-08-9", &of(9, 9, 9, 9), true);
+    edition("full", "2026-12-08-10", &of(4, 2, 1, 3), true);
+    // Left by a run that was killed before it finished the edition.
+    edition("full", "2026-12-09", &of(7, 7, 7, 7), false);
+    edition("quiet", "2026-12-08", &of(0, 0, 0, 5), true);
+    edition("some", "2026-12-08", &of(3, 0, 0, 0), true);
+    edition("unreadable", "2026-12-08", "counts: **many** added", true);
+    edition("news", "2026-12-08", "previous: 2026-12-01", true);
+    typed(&scratch, "a-report", "");
+    edition("a-report", "2026-12-08", &of(4, 2, 1, 3), true);
+
+    let rows = scratch.rows();
+    let counts: std::collections::BTreeMap<&str, Option<&str>> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.counts.as_deref()))
+        .collect();
+    let expected = [
+        ("a-report", None),
+        ("first-run", None),
+        ("full", Some("+4, 2 changed, -1")),
+        ("news", None),
+        ("quiet", Some("No changes")),
+        ("some", Some("+3")),
+        ("unreadable", None),
+    ];
+    assert_eq!(counts, expected.into());
+}
+
+/// A title and a topic are text from a file: one line without anything hidden, and
+/// Markdown in it stays as it is.
+#[test]
+fn test_a_title_from_a_file_is_one_plain_line() {
+    let scratch = Scratch::new("plain-title");
+    let title = "**Bold** [a](http://x.example) \u{202e}evil\u{200b} \u{1b}[31mred";
+    let long = "word ".repeat(4000);
+    scratch.item(
+        "hidden-marks",
+        "RESEARCH-2026-12-01.md",
+        title,
+        "complete",
+        "2026-12-01T09:00:00Z",
+    );
+    scratch.item(
+        "long-title",
+        "RESEARCH-2026-12-01.md",
+        &long,
+        "complete",
+        "2026-12-01T08:00:00Z",
+    );
+    let rows = scratch.rows();
+    assert_eq!(rows[0].title, "**Bold** [a](http://x.example) evil red");
+    assert_eq!(rows[0].topic, rows[0].title);
+    assert!(rows[1].title.starts_with("word word"));
+    assert!(rows[1].title.chars().count() <= 1000);
+}
+
+/// Types sort by their names, newest first within one. A run that has written
+/// nothing yet has the type it was started with, and one that turns a report into
+/// a tracker leaves it a report until its newsletter is there.
+#[test]
+fn test_rows_sort_by_type_and_a_run_brings_its_own() {
+    let scratch = Scratch::new("sort-type");
+    typed(&scratch, "z-comparison", "type: compare\n");
+    typed(&scratch, "a-report", "");
+    let mut rows = with_live_runs(
+        &scratch.rows(),
+        [
+            ("a-report", "a topic", ResearchKind::Track),
+            ("m-new", "a topic", ResearchKind::Track),
+        ],
+    );
+    assert_eq!(kinds(&rows)["a-report"], ResearchKind::Report);
+    assert_eq!(kinds(&rows)["m-new"], ResearchKind::Track);
+    let names =
+        |rows: &[ResearchRow]| -> Vec<String> { rows.iter().map(|row| row.name.clone()).collect() };
+    search_and_sort(&mut rows, "", ResearchSort::Type, true);
+    assert_eq!(names(&rows), ["z-comparison", "a-report", "m-new"]);
+    search_and_sort(&mut rows, "", ResearchSort::Type, false);
+    assert_eq!(names(&rows), ["m-new", "a-report", "z-comparison"]);
 }

@@ -33,6 +33,9 @@ mod test_screenshots_research_card;
 #[path = "test_screenshots_research_create.rs"]
 mod test_screenshots_research_create;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_research_list.rs"]
+mod test_screenshots_research_list;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_research_review.rs"]
 mod test_screenshots_research_review;
 #[cfg(feature = "screenshots")]

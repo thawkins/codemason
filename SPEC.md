@@ -4996,9 +4996,20 @@ The **List** dialog lists every item, archived and unreadable ones included,
 with live runs merged in as `running` rows (`research_menu::with_live_runs`).
 Archived rows show behind a **Show archived** chip. A search field filters the
 rows and the column headings sort them (`research_menu::search_and_sort`); each
-title carries its topic as supporting text. A row's primary action is View; its
-menu holds View deck, Open folder, Copy path, Update, Continue (not on an
-archived row), Archive or Unarchive, and Delete (`ResearchManage`). Update,
+title carries its topic as supporting text. A **Type** column names the type
+(`ResearchRow::kind`, by the same rule as the viewer: `research_documents::item_kind`),
+and a tracker has the counts of its last finished edition below it, such as
+`+4, 2 changed, -1` (`ResearchRow::counts`; zeros are left out, an edition without news
+reads `No changes`, and unknown counts show nothing). The chips **Reports**,
+**Comparisons** and **Trackers** keep the chosen types, together with the search, tag,
+collection and archived filters; a list in which they leave nothing says which filters
+are on and offers **Show all items**. In a table under 660 points the name stands below
+the title in place of the topic. Type and counts are read with the rows on the blocking
+pool, not while drawing. A row's primary action is View; its
+menu holds View deck, Open folder, Copy path, Update, Track changes, Continue (not on an
+archived row), Archive or Unarchive, and Delete (`ResearchManage`). Track changes is there
+for a Report that is `complete` and that no live run works on; it runs `/research update
+<name> --type track` (`App::research_track_from_menu`). Update, Track changes,
 Continue and Delete ask first; Update's confirmation shows the recorded command
 it will replay, and Continue's has a field for an optional follow-up question.
 

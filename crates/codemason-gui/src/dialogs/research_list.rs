@@ -5,11 +5,18 @@
 //!
 //! **View** is the row's one button. Everything else is in its row menu
 //! ([`MORE_LABEL`]): View deck (when the item has a `DECK-*.md`), Open folder,
-//! Copy path, Update, Continue, Archive or Unarchive, and Delete. Update
+//! Copy path, Update, Track changes, Continue, Archive or Unarchive, and Delete.
+//! Track changes is there for a finished report that no run is working on: it
+//! turns the item into a tracker, and says first what that means. Update
 //! re-runs the whole pipeline and overwrites the report, and Delete cannot be
 //! undone, so both first turn the dialog into a confirmation - Update's shows
 //! the command it will replay - and run only on its confirm button. Continue
 //! (R-55) asks the same way, with a field for an optional follow-up question.
+//!
+//! A chip for each type keeps the items of that type; several can be on, and none
+//! means every type. The chips work together with the search, the tags and the
+//! collection, and stay as they are when the rows are read again. When nothing is
+//! left the dialog says which filters did that, and [`SHOW_ALL_LABEL`] clears them.
 //!
 //! A search field keeps the rows whose name, title, topic or status contains
 //! its text, and each column heading sorts by that column, again to reverse
@@ -32,11 +39,11 @@
 //! taking input however many items there are and however slow the disk is.
 //!
 //! The rows are then drawn as a Material table with a heading row and one row
-//! per item: its name, title, status (a Material badge) and the day it was last
-//! written, then the two actions. The columns are as wide as the table needs
-//! and scroll sideways together when the window is too narrow to hold them, so
-//! a 640-point window can still reach **Update** and **View** rather than
-//! losing them past the dialog's edge.
+//! per item: its name, title, type, status (a Material badge) and the day it was
+//! last written, then the two actions. A tracker has the counts of its last
+//! edition under its type. Below 660 points the name moves under the
+//! title, where the topic was: that leaves room for the type and keeps the sort by
+//! date. Only a window narrower than the smallest one scrolls the table sideways.
 //!
 //! Each button is one of the menu's other backends, never command text:
 //! **Update** hands the row's name to
@@ -64,8 +71,8 @@
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_collection::Collection;
 use codemason_app_core::app::research_menu::{
-    ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
-    with_live_runs,
+    ResearchKind, ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE,
+    kind_name, search_and_sort, with_live_runs,
 };
 use codemason_app_core::app::research_schedule::{
     CADENCES, changes_file, schedule_preview, span_warning,
@@ -101,6 +108,10 @@ pub const RESEARCH_LIST_TITLE: &str = "Research items";
 /// after a confirmation (R-33).
 pub const UPDATE_LABEL: &str = "Update";
 
+/// The row menu entry that turns a finished report into a tracker, as
+/// `/research update <name> --type track` does, after a confirmation.
+pub const TRACK_LABEL: &str = "Track changes";
+
 /// The row menu entry that continues the item, as `/research continue` does,
 /// after a confirmation that takes an optional follow-up (R-55).
 pub const CONTINUE_LABEL: &str = "Continue";
@@ -135,8 +146,8 @@ pub const SCHEDULE_LABEL: &str = "Schedule updates...";
 /// The row menu entry that removes an item's schedule.
 pub const UNSCHEDULE_LABEL: &str = "Remove schedule";
 
-/// The schedule form's checkbox: alert only when findings change.
-pub const NOTIFY_CHANGES_LABEL: &str = "Only notify when findings change";
+/// The schedule form's checkbox: alert only when something changes.
+pub const NOTIFY_CHANGES_LABEL: &str = "Only notify when something changes";
 
 /// The schedule form's segment for a schedule typed as an expression.
 pub const CUSTOM_CADENCE: &str = "Custom";
@@ -153,12 +164,25 @@ pub const EXPORT_AS_LABEL: &str = "Export as";
 /// The chip that shows archived items too (R-32).
 pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 
+/// The button that takes every filter off a list in which nothing is left.
+pub const SHOW_ALL_LABEL: &str = "Show all items";
+
+/// The chips that keep the items of a type.
+pub const TYPE_CHIPS: [(ResearchKind, &str); 3] = [
+    (ResearchKind::Report, "Reports"),
+    (ResearchKind::Compare, "Comparisons"),
+    (ResearchKind::Track, "Trackers"),
+];
+
 /// Label of the List's search field (R-35).
 pub const SEARCH_LABEL: &str = "Search research items";
 
 /// Accessible name prefix of a sortable column heading (R-35); the table
 /// component names every sortable heading this way.
 pub const SORT_BY_LABEL: &str = crate::material::table::SORT_BY_LABEL;
+
+/// The status of an archived item.
+const ARCHIVED: &str = "archived";
 
 /// The confirmation's button that runs the confirmed action.
 pub const CONFIRM_LABEL: &str = "Confirm";
@@ -180,10 +204,6 @@ pub const NOTHING_TO_SHOW: &str =
 /// What the dialog says while its rows are being read.
 pub const READING: &str = "Reading this project's research items...";
 
-/// The table's column headings, in drawing order. The last column holds the
-/// row's two buttons and has no heading of its own.
-pub const COLUMNS: [&str; 4] = ["Name", "Title", "Status", "Updated"];
-
 /// The drawer column's width: the drawer and its padding (gap G6).
 const DRAWER_COLUMN: f32 = crate::dialogs::research_collections::DRAWER_WIDTH + 24.0;
 
@@ -200,56 +220,93 @@ const MENU_WIDTH: f32 = 240.0;
 /// Width of the dialog, in points.
 const WIDTH: f32 = 980.0;
 
-/// The sort key behind each heading of [`COLUMNS`], in the same order.
-const SORTS: [ResearchSort; 4] = [
-    ResearchSort::Name,
-    ResearchSort::Title,
-    ResearchSort::Status,
-    ResearchSort::Updated,
+/// The narrowest table that has a column for the name. A narrower one has the name
+/// under the title.
+const WIDE_TABLE: f32 = TABLE_BESIDE_DRAWER;
+
+/// A column of the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    /// The item's name.
+    Name,
+    /// Its title, with the topic or the name below.
+    Title,
+    /// Its type, with a tracker's last counts below.
+    Type,
+    /// Its status, with its next scheduled update below.
+    Status,
+    /// The day it was last written.
+    Updated,
+    /// View and the row's menu.
+    Actions,
+}
+
+/// The columns of a table of at least [`WIDE_TABLE`] points.
+const WIDE_COLUMNS: [Column; 6] = [
+    Column::Name,
+    Column::Title,
+    Column::Type,
+    Column::Status,
+    Column::Updated,
+    Column::Actions,
 ];
 
-/// The table's columns (R-41, R-43): proportional widths over a floor each,
-/// so a narrow window narrows every column instead of pushing the actions out
-/// of the dialog. The title takes the largest share, and the actions column
-/// is as wide as View and the row's menu button need.
-const TABLE_COLUMNS: [TableColumn<'static>; 5] = [
-    TableColumn {
-        label: COLUMNS[0],
-        share: 2.0,
-        min_width: 88.0,
-        sortable: true,
-    },
-    TableColumn {
-        label: COLUMNS[1],
-        share: 4.0,
-        min_width: 72.0,
-        sortable: true,
-    },
-    TableColumn {
-        label: COLUMNS[2],
-        share: 1.0,
-        min_width: 92.0,
-        sortable: true,
-    },
-    TableColumn {
-        label: COLUMNS[3],
-        share: 1.0,
-        min_width: 84.0,
-        sortable: true,
-    },
-    TableColumn {
-        label: "",
-        share: 0.0,
-        min_width: 136.0,
-        sortable: false,
-    },
+/// The columns of a narrower table.
+const NARROW_COLUMNS: [Column; 5] = [
+    Column::Title,
+    Column::Type,
+    Column::Status,
+    Column::Updated,
+    Column::Actions,
 ];
+
+impl Column {
+    /// The key that its heading sorts by.
+    const fn sort(self) -> Option<ResearchSort> {
+        match self {
+            Self::Name => Some(ResearchSort::Name),
+            Self::Title => Some(ResearchSort::Title),
+            Self::Type => Some(ResearchSort::Type),
+            Self::Status => Some(ResearchSort::Status),
+            Self::Updated => Some(ResearchSort::Updated),
+            Self::Actions => None,
+        }
+    }
+
+    /// Its heading and widths (R-41, R-43): a share of the room over a floor, so a
+    /// narrow window narrows every column instead of pushing the actions out of
+    /// the dialog. The title takes the largest share. The floor of the type holds
+    /// a tracker's counts, and the actions are as wide as their buttons.
+    const fn layout(self) -> TableColumn<'static> {
+        let (label, share, min_width) = match self {
+            Self::Name => ("Name", 1.0, 88.0),
+            Self::Title => ("Title", 4.0, 96.0),
+            Self::Type => ("Type", 0.5, 104.0),
+            Self::Status => ("Status", 0.5, 92.0),
+            Self::Updated => ("Updated", 0.0, 84.0),
+            Self::Actions => ("", 0.0, 136.0),
+        };
+        TableColumn {
+            label,
+            share,
+            min_width,
+            sortable: self.sort().is_some(),
+        }
+    }
+}
 
 /// What a row's button or menu entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResearchActionKind {
     /// Re-run the item, as `/research update <name>` does (confirmed).
     Update,
+    /// Turn the finished report into a tracker, as `/research update <name>
+    /// --type track` does (confirmed).
+    Track {
+        /// The item's folder when it was asked for, so that a window which has
+        /// moved to another project does not start an item of the same name there.
+        folder: std::path::PathBuf,
+    },
     /// Continue the item, as `/research continue <name> [follow-up]` does
     /// (confirmed): the follow-up the confirmation was given, if any (R-55).
     Continue(Option<String>),
@@ -267,7 +324,7 @@ pub enum ResearchActionKind {
     Export(codemason_app_core::app::research_menu::ExportFormat),
     /// Re-run the item on a schedule, as `/research schedule` does (asked
     /// for on the schedule form): the cadence word and whether to alert
-    /// after every run rather than only when findings change.
+    /// after every run rather than only when something changes.
     Schedule {
         /// `daily`, `weekly` or `monthly`.
         cadence: String,
@@ -305,10 +362,12 @@ struct Pending {
     /// The item's recorded command, which the schedule form checks the cadence
     /// against.
     invocation: Option<String>,
-    /// The schedule form's "only notify when findings change" box.
+    /// The schedule form's "only notify when something changes" box.
     changes_only: bool,
     /// The move picker's choice (gap G6); `None` is No collection.
     target: Option<String>,
+    /// The item's folder, which Track changes hands on.
+    folder: std::path::PathBuf,
 }
 
 impl Pending {
@@ -317,6 +376,7 @@ impl Pending {
         Self {
             question: confirm_question(app, &action),
             invocation: recorded_command(app, &action.name),
+            folder: app.cwd_path.join("research").join(&action.name),
             action,
             follow_up: String::new(),
             cadence: 0,
@@ -355,6 +415,11 @@ fn collection_filter_id() -> Id {
 /// The egui memory slot of the chosen tag filter.
 fn tag_filter_id() -> Id {
     Id::unique("codemason_research_list_tag_filter")
+}
+
+/// The egui memory slot of the types whose chips are on.
+fn type_filter_id() -> Id {
+    Id::unique("codemason_research_list_type_filter")
 }
 
 /// The egui memory slot of the Collection editor's draft; present while the
@@ -507,7 +572,7 @@ fn status_tone(status: &str) -> BadgeTone {
     match status {
         "complete" => BadgeTone::Success,
         "in-progress" => BadgeTone::Primary,
-        "archived" => BadgeTone::Neutral,
+        ARCHIVED => BadgeTone::Neutral,
         STATUS_RUNNING => BadgeTone::Primary,
         STATUS_UNREADABLE => BadgeTone::Error,
         _ => BadgeTone::Secondary,
@@ -594,8 +659,10 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
             };
             let live = app
                 .research_runs_in_project()
-                .map(|run| (run.name.as_str(), run.topic.as_str()));
+                .map(|run| (run.name.as_str(), run.topic.as_str(), run.kind));
             let mut rows = with_live_runs(rows, live);
+            let has_items = !rows.is_empty();
+            let all_archived = rows.iter().all(|row| row.status == ARCHIVED);
             let mut filter = ctx
                 .data(|d| d.get_temp::<Option<String>>(collection_filter_id()))
                 .flatten();
@@ -646,55 +713,74 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                             }
                             rows.retain(|row| row.collection.as_deref() == Some(name.as_str()));
                         }
-                        let show_archived =
-                            ctx.data(|d| d.get_temp::<bool>(archived_id()).unwrap_or(false));
-                        let mut query =
-                            ctx.data(|d| d.get_temp::<String>(query_id()).unwrap_or_default());
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui(egui::vec2(SEARCH_WIDTH, ui.available_height()), |ui| {
-                                outlined_text_field(
-                                    ui,
-                                    &palette,
-                                    SEARCH_LABEL,
-                                    &mut query,
-                                    None,
-                                    false,
-                                );
-                            });
+                        let (mut query, mut types, mut show_archived) = ctx.data(|d| {
+                            (
+                                d.get_temp::<String>(query_id()).unwrap_or_default(),
+                                d.get_temp::<Vec<ResearchKind>>(type_filter_id())
+                                    .unwrap_or_default(),
+                                d.get_temp::<bool>(archived_id()).unwrap_or(false),
+                            )
+                        });
+                        if wide {
+                            // Room for the field's label, which stands on its border.
                             ui.add_space(space::SM);
-                            if chip(
+                        }
+                        ui.scope(|ui| {
+                            ui.set_max_width(SEARCH_WIDTH.min(ui.available_width()));
+                            outlined_text_field(
                                 ui,
                                 &palette,
-                                ChipKind::Filter {
-                                    selected: show_archived,
-                                },
+                                SEARCH_LABEL,
+                                &mut query,
                                 None,
-                                SHOW_ARCHIVED_LABEL,
-                            )
-                            .clicked()
-                            {
-                                ctx.data_mut(|d| d.insert_temp(archived_id(), !show_archived));
+                                false,
+                            );
+                        });
+                        ui.add_space(space::SM);
+                        ui.horizontal_wrapped(|ui| {
+                            type_chips(ui, &palette, &mut types);
+                            let kind = ChipKind::Filter {
+                                selected: show_archived,
+                            };
+                            if chip(ui, &palette, kind, None, SHOW_ARCHIVED_LABEL).clicked() {
+                                show_archived = !show_archived;
                             }
                             tag_chips(ui, &palette, &rows);
                         });
-                        if let Some(tag) = ctx
-                            .data(|d| d.get_temp::<Option<String>>(tag_filter_id()))
-                            .flatten()
-                        {
-                            rows.retain(|row| row.tags.contains(&tag));
-                        }
-                        ctx.data_mut(|d| d.insert_temp(query_id(), query.clone()));
                         ui.add_space(space::SM);
-                        if !show_archived {
-                            rows.retain(|row| row.status != "archived");
-                        }
-                        let (sort, ascending) = ctx.data(|d| {
-                            d.get_temp::<(ResearchSort, bool)>(sort_id())
-                                .unwrap_or(DEFAULT_SORT)
+                        let (tag, (sort, ascending)) = ctx.data(|d| {
+                            (
+                                d.get_temp::<Option<String>>(tag_filter_id()).flatten(),
+                                d.get_temp::<(ResearchSort, bool)>(sort_id())
+                                    .unwrap_or(DEFAULT_SORT),
+                            )
+                        });
+                        ctx.data_mut(|d| {
+                            d.insert_temp(query_id(), query.clone());
+                            d.insert_temp(type_filter_id(), types.clone());
+                            d.insert_temp(archived_id(), show_archived);
+                        });
+                        rows.retain(|row| {
+                            (types.is_empty() || types.contains(&row.kind))
+                                && tag.as_ref().is_none_or(|tag| row.tags.contains(tag))
                         });
                         search_and_sort(&mut rows, &query, sort, ascending);
-                        if rows.is_empty() {
+                        let found = rows.len();
+                        if !show_archived {
+                            rows.retain(|row| row.status != ARCHIVED);
+                        }
+                        if !has_items {
                             material_hint(ui, &palette, NOTHING_TO_SHOW);
+                        } else if rows.is_empty() {
+                            let why =
+                                why_empty(&types, filter.as_deref(), tag.as_deref(), &query, found);
+                            material_hint(ui, &palette, &why);
+                            ui.add_space(space::SM);
+                            if button(ui, &palette, ButtonKind::Tonal, None, SHOW_ALL_LABEL)
+                                .clicked()
+                            {
+                                show_all(ctx, all_archived);
+                            }
                         } else {
                             chosen = table(ui, &palette, &rows, &app.research_schedules());
                         }
@@ -736,6 +822,7 @@ fn needs_confirm(kind: &ResearchActionKind) -> bool {
     matches!(
         kind,
         ResearchActionKind::Update
+            | ResearchActionKind::Track { .. }
             | ResearchActionKind::Continue(_)
             | ResearchActionKind::Schedule { .. }
             | ResearchActionKind::Move(_)
@@ -763,6 +850,22 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
              the app is open, and the changes are written to {}.",
             action.name,
             changes_file(recorded_command(app, &action.name).as_deref())
+        ),
+        ResearchActionKind::Track { .. } if recorded_command(app, &action.name).is_none() => {
+            format!(
+                "{} recorded no command, so it cannot become a tracker. Create a tracker under \
+                 a new name instead.",
+                action.name
+            )
+        }
+        ResearchActionKind::Track { .. } => format!(
+            "Turn the report {} into a tracker?\n\n\
+             First you check what to watch. The run then searches the web and writes a \
+             newsletter of what changed since the report. The report is kept, and until the \
+             newsletter is written the item stays a report.\n\n\
+             After that, Update and schedules run the tracker. It cannot be turned back into a \
+             report. Options that only a report has are left out, and the run's log names them.",
+            action.name
         ),
         ResearchActionKind::Move(_) => {
             format!("Move {} into which collection?", action.name)
@@ -801,6 +904,7 @@ fn confirm(
     let continuing = matches!(pending.action.kind, ResearchActionKind::Continue(_));
     let scheduling = matches!(pending.action.kind, ResearchActionKind::Schedule { .. });
     let moving = matches!(pending.action.kind, ResearchActionKind::Move(_));
+    let tracking = matches!(pending.action.kind, ResearchActionKind::Track { .. });
     // The cadence can change below; the warning follows in the next frame.
     let warning = scheduling.then(|| pending.span_warning()).flatten();
     // The question scrolls in the room above Back and Confirm: a long
@@ -913,9 +1017,12 @@ fn confirm(
             ui.ctx().data_mut(|d| d.remove::<Pending>(pending_id()));
         }
         // A custom schedule the scheduler would refuse cannot be confirmed.
-        let ready = !scheduling
-            || pending.cadence < CADENCES.len()
-            || schedule_preview(&pending.custom).is_ok();
+        // Nor can a report that has no command to make a tracker of.
+        let ready = if scheduling {
+            pending.cadence < CADENCES.len() || schedule_preview(&pending.custom).is_ok()
+        } else {
+            !tracking || pending.invocation.is_some()
+        };
         let confirmed = ui
             .add_enabled_ui(ready, |ui| {
                 button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked()
@@ -937,10 +1044,86 @@ fn confirm(
             if moving {
                 action.kind = ResearchActionKind::Move(pending.target.clone());
             }
+            if tracking {
+                action.kind = ResearchActionKind::Track {
+                    folder: pending.folder.clone(),
+                };
+            }
             chosen = Some(action);
         }
     });
     chosen
+}
+
+/// Draw a filter chip for each type. Any number of `types` can be chosen.
+fn type_chips(ui: &mut egui::Ui, palette: &Palette, types: &mut Vec<ResearchKind>) {
+    for (kind, label) in TYPE_CHIPS {
+        let selected = types.contains(&kind);
+        if chip(ui, palette, ChipKind::Filter { selected }, None, label).clicked() {
+            if selected {
+                types.retain(|chosen| *chosen != kind);
+            } else {
+                types.push(kind);
+            }
+        }
+    }
+}
+
+/// Why no item is listed though the project has some: the filters that are on, and
+/// the `archived` items that they leave and that are hidden.
+fn why_empty(
+    types: &[ResearchKind],
+    collection: Option<&str>,
+    tag: Option<&str>,
+    query: &str,
+    archived: usize,
+) -> String {
+    /// The most of the searched text that is repeated, in characters.
+    const QUERY: usize = 60;
+    let chosen = TYPE_CHIPS.iter().filter(|(kind, _)| types.contains(kind));
+    let chosen: Vec<String> = chosen.map(|(_, label)| label.to_lowercase()).collect();
+    let mut what = match chosen.as_slice() {
+        [one] => one.clone(),
+        [first, second] => format!("{first} or {second}"),
+        _ => "items".to_string(),
+    };
+    if let Some(name) = collection {
+        what.push_str(&format!(" in the collection \"{name}\""));
+    }
+    if let Some(tag) = tag {
+        what.push_str(&format!(" with the tag \"{tag}\""));
+    }
+    let query = query.trim();
+    let mut why = if !query.is_empty() {
+        let cut: String = query.chars().take(QUERY).collect();
+        let dots = if cut.len() < query.len() { "..." } else { "" };
+        format!("No {what} match \"{cut}{dots}\".")
+    } else if what == "items" {
+        return format!("Every item is archived. Turn on {SHOW_ARCHIVED_LABEL} to see them.");
+    } else {
+        format!("There are no {what}.")
+    };
+    match archived {
+        0 => {}
+        1 => why.push_str(&format!(
+            " 1 archived item matches: turn on {SHOW_ARCHIVED_LABEL} to see it."
+        )),
+        many => why.push_str(&format!(
+            " {many} archived items match: turn on {SHOW_ARCHIVED_LABEL} to see them."
+        )),
+    }
+    why
+}
+
+/// Take every filter off. Archived items show only when there are no others.
+fn show_all(ctx: &egui::Context, all_archived: bool) {
+    ctx.data_mut(|d| {
+        d.insert_temp(query_id(), String::new());
+        d.insert_temp(type_filter_id(), Vec::<ResearchKind>::new());
+        d.insert_temp(tag_filter_id(), None::<String>);
+        d.insert_temp(collection_filter_id(), None::<String>);
+        d.insert_temp(archived_id(), all_archived);
+    });
 }
 
 /// Draw a filter chip for each tag the listed items carry (gap G6); a
@@ -1008,22 +1191,28 @@ fn table(
     schedules: &[(String, String)],
 ) -> Option<ResearchAction> {
     let mut chosen = None;
-    let widths = column_widths(&TABLE_COLUMNS, ui.available_width());
+    let columns: &[Column] = if ui.available_width() < WIDE_TABLE {
+        &NARROW_COLUMNS
+    } else {
+        &WIDE_COLUMNS
+    };
+    let layout: Vec<TableColumn<'_>> = columns.iter().map(|column| column.layout()).collect();
+    let widths = column_widths(&layout, ui.available_width());
     // The room under the heading row, less a sideways scroll bar's.
     let rows_height = (ui.available_height() - HEADER_HEIGHT - space::SM).max(0.0);
     let (sort, ascending) = ui.ctx().data(|d| {
         d.get_temp::<(ResearchSort, bool)>(sort_id())
             .unwrap_or(DEFAULT_SORT)
     });
-    let current = SORTS
+    let current = columns
         .iter()
-        .position(|key| *key == sort)
+        .position(|column| column.sort() == Some(sort))
         .map(|column| TableSort { column, ascending });
     egui::ScrollArea::horizontal()
         .id_salt("codemason_research_list_columns")
         .show(ui, |ui| {
-            if let Some(key) = table_header(ui, palette, &TABLE_COLUMNS, &widths, current)
-                .and_then(|column| SORTS.get(column).copied())
+            if let Some(key) = table_header(ui, palette, &layout, &widths, current)
+                .and_then(|column| columns.get(column)?.sort())
             {
                 // A second click on the sorted column reverses it; a new
                 // column starts in its natural direction (A to Z, newest
@@ -1049,7 +1238,7 @@ fn table(
                             .map(|(_, due)| due.as_str())
                     });
                     if let Some(row) = rows.get(index)
-                        && let Some(action) = item_row(ui, palette, row, schedule, &widths)
+                        && let Some(action) = item_row(ui, palette, row, schedule, columns, &widths)
                     {
                         chosen = Some(action);
                     }
@@ -1067,7 +1256,8 @@ fn table(
 /// * `palette` - the colours.
 /// * `row` - the item to draw.
 /// * `schedule` - when the item's scheduled update next runs, if it has one.
-/// * `widths` - the columns' widths.
+/// * `columns` - the columns to draw.
+/// * `widths` - their widths.
 ///
 /// # Returns
 ///
@@ -1077,6 +1267,7 @@ fn item_row(
     palette: &Palette,
     row: &ResearchRow,
     schedule: Option<&str>,
+    columns: &[Column],
     widths: &[f32],
 ) -> Option<ResearchAction> {
     // One id per row, so two rows' buttons never share a widget id.
@@ -1084,53 +1275,44 @@ fn item_row(
         let mut chosen = None;
         let content = rgb(palette.m3.on_surface);
         let supporting = rgb(palette.m3.on_surface_variant);
-        table_row(ui, palette, widths, false, |ui, column| match column {
-            0 => {
+        let has_name = columns.contains(&Column::Name);
+        table_row(ui, palette, widths, false, |ui, at| match columns.get(at) {
+            None => {}
+            Some(Column::Name) => {
                 ui.add(egui::Label::new(egui::RichText::new(&row.name).color(content)).truncate());
             }
-            1 => {
-                // The topic under the title, as supporting text (R-35).
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&row.title).color(content)).truncate(),
-                    );
-                    if !row.topic.is_empty() && row.topic != row.title {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&row.topic)
-                                    .size(text_size::SMALL)
-                                    .color(supporting),
-                            )
-                            .truncate(),
-                        );
-                    }
+            Some(Column::Title) => {
+                // The topic (R-35), or the name when it has no column.
+                let topic = !row.topic.is_empty() && row.topic != row.title;
+                let below = if has_name {
+                    topic.then_some(row.topic.as_str())
+                } else {
+                    Some(row.name.as_str())
+                };
+                two_lines(ui, supporting, below, |ui| {
+                    let title = egui::RichText::new(&row.title).color(content);
+                    ui.add(egui::Label::new(title).truncate());
                 });
             }
-            2 => {
+            Some(Column::Type) => {
+                two_lines(ui, supporting, row.counts.as_deref(), |ui| {
+                    let kind = egui::RichText::new(kind_name(row.kind)).color(content);
+                    ui.add(egui::Label::new(kind).truncate());
+                });
+            }
+            Some(Column::Status) => {
                 // A scheduled item says when it next updates under its status.
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
+                two_lines(ui, supporting, schedule, |ui| {
                     badge(ui, palette, status_tone(&row.status), &row.status);
-                    if let Some(due) = schedule {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(due)
-                                    .size(text_size::SMALL)
-                                    .color(supporting),
-                            )
-                            .truncate(),
-                        );
-                    }
                 });
             }
-            3 => {
+            Some(Column::Updated) => {
                 ui.add(
                     egui::Label::new(egui::RichText::new(row.updated()).color(supporting))
                         .truncate(),
                 );
             }
-            _ => {
+            Some(Column::Actions) => {
                 // View is the row's one button (R-33); a row with no report
                 // to open (unreadable, or running before its first write)
                 // draws it disabled.
@@ -1155,6 +1337,31 @@ fn item_row(
         chosen
     })
     .inner
+}
+
+/// Draw `first` in a cell, with `below` as supporting text under it. One line or
+/// two, they stand in the middle of the row, as the other cells do.
+fn two_lines(
+    ui: &mut egui::Ui,
+    supporting: egui::Color32,
+    below: Option<&str>,
+    first: impl FnOnce(&mut egui::Ui),
+) {
+    let Some(below) = below else {
+        first(ui);
+        return;
+    };
+    let font = egui::FontId::proportional(text_size::SMALL);
+    let body = ui.text_style_height(&egui::TextStyle::Body);
+    let lines = body + ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let above = ((ui.available_height() - lines) / 2.0).max(0.0);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(above);
+        first(ui);
+        let text = egui::RichText::new(below).font(font).color(supporting);
+        ui.add(egui::Label::new(text).truncate());
+    });
 }
 
 /// Draw a row's menu button and, while it is open, its menu (R-32).
@@ -1204,8 +1411,16 @@ fn row_menu(
                 }),
         );
         entries.push((UPDATE_LABEL.to_string(), ResearchActionKind::Update));
+        if row.kind == ResearchKind::Report && row.status == "complete" {
+            entries.push((
+                TRACK_LABEL.to_string(),
+                ResearchActionKind::Track {
+                    folder: std::path::PathBuf::new(),
+                },
+            ));
+        }
         entries.push((MOVE_LABEL.to_string(), ResearchActionKind::Move(None)));
-        if row.status != "archived" {
+        if row.status != ARCHIVED {
             entries.push((
                 SCHEDULE_LABEL.to_string(),
                 ResearchActionKind::Schedule {
@@ -1215,13 +1430,13 @@ fn row_menu(
             ));
         }
         // An archived item is unarchived before it is worked on again.
-        if row.status != "archived" {
+        if row.status != ARCHIVED {
             entries.push((
                 CONTINUE_LABEL.to_string(),
                 ResearchActionKind::Continue(None),
             ));
         }
-        if row.status == "archived" {
+        if row.status == ARCHIVED {
             entries.push((
                 UNARCHIVE_LABEL.to_string(),
                 ResearchActionKind::Manage(ResearchManage::Unarchive),

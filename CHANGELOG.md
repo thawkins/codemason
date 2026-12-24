@@ -66,6 +66,12 @@
   card lead there, and **Export** writes the document that is open, an older report too, in every
   format. A report that a tracker began from keeps the tracker's tabs. A link in any
   document of the viewer opens a web page or a report of the same item, and nothing else.
+- Research: **Research > List** has a **Type** column and a chip for each type. A tracker
+  shows what its last edition found, such as "+4, 2 changed, -1". Older items are
+  Reports. **Track changes** in the menu of a finished report turns it into a tracker,
+  after it says what that means. When the filters leave nothing, the list says which ones
+  are on, and **Show all items** clears them. The schedule form now says "Only notify when
+  something changes".
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
   tracker. The report's own pages become its first edition, read in full while

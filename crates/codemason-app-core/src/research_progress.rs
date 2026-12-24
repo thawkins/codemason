@@ -380,7 +380,7 @@ const MAX_LIST_NOTE: usize = 600;
 /// `text` on one line of at most `most` characters, without escape sequences
 /// and hidden characters. A name in it has its `|` back, which the engine keeps
 /// as `\|` for the cells of a table.
-fn plain_line(text: &str, most: usize) -> String {
+pub(crate) fn plain_line(text: &str, most: usize) -> String {
     let text = sanitize_for_display(text).replace("\\|", "|");
     truncate_chars(&plain_text(&text), most)
 }

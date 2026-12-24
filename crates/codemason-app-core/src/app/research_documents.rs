@@ -35,7 +35,7 @@ pub use codemason_research::recipe::compare::{
 pub use codemason_research::recipe::track::Edition;
 pub use codemason_research::support::{Support, support_text};
 
-use crate::app::research_menu::{report_path, research_view_meta};
+use crate::app::research_menu::{entry_names, report_path, research_view_meta};
 use crate::app::session_ops::recover_poisoned;
 
 /// Something that is read from a file.
@@ -398,20 +398,35 @@ pub fn item_kind(folder: &Path, opened: &Path) -> ResearchKind {
         return ResearchKind::Track;
     }
     let newest = report_path(folder).and_then(|newest| research_view_meta(&newest));
-    if let Some(meta) = newest {
-        return meta.kind;
+    kind_of_item(newest.map(|meta| meta.kind), || entry_names(folder))
+        .or_else(|| research_view_meta(opened).map(|meta| meta.kind))
+        .unwrap_or_default()
+}
+
+/// The rule of [`item_kind`] and of the List's rows: the type that the item's
+/// newest report has, else the one whose files are in its folder.
+///
+/// # Arguments
+/// * `report` - the type of the newest report, when that can be read.
+/// * `files` - gives the names in the item's folder. Asked only without a report.
+///
+/// # Returns
+/// `None` when neither says it.
+pub(super) fn kind_of_item(
+    report: Option<ResearchKind>,
+    files: impl FnOnce() -> Vec<String>,
+) -> Option<ResearchKind> {
+    if report.is_some() {
+        return report;
     }
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let files: Vec<String> = entries
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
+    let files = files();
     let has = |start: &str, end: &str| files.iter().any(|file| is_edition_file(file, start, end));
     if has("SNAPSHOT-", ".json") || has("UPDATE-", ".md") {
-        ResearchKind::Track
+        Some(ResearchKind::Track)
     } else if has("COMPARISON-", ".json") {
-        ResearchKind::Compare
+        Some(ResearchKind::Compare)
     } else {
-        research_view_meta(opened).map_or_else(ResearchKind::default, |meta| meta.kind)
+        None
     }
 }
 

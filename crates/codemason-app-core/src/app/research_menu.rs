@@ -54,11 +54,14 @@ pub use codemason_research::document::without_escapes;
 
 use std::collections::BTreeMap;
 
+use crate::app::research_documents::kind_of_item;
+use crate::research_progress::plain_line;
 use chrono::{DateTime, Datelike, Utc};
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
 use codemason_research::recipe::compare::distinct_names;
 use codemason_research::recipe::track::MAX_DETAILS;
+use codemason_research::recipe::track::{newest_update, read_update_counts};
 use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use codemason_research::{
     AgeSpan, MAX_ALTERNATIVES, RecipeOptions, ResearchIo, ResearchItem, ResearchName,
@@ -1326,6 +1329,13 @@ pub struct ResearchRow {
     pub collection: Option<String>,
     /// The item's tags (gap G6).
     pub tags: Vec<String>,
+    /// The item's type. An item that states none is a Report, one made with
+    /// `--mode competitive` too.
+    pub kind: ResearchKind,
+    /// What changed in a tracker's newest edition, such as
+    /// `+4, 2 changed, -1`. `None` for another type, and for a tracker without a
+    /// newsletter or with one whose counts cannot be read.
+    pub counts: Option<String>,
 }
 
 /// What the List dialog's row menu asks of an item (R-32).
@@ -1372,6 +1382,10 @@ impl ResearchRow {
 /// opened after an item was added, updated or removed elsewhere shows what is
 /// on disk now.
 ///
+/// For each item that is one listing of its folder and the start of its report. A
+/// tracker takes one more listing, a check that each edition is finished, and the
+/// start of its newest newsletter.
+///
 /// # Arguments
 ///
 /// * `research_root` - the focused session's `research/` directory.
@@ -1403,7 +1417,9 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
         };
         // One unreadable item (no report yet, a hand edit that will not parse,
         // permissions) is listed as such, never hides the others.
-        let item = report_path(&dir)
+        let files = entry_names(&dir);
+        let item = pick_research_file_name(&files)
+            .map(|report| dir.join(report))
             .ok_or("no report")
             .and_then(|report| read_frontmatter_block(&report).ok_or("report cannot be read"))
             .and_then(|text| {
@@ -1411,12 +1427,18 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 ResearchItem::from_frontmatter(&frontmatter)
                     .map_err(|_| "frontmatter does not parse")
             });
-        let deck = newest_deck(&dir);
+        let deck = newest_deck(&dir, &files);
+        let report_kind = item.as_ref().ok().map(|item| item.kind);
+        let kind = kind_of_item(report_kind, || files).unwrap_or_default();
+        let counts = match kind {
+            ResearchKind::Track => last_counts(research_root, &name),
+            ResearchKind::Report | ResearchKind::Compare => None,
+        };
         let row = match item {
             Ok(item) => ResearchRow {
                 name: name.to_string(),
-                title: item.title,
-                topic: item.topic,
+                title: plain_line(&item.title, MAX_ROW_TEXT),
+                topic: plain_line(&item.topic, MAX_ROW_TEXT),
                 status: item.status.as_str().to_string(),
                 created_at: item.created_at.to_rfc3339(),
                 modified_at: item.modified_at.to_rfc3339(),
@@ -1424,6 +1446,8 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 deck,
                 collection: item.collection,
                 tags: item.tags,
+                kind,
+                counts,
             },
             Err(reason) => ResearchRow {
                 name: name.to_string(),
@@ -1436,6 +1460,8 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 deck,
                 collection: None,
                 tags: Vec::new(),
+                kind,
+                counts,
             },
         };
         rows.push(row);
@@ -1447,8 +1473,40 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
     rows
 }
 
-/// The newest `DECK-*.md` file in an item's folder, by name: deck names carry
-/// their date (`DECK-YYYY-MM-DD.md`), so the greatest name is the newest.
+/// The most of a title or topic that a row keeps, in characters. It is drawn on one
+/// line; the rest is there for the search.
+const MAX_ROW_TEXT: usize = 1000;
+
+/// The name of a type, as the List and the cards show it.
+#[must_use]
+pub const fn kind_name(kind: ResearchKind) -> &'static str {
+    match kind {
+        ResearchKind::Report => "Report",
+        ResearchKind::Compare => "Comparison",
+        ResearchKind::Track => "Tracker",
+    }
+}
+
+/// What changed in the newest edition of the tracker `name`, such as
+/// `+4, 2 changed, -1`. A part that is zero is left out.
+///
+/// # Returns
+///
+/// `None` when it has no newsletter yet, or one whose counts cannot be read.
+fn last_counts(research_root: &std::path::Path, name: &ResearchName) -> Option<String> {
+    let counts = newest_update(research_root, name).and_then(|path| read_update_counts(&path))?;
+    if counts.news() == 0 {
+        return Some("No changes".to_string());
+    }
+    let (added, changed, removed) = (counts.added, counts.changed, counts.removed);
+    let parts = [
+        (added > 0).then(|| format!("+{added}")),
+        (changed > 0).then(|| format!("{changed} changed")),
+        (removed > 0).then(|| format!("-{removed}")),
+    ];
+    Some(parts.into_iter().flatten().collect::<Vec<_>>().join(", "))
+}
+
 /// What the research viewer shows about the open report (R-40).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResearchViewMeta {
@@ -1501,15 +1559,15 @@ pub fn research_view_meta(report: &std::path::Path) -> Option<ResearchViewMeta> 
         updated: item.modified_at.format("%Y-%m-%d %H:%M UTC").to_string(),
         topic: item.topic,
         invocation: item.invocation,
-        deck: report.parent().and_then(newest_deck),
+        deck: (report.parent()).and_then(|dir| newest_deck(dir, &entry_names(dir))),
     })
 }
 
-fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+/// The newest `DECK-*.md` among `files`, the names in the item's folder `dir`: deck
+/// names carry their date (`DECK-YYYY-MM-DD.md`), so the greatest is the newest.
+fn newest_deck(dir: &std::path::Path, files: &[String]) -> Option<std::path::PathBuf> {
+    files
+        .iter()
         .filter(|name| {
             name.starts_with("DECK-")
                 && std::path::Path::new(name)
@@ -1520,6 +1578,14 @@ fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
         .map(|name| dir.join(name))
 }
 
+/// The names of what is in the folder `dir`, or none when it cannot be read.
+pub(super) fn entry_names(dir: &std::path::Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
 /// A column the List can be sorted by (R-35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResearchSort {
@@ -1527,6 +1593,8 @@ pub enum ResearchSort {
     Name,
     /// By title.
     Title,
+    /// By the name of the type.
+    Type,
     /// By status word.
     Status,
     /// By the last-write instant (the default, newest first).
@@ -1564,6 +1632,7 @@ pub fn search_and_sort(
         let order = match sort {
             ResearchSort::Name => a.name.cmp(&b.name),
             ResearchSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            ResearchSort::Type => kind_name(a.kind).cmp(kind_name(b.kind)),
             ResearchSort::Status => a.status.cmp(&b.status),
             ResearchSort::Updated => a.modified_at.cmp(&b.modified_at),
         };
@@ -1575,7 +1644,9 @@ pub fn search_and_sort(
 ///
 /// A run whose item is already listed has its row's status replaced by
 /// [`STATUS_RUNNING`]; a run whose item has no report yet gets a row of its
-/// own, first, titled with its topic. The scan reads the disk and the runs are
+/// own, first, titled with its topic and with the run's type. A listed item keeps
+/// its type: a report that a run turns into a tracker is one until its newsletter
+/// is written. The scan reads the disk and the runs are
 /// app-core's trackers, so the two are merged when the dialog draws rather than
 /// when the scan lands: a run that starts or ends while the dialog is open shows
 /// at once.
@@ -1583,7 +1654,7 @@ pub fn search_and_sort(
 /// # Arguments
 ///
 /// * `rows` - the scanned rows.
-/// * `live` - each running run's item name and topic.
+/// * `live` - each running run's item name, topic and type.
 ///
 /// # Returns
 ///
@@ -1591,14 +1662,14 @@ pub fn search_and_sort(
 #[must_use]
 pub fn with_live_runs<'a>(
     rows: &[ResearchRow],
-    live: impl IntoIterator<Item = (&'a str, &'a str)>,
+    live: impl IntoIterator<Item = (&'a str, &'a str, ResearchKind)>,
 ) -> Vec<ResearchRow> {
     let mut merged = rows.to_vec();
     let mut added = Vec::new();
     // A new run's row is stamped as written now, so newest-first puts it at
     // the top where a run that just started belongs.
     let now = chrono::Utc::now().to_rfc3339();
-    for (name, topic) in live {
+    for (name, topic, kind) in live {
         match merged.iter_mut().find(|row| row.name == name) {
             Some(row) => row.status = STATUS_RUNNING.to_string(),
             None => added.push(ResearchRow {
@@ -1612,6 +1683,8 @@ pub fn with_live_runs<'a>(
                 deck: None,
                 collection: None,
                 tags: Vec::new(),
+                kind,
+                counts: None,
             }),
         }
     }
@@ -1683,10 +1756,5 @@ pub struct ResearchListScan {
 /// * `dir` - the item's directory.
 #[must_use]
 pub fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let names: Vec<String> = std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-        .collect();
-    pick_research_file_name(&names).map(|name| dir.join(name))
+    pick_research_file_name(&entry_names(dir)).map(|name| dir.join(name))
 }
