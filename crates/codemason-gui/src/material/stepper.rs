@@ -76,13 +76,26 @@ pub struct Step<'a> {
     pub label: &'a str,
     /// Where the step is.
     pub state: StepState,
+    /// Why it is there, for the accessible name of a [`stage_rail`], or empty.
+    pub note: &'a str,
 }
 
 impl<'a> Step<'a> {
     /// A step called `label`, in `state`.
     #[must_use]
     pub const fn new(label: &'a str, state: StepState) -> Self {
-        Self { label, state }
+        Self {
+            label,
+            state,
+            note: "",
+        }
+    }
+
+    /// This step, with `note` as why it is in its state.
+    #[must_use]
+    pub const fn with_note(mut self, note: &'a str) -> Self {
+        self.note = note;
+        self
     }
 }
 
@@ -372,7 +385,14 @@ pub fn stage_rail(
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let states: Vec<String> = steps
         .iter()
-        .map(|step| format!("{} {}", step.label, state_word(step.state)))
+        .map(|step| {
+            let state = format!("{} {}", step.label, state_word(step.state));
+            if step.note.is_empty() {
+                state
+            } else {
+                format!("{state} ({})", step.note)
+            }
+        })
         .collect();
     let name = format!("{}. {}", accessible_label(steps, label), states.join(", "));
     response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, &name));

@@ -374,3 +374,79 @@ fn test_an_escaped_line_parses_as_it_was_typed() {
         assert!(matches!(parsed, ResearchCliCommand::Invalid(_)), "{args}");
     }
 }
+
+/// A quoted token that starts with `--` is the value that was recorded, and a
+/// line that a person types reads as before.
+#[test]
+fn test_an_escaped_line_keeps_values_that_look_like_flags() {
+    let escaped = |args| match ResearchCliCommand::parse_escaped(args) {
+        ResearchCliCommand::Create {
+            topic,
+            alternatives,
+            properties,
+            brief,
+            use_local,
+            ..
+        } => (topic, alternatives, properties, brief, use_local),
+        other => panic!("{args}: {other:?}"),
+    };
+    let (topic, alternatives, properties, brief, use_local) = escaped(
+        r#"create x "--use-local or not" --type compare --alternative "--fast" --alternative Puma --property "--price""#,
+    );
+    assert_eq!(topic, "--use-local or not");
+    assert_eq!(alternatives, ["--fast", "Puma"]);
+    assert_eq!(properties, ["--price"]);
+    assert_eq!((brief, use_local), (None, false));
+    let (topic, .., brief, use_local) = escaped(r#"create x "--use-local" --brief "--short""#);
+    assert_eq!((topic.as_str(), use_local), ("--use-local", false));
+    assert_eq!(brief.as_deref(), Some("--short"));
+    // A flag that is not quoted is still a flag.
+    assert!(escaped("create x topic --use-local").4);
+    for args in [
+        "create x topic --property --use-local",
+        "create x topic --bogus",
+    ] {
+        let parsed = ResearchCliCommand::parse_escaped(args);
+        assert!(matches!(parsed, ResearchCliCommand::Invalid(_)), "{args}");
+    }
+
+    let updated = ResearchCliCommand::parse_escaped(
+        r#"update x --type track --property "--price" --no-review"#,
+    );
+    let ResearchCliCommand::Update {
+        name,
+        track: Some(track),
+    } = updated
+    else {
+        panic!("{updated:?}");
+    };
+    assert_eq!((name.as_str(), track.no_review), ("x", true));
+    assert_eq!(track.properties, ["--price"]);
+
+    // What a person types: quoting groups words, and a flag is still a flag.
+    for args in [
+        r#"create x topic --property "--price""#,
+        r#"create x "--bogus words""#,
+        r#"update x --type track --property "--price""#,
+    ] {
+        let typed = ResearchCliCommand::parse(args);
+        assert!(matches!(typed, ResearchCliCommand::Invalid(_)), "{args}");
+    }
+    assert!(matches!(
+        ResearchCliCommand::parse(r#"create x topic "--use-local""#),
+        ResearchCliCommand::Create { use_local: true, topic, .. } if topic == "topic"
+    ));
+}
+
+/// What a person typed with quotes round a flag is recorded as the flag it was.
+#[test]
+fn test_a_quoted_flag_that_was_typed_is_recorded_as_a_flag() {
+    let typed = r#"create x topic "--use-local""#;
+    let line = recorded_slash_invocation(typed);
+    let again = line.strip_prefix("/research ").expect("a command");
+    assert_eq!(
+        ResearchCliCommand::parse_escaped(again),
+        ResearchCliCommand::parse(typed),
+        "{line}"
+    );
+}

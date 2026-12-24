@@ -46,7 +46,7 @@ pub use render::{render_cloaked_report, render_report};
 pub use run::COMPARE_STAGES;
 pub use score::{
     BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Reason, Verdict, cell_support,
-    is_tie, option_support, rank, score_cells, write_verdict,
+    is_tie, option_support, rank, score_cells, summary_line, write_verdict,
 };
 pub use understand::{Brief, propose_properties, understand};
 

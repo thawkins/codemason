@@ -22,8 +22,10 @@ use crate::manager::{ReportBefore, ResearchError, ResearchManager, Result};
 use crate::patcher::PatchResult;
 use crate::planner::Planner;
 use crate::readability::{PolishResult, ReadabilityAudit};
+use crate::recipe::report::summary_line;
+use crate::recipe::run::Card;
 use crate::recipe::stages::StageWatch;
-use crate::recipe::{RecipeError, RecipeGate, RecipeModel, RecipeWork, ResearchKind};
+use crate::recipe::{RecipeError, RecipeEvent, RecipeGate, RecipeModel, RecipeWork, ResearchKind};
 use crate::research_name::ResearchName;
 use crate::run_config::{Depth, OutputFormat, ResearchMode};
 use crate::run_manifest::RunStep;
@@ -1063,7 +1065,7 @@ impl ResearchSession {
             excluded_count: 0,
         });
 
-        Ok(RunOutcome {
+        let outcome = RunOutcome {
             research_name: name.to_string(),
             sources,
             document: assembled,
@@ -1076,7 +1078,10 @@ impl ResearchSession {
             headline: None,
             work: None,
             recipe_file: None,
-        })
+        };
+        self.show_report(&observer, name, &outcome, doc.findings.len())
+            .await;
+        Ok(outcome)
     }
 }
 
@@ -1383,6 +1388,7 @@ impl ResearchSession {
         let end = EndOfRun(self.web.as_ref());
         // Outside the cancel gate below, so the stage a cancel stopped can
         // still be reported as failed.
+        let card = Card::new(observer.clone());
         let stages = StageWatch::new(config.recipe.kind, observer);
         let observer = stages.observer();
         let outcome = match self.cancel.clone() {
@@ -1416,6 +1422,10 @@ impl ResearchSession {
         if stopped || (is_recipe && outcome.is_err()) {
             self.restore_status_after_cancel(name_str, prior_status, is_recipe)
                 .await;
+        }
+        // Not before now: until the item is settled there is nothing to answer.
+        if matches!(outcome, Err(ResearchError::NeedsClarification { .. })) {
+            card.send(RecipeEvent::Question);
         }
         outcome
     }
@@ -1648,8 +1658,12 @@ impl ResearchSession {
         let assembled = self.manager.write_document(&doc).await?;
         crate::checkpoint::remove_checkpoint(self.manager.root(), &state.name).await;
         Self::close_router(&observer, &router, &router_observer);
-        self.finish_run(name_str, &observer, state, assembled, provider_tool_calls)
-            .await
+        let (name, findings) = (state.name.clone(), doc.findings.len());
+        let outcome = self
+            .finish_run(name_str, &observer, state, assembled, provider_tool_calls)
+            .await?;
+        self.show_report(&observer, &name, &outcome, findings).await;
+        Ok(outcome)
     }
 
     /// Load the gathered sources from a fresh checkpoint for this topic when
@@ -2136,6 +2150,34 @@ impl ResearchSession {
         // manifest so resumability records the correct terminal state.
         let (completed, skipped, failed) = router.counts();
         router_observer.on_done(completed, skipped, failed);
+    }
+
+    /// Tell the card what the finished report holds and which file it is.
+    ///
+    /// # Arguments
+    /// * `observer` - receives the event, the last of the run.
+    /// * `name` - the item.
+    /// * `outcome` - the finished run.
+    /// * `findings` - the findings that the report lists.
+    async fn show_report(
+        &self,
+        observer: &Arc<dyn SessionObserver>,
+        name: &ResearchName,
+        outcome: &RunOutcome,
+        findings: usize,
+    ) {
+        // The report is finished: without its file name the card still says so.
+        let file = match ResearchIo::find_research_md(self.manager.root(), name).await {
+            Ok(path) => path.file_name().map(|f| f.to_string_lossy().into_owned()),
+            Err(e) => {
+                tracing::warn!(error = %e, "research: could not name a finished report's file");
+                None
+            }
+        };
+        Card::new(observer.clone()).send(RecipeEvent::Result {
+            headline: summary_line(findings, outcome.sources.len()),
+            open: file,
+        });
     }
 
     /// Mark the item complete, emit `Done`, and build the run outcome.

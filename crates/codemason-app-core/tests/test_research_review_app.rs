@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use codemason_agent::event::Event;
@@ -362,16 +363,25 @@ async fn test_a_review_made_by_hand_stays() {
 
 // -- Real runs --------------------------------------------------------------
 
-/// Answers every request with what a tracker is to watch.
+/// Answers what it takes to agree the list of a comparison, and every other
+/// request with what a tracker is to watch.
 struct SetupModel;
 
 #[async_trait::async_trait]
 impl LlmClient for SetupModel {
     async fn chat(
         &self,
-        _request: ChatRequest,
+        request: ChatRequest,
     ) -> anyhow::Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        let text = r#"{"item_kind": "model release", "details": [{"name": "Price", "look_for": "the price"}]}"#;
+        let asked = format!("{request:?}");
+        let text = if asked.contains("You read a request to compare options") {
+            r#"{"subject": "small cars", "count": null, "limits": [], "named": [],
+                "properties": [], "ranked_by": null, "open_ended": false}"#
+        } else if asked.contains("You choose what options are compared on") {
+            r#"[{"name": "Price", "look_for": "the price", "better": "lower", "weight": 5}]"#
+        } else {
+            r#"{"item_kind": "model release", "details": [{"name": "Price", "look_for": "the price"}]}"#
+        };
         let events = vec![
             StreamEvent::TextDelta {
                 text: text.to_string(),
@@ -602,4 +612,279 @@ async fn test_scheduled_runs_never_wait_for_a_review() {
         app.handle_event(event).await;
     }
     assert_eq!(waiting(&app), [""; 0]);
+}
+
+// -- Retry -------------------------------------------------------------------
+
+/// The research items of `dir`, with every file of `name`.
+fn files_of(dir: &Path, name: &str) -> Vec<(String, String)> {
+    let files = std::fs::read_dir(dir.join("research").join(name)).expect("the item");
+    let mut files: Vec<(String, String)> = files
+        .flatten()
+        .filter(|file| file.path().is_file())
+        .map(|file| {
+            let text = std::fs::read_to_string(file.path()).unwrap_or_default();
+            (file.file_name().to_string_lossy().into_owned(), text)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn has_ended(app: &App) -> bool {
+    !app.research_progress[0].is_running()
+}
+
+/// The error that the run of the only card ended with.
+fn error_of(app: &App) -> String {
+    let steps = &app.research_progress[0].steps;
+    let last = steps.last().expect("a step");
+    assert_eq!(last.status, StepStatus::Error, "{steps:?}");
+    last.detail.clone()
+}
+
+/// Press Retry on the only card.
+fn retry(app: &mut App) {
+    let card = app.research_progress[0].clone();
+    let line = card.invocation.expect("a command");
+    app.research_run_from_card(&card.name, &card.topic, &line);
+}
+
+/// Let nothing be written into the folder of `item`, or let it again.
+#[cfg(unix)]
+fn lock_item(dir: &Path, locked: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if locked { 0o555 } else { 0o755 };
+    let item = dir.join("research/item");
+    std::fs::set_permissions(item, std::fs::Permissions::from_mode(mode)).expect("its rights");
+}
+
+/// Handle the app's events until the report of the only card is past its first
+/// stage, then let it fail to write its files.
+#[cfg(unix)]
+async fn fail_the_report(
+    app: &mut App,
+    events: &mut tokio::sync::broadcast::Receiver<Event>,
+    dir: &Path,
+) {
+    pump(app, events, |app| {
+        let recipe = app.research_progress[0].recipe.as_ref();
+        recipe.is_some_and(|recipe| recipe.step().is_some_and(|(step, ..)| step > 1))
+    })
+    .await;
+    lock_item(dir, true);
+}
+
+/// As for the other types, but for a report that can be written the second time.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_retry_finishes_a_report_that_could_not_be_written() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/research create item cars --max-queries 1")
+        .await;
+    fail_the_report(&mut app, &mut events, dir.path()).await;
+    pump(&mut app, &mut events, has_ended).await;
+    lock_item(dir.path(), false);
+    let error = error_of(&app);
+    assert!(!error.contains("already exists"), "{error}");
+    let mine = dir.path().join("research/item/mine.txt");
+    std::fs::write(&mine, "kept").expect("a file");
+    retry(&mut app);
+    assert!(!has_ended(&app), "{:?}", app.research_progress[0].steps);
+    pump(&mut app, &mut events, has_ended).await;
+    let last = app.research_progress[0].steps.last().expect("a step");
+    assert_eq!(last.status, StepStatus::Done, "{last:?}");
+    assert_eq!(std::fs::read_to_string(&mine).expect("it is there"), "kept");
+}
+
+/// A run that failed after it had made its item runs that item again, with the
+/// options it was given, as often as it is asked to.
+#[tokio::test]
+async fn test_retry_runs_the_item_that_the_failed_run_made() {
+    for flags in [
+        "--type compare --alternative Puma --alternative Juke --property Price --no-review",
+        "--type track --property Price --no-review",
+    ] {
+        let dir = crate::test_temp_dir().expect("temp dir");
+        let mut app = offline_app(dir.path());
+        let mut events = app.event_bus.subscribe();
+        let line = format!("/research create item \"small cars\" {flags}");
+        app.execute_slash_command(&line).await;
+        pump(&mut app, &mut events, has_ended).await;
+        let error = error_of(&app);
+        assert!(!error.contains("already exists"), "{flags}: {error}");
+        let folder = dir.path().join("research/item");
+        std::fs::write(folder.join("mine.txt"), "kept").expect("a file");
+        let before = files_of(dir.path(), "item");
+        for _ in 0..2 {
+            retry(&mut app);
+            assert_eq!(app.research_progress.len(), 1);
+            let card = &app.research_progress[0];
+            assert!(card.is_running(), "{flags}: {:?}", card.steps);
+            assert_eq!(card.invocation.as_deref(), Some(line.as_str()));
+            pump(&mut app, &mut events, has_ended).await;
+            assert_eq!(error_of(&app), error, "{flags}: it fails as before");
+        }
+        let after = files_of(dir.path(), "item");
+        for (name, _) in &before {
+            assert!(after.iter().any(|(kept, _)| kept == name), "{name}");
+        }
+        assert!(after.contains(&("mine.txt".to_string(), "kept".to_string())));
+        if flags.contains("compare") {
+            // The list of the first run, agreed already.
+            let recipe = app.research_progress[0].recipe.as_ref().expect("stages");
+            assert_eq!(recipe.stages[0].note, "the saved list is used");
+        }
+    }
+}
+
+/// Retry that is refused, because a turn is running, can be pressed again.
+#[tokio::test]
+async fn test_retry_still_works_after_it_was_refused() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/research create item cars --type track --no-review")
+        .await;
+    pump(&mut app, &mut events, has_ended).await;
+    app.session.is_processing = true;
+    retry(&mut app);
+    assert!(has_ended(&app));
+    assert!(error_of(&app).contains("nothing was started"));
+    app.session.is_processing = false;
+    retry(&mut app);
+    assert!(!has_ended(&app), "{:?}", app.research_progress[0].steps);
+}
+
+/// A card that was refused because the name was taken made no item, so Retry is
+/// refused too and the item that has the name stays as it is.
+#[tokio::test]
+async fn test_retry_never_runs_an_item_the_card_did_not_make() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let item = dir.path().join("research/item");
+    std::fs::create_dir_all(&item).expect("item dir");
+    let report = "---\nname: item\ntitle: \"Mine\"\ntopic: \"mine\"\nstatus: complete\n\
+         created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# Mine\n";
+    std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    let before = files_of(dir.path(), "item");
+    let mut app = offline_app(dir.path());
+    app.execute_slash_command("/research create item cars --type track --no-review")
+        .await;
+    for _ in 0..3 {
+        assert!(has_ended(&app));
+        assert!(
+            error_of(&app).contains("already exists"),
+            "{}",
+            error_of(&app)
+        );
+        retry(&mut app);
+    }
+    assert_eq!(files_of(dir.path(), "item"), before);
+}
+
+/// The item that the card made was deleted and its name taken since.
+#[tokio::test]
+async fn test_retry_leaves_a_new_item_of_the_same_name_alone() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/research create item cars --type track --no-review")
+        .await;
+    pump(&mut app, &mut events, has_ended).await;
+    let item = dir.path().join("research/item");
+    std::fs::remove_dir_all(&item).expect("deleted");
+    std::fs::create_dir_all(&item).expect("item dir");
+    let report = "---\nname: item\ntitle: \"Mine\"\ntopic: \"mine\"\nstatus: complete\n\
+         created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# Mine\n";
+    std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    let before = files_of(dir.path(), "item");
+    for _ in 0..2 {
+        retry(&mut app);
+        pump(&mut app, &mut events, has_ended).await;
+        assert!(
+            error_of(&app).contains("already exists"),
+            "{}",
+            error_of(&app)
+        );
+    }
+    assert_eq!(files_of(dir.path(), "item"), before);
+}
+
+// -- A question --------------------------------------------------------------
+
+/// Handle the app's events until the run of the only card has ended, and say
+/// whether the card asked for an answer at any time.
+async fn asked_before_the_end(
+    app: &mut App,
+    events: &mut tokio::sync::broadcast::Receiver<Event>,
+) -> bool {
+    let asked = AtomicBool::new(false);
+    pump(app, events, |app| {
+        asked.fetch_or(
+            app.research_progress[0].waits_for_answer(),
+            Ordering::Relaxed,
+        );
+        has_ended(app)
+    })
+    .await;
+    asked.into_inner()
+}
+
+/// A run that is stopped or fails ends its stages a while before it ends.
+#[tokio::test]
+async fn test_a_run_that_ends_early_never_asks_for_an_answer() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let (mut app, mut events) = waiting_run(dir.path()).await;
+    app.research_review_decide("models", ReviewDecision::Cancel)
+        .expect("it waits");
+    assert!(!asked_before_the_end(&mut app, &mut events).await);
+
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let mut events = app.event_bus.subscribe();
+    let line = "/research create item cars --type compare --alternative Puma --alternative Juke \
+                --property Price --no-review";
+    app.execute_slash_command(line).await;
+    assert!(!asked_before_the_end(&mut app, &mut events).await);
+    error_of(&app);
+
+    #[cfg(unix)]
+    {
+        let dir = crate::test_temp_dir().expect("temp dir");
+        let mut app = offline_app(dir.path());
+        let mut events = app.event_bus.subscribe();
+        app.execute_slash_command("/research create item cars --max-queries 1")
+            .await;
+        fail_the_report(&mut app, &mut events, dir.path()).await;
+        let asked = asked_before_the_end(&mut app, &mut events).await;
+        lock_item(dir.path(), false);
+        assert!(!asked);
+        error_of(&app);
+    }
+}
+
+#[tokio::test]
+async fn test_a_question_shows_until_it_is_answered() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/research create vague rust --clarify")
+        .await;
+    pump(&mut app, &mut events, |app| {
+        !app.session.questions.is_empty()
+    })
+    .await;
+    assert!(app.research_progress[0].waits_for_answer());
+    let request = app.session.questions[0].request.id.clone();
+    app.note_question_shown(&request);
+    app.advance_permission_clock_for_tests(codemason_app_core::app::QUESTION_ANSWER_DELAY);
+    assert!(app.answer_question(&request, "async runtimes".to_string()));
+    pump(&mut app, &mut events, |app| {
+        !app.research_progress[0].waits_for_answer()
+    })
+    .await;
+    let run = &app.research_progress[0];
+    assert!(run.is_running(), "{:?}", run.steps);
 }

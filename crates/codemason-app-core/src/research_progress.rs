@@ -23,7 +23,7 @@ pub use codemason_research::recipe::{ResearchKind, StageState};
 use codemason_research::session::{AnalysisEvent, SessionEvent, SynthesisEvent, SynthesizeOutcome};
 use codemason_types::strutil::truncate_chars;
 
-use crate::app::research_review_edit::plain_text;
+use crate::app::research_review_edit::{plain_text, without_hidden};
 use crate::app::sanitize_for_display;
 use crate::deck_progress::DeckTracker;
 /// Sentinel prefix marking an [`Event::AgentNotice`] message as a research
@@ -104,6 +104,9 @@ pub mod tally {
     pub use codemason_research::recipe::compare::{PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE};
 }
 
+/// The stage in which a report searches the web, one of `REPORT_STAGES`.
+const SEARCH_STAGE: &str = "Search";
+
 /// How long a run is silent before [`RecipeProgress::quiet_for`] says so.
 pub const QUIET_AFTER: Duration = Duration::from_secs(20);
 
@@ -159,6 +162,10 @@ pub struct RecipeProgress {
     pub now: String,
     /// Whether the run waits for the model.
     pub waiting: bool,
+    /// Sentences about what the run does not do as asked.
+    pub notes: Vec<String>,
+    /// Whether the run waits for the answer to its question.
+    pub question: bool,
     /// When the run last reported anything.
     pub last_event: Instant,
     /// What the finished run found, in one line.
@@ -180,6 +187,8 @@ impl RecipeProgress {
             tallies: Vec::new(),
             now: String::new(),
             waiting: false,
+            notes: Vec::new(),
+            question: false,
             last_event: now,
             headline: None,
             open: None,
@@ -258,6 +267,13 @@ impl RecipeProgress {
                 self.now = plain_line(&text, MAX_NOTE);
                 self.waiting = waiting;
             }
+            RecipeEvent::Note { text } => {
+                let note = plain_line(&without_tags(&text), MAX_LIST_NOTE);
+                if !note.is_empty() && !self.notes.contains(&note) {
+                    self.notes.push(note);
+                }
+            }
+            RecipeEvent::Question => self.question = true,
             RecipeEvent::Result { headline, open } => {
                 self.headline = Some(plain_line(&headline, MAX_NOTE));
                 self.open = open.filter(|file| {
@@ -294,6 +310,11 @@ impl RecipeProgress {
         Some((index + 1, self.stages.len(), &stage.label))
     }
 
+    /// The stage called `label`.
+    fn stage_named(&self, label: &str) -> Option<&StageView> {
+        self.stages.iter().find(|stage| stage.label == label)
+    }
+
     /// How long the run has been silent.
     ///
     /// # Arguments
@@ -314,6 +335,7 @@ impl RecipeProgress {
     fn end(&mut self, failed: bool) {
         self.now.clear();
         self.waiting = false;
+        self.question = false;
         if failed && self.step().is_some() {
             // Between two stages the run failed in the one it was to start.
             let state = |wanted| move |stage: &StageView| stage.state == wanted;
@@ -349,10 +371,23 @@ const MAX_LABEL: usize = 80;
 /// Longest other text of a run's card, in characters.
 const MAX_NOTE: usize = 200;
 
+/// Longest sentence about a run's list, in characters: it can name every
+/// alternative that was left out.
+const MAX_LIST_NOTE: usize = 600;
+
 /// `text` on one line of at most `most` characters, without escape sequences
 /// and hidden characters.
 fn plain_line(text: &str, most: usize) -> String {
     truncate_chars(&plain_text(&sanitize_for_display(text)), most)
+}
+
+/// `text` with its lines, without escape sequences and hidden characters.
+fn plain_lines(text: &str) -> String {
+    let text = sanitize_for_display(text);
+    text.lines()
+        .map(without_hidden)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A stage's or row's note as one short line without escape sequences and
@@ -363,6 +398,11 @@ fn plain_line(text: &str, most: usize) -> String {
 /// * `text` - the note, or a run's error.
 #[must_use]
 pub fn plain_note(text: &str) -> String {
+    plain_line(&without_tags(text), MAX_NOTE)
+}
+
+/// `text` with a space for each of its tags.
+fn without_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('<') {
@@ -384,7 +424,7 @@ pub fn plain_note(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    plain_line(&out, MAX_NOTE)
+    out
 }
 
 /// Whether `file` names a file and nothing else: no folder, no drive, no `..`.
@@ -512,6 +552,10 @@ pub struct ResearchProgress {
     /// What the run produces, from its request. An update learns it when the
     /// item has been read; until then it reads as a report.
     pub kind: ResearchKind,
+    /// When the item was created that this failed run made itself: Retry then
+    /// runs that item again. `None` for a run that found the item there or made
+    /// none, and for one that has not failed.
+    pub made_item: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl ResearchProgress {
@@ -550,6 +594,7 @@ impl ResearchProgress {
             research_root: None,
             recipe: None,
             kind: ResearchKind::Report,
+            made_item: None,
         }
     }
 
@@ -567,6 +612,11 @@ impl ResearchProgress {
         self.recipe
             .get_or_insert_with(|| RecipeProgress::new(now))
             .apply(event, now);
+        let search = self.recipe.as_ref();
+        let search = search.and_then(|recipe| recipe.stage_named(SEARCH_STAGE));
+        if search.is_some_and(|stage| stage.state.is_finished()) {
+            self.clear_web_deadline();
+        }
     }
 
     /// This tracker, recording `invocation` as the command that started it
@@ -600,13 +650,34 @@ impl ResearchProgress {
 
     /// Whether the run waits for the reader to answer its question.
     ///
-    /// The engine ends its stages when it has a question, the one it is in as
-    /// failed, and starts them over with the answer; the run itself goes on.
+    /// The engine says so ([`RecipeEvent::Question`]) after it has ended its
+    /// stages, and starts them over with the answer; the run itself goes on. A
+    /// stage that failed is no sign of a question: a run that is stopped or fails
+    /// ends its stages too, some time before it ends.
     #[must_use]
     pub fn waits_for_answer(&self) -> bool {
+        let recipe = self.recipe.as_ref();
+        self.is_running() && recipe.is_some_and(|recipe| recipe.question)
+    }
+
+    /// Whether the run has ended its stages, stopped or failed, and only settles
+    /// its item before it ends.
+    #[must_use]
+    pub fn is_ending(&self) -> bool {
         let failed = |stage: &StageView| stage.state == StageState::Failed;
         let recipe = self.recipe.as_ref();
-        self.is_running() && recipe.is_some_and(|recipe| recipe.stages.iter().any(failed))
+        self.is_running()
+            && !self.waits_for_answer()
+            && recipe.is_some_and(|recipe| recipe.stages.iter().any(failed))
+    }
+
+    /// When the web search of a report stops at the latest, while it searches:
+    /// the clock starts while the run still plans.
+    #[must_use]
+    pub fn web_search_ends(&self) -> Option<Instant> {
+        let stage = self.recipe.as_ref()?.stage_named(SEARCH_STAGE)?;
+        self.web_phase_deadline
+            .filter(|_| stage.state == StageState::Running)
     }
 
     /// How deep the run goes, from the options it reported; `None` before it
@@ -776,8 +847,8 @@ impl ResearchProgress {
                 self.web_phase_secs = Some(secs);
             }
         }
-        // The web phase has ended when we see the deadline-reached diagnostic
-        // or when the run leaves the web phase for analysis/synthesis.
+        // The web phase has ended when we see the deadline-reached diagnostic.
+        // A run that leaves it earlier says so by its stages (`apply_recipe`).
         if phase == SessionPhase::Web && detail.contains("web_deadline") {
             self.clear_web_deadline();
         }
@@ -994,6 +1065,10 @@ struct ProgressPayload {
     /// The run's type, in the message that reports what an update replays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<ResearchKind>,
+    /// [`ResearchProgress::made_item`], in the message before the end of a run
+    /// that failed. The message carries no step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made_item: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 fn encode_payload(payload: ProgressPayload) -> String {
@@ -1037,7 +1112,20 @@ fn step_payload(
         excluded_count: 0,
         recipe: None,
         kind: None,
+        made_item: None,
     }
+}
+
+/// Encode that the run which is about to end as failed made its item itself.
+///
+/// # Arguments
+/// * `name` - the research item.
+/// * `created` - when it was created, by its own report.
+pub(crate) fn encode_made_item(name: &str, created: chrono::DateTime<chrono::Utc>) -> String {
+    encode_payload(ProgressPayload {
+        made_item: Some(created),
+        ..step_payload(name, name, SessionPhase::Finalize, "started", "")
+    })
 }
 
 /// Encode the setup step of a run whose request was read from its item: what
@@ -1331,13 +1419,14 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             } => (
                 run_step_phase(step),
                 run_step_status(status),
-                format!(
+                // It can quote the topic, a file or a page.
+                plain_lines(&format!(
                     "pipeline step: {step}{}",
                     detail
                         .as_ref()
                         .map(|d| format!(" ({d})"))
                         .unwrap_or_default()
-                ),
+                )),
                 None,
                 0,
                 0,
@@ -1724,6 +1813,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
         excluded_count,
         recipe: None,
         kind: None,
+        made_item: None,
     };
     encode_payload(payload)
 }
@@ -1803,6 +1893,8 @@ pub struct DecodedProgress {
     pub recipe: Option<RecipeEvent>,
     /// The run's type, when the message states it.
     pub kind: Option<ResearchKind>,
+    /// When the run made its item, in a message that says that alone.
+    pub made_item: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Try to decode an [`Event::AgentNotice`] message as a research progress
@@ -1835,6 +1927,7 @@ pub fn decode_progress_event(message: &str) -> Option<DecodedProgress> {
         excluded_count: payload.excluded_count,
         recipe: payload.recipe,
         kind: payload.kind,
+        made_item: payload.made_item,
     })
 }
 

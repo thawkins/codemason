@@ -80,7 +80,9 @@ pub(super) async fn agree_plan(
         .collect();
     let named = &ctx.config.recipe.properties;
     let named = named.iter().map(String::as_str).chain(recorded);
+    let told = notes.len();
     let mut plan = propose(ctx, named.collect(), notes).await?;
+    card.notes(&notes[told..]);
     card.done(stages.prepare);
 
     match &ctx.gate {
@@ -93,7 +95,9 @@ pub(super) async fn agree_plan(
                 ReviewDecision::Cancel => return Err(RecipeError::Cancelled),
             };
             plan.kind = ResearchKind::Track;
+            let told = notes.len();
             plan = usable(plan, "the reviewed list", notes)?;
+            card.notes(&notes[told..]);
             stages.finish_check(card);
         }
     }

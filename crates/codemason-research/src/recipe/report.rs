@@ -32,6 +32,24 @@ const ANALYSE: usize = 2;
 const WRITE: usize = 3;
 const CHECK: usize = 4;
 
+/// The line of a finished report: "20 findings from 145 sources".
+///
+/// # Arguments
+/// * `findings` - the findings that the report lists.
+/// * `sources` - its sources.
+#[must_use]
+pub fn summary_line(findings: usize, sources: usize) -> String {
+    let sources = match sources {
+        1 => "1 source".to_string(),
+        n => format!("{n} sources"),
+    };
+    match findings {
+        0 => format!("Report from {sources}"),
+        1 => format!("1 finding from {sources}"),
+        n => format!("{n} findings from {sources}"),
+    }
+}
+
 /// The stage a pipeline step belongs to.
 const fn stage_of_step(step: RunStep) -> usize {
     match step {
@@ -272,7 +290,13 @@ impl ReportStageObserver {
     /// * `failure` - why the run stopped, or `None` when it finished.
     pub(crate) fn end(&self, failure: Option<&str>) {
         let mut progress = self.lock();
-        let events = progress.end(failure);
+        let mut events = progress.end(failure);
+        if failure.is_some() && !events.is_empty() {
+            events.push(RecipeEvent::Now {
+                text: String::new(),
+                waiting: false,
+            });
+        }
         self.send(events);
     }
 

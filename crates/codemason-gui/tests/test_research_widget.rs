@@ -880,13 +880,21 @@ fn test_a_report_says_when_its_web_search_stops() {
     let start = "pipeline step: web_phase_start (web phase deadline: 300s)";
     run.apply(SessionPhase::Web, StepStatus::Started, start);
     let (mut run, now) = runs::after(run, 65, 1);
+    // By the clock of the test, which may be ahead of the real one.
     run.web_phase_deadline = Some(now + Duration::from_secs(235));
     let size = egui::vec2(800.0, 600.0);
     let harness = card_in(size, run.clone(), None, now);
     let line = "Web search stops in 3m 55s at the latest";
     assert!(says(&harness, line));
-    let harness = card_in(size, run, None, now + Duration::from_secs(236));
+    let harness = card_in(size, run.clone(), None, now + Duration::from_secs(236));
     assert!(!says_part(&harness, "Web search stops"));
+    // The search is over before its time.
+    runs::stage(&mut run, 1, StageState::Done, (0, 0));
+    runs::stage(&mut run, 2, StageState::Running, (0, 0));
+    assert!(!says_part(
+        &card_in(size, run, None, now),
+        "Web search stops"
+    ));
 }
 
 #[test]
@@ -950,11 +958,12 @@ const FAILED_WORD_ON_BADGE: &str = codemason_gui::panels::research_widget::FAILE
 #[test]
 fn test_finished_card_buttons_per_type() {
     let best = "Best: Ford Puma, 8.1 of 10. Next: Kia Niro, 7.8";
+    let findings = "20 findings from 145 sources";
     let news = "4 added, 2 changed, 1 removed, 3 not confirmed";
     let report = "RESEARCH-2026-12-24.md";
     let cases = [
         (
-            runs::finished(runs::comparison(), best, Some(report)),
+            runs::finished_comparison(),
             best,
             vec![OPEN_COMPARISON_LABEL, OPEN_FOLDER_LABEL],
             CardAction::OpenComparison,
@@ -973,12 +982,8 @@ fn test_finished_card_buttons_per_type() {
             CardAction::OpenReport,
         ),
         (
-            {
-                let mut run = runs::report();
-                run.finish(145, 0, 0, 0);
-                run
-            },
-            "Report from 145 sources",
+            runs::finished_report(20, 145),
+            findings,
             vec![OPEN_REPORT_LABEL, BUILD_DECK_LABEL, OPEN_FOLDER_LABEL],
             CardAction::OpenReport,
         ),
@@ -1091,11 +1096,10 @@ fn test_a_waiting_list_check_keeps_its_button_and_clock() {
 /// The engine ends the stage in which it asks; the run is alive all the same.
 #[test]
 fn test_an_open_question_is_not_a_failure() {
-    let mut run = runs::begun(ResearchKind::Compare, "suvs", "small SUVs");
+    let mut run = runs::begun(ResearchKind::Report, "rust", "rust");
     runs::reach(&mut run, 0);
-    let asked = "clarification needed: Which market?";
-    run.apply_recipe(RecipeEvent::stage(0, StageState::Failed, asked));
-    let harness = card(run);
+    runs::ask(&mut run, "Which part of rust?");
+    let harness = card(run.clone());
     assert!(says(&harness, "Waiting for your answer"));
     assert!(says(
         &harness,
@@ -1103,6 +1107,82 @@ fn test_an_open_question_is_not_a_failure() {
     ));
     assert!(says(&harness, STOP_LABEL));
     assert!(!says_part(&harness, "ailed"));
+    // The answer starts the stages over.
+    let labels = runs::REPORT.iter().map(ToString::to_string).collect();
+    run.apply_recipe(RecipeEvent::Stages { labels });
+    assert!(!says_part(&card(run), "your answer"));
+}
+
+/// A run that was stopped, or that failed, has ended its stages while it still
+/// settles its item. It has no question.
+#[test]
+fn test_a_run_that_is_ending_asks_nothing() {
+    for (run, why) in [
+        (runs::comparison(), "research run was cancelled"),
+        (runs::tracker(), "the model is down"),
+        (runs::report(), "research run was cancelled"),
+    ] {
+        let mut run = run;
+        let step = run.recipe.as_ref().and_then(|recipe| recipe.step());
+        let (step, ..) = step.expect("a step");
+        run.apply_recipe(RecipeEvent::stage(step - 1, StageState::Failed, why));
+        let harness = card(run);
+        assert!(!says_part(&harness, "answer"), "{why}");
+        assert!(says(&harness, "Ending the run"), "{why}");
+    }
+}
+
+/// Why steps were left out is on the card, and in the name of the rail.
+#[test]
+fn test_a_skipped_step_says_why() {
+    let mut run = runs::begun(ResearchKind::Compare, "suvs", "small SUVs");
+    for step in 0..3 {
+        runs::skip(&mut run, step, "the saved list is used");
+    }
+    runs::reach_from(&mut run, 3, 4);
+    runs::skip(&mut run, 4, "the web time was over");
+    runs::reach_from(&mut run, 5, 5);
+    let harness = card(run);
+    assert!(says(
+        &harness,
+        "Skipped Understand, Find alternatives and Your check: the saved list is used"
+    ));
+    assert!(says(&harness, "Skipped Fill gaps: the web time was over"));
+    let rail = harness.get_by_label_contains("step 6 of 7 - Score");
+    let rail = rail.accesskit_node().label().unwrap_or_default();
+    assert!(
+        rail.contains("Your check skipped (the saved list is used)")
+            && rail.contains("Fill gaps skipped (the web time was over)"),
+        "{rail}"
+    );
+    // One that the run passed without a reason says no more than that.
+    let mut run = runs::begun(ResearchKind::Report, "rust", "rust");
+    runs::skip(&mut run, 0, "");
+    runs::reach_from(&mut run, 1, 1);
+    let harness = card(run);
+    assert!(!says_part(&harness, "Skipped Plan"));
+    assert!(says_part(&harness, "Plan skipped, Search under way"));
+}
+
+/// A list that was cut is told while the run goes on and after it.
+#[test]
+fn test_the_card_says_what_was_left_out_of_the_list() {
+    let used = "You named 14 alternatives; the first 12 were used.";
+    let cut = "A comparison holds 12 alternatives, so these were left out: MG ZS, Seat Arona.";
+    let told = |mut run: ResearchProgress| {
+        runs::note(&mut run, used);
+        runs::note(&mut run, cut);
+        run
+    };
+    for run in [
+        told(runs::comparison()),
+        told(runs::finished_comparison()),
+        runs::stopped(told(runs::comparison())),
+        runs::failed(told(runs::comparison()), "the model is down"),
+    ] {
+        let harness = card(run);
+        assert!(says(&harness, used) && says(&harness, cut));
+    }
 }
 
 #[test]

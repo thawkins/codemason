@@ -347,6 +347,19 @@ impl Events {
         })
     }
 
+    /// The sentences told since the stages were last named, which clears them.
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        for event in self.0.lock().unwrap().iter() {
+            match event {
+                RecipeEvent::Stages { .. } => notes.clear(),
+                RecipeEvent::Note { text } => notes.push(text.clone()),
+                _ => {}
+            }
+        }
+        notes
+    }
+
     fn opens(&self) -> Option<String> {
         let events = self.0.lock().unwrap();
         events.iter().rev().find_map(|event| match event {
@@ -617,6 +630,10 @@ async fn test_named_details_come_first_and_five_are_kept() {
     assert_eq!(names, ["a", "b", "c", "d", "price"]);
     let report = tracker.only("RESEARCH-");
     assert!(report.contains("so these were left out: f."), "{report}");
+    assert_eq!(
+        tracker.events.notes(),
+        ["A tracker records 5 details, so these were left out: f."]
+    );
 }
 
 #[tokio::test]
@@ -634,6 +651,10 @@ async fn test_details_over_the_limit_in_an_edited_plan_are_named() {
     tracker.on(8, two_items()).run().await.unwrap();
     let update = tracker.update("2026-12-08");
     assert!(update.contains("so these were left out: d."), "{update}");
+    assert_eq!(
+        tracker.events.notes(),
+        ["A tracker records 5 details, so these were left out: d."]
+    );
 }
 
 #[tokio::test]

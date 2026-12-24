@@ -1574,6 +1574,9 @@ Now: reading cars.example
 - The bars and counts show finished work: values found, items checked. The card
   gives no percentage and does not guess when the run ends.
 - A row that fails says why, and the rest of the run goes on.
+- Under the steps the card says why some were skipped (`Skipped Your check: the saved
+  list is used`), and what the run does not do as asked, such as the alternatives that
+  a list was too long for.
 - When nothing was reported for 20 seconds, the last line says what the run
   waits for: `Waiting for the model: scoring Boot space (34 s)`. When it does
   not wait for the model it says for how long there was nothing new.
@@ -1585,14 +1588,21 @@ Now: reading cars.example
 
 | When it has finished | Summary | Buttons |
 |---|---|---|
-| Report | Report from 145 sources | Open report, Build deck, Open folder |
+| Report | 20 findings from 145 sources | Open report, Build deck, Open folder |
 | Comparison | Best: Ford Puma, 8.1 of 10. Next: Kia Niro, 7.8 | Open comparison, Open folder |
 | Tracker | 4 added, 2 changed, 1 removed, 3 not confirmed | Open newsletter, Schedule, Open folder |
+
+A report without findings to count says `Report from 145 sources`. A comparison
+whose best alternatives have the same score names them all, and one that found too
+little says that it has no recommendation.
 
 The first run of a tracker writes no newsletter, so its card has **Open report**.
 A stopped card reads **Stopped** and names the step it stopped at. A failed card
 gives the reason, with **Retry**, which runs the same command again, and **Copy
-error**. Only a report has **Continue**.
+error**. When the failed run had made its item, Retry runs that item again and
+deletes nothing; a comparison starts from the list that was agreed. If the run was
+refused because the name was taken, Retry is refused too. Only a report has
+**Continue**.
 
 The status bar shows the same step, `Research: 4 of 7`, with the number of runs
 when there are several. A run that waits for you comes first, `Research: waiting
@@ -1604,8 +1614,7 @@ When a report enters its web-gathering phase, its card shows a live countdown,
 for example `Web search stops in 45 s at the latest`. The countdown is computed from a stored wall-clock deadline at
 render time, so it stays accurate even if the event loop skips redraws or
 receives a burst of events (FR-010, FR-013). It updates at least once per second
-while the web phase is active and is removed as soon as the phase completes,
-times out, or fails (FR-011).
+while the Search step runs and is removed as soon as that step ends (FR-011).
 
 When the configured `--web-time` deadline elapses, the run continues with the
 sources already captured. A single, quantified notice is added to the research

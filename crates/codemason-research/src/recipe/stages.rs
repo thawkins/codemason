@@ -90,6 +90,8 @@ impl RecipeStageObserver {
             RecipeEvent::Stages { .. }
             | RecipeEvent::Tally { .. }
             | RecipeEvent::Now { .. }
+            | RecipeEvent::Note { .. }
+            | RecipeEvent::Question
             | RecipeEvent::Result { .. } => None,
         };
         let running = |event: &&RecipeEvent| state_of(event) == Some(StageState::Running);
@@ -156,7 +158,11 @@ impl SessionObserver for RecipeStageObserver {
                     None => seen.rows.push(change.clone()),
                 }
             }
-            RecipeEvent::Tally { .. } | RecipeEvent::Now { .. } | RecipeEvent::Result { .. } => {}
+            RecipeEvent::Tally { .. }
+            | RecipeEvent::Now { .. }
+            | RecipeEvent::Note { .. }
+            | RecipeEvent::Question
+            | RecipeEvent::Result { .. } => {}
         }
         self.inner.on_event(event);
     }

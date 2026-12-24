@@ -57,6 +57,9 @@ pub const STOPPED_WORD: &str = "Stopped";
 /// The word on the badge of a run whose question is open.
 pub const ANSWER_WORD: &str = "Waiting for your answer";
 
+/// What a run says that has ended its steps and still settles its item.
+const ENDING_LINE: &str = "Ending the run";
+
 /// What a run with an open question says of itself.
 const ANSWER_LINE: &str = "The run goes on when you answer its question in this conversation.";
 
@@ -86,6 +89,8 @@ const BAR_MIN: f32 = 24.0;
 pub(super) enum Standing {
     /// At work.
     Working,
+    /// Stopped or failed, and not ended yet.
+    Ending,
     /// Waiting for the reader to check its list.
     Check,
     /// Waiting for the reader to answer a question.
@@ -104,6 +109,7 @@ impl Standing {
         match outcome {
             Outcome::Running if review => Self::Check,
             Outcome::Running if progress.waits_for_answer() => Self::Answer,
+            Outcome::Running if progress.is_ending() => Self::Ending,
             Outcome::Running => Self::Working,
             Outcome::Complete => Self::Finished,
             Outcome::Cancelled => Self::Stopped,
@@ -114,7 +120,7 @@ impl Standing {
     /// Whether the run is still going.
     const fn is_live(self) -> bool {
         match self {
-            Self::Working | Self::Check | Self::Answer => true,
+            Self::Working | Self::Ending | Self::Check | Self::Answer => true,
             Self::Finished | Self::Stopped | Self::Failed => false,
         }
     }
@@ -122,7 +128,7 @@ impl Standing {
     /// The badge beside the run's name; a run at work has its turning marker.
     const fn badge(self) -> Option<(BadgeTone, &'static str)> {
         match self {
-            Self::Working => None,
+            Self::Working | Self::Ending => None,
             Self::Check => Some((BadgeTone::Primary, WAITING_WORD)),
             Self::Answer => Some((BadgeTone::Primary, ANSWER_WORD)),
             Self::Finished => Some((BadgeTone::Success, COMPLETE_WORD)),
@@ -226,7 +232,7 @@ pub fn now_line(progress: &ResearchProgress, now: Instant) -> Option<String> {
 /// When the web search of a report stops, while it searches: a limit that was set
 /// and not a guess.
 fn web_line(progress: &ResearchProgress, now: Instant) -> Option<String> {
-    let left = progress.web_phase_deadline?.checked_duration_since(now)?;
+    let left = progress.web_search_ends()?.checked_duration_since(now)?;
     Some(format!(
         "Web search stops in {} at the latest",
         time_text(left)
@@ -373,6 +379,9 @@ pub(super) fn body(
     small(ui, palette, &progress.topic, soft);
     if standing != Standing::Finished {
         rail(ui, palette, recipe, standing);
+        for text in skipped_lines(recipe) {
+            small(ui, palette, &text, soft);
+        }
     }
     if standing.is_live() {
         // The time since the start is stated in seconds.
@@ -380,11 +389,19 @@ pub(super) fn body(
         let elapsed = time_text(now.saturating_duration_since(progress.started_at));
         let step = match standing {
             Standing::Answer => Some(ANSWER_LINE.to_string()),
-            _ => step_line(progress),
+            Standing::Ending => Some(ENDING_LINE.to_string()),
+            Standing::Working
+            | Standing::Check
+            | Standing::Finished
+            | Standing::Stopped
+            | Standing::Failed => step_line(progress),
         };
         two_ends(ui, palette, step.as_deref().unwrap_or("Working"), &elapsed);
     } else if let Some(text) = ending(progress, recipe, standing) {
         line(ui, palette, &text, text_size::BODY, strong, Weight::Regular);
+    }
+    for note in &recipe.notes {
+        paragraph(ui, note, text_size::SMALL, soft);
     }
     if standing == Standing::Working && recipe.rows.is_empty() {
         stage_count(ui, palette, recipe);
@@ -412,6 +429,26 @@ pub(super) fn body(
     }
     let next = buttons(ui, palette, progress, recipe, standing);
     stop.or(next)
+}
+
+/// Why stages were skipped, a line for each reason: `Skipped Understand and Your
+/// check: the saved list is used`. A stage without a reason has no line.
+fn skipped_lines(recipe: &RecipeProgress) -> Vec<String> {
+    let mut reasons: Vec<(&str, Vec<&str>)> = Vec::new();
+    let skipped = |stage: &&StageView| stage.state == StageState::Skipped && !stage.note.is_empty();
+    for stage in recipe.stages.iter().filter(skipped) {
+        match reasons.iter_mut().find(|(why, _)| *why == stage.note) {
+            Some((_, labels)) => labels.push(&stage.label),
+            None => reasons.push((&stage.note, vec![&stage.label])),
+        }
+    }
+    let line = |(why, labels): (&str, Vec<&str>)| match labels.as_slice() {
+        [first @ .., last] if !first.is_empty() => {
+            format!("Skipped {} and {last}: {why}", first.join(", "))
+        }
+        labels => format!("Skipped {}: {why}", labels.concat()),
+    };
+    reasons.into_iter().map(line).collect()
 }
 
 /// One small line, cut at the card's edge.
@@ -443,7 +480,7 @@ fn header(
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_height(height);
         match standing {
-            Standing::Working => {
+            Standing::Working | Standing::Ending => {
                 circular_progress_slow(ui, palette, MARKER, RUNNING_LABEL);
             }
             // Nothing turns while the run waits for the reader.
@@ -509,11 +546,16 @@ fn rail(ui: &mut egui::Ui, palette: &Palette, recipe: &RecipeProgress, standing:
         .map(|stage| {
             let state = match (step_state(stage.state), standing) {
                 // It asked, or was stopped: nothing went wrong.
-                (StepState::Failed, Standing::Answer) => StepState::Current,
+                (StepState::Failed, Standing::Answer | Standing::Ending) => StepState::Current,
                 (StepState::Failed, Standing::Stopped) => StepState::Pending,
                 (state, _) => state,
             };
-            Step::new(&stage.label, state)
+            // The reason of a failure has a place of its own on the card.
+            let note = match state {
+                StepState::Skipped => stage.note.as_str(),
+                StepState::Done | StepState::Current | StepState::Pending | StepState::Failed => "",
+            };
+            Step::new(&stage.label, state).with_note(note)
         })
         .collect();
     ui.add_space(space::XS);
@@ -542,7 +584,7 @@ fn ending(
     standing: Standing,
 ) -> Option<String> {
     let word = match standing {
-        Standing::Working | Standing::Check | Standing::Answer => return None,
+        Standing::Working | Standing::Ending | Standing::Check | Standing::Answer => return None,
         Standing::Finished => {
             let found = recipe.headline.clone().filter(|text| !text.is_empty());
             return found.or_else(|| {
@@ -659,7 +701,7 @@ fn buttons(
 ) -> Option<CardAction> {
     let mut offers: Vec<(&str, CardAction)> = Vec::new();
     match standing {
-        Standing::Working | Standing::Check | Standing::Answer => {}
+        Standing::Working | Standing::Ending | Standing::Check | Standing::Answer => {}
         Standing::Finished => {
             match progress.kind {
                 ResearchKind::Report => {

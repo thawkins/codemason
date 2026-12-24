@@ -114,6 +114,10 @@ fn test_recipe_event_survives_the_notice_round_trip() {
             text: "scoring Boot space".to_string(),
             waiting: true,
         },
+        RecipeEvent::Note {
+            text: "You named 14 alternatives; the first 12 were used.".to_string(),
+        },
+        RecipeEvent::Question,
         result("RESEARCH-2026-12-24.md"),
         RecipeEvent::Result {
             headline: String::new(),
@@ -338,7 +342,8 @@ fn test_notes_are_one_short_plain_line() {
     assert_eq!(progress.headline.as_deref(), Some("Best: Ford Puma"));
 }
 
-/// While a question is open the engine has ended its stages, but the run lives.
+/// Only the engine's word opens a question: a stage also ends as failed when the
+/// run is stopped or fails, and the run is then alive for a while yet.
 #[test]
 fn test_a_run_with_an_open_question_waits_for_an_answer() {
     let mut run = ResearchProgress::new("n", "t");
@@ -346,6 +351,11 @@ fn test_a_run_with_an_open_question_waits_for_an_answer() {
     run.apply_recipe(stages(&["Plan", "Write"]));
     assert!(!run.waits_for_answer());
     run.apply_recipe(RecipeEvent::stage(0, StageState::Failed, "a question"));
+    assert!(
+        !run.waits_for_answer(),
+        "it was stopped, for all that is known"
+    );
+    run.apply_recipe(RecipeEvent::Question);
     assert!(run.waits_for_answer());
     // The answer starts the stages over.
     let mut answered = run.clone();
@@ -353,6 +363,75 @@ fn test_a_run_with_an_open_question_waits_for_an_answer() {
     assert!(!answered.waits_for_answer());
     run.fail();
     assert!(!run.waits_for_answer(), "the run is over");
+}
+
+/// What the run does not do as asked is told once, whole, until it starts over.
+#[test]
+fn test_notes_of_the_run_are_kept_as_plain_sentences() {
+    let note = |text: &str| RecipeEvent::Note {
+        text: text.to_string(),
+    };
+    let names: Vec<String> = (13..=24).map(|n| format!("Example Estate {n}")).collect();
+    let cut = format!(
+        "A comparison holds 12 alternatives, so these were left out: {}.",
+        names.join(", ")
+    );
+    assert!(cut.len() > 200, "{}", cut.len());
+    let mut progress = after([
+        stages(&["One"]),
+        note(&cut),
+        note("the \u{1b}[31mfirst\u{202e} 12\nwere <b>used</b>"),
+        note(&cut),
+        note(" "),
+        note(&"x".repeat(5000)),
+    ]);
+    assert_eq!(progress.notes.len(), 3, "{:?}", progress.notes);
+    assert_eq!(progress.notes[0], cut);
+    assert_eq!(progress.notes[1], "the first 12 were used");
+    assert!(progress.notes[2].chars().count() <= 600);
+    progress.apply(stages(&["One"]), Instant::now());
+    assert_eq!(progress.notes, [""; 0]);
+}
+
+/// The log keeps the lines of a detail and nothing that hides in them.
+#[test]
+fn test_the_log_line_of_a_pipeline_step_is_clean() {
+    let message = encode_progress_event(
+        "suvs",
+        "topic",
+        &SessionEvent::RunStep {
+            step: "what to \u{202e}watch".to_string(),
+            status: "not used".to_string(),
+            detail: Some("\u{1b}[31mred\u{7}\u{200b}\n| a | b |".to_string()),
+        },
+    );
+    let decoded = decode_progress_event(&message).expect("it decodes");
+    assert_eq!(
+        decoded.detail,
+        "pipeline step: what to watch (red\n| a | b |)"
+    );
+}
+
+/// The limit of the web search says something while the search runs, and not
+/// before or after.
+#[test]
+fn test_the_limit_of_the_web_search_goes_with_the_search() {
+    let mut run = ResearchProgress::new("n", "t");
+    run.apply_recipe(stages(&["Plan", "Search", "Analyse"]));
+    run.apply_recipe(RecipeEvent::stage(0, StageState::Running, ""));
+    let start = "pipeline step: web_phase_start (web phase deadline: 300s)";
+    run.apply(SessionPhase::Web, StepStatus::Started, start);
+    assert_eq!(run.web_search_ends(), None, "it plans");
+    run.apply_recipe(RecipeEvent::stage(0, StageState::Done, ""));
+    run.apply_recipe(RecipeEvent::stage(1, StageState::Running, ""));
+    assert!(
+        run.web_search_ends()
+            .is_some_and(|end| end > Instant::now())
+    );
+    run.apply_recipe(RecipeEvent::stage(1, StageState::Done, ""));
+    run.apply_recipe(RecipeEvent::stage(2, StageState::Running, ""));
+    assert_eq!(run.web_search_ends(), None, "it analyses");
+    assert_eq!((run.web_phase_deadline, run.web_phase_secs), (None, None));
 }
 
 #[test]
@@ -397,6 +476,33 @@ async fn test_retry_repeats_the_command_of_the_create_screen() {
         }
         app.research_run_from_card("tools", topic, &line);
     }
+}
+
+/// Also when the topic or a value looks like a flag.
+#[tokio::test]
+async fn test_retry_repeats_values_that_look_like_flags() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_in(dir.path());
+    let topic = "--use-local or not";
+    let mut create = codemason_app_core::app::research_menu::ResearchCreate::default();
+    create.name = "flags".to_string();
+    create.topic = topic.to_string();
+    create.kind = ResearchKind::Compare;
+    let mut events = app.event_bus.subscribe();
+    app.research_create_from_menu(&create);
+    while tracker(&app, "flags").is_running() {
+        let event = tokio::time::timeout(Duration::from_secs(60), events.recv());
+        app.handle_event(event.await.expect("in time").expect("an event"))
+            .await;
+    }
+    // Under a name of its own, so that the folder of the first is not in the way.
+    let line = create
+        .invocation()
+        .replacen("create flags", "create again", 1);
+    app.research_run_from_card("again", topic, &line);
+    let card = tracker(&app, "again");
+    assert!(card.is_running(), "{:?}", card.steps);
+    assert_eq!(card.topic, topic);
 }
 
 /// A line that was typed means the same when it is run again.

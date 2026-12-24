@@ -218,18 +218,16 @@ impl<'a> Tracker<'a> {
         // Read before the stages are named, because these depend on both. An
         // error is returned after that, so that it shows on the first one.
         let left = newest_snapshot(ctx.root(), name).await;
+        let mut unused = None;
         let previous = match (&ctx.report, left) {
             (Some(report), Ok(Some(left))) => {
                 let edition = left.edition.clone();
                 let previous = report.goes_on_from(ctx.root(), name, left).await;
                 if matches!(previous, Ok(None)) {
-                    ctx.note(
-                        "earlier conversion",
-                        &format!(
-                            "SNAPSHOT-{edition}.json is not used: it was made from an earlier \
-                             report, by a run that did not finish"
-                        ),
-                    );
+                    unused = Some(format!(
+                        "SNAPSHOT-{edition}.json is not used: it was made from an earlier \
+                         report, by a run that did not finish"
+                    ));
                 }
                 previous
             }
@@ -244,6 +242,10 @@ impl<'a> Tracker<'a> {
         let stages = TrackStages::new(with_check, report.is_some());
         card.stages(&stage_labels(with_check, report.is_some()));
         card.start(stages.prepare);
+        if let Some(unused) = unused {
+            ctx.note("earlier conversion", &unused);
+        }
+        card.notes(notes);
         let (previous, mut saved) = (previous?, saved?);
         if let Some(report) = &ctx.report {
             let target = dated_research_file_name(&dated_stamp(dated(ctx, Utc::now())));
@@ -644,6 +646,7 @@ impl<'a> Tracker<'a> {
             } else {
                 counts_line(changes)
             },
+            line: None,
             open: path
                 .as_deref()
                 .and_then(Path::file_name)

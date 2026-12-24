@@ -154,11 +154,17 @@ pub fn plain_name(name: &str) -> String {
 /// that change the direction of a text or hide in it.
 #[must_use]
 pub fn plain_text(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    without_hidden(&line)
+}
+
+/// `text` without control characters, its line breaks included, and the
+/// invisible characters that change the direction of a text or hide in it.
+pub(crate) fn without_hidden(text: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
                 | '\u{2060}'..='\u{2069}' | '\u{feff}')
     };
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    line.replace(hidden, "")
+    text.replace(hidden, "")
 }

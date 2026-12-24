@@ -16,7 +16,9 @@ use super::discover::{discover_in, needs_search, within_limits};
 use super::files::{comparison_path, save_comparison};
 use super::render::{render_cloaked_report, render_report};
 use super::research::{Researched, Researcher};
-use super::score::{COMPARISON_VERSION, Comparison, Verdict, score_cells, standing, write_verdict};
+use super::score::{
+    COMPARISON_VERSION, Comparison, Verdict, score_cells, standing, summary_line, write_verdict,
+};
 use super::understand::{Brief, propose_properties, understand};
 use super::{Cell, name_key, resolve_conflicts};
 use crate::extract::EXTRACT_CONCURRENCY;
@@ -109,6 +111,7 @@ async fn settle_list(
         for stage in [UNDERSTAND, FIND_OPTIONS, YOUR_CHECK] {
             card.skip(stage, "the saved list is used");
         }
+        card.notes(&notes);
         return Ok(Listed {
             plan,
             excluded: Vec::new(),
@@ -159,6 +162,7 @@ async fn propose_list(
         properties,
     };
     let plan = usable(plan, "the proposed list", &mut notes)?;
+    card.notes(&notes);
     Ok(Listed {
         plan,
         excluded: Vec::new(),
@@ -196,7 +200,9 @@ async fn review(
     listed.deadline = listed.deadline.map(|end| end + asked.elapsed());
 
     plan.kind = ResearchKind::Compare;
+    let told = listed.notes.len();
     let mut plan = usable(plan, "the reviewed list", &mut listed.notes)?;
+    card.notes(&listed.notes[told..]);
     let known = proposed.alternatives.iter().chain(&proposed.also_seen);
     let known: HashSet<String> = known.map(|option| name_key(&option.name)).collect();
     for option in &mut plan.alternatives {
@@ -406,6 +412,7 @@ async fn write(
         excluded: totals.dropped.len(),
         outside: totals.outside.len(),
         headline: standing(comparison, &comparison.ranking()),
+        line: Some(summary_line(comparison)),
         open: None,
         file: Some(file),
     })

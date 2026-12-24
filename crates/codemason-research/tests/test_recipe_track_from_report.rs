@@ -196,6 +196,19 @@ impl SessionObserver for Events {
 }
 
 impl Events {
+    /// The sentences told since the stages were last named, which clears them.
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        for event in self.recipe.lock().unwrap().iter() {
+            match event {
+                RecipeEvent::Stages { .. } => notes.clear(),
+                RecipeEvent::Note { text } => notes.push(text.clone()),
+                _ => {}
+            }
+        }
+        notes
+    }
+
     fn stages(&self) -> Vec<(String, StageState)> {
         let mut stages = Vec::new();
         for event in self.recipe.lock().unwrap().iter() {
@@ -1248,6 +1261,8 @@ async fn test_details_that_a_conversion_does_not_use_are_named() {
         let steps = item.events.steps.lock().unwrap().join("\n");
         let named = steps.contains("--property is not used");
         assert_eq!(named, has_plan, "{steps}");
+        let told = item.events.notes().join("\n");
+        assert_eq!(told.contains("--property is not used"), has_plan, "{told}");
         let logs = std::fs::read_dir(log).unwrap().flatten();
         let log: String = logs
             .map(|file| std::fs::read_to_string(file.path()).unwrap())

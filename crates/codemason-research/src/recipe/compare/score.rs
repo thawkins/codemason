@@ -384,6 +384,64 @@ pub(super) fn standing(comparison: &Comparison, ranked: &[Ranked]) -> String {
     }
 }
 
+/// The line of a finished comparison: "Best: Ford Puma, 8.1 of 10. Next: Kia
+/// Niro, 7.8". Alternatives with the same score share a place, and only those
+/// with enough found have one.
+///
+/// # Arguments
+/// * `comparison` - the comparison, with its scores.
+#[must_use]
+pub fn summary_line(comparison: &Comparison) -> String {
+    let ranked = comparison.ranking();
+    let place = |tied: &[&Ranked]| {
+        let names: Vec<&str> = tied
+            .iter()
+            .map(|r| comparison.name(r.alternative))
+            .collect();
+        match names.as_slice() {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            names => names.concat(),
+        }
+    };
+    let best = leaders(&ranked);
+    let Some(first) = best.first() else {
+        let why = if ranked.iter().any(|option| option.score.is_some()) {
+            "too little was found"
+        } else {
+            "no value could be scored"
+        };
+        return format!("No recommendation: {why}");
+    };
+    let beaten = ranked.iter().any(|other| other.tenths() > first.tenths());
+    let mut line = format!(
+        "{}: {}, {} of 10",
+        if beaten {
+            "Best of those with enough found"
+        } else {
+            "Best"
+        },
+        place(&best),
+        first.score_text()
+    );
+    if best.len() > 1 {
+        line.push_str(" each");
+    }
+    let mut rest = ranked
+        .iter()
+        .filter(|option| option.eligible)
+        .skip(best.len());
+    if let Some(second) = rest.next() {
+        let mut next = vec![second];
+        next.extend(rest.filter(|option| is_tie(second, option)));
+        line.push_str(&format!(
+            ". Next: {}, {}",
+            place(&next),
+            second.score_text()
+        ));
+    }
+    line
+}
+
 /// One option's score as the model gives it, loose so that one odd entry does
 /// not cost the others.
 #[derive(Deserialize)]

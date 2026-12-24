@@ -7,7 +7,10 @@ use std::time::Instant;
 
 use codemason_app_core::app::research_review_edit::ResearchKind;
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
-use codemason_research::recipe::{RecipeEvent, StageState};
+use codemason_research::recipe::compare::{Comparison, Verdict, summary_line};
+use codemason_research::recipe::{
+    Alternative, Property, RecipeEvent, RecipePlan, StageState, report,
+};
 
 /// The stages of a comparison.
 pub const COMPARE: [&str; 7] = [
@@ -56,9 +59,98 @@ pub fn stage(run: &mut ResearchProgress, index: usize, state: StageState, counts
     });
 }
 
+/// Stage `index` is not needed because of `why`.
+pub fn skip(run: &mut ResearchProgress, index: usize, why: &str) {
+    run.apply_recipe(RecipeEvent::stage(index, StageState::Skipped, why));
+}
+
+/// The run says `text` about its list.
+pub fn note(run: &mut ResearchProgress, text: &str) {
+    let text = text.to_string();
+    run.apply_recipe(RecipeEvent::Note { text });
+}
+
+/// The run asks a question in the stage it is in, as the engine reports it.
+pub fn ask(run: &mut ResearchProgress, question: &str) {
+    let recipe = run.recipe.as_ref().and_then(|recipe| recipe.step());
+    let (step, ..) = recipe.expect("a step to ask in");
+    let why = format!("clarification needed: {question}");
+    run.apply_recipe(RecipeEvent::stage(step - 1, StageState::Failed, why));
+    now_doing(run, "", false);
+    run.apply_recipe(RecipeEvent::Question);
+}
+
+/// The engine's line for a comparison in which each alternative got `scores`
+/// for three properties, which count 5, 4 and 1.
+pub fn best_line(alternatives: &[(&str, [Option<u8>; 3])]) -> String {
+    let property = |(name, weight): (&str, u8)| Property {
+        weight,
+        ..Property::named(name)
+    };
+    let option = |(name, _): &(&str, _)| Alternative {
+        name: (*name).to_string(),
+        sites: 1,
+        yours: false,
+        named_by: Vec::new(),
+    };
+    summary_line(&Comparison {
+        version: 1,
+        topic: "small SUVs".to_string(),
+        plan: RecipePlan {
+            kind: ResearchKind::Compare,
+            ranked_by: "overall".to_string(),
+            alternatives: alternatives.iter().map(option).collect(),
+            also_seen: Vec::new(),
+            item_kind: "small SUV".to_string(),
+            properties: [("Price", 5), ("Boot space", 4), ("Range", 1)]
+                .map(property)
+                .to_vec(),
+        },
+        cells: Vec::new(),
+        scores: alternatives
+            .iter()
+            .map(|(_, scores)| scores.to_vec())
+            .collect(),
+        verdict: Verdict::default(),
+        excluded: Vec::new(),
+        notes: Vec::new(),
+        window: None,
+        site_types: std::collections::BTreeMap::new(),
+        copies: codemason_research::Copies::default(),
+    })
+}
+
+/// [`comparison`], finished: the Puma is the best and the Niro the next.
+pub fn finished_comparison() -> ResearchProgress {
+    let best = best_line(&[
+        ("Ford Puma", [Some(8), Some(8), Some(9)]),
+        ("Nissan Juke", [Some(7), Some(6), Some(7)]),
+        ("Kia Niro", [Some(8), Some(7), Some(10)]),
+        ("Seat Arona", [None; 3]),
+        ("MG ZS", [Some(6), Some(7), Some(5)]),
+    ]);
+    finished(comparison(), &best, Some("RESEARCH-2026-12-24.md"))
+}
+
+/// [`report`], finished with `findings` from `sources`.
+pub fn finished_report(findings: usize, sources: usize) -> ResearchProgress {
+    let mut run = report();
+    run.finish(sources, 6, 1, 12);
+    run.apply_recipe(RecipeEvent::Result {
+        headline: report::summary_line(findings, sources),
+        open: Some("RESEARCH-2026-12-24.md".to_string()),
+    });
+    run
+}
+
 /// Go through the stages before `index` and start it.
 pub fn reach(run: &mut ResearchProgress, index: usize) {
-    for before in 0..index {
+    reach_from(run, 0, index);
+}
+
+/// Go through the stages from `first` to before `index` and start that one.
+pub fn reach_from(run: &mut ResearchProgress, first: usize, index: usize) {
+    for before in first..index {
         stage(run, before, StageState::Running, (0, 0));
         stage(run, before, StageState::Done, (0, 0));
     }

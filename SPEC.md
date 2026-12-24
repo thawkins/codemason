@@ -4951,9 +4951,17 @@ work of a stage without rows, one line per row, the totals without zeros, and
 `research_steps::now_line` (`Now: ...`, and after 20 seconds without an event
 `Waiting for the model: ... (34 s)` or `Nothing new for 34 s. Last: ...`). What it
 says comes from the run first and its stages second: a waiting list check shows
-**Review list** and its clock, and a run that is alive with a failed stage waits for
-an answer (`ResearchProgress::waits_for_answer`). Notes, names and the summary are
-made one short plain line in `RecipeProgress::apply`. A finished card has
+**Review list** and its clock, and a run waits for an answer from
+`RecipeEvent::Question` until its stages start over
+(`ResearchProgress::waits_for_answer`). A live run with a failed stage and no
+question was stopped or fails: it reads `Ending the run`
+(`ResearchProgress::is_ending`). The reasons of skipped stages have a line under the
+rail and are in its accessible name, and `RecipeEvent::Note` carries what the run
+does not do as asked (`RecipeProgress::notes`). The limit of the web search shows
+while the Search stage runs (`ResearchProgress::web_search_ends`). Notes, names and
+the summary are made one short plain line in `RecipeProgress::apply`. The summary is
+the engine's: `recipe::compare::summary_line` and `recipe::report::summary_line`. A
+finished card has
 `headline` and the buttons of its type (**Open comparison** and **Open newsletter**
 open the file in `RecipeProgress::open`, **Schedule** the List's schedule form); a
 stopped one reads **Stopped**, and only a report has Continue. A live card asks for a
@@ -4967,7 +4975,9 @@ phase rail. A finished card offers its next steps (`research_widget::CardAction`
 Open report, Build deck and Open folder; a failed card states its error in a
 Material error banner (`material::feedback::error_banner`) with Retry, which
 replays the card's recorded `/research` command (`App::research_run_from_card`,
-which reads the escapes of a recorded line, `ResearchCliCommand::parse_escaped`),
+which reads the escapes of a recorded line, `ResearchCliCommand::parse_escaped`; a
+`create` that failed after it had made its item runs that item again, known by its
+creation time in `ResearchProgress::made_item`, and deletes nothing),
 Continue and Copy error. A cancelled card of a create, continue or update run
 offers Continue too (`research_widget::can_continue`), which runs `/research
 continue <name>` (`App::research_continue_from_menu`). The status bar shows an assist chip `Research: <phase>[ m:ss] -

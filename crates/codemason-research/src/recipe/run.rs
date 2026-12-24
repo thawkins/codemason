@@ -70,6 +70,8 @@ pub(crate) struct RecipeDone {
     pub(crate) outside: usize,
     /// What the run found, in one sentence.
     pub(crate) headline: String,
+    /// The line of the finished card; `None` for the headline.
+    pub(crate) line: Option<String>,
     /// The file to open first, by name; `None` for the report.
     pub(crate) open: Option<String>,
     /// [`RunOutcome::recipe_file`].
@@ -138,8 +140,9 @@ pub(crate) async fn run_recipe(ctx: &RecipeContext<'_>) -> Result<RunOutcome, Re
 }
 
 impl RecipeContext<'_> {
-    /// Say `detail` about `step` in the run's log and events: something that was
-    /// asked for or found is not used.
+    /// Say `detail` about `step` in the run's log and events and on its card:
+    /// something that was asked for or found is not used. The stages must have
+    /// been named, which clears the card.
     pub(crate) fn note(&self, step: &str, detail: &str) {
         let payload = serde_json::json!({ "detail": detail });
         self.web.log_event(&step.replace(' ', "_"), &payload);
@@ -148,6 +151,7 @@ impl RecipeContext<'_> {
             status: "not used".to_string(),
             detail: Some(detail.to_string()),
         });
+        Card::new(self.observer.clone()).notes(&[detail.to_string()]);
     }
 
     /// The `research/` folder.
@@ -185,7 +189,7 @@ impl RecipeContext<'_> {
         };
         let card = Card::new(self.observer.clone());
         card.send(RecipeEvent::Result {
-            headline: done.headline.clone(),
+            headline: done.line.unwrap_or_else(|| done.headline.clone()),
             open: file,
         });
         Ok(RunOutcome {
@@ -230,6 +234,21 @@ impl Card {
     pub(crate) fn stages(&self, labels: &[&str]) {
         let labels = labels.iter().map(ToString::to_string).collect();
         self.send(RecipeEvent::Stages { labels });
+    }
+
+    /// Tell each of `notes`.
+    pub(crate) fn notes(&self, notes: &[String]) {
+        for text in notes {
+            self.send(RecipeEvent::Note { text: text.clone() });
+        }
+    }
+
+    /// The run waits for the model to do `text`, or for nothing when it is empty.
+    pub(crate) fn waits_for(&self, text: &str) {
+        self.send(RecipeEvent::Now {
+            text: text.to_string(),
+            waiting: !text.is_empty(),
+        });
     }
 
     /// Stage `index` starts.

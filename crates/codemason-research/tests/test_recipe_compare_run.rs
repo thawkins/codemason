@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
-use codemason_research::recipe::compare::{CellState, Comparison, load_comparison, render_report};
+use codemason_research::recipe::compare::{
+    CellState, Comparison, load_comparison, render_report, summary_line,
+};
 use codemason_research::recipe::{Alternative, RecipePlan};
 use codemason_research::{
     AskModel, FetchFailure, FetchFailureKind, NoopAnalysisEngine, RecipeEvent, RecipeGate,
@@ -1247,7 +1249,8 @@ async fn test_the_outcome_says_what_was_found_and_done() {
     else {
         panic!("{:?}", events.last());
     };
-    assert_eq!(shown, headline);
+    assert_eq!(*shown, summary_line(&run.comparison()));
+    assert!(shown.starts_with("Best: "), "{shown}");
     let report = run.files("RESEARCH-").remove(0);
     let report = report.file_name().unwrap().to_string_lossy();
     assert_eq!(open.as_deref(), Some(&*report));
@@ -1501,4 +1504,75 @@ async fn test_nothing_a_page_says_is_live_in_the_companion() {
             }
         }
     }
+}
+
+// --- what the card is told --------------------------------------------------
+
+/// The sentences sent to the card, each once.
+fn card_notes(run: &Run) -> Vec<String> {
+    let events = run.events.recipe().into_iter();
+    let notes = events.filter_map(|event| match event {
+        RecipeEvent::Note { text } => Some(text),
+        _ => None,
+    });
+    notes.collect()
+}
+
+#[tokio::test]
+async fn test_the_card_is_told_which_named_alternatives_were_left_out() {
+    let run = Run::new(car_web(), Model::default());
+    let flags: String = (1..=14).map(|n| format!("--alternative Car{n} ")).collect();
+    run.go(PROMPT, &flags).await.expect("the run finishes");
+    let cut = "You named 14 alternatives; the first 12 were used.";
+    let notes = card_notes(&run);
+    assert_eq!(notes.iter().filter(|n| *n == cut).count(), 1, "{notes:?}");
+    let events = run.events.recipe();
+    let told = events
+        .iter()
+        .position(|event| matches!(event, RecipeEvent::Note { .. }));
+    let row = events
+        .iter()
+        .position(|event| matches!(event, RecipeEvent::Row { .. }));
+    assert!(told < row, "it is told before the research");
+}
+
+/// Also when the list of an earlier run, edited by hand, is too long.
+#[tokio::test]
+async fn test_the_card_is_told_what_a_saved_list_leaves_out() {
+    let mut run = Run::new(car_web(), Model::default());
+    run.go(PROMPT, "").await.expect("the first run");
+    let mut plan = run.plan();
+    let car = plan.alternatives[0].clone();
+    plan.alternatives.extend((1..=12).map(|n| Alternative {
+        name: format!("Car{n}"),
+        ..car.clone()
+    }));
+    let left_out = plan.alternatives.len() - 12;
+    let last = format!("Car{}.", 12);
+    let text = serde_json::to_string(&plan).unwrap();
+    std::fs::write(run.item_dir().join("plan.json"), text).unwrap();
+    run.events = Arc::default();
+    run.go(PROMPT, "").await.expect("the update");
+    let notes = card_notes(&run);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let start = "A comparison holds 12 alternatives, so these were left out: ";
+    let names = notes[0].strip_prefix(start).expect("the sentence");
+    assert_eq!(names.split(", ").count(), left_out, "{names}");
+    assert!(names.ends_with(&last), "{names}");
+}
+
+/// A comparison never asks a question while it runs, however it ends.
+#[tokio::test]
+async fn test_a_comparison_that_ends_early_has_no_question() {
+    let mut run = Run::new(car_web(), Model::default());
+    run.gate = Some(Review::new(|_| ReviewDecision::Cancel));
+    run.go(PROMPT, "").await.expect_err("it is cancelled");
+    run.model = Some(Arc::new(Model {
+        fails_on: Some(READ),
+        ..Model::default()
+    }));
+    run.gate = None;
+    run.go(PROMPT, "").await.expect_err("the model is down");
+    let events = run.events.recipe();
+    assert!(!events.contains(&RecipeEvent::Question), "{events:?}");
 }

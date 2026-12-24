@@ -51,10 +51,13 @@
 - Research: the card of a run shows its steps, "Step 4 of 7: researching 5
   alternatives", a row for each alternative with its pages and the values found, and
   all totals. After 20 seconds without news it says what the run waits for. Bars show
-  finished work only. A row that fails says why while the run goes on. A finished card
+  finished work only. A row that fails says why while the run goes on. The card says why
+  steps were skipped and which alternatives a list was too long for. A finished card
   says what was found and has the buttons for its type, a stopped one reads "Stopped",
-  and one with an open question says that it waits for your answer. The status bar shows
-  "Research: 4 of 7", or "Research: waiting for your check", which opens the list.
+  and one with an open question says that it waits for your answer. **Retry** runs the item
+  of a failed run again, with the same options and, for a comparison, the list that was
+  agreed. The status bar shows "Research: 4 of 7", or "Research: waiting for your check",
+  which opens the list.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
   tracker. The report's own pages become its first edition, read in full while

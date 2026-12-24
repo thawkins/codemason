@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use codemason_research::recipe::compare::{
     BestFor, Cell, CellState, Comparison, Ranked, Reason, Verdict, is_tie, rank, score_cells,
-    settle, write_verdict,
+    settle, summary_line, write_verdict,
 };
 use codemason_research::recipe::{
     Alternative, Better, Evidence, Property, RecipePlan, ResearchKind,
@@ -1136,4 +1136,61 @@ async fn test_a_misshapen_comparison_gets_a_verdict_without_a_panic() {
     )
     .await;
     assert_eq!(got.reasons, [reason(0, "Roomy.")]);
+}
+
+// --- the line of a finished comparison -------------------------------------
+
+#[test]
+fn test_the_finished_line_names_the_best_and_the_next() {
+    let puma = Some(9);
+    // (what, scores, line)
+    let rows = [
+        (
+            "a winner; the Juke has too little to be recommended",
+            vec![
+                vec![puma, Some(8)],
+                vec![Some(8), Some(6)],
+                vec![Some(5), None],
+            ],
+            "Best: Ford Puma, 8.3 of 10. Next: Kia Niro, 6.5",
+        ),
+        (
+            "a tie for first place",
+            vec![vec![Some(8); 2], vec![Some(8); 2], vec![Some(7); 2]],
+            "Best: Ford Puma and Kia Niro, 8.0 of 10 each. Next: Nissan Juke, 7.0",
+        ),
+        (
+            "all three tie",
+            vec![vec![Some(8); 2]; 3],
+            "Best: Ford Puma, Kia Niro and Nissan Juke, 8.0 of 10 each",
+        ),
+        (
+            "a tie for the next place",
+            vec![vec![Some(9); 2], vec![Some(7); 2], vec![Some(7); 2]],
+            "Best: Ford Puma, 9.0 of 10. Next: Kia Niro and Nissan Juke, 7.0",
+        ),
+        (
+            "one ranked",
+            vec![vec![Some(8); 2], vec![None; 2], vec![None; 2]],
+            "Best: Ford Puma, 8.0 of 10",
+        ),
+        (
+            "one with too little found has the highest score",
+            vec![vec![Some(8); 2], vec![Some(10), None], vec![None; 2]],
+            "Best of those with enough found: Ford Puma, 8.0 of 10",
+        ),
+        (
+            "too little for each",
+            vec![vec![Some(8), None], vec![None; 2], vec![None; 2]],
+            "No recommendation: too little was found",
+        ),
+        (
+            "none ranked",
+            vec![vec![None; 2]; 3],
+            "No recommendation: no value could be scored",
+        ),
+    ];
+    for (what, scores, line) in rows {
+        assert_eq!(summary_line(&comparison(scores)), line, "{what}");
+    }
 }

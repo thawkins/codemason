@@ -9,6 +9,7 @@ use super::{
 use crate::analysis::AnalysisResult;
 use crate::item::ResearchItem;
 use crate::manager::{ResearchError, Result};
+use crate::recipe::run::Card;
 use crate::research_name::ResearchName;
 use crate::run_config::ResearchMode;
 use crate::run_manifest::RunStep;
@@ -155,6 +156,11 @@ impl ResearchSession {
         // tiered path, so the researchers' gathered sources still ship.
         // Concept extraction reads only the merged sources, so it runs
         // alongside synthesis rather than after it (R-15).
+        let has_llm_engine = !final_engine.is_noop_marker();
+        let card = Card::new(observer.clone());
+        if has_llm_engine {
+            card.waits_for("writing the report");
+        }
         let (synthesized, concepts_section) = tokio::join!(
             self.synthesize(&name, topic, &merged_sources, brief, &final_engine),
             self.extract_concepts_section(
@@ -164,7 +170,9 @@ impl ResearchSession {
                 config.analysis.max_concepts,
             ),
         );
-        let has_llm_engine = !final_engine.is_noop_marker();
+        if has_llm_engine {
+            card.waits_for("");
+        }
         let (analysis, synth_outcome, synth_detail) = match synthesized {
             // When no LLM engine is wired in (NoopAnalysisEngine), the default
             // analyze_with_outcome reports `Llm`; override to `NoLlm` so the

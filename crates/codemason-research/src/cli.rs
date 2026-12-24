@@ -449,13 +449,18 @@ impl ResearchCliCommand {
         } else {
             expand_equals_flags(split_recorded(input))
         };
+        // A recorded line quotes a value that would otherwise read as a flag, so
+        // a quoted token is a literal: a topic of `--use-local` is a topic, not
+        // the switch. Typed input keeps its own reading, where quoting groups
+        // words but a flag is still a flag.
+        let literal: Vec<bool> = quoted.iter().map(|quoted| escapes && *quoted).collect();
         let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
         if args.is_empty() {
             // A bare `/research` asks what the command can do.
             return Self::Help;
         }
         let command = match args[0] {
-            "create" => Self::parse_create(&args[1..], &quoted[1..], strict),
+            "create" => Self::parse_create(&args[1..], &literal[1..], strict),
             "list" => Self::parse_list(&args[1..]),
             "show" => Self::parse_show(&args[1..]),
             "search" => Self::parse_search(&args[1..]),
@@ -468,7 +473,7 @@ impl ResearchCliCommand {
             // `resume` is `continue` under its other name (R-21).
             "resume" => Self::parse_continue(&args[1..]),
             "continue" => Self::parse_continue(&args[1..]),
-            "update" => Self::parse_update(&args[1..]),
+            "update" => Self::parse_update(&args[1..], &literal[1..]),
             "cluster" => Self::parse_cluster(&args[1..]),
             "export" => Self::parse_export(&args[1..]),
             "schedule" => Self::parse_schedule(&args[1..]),
@@ -720,7 +725,10 @@ impl ResearchCliCommand {
         Self::Collection(action)
     }
 
-    fn parse_create(rest: &[&str], quoted: &[bool], strict: bool) -> Self {
+    /// Parse the words after `create`. A word marked in `literal` is a value,
+    /// also when it looks like a flag.
+    fn parse_create(rest: &[&str], literal: &[bool], strict: bool) -> Self {
+        let is_literal = |at: usize| literal.get(at).copied().unwrap_or(false);
         let mut i = 0;
         let mut name: Option<String> = None;
         let mut topic_words: Vec<&str> = Vec::new();
@@ -785,12 +793,7 @@ impl ResearchCliCommand {
 
         while i < rest.len() {
             let arg = rest[i];
-            if !strict && quoted.get(i).copied().unwrap_or(false) {
-                // A recorded line quotes a value the tokenizer would otherwise
-                // read as a flag, so a quoted token is a literal: a topic of
-                // `--use-local` is a topic, not the switch. Typed input keeps
-                // its own reading, where quoting groups words but a flag is
-                // still a flag.
+            if is_literal(i) {
                 if name.is_none() {
                     name = Some(arg.to_string());
                 } else {
@@ -805,7 +808,8 @@ impl ResearchCliCommand {
                     // the value belongs, is refused without consuming that
                     // flag (`--depth --use-local` must not set depth to
                     // "--use-local" and drop `--use-local`).
-                    if strict && rest.get(i + 1).is_none_or(|next| next.starts_with("--")) {
+                    let is_flag = |next: &&str| next.starts_with("--") && !is_literal(i + 1);
+                    if strict && rest.get(i + 1).is_none_or(is_flag) {
                         if rejected.is_none() {
                             rejected = Some(format!("`{arg}` requires a value"));
                         }
@@ -1225,12 +1229,13 @@ impl ResearchCliCommand {
 
     /// Parse `update <name> [--type track [--property <text>] [--no-review]]`.
     /// Other arguments are tolerated and ignored so the recorded CLI/TUI/HTTP
-    /// invocation forms replay unchanged.
-    fn parse_update(rest: &[&str]) -> Self {
+    /// invocation forms replay unchanged. A word marked in `literal` is a value,
+    /// also when it looks like a flag.
+    fn parse_update(rest: &[&str], literal: &[bool]) -> Self {
         let mut research_type: Option<&str> = None;
         let mut from = TrackFrom::default();
-        let mut words = rest.iter().copied();
-        while let Some(word) = words.next() {
+        let mut words = rest.iter().copied().zip(literal.iter().copied());
+        while let Some((word, _)) = words.next() {
             let (flag, inline) = match word.split_once('=') {
                 Some((flag, value)) if UPDATE_VALUE_FLAGS.contains(&flag) => (flag, Some(value)),
                 _ => (word, None),
@@ -1241,7 +1246,11 @@ impl ResearchCliCommand {
             if !UPDATE_VALUE_FLAGS.contains(&flag) {
                 continue;
             }
-            let value = inline.or_else(|| words.next().filter(|value| !value.starts_with("--")));
+            let value = inline.or_else(|| {
+                let next = words.next();
+                next.filter(|(value, literal)| *literal || !value.starts_with("--"))
+                    .map(|(value, _)| value)
+            });
             let Some(value) = value else {
                 return Self::Invalid(format!("`{flag}` requires a value"));
             };
@@ -2667,7 +2676,9 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
             | RecipeEvent::Stages { .. }
             | RecipeEvent::Stage { .. }
             | RecipeEvent::Row { .. }
-            | RecipeEvent::Tally { .. } => None,
+            | RecipeEvent::Tally { .. }
+            | RecipeEvent::Note { .. }
+            | RecipeEvent::Question => None,
         },
     }
 }

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use codemason_research::analysis::{AnalysisResult, SourceBody};
 use codemason_research::recipe::events::{RecipeEvent, StageState};
-use codemason_research::recipe::report::{REPORT_STAGES, report_stage_events};
+use codemason_research::recipe::report::{REPORT_STAGES, report_stage_events, summary_line};
 use codemason_research::session::{SessionPhase, SynthesisEvent, SynthesizeOutcome};
 use codemason_research::{
     AnalysisEngine, InputConfig, LocalConfig, NoopAnalysisEngine, PlanDecision, PlanGate,
@@ -430,4 +430,146 @@ fn test_recipe_event_human_lines() {
         }),
         None
     );
+}
+
+// --- the line of a finished report ------------------------------------------
+
+#[test]
+fn test_the_finished_line_of_a_report() {
+    // (findings, sources, line)
+    let rows = [
+        (20, 145, "20 findings from 145 sources"),
+        (1, 1, "1 finding from 1 source"),
+        (3, 0, "3 findings from 0 sources"),
+        (0, 145, "Report from 145 sources"),
+        (0, 1, "Report from 1 source"),
+    ];
+    for (findings, sources, line) in rows {
+        assert_eq!(summary_line(findings, sources), line);
+    }
+}
+
+/// The number is that of the findings in the report file, and the event comes
+/// after the end of the run, in both ways a report is made.
+#[tokio::test]
+async fn test_a_finished_report_says_how_many_findings_it_has() {
+    for mode in [ResearchMode::default(), ResearchMode::Supervisor] {
+        let tmp = crate::test_temp_dir().unwrap();
+        let mut config = config(Tier::Light);
+        config.engine.mode = mode;
+        let recorder = Arc::new(Recorder::default());
+        let outcome = session(tmp.path(), Arc::new(Answering))
+            .run("counted", "Counted", &config, recorder.clone())
+            .await
+            .expect("run");
+        let files = std::fs::read_dir(tmp.path().join("research/counted")).unwrap();
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let file = names.into_iter().find(|name| name.starts_with("RESEARCH-"));
+        let text = &outcome.document.content;
+        let findings = text.matches("Source support").count();
+        assert!(findings > 0, "{text}");
+        let events = recorder.events.lock().unwrap();
+        let end = |event: &SessionEvent| matches!(event, SessionEvent::Done { .. });
+        let end = events.iter().position(end).expect("the end");
+        let Some(SessionEvent::Recipe(RecipeEvent::Result { headline, open })) = events
+            .iter()
+            .skip(end)
+            .rfind(|event| matches!(event, SessionEvent::Recipe(_)))
+        else {
+            panic!("{mode:?}: {:?}", events.last());
+        };
+        assert_eq!(*headline, summary_line(findings, outcome.sources.len()));
+        assert!(file.is_some());
+        assert_eq!(*open, file);
+        assert_eq!(outcome.headline, None, "the console has its own line");
+    }
+}
+
+// --- what a quiet report waits for -------------------------------------------
+
+/// Whether the run waits for the model at the end of each `Now` event.
+fn waits(recorder: &Recorder) -> Vec<bool> {
+    let events = recorder.events.lock().unwrap();
+    let now = events.iter().filter_map(|event| match event {
+        SessionEvent::Recipe(RecipeEvent::Now { waiting, .. }) => Some(*waiting),
+        _ => None,
+    });
+    now.collect()
+}
+
+#[tokio::test]
+async fn test_a_report_says_that_it_waits_for_the_model() {
+    let recorder = recorded(&config(Tier::Light), Arc::new(Answering)).await;
+    assert_eq!(waits(&recorder), [true, false]);
+    let events = recorder.events.lock().unwrap().clone();
+    let at = |wanted: &dyn Fn(&SessionEvent) -> bool| events.iter().position(wanted).unwrap();
+    let asked = at(&|event| {
+        matches!(event, SessionEvent::Recipe(RecipeEvent::Now { text, waiting: true })
+            if text == "writing the report")
+    });
+    let answered = at(&|event| {
+        matches!(
+            event,
+            SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult { .. })
+        )
+    });
+    assert!(asked < answered);
+    let recorder = recorded(&config(Tier::Light), Arc::new(NoopAnalysisEngine)).await;
+    assert_eq!(waits(&recorder), [false; 0], "no model is asked");
+}
+
+// --- a question --------------------------------------------------------------
+
+/// Only a run that asks says so, once and after its last stage.
+#[tokio::test]
+async fn test_only_a_run_that_asks_has_a_question() {
+    let is_question =
+        |event: &SessionEvent| matches!(event, SessionEvent::Recipe(RecipeEvent::Question));
+    let tmp = crate::test_temp_dir().unwrap();
+    let mut asking = config(Tier::Light);
+    asking.input.topic = "rust".into();
+    asking.clarify = true;
+    let recorder = Arc::new(Recorder::default());
+    let outcome = session(tmp.path(), Arc::new(Answering))
+        .run("asks", "Asks", &asking, recorder.clone())
+        .await;
+    assert!(matches!(
+        outcome,
+        Err(ResearchError::NeedsClarification { .. })
+    ));
+    let events = recorder.events.lock().unwrap().clone();
+    assert_eq!(events.iter().filter(|event| is_question(event)).count(), 1);
+    assert!(
+        events.last().is_some_and(is_question),
+        "{:?}",
+        events.last()
+    );
+
+    // A cancelled run, and one that fails.
+    let cancel = RunCancel::new();
+    let cancelled = Arc::new(Recorder {
+        cancel_on: Some((SessionPhase::Synthesize, cancel.clone())),
+        ..Recorder::default()
+    });
+    session(tmp.path(), Arc::new(Hanging))
+        .with_cancel(cancel)
+        .run(
+            "stopped",
+            "Stopped",
+            &config(Tier::Light),
+            cancelled.clone(),
+        )
+        .await
+        .expect_err("it is cancelled");
+    let mut missing = config(Tier::Light);
+    missing.input.from_files = vec!["no-such-file.txt".into()];
+    let failed = Arc::new(Recorder::default());
+    session(tmp.path(), Arc::new(Answering))
+        .run("fails", "Fails", &missing, failed.clone())
+        .await
+        .expect_err("the file is missing");
+    for recorder in [cancelled, failed] {
+        assert!(recorder.last_states().contains(&StageState::Failed));
+        assert!(!recorder.events.lock().unwrap().iter().any(is_question));
+    }
 }

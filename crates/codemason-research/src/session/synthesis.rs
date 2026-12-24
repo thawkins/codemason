@@ -23,6 +23,7 @@ use crate::item::ResearchItem;
 use crate::locus::{analyze_loci, investigate_depth};
 use crate::patcher::{PatchResult, build_surgical_patches};
 use crate::readability::{PolishResult, ReadabilityAudit, audit_readability, polish_analysis};
+use crate::recipe::run::Card;
 use crate::reconcile::{build_cross_locus_reconcile, build_source_tensions};
 use crate::research_name::ResearchName;
 use crate::run_config::OutputFormat;
@@ -344,9 +345,16 @@ impl ResearchSession {
                 "has_llm_engine": has_llm_engine,
             }),
         );
+        let card = Card::new(observer.clone());
+        if has_llm_engine {
+            card.waits_for("writing the report");
+        }
         let (mut analysis, synth_outcome, synth_detail) = self
             .synthesize_with_outcome(state, &final_engine, has_llm_engine)
             .await;
+        if has_llm_engine {
+            card.waits_for("");
+        }
         observer.on_event(SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
             outcome: synth_outcome,
             detail: synth_detail.clone(),

@@ -330,6 +330,14 @@ impl ResearchRunContext {
         }
     }
 
+    /// Tell run `name`'s card that the run made its item, at `created`.
+    fn publish_made_item(&self, name: &str, created: chrono::DateTime<chrono::Utc>) {
+        self.event_bus.publish(Event::AgentNotice {
+            session_id: self.session_id.clone(),
+            message: crate::research_progress::encode_made_item(name, created),
+        });
+    }
+
     /// Close run `name`'s card with its outcome: the result line, a
     /// cancellation, or the failure.
     fn publish_outcome(
@@ -382,6 +390,15 @@ impl ResearchRunContext {
 /// surfaces render the summary identically (see `ANTIPAT.md` M3.10).
 fn format_provider_calls(calls: &[(String, usize)]) -> String {
     codemason_research::provider_calls_suffix(calls)
+}
+
+/// Why `create` does not run for a `name` that has an item, and what does.
+fn name_taken(name: &str) -> String {
+    format!(
+        "{}. `/research update {name}` runs it again, `/research continue {name}` resumes it \
+         and `/research delete {name}` removes it.",
+        codemason_research::ResearchError::AlreadyExists(name.to_string())
+    )
 }
 
 /// Run a research session, routing a `NeedsClarification` result through the
@@ -621,6 +638,24 @@ impl App {
         cmd: codemason_research::cli::ResearchCliCommand,
         invocation: String,
     ) {
+        self.dispatch_research_run(cmd, invocation, None);
+    }
+
+    /// [`Self::dispatch_research_command`], for a `create` that may run an item
+    /// which is there already.
+    ///
+    /// # Arguments
+    ///
+    /// * `cmd`, `invocation` - as there.
+    /// * `made` - when the item was created, if an earlier run of the same
+    ///   command made it: `create` then runs that item again, and no other of
+    ///   its name.
+    fn dispatch_research_run(
+        &mut self,
+        cmd: codemason_research::cli::ResearchCliCommand,
+        invocation: String,
+        made: Option<chrono::DateTime<chrono::Utc>>,
+    ) {
         use codemason_research::cli::ResearchCliCommand;
         use codemason_research::{ResearchIo, ResearchManager, ResearchName};
 
@@ -750,18 +785,10 @@ impl App {
                     "research_live_runs",
                 )
                 .contains(&name);
-                if !live && ResearchIo::item_dir(manager.root(), &research_name).is_dir() {
+                let is_there = ResearchIo::item_dir(manager.root(), &research_name).is_dir();
+                if !live && made.is_none() && is_there {
                     self.status = "research: create name exists".to_string();
-                    self.refuse_research_run(
-                        &name,
-                        &topic,
-                        Some(&invocation),
-                        &format!(
-                            "{}. `/research update {name}` runs it again, `/research continue \
-                             {name}` resumes it and `/research delete {name}` removes it.",
-                            codemason_research::ResearchError::AlreadyExists(name.clone())
-                        ),
-                    );
+                    self.refuse_research_run(&name, &topic, Some(&invocation), &name_taken(&name));
                     return;
                 }
                 // A run in a collection takes its instructions, pinned sources
@@ -817,8 +844,9 @@ impl App {
                 // Seed the live progress tracker so the message window shows
                 // the run's card. Each `/research create` gets its own tracker
                 // so older runs stay visible. The card carries the command
-                // line that ran, verbatim, along with everything else the run
-                // reports, so nothing about the run is written outside it.
+                // that ran, in the form that Retry reads back, along with
+                // everything else the run reports, so nothing about the run is
+                // written outside it.
                 self.begin_research_progress(
                     crate::research_progress::ResearchProgress::new(&name, &topic)
                         .with_kind(recipe.kind)
@@ -899,6 +927,14 @@ impl App {
                 tokio::spawn(async move {
                     let _live = live;
                     let name = name_for_spawn;
+                    // The item can have been replaced since the card's run made it.
+                    if let Some(made) = made
+                        && let Ok(item) = manager.show(&name).await
+                        && item.created_at != made
+                    {
+                        ctx.publish_outcome("Created", &name, Err(name_taken(&name)));
+                        return;
+                    }
                     let outcome = run_with_clarification(
                         &session,
                         &name,
@@ -910,6 +946,13 @@ impl App {
                         ctx.cancel.as_ref(),
                     )
                     .await;
+                    // There was no item, or this card's own: the one that is
+                    // there now can be run again.
+                    if outcome.is_err()
+                        && let Ok(item) = manager.show(&name).await
+                    {
+                        ctx.publish_made_item(&name, item.created_at);
+                    }
                     ctx.publish_outcome("Created", &name, outcome);
                 });
             }
@@ -1892,6 +1935,9 @@ impl App {
     /// command is refused with a status message rather than run: only the
     /// research commands a card recorded are replayed here.
     ///
+    /// A `create` whose run failed after it had made its item runs that item
+    /// again. The name of any other item is refused, as when it is typed.
+    ///
     /// # Arguments
     ///
     /// * `name` - the run's item name, for the refusal card.
@@ -1903,11 +1949,25 @@ impl App {
             return;
         };
         self.session.force_new_message = true;
-        if self.research_menu_refuse_while_busy(invocation, name, topic, invocation) {
-            return;
+        let owner = self.session.session_id.clone();
+        let root = self.cwd_path.join("research");
+        let card = |card: &&mut crate::research_progress::ResearchProgress| {
+            card.name == name && card.session_id == owner && !card.is_running()
+        };
+        let made = self
+            .research_progress
+            .iter_mut()
+            .find(card)
+            .filter(|card| card.research_root.as_ref() == Some(&root))
+            .and_then(|card| card.made_item);
+        if !self.research_menu_refuse_while_busy(invocation, name, topic, invocation) {
+            let cmd = codemason_research::cli::ResearchCliCommand::parse_escaped(args);
+            self.dispatch_research_run(cmd, invocation.trim().to_string(), made);
         }
-        let cmd = codemason_research::cli::ResearchCliCommand::parse_escaped(args);
-        self.dispatch_research_command(cmd, invocation.trim().to_string());
+        // Refused before it started: the item is still the card's own.
+        if let Some(card) = self.research_progress.iter_mut().find(card) {
+            card.made_item = made;
+        }
     }
 
     /// Refuse a Research menu action that would start work while a turn is

@@ -2135,7 +2135,7 @@ impl App {
         };
         // A change of the stages, rows or totals is no step: it writes no line
         // to the log panel or the transcript.
-        if decoded.recipe.is_none() {
+        if decoded.recipe.is_none() && decoded.made_item.is_none() {
             let level = if decoded.status == crate::research_progress::StepStatus::Error {
                 LogLevel::Warn
             } else {
@@ -2173,10 +2173,11 @@ impl App {
         if !known {
             // The tracker of an ended run can be gone (R-23) when its last
             // stage changes arrive; only a new run names its stages.
-            if decoded
-                .recipe
-                .as_ref()
-                .is_some_and(|change| !matches!(change, RecipeEvent::Stages { .. }))
+            if decoded.made_item.is_some()
+                || decoded
+                    .recipe
+                    .as_ref()
+                    .is_some_and(|change| !matches!(change, RecipeEvent::Stages { .. }))
             {
                 return;
             }
@@ -2228,6 +2229,10 @@ impl App {
         }
         if let Some(change) = decoded.recipe {
             progress.apply_recipe(change);
+            return;
+        }
+        if let Some(created) = decoded.made_item {
+            progress.made_item = Some(created);
             return;
         }
         progress.apply(decoded.phase, decoded.status, decoded.detail.clone());

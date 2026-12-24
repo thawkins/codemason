@@ -779,6 +779,8 @@ fn test_status_chip_shows_the_step() {
         "clarification needed",
     );
     app.research_progress[0].apply_recipe(asked);
+    assert_eq!(label(&app), "Research: 4 of 6 - 2 running", "it is ending");
+    app.research_progress[0].apply_recipe(codemason_research::recipe::RecipeEvent::Question);
     assert_eq!(label(&app), "Research: waiting for your answer - 2 running");
     app.research_progress = vec![runs::stopped(runs::comparison())];
     assert!(research_chip(&app, std::time::Instant::now()).is_none());

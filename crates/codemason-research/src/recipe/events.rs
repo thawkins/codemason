@@ -108,6 +108,16 @@ pub enum RecipeEvent {
         /// `true` while the run waits for the model.
         waiting: bool,
     },
+    /// A sentence about what the run was asked for and does not do as asked: "the
+    /// first 12 were used". Each is sent once.
+    Note {
+        /// The sentence.
+        text: String,
+    },
+    /// The run has a question for the person who started it, and goes on when it
+    /// is answered. Its stages have ended by then. The [`RecipeEvent::Stages`] of
+    /// the run that goes on closes the question, and so does the end of the run.
+    Question,
     /// What the finished run found. Sent last, once.
     Result {
         /// The summary line.
