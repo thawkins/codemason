@@ -254,6 +254,8 @@ fn test_newest_comparison_is_the_one_of_the_latest_day() {
     }
     let newest = newest_comparison(dir.path(), &name).unwrap().unwrap();
     assert_eq!(newest.topic, "new");
+    let stamp = codemason_research::recipe::compare::newest_comparison_stamp(dir.path(), &name);
+    assert_eq!(stamp.unwrap().as_deref(), Some("2026-12-10"));
     std::fs::write(item.join("COMPARISON-2026-12-11.json"), "{").unwrap();
     let error = newest_comparison(dir.path(), &name).unwrap_err();
     assert!(matches!(error, RecipeError::Comparison { file, .. } if file.contains("12-11")));

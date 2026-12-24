@@ -59,6 +59,12 @@
   of a failed run again, with the same options and, for a comparison, the list that was
   agreed. The status bar shows "Research: 4 of 7", or "Research: waiting for your check",
   which opens the list.
+- Research: the viewer opens a comparison on a **Comparison** tab: the ranking with its
+  reasons, stars to try another importance without saving it, and a grid of all values in
+  which you choose one to see its quotes and pages. It opens a tracker on an **Updates**
+  tab with every newsletter, newest first. **Open comparison** and **Open newsletter** on a
+  card lead there, and **Export** writes the document that is open. A link in a newsletter
+  opens a web page or a report of the same item, and nothing else.
 - Research: `/research update <name> --type track` (and
   `cdmn research update ... --type track`) turns a finished report into a
   tracker. The report's own pages become its first edition, read in full while

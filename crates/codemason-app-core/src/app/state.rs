@@ -3929,6 +3929,9 @@ pub struct App {
     /// The research viewer's Table tab state (gap G7), boxed for the same
     /// reason as `research_ask`.
     pub research_extract: Box<crate::app::research_extract::ResearchExtractState>,
+    /// What the research viewer's Comparison and Updates tabs show. Boxed for the
+    /// same reason as `research_ask`.
+    pub research_documents: Box<crate::app::research_documents::ResearchDocuments>,
     /// The plan a `--review-plan` run is waiting on, as the plan dialog
     /// edits it (gap G5). Boxed to keep `App` futures under clippy's
     /// large-future limit.

@@ -1452,6 +1452,8 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
 /// What the research viewer shows about the open report (R-40).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResearchViewMeta {
+    /// The item's type, which decides the viewer's tabs.
+    pub kind: ResearchKind,
     /// The item's status, as `/research list` names it.
     pub status: String,
     /// How many sources the item cites.
@@ -1493,6 +1495,7 @@ pub fn research_view_meta(report: &std::path::Path) -> Option<ResearchViewMeta> 
         .and_then(|count| count.trim().parse().ok())
         .unwrap_or(0);
     Some(ResearchViewMeta {
+        kind: item.kind,
         status: item.status.as_str().to_string(),
         sources,
         updated: item.modified_at.format("%Y-%m-%d %H:%M UTC").to_string(),

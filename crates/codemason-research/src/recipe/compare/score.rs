@@ -348,8 +348,30 @@ pub(super) fn leaders(ranked: &[Ranked]) -> Vec<&Ranked> {
     ranked.iter().filter(|other| is_tie(first, other)).collect()
 }
 
-/// What the ranking says, in a plain sentence without the model.
-pub(super) fn standing(comparison: &Comparison, ranked: &[Ranked]) -> String {
+/// The place at `at` of `ranked` as it is shown: "2", "2=" when others share it,
+/// or "-" for an option that cannot be recommended.
+#[must_use]
+pub fn rank_text(ranked: &[Ranked], at: usize) -> String {
+    let Some(option) = ranked.get(at).filter(|option| option.eligible) else {
+        return "-".to_string();
+    };
+    let tied = |other: &&Ranked| is_tie(option, other);
+    let ahead = ranked[..at].iter().filter(tied).count();
+    if ranked.iter().filter(tied).count() > 1 {
+        format!("{}=", at - ahead + 1)
+    } else {
+        (at + 1).to_string()
+    }
+}
+
+/// What the ranking says, in a plain sentence without the model. The names in it
+/// are as the plan has them.
+///
+/// # Arguments
+/// * `comparison` - the comparison that has the names.
+/// * `ranked` - the ranking to put into words.
+#[must_use]
+pub fn standing(comparison: &Comparison, ranked: &[Ranked]) -> String {
     let leaders = leaders(ranked);
     let names: Vec<&str> = leaders
         .iter()

@@ -309,3 +309,38 @@ async fn test_next_edition_refuses_a_text_that_is_not_a_day() {
         assert!(matches!(error, RecipeError::Snapshot { .. }), "{error:?}");
     }
 }
+
+/// Editions of one day are in the order of their numbers. What is no finished
+/// edition is not listed.
+#[test]
+fn test_saved_editions_are_newest_first() {
+    use codemason_research::recipe::track::saved_editions;
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let missing = saved_editions(dir.path(), &name());
+    assert!(missing.is_err(), "there is no folder");
+    let both = [
+        "2026-12-22",
+        "2026-12-22-10",
+        "2026-12-22-2",
+        "2026-12-09",
+        "2026-12-23",
+    ];
+    for edition in both {
+        write_raw(dir.path(), &format!("UPDATE-{edition}.md"), "# News");
+        write_raw(dir.path(), &format!("SNAPSHOT-{edition}.json"), "{}");
+    }
+    // The first run, a run that was stopped, and other files.
+    write_raw(dir.path(), "SNAPSHOT-2026-12-01.json", "{}");
+    write_raw(dir.path(), "UPDATE-2026-12-24.md", "# Half");
+    write_raw(dir.path(), "UPDATE-latest.md", "# No edition");
+    let editions = saved_editions(dir.path(), &name()).expect("editions");
+    let editions: Vec<String> = editions.iter().map(ToString::to_string).collect();
+    let newest_first = [
+        "2026-12-23",
+        "2026-12-22-10",
+        "2026-12-22-2",
+        "2026-12-22",
+        "2026-12-09",
+    ];
+    assert_eq!(editions, newest_first);
+}

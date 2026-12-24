@@ -64,19 +64,19 @@ pub fn load_comparison(path: &Path) -> Result<Comparison, RecipeError> {
     serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))
 }
 
-/// The newest comparison of item `name`, or `None` when it has none. It blocks.
+/// The day of the newest comparison of item `name`, or `None` when it has none. It
+/// blocks.
 ///
 /// # Arguments
 /// * `root` - the `research/` folder.
 /// * `name` - the item.
 ///
 /// # Errors
-/// [`RecipeError::Io`] when the item's folder cannot be read, and those of
-/// [`load_comparison`]. An older one is never returned instead.
-pub fn newest_comparison(
+/// [`RecipeError::Io`] when the item's folder cannot be read.
+pub fn newest_comparison_stamp(
     root: &Path,
     name: &ResearchName,
-) -> Result<Option<Comparison>, RecipeError> {
+) -> Result<Option<String>, RecipeError> {
     let failed = |e: std::io::Error| ResearchError::from(ResearchIoError::Io(e));
     let entries = match std::fs::read_dir(ResearchIo::item_dir(root, name)) {
         Ok(entries) => entries,
@@ -92,7 +92,23 @@ pub fn newest_comparison(
             .filter(|stamp| is_iso_date_component(stamp));
         newest = newest.max(stamp.map(str::to_string));
     }
-    newest
+    Ok(newest)
+}
+
+/// The newest comparison of item `name`, or `None` when it has none. It blocks.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+///
+/// # Errors
+/// [`RecipeError::Io`] when the item's folder cannot be read, and those of
+/// [`load_comparison`]. An older one is never returned instead.
+pub fn newest_comparison(
+    root: &Path,
+    name: &ResearchName,
+) -> Result<Option<Comparison>, RecipeError> {
+    newest_comparison_stamp(root, name)?
         .map(|stamp| load_comparison(&comparison_path(root, name, &stamp)))
         .transpose()
 }

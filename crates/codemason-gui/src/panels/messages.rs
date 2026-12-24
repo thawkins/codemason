@@ -2422,6 +2422,7 @@ const fn acts_in_project(action: &research_widget::CardAction) -> bool {
 /// Research menu and the typed commands use - so a card button and its typed
 /// command do the same thing.
 fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardClick) {
+    use crate::dialogs::research_view_tabs::ViewerTab;
     use research_widget::CardAction;
     let ResearchCardClick {
         name,
@@ -2442,12 +2443,9 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
             app.request_research_cancel(&name);
         }
         CardAction::ReviewList => crate::dialogs::research_review::open(ctx, &name),
-        CardAction::OpenReport | CardAction::OpenComparison | CardAction::OpenNewsletter => {
-            match open {
-                Some(path) => app.research_open_deck_from_menu(&name, &path),
-                None => app.research_open_from_menu(&name),
-            }
-        }
+        CardAction::OpenReport => open_result(ctx, app, &name, open, ViewerTab::Report),
+        CardAction::OpenComparison => open_result(ctx, app, &name, open, ViewerTab::Comparison),
+        CardAction::OpenNewsletter => open_result(ctx, app, &name, open, ViewerTab::Updates),
         CardAction::Schedule => crate::dialogs::research_list::open_schedule(ctx, app, &name),
         CardAction::BuildDeck => {
             app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
@@ -2466,6 +2464,22 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
             )));
         }
         CardAction::CopyError(reason) => ctx.copy_text(reason),
+    }
+}
+
+/// Open the result of a run in the viewer, on `tab`: the file at `path`, or the
+/// newest report of item `name`.
+fn open_result(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+    path: Option<std::path::PathBuf>,
+    tab: crate::dialogs::research_view_tabs::ViewerTab,
+) {
+    crate::dialogs::research_view::open_on(ctx, name, path.clone(), tab);
+    match path {
+        Some(path) => app.research_open_deck_from_menu(name, &path),
+        None => app.research_open_from_menu(name),
     }
 }
 

@@ -594,6 +594,19 @@ fn format_deck_pptx_line(outcome: &codemason_research::deck::DeckOutcome) -> Str
     }
 }
 
+/// What the file at `path` of an item is, in words, by its name.
+fn document_word(path: &std::path::Path) -> &'static str {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let words = [
+        ("UPDATE-", "newsletter"),
+        ("RESEARCH", "report"),
+        ("REPORT-", "report"),
+        ("CHANGES-", "list of changes"),
+    ];
+    let word = words.iter().find(|(start, _)| name.starts_with(start));
+    word.map_or("deck", |(_, word)| word)
+}
+
 impl App {
     /// Render `/research` help and update the status message. Used by both the
     /// Help early-return and the defensive fallback in the dispatch match.
@@ -1111,19 +1124,8 @@ impl App {
                 format,
                 update,
             } => {
-                self.status = format!("research: exporting '{name}' as {format}...");
                 let which = codemason_research::ExportWhich::newest(update);
-                let mgr = manager.clone();
-                self.spawn_research_query(&session_id, "export", async move {
-                    let path = codemason_research::export_item(&mgr, &name, format, which)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    Ok(Some(format!(
-                        "[ok] Exported research/{name} as {}: {}",
-                        format.label(),
-                        path.display()
-                    )))
-                });
+                self.spawn_research_export(manager, &name, format, which);
             }
             ResearchCliCommand::Schedule {
                 name,
@@ -1895,7 +1897,7 @@ impl App {
 
     /// Open the deck at `path`, item `name`'s newest `DECK-*.md`, in the
     /// markdown viewer, as `/research open` opens a report (R-32). The change
-    /// alert opens its file the same way.
+    /// alert, a run's card and a link in a newsletter open their file the same way.
     ///
     /// The file is read off the UI thread; a read that fails (the deck was
     /// removed or became unreadable after the List found it) is reported in
@@ -1912,9 +1914,10 @@ impl App {
         self.status = format!("research: opening '{name}'...");
         let session_id = self.session.session_id.clone().unwrap_or_default();
         self.spawn_research_query(&session_id, "open", async move {
-            let markdown = tokio::fs::read_to_string(&path)
-                .await
-                .map_err(|error| format!("failed to read the deck {}: {error}", path.display()))?;
+            let markdown = tokio::fs::read_to_string(&path).await.map_err(|error| {
+                let what = document_word(&path);
+                format!("failed to read the {what} {}: {error}", path.display())
+            })?;
             // A tracker's newsletter has one, which is not for reading.
             let (_, markdown) = codemason_research::ResearchIo::split_frontmatter(&markdown);
             event_bus.publish(Event::OpenResearchView {
@@ -2299,6 +2302,30 @@ impl App {
             // previous query's table when two were activated in quick
             // succession - and the table would be merged into it.
             event_bus.publish(Event::ReportBlock { session_id, text });
+        });
+    }
+
+    /// Export the document `which` of the item `name` of `manager`, and report where
+    /// it is in the session's transcript.
+    pub(crate) fn spawn_research_export(
+        &mut self,
+        manager: codemason_research::ResearchManager,
+        name: &str,
+        format: codemason_research::ExportFormat,
+        which: codemason_research::ExportWhich,
+    ) {
+        self.status = format!("research: exporting '{name}' as {format}...");
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        let name = name.to_string();
+        self.spawn_research_query(&session_id, "export", async move {
+            let path = codemason_research::export_item(&manager, &name, format, which)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Some(format!(
+                "[ok] Exported research/{name} as {}: {}",
+                format.label(),
+                path.display()
+            )))
         });
     }
 

@@ -41,13 +41,13 @@ pub use changes::{CellChange, ComparisonChanges, RankingChange, comparison_chang
 pub use discover::{
     Candidate, Discovery, Pick, apply_picks, discover, needs_search, options_wanted, tally,
 };
-pub use files::{comparison_path, load_comparison, newest_comparison};
-pub use render::{render_cloaked_report, render_report};
+pub use files::{comparison_path, load_comparison, newest_comparison, newest_comparison_stamp};
+pub use render::{render_cloaked_report, render_report, verdict_reasons};
 pub use research::CELLS_FILLED;
 pub use run::COMPARE_STAGES;
 pub use score::{
     BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Reason, Verdict, cell_support,
-    is_tie, option_support, rank, score_cells, summary_line, write_verdict,
+    is_tie, option_support, rank, rank_text, score_cells, standing, summary_line, write_verdict,
 };
 pub use understand::{Brief, propose_properties, understand};
 

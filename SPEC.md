@@ -5027,6 +5027,35 @@ CSV are refused in the viewer with the message the card gives
 (`App::research_refuse_elsewhere`), since they would act on the item of the same
 name in the window's project.
 
+The viewer's tabs follow the item's type (`research_view_tabs::viewer_tabs`):
+Report, Sources, Ask and Table for a report, with **Comparison** before them for a
+comparison and **Updates** before them for a tracker. That first tab opens with the
+item's newest report or with a newsletter; an older report opens on Report. A card's
+Open comparison and Open newsletter open their tab, the latter on the edition the
+card names. `app::research_documents` reads `COMPARISON-<date>.json`, the editions
+and the newsletters on the blocking pool. Each read has a number, and an answer whose
+number is no longer waited for is dropped. A file that cannot be read, or that a newer
+version wrote, is an error in its own tab only.
+
+- **Comparison** states what `Comparison::ranking` says (`standing`: a winner, a tie or
+  no recommendation), the verdict's reasons, and the table of rank, score, coverage and
+  source support. The importance of each property is set with stars. That changes a copy
+  and ranks it again, without a model and without writing a file; the tab says that the
+  order is not saved and that the reasons were written for the saved importance, and
+  **Reset importance** restores it. The grid (`material::grid::choice_grid`) has
+  properties down and alternatives across, with the names always in view. `!` marks a
+  value on which pages differ, also said in the tooltip and the accessible name. A chosen
+  cell lists every value with its quote and page. A missing score or source support is
+  `-` or left out, never 0. The grid is one Tab stop: arrows, Home and End move, Enter or
+  Space chooses, and `research_view::prepare` keeps those keys from the App meanwhile.
+- **Updates** lists the finished editions, newest first, beside the open newsletter.
+  After a first run it says that there is none yet and leads to the Report tab.
+
+Export writes the document that is open: the open edition on Updates, else the newest
+report. In the documents of a comparison or tracker, a link opens only an http or https
+page (`App::open_url`) or a `RESEARCH-<date>.md` or `REPORT-<date>.md` that is really in
+the item's folder (`item_link`); the viewer says so for any other.
+
 From the CLI, `cdmn research create`, `continue` and `update` print a readable
 line per phase on stderr (`codemason_research::render_session_event_human`);
 `--json` streams every event as a `codemason-research: {json}` line on stdout

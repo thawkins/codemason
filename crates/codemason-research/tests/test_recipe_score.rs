@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use codemason_research::recipe::compare::{
-    BestFor, Cell, CellState, Comparison, Ranked, Reason, Verdict, is_tie, rank, score_cells,
-    settle, summary_line, write_verdict,
+    BestFor, Cell, CellState, Comparison, Ranked, Reason, Verdict, is_tie, rank, rank_text,
+    score_cells, settle, summary_line, write_verdict,
 };
 use codemason_research::recipe::{
     Alternative, Better, Evidence, Property, RecipePlan, ResearchKind,
@@ -1193,4 +1193,19 @@ fn test_the_finished_line_names_the_best_and_the_next() {
     for (what, scores, line) in rows {
         assert_eq!(summary_line(&comparison(scores)), line, "{what}");
     }
+}
+
+#[test]
+fn test_a_shared_place_looks_shared() {
+    let scores = [
+        vec![Some(8)],
+        vec![Some(9)],
+        vec![Some(8)],
+        vec![None],
+        vec![Some(2)],
+    ];
+    let ranked = rank(&scores, &[3]);
+    let places: Vec<String> = (0..ranked.len()).map(|at| rank_text(&ranked, at)).collect();
+    assert_eq!(places, ["1", "2=", "2=", "4", "-"]);
+    assert_eq!(rank_text(&ranked, 5), "-", "there is no such place");
 }

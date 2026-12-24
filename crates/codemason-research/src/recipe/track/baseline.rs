@@ -330,8 +330,10 @@ pub(super) fn origin(
     }
 }
 
-/// Whether `file` is `RESEARCH-<date>.md` or `REPORT-<date>.md`.
-pub(super) fn is_report_file(file: &str) -> bool {
+/// Whether `file` is `RESEARCH-<date>.md` or `REPORT-<date>.md`: a report's plain
+/// file name, without a folder.
+#[must_use]
+pub fn is_report_file(file: &str) -> bool {
     let copy = file.strip_prefix("REPORT-");
     let copy = copy.and_then(|rest| rest.strip_suffix(".md"));
     is_dated_research_file_name(file) || copy.is_some_and(is_iso_date_component)

@@ -15,6 +15,7 @@
 //!   of them;
 //! - [`select`]: the exposed dropdown menu, one value out of a fixed list;
 //! - [`table`]: a data table with sortable headings and rows of one height;
+//! - [`grid`]: a grid of cells to choose from, whose names stay in view;
 //! - [`tabs`]: primary tabs;
 //! - [`list`]: dense one- and two-line list items;
 //! - [`menu`]: the menu surface and its items;
@@ -45,6 +46,7 @@ pub mod choice_card;
 pub mod dialog;
 pub mod editable;
 pub mod feedback;
+pub mod grid;
 pub mod icon_button;
 pub mod list;
 pub mod menu;

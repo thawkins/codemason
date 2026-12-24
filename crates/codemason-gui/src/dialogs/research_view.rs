@@ -39,32 +39,43 @@
 //! Token use is not shown: a run totals it (R-16) but the item does not
 //! record it.
 //!
+//! A comparison has a Comparison tab and a tracker an Updates tab before the others
+//! ([`super::research_comparison_tab`], [`super::research_updates_tab`]), which open
+//! first with the item's newest file. What they show is read off this thread
+//! ([`codemason_app_core::app::research_documents`]). The links of their documents
+//! open here only as [`item_link`] allows.
+//!
 //! Dependencies: `egui`, `egui_commonmark` (the renderer's cache),
 //! `codemason-app-core` (the view state), and this crate's Material components,
 //! palette and message renderer.
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_ask::WebSourceMeta;
+use codemason_app_core::app::research_documents::{Edition, ItemLink, Reading, Wanted, item_link};
 use codemason_app_core::app::research_menu::{
-    ResearchViewMeta, research_view_meta, without_escapes,
+    ResearchKind, ResearchViewMeta, report_path, research_view_meta, without_escapes,
 };
+use codemason_app_core::app::research_review_edit::plain_text;
 use codemason_app_core::input_event::Key;
 use egui::Id;
 use egui_commonmark::CommonMarkCache;
 
 use crate::dialogs::output_view::lines;
+use crate::dialogs::research_comparison_tab::{ComparisonDraft, comparison_tab};
+use crate::dialogs::research_updates_tab::updates_tab;
 use crate::dialogs::research_view_tabs::{
-    SOURCES_TAB, TAB_LABELS, TABLE_TAB, TabAction, ask_tab, sources_tab,
+    TabAction, ViewerTab, ask_tab, sources_tab, tab_labels, viewer_tabs,
 };
 use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
 use crate::material::button::focusable_small_button;
 use crate::material::dialog::dialog_headline_close;
-use crate::material::feedback::error_banner;
+use crate::material::feedback::{error_banner, linear_progress};
 use crate::material::list::dense_item_option;
 use crate::material::tabs::primary_tabs;
 use crate::material::text_field::outlined_dense_field;
 use crate::metrics::{space, text_size};
 use crate::palette::palette_for;
+use crate::panels::keyboard_owner;
 use crate::panels::messages::{PreparedDocument, markdown_section, prepare_document};
 
 /// The dialog's headline, prefixed to the item's name: `Research report:
@@ -120,6 +131,19 @@ const FOOTER_HEIGHT: f32 = space::LG + space::MD + text_size::SMALL + space::XS;
 /// The body's scroll area, whose id its position is read from.
 const BODY: &str = "codemason_research_view_body";
 
+/// The scroll area of the Comparison tab.
+const COMPARISON_BODY: &str = "codemason_research_view_comparison";
+
+/// What the Report tab says while the report is read.
+pub const READING_REPORT: &str = "Reading the report";
+
+/// How soon to look again for a file that is being read.
+const READING_REPAINT: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// What the viewer says when a link leads nowhere that it opens.
+pub const LINK_NOT_OPENED: &str =
+    "The link was not opened: it is neither a web page nor a report of this item.";
+
 /// What the viewer keeps between frames.
 #[derive(Default)]
 struct Viewer {
@@ -148,9 +172,14 @@ struct Viewer {
     refused: Option<String>,
     /// Whether the actions row is asking to confirm Update.
     confirm_update: bool,
-    /// The active tab: an index into
-    /// [`TAB_LABELS`](super::research_view_tabs::TAB_LABELS).
+    /// The type of the open item, which says which tabs there are.
+    kind: ResearchKind,
+    /// The active tab: an index into [`viewer_tabs`].
     tab: usize,
+    /// A newsletter was opened, and the report of its item is still being read.
+    awaits_report: bool,
+    /// The Comparison tab's importance and chosen cell.
+    comparison: ComparisonDraft,
     /// The question being typed in the Ask tab.
     composer: String,
     /// The item's sources, read once per item: the item's name and each
@@ -160,6 +189,163 @@ struct Viewer {
     source: Option<usize>,
     /// The Table tab's columns and editor (gap G7).
     table: crate::dialogs::research_table_tab::TableDraft,
+}
+
+impl Viewer {
+    /// The active tab.
+    fn active(&self) -> ViewerTab {
+        let tabs = viewer_tabs(self.kind);
+        tabs.get(self.tab).copied().unwrap_or_default()
+    }
+
+    /// Go to `tab`, if the open item has it.
+    fn go_to(&mut self, tab: ViewerTab) {
+        if let Some(at) = viewer_tabs(self.kind).iter().position(|t| *t == tab) {
+            self.tab = at;
+        }
+    }
+}
+
+/// A tab to open an item on, asked for before the item is open.
+#[derive(Debug, Clone, Default)]
+struct OpenOn {
+    name: String,
+    /// The file that is opened; `None` for the item's newest report.
+    path: Option<std::path::PathBuf>,
+    tab: ViewerTab,
+}
+
+/// The egui memory slot of the tab to open the next item on.
+fn open_on_id() -> Id {
+    Id::unique("codemason_research_view_open_on")
+}
+
+/// Open item `name` on `tab` when its file at `path` opens next.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `name` - the item.
+/// * `path` - the file that is opened; `None` for the item's newest report.
+/// * `tab` - the tab. An item that has no such tab opens as usual.
+pub fn open_on(ctx: &egui::Context, name: &str, path: Option<std::path::PathBuf>, tab: ViewerTab) {
+    let name = name.to_string();
+    ctx.data_mut(|d| d.insert_temp(open_on_id(), OpenOn { name, path, tab }));
+}
+
+/// The egui memory slot of the keys kept from the App.
+fn kept_keys_id() -> Id {
+    Id::unique("codemason_research_view_keys")
+}
+
+/// Keep the arrows, `Home`, `End` and the digits for the stars and the grid of the
+/// Comparison tab while one of them has the focus. The App pages the report with
+/// some of these keys, and it sees a frame's keys before the viewer is drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn prepare(ctx: &egui::Context) {
+    use egui::Key as K;
+    const KEPT: [K; 11] = [
+        K::ArrowUp,
+        K::ArrowDown,
+        K::ArrowLeft,
+        K::ArrowRight,
+        K::Home,
+        K::End,
+        K::Num1,
+        K::Num2,
+        K::Num3,
+        K::Num4,
+        K::Num5,
+    ];
+    if !keyboard_owner::holds_keyboard(ctx) {
+        return;
+    }
+    let mut kept = Vec::new();
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            let ours = match event {
+                egui::Event::Key { key, modifiers, .. } => {
+                    modifiers.is_none() && KEPT.contains(key)
+                }
+                egui::Event::Text(text) => text.chars().all(|c| c.is_ascii_digit()),
+                _ => false,
+            };
+            if ours {
+                kept.push(event.clone());
+            }
+            !ours
+        });
+    });
+    ctx.data_mut(|d| d.insert_temp(kept_keys_id(), kept));
+}
+
+/// Start showing the file that `app.research_view` has: which tabs its item has, the
+/// one that opens, and what they are to read.
+fn open_file(
+    ctx: &egui::Context,
+    app: &mut App,
+    state: &mut Viewer,
+    item: &(std::path::PathBuf, String),
+) {
+    let Some(view) = app.research_view.as_ref() else {
+        return;
+    };
+    let (path, folder) = (view.path.clone(), view.base_dir.clone());
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let dated = |start: &str| Some(file.strip_prefix(start)?.strip_suffix(".md")?.to_string());
+    let edition = dated("UPDATE-").and_then(|edition| edition.parse::<Edition>().ok());
+    let newest = report_path(&folder);
+    // A newsletter has no type of its own: the item's report says it.
+    let tracker = (edition.as_ref())
+        .and_then(|_| research_view_meta(newest.as_deref()?))
+        .filter(|meta| meta.kind == ResearchKind::Track);
+    let awaits_report = tracker.is_some();
+    let meta = tracker.or_else(|| research_view_meta(&path));
+    let kind = meta.as_ref().map(|meta| meta.kind).unwrap_or_default();
+    state.kind = kind;
+    state.awaits_report = awaits_report;
+    state.meta = Some(((path.clone(), view.markdown.len()), meta));
+    state.tab = 0;
+    // An older report, or the original of a rewritten one, is what was asked for.
+    if !awaits_report && newest.as_ref() != Some(&path) {
+        state.go_to(ViewerTab::Report);
+    }
+    let asked = ctx.data_mut(|d| d.remove_temp::<OpenOn>(open_on_id()));
+    if let Some(asked) = asked
+        && asked.name == item.1
+        && asked.path.as_ref().is_none_or(|asked| *asked == path)
+    {
+        state.go_to(asked.tab);
+    }
+    let wanted = Wanted {
+        kind,
+        day: dated("RESEARCH-"),
+        edition,
+        report: awaits_report,
+    };
+    if kind != ResearchKind::Report {
+        app.research_documents_open(item.0.clone(), &item.1, wanted);
+    }
+}
+
+/// Show the report of the item whose newsletter was opened, once it is read.
+fn take_report(app: &mut App, state: &mut Viewer) {
+    let Reading::Ready(report) = &app.research_documents.report else {
+        return;
+    };
+    if let Some(view) = app.research_view.as_mut()
+        && state.awaits_report
+    {
+        view.path.clone_from(&report.path);
+        view.markdown.clone_from(&report.markdown);
+        state.awaits_report = false;
+        if let Some((key, _)) = state.meta.as_mut() {
+            *key = (view.path.clone(), view.markdown.len());
+        }
+    }
 }
 
 /// An action the viewer's controls asked for, run once the dialog is drawn
@@ -192,7 +378,13 @@ impl ViewAction {
             Self::OpenFolder
             | Self::CopyPath
             | Self::OpenDeck(_)
-            | Self::Tab(TabAction::ShowSource(_) | TabAction::SuggestColumns) => false,
+            | Self::Tab(
+                TabAction::ShowSource(_)
+                | TabAction::SuggestColumns
+                | TabAction::OpenEdition(_)
+                | TabAction::OpenLink(_)
+                | TabAction::ShowReport,
+            ) => false,
         }
     }
 }
@@ -340,6 +532,40 @@ pub fn reset(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<SharedViewer>(state_id()));
 }
 
+/// Where app-core put the document: its offset and room in lines, and whether a key
+/// moved it since the last frame.
+#[derive(Clone, Copy)]
+struct Paged {
+    offset: u16,
+    room: u16,
+    by_key: bool,
+}
+
+impl Paged {
+    /// `area`, put where a key moved it to. A line is `row` points high.
+    fn apply(self, area: egui::ScrollArea, row: f32) -> egui::ScrollArea {
+        if !self.by_key {
+            return area;
+        }
+        // app-core counts from the bottom (0 is the report's last line), so what
+        // the area scrolls from the top is what the room leaves past that line.
+        let from_top = (f32::from(self.room) - f32::from(self.offset)).max(0.0) * row;
+        area.vertical_scroll_offset(from_top)
+    }
+}
+
+/// The scroll area a body settled in, and the height of its lines.
+type Settled = (egui::scroll_area::ScrollAreaOutput<()>, f32);
+
+/// A document of the open item: its file, its text and the folder of its pictures.
+struct Document<'a> {
+    path: std::path::PathBuf,
+    text: &'a str,
+    folder: &'a std::path::Path,
+    /// Whether the list of its headings is beside it.
+    outlined: bool,
+}
+
 /// Draw the viewer while an item is open in it.
 ///
 /// # Arguments
@@ -377,21 +603,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pushed = state.pushed.take();
-    // The metadata is read once per report, as the document is prepared.
-    if let Some(view) = app.research_view.as_ref() {
-        let key = (view.path.clone(), view.markdown.len());
-        if state.meta.as_ref().is_none_or(|(k, _)| *k != key) {
-            state.meta = Some((key, research_view_meta(&view.path)));
-            state.find_text.clear();
-            state.find_at = 0;
-            state.confirm_update = false;
-            state.refused = None;
-            state.tab = 0;
-            state.source = None;
-            // A different report (another project's item of the same name, or
-            // a newer run) has different captured sources.
-            state.sources = None;
-        }
+    // The keys that `prepare` kept from the App are for what is drawn below.
+    if let Some(kept) = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Event>>(kept_keys_id())) {
+        ctx.input_mut(|input| input.events.extend(kept));
     }
     // The Ask thread and the sources belong to the open item, which can be one
     // of another project than the window's.
@@ -400,6 +614,28 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         let root = root.unwrap_or_else(|| app.cwd_path.join("research"));
         (root, view.name.clone())
     });
+    // The metadata is read once per report, as the document is prepared.
+    let key = (app.research_view.as_ref()).map(|view| (view.path.clone(), view.markdown.len()));
+    if let (Some(key), Some(item)) = (key, &item)
+        && state.meta.as_ref().is_none_or(|(k, _)| *k != key)
+    {
+        open_file(ctx, app, &mut state, item);
+        state.find_text.clear();
+        state.find_at = 0;
+        state.confirm_update = false;
+        state.refused = None;
+        state.comparison.clear();
+        state.source = None;
+        // A different report (another project's item of the same name, or
+        // a newer run) has different captured sources.
+        state.sources = None;
+    }
+    if state.kind != ResearchKind::Report {
+        if app.research_documents.poll() {
+            ctx.request_repaint_after(READING_REPAINT);
+        }
+        take_report(app, &mut state);
+    }
     if let Some((root, name)) = item.clone() {
         app.research_ask_load_from(root.clone(), &name);
         app.research_extract_load_from(root.clone(), &name);
@@ -409,7 +645,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         }
     }
     let mut action = None;
-    let key_scrolled = pushed.is_some_and(|(at, _)| at != offset_lines);
+    let paged = Paged {
+        offset: offset_lines,
+        room: room_lines,
+        by_key: pushed.is_some_and(|(at, _)| at != offset_lines),
+    };
+    let drawn = state.active();
+    let commands = ctx.output(|o| o.commands.len());
     let mut settled = None;
     let mut close = false;
     let window = ctx.content_rect().size();
@@ -426,137 +668,89 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         |ui| {
             close = dialog_headline_close(ui, &palette, &title, CLOSE_VIEW);
             action = tools_rows(ui, &palette, app, &mut state);
-            primary_tabs(ui, &palette, &TAB_LABELS, &mut state.tab);
+            primary_tabs(ui, &palette, &tab_labels(state.kind), &mut state.tab);
             ui.add_space(space::SM);
             let width = ui.available_width();
-            if state.tab != 0 {
-                let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
-                ui.allocate_ui(egui::vec2(width, body), |ui| {
-                    ui.set_min_size(egui::vec2(width, body));
-                    ui.set_max_width(width);
-                    let report = app
-                        .research_view
-                        .as_ref()
-                        .map(|view| view.markdown.clone())
-                        .unwrap_or_default();
-                    let Viewer {
-                        tab,
-                        composer,
-                        sources,
-                        source,
-                        table,
-                        ..
-                    } = &mut *state;
-                    if *tab == TABLE_TAB {
-                        if let Some(asked) = crate::dialogs::research_table_tab::table_tab(
-                            ui,
-                            &palette,
-                            &app.research_extract,
-                            table,
-                        ) {
-                            action = Some(ViewAction::Tab(asked));
-                        }
-                    } else if *tab == SOURCES_TAB {
-                        let rows = sources.as_ref().map(|(_, rows)| rows.as_slice());
-                        sources_tab(ui, &palette, rows.unwrap_or_default(), &report, source);
-                    } else if let Some(asked) = ask_tab(ui, &palette, &app.research_ask, composer) {
-                        action = Some(ViewAction::Tab(asked));
-                    }
-                });
-                ui.add_space(space::LG);
-                material_hint(ui, &palette, FOOTER_HINT);
-                return;
-            }
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
             ui.allocate_ui(egui::vec2(width, body), |ui| {
                 // Hold the body's full height, so the actions stay at the
                 // dialog's foot rather than under a short report.
                 ui.set_min_size(egui::vec2(width, body));
                 ui.set_max_width(width);
-                // A line of the document body, the unit app-core counts its
-                // offset in.
-                let row = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
-                let outline_rows = state
-                    .prepared
-                    .as_ref()
-                    .map(|(_, document)| outline(&document.sections))
-                    .unwrap_or_default();
-                let full = egui::Rect::from_min_size(
-                    ui.available_rect_before_wrap().min,
-                    egui::vec2(width, body),
-                );
-                let mut body_rect = full;
-                if outline_rows.len() > 1 {
-                    // The outline beside the body: a click scrolls the body
-                    // to the heading's section.
-                    let column =
-                        egui::Rect::from_min_size(full.min, egui::vec2(OUTLINE_WIDTH, body));
-                    body_rect.min.x += OUTLINE_WIDTH + space::MD;
-                    let mut column_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(column)
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                    );
-                    // The outline's title names the list for a screen reader too.
-                    material_hint(&mut column_ui, &palette, OUTLINE_LABEL);
-                    egui::ScrollArea::vertical()
-                        .id_salt("codemason_research_view_outline")
-                        .show(&mut column_ui, |ui| {
-                            ui.set_width(OUTLINE_WIDTH - space::MD);
-                            for (section, level, heading) in &outline_rows {
-                                let indent = if *level > 1 { space::MD } else { 0.0 };
-                                if dense_item_option(ui, &palette, indent, heading, false).clicked()
-                                {
-                                    state.jump = Some(*section);
-                                }
-                            }
+                let Some(view) = app.research_view.as_ref() else {
+                    return;
+                };
+                let asked = match state.active() {
+                    ViewerTab::Report if state.awaits_report => {
+                        if let Reading::Failed(why) = &app.research_documents.report {
+                            error_banner(ui, &palette, &plain_text(why), |_| {});
+                        } else {
+                            material_hint(ui, &palette, READING_REPORT);
+                            linear_progress(ui, &palette, None);
+                        }
+                        None
+                    }
+                    ViewerTab::Report => {
+                        let document = Document {
+                            path: view.path.clone(),
+                            text: &view.markdown,
+                            folder: &view.base_dir,
+                            outlined: true,
+                        };
+                        settled = Some(document_body(ui, &palette, &mut state, &document, paged));
+                        None
+                    }
+                    ViewerTab::Comparison => {
+                        // A line of the document body, the unit app-core counts its
+                        // offset in.
+                        let row = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
+                        let area = egui::ScrollArea::vertical()
+                            .id_salt(COMPARISON_BODY)
+                            .auto_shrink([false, false]);
+                        let mut asked = None;
+                        let output = paged.apply(area, row).show(ui, |ui| {
+                            let saved = &app.research_documents.comparison;
+                            let draft = &mut state.comparison;
+                            asked = comparison_tab(ui, &palette, saved, draft, body);
                         });
+                        settled = Some((output, row));
+                        asked
+                    }
+                    ViewerTab::Updates => {
+                        let documents = &app.research_documents;
+                        let edition = documents.edition.as_ref().map(ToString::to_string);
+                        updates_tab(ui, &palette, documents, |ui, text| {
+                            let file = format!("UPDATE-{}.md", edition.unwrap_or_default());
+                            let document = Document {
+                                path: view.base_dir.join(file),
+                                text,
+                                folder: &view.base_dir,
+                                outlined: false,
+                            };
+                            settled =
+                                Some(document_body(ui, &palette, &mut state, &document, paged));
+                        })
+                    }
+                    ViewerTab::Sources => {
+                        let Viewer {
+                            sources, source, ..
+                        } = &mut *state;
+                        let rows = sources.as_ref().map(|(_, rows)| rows.as_slice());
+                        let rows = rows.unwrap_or_default();
+                        sources_tab(ui, &palette, rows, &view.markdown, source);
+                        None
+                    }
+                    ViewerTab::Ask => ask_tab(ui, &palette, &app.research_ask, &mut state.composer),
+                    ViewerTab::Table => crate::dialogs::research_table_tab::table_tab(
+                        ui,
+                        &palette,
+                        &app.research_extract,
+                        &mut state.table,
+                    ),
+                };
+                if let Some(asked) = asked {
+                    action = Some(ViewAction::Tab(asked));
                 }
-                let mut body_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(body_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                let mut area = egui::ScrollArea::vertical().id_salt(BODY);
-                if let Some(top) = state.jump.take().and_then(|section| {
-                    let heights = &state.layout.heights;
-                    heights
-                        .get(..section)
-                        .and_then(|above| above.iter().copied().sum::<Option<f32>>())
-                }) {
-                    area = area.vertical_scroll_offset(top);
-                } else if key_scrolled {
-                    // app-core counts from the bottom (0 is the report's last
-                    // line), so what the area scrolls from the top is what the
-                    // room leaves past that line.
-                    let room = f32::from(room_lines);
-                    let from_top = (room - f32::from(offset_lines)).max(0.0) * row;
-                    area = area.vertical_scroll_offset(from_top);
-                }
-                let output = area.show_viewport(&mut body_ui, |ui, viewport| {
-                    let Some(view) = app.research_view.as_ref() else {
-                        return;
-                    };
-                    if view.markdown.trim().is_empty() {
-                        material_hint(ui, &palette, NO_REPORT_BODY);
-                        return;
-                    }
-                    let key = (view.path.clone(), view.markdown.len());
-                    let Viewer {
-                        cache,
-                        prepared,
-                        layout,
-                        ..
-                    } = &mut *state;
-                    if prepared.as_ref().is_none_or(|(k, _)| *k != key) {
-                        *prepared = Some((key, prepare_document(&view.markdown)));
-                        layout.clear();
-                    }
-                    if let Some((_, document)) = prepared.as_ref() {
-                        draw_sections(ui, cache, document, layout, viewport, &view.base_dir);
-                    }
-                });
-                settled = Some((output, row));
             });
             ui.add_space(space::LG);
             material_hint(ui, &palette, FOOTER_HINT);
@@ -572,8 +766,18 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     // A citation chip switches to the Sources tab on that source; that is the
     // viewer's own state, so it is settled here rather than in `run_action`.
     if let Some(ViewAction::Tab(TabAction::ShowSource(n))) = action {
-        state.tab = SOURCES_TAB;
+        state.go_to(ViewerTab::Sources);
         state.source = Some(n);
+        action = None;
+    }
+    // So are the tabs, and the edition that the Updates tab shows.
+    if let Some(ViewAction::Tab(TabAction::ShowReport)) = action {
+        state.go_to(ViewerTab::Report);
+        action = None;
+    }
+    if let Some(ViewAction::Tab(TabAction::OpenEdition(edition))) = action {
+        app.research_documents.open_edition(edition);
+        ctx.request_repaint();
         action = None;
     }
     // Suggestions fill the Table tab's own state.
@@ -595,6 +799,20 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             action = None;
         }
     }
+    // A link in a document of a comparison or a tracker is page and model text, so it
+    // is not left to egui, which would open anything.
+    let mut links = Vec::new();
+    if state.kind != ResearchKind::Report && matches!(drawn, ViewerTab::Report | ViewerTab::Updates)
+    {
+        links = take_links(ctx, commands);
+    }
+    if let Some(ViewAction::Tab(TabAction::OpenLink(target))) = action {
+        links.push(target);
+        action = None;
+    }
+    for target in links {
+        follow_link(ctx, app, &mut state, &target);
+    }
     if let (Some((output, row)), Some(view)) = (settled, app.research_view.as_mut()) {
         let room = (output.content_size.y - output.inner_rect.height()).max(0.0);
         let max_lines = lines(room / row);
@@ -603,11 +821,147 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         view.scroll_offset = at;
         state.pushed = Some((at, max_lines));
     }
+    let topic = (state.meta.as_ref())
+        .and_then(|(_, meta)| Some(meta.as_ref()?.topic.clone()))
+        .unwrap_or_default();
+    // Export writes the document that is open.
+    let edition = (state.active() == ViewerTab::Updates)
+        .then(|| app.research_documents.edition.clone())
+        .flatten();
     drop(state);
     if let Some(action) = action {
-        run_action(ctx, app, action);
+        run_action(ctx, app, action, &topic, edition);
     }
     true
+}
+
+/// Take the links that were pressed since the output had `from` commands.
+fn take_links(ctx: &egui::Context, from: usize) -> Vec<String> {
+    ctx.output_mut(|output| {
+        let since = output.commands.split_off(from.min(output.commands.len()));
+        let mut links = Vec::new();
+        for command in since {
+            match command {
+                egui::OutputCommand::OpenUrl(open) => links.push(open.url),
+                other => output.commands.push(other),
+            }
+        }
+        links
+    })
+}
+
+/// Open what the link `target` of the open item leads to, or say that it leads
+/// nowhere.
+fn follow_link(ctx: &egui::Context, app: &mut App, state: &mut Viewer, target: &str) {
+    let Some(view) = app.research_view.as_ref() else {
+        return;
+    };
+    let name = view.name.clone();
+    state.refused = None;
+    match item_link(&view.base_dir, target) {
+        ItemLink::Web(url) => {
+            if let Err(why) = app.open_url(&url) {
+                state.refused = Some(plain_text(&why));
+            }
+        }
+        ItemLink::Report(path) if path == view.path => state.go_to(ViewerTab::Report),
+        ItemLink::Report(path) => {
+            open_on(ctx, &name, Some(path.clone()), ViewerTab::Report);
+            app.research_open_deck_from_menu(&name, &path);
+        }
+        ItemLink::Nowhere => state.refused = Some(LINK_NOT_OPENED.to_string()),
+    }
+}
+
+/// Draw `document` in what is left of `ui`, with the list of its headings beside it
+/// when it is to have one.
+///
+/// # Returns
+///
+/// Where the document settled.
+fn document_body(
+    ui: &mut egui::Ui,
+    palette: &crate::palette::Palette,
+    state: &mut Viewer,
+    document: &Document<'_>,
+    paged: Paged,
+) -> Settled {
+    let Viewer {
+        cache,
+        prepared,
+        layout,
+        jump,
+        ..
+    } = state;
+    let key = (document.path.clone(), document.text.len());
+    if prepared.as_ref().is_none_or(|(k, _)| *k != key) {
+        *prepared = Some((key, prepare_document(document.text)));
+        layout.clear();
+    }
+    let sections = (prepared.as_ref())
+        .map(|(_, document)| document.sections.as_slice())
+        .unwrap_or_default();
+    // A line of the document body, the unit app-core counts its offset in.
+    let row = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
+    let headings = if document.outlined {
+        outline(sections)
+    } else {
+        Vec::new()
+    };
+    let full = ui.available_rect_before_wrap();
+    let mut body_rect = full;
+    if headings.len() > 1 {
+        // The outline beside the body: a click scrolls the body to the
+        // heading's section.
+        let column = egui::Rect::from_min_size(full.min, egui::vec2(OUTLINE_WIDTH, full.height()));
+        body_rect.min.x += OUTLINE_WIDTH + space::MD;
+        let mut column_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(column)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        // The outline's title names the list for a screen reader too.
+        material_hint(&mut column_ui, palette, OUTLINE_LABEL);
+        egui::ScrollArea::vertical()
+            .id_salt("codemason_research_view_outline")
+            .show(&mut column_ui, |ui| {
+                ui.set_width(OUTLINE_WIDTH - space::MD);
+                for (section, level, heading) in &headings {
+                    let indent = if *level > 1 { space::MD } else { 0.0 };
+                    if dense_item_option(ui, palette, indent, heading, false).clicked() {
+                        *jump = Some(*section);
+                    }
+                }
+            });
+    }
+    let mut body_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(body_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let area = egui::ScrollArea::vertical();
+    // Each newsletter keeps a place of its own.
+    let area = if document.outlined {
+        area.id_salt(BODY)
+    } else {
+        area.id_salt((BODY, &document.path))
+    };
+    let jump_to = jump.take().and_then(|section| {
+        let above = layout.heights.get(..section)?;
+        above.iter().copied().sum::<Option<f32>>()
+    });
+    let area = match jump_to {
+        Some(top) => area.vertical_scroll_offset(top),
+        None => paged.apply(area, row),
+    };
+    let output = area.show_viewport(&mut body_ui, |ui, viewport| {
+        if document.text.trim().is_empty() {
+            material_hint(ui, palette, NO_REPORT_BODY);
+        } else if let Some((_, prepared)) = prepared.as_ref() {
+            draw_sections(ui, cache, prepared, layout, viewport, document.folder);
+        }
+    });
+    (output, row)
 }
 
 /// Draw the metadata line, the actions row (with Update's confirmation) and,
@@ -758,16 +1112,20 @@ fn tools_rows(
     action
 }
 
-/// Run an action the viewer's buttons asked for (R-40).
-fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
+/// Run an action the viewer's buttons asked for (R-40). `topic` is the open item's,
+/// and `edition` the open newsletter, if one is open.
+fn run_action(
+    ctx: &egui::Context,
+    app: &mut App,
+    action: ViewAction,
+    topic: &str,
+    edition: Option<Edition>,
+) {
     let Some(view) = app.research_view.as_ref() else {
         return;
     };
     let name = view.name.clone();
     let folder = view.base_dir.clone();
-    let topic = research_view_meta(&view.path)
-        .map(|meta| meta.topic)
-        .unwrap_or_default();
     match action {
         ViewAction::OpenFolder => {
             ctx.open_url(egui::OpenUrl::new_tab(format!(
@@ -780,14 +1138,17 @@ fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
         ViewAction::BuildDeck => {
             // The run's card in the transcript shows its progress.
             app.research_view = None;
-            app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
+            app.research_run_from_card(&name, topic, &format!("/research deck {name}"));
         }
         ViewAction::Update => {
             app.research_view = None;
             app.research_update_from_menu(&name);
         }
         // The viewer stays open; the transcript line names the written file.
-        ViewAction::Export(format) => app.research_export_from_menu(&name, format),
+        ViewAction::Export(format) => match edition {
+            Some(edition) => app.research_export_edition_from_menu(&name, edition, format),
+            None => app.research_export_from_menu(&name, format),
+        },
         ViewAction::Tab(TabAction::Ask(question)) => app.research_ask_from_menu(&name, &question),
         // The run's card in the transcript shows its progress.
         ViewAction::Tab(TabAction::ResearchFurther(question)) => {
@@ -799,6 +1160,12 @@ fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
         }
         ViewAction::Tab(TabAction::ExportCsv) => app.research_extract_export_csv(&name),
         // Settled in `show`, which owns the tab state.
-        ViewAction::Tab(TabAction::ShowSource(_) | TabAction::SuggestColumns) => {}
+        ViewAction::Tab(
+            TabAction::ShowSource(_)
+            | TabAction::SuggestColumns
+            | TabAction::OpenEdition(_)
+            | TabAction::OpenLink(_)
+            | TabAction::ShowReport,
+        ) => {}
     }
 }

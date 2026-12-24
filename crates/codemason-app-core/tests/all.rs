@@ -535,6 +535,8 @@ mod test_research_collection_app;
 mod test_research_deck;
 #[path = "test_research_deck_progress_message.rs"]
 mod test_research_deck_progress_message;
+#[path = "test_research_documents.rs"]
+mod test_research_documents;
 #[path = "test_research_extract_app.rs"]
 mod test_research_extract_app;
 #[path = "test_research_index.rs"]

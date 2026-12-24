@@ -599,7 +599,8 @@ Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>`:
 
 A new report gets its own dated export, so an earlier export is never
 overwritten. In the GUI, the viewer's **Export** button and the List row
-menu's **Export as ...** entries do the same.
+menu's **Export as ...** entries do the same. On the viewer's **Updates** tab,
+**Export** writes the newsletter that is open.
 
 With `--update` it exports the newest newsletter of a tracker (`--type track`)
 to `export/UPDATE-<edition>.<ext>` instead.
@@ -654,14 +655,17 @@ citation to a source the answer was not given is flagged with a warning rather
 than hidden. `POST /research/{name}/ask` with `{"question": "..."}` does the
 same and returns the turn as JSON.
 
-In the GUI, the research viewer has three tabs:
+In the GUI, the research viewer has these tabs:
 
+- **Comparison**, for a comparison only, and **Updates**, for a tracker only: see
+  [Reading results in the GUI](#11-reading-results-in-the-gui).
 - **Report**: the report.
 - **Sources**: each captured source by number, title and host, and whether the
   report cites it; select one to read its captured text.
 - **Ask**: the question thread. Citations are chips that open the source in the
   Sources tab, and **Research this further** continues the item with the
   question as its follow-up.
+- **Table**: a table of what each source says about the columns you name.
 
 ### 4.6D Reviewing the plan (`--review-plan`)
 
@@ -1503,6 +1507,32 @@ completed, skipped, failed) and is persisted for resumability.
 
 The viewer renders headings, lists, code blocks, tables, and inline
 formatting. Tables (including the references index) are preserved as rows.
+
+### A comparison
+
+A comparison opens on its **Comparison** tab. It says which alternative scores highest,
+or that some are tied, or that there is no recommendation, and why. Below that:
+
+- The ranking, with the score, the coverage (how much of what counts has a score) and the
+  source support of each alternative.
+- **Importance**: stars for each property. Change them to see another order. Nothing is
+  saved and no model is asked; **Reset importance** goes back to the saved ones. The
+  reasons were written for the saved importance, and the tab says so.
+- The grid: properties down, alternatives across. Choose a value to see each page it is
+  from, with the quote. `!` means that pages give different values, and all of them are
+  shown. An empty cell says `Not found`.
+
+With the keyboard, `Tab` goes to the stars and to the grid. In the grid the arrows, `Home`
+and `End` move, and `Enter` or `Space` chooses.
+
+### A tracker
+
+A tracker opens on its **Updates** tab: the newsletters on the left, newest first, and the
+chosen one beside them. The first run writes the current list and no newsletter, so the
+tab leads to the **Report** tab, which always has the current list.
+
+A link in these documents opens a web page in your browser, or an earlier report of the
+same item in the viewer. Any other link is not opened, and the viewer says so.
 
 ---
 

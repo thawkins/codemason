@@ -6,6 +6,7 @@ use codemason_research::export::{Block, markdown_blocks, parse_references, rende
 use codemason_research::limits::cited_source_indices;
 use codemason_research::recipe::compare::{
     BestFor, Cell, CellState, Comparison, ProsCons, Reason, Verdict, render_report, settle,
+    verdict_reasons,
 };
 use codemason_research::recipe::{
     Alternative, Better, Evidence, Property, RecipePlan, ResearchKind,
@@ -801,4 +802,30 @@ fn test_a_comparison_is_the_same_after_saving() {
     fields.remove("window");
     let loaded: Comparison = serde_json::from_value(value).unwrap();
     assert!(loaded.notes.is_empty() && loaded.window.is_none());
+}
+
+/// The viewer shows the reasons that the report prints, and no other.
+#[test]
+fn test_the_reasons_are_those_of_the_report() {
+    let mut comparison = sample();
+    comparison.verdict.reasons = vec![
+        reason(0, "The cheaper one [1]."),
+        reason(1, "The other one [1]."),
+        reason(0, "From a page that is not there [99]."),
+        reason(0, "  "),
+        reason(7, "Of no alternative."),
+        reason(0, "The big one."),
+    ];
+    let reasons = verdict_reasons(&comparison);
+    let texts: Vec<&str> = reasons.iter().map(|reason| reason.text.as_str()).collect();
+    assert_eq!(texts, ["The cheaper one [1].", "The big one."]);
+    let report = render_report(&comparison);
+    let summary = section(&report, "Executive Summary");
+    assert_eq!(
+        missing(summary, &["The cheaper one", "The big one."]),
+        [""; 0]
+    );
+    for text in ["The other one", "not there", "Of no alternative"] {
+        assert!(!summary.contains(text), "{summary}");
+    }
 }

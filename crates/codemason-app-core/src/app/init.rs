@@ -175,6 +175,7 @@ impl App {
             research_alert: None,
             research_ask: Default::default(),
             research_extract: Default::default(),
+            research_documents: Default::default(),
             research_plan: None,
             research_plan_gates: Default::default(),
             research_reviews: Vec::new(),

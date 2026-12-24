@@ -80,6 +80,7 @@ pub mod words;
 mod write;
 
 pub(crate) use baseline::ReportOnDisk;
+pub use baseline::is_report_file;
 pub use diff::{
     Change, Changes, DetailChange, Recheck, compare, items_to_recheck, take_back_changes,
 };
@@ -93,8 +94,8 @@ pub use setup::MAX_DETAILS;
 pub(crate) use setup::usable;
 pub use snapshot::{
     Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, StartedFrom, item_support,
-    newest_snapshot, newest_update, next_edition, save_snapshot, saved_update, snapshot_path,
-    update_path,
+    newest_snapshot, newest_update, next_edition, save_snapshot, saved_editions, saved_update,
+    snapshot_path, update_path,
 };
 pub use words::Newsletter;
 

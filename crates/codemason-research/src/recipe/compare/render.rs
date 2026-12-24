@@ -10,7 +10,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::score::{Comparison, Ranked, cell_support, is_tie, leaders, option_support, standing};
+use super::score::{
+    Comparison, Ranked, Reason, cell_support, leaders, option_support, rank_text, standing,
+};
 use super::{Cell, CellState, name_key};
 use crate::recipe::evidence::{Evidence, clean_text};
 use crate::recipe::markdown::{escaped, plain, put, references_table};
@@ -36,6 +38,27 @@ pub fn render_report(comparison: &Comparison) -> String {
 #[must_use]
 pub fn render_cloaked_report(comparison: &Comparison) -> String {
     render(comparison, true)
+}
+
+/// The reasons of the verdict that hold for the ranking with the saved weights:
+/// those the report prints. None speaks for another option than the ones at the
+/// top, and none cites a source that is not there.
+#[must_use]
+pub fn verdict_reasons(comparison: &Comparison) -> Vec<&Reason> {
+    let ranked = comparison.ranking();
+    let leaders = leaders(&ranked);
+    let sources = comparison.sources().len();
+    let reasons = comparison.verdict.reasons.iter();
+    reasons
+        .filter(|reason| {
+            // Nothing the model says can recommend another option.
+            let mut top = leaders.iter();
+            top.any(|leader| leader.alternative == reason.alternative)
+        })
+        // A reason stands or falls whole.
+        .filter(|reason| kept_sentences(&reason.text, sources) == sentences(&reason.text))
+        .filter(|reason| !cited(&reason.text).is_empty())
+        .collect()
 }
 
 fn render(comparison: &Comparison, cloak: bool) -> String {
@@ -99,26 +122,17 @@ impl Report<'_> {
         let verdict = &self.comparison.verdict;
         let mut out = plain(&standing(self.comparison, &self.ranked));
         let leaders = leaders(&self.ranked);
-        let reasons: Vec<String> = verdict
-            .reasons
-            .iter()
-            // Nothing the model says can recommend another option.
-            .filter(|reason| {
-                let mut top = leaders.iter();
-                top.any(|leader| leader.alternative == reason.alternative)
-            })
-            .filter_map(|reason| {
-                // A reason stands or falls whole.
-                let whole =
-                    kept_sentences(&reason.text, self.sources.len()) == sentences(&reason.text);
+        let reasons: Vec<String> = verdict_reasons(self.comparison)
+            .into_iter()
+            .map(|reason| {
                 let text = cited(&reason.text);
-                (whole && !text.is_empty()).then(|| match leaders.len() {
+                match leaders.len() {
                     1 => format!("- {text}"),
                     _ => format!(
                         "- {}: {text}",
                         plain(self.comparison.name(reason.alternative))
                     ),
-                })
+                }
             })
             .collect();
         if !reasons.is_empty() {
@@ -147,15 +161,7 @@ impl Report<'_> {
             "| Rank | Alternative | Score | Coverage | Source support |\n|---|---|---|---|---|\n",
         );
         for (at, option) in self.ranked.iter().enumerate() {
-            let tied = |other: &&Ranked| is_tie(option, other);
-            let ahead = self.ranked[..at].iter().filter(tied).count();
-            let rank = if !option.eligible {
-                "-".to_string()
-            } else if self.ranked.iter().filter(tied).count() > 1 {
-                format!("{}=", at - ahead + 1)
-            } else {
-                (at + 1).to_string()
-            };
+            let rank = rank_text(&self.ranked, at);
             let remark = if option.eligible {
                 ""
             } else {

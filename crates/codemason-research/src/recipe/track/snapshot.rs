@@ -355,6 +355,25 @@ pub fn saved_update(root: &Path, name: &ResearchName, edition: &Edition) -> Opti
     (update.is_file() && snapshot_path(root, name, edition).is_file()).then_some(update)
 }
 
+/// Every edition of item `name` that has a newsletter [`saved_update`] accepts,
+/// newest first. Files whose name holds no edition are ignored. It blocks.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+///
+/// # Errors
+/// When the item's folder cannot be read.
+pub fn saved_editions(root: &Path, name: &ResearchName) -> std::io::Result<Vec<Edition>> {
+    let mut editions: Vec<Edition> = std::fs::read_dir(ResearchIo::item_dir(root, name))?
+        .flatten()
+        .filter_map(|entry| edition_in(entry.file_name().to_str()?, "UPDATE-", ".md"))
+        .filter(|edition| saved_update(root, name, edition).is_some())
+        .collect();
+    editions.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(editions)
+}
+
 /// The newest newsletter of item `name` that [`saved_update`] accepts, or
 /// `None` when it has none. Files whose name holds no edition are ignored.
 ///
@@ -363,14 +382,8 @@ pub fn saved_update(root: &Path, name: &ResearchName, edition: &Edition) -> Opti
 /// * `name` - the item.
 #[must_use]
 pub fn newest_update(root: &Path, name: &ResearchName) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(ResearchIo::item_dir(root, name)).ok()?;
-    let mut editions: Vec<Edition> = entries
-        .flatten()
-        .filter_map(|entry| edition_in(entry.file_name().to_str()?, "UPDATE-", ".md"))
-        .collect();
-    editions.sort_unstable();
-    let mut newest_first = editions.iter().rev();
-    newest_first.find_map(|edition| saved_update(root, name, edition))
+    let editions = saved_editions(root, name).ok()?;
+    saved_update(root, name, editions.first()?)
 }
 
 /// The edition for a run on the day `date`. It is after every edition on disk.

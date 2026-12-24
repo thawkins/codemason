@@ -83,6 +83,7 @@ pub mod check_it;
 pub mod merge_it;
 pub mod research_ask;
 pub mod research_collection;
+pub mod research_documents;
 pub mod research_extract;
 pub mod research_menu;
 pub mod research_plan;

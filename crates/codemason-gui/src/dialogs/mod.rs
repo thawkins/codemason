@@ -64,11 +64,13 @@ pub mod provider;
 pub mod rename;
 pub mod research_alert;
 pub mod research_collections;
+pub mod research_comparison_tab;
 pub mod research_create;
 pub mod research_list;
 pub mod research_plan;
 pub mod research_review;
 pub mod research_table_tab;
+pub mod research_updates_tab;
 pub mod research_view;
 pub mod research_view_tabs;
 pub mod review_it;
@@ -535,6 +537,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),
+        Some(ActiveDialog::ResearchView) => research_view::prepare(ctx),
         Some(ActiveDialog::ConnectorStore) => {
             stores::prepare_connector_store(ctx, app);
             // The catalogue's search field is painted over an App-owned query,
@@ -561,7 +564,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::McpDiscover
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
-            | ActiveDialog::ResearchView
             | ActiveDialog::Shortcuts
             | ActiveDialog::Permission
             | ActiveDialog::Notice

@@ -742,7 +742,11 @@ error**. **Research > List** searches and
 sorts items, shows archived ones behind **Show archived**, and has a menu per
 row (View deck, Open folder, Copy path, Update, Archive/Unarchive, Delete). The
 report viewer shows the item's status and sources, the same actions, an
-outline of headings, and **Ctrl+F** to find text.
+outline of headings, and **Ctrl+F** to find text. For a comparison it opens on
+**Comparison**: the ranking, stars to try another importance (never saved), and a
+grid in which you choose a value to see its quotes and pages. For a tracker it opens
+on **Updates**: every newsletter, newest first. **Export** writes the document that is
+open.
 
 A running research card has a **Stop** button in its header; the ribbon's
 Research tab has **Stop** too, for the newest run. `/research cancel <name>`
