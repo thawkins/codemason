@@ -25,10 +25,12 @@
 
 use egui::{Id, IdSet};
 
+use crate::panel_windows::frame_nr;
+
 /// The temporary-memory id of the record of the window being drawn.
 ///
-/// All windows share that memory, but each has a focus and a frame count of its
-/// own, so one record for all would be started anew by every window.
+/// All windows share that memory, but each has a focus of its own, and is drawn
+/// after the others in the same frame.
 ///
 /// # Returns
 ///
@@ -44,8 +46,9 @@ fn record_id(ctx: &egui::Context) -> Id {
 /// rather than to whatever egui has already moved on to.
 #[derive(Debug, Clone, Default)]
 struct Controls {
-    /// The egui frame the record was written in, so a new frame starts a new
-    /// record and a control that stopped being drawn leaves no stop behind.
+    /// The frame ([`frame_nr`]) the record was written in, so a new frame
+    /// starts a new record and a control that stopped being drawn leaves no
+    /// stop behind.
     frame: u64,
     /// The egui ids of every control the draws registered.
     ids: IdSet,
@@ -80,7 +83,7 @@ pub(crate) fn register_all_keys(ctx: &egui::Context, id: Id) {
 
 /// Put `id` in the record of this frame.
 fn record(ctx: &egui::Context, id: Id, all_keys: bool) {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     let slot = record_id(ctx);
     ctx.data_mut(|d| {
         let mut record = d
@@ -170,7 +173,7 @@ pub(crate) fn drag_only_focused(ctx: &egui::Context) -> bool {
 ///
 /// `true` when the control was drawn in this frame and can hold the focus.
 pub(crate) fn registered_now(ctx: &egui::Context, id: Id) -> bool {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     let slot = record_id(ctx);
     ctx.data(|d| d.get_temp::<Controls>(slot))
         .is_some_and(|record| record.frame == frame && record.ids.contains(&id))

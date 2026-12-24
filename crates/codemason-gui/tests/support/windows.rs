@@ -169,6 +169,16 @@ impl FakeWindows {
         })
     }
 
+    /// What the one node with this role and label in window `id` holds.
+    #[track_caller]
+    pub fn value(&self, id: ViewportId, role: Role, label: &str) -> Option<String> {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            let root = window.root(&queue);
+            root.get_by_role_and_label(role, label).value()
+        })
+    }
+
     /// The rectangle of the one node with this role and label in window `id`.
     #[track_caller]
     pub fn rect(&self, id: ViewportId, role: Role, label: &str) -> egui::Rect {

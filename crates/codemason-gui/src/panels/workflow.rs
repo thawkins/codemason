@@ -46,6 +46,7 @@ use crate::material::text_field::outlined_text_area;
 use crate::material::{one_line, paint_focus_ring};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::panel_windows::pass_nr;
 
 /// The name under which the graph keeps its view.
 const CANVAS: &str = "run";
@@ -296,7 +297,7 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 let reveal = Reveal {
                     run: run.report.run.id.clone(),
                     step: step.clone(),
-                    pass: ui.ctx().cumulative_pass_nr(),
+                    pass: pass_nr(ui.ctx()),
                 };
                 let slot = reveal_slot(ui.ctx());
                 ui.data_mut(|d| d.insert_temp(slot, reveal));
@@ -410,7 +411,7 @@ fn pane_body(
     step_list(ui, palette, run, selected, request);
     if let Some(step) = run.steps.iter().find(|s| Some(s.id.as_str()) == selected) {
         let asked = details(ui, palette, run, step, &mut pane.note, blocked, request);
-        let pass = ui.ctx().cumulative_pass_nr();
+        let pass = pass_nr(ui.ctx());
         if reveal.is_some_and(|it| {
             it.run == run.report.run.id && it.step == step.id && it.pass + 1 == pass
         }) {

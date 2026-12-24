@@ -18,8 +18,8 @@
 //! When something that the person did not do just now covers the tab, what they
 //! go on typing is dropped ([`hold`]) until they choose where to go.
 //!
-//! Each window has a keyboard focus and a count of frames of its own, so every
-//! function acts on the window whose pass is running. The tab can be in a window
+//! Each window has a keyboard focus of its own, so every function acts on the
+//! window whose pass is running. The tab can be in a window
 //! of its own: call [`request`] and [`take`] in the pass of the window that shows
 //! it, and [`give_up`] in that of the main window, which has the prompt.
 //!
@@ -34,6 +34,7 @@ use super::super::keyboard_owner;
 use super::super::prompt::prompt_id;
 use crate::keys::to_key_input;
 use crate::metrics::space;
+use crate::panel_windows::frame_nr;
 
 /// What takes the focus when the tab has the keyboard, but no control has.
 #[derive(Debug, Clone, Copy)]
@@ -57,7 +58,7 @@ struct Owner {
 }
 
 /// The egui memory slot of the [`Owner`]. Each window has a slot of its own, as
-/// for the other two: it has its own focus and its own count of frames.
+/// for the other two, because it has its own focus.
 fn owner_slot(ctx: &egui::Context) -> Id {
     Id::unique(("codemason_workflow_tab_keyboard", ctx.viewport_id()))
 }
@@ -236,7 +237,7 @@ pub fn hold(ui: &egui::Ui, app: &App) {
 
 /// The [`Owner`], if the tab was drawn in this frame or in the last one.
 fn last_owner(ctx: &egui::Context) -> Option<Owner> {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     let slot = owner_slot(ctx);
     ctx.data(|d| d.get_temp::<Owner>(slot))
         .filter(|owner| owner.frame + 1 >= frame)
@@ -248,7 +249,7 @@ fn ask(ctx: &egui::Context, app: &mut App, at_once: bool) {
         // The command was given from there, and is what they did last.
         sessions_sidebar_state::unfocus(app);
     }
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     let request = Request {
         made: frame,
         frame,
@@ -266,7 +267,7 @@ fn ask(ctx: &egui::Context, app: &mut App, at_once: bool) {
 
 /// The [`Request`] that is still open.
 fn open_request(ctx: &egui::Context) -> Option<Request> {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     let slot = request_slot(ctx);
     ctx.data(|d| d.get_temp::<Request>(slot))
         .filter(|request| request.frame + 1 >= frame)
@@ -290,7 +291,7 @@ fn take_request(
     };
     let slot = request_slot(ctx);
     ctx.data_mut(|d| d.remove::<Request>(slot));
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     if request.at_once {
         // The palette that it was chosen in still covers the tab for a frame.
         if is_covered && !is_elsewhere {
@@ -356,7 +357,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
         is_ready,
     } = home;
     let ctx = ui.ctx();
-    let frame = ctx.cumulative_frame_nr();
+    let frame = frame_nr(ctx);
     let slot = owner_slot(ctx);
     let last = last_owner(ctx);
     let owner = last.map(|owner| owner.control);
@@ -462,8 +463,12 @@ pub(in crate::panels) fn is_covered(ctx: &egui::Context, app: &App) -> bool {
     has_dialog(ctx, app) || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
-/// Whether a dialog is open.
+/// Whether a dialog is open in front of the window. All of them are in the main
+/// one, and some leave the others alone.
 fn has_dialog(ctx: &egui::Context, app: &App) -> bool {
+    if ctx.viewport_id() != egui::ViewportId::ROOT {
+        return crate::dialogs::blocks_panel_windows(ctx, app);
+    }
     crate::dialogs::locks_prompt(app) || crate::dialogs::overlay_open(ctx)
 }
 
@@ -473,7 +478,7 @@ pub(in crate::panels) const fn in_sidebar(app: &App) -> bool {
 }
 
 /// Whether an event is something that a person pressed, typed or pasted.
-pub(in crate::panels) const fn is_input(event: &Event) -> bool {
+pub(crate) const fn is_input(event: &Event) -> bool {
     matches!(
         event,
         Event::Key { pressed: true, .. }

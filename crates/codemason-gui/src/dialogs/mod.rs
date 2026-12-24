@@ -426,6 +426,67 @@ pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
     active(app).is_some() || app.is_input_locked() || overlay_open(ctx)
 }
 
+/// Whether what is in front of the main window also stops the panel windows
+/// ([`crate::panel_windows`]). A question about one session does not: the panels
+/// are not about it, and none of their keys answers it.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the panel windows can only be looked at.
+#[must_use]
+pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
+    if overlay_open(ctx) {
+        return true;
+    }
+    match active(app) {
+        None
+        | Some(ActiveDialog::ContextMenu)
+        | Some(ActiveDialog::Permission)
+        | Some(ActiveDialog::Rollback)
+        | Some(ActiveDialog::SessionMenu) => false,
+        Some(
+            ActiveDialog::ConfigSavePicker
+            | ActiveDialog::Palette
+            | ActiveDialog::ThemeEditor
+            | ActiveDialog::ThemePicker
+            | ActiveDialog::HistoryPicker
+            | ActiveDialog::RouterSave
+            | ActiveDialog::PluginStore
+            | ActiveDialog::ConnectorStore
+            | ActiveDialog::BackendPanel
+            | ActiveDialog::Shortcuts
+            | ActiveDialog::Provider
+            | ActiveDialog::ModelPicker
+            | ActiveDialog::Router
+            | ActiveDialog::McpDiscover
+            | ActiveDialog::PluginsList
+            | ActiveDialog::LoopSetup
+            | ActiveDialog::Notice
+            | ActiveDialog::QuitConfirm
+            | ActiveDialog::DbPrune
+            | ActiveDialog::CompactPrune
+            | ActiveDialog::ForceCleanup
+            | ActiveDialog::WorkflowQuestion
+            | ActiveDialog::OutputView
+            | ActiveDialog::ResearchView
+            | ActiveDialog::Properties
+            | ActiveDialog::NewSession
+            | ActiveDialog::Rename
+            | ActiveDialog::RowAction
+            | ActiveDialog::MemoryDelete
+            | ActiveDialog::MemoryClear
+            | ActiveDialog::QueueClear
+            | ActiveDialog::MergeItConfirm
+            | ActiveDialog::MemoryView,
+        ) => true,
+    }
+}
+
 /// Draw the active dialog ([`active`]), if any.
 ///
 /// # Arguments

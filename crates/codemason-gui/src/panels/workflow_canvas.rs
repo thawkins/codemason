@@ -36,6 +36,7 @@ use super::keyboard_owner;
 use crate::material::step_card::{SIZE, StepCard, exit_port, exit_port_size, step_card};
 use crate::metrics::radius;
 use crate::palette::{Palette, rgb};
+use crate::panel_windows::frame_nr;
 
 mod routes;
 
@@ -868,8 +869,7 @@ struct UnderWay {
 
 impl UnderWay {
     /// The egui memory slot of the record. There is one pointer, so a window has
-    /// one drag, whichever canvas it is on. Each window has a slot of its own, as
-    /// it has its own count of frames.
+    /// one drag, whichever canvas it is on. Each window has a slot of its own.
     fn slot(ctx: &egui::Context) -> Id {
         Id::unique(("codemason_workflow_canvas_drag", ctx.viewport_id()))
     }
@@ -878,7 +878,7 @@ impl UnderWay {
     fn record(ctx: &egui::Context, widget: Id) {
         let drag = Self {
             widget,
-            frame: ctx.cumulative_frame_nr(),
+            frame: frame_nr(ctx),
             focused: ctx.memory(|m| m.focused()),
         };
         let slot = Self::slot(ctx);
@@ -937,7 +937,7 @@ fn take_escape_of_drag(ctx: &egui::Context) -> Option<UnderWay> {
     // A record of an earlier frame is of a drag that has ended, or of a pane that
     // was closed. egui has already ended a drag that ends in this frame.
     let is_held = ctx.is_being_dragged(drag.widget) || ctx.drag_stopped_id() == Some(drag.widget);
-    if drag.frame + 1 < ctx.cumulative_frame_nr() || !is_held {
+    if drag.frame + 1 < frame_nr(ctx) || !is_held {
         return None;
     }
     let is_taken = ctx.input_mut(|input| {

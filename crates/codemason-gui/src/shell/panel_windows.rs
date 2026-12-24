@@ -8,15 +8,23 @@
 //! for the list of the windows, and the panels of [`crate::panels`].
 
 use codemason_app_core::app::App;
+use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::sessions_sidebar_state;
 use craft_window::policy::Frame;
+use egui::{Align2, Event, Sense, ViewportId};
 
 use super::Shell;
+use crate::dialogs;
 use crate::dock::{self, PaneId};
+use crate::keys::{Focus, take_keyboard_input};
+use crate::metrics::text_size;
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::{TearOff, viewport_id};
+use crate::panel_windows::{TearOff, WAITING, forget_old_focus, viewport_id};
 use crate::panels::workflow_tab::{keyboard, workflow_tab_ui};
-use crate::panels::{autofix, context, diff, log, memory, sessions, tasks};
+use crate::panels::{
+    autofix, context, diff, log, memory, prompt, sessions, tasks, workflow_editor,
+};
+use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
 use crate::title_bar;
 
@@ -101,6 +109,46 @@ impl Shell {
         }
     }
 
+    /// Bring the main window to the front when a person is working in another
+    /// one, because what they asked for is there.
+    pub(super) fn raise_main_from_window(&mut self, ctx: &egui::Context) {
+        if self.windows.has_focus(ctx) {
+            self.windows.raise_main(ctx);
+        }
+    }
+
+    /// Raise the windows of the panels that a shortcut or a command has turned
+    /// on. The flags are for the docked tabs, so the tab that was in front there
+    /// gets its flag back, which the shortcut has turned off.
+    pub(super) fn raise_wanted_panels(&mut self, ctx: &egui::Context) {
+        let mut is_raised = false;
+        for pane in PaneId::LEFT_TABS {
+            if self.windows.contains(pane) && dock::pane_is_flag_set(&self.app, pane) {
+                self.windows.raise(ctx, pane);
+                dock::set_flag(&mut self.app, pane, false);
+                is_raised = true;
+            }
+        }
+        let front = self.left_tab_shown;
+        if let Some(front) = front.filter(|pane| is_raised && !self.windows.contains(*pane)) {
+            dock::set_flag(&mut self.app, front, true);
+        }
+    }
+
+    /// For each pane, whether the App shows it in the main window, and whether it
+    /// gets the keys there.
+    fn shown_in_main(&self) -> [(bool, bool); PaneId::ALL.len()] {
+        PaneId::ALL.map(|pane| {
+            if self.windows.contains(pane) {
+                return (false, false);
+            }
+            let is_shown = dock::pane_is_flag_set(&self.app, pane)
+                || (pane == PaneId::Sessions && self.app.sidebar.visible)
+                || (pane == PaneId::Diff && self.app.diff_pane.shown);
+            (is_shown, dock::pane_takes_keys(&self.app, pane))
+        })
+    }
+
     /// Draw the windows, and bring the tabs back whose windows are being closed.
     pub(super) fn show_panel_windows(&mut self, ctx: &egui::Context, palette: &Palette) {
         let mut closed = Vec::new();
@@ -124,10 +172,91 @@ impl Shell {
         for pane in closed.into_iter().rev() {
             self.bring_back(ctx, pane);
         }
+        for action in std::mem::take(&mut self.window_actions) {
+            self.run_action(ctx, &action);
+        }
+        self.windows.follow_raised(ctx);
+    }
+
+    /// Take the keyboard from the session list when something is typed in a window,
+    /// as a press outside the list does. It would get the keys otherwise.
+    fn leave_session_list(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.events.iter().any(is_typed)) {
+            // What the keys do to the main window is seen in its next frame.
+            ctx.request_repaint_of(ViewportId::ROOT);
+            if self.app.sidebar.focused && !dialogs::is_in_front(ctx, &self.app) {
+                sessions_sidebar_state::unfocus(&mut self.app);
+            }
+        }
+    }
+
+    /// Route the keys of the window of `pane`, whose pass is running: to the pane,
+    /// or as shortcuts to the App. None of them types into the prompt, or answers
+    /// what is in front of the main window.
+    fn route_window_keys(&mut self, ctx: &egui::Context, pane: PaneId) {
+        let is_in_front = dialogs::is_in_front(ctx, &self.app);
+        let is_blocked = dialogs::blocks_panel_windows(ctx, &self.app);
+        if pane == PaneId::Workflow {
+            // Also behind a dialog: it drops what it kept for a later frame.
+            workflow_editor::take_pane_keys(ctx, &self.app);
+        } else if pane == PaneId::Diff && !is_blocked {
+            diff::take_pane_keys(ctx, &mut self.app);
+        }
+        if is_blocked {
+            ctx.input_mut(|input| drop(take_keyboard_input(input)));
+            return;
+        }
+        clipboard::request_paste_for_shift_chord(ctx);
+        if is_in_front {
+            return;
+        }
+        if pane == PaneId::Memory {
+            self.take_memory_keys(ctx);
+        }
+        let has_selection =
+            crate::label_selection::has_selection(ctx) || prompt::focused_has_selection(ctx);
+        let actions = self.send_keys(ctx, Focus::Widget { has_selection }, true, false);
+        self.window_actions.extend(actions);
+    }
+
+    /// Take the keys that act on the memories out of the input of their window.
+    /// The App knows them as keys of the prompt while its memory panel is shown.
+    fn take_memory_keys(&mut self, ctx: &egui::Context) {
+        let Some(sources) = self.sources.as_ref() else {
+            return;
+        };
+        // A menu of the prompt would take them.
+        let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
+        if has_menu || ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        // With a draft, Enter sends it and Delete changes it.
+        let has_draft = !self.app.session.input.is_empty();
+        let mut keys = Vec::new();
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let key = memory_key(event)
+                    .filter(|key| !has_draft || matches!(key, Key::Up | Key::Down));
+                keys.extend(key);
+                key.is_none()
+            });
+        });
+        for key in keys {
+            if dialogs::is_in_front(ctx, &self.app) {
+                break;
+            }
+            let mods = Modifiers::NONE;
+            self.app.show_memory = true;
+            sources
+                .runtime
+                .block_on(self.app.handle_key(KeyInput { key, mods }));
+            self.app.show_memory = false;
+        }
     }
 
     /// Draw one window.
     fn panel_window_ui(&mut self, ui: &mut egui::Ui, pane: PaneId, title: &str, palette: &Palette) {
+        forget_old_focus(ui.ctx());
         if pane == PaneId::Workflow {
             // Before anything reads the keys, as in the main window.
             crate::panels::workflow_canvas::take_escape(ui.ctx());
@@ -135,6 +264,14 @@ impl Shell {
             if let Some(call) = self.workflow_call.take() {
                 call(ui.ctx(), &mut self.app);
             }
+        }
+        self.leave_session_list(ui.ctx());
+        let before = self.shown_in_main();
+        self.route_window_keys(ui.ctx(), pane);
+        // One of the keys may have opened a dialog.
+        let is_blocked = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
+        if is_blocked {
+            ui.input_mut(|input| drop(take_keyboard_input(input)));
         }
         if title_bar::app_drawn(&self.frame) {
             egui::Panel::top("title_strip").show(ui, |ui| {
@@ -147,13 +284,81 @@ impl Shell {
             .show(ui, |ui| {
                 // What a field clears its border with, behind its label.
                 ui.visuals_mut().panel_fill = surface;
+                let area = ui.max_rect();
+                if is_blocked {
+                    ui.disable();
+                }
                 panel_body(ui, &mut self.app, pane, palette);
+                if is_blocked && waiting_note(ui.ctx(), area, palette) {
+                    self.windows.raise_main(ui.ctx());
+                }
             });
+        // A key or a press here may have led to a panel in the main window.
+        let mut panes = before.into_iter().zip(self.shown_in_main());
+        if panes.any(|(before, after)| (after.0 && !before.0) || (after.1 && !before.1)) {
+            self.windows.raise_main(ui.ctx());
+        }
         // The system resizes a window with an inset title bar itself.
         if matches!(self.frame, Frame::Integrated(_)) {
             title_bar::resize_edges(ui.ctx());
         }
     }
+}
+
+/// Whether an event is something that a person typed or pasted.
+const fn is_typed(event: &Event) -> bool {
+    keyboard::is_input(event) && !matches!(event, Event::PointerButton { .. })
+}
+
+/// The key of the memory panel that an event presses.
+fn memory_key(event: &Event) -> Option<Key> {
+    let Event::Key {
+        key,
+        pressed: true,
+        modifiers,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if !modifiers.is_none() {
+        return None;
+    }
+    match key {
+        egui::Key::ArrowUp => Some(Key::Up),
+        egui::Key::ArrowDown => Some(Key::Down),
+        egui::Key::Enter => Some(Key::Enter),
+        egui::Key::Delete => Some(Key::Delete),
+        // Every other key is not the panel's.
+        _ => None,
+    }
+}
+
+/// Say over `area` that the main window waits for an answer.
+///
+/// # Returns
+///
+/// Whether it was clicked.
+fn waiting_note(ctx: &egui::Context, area: egui::Rect, palette: &Palette) -> bool {
+    egui::Area::new(egui::Id::unique("codemason_panel_window_waiting"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(area.min)
+        .show(ctx, |ui| {
+            // It takes every press that is meant for the pane.
+            let cover = ui.allocate_rect(area, Sense::click());
+            let surface = rgb(palette.m3.surface_container_low);
+            ui.painter()
+                .rect_filled(area, 0.0, surface.gamma_multiply(0.6));
+            let text = egui::RichText::new(WAITING)
+                .size(text_size::BODY)
+                .color(rgb(palette.m3.on_surface));
+            let label = egui::Label::new(text).selectable(false);
+            let note = Align2::CENTER_CENTER
+                .align_size_within_rect(egui::vec2(area.width(), text_size::BODY * 2.0), area);
+            ui.put(note, label);
+            cover.clicked()
+        })
+        .inner
 }
 
 /// Draw what a pane shows, in the dock or in its window. The panes that are only
@@ -167,7 +372,9 @@ pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette
         PaneId::Log => log::log_ui(ui, app, palette),
         PaneId::Tasks => tasks::tasks_ui(ui, app, palette),
         PaneId::Memory => memory::memory_ui(ui, app, palette),
-        PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue => {}
+        PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue => {
+            tracing::debug!(?pane, "the pane is only drawn in the dock");
+        }
     }
 }
 

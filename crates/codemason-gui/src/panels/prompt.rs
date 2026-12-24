@@ -602,7 +602,7 @@ impl PromptInput {
 }
 
 /// Whether the focused text field has a non-empty selection.
-fn focused_has_selection(ctx: &egui::Context) -> bool {
+pub(crate) fn focused_has_selection(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused())
         .and_then(|id| egui::TextEdit::load_state(ctx, id))
         .and_then(|state| state.cursor.char_range())

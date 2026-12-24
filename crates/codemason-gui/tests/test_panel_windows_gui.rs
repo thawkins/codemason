@@ -1,271 +1,27 @@
 //! A tab gets a window of its own, and comes back when that is closed.
-//!
-//! Every test drives the whole window over a project folder of its own, with
-//! the panel windows drawn apart by [`FakeWindows`].
 
+#[path = "support/panel_windows.rs"]
+#[allow(dead_code)]
+mod rig;
 #[path = "support/mod.rs"]
 mod support;
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use codemason_app_core::app::App;
-use codemason_app_core::diff_view::file_diff;
-use codemason_app_core::workflow_editor::{Document, Selection};
+use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
-use codemason_gui::Shell;
-use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, load_dock, save_dock};
-use codemason_gui::keys::default_keymap;
+use codemason_gui::dock::{PaneId, default_layout, load_dock};
 use codemason_gui::panel_windows::{PanelWindows, TearOff, viewport_id};
 use codemason_gui::panels::diff::CLOSE_DIFF;
 use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, STEPS_LABEL, settings};
 use codemason_gui::shell::PROMPT_LABEL;
 use codemason_gui::title_bar::CLOSE_LABEL;
-use craft_keymap::Platform;
-use craft_ui::docking::{Action, Layout, Location, PanelState, Placement, Zone};
+use craft_ui::docking::PanelState;
 use craft_window::policy::{CaptionFamily, Captions, Frame};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, Rect, ViewportCommand, pos2, vec2};
-use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
-use support::windows::FakeWindows;
-
-/// The panes that can have a window, with the actions that give them one.
-const PANES: [(PaneId, &str); 7] = [
-    (PaneId::Workflow, "window.workflow"),
-    (PaneId::Diff, "window.diff"),
-    (PaneId::Context, "window.context"),
-    (PaneId::Autofix, "window.autofix"),
-    (PaneId::Log, "window.log"),
-    (PaneId::Tasks, "window.tasks"),
-    (PaneId::Memory, "window.memory"),
-];
-
-const CTRL: Modifiers = Modifiers {
-    ctrl: true,
-    command: true,
-    ..Modifiers::NONE
-};
-
-/// A running window over a project folder of its own.
-struct Rig {
-    runtime: tokio::runtime::Runtime,
-    harness: Harness<'static, Shell>,
-    windows: FakeWindows,
-    dir: tempfile::TempDir,
-    _config: support::ScratchGlobalConfig,
-}
-
-/// The file with the layout of the window over the project in `dir`.
-fn layout_file(dir: &Path) -> PathBuf {
-    dir.join("gui-layout.json")
-}
-
-/// A window with the sessions sidebar and an open diff, in the default layout.
-fn rig() -> Rig {
-    rig_with(&default_layout())
-}
-
-/// The default layout with the workflow to the right of the transcript.
-fn beside() -> Layout<PaneId> {
-    let mut layout = default_layout();
-    layout
-        .apply(Action::Move {
-            panel: PaneId::Workflow,
-            anchor: PaneId::Messages,
-            placement: Placement::Split(Zone::Right),
-        })
-        .expect("move");
-    layout
-}
-
-/// [`rig`] with this layout.
-fn rig_with(layout: &Layout<PaneId>) -> Rig {
-    let dir = crate::scratch_tempdir("panel-windows-");
-    save_dock(&layout_file(dir.path()), layout, &HiddenPanes::new()).expect("save layout");
-    rig_over(dir, Frame::Native)
-}
-
-/// A window over the project and the layout in `dir`.
-fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let config = support::scratch_global_config("{}");
-    let workflows = dir.path().join(".codemason/workflows");
-    std::fs::create_dir_all(&workflows).expect("folder");
-    let flow = serde_json::json!({
-        "version": 1,
-        "name": "flow",
-        "steps": { "build": { "type": "command", "run": "true" } },
-        "links": [],
-    });
-    std::fs::write(workflows.join("flow.json"), flow.to_string()).expect("write");
-    let app = {
-        let _enter = runtime.enter();
-        let mut app = support::make_app();
-        let folder = dir.path().canonicalize().expect("folder");
-        app.cwd_path = folder.clone();
-        app.session.directory = folder.clone();
-        app.cwd = folder.display().to_string();
-        app.log_window_path = Some(folder.join("log.log"));
-        app.sidebar.visible = true;
-        app.diff_pane
-            .open(vec![file_diff("a.rs", "old\n", "new\n")], 0);
-        app
-    };
-    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
-    let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
-    let shell = Shell::new(app)
-        .with_layout_file(layout_file(dir.path()))
-        .with_keymap(default_keymap(Platform::Linux))
-        .with_title_bar(frame)
-        .with_sources(events, logs, runtime.handle().clone());
-    let mut harness = Harness::builder()
-        .with_size(vec2(1400.0, 900.0))
-        .allow_missing_glyphs()
-        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
-    let windows = FakeWindows::install(&harness.ctx);
-    harness.run_steps(5);
-    Rig {
-        runtime,
-        harness,
-        windows,
-        dir,
-        _config: config,
-    }
-}
-
-impl Rig {
-    fn app(&self) -> &App {
-        self.harness.state().app()
-    }
-
-    fn app_mut(&mut self) -> &mut App {
-        self.harness.state_mut().app_mut()
-    }
-
-    /// Does with the App what a command would do. Its tasks need the runtime.
-    fn act(&mut self, act: impl FnOnce(&mut App)) {
-        let _enter = self.runtime.enter();
-        act(self.harness.state_mut().app_mut());
-    }
-
-    /// Draws some frames. A pane is never in the dock and in a window at once.
-    fn steps(&mut self, count: usize) {
-        for _ in 0..count {
-            self.harness.step();
-            for (pane, _) in PANES {
-                let is_open = self.windows.open().contains(&viewport_id(pane));
-                let is_drawn_in_dock = self.find_tab(pane).is_some();
-                assert!(!(is_open && is_drawn_in_dock), "{pane:?} is in both");
-            }
-        }
-    }
-
-    /// Draws frames until `done`.
-    fn step_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !done(self.app()) {
-            assert!(Instant::now() < deadline, "never: {what}");
-            std::thread::sleep(Duration::from_millis(5));
-            self.steps(1);
-        }
-        self.steps(5);
-    }
-
-    /// Opens the workflow `flow` in the editor.
-    fn open_flow(&mut self) {
-        self.act(|app| app.edit_workflow("flow".to_string()));
-        self.step_until("the workflow is open", |app| {
-            app.workflow_editor.document.is_some() && !app.workflow_editor_busy()
-        });
-    }
-
-    fn document(&self) -> &Document {
-        let document = self.app().workflow_editor.document.as_ref();
-        document.expect("an open workflow")
-    }
-
-    fn press_with(&mut self, modifiers: Modifiers, key: Key) {
-        self.harness.key_press_modifiers(modifiers, key);
-        self.steps(3);
-    }
-
-    fn type_text(&mut self, text: &str) {
-        self.harness.event(Event::Text(text.into()));
-        self.steps(3);
-    }
-
-    /// Runs the action `id` from the command palette.
-    fn run(&mut self, id: &str) {
-        let title = codemason_app_core::shortcuts::action(id)
-            .unwrap_or_else(|| panic!("no action {id}"))
-            .title;
-        self.press_with(CTRL, Key::P);
-        self.type_text(title);
-        let first = self.app().palette_results().remove(0);
-        assert_eq!(first.title, title);
-        self.press_with(Modifiers::NONE, Key::Enter);
-        assert!(self.app().palette.is_none(), "the palette closes");
-        self.steps(3);
-    }
-
-    fn tear_off(&mut self, pane: PaneId) {
-        let ctx = self.harness.ctx.clone();
-        let tear = TearOff {
-            pane,
-            pointer: None,
-        };
-        {
-            let _enter = self.runtime.enter();
-            self.harness.state_mut().tear_off(&ctx, tear);
-        }
-        self.steps(5);
-    }
-
-    fn close_window(&mut self, pane: PaneId) {
-        self.windows.ask_to_close(viewport_id(pane));
-        self.steps(5);
-    }
-
-    fn click_in(&mut self, pane: PaneId, label: &str) {
-        self.windows.click(viewport_id(pane), label);
-        self.steps(3);
-    }
-
-    fn type_in(&mut self, pane: PaneId, text: &str) {
-        self.windows
-            .push(viewport_id(pane), Event::Text(text.into()));
-        self.steps(3);
-    }
-
-    fn state_of(&self, pane: PaneId) -> PanelState {
-        self.harness.state().layout().panel_state(&pane)
-    }
-
-    fn is_docked(&self, pane: PaneId) -> bool {
-        self.harness.state().layout().contains(&pane)
-    }
-
-    fn place_of(&self, pane: PaneId) -> Location<PaneId> {
-        let layout = self.harness.state().layout();
-        layout.location(&pane).expect("the pane is docked")
-    }
-
-    /// The title of the tab of `pane`, if the dock has drawn it.
-    fn find_tab(&self, pane: PaneId) -> Option<String> {
-        let tabs = self.harness.query_all_by_role(Role::Tab);
-        let mut titles = tabs.filter_map(|tab| tab.accesskit_node().label());
-        titles.find(|title| {
-            let rest = title.strip_prefix(pane.label());
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
-        })
-    }
-
-    /// Closes the program. Its project is left.
-    fn quit(self) -> tempfile::TempDir {
-        self.dir
-    }
-}
+use egui_kittest::kittest::Queryable;
+use rig::{CTRL, PANES, Rig, beside, layout_file, press, rig, rig_over, rig_with};
 
 // --------------------------------------------------------- opening and closing
 
@@ -529,17 +285,6 @@ fn an_unsaved_workflow_survives_both_ways() {
 /// The description of the open workflow.
 fn description(rig: &Rig) -> String {
     rig.document().workflow().description.clone()
-}
-
-/// The press of a key.
-fn press(modifiers: Modifiers, key: Key) -> Event {
-    Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers,
-    }
 }
 
 #[test]

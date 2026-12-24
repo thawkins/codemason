@@ -16,6 +16,7 @@ use codemason_gui::dock_tabs;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::label_selection;
 use codemason_gui::palette::Palette;
+use codemason_gui::panel_windows::forget_old_focus;
 use codemason_gui::panels::keyboard_owner;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_tab::{keyboard, workflow_tab_ui};
@@ -482,13 +483,15 @@ struct TwoTabs {
     is_in_main: bool,
     /// What the main window does in its next frame.
     call: Option<fn(&egui::Context, &mut App)>,
+    /// What the other window does in its next frame.
+    other_call: Option<fn(&egui::Context, &mut App)>,
     /// What had the focus at the end of the frame of each window.
     main_focus: Option<egui::Id>,
     other_focus: Option<egui::Id>,
 }
 
-#[test]
-fn the_keyboard_of_the_workflow_belongs_to_one_window() {
+/// [`TwoTabs`] with the tab in both windows.
+fn two_tabs() -> (Harness<'static, TwoTabs>, FakeWindows) {
     let mut harness = Harness::builder().build_ui_state(
         |ui, state: &mut TwoTabs| {
             let ctx = ui.ctx().clone();
@@ -496,7 +499,12 @@ fn the_keyboard_of_the_workflow_belongs_to_one_window() {
                 call(&ctx, &mut state.app);
             }
             if state.is_open {
+                let mut call = state.other_call.take();
                 show_other_window(&ctx, |ui| {
+                    forget_old_focus(ui.ctx());
+                    if let Some(call) = call.take() {
+                        call(ui.ctx(), &mut state.app);
+                    }
                     workflow_tab_ui(ui, &mut state.app, &state.palette);
                     keyboard::hold(ui, &state.app);
                     state.other_focus = ui.memory(|m| m.focused());
@@ -518,6 +526,7 @@ fn the_keyboard_of_the_workflow_belongs_to_one_window() {
             is_open: false,
             is_in_main: true,
             call: None,
+            other_call: None,
             main_focus: None,
             other_focus: None,
         },
@@ -526,10 +535,18 @@ fn the_keyboard_of_the_workflow_belongs_to_one_window() {
     harness.state_mut().is_open = true;
     harness.run_steps(5);
     assert_eq!(windows.open(), [other_window()]);
-    let focus = |harness: &Harness<'_, TwoTabs>| {
-        let state = harness.state();
-        (state.main_focus, state.other_focus)
-    };
+    (harness, windows)
+}
+
+/// What has the focus in the main window, and in the other one.
+fn focus(harness: &Harness<'_, TwoTabs>) -> (Option<egui::Id>, Option<egui::Id>) {
+    let state = harness.state();
+    (state.main_focus, state.other_focus)
+}
+
+#[test]
+fn the_keyboard_of_the_workflow_belongs_to_one_window() {
+    let (mut harness, _windows) = two_tabs();
     assert_eq!(focus(&harness), (None, None));
 
     // The tab of the window that asks gets the keyboard, and keeps it.
@@ -550,4 +567,43 @@ fn the_keyboard_of_the_workflow_belongs_to_one_window() {
     }
     let held = focus(&harness).0;
     assert!(held.is_some() && held != tab, "{held:?}");
+}
+
+#[test]
+fn taking_and_giving_up_the_keyboard_act_on_one_window() {
+    let (mut harness, _windows) = two_tabs();
+    harness.state_mut().other_call = Some(keyboard::take);
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).0, None, "frame {frame}");
+    }
+    let tab = focus(&harness).1;
+    assert!(tab.is_some());
+
+    harness.state_mut().call = Some(keyboard::take);
+    harness.run_steps(8);
+    assert_eq!(focus(&harness), (tab, tab));
+
+    // There is no prompt here, so nothing has the focus of the main window.
+    harness.state_mut().call = Some(keyboard::give_up);
+    harness.run_steps(8);
+    assert_eq!(focus(&harness), (None, tab));
+}
+
+#[test]
+fn a_window_that_opens_again_does_not_have_the_keyboard_it_had() {
+    let (mut harness, windows) = two_tabs();
+    harness.run_steps(20);
+    harness.state_mut().other_call = Some(keyboard::take);
+    harness.run_steps(8);
+    assert!(focus(&harness).1.is_some());
+
+    harness.state_mut().is_open = false;
+    harness.run_steps(5);
+    assert_eq!(windows.open(), [] as [ViewportId; 0]);
+    harness.state_mut().is_open = true;
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
 }

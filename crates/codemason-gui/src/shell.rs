@@ -61,7 +61,7 @@ use codemason_agent::event::Event;
 use codemason_app_core::app::PanelsInWindows;
 use codemason_app_core::app::cleanup::CleanupReport;
 use codemason_app_core::app::{App, LogLevel, UiCommand};
-use codemason_app_core::input_event::KeyInput;
+use codemason_app_core::input_event::{Key, KeyInput};
 use codemason_app_core::log_channel::TuiLogReceiver;
 use codemason_app_core::sessions_sidebar_state;
 use craft_ui::docking::{Action, DockArea, DockStyle, Layout, PanelLimits, PanelState};
@@ -140,6 +140,11 @@ pub struct Shell {
     /// What to do about the keyboard of the workflow's window when that is drawn
     /// next: [`workflow_tab::keyboard`] acts on the window that is being drawn.
     workflow_call: Option<fn(&egui::Context, &mut App)>,
+    /// The actions without a key press that were asked for in a panel window.
+    /// They run once all windows are drawn.
+    window_actions: Vec<String>,
+    /// Whether a dialog stopped the panel windows at the end of the last frame.
+    blocked_windows: bool,
     /// Toggle chords that close panes closed from the dock's chrome, run
     /// through `App::handle_key` after drawing.
     close_keys: Vec<KeyInput>,
@@ -229,6 +234,8 @@ impl Shell {
             windows: PanelWindows::default(),
             came_back: None,
             workflow_call: None,
+            window_actions: Vec::new(),
+            blocked_windows: false,
             close_keys: Vec::new(),
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
@@ -885,6 +892,7 @@ impl Shell {
     /// Bring the dock and the panel windows in line with the App: which panes
     /// are shown, which are in front, and what was asked for since the last frame.
     fn sync_dock(&mut self, ctx: &egui::Context) {
+        self.raise_wanted_panels(ctx);
         if !self.app.diff_pane.shown {
             self.windows.remove(PaneId::Diff);
         }
@@ -896,6 +904,7 @@ impl Shell {
             // A person who goes through the sessions in the sidebar stays there.
             if !(self.app.sidebar.focused && self.app.sidebar.visible) {
                 if request.gets_keyboard {
+                    self.raise_main_from_window(ctx);
                     workflow_tab::keyboard::give_up(ctx, &mut self.app);
                 } else {
                     let workflow = self.layout.panel_state(&PaneId::Workflow);
@@ -908,6 +917,9 @@ impl Shell {
         if let Some(request) = self.app.take_workflow_tab_request() {
             self.bring_to_front(ctx, PaneId::Workflow);
             if request.gets_keyboard {
+                if !self.windows.contains(PaneId::Workflow) {
+                    self.raise_main_from_window(ctx);
+                }
                 self.in_workflow_window(ctx, workflow_tab::keyboard::request);
             }
         }
@@ -946,6 +958,7 @@ impl Shell {
     /// Bring `pane` to the front of its tab group, and its window, if it was
     /// moved to one, before the others.
     fn bring_to_front(&mut self, ctx: &egui::Context, pane: PaneId) {
+        self.windows.raise(ctx, pane);
         match dock::bring_to_front(&mut self.layout, pane) {
             Ok(true) => {
                 self.layout_dirty = true;
@@ -963,6 +976,9 @@ impl Shell {
     /// what is typed goes to the prompt or to the workflow.
     fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
         self.bring_to_front(ctx, tab);
+        if !self.windows.contains(tab) {
+            self.raise_main_from_window(ctx);
+        }
         if tab == PaneId::Workflow {
             self.in_workflow_window(ctx, workflow_tab::keyboard::take);
         } else {
@@ -1675,7 +1691,9 @@ impl Shell {
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
         // The workflow editor's keys, while it has the keyboard, before a text
         // field, the prompt or the App can take them.
-        crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
+        if !self.windows.contains(PaneId::Workflow) {
+            crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
+        }
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
         // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
@@ -1722,6 +1740,12 @@ impl Shell {
         self.run_dialog_keys(ui.ctx());
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
+        // Whatever has opened the dialog, it is answered in the main window.
+        let blocks_windows = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
+        if blocks_windows && !self.blocked_windows {
+            self.raise_main_from_window(ui.ctx());
+        }
+        self.blocked_windows = blocks_windows;
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.
@@ -1893,15 +1917,52 @@ impl Shell {
     /// [`KeyRouter::route`]). Without attached sources there is no runtime
     /// to drive the async handler, so the presses are left to the widgets.
     fn route_keys(&mut self, ctx: &egui::Context, focus: Focus) {
-        let Some(sources) = self.sources.as_ref() else {
+        if self.sources.is_none() {
             return;
-        };
-        self.keys
-            .set_label_selection(crate::label_selection::has_selection(ctx));
+        }
         // A pane that has the keyboard to itself: no key may change the draft,
         // which the person does not look at.
         let keeps_draft = matches!(focus, Focus::Widget { .. })
             && crate::panels::keyboard_owner::holds_all_keys(ctx);
+        // Esc stops a running turn only when typed into the focused prompt.
+        // egui drops the focus on Esc before the prompt is prepared, so an
+        // Esc typed there arrives with the prompt focused last frame.
+        let esc_stops_turn = matches!(focus, Focus::Prompt { .. })
+            || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
+        for action in self.send_keys(ctx, focus, keeps_draft, esc_stops_turn) {
+            self.run_action(ctx, &action);
+        }
+        // An action a palette row handed to the frontend.
+        while let Some(action) = self.app.take_frontend_action() {
+            self.run_action(ctx, &action);
+        }
+    }
+
+    /// Route the key presses of the window being drawn to `App::handle_key`.
+    /// Without attached sources they are left to the widgets.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the frame's context, in the pass of that window.
+    /// * `focus` - where its keyboard is.
+    /// * `keeps_draft` - whether no key may change the prompt.
+    /// * `esc_stops_turn` - whether Esc stops a running turn.
+    ///
+    /// # Returns
+    ///
+    /// The actions without a terminal key press that are to run now.
+    fn send_keys(
+        &mut self,
+        ctx: &egui::Context,
+        focus: Focus,
+        keeps_draft: bool,
+        esc_stops_turn: bool,
+    ) -> Vec<String> {
+        let Some(sources) = self.sources.as_ref() else {
+            return Vec::new();
+        };
+        self.keys
+            .set_label_selection(crate::label_selection::has_selection(ctx));
         let keys = ctx.input_mut(|input| self.keys.route(input, focus));
         // egui chose where Tab or an arrow moves its focus when the frame
         // began, before the router took the press for the App; with the
@@ -1912,12 +1973,19 @@ impl Shell {
         if !moves_focus {
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         }
-        // Esc stops a running turn only when typed into the focused prompt.
-        // egui drops the focus on Esc before the prompt is prepared, so an
-        // Esc typed there arrives with the prompt focused last frame.
-        self.app.esc_stops_turn = matches!(focus, Focus::Prompt { .. })
-            || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
+        self.app.esc_stops_turn = esc_stops_turn;
         for key in keys {
+            if ctx.viewport_id() != egui::ViewportId::ROOT {
+                // The dialogs are in the main window, and get their keys there.
+                if dialogs::is_in_front(ctx, &self.app) {
+                    break;
+                }
+                // So is the menu of the prompt, which Esc would close.
+                let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
+                if has_menu && key.key == Key::Esc {
+                    continue;
+                }
+            }
             if dialogs::confirm::is_unseen_quit_move(ctx, &self.app, key) {
                 continue;
             }
@@ -1928,18 +1996,12 @@ impl Shell {
         // A modal dialog (or a locked prompt) keeps the keyboard: a keyless
         // action such as the palette must not open over it. Keyed actions
         // went through `App::handle_key`, which applies the same guards.
-        let actions = self.keys.take_actions();
-        if dialogs::active(&self.app).is_none() && !self.app.is_input_locked() {
-            for action in actions {
-                if !(keeps_draft && self.app.action_edits_prompt(&action)) {
-                    self.run_action(ctx, &action);
-                }
-            }
+        let mut actions = self.keys.take_actions();
+        if dialogs::active(&self.app).is_some() || self.app.is_input_locked() {
+            actions.clear();
         }
-        // An action a palette row handed to the frontend.
-        while let Some(action) = self.app.take_frontend_action() {
-            self.run_action(ctx, &action);
-        }
+        actions.retain(|action| !(keeps_draft && self.app.action_edits_prompt(action)));
+        actions
     }
 
     /// Run the catalog action `id` that has no terminal key press: through
