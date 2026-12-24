@@ -602,6 +602,8 @@ impl Shell {
         if let Some(command) = service_command {
             self.run_service_command(ui.ctx(), command);
         }
+        // Also while the run is hidden, and before a click on it counts.
+        crate::panels::workflow::follow_pointer(ui.ctx());
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);

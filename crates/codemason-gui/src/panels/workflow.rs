@@ -147,6 +147,67 @@ fn reveal_slot() -> Id {
     Id::unique("codemason_workflow_reveal")
 }
 
+/// The egui memory slot of where the pointer pressed [`SHOW_APPROVAL`], for as long
+/// as it stays there.
+fn pressed_show_slot() -> Id {
+    Id::unique("codemason_workflow_pressed_show")
+}
+
+/// Whether the pointer was at `place` in all of `events`, but for the distance that
+/// a click may move. A pointer that is gone has not been elsewhere: a finger is gone
+/// after each tap.
+fn stays_at(ctx: &egui::Context, place: egui::Pos2, events: &[egui::Event]) -> bool {
+    let most = ctx.options(|o| o.input_options.max_click_dist);
+    events.iter().all(|event| match event {
+        egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } => {
+            at.distance(place) <= most
+        }
+        _ => true,
+    })
+}
+
+/// Remember where a click of the pointer pressed [`SHOW_APPROVAL`] in this frame.
+fn note_pressed_show(ctx: &egui::Context) {
+    let events = ctx.input(|i| i.events.clone());
+    let released = events.iter().enumerate().rev().find_map(|(index, event)| {
+        let egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        Some((index, *pos))
+    });
+    if let Some((index, place)) = released
+        && stays_at(ctx, place, &events[index..])
+    {
+        ctx.data_mut(|d| d.insert_temp(pressed_show_slot(), place));
+    }
+}
+
+/// Forget where the pointer pressed [`SHOW_APPROVAL`] once it has been elsewhere.
+///
+/// Until then a click does not approve or reject: the scroll after the press can
+/// have brought that button under the pointer, and the person can mean `Show`. Call
+/// it in every frame, before the pane is drawn, also when it is hidden.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn follow_pointer(ctx: &egui::Context) {
+    let slot = pressed_show_slot();
+    let Some(place) = ctx.data(|d| d.get_temp::<egui::Pos2>(slot)) else {
+        return;
+    };
+    let events = ctx.input(|i| i.events.clone());
+    if !stays_at(ctx, place, &events) {
+        ctx.data_mut(|d| d.remove::<egui::Pos2>(slot));
+    }
+}
+
 /// The place of the pane in the window, as if nothing was scrolled.
 #[derive(Debug, Clone, Copy)]
 struct Place {
@@ -583,6 +644,9 @@ fn step_list(
                 {
                     // Also after a click, so that a key goes on from here.
                     show.request_focus();
+                    if show.clicked_by(egui::PointerButton::Primary) {
+                        note_pressed_show(ui.ctx());
+                    }
                     *request = Some(Request::ShowApproval(step.id.clone()));
                 }
             });
@@ -809,14 +873,20 @@ fn decision(
             // which scrolls these buttons under the pointer.
             return;
         }
+        let slot = pressed_show_slot();
+        let is_at_show = ui.data(|d| d.get_temp::<egui::Pos2>(slot)).is_some();
+        // A key decides wherever the pointer is.
+        let is_pressed = |button: &Response| {
+            button.clicked() && !(is_at_show && button.clicked_by(egui::PointerButton::Primary))
+        };
         let (step, text) = (step.id.clone(), note.clone());
-        let action = if approve.clicked() {
+        let action = if is_pressed(&approve) {
             WorkflowPaneAction::Approve {
                 step,
                 attempt,
                 note: text,
             }
-        } else if reject.clicked() {
+        } else if is_pressed(&reject) {
             WorkflowPaneAction::Reject {
                 step,
                 attempt,

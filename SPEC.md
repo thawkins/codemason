@@ -8107,7 +8107,8 @@ From top to bottom:
 - **Step list:** the same steps. It is one Tab stop; the arrow keys, Home and
   End move the selection. While approvals wait, a line above it says how many, and
   its `Show` button selects the next of them and scrolls to its question and
-  buttons, but never decides.
+  buttons, but never decides. After a click on `Show`, a click decides only once the
+  pointer has been elsewhere, so clicking on through several approvals approves none.
 - **Details of the selected step:** `Open session`, question, reason, output
   (the first 32 KB; the step's session has the rest) and earlier attempts, each
   with its own session. A waiting approval has an optional note, `Approve` and
