@@ -855,11 +855,11 @@ fn is_abandoned(ui: &egui::Ui) -> bool {
     matches!(end, Some(End::Escape | End::Lost))
 }
 
-/// The drag of a card or an exit that some canvas had when it was last drawn,
-/// for [`take_escape`].
+/// The drag of a card or an exit that some canvas had when it was last drawn, or
+/// of a tab of the dock, for [`take_escape`].
 #[derive(Debug, Clone, Copy)]
 struct UnderWay {
-    /// The egui id of the card or the port.
+    /// The egui id of the card, the port or the tab.
     widget: Id,
     /// The frame it was drawn in.
     frame: u64,
@@ -900,8 +900,19 @@ impl HeldEscape {
     }
 }
 
-/// Take the Escape that ends a drag on a canvas out of the frame's input, and
-/// its repeats until the key is released.
+/// Record that `widget` is dragged in this frame, so that Escape only ends the
+/// drag ([`take_escape`]).
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the window with the widget.
+/// * `widget` - the egui id of what is dragged.
+pub(crate) fn note_drag(ctx: &egui::Context, widget: Id) {
+    UnderWay::record(ctx, widget);
+}
+
+/// Take the Escape that ends a drag on a canvas, or of a tab, out of the frame's
+/// input, and its repeats until the key is released.
 ///
 /// It would also reach the App, which stops a running turn or closes something.
 /// egui takes the focus from everything on Escape; it goes back to what had it,
@@ -911,8 +922,13 @@ impl HeldEscape {
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-pub(crate) fn take_escape(ctx: &egui::Context) {
-    if let Some(drag) = take_escape_of_drag(ctx) {
+///
+/// # Returns
+///
+/// Whether Escape has ended a drag in this frame.
+pub(crate) fn take_escape(ctx: &egui::Context) -> bool {
+    let drag = take_escape_of_drag(ctx);
+    if let Some(drag) = drag {
         give_focus_back(ctx, drag.focused);
         let held = HeldEscape {
             focused: drag.focused,
@@ -921,6 +937,7 @@ pub(crate) fn take_escape(ctx: &egui::Context) {
         ctx.data_mut(|d| d.insert_temp(slot, held));
     }
     take_repeats(ctx);
+    drag.is_some()
 }
 
 /// Give the focus that egui took on Escape back to `focused`.

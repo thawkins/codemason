@@ -9,6 +9,14 @@
 //! ([`split_count`]), which takes no width. The accessible name stays the full
 //! title.
 //!
+//! # Dragging a tab out
+//!
+//! A tab that is let go outside the window gets a window of its own. Where the
+//! release outside never arrives (X11, Windows), leaving the window is enough.
+//! craft-ui asks about every drag through [`DockContent::resolve_drag`]. For that,
+//! the fixed tabs of the left column are drawn as if they could be moved
+//! ([`permissions`]), and a drop of one inside the window does nothing.
+//!
 //! # The menu of a tab
 //!
 //! A tab whose pane can have a window of its own
@@ -46,15 +54,19 @@
 
 use std::cell::RefCell;
 
-use craft_ui::docking::DockContent;
+use craft_ui::docking::{
+    DockContent, DockStyle, DropFeedback, DropRequest, Layout, Permissions, cancel_drag,
+};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Id, Pos2, Rect, WidgetText};
 
-use crate::dock::PaneId;
+use crate::dock::{PaneId, drawn_permissions};
+use crate::material::feedback::drag_tooltip;
 use crate::material::menu::{menu_frame, menu_item_selected};
 use crate::metrics::text_size;
 use crate::palette::Palette;
 use crate::panel_windows::TearOff;
+use crate::panels::workflow_canvas::note_drag;
 
 /// Padding craft-ui puts around a tab's title, both sides together.
 const TAB_PADDING: f32 = 24.0;
@@ -65,6 +77,9 @@ pub const DRAG_BAR_WIDTH: f32 = 8.0;
 
 /// The entry of a tab's menu that shows the pane in a window of its own.
 pub const MOVE_TO_WINDOW: &str = "Move to own window";
+
+/// Said beside a tab that is dragged out of the window.
+pub const LET_GO: &str = "Let go to open in its own window";
 
 /// The least width of the menu of a fixed tab, in points.
 const MENU_MIN_WIDTH: f32 = 180.0;
@@ -122,8 +137,9 @@ pub struct TabTitles<'a, F> {
     body: F,
     /// The panes of the strip being drawn and the room for their tabs.
     strip: RefCell<(Vec<PaneId>, f32)>,
-    /// Where the menu of a tab leaves the request for a window.
-    asked: Option<&'a RefCell<Option<TearOff>>>,
+    /// Where a tab leaves the request for a window, and the colours of what is
+    /// said while one is dragged out.
+    tear_off: Option<(&'a RefCell<Option<TearOff>>, &'a Palette)>,
 }
 
 impl<F> std::fmt::Debug for TabTitles<'_, F> {
@@ -150,7 +166,7 @@ impl<'a, F> TabTitles<'a, F> {
             title,
             body,
             strip: RefCell::new((Vec::new(), 0.0)),
-            asked: None,
+            tear_off: None,
         }
     }
 
@@ -159,13 +175,19 @@ impl<'a, F> TabTitles<'a, F> {
     /// # Arguments
     ///
     /// * `asked` - gets the request, to be carried out when the dock is drawn.
+    /// * `palette` - the colours of [`LET_GO`].
     ///
     /// # Returns
     ///
-    /// The content, with [`MOVE_TO_WINDOW`] in the menus of the tabs.
+    /// The content, with [`MOVE_TO_WINDOW`] in the menus of the tabs, whose tabs
+    /// can be dragged out. Without this, a tab let go outside stays.
     #[must_use]
-    pub fn with_tear_off(mut self, asked: &'a RefCell<Option<TearOff>>) -> Self {
-        self.asked = Some(asked);
+    pub fn with_tear_off(
+        mut self,
+        asked: &'a RefCell<Option<TearOff>>,
+        palette: &'a Palette,
+    ) -> Self {
+        self.tear_off = Some((asked, palette));
         self
     }
 }
@@ -190,7 +212,7 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
 
     /// Drawn above craft-ui's own entries, and like them.
     fn panel_menu(&mut self, ui: &mut egui::Ui, panel: &PaneId) {
-        let Some(asked) = self.asked.filter(|_| panel.can_tear_off()) else {
+        let Some((asked, _)) = self.tear_off.filter(|_| panel.can_tear_off()) else {
             return;
         };
         if ui.button(MOVE_TO_WINDOW).clicked() {
@@ -200,6 +222,35 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
             });
             ui.close();
         }
+    }
+
+    /// `Some` keeps the tab or the group where it is; `None` leaves it to craft-ui.
+    fn resolve_drag(
+        &mut self,
+        ctx: &egui::Context,
+        _style: &DockStyle,
+        request: &DropRequest<'_, PaneId>,
+    ) -> Option<DropFeedback> {
+        let pane = *request.panel;
+        if request.whole_group {
+            return is_fixed_group(request).then(DropFeedback::default);
+        }
+        note_drag(ctx, tab_id(pane));
+        if !pane.can_tear_off() || !is_outside(ctx, request.pointer) {
+            return pane.is_left_tab().then(DropFeedback::default);
+        }
+        if let Some((asked, palette)) = self.tear_off {
+            if request.released {
+                *asked.borrow_mut() = Some(TearOff {
+                    pane,
+                    pointer: Some(request.pointer),
+                });
+            } else {
+                let id = Id::unique("codemason_tab_drag_label");
+                drag_tooltip(ctx, palette, id, request.pointer, LET_GO);
+            }
+        }
+        Some(DropFeedback::default())
     }
 
     fn label(
@@ -250,6 +301,61 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
         // Laid out here, because craft-ui lays plain text out on one line.
         ui.painter().layout_job(job).into()
     }
+}
+
+/// Whether a tab dragged to `pointer` is outside the main window.
+fn is_outside(ctx: &egui::Context, pointer: Pos2) -> bool {
+    // Without a pointer, the position is the last one inside. After a release the
+    // pointer can be lost too, on a touch screen always: then the position counts.
+    let has_left = ctx.input(|i| !i.pointer.has_pointer() && i.pointer.primary_down());
+    has_left || !ctx.content_rect().contains(pointer)
+}
+
+/// Whether the group being dragged has to stay: that of the sidebar, and any
+/// other with a tab that cannot be moved.
+fn is_fixed_group(request: &DropRequest<'_, PaneId>) -> bool {
+    let first = *request.panel;
+    let mut groups = request.targets.iter().map(|target| &target.tabs);
+    let group = groups.find(|tabs| tabs.iter().any(|(pane, _)| *pane == first));
+    first == PaneId::Sessions
+        || first.is_left_tab()
+        || group.is_some_and(|tabs| tabs.iter().any(|(pane, _)| !pane.permissions().movable))
+}
+
+/// The permissions that the dock draws `pane` with now: [`drawn_permissions`], or
+/// [`PaneId::permissions`] where a tab that can be moved would offer more than to
+/// drag it out. That is in an open menu, which would list groups to move it to,
+/// and in a floating pane window, which could then be moved and resized.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the main window.
+/// * `layout` - the layout being drawn.
+/// * `pane` - the pane.
+///
+/// # Returns
+///
+/// The permissions.
+pub(crate) fn permissions(
+    ctx: &egui::Context,
+    layout: &Layout<PaneId>,
+    pane: PaneId,
+) -> Permissions {
+    let floats = || layout.floating.iter().any(|window| window.contains(&pane));
+    if pane.is_left_tab() && (egui::Popup::is_any_open(ctx) || floats()) {
+        pane.permissions()
+    } else {
+        drawn_permissions(pane)
+    }
+}
+
+/// End the drag of a tab, which goes back to its place.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the main window.
+pub(crate) fn end_drag(ctx: &egui::Context) {
+    cancel_drag::<PaneId>(ctx, dock_id());
 }
 
 /// Where the left column's tab strip was drawn last frame, and the menu of its

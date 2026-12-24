@@ -44,6 +44,8 @@ struct Windows {
 struct Window {
     /// What the window's next input says about it.
     info: ViewportInfo,
+    /// Where its builder puts it on the screen.
+    position: Option<egui::Pos2>,
     /// The events of its next input.
     events: Vec<Event>,
     /// What was drawn last; `None` until it is drawn for the first time.
@@ -67,6 +69,7 @@ impl Window {
                 focused: Some(true),
                 ..ViewportInfo::default()
             },
+            position: None,
             events: Vec::new(),
             drawn: None,
         }
@@ -129,6 +132,12 @@ impl FakeWindows {
     pub fn title(&self, id: ViewportId) -> String {
         self.with(id, |window| window.info.title.clone())
             .unwrap_or_default()
+    }
+
+    /// Where window `id` was last asked to be on the screen.
+    #[track_caller]
+    pub fn position(&self, id: ViewportId) -> Option<egui::Pos2> {
+        self.with(id, |window| window.position)
     }
 
     /// Put `event` in the next input of window `id`. Everything pushed before
@@ -299,6 +308,7 @@ fn next_input(
     let window = windows.open.entry(ids.this).or_insert_with(Window::new);
     window.info.parent = Some(ids.parent);
     window.info.title.clone_from(&builder.title);
+    window.position = builder.position;
     window.info.native_pixels_per_point = main.native_pixels_per_point;
     let events = std::mem::take(&mut window.events);
     let focused = window.info.focused.unwrap_or_default();

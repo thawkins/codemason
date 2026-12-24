@@ -215,6 +215,27 @@ impl PaneId {
     ];
 }
 
+/// The permissions that the dock draws `pane` with: [`PaneId::permissions`],
+/// but the fixed tabs of the left column can be picked up, to be let go outside
+/// the window ([`crate::dock_tabs`]). For the drawing only: what the dock then
+/// asks for is checked against [`PaneId::permissions`].
+///
+/// # Arguments
+///
+/// * `pane` - the pane.
+///
+/// # Returns
+///
+/// The permissions to draw the pane's tab with.
+#[must_use]
+pub fn drawn_permissions(pane: PaneId) -> Permissions {
+    let permissions = pane.permissions();
+    Permissions {
+        movable: permissions.movable || pane.is_left_tab(),
+        ..permissions
+    }
+}
+
 /// Whether the App wants `pane` shown, read from the App's own flags.
 ///
 /// The transcript, the workflow and the prompt are always shown. The fixed tabs beside the

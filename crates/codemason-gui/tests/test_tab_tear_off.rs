@@ -11,14 +11,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_app_core::sessions_sidebar_state;
 use codemason_gui::dock::PaneId;
-use codemason_gui::dock_tabs::MOVE_TO_WINDOW;
+use codemason_gui::dock_tabs::{LET_GO, MOVE_TO_WINDOW};
 use codemason_gui::panel_windows::{WAITING, viewport_id};
-use codemason_gui::panels::diff::pane_focus_id;
+use codemason_gui::panels::diff::{MARK_REVIEWED, pane_focus_id};
 use codemason_gui::shell::PROMPT_LABEL;
+use craft_ui::docking::{Action, Layout, PanelState};
 use egui::accesskit::Role;
-use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, pos2};
+use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, ViewportId, pos2, vec2};
 use egui_kittest::kittest::Queryable;
-use rig::{CTRL, Rig, press, rig};
+use rig::{CTRL, Rig, beside, press, rig, rig_with};
 
 /// The first entry that craft-ui puts in the menu of a tab that can be moved.
 const STOCK_ENTRY: &str = "Float Panel";
@@ -347,4 +348,328 @@ fn the_menu_does_not_dim_the_panel_windows() {
     rig.windows.push(viewport_id(PaneId::Tasks), release);
     rig.press_in(PaneId::Tasks, CTRL, Key::P);
     assert!(rig.app().palette.is_some());
+}
+
+// ------------------------------------------------------------------- the drag
+
+/// Outside the main window, to the left of it.
+const OUTSIDE: Pos2 = pos2(-80.0, 40.0);
+
+/// The primary button in the main window.
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// Draws one frame with all of `events`, then a quiet one.
+fn frame(rig: &mut Rig, events: impl IntoIterator<Item = Event>) {
+    rig.harness.input_mut().events.extend(events);
+    rig.steps(2);
+}
+
+fn tab_at(rig: &Rig, pane: PaneId) -> Pos2 {
+    let title = rig.find_tab(pane).expect("a tab");
+    let tab = rig.harness.get_by_role_and_label(Role::Tab, &title);
+    tab.rect().center()
+}
+
+/// Presses the button at `from` and moves to `to` without letting go.
+fn drag_from(rig: &mut Rig, from: Pos2, to: Pos2) {
+    frame(rig, [Event::PointerMoved(from)]);
+    frame(rig, [button(from, true)]);
+    frame(rig, [Event::PointerMoved(from + vec2(12.0, 6.0))]);
+    frame(rig, [Event::PointerMoved(to)]);
+}
+
+/// Drags the tab of `pane` to `to` without letting go.
+fn drag(rig: &mut Rig, pane: PaneId, to: Pos2) {
+    let from = tab_at(rig, pane);
+    drag_from(rig, from, to);
+}
+
+fn layout(rig: &Rig) -> Layout<PaneId> {
+    rig.harness.state().layout().clone()
+}
+
+fn has_drag_label(rig: &Rig) -> bool {
+    rig.harness.query_by_label(LET_GO).is_some()
+}
+
+#[test]
+fn a_drop_outside_opens_a_window() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        let root = rig.harness.input_mut().viewports.entry(ViewportId::ROOT);
+        let screen = egui::Rect::from_min_size(pos2(500.0, 200.0), vec2(1400.0, 900.0));
+        root.or_default().inner_rect = Some(screen);
+        drag(&mut rig, pane, OUTSIDE);
+        assert!(rig.windows.open().is_empty(), "{pane:?}: not yet let go");
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.steps(3);
+        let id = viewport_id(pane);
+        assert_eq!(rig.windows.open(), [id], "{pane:?}");
+        assert!(!rig.is_docked(pane), "{pane:?}");
+        assert_eq!(rig.windows.position(id), Some(pos2(420.0, 240.0)));
+        assert!(layout(&rig).floating.is_empty(), "{pane:?}");
+        assert!(!has_drag_label(&rig), "{pane:?}");
+
+        // Closing the window puts the tab back, and nothing takes it out again.
+        rig.close_window(pane);
+        rig.steps(5);
+        assert!(rig.windows.open().is_empty(), "{pane:?}");
+        assert!(rig.is_docked(pane), "{pane:?}");
+    }
+}
+
+#[test]
+fn leaving_the_window_opens_one() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        // The release is never seen.
+        drag(&mut rig, pane, pos2(2.0, 40.0));
+        assert!(rig.windows.open().is_empty(), "{pane:?}");
+        frame(&mut rig, [Event::PointerGone]);
+        rig.steps(3);
+        assert_eq!(rig.windows.open(), [viewport_id(pane)], "{pane:?}");
+
+        // The pointer comes back with the button still down for egui.
+        frame(&mut rig, [Event::PointerMoved(pos2(700.0, 300.0))]);
+        frame(&mut rig, [Event::PointerGone]);
+        assert_eq!(rig.windows.open(), [viewport_id(pane)], "{pane:?}");
+    }
+}
+
+#[test]
+fn the_new_window_gets_the_first_click_and_key() {
+    let mut rig = rig();
+    drag(&mut rig, PaneId::Diff, pos2(2.0, 40.0));
+    frame(&mut rig, [Event::PointerGone]);
+    rig.click_in(PaneId::Diff, MARK_REVIEWED);
+    let pane = &rig.app().diff_pane;
+    assert_eq!(pane.reviewed.len(), 1);
+    rig.close_window(PaneId::Diff);
+
+    drag(&mut rig, PaneId::Log, pos2(2.0, 40.0));
+    frame(&mut rig, [Event::PointerGone]);
+    rig.press_in(PaneId::Log, CTRL, Key::P);
+    assert!(rig.app().palette.is_some());
+}
+
+#[test]
+fn a_second_drag_opens_a_second_window() {
+    let mut rig = rig();
+    // The release of the first one is never seen.
+    drag(&mut rig, PaneId::Log, pos2(2.0, 40.0));
+    frame(&mut rig, [Event::PointerGone]);
+    drag(&mut rig, PaneId::Tasks, OUTSIDE);
+    assert_eq!(rig.windows.open(), [viewport_id(PaneId::Log)]);
+    frame(&mut rig, [button(OUTSIDE, false), Event::PointerGone]);
+    let mut open = rig.windows.open();
+    open.sort();
+    let mut wanted = [viewport_id(PaneId::Log), viewport_id(PaneId::Tasks)];
+    wanted.sort();
+    assert_eq!(open, wanted);
+}
+
+#[test]
+fn the_label_shows_only_outside() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        let inside = pos2(700.0, 300.0);
+        drag(&mut rig, pane, inside);
+        assert!(!has_drag_label(&rig), "{pane:?}");
+        let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0));
+        for at in [OUTSIDE, pos2(1500.0, 950.0), pos2(700.0, -30.0)] {
+            frame(&mut rig, [Event::PointerMoved(at)]);
+            rig.steps(1);
+            let label = rig.harness.get_by_label(LET_GO).rect();
+            assert!(window.contains_rect(label), "{pane:?} {at}: {label}");
+        }
+        frame(&mut rig, [Event::PointerMoved(inside)]);
+        assert!(!has_drag_label(&rig), "{pane:?}");
+    }
+
+    // A tab that must stay in the main window.
+    let mut rig = rig();
+    drag(&mut rig, PaneId::Sessions, OUTSIDE);
+    assert!(!has_drag_label(&rig));
+}
+
+#[test]
+fn escape_cancels_the_drag() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        focus_prompt(&mut rig);
+        let is_stopped = run_turn(&mut rig);
+        rig.steps(2);
+        let before = layout(&rig);
+        drag(&mut rig, pane, OUTSIDE);
+        assert!(has_drag_label(&rig), "{pane:?}");
+        frame(&mut rig, [press(Modifiers::NONE, Key::Escape)]);
+        assert!(!has_drag_label(&rig), "{pane:?}");
+        // Still held.
+        let repeat = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut rig, [repeat]);
+        frame(&mut rig, [button(OUTSIDE, false), Event::PointerGone]);
+        rig.steps(3);
+        assert!(rig.windows.open().is_empty(), "{pane:?}");
+        assert_eq!(layout(&rig), before, "{pane:?}");
+        assert!(!is_stopped.load(Ordering::Relaxed), "{pane:?}");
+        rig.type_text("a");
+        assert_eq!(rig.app().session.input, "a", "{pane:?}");
+    }
+}
+
+#[test]
+fn a_dialog_ends_the_drag() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        let before = layout(&rig);
+        drag(&mut rig, pane, OUTSIDE);
+        rig.app_mut().show_shortcuts = true;
+        rig.steps(2);
+        assert!(!has_drag_label(&rig), "{pane:?}");
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.press_with(Modifiers::NONE, Key::Escape);
+        assert!(!rig.app().show_shortcuts);
+        rig.steps(3);
+        assert!(rig.windows.open().is_empty(), "{pane:?}");
+        assert_eq!(layout(&rig), before, "{pane:?}");
+    }
+}
+
+#[test]
+fn a_tab_that_goes_away_ends_the_drag() {
+    let mut rig = rig();
+    drag(&mut rig, PaneId::Diff, OUTSIDE);
+    assert!(has_drag_label(&rig));
+    rig.app_mut().diff_pane.shown = false;
+    rig.steps(2);
+    assert!(!has_drag_label(&rig));
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    rig.app_mut().diff_pane.shown = true;
+    rig.steps(4);
+    assert_eq!(rig.windows.open(), []);
+    assert!(rig.is_docked(PaneId::Diff));
+}
+
+#[test]
+fn a_drop_inside_moves_the_workflow_as_before() {
+    let mut rig = rig();
+    // On the right edge of the transcript.
+    let at = pos2(1030.0, 300.0);
+    drag(&mut rig, PaneId::Workflow, at);
+    frame(&mut rig, [button(at, false)]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), []);
+    assert_eq!(layout(&rig).floating, []);
+    for pane in [PaneId::Messages, PaneId::Workflow] {
+        assert_eq!(rig.state_of(pane), PanelState::Front, "beside each other");
+    }
+}
+
+#[test]
+fn a_fixed_tab_stays_when_dropped_inside() {
+    let mut rig = rig();
+    let targets = [
+        pos2(700.0, 300.0),
+        tab_at(&rig, PaneId::Workflow),
+        tab_at(&rig, PaneId::Tasks),
+        pos2(1390.0, 300.0),
+    ];
+    for to in targets {
+        let before = layout(&rig);
+        drag(&mut rig, PaneId::Log, to);
+        frame(&mut rig, [button(to, false)]);
+        rig.steps(3);
+        assert_eq!(layout(&rig), before, "{to}");
+
+        // A touch loses the pointer with every release.
+        drag(&mut rig, PaneId::Log, to);
+        frame(&mut rig, [button(to, false), Event::PointerGone]);
+        rig.steps(3);
+        assert_eq!(layout(&rig), before, "{to}");
+        assert!(rig.windows.open().is_empty(), "{to}");
+    }
+}
+
+#[test]
+fn the_left_group_cannot_be_dragged() {
+    let mut rig = rig();
+    let before = layout(&rig);
+    // The bar after the last tab, and the band along the top of the tabs.
+    let last = rig.find_tab(PaneId::Memory).expect("a tab");
+    let last = rig.harness.get_by_role_and_label(Role::Tab, &last).rect();
+    let sessions = tab_at(&rig, PaneId::Sessions);
+    for from in [
+        last.right_center() + vec2(4.0, 0.0),
+        pos2(sessions.x, last.top() + 1.0),
+    ] {
+        for to in [pos2(700.0, 300.0), pos2(1390.0, 300.0), OUTSIDE] {
+            drag_from(&mut rig, from, to);
+            frame(&mut rig, [button(to, false)]);
+            rig.steps(3);
+            assert_eq!(layout(&rig), before, "{from} {to}");
+            assert!(rig.windows.open().is_empty(), "{from} {to}");
+        }
+    }
+}
+
+#[test]
+fn a_click_still_selects_a_fixed_tab() {
+    let mut rig = rig();
+    for pane in PaneId::LEFT_TABS {
+        let at = tab_at(&rig, pane);
+        frame(&mut rig, [Event::PointerMoved(at)]);
+        frame(&mut rig, [button(at, true)]);
+        frame(&mut rig, [button(at, false)]);
+        rig.steps(2);
+        assert_eq!(rig.state_of(pane), PanelState::Front, "{pane:?}");
+    }
+}
+
+#[test]
+fn a_fixed_group_has_no_entry_to_move_it() {
+    // The menu of its drag bar opens with the keyboard.
+    let mut rig = rig();
+    let bars = rig.harness.query_all_by_label("Move tab group");
+    let bar = bars.min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    bar.expect("the bar of the left group").focus();
+    rig.steps(2);
+    rig.press_with(Modifiers::NONE, Key::Enter);
+    assert!(has_stock_menu(&rig));
+    assert!(rig.harness.query_by_label("Move Group To").is_none());
+}
+
+#[test]
+fn a_floating_sidebar_stays_fixed() {
+    let mut layout_before = beside();
+    layout_before
+        .apply(Action::MoveGroup {
+            panel: PaneId::Sessions,
+            to: craft_ui::docking::Target::Float {
+                rect: Some([300.0, 200.0, 500.0, 400.0]),
+            },
+        })
+        .expect("float");
+    let mut rig = rig_with(&layout_before);
+    let before = layout(&rig);
+    assert_eq!(before.floating.len(), 1);
+    // By its title bar, and by its corner.
+    for from in [pos2(500.0, 210.0), pos2(799.0, 599.0)] {
+        let to = from + vec2(60.0, 60.0);
+        drag_from(&mut rig, from, to);
+        frame(&mut rig, [button(to, false)]);
+        assert_eq!(layout(&rig), before, "{from}");
+    }
 }

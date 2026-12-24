@@ -1352,6 +1352,8 @@ impl Shell {
         crate::dock_tabs::install(ui.ctx());
         crate::dock_tabs::clear_strip(ui.ctx());
         let raised = self.raised.take();
+        // Under a dialog no tab gets a window.
+        let can_tear_off = !dialogs::replaces_tab_menu(ui.ctx(), &self.app);
         let mut go_to = None;
         let Self {
             app,
@@ -1434,7 +1436,10 @@ impl Shell {
                     | PaneId::Diff => panel_body(ui, app, *pane, palette),
                 }
             });
-        content = content.with_tear_off(&asked);
+        if can_tear_off {
+            content = content.with_tear_off(&asked, palette);
+        }
+        let ctx = ui.ctx().clone();
         let mut area = DockArea::new(crate::dock_tabs::dock_id());
         if let Some(pane) = raised {
             area = area.raise_panel(pane);
@@ -1444,7 +1449,7 @@ impl Shell {
             layout,
             &style,
             title,
-            |pane: &PaneId| pane.permissions(),
+            |pane: &PaneId| crate::dock_tabs::permissions(&ctx, layout, *pane),
             |_| PanelLimits::default(),
             &mut content,
         );
@@ -1474,7 +1479,11 @@ impl Shell {
                         Action::Activate { panel } => Some(panel),
                         _ => None,
                     };
-                    match self.layout.apply(other) {
+                    // The dock draws the fixed tabs as if they could be moved.
+                    match self
+                        .layout
+                        .apply_with_permissions(other, |pane| pane.permissions())
+                    {
                         Ok(_) => self.layout_dirty = true,
                         Err(err) => tracing::debug!(%err, "dock action rejected"),
                     }
@@ -1692,10 +1701,10 @@ impl Shell {
         // Before anything else looks at the keys.
         self.split_at_tab_key(ui.ctx());
         dialogs::workflow_editor::drop_held_keys(ui.ctx(), &self.app);
-        // An Esc that ends a drag on a workflow canvas is that drag's: it must
-        // not also stop the running turn or close something.
-        if !self.windows.contains(PaneId::Workflow) {
-            crate::panels::workflow_canvas::take_escape(ui.ctx());
+        // An Esc that ends a drag on a workflow canvas or of a tab is that
+        // drag's: it must not also stop the running turn or close something.
+        if crate::panels::workflow_canvas::take_escape(ui.ctx()) {
+            crate::dock_tabs::end_drag(ui.ctx());
         }
         // The Diff pane's own keys, while it holds the keyboard focus, before
         // the prompt or the App can take them.
