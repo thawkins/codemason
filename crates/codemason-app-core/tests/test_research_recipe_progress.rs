@@ -8,7 +8,7 @@ use codemason_agent::event::Event;
 use codemason_app_core::app::App;
 use codemason_app_core::research_progress::{
     PROGRESS_SENTINEL, RecipeProgress, ResearchProgress, SessionPhase, StepStatus,
-    decode_progress_event, encode_cluster_progress_event, encode_progress_event,
+    decode_progress_event, encode_cluster_progress_event, encode_progress_event, plain_note,
 };
 use codemason_research::recipe::compare::{PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE};
 use codemason_research::run_config::Depth;
@@ -391,6 +391,69 @@ fn test_notes_of_the_run_are_kept_as_plain_sentences() {
     assert!(progress.notes[2].chars().count() <= 600);
     progress.apply(stages(&["One"]), Instant::now());
     assert_eq!(progress.notes, [""; 0]);
+}
+
+/// The engine writes names for the cells of a table.
+#[test]
+fn test_names_have_no_escapes_on_the_card() {
+    let name = "Example \\| Estate";
+    let note = RecipeEvent::Note {
+        text: format!("{name} was left out."),
+    };
+    let row = RecipeEvent::Row {
+        id: "option-0".to_string(),
+        label: name.to_string(),
+        state: StageState::Running,
+        note: String::new(),
+        pages: 0,
+        done: 0,
+        total: 0,
+    };
+    let now = RecipeEvent::Now {
+        text: format!("reading about {name}"),
+        waiting: false,
+    };
+    let done = RecipeEvent::Result {
+        headline: format!("Best: {name}, 8.1 of 10"),
+        open: None,
+    };
+    let progress = after([stages(&["One"]), note, row, now, done]);
+    assert_eq!(progress.rows[0].label, "Example | Estate");
+    assert_eq!(progress.notes, ["Example | Estate was left out."]);
+    assert_eq!(progress.now, "reading about Example | Estate");
+    let best = "Best: Example | Estate, 8.1 of 10";
+    assert_eq!(progress.headline.as_deref(), Some(best));
+}
+
+/// Characters that turn a text round or carry a hidden one.
+#[test]
+fn test_a_note_hides_nothing() {
+    let hidden = "a\u{61c}b\u{e0001}\u{e0041}\u{e007f}c";
+    assert_eq!(plain_note(hidden), "abc");
+}
+
+/// An error can be as large as a page, and is no page.
+#[test]
+fn test_a_large_error_is_cleaned_at_once() {
+    let text = format!("{}>", "<".repeat(1_000_000));
+    let begun = Instant::now();
+    assert!(plain_note(&text).starts_with("<<<"));
+    assert!(plain_note(&"<a".repeat(500_000)).starts_with("<a<a"));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+}
+
+/// The error of a failed run is made plain once, when the run ends.
+#[test]
+fn test_a_failed_run_has_its_error_in_plain_words() {
+    let mut run = ResearchProgress::new("suvs", "small SUVs");
+    let error = "suvs failed: <b>503</b> the server\u{202e} is busy";
+    run.apply(SessionPhase::Finalize, StepStatus::Error, error);
+    run.fail();
+    assert_eq!(run.failure.as_deref(), Some("503 the server is busy"));
+    let mut stopped = ResearchProgress::new("suvs", "small SUVs");
+    stopped.apply(SessionPhase::Finalize, StepStatus::Skipped, "cancelled");
+    stopped.fail();
+    assert_eq!(stopped.failure, None);
 }
 
 /// The log keeps the lines of a detail and nothing that hides in them.

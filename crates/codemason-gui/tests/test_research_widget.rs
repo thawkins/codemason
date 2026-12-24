@@ -842,8 +842,8 @@ fn test_card_shows_step_rows_and_tallies() {
     // The nought is left out.
     assert!(says(
         &harness,
-        "38 pages read - 2 failed - 3 not allowed by the site - 1 with site rules not readable - \
-         13 cells filled - 1 conflict"
+        "38 pages read - 2 pages failed - 3 not allowed by the site - 1 page not read, its \
+         site's rules could not be checked - 13 values found - 1 conflict"
     ));
     assert!(says(&harness, "Now: reading cars.example"));
     let rail = harness.get_by_label_contains("step 4 of 7 - Research");
@@ -869,7 +869,7 @@ fn test_every_type_has_its_name_and_steps() {
     // A page that its site closed is counted once.
     assert!(says(
         &report,
-        "24 pages read - 1 failed - 2 not allowed by the site"
+        "24 pages read - 1 page failed - 2 not allowed by the site"
     ));
 }
 
@@ -1019,7 +1019,10 @@ fn test_twelve_rows_fit_the_smallest_window() {
         assert!(rect.top() >= bottom, "{at}: {rect:?} from {bottom}");
         bottom = rect.bottom();
     }
-    assert!(says_part(&harness, "failed, the model did not answer: 503"));
+    assert!(says_part(
+        &harness,
+        "5 Hybrid Touring: failed, its searches failed"
+    ));
     // What the run does now is in the window with them.
     let now = harness.get_by_label("Now: reading example.com").rect();
     assert!(pane.contains_rect(now), "{now:?}");
@@ -1036,6 +1039,29 @@ fn test_a_stopped_run_reads_stopped() {
     assert!(!says(&harness, CANCELLED_WORD) && !says(&harness, FAILED_WORD_ON_BADGE));
     assert!(says(&harness, "Stopped at step 4 of 7: Research"));
     assert!(!says(&harness, STOP_LABEL) && !says(&harness, CONTINUE_LABEL));
+    let rail = harness.get_by_label_contains("step 4 of 7 - Research");
+    let rail = rail.accesskit_node().label().unwrap_or_default();
+    assert!(
+        rail.contains("Research stopped, Fill gaps to come"),
+        "{rail}"
+    );
+    // What to do next: `create` is refused now that there is an item.
+    assert!(says(
+        &harness,
+        "To run it again, type /research update small-suvs-uk"
+    ));
+    let tracker = card(runs::stopped(runs::tracker()));
+    assert!(says(
+        &tracker,
+        "To run it again, type /research update ai-models"
+    ));
+    // The item is still a report, which update alone would run.
+    let line = "/research update rust --type track --property Price";
+    let mut converted = runs::begun(ResearchKind::Track, "rust", "rust").with_invocation(line);
+    runs::reach(&mut converted, 1);
+    let converted = card(runs::stopped(converted));
+    assert!(says(&converted, &format!("To run it again, type {line}")));
+    assert!(!says_part(&card(runs::stopped(runs::report())), "again"));
     // A report picks up where it stopped.
     let mut harness = card(runs::stopped(runs::report()));
     harness.get_by_label(CONTINUE_LABEL).click();

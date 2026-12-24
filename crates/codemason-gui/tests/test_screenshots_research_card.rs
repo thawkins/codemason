@@ -15,7 +15,6 @@ use codemason_app_core::app::research_review_edit::{RecipePlan, ResearchKind};
 use codemason_app_core::research_progress::ResearchProgress;
 use codemason_gui::panels::research_widget::run_ui_at;
 use codemason_gui::panels::status_bar::status_bar_ui;
-use codemason_research::recipe::{RecipeEvent, StageState};
 
 use crate::screenshots::{NORMAL, SMALLEST, Theme, picture};
 
@@ -102,7 +101,7 @@ fn test_picture_card_waiting_for_the_check() {
 fn test_picture_card_question() {
     let mut run = runs::begun(ResearchKind::Report, "rust", "rust");
     runs::reach(&mut run, 0);
-    run.apply_recipe(RecipeEvent::stage(0, StageState::Failed, "a question"));
+    runs::ask(&mut run, "Which part of rust?");
     pictures("report-question", &run, (12, 10), false);
 }
 
@@ -114,22 +113,50 @@ fn test_picture_card_tracker_and_report_running() {
 
 #[test]
 fn test_picture_card_finished() {
-    let best = "Best: Ford Puma, 8.1 of 10. Next: Kia Niro, 7.8";
-    let file = Some("RESEARCH-2026-12-24.md");
-    let run = runs::finished(runs::comparison(), best, file);
-    pictures("comparison-finished", &run, (400, 1), false);
+    pictures(
+        "comparison-finished",
+        &runs::finished_comparison(),
+        (400, 1),
+        false,
+    );
     let news = "4 added, 2 changed, 1 removed, 3 not confirmed";
     let run = runs::finished(runs::tracker(), news, Some("UPDATE-2026-12-24.md"));
     pictures("tracker-finished", &run, (300, 1), false);
-    let mut run = runs::report();
-    run.finish(145, 6, 1, 12);
-    pictures("report-finished", &run, (500, 1), false);
+    pictures(
+        "report-finished",
+        &runs::finished_report(20, 145),
+        (500, 1),
+        false,
+    );
+}
+
+/// A comparison that starts from its saved list, which held too many.
+#[test]
+fn test_picture_card_skipped_steps_and_a_cut_list() {
+    let topic = "compare the small SUVs on the market in the UK";
+    let mut run = runs::begun(ResearchKind::Compare, "small-suvs-uk", topic);
+    for step in 0..3 {
+        runs::skip(&mut run, step, "the saved list is used");
+    }
+    runs::reach_from(&mut run, 3, 3);
+    runs::now_doing(&mut run, "reading cars.example", false);
+    pictures("comparison-skipped", &run, (20, 1), false);
+    runs::note(
+        &mut run,
+        "A comparison holds 12 alternatives, so these were left out: Example Motors Estate, \
+         Example Motors Coupe, Example Motors City.",
+    );
+    pictures("comparison-cut", &run, (24, 1), false);
 }
 
 #[test]
 fn test_picture_card_stopped_and_failed() {
     let run = runs::stopped(runs::comparison());
     pictures("comparison-stopped", &run, (200, 1), false);
+    let run = runs::stopped(runs::report());
+    pictures("report-stopped", &run, (90, 1), false);
+    let run = runs::stopped(runs::tracker());
+    pictures("tracker-stopped", &run, (90, 1), false);
     let why = "No page names an alternative to compare. Name some in the topic.";
     let run = runs::failed(runs::comparison(), why);
     pictures("comparison-failed", &run, (200, 1), false);

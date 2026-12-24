@@ -4963,8 +4963,11 @@ the summary are made one short plain line in `RecipeProgress::apply`. The summar
 the engine's: `recipe::compare::summary_line` and `recipe::report::summary_line`. A
 finished card has
 `headline` and the buttons of its type (**Open comparison** and **Open newsletter**
-open the file in `RecipeProgress::open`, **Schedule** the List's schedule form); a
-stopped one reads **Stopped**, and only a report has Continue. A live card asks for a
+open the file in `RecipeProgress::open`, **Schedule** the List's schedule form, and
+all of them use `ResearchProgress::research_root`, so **Schedule** is refused for a run
+of another project); a stopped one reads **Stopped** (`StepState::Stopped` on the
+rail), and only a report has Continue: the others say which command runs them again. A
+failed one shows `ResearchProgress::failure`. A live card asks for a
 frame a second, an ended one for none. The rest of this section is about runs
 without stages.
 

@@ -43,6 +43,7 @@ pub use discover::{
 };
 pub use files::{comparison_path, load_comparison, newest_comparison};
 pub use render::{render_cloaked_report, render_report};
+pub use research::CELLS_FILLED;
 pub use run::COMPARE_STAGES;
 pub use score::{
     BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Reason, Verdict, cell_support,

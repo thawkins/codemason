@@ -101,7 +101,9 @@ impl ResearchStep {
 
 /// The names under which the engine counts pages, for a card that words them.
 pub mod tally {
-    pub use codemason_research::recipe::compare::{PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE};
+    pub use codemason_research::recipe::compare::{
+        CELLS_FILLED, PAGES_FAILED, PAGES_READ, PAGES_REFUSED, RULES_UNREADABLE,
+    };
 }
 
 /// The stage in which a report searches the web, one of `REPORT_STAGES`.
@@ -376,9 +378,11 @@ const MAX_NOTE: usize = 200;
 const MAX_LIST_NOTE: usize = 600;
 
 /// `text` on one line of at most `most` characters, without escape sequences
-/// and hidden characters.
+/// and hidden characters. A name in it has its `|` back, which the engine keeps
+/// as `\|` for the cells of a table.
 fn plain_line(text: &str, most: usize) -> String {
-    truncate_chars(&plain_text(&sanitize_for_display(text)), most)
+    let text = sanitize_for_display(text).replace("\\|", "|");
+    truncate_chars(&plain_text(&text), most)
 }
 
 /// `text` with its lines, without escape sequences and hidden characters.
@@ -390,18 +394,19 @@ fn plain_lines(text: &str) -> String {
         .join("\n")
 }
 
-/// A stage's or row's note as one short line without escape sequences and
-/// hidden characters, and without the tags of a page that
-/// a server sent as its error.
+/// A stage's or row's note, or a run's error, as one short line. It has no
+/// escape sequences and hidden characters, and none of the tags of a page that a
+/// server sent as its error.
 ///
 /// # Arguments
-/// * `text` - the note, or a run's error.
+/// * `text` - the note or the error.
 #[must_use]
 pub fn plain_note(text: &str) -> String {
     plain_line(&without_tags(text), MAX_NOTE)
 }
 
-/// `text` with a space for each of its tags.
+/// `text` with a space for each of its tags, in one pass: an error can be a
+/// whole page.
 fn without_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -409,19 +414,18 @@ fn without_tags(text: &str) -> String {
         let (before, tag) = rest.split_at(at);
         out.push_str(before);
         let opens = |c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!');
-        let end = tag
-            .find('>')
-            .filter(|_| tag.chars().nth(1).is_some_and(opens));
-        match end {
-            Some(end) => {
-                out.push(' ');
-                rest = &tag[end + 1..];
-            }
-            None => {
-                out.push('<');
-                rest = &tag[1..];
-            }
+        if !tag[1..].starts_with(opens) {
+            out.push('<');
+            rest = &tag[1..];
+            continue;
         }
+        let Some(end) = tag.find('>') else {
+            // No tag ends after this.
+            rest = tag;
+            break;
+        };
+        out.push(' ');
+        rest = &tag[end + 1..];
     }
     out.push_str(rest);
     out
@@ -556,6 +560,9 @@ pub struct ResearchProgress {
     /// runs that item again. `None` for a run that found the item there or made
     /// none, and for one that has not failed.
     pub made_item: Option<chrono::DateTime<chrono::Utc>>,
+    /// The error that the run ended with, as one short plain line without the
+    /// run's own name. The last step has the whole text.
+    pub failure: Option<String>,
 }
 
 impl ResearchProgress {
@@ -595,6 +602,7 @@ impl ResearchProgress {
             recipe: None,
             kind: ResearchKind::Report,
             made_item: None,
+            failure: None,
         }
     }
 
@@ -924,6 +932,13 @@ impl ResearchProgress {
     /// this it would stay "running" and keep any web-phase countdown alive.
     pub fn fail(&mut self) {
         self.done = true;
+        let last = self.steps.last();
+        self.failure = last
+            .filter(|step| step.status == StepStatus::Error)
+            .map(|step| {
+                let own = format!("{} failed: ", self.name);
+                plain_note(step.detail.strip_prefix(&own).unwrap_or(&step.detail))
+            });
         self.clear_web_deadline();
         if let Some(recipe) = self.recipe.as_mut() {
             recipe.end(true);

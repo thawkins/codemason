@@ -1678,7 +1678,8 @@ pub struct ResearchListScan {
 /// # Arguments
 ///
 /// * `dir` - the item's directory.
-pub(super) fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+#[must_use]
+pub fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let names: Vec<String> = std::fs::read_dir(dir)
         .ok()?
         .flatten()

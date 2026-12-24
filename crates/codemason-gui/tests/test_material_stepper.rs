@@ -158,6 +158,38 @@ fn test_material_stage_rail_names_every_state() {
     );
 }
 
+/// A step that was stopped is not one that never started: it has a word, a
+/// colour and a place on a narrow rail of its own.
+#[test]
+fn test_material_stage_rail_shows_where_a_run_stopped() {
+    let steps = [
+        Step::new("Understand", StepState::Done),
+        Step::new("Research", StepState::Stopped),
+        Step::new("Write", StepState::Pending),
+    ];
+    assert_eq!(
+        accessible_label(&steps, "Steps"),
+        "Steps: step 2 of 3 - Research"
+    );
+    let palette = support_material::palette();
+    let ink = |state| node_colour(state, &palette);
+    assert_ne!(ink(StepState::Stopped), ink(StepState::Pending));
+    assert_ne!(ink(StepState::Stopped), ink(StepState::Failed));
+    assert_ne!(
+        label_colour(StepState::Stopped, &palette),
+        label_colour(StepState::Pending, &palette)
+    );
+    let harness = support_material::builder()
+        .with_size(egui::vec2(700.0, 80.0))
+        .build_ui(move |ui| {
+            stage_rail(ui, &palette, &steps, "Steps");
+        });
+    harness.get_by_role_and_label(
+        Role::ProgressIndicator,
+        "Steps: step 2 of 3 - Research. Understand done, Research stopped, Write to come",
+    );
+}
+
 /// A wide rail names each stage on one line, a narrower one on two, and one with
 /// no room for that names the stage under way alone.
 #[test]

@@ -20,8 +20,7 @@ use std::time::{Duration, Instant};
 
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::research_progress::{
-    Depth, RecipeProgress, ResearchKind, ResearchProgress, RowView, StageState, StageView,
-    plain_note, tally,
+    Depth, RecipeProgress, ResearchKind, ResearchProgress, RowView, StageState, StageView, tally,
 };
 use egui::{Align, Color32, Layout, RichText, Role, Sense, WidgetInfo};
 
@@ -71,6 +70,9 @@ const NEWSLETTER_PREFIX: &str = "UPDATE-";
 
 /// Height of a row, in points: twelve fit the smallest window with the rest.
 const ROW_HEIGHT: f32 = 16.0;
+
+/// Diameter of a row's sign, in points: clear of those above and below it.
+const ROW_SIGN: f32 = 11.0;
 
 /// Room for a row's state, its pages and its count, in points.
 const STATE_ROOM: f32 = 108.0;
@@ -269,7 +271,7 @@ fn tally_line(progress: &ResearchProgress, recipe: &RecipeProgress) -> String {
                 .sum();
             for (label, count) in [
                 (tally::PAGES_READ, progress.fetched_count),
-                ("failed", progress.failed_count),
+                (tally::PAGES_FAILED, progress.failed_count),
                 ("left out", progress.excluded_live.saturating_sub(closed)),
             ] {
                 parts.extend((count > 0).then(|| tally_text(label, count)));
@@ -281,19 +283,21 @@ fn tally_line(progress: &ResearchProgress, recipe: &RecipeProgress) -> String {
     parts.join(" - ")
 }
 
-/// One total: `1 page read`, `2 failed`.
+/// One total in the reader's words: `1 page read`, `2 pages failed`.
 fn tally_text(label: &str, count: usize) -> String {
-    if label == tally::RULES_UNREADABLE {
-        return format!("{count} with {label}");
-    }
-    let one = match label {
-        tally::PAGES_READ => "page read",
-        "cells filled" => "cell filled",
-        "conflicts" => "conflict",
-        "items found" => "item found",
-        other => other,
+    let (one, many) = match label {
+        tally::PAGES_READ => ("page read", label),
+        tally::PAGES_FAILED => ("page failed", "pages failed"),
+        tally::RULES_UNREADABLE => (
+            "page not read, its site's rules could not be checked",
+            "pages not read, their sites' rules could not be checked",
+        ),
+        tally::CELLS_FILLED => ("value found", "values found"),
+        "conflicts" => ("conflict", label),
+        "items found" => ("item found", label),
+        _ => (label, label),
     };
-    format!("{count} {}", if count == 1 { one } else { label })
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// What a row says, as its accessible name: `Ford Puma: done, 6 pages, 8 of 8`.
@@ -535,7 +539,7 @@ fn header(
 /// The sign of `state` in a square of its own.
 fn sign(ui: &mut egui::Ui, palette: &Palette, state: StepState) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(MARKER), Sense::hover());
-    paint_sign(ui.painter(), palette, state, rect.center());
+    paint_sign(ui.painter(), palette, state, rect.center(), SIGN_NODE);
 }
 
 /// The rail of the run's stages.
@@ -547,13 +551,17 @@ fn rail(ui: &mut egui::Ui, palette: &Palette, recipe: &RecipeProgress, standing:
             let state = match (step_state(stage.state), standing) {
                 // It asked, or was stopped: nothing went wrong.
                 (StepState::Failed, Standing::Answer | Standing::Ending) => StepState::Current,
-                (StepState::Failed, Standing::Stopped) => StepState::Pending,
+                (StepState::Failed, Standing::Stopped) => StepState::Stopped,
                 (state, _) => state,
             };
             // The reason of a failure has a place of its own on the card.
             let note = match state {
                 StepState::Skipped => stage.note.as_str(),
-                StepState::Done | StepState::Current | StepState::Pending | StepState::Failed => "",
+                StepState::Done
+                | StepState::Current
+                | StepState::Pending
+                | StepState::Stopped
+                | StepState::Failed => "",
             };
             Step::new(&stage.label, state).with_note(note)
         })
@@ -667,7 +675,7 @@ fn draw_row(ui: &mut egui::Ui, palette: &Palette, row: &RowView) {
         column
     };
     let node = column(SIGN_NODE).center();
-    paint_sign(ui.painter(), palette, step_state(row.state), node);
+    paint_sign(ui.painter(), palette, step_state(row.state), node, ROW_SIGN);
     let rest = space::SM.mul_add(4.0, STATE_ROOM + PAGES_ROOM + COUNT_ROOM);
     let free = (rect.width() - SIGN_NODE - space::SM - rest).max(0.0);
     let name = (free * 0.6).clamp(0.0, NAME_MAX);
@@ -689,6 +697,19 @@ fn draw_row(ui: &mut egui::Ui, palette: &Palette, row: &RowView) {
         }
     }
     plain_tooltip(response, palette, &text);
+}
+
+/// The command that runs the item of a stopped run again. A `create` has made its
+/// item by the time it can be stopped and is refused from then on; any other
+/// command is given again as it was, because an item that was to become a tracker
+/// is still a report.
+fn again(progress: &ResearchProgress) -> Option<String> {
+    let line = progress.invocation.as_deref()?.trim();
+    Some(if line.starts_with("/research create ") {
+        format!("/research update {}", progress.name)
+    } else {
+        line.to_string()
+    })
 }
 
 /// What an ended run offers next, with the error of a failed one.
@@ -727,6 +748,10 @@ fn buttons(
         Standing::Stopped => {
             if can_continue(progress) {
                 offers.push((CONTINUE_LABEL, CardAction::Continue));
+            } else if let Some(command) = again(progress) {
+                let ink = rgb(palette.m3.on_surface_variant);
+                let text = format!("To run it again, type {command}");
+                paragraph(ui, &text, text_size::SMALL, ink);
             }
         }
         Standing::Failed => {
@@ -737,11 +762,9 @@ fn buttons(
             if can_continue(progress) {
                 offers.push((CONTINUE_LABEL, CardAction::Continue));
             }
-            // The run's own report names the run, which the card does already.
-            let own = format!("{} failed: ", progress.name);
-            let reason = plain_note(whole.strip_prefix(&own).unwrap_or(&whole));
             offers.push((COPY_ERROR_LABEL, CardAction::CopyError(whole)));
-            return error_banner(ui, palette, &reason, |ui| offer(ui, palette, offers)).inner;
+            let reason = progress.failure.as_deref().unwrap_or(FAILED_WORD);
+            return error_banner(ui, palette, reason, |ui| offer(ui, palette, offers)).inner;
         }
     }
     if offers.is_empty() {

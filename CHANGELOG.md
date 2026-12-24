@@ -53,7 +53,8 @@
   all totals. After 20 seconds without news it says what the run waits for. Bars show
   finished work only. A row that fails says why while the run goes on. The card says why
   steps were skipped and which alternatives a list was too long for. A finished card
-  says what was found and has the buttons for its type, a stopped one reads "Stopped",
+  says what was found and has the buttons for its type, a stopped one reads "Stopped"
+  and how to run it again,
   and one with an open question says that it waits for your answer. **Retry** runs the item
   of a failed run again, with the same options and, for a comparison, the list that was
   agreed. The status bar shows "Research: 4 of 7", or "Research: waiting for your check",
@@ -93,8 +94,8 @@
   A `Crawl-delay` of up to 10 seconds is kept, and a longer one means one page of that
   site. No site has to have these files: a missing one (404 or 410) restricts nothing.
   Any other failure to read one, such as 403, 429, 5xx or a timeout, leaves the site out
-  of the run. The card counts the pages "not allowed by the site" and those with "site
-  rules not readable", `CORPA-<date>.md` lists both with the file, and the report names
+  of the run. The card counts the pages "not allowed by the site" and those not read
+  because their sites' rules could not be checked, `CORPA-<date>.md` lists both with the file, and the report names
   those given with `--from-url`. There is no option to
   turn this off. `mf_fetch` and `mf_crawl` work as before when the agent calls them.
 - Research reads PDF, Word (`.docx`), PowerPoint (`.pptx`) and Markdown files from the

@@ -198,6 +198,8 @@ struct ResearchCardClick {
     invocation: Option<String>,
     /// The file that the finished run names as its result, in the run's folder.
     open: Option<std::path::PathBuf>,
+    /// The run's folder.
+    folder: Option<std::path::PathBuf>,
     /// The button pressed.
     action: research_widget::CardAction,
 }
@@ -2344,11 +2346,15 @@ fn draw_blocks(
                         if let Some(action) =
                             research_widget::run_ui(ui, palette, progress, review, markdown, root)
                         {
+                            // The run's own, whatever the project is by now.
+                            let folder = progress.research_root.as_ref();
+                            let folder = folder.map(|root| root.join(name));
                             actions.push(BlockAction::Research(ResearchCardClick {
                                 name: name.clone(),
                                 topic: progress.topic.clone(),
                                 invocation: progress.invocation.clone(),
-                                open: result_file(progress),
+                                open: folder.as_deref().and_then(|f| result_file(progress, f)),
+                                folder,
                                 action,
                             }));
                         }
@@ -2376,14 +2382,20 @@ fn draw_blocks(
     }
 }
 
-/// The file that a finished run names as its result, in the folder that the run
-/// wrote to.
+/// The file that a finished run names as its result, or else the newest report,
+/// in the item's `folder`.
 fn result_file(
     progress: &codemason_app_core::research_progress::ResearchProgress,
+    folder: &std::path::Path,
 ) -> Option<std::path::PathBuf> {
-    let file = progress.recipe.as_ref()?.open.as_ref()?;
-    let root = progress.research_root.as_ref()?;
-    Some(root.join(&progress.name).join(file))
+    let named = progress
+        .recipe
+        .as_ref()
+        .and_then(|recipe| recipe.open.as_ref());
+    match named {
+        Some(file) => Some(folder.join(file)),
+        None => codemason_app_core::app::research_menu::report_path(folder),
+    }
 }
 
 /// Carry out a button pressed on a research run's card (R-20, R-31).
@@ -2398,18 +2410,27 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         topic,
         invocation,
         open,
+        folder,
         action,
     } = click;
+    let here = app.cwd_path.join("research").join(&name);
     match action {
         CardAction::Stop => {
             app.request_research_cancel(&name);
         }
         CardAction::ReviewList => crate::dialogs::research_review::open(ctx, &name),
-        CardAction::OpenReport => app.research_open_from_menu(&name),
-        CardAction::OpenComparison | CardAction::OpenNewsletter => match open {
-            Some(path) => app.research_open_deck_from_menu(&name, &path),
-            None => app.research_open_from_menu(&name),
-        },
+        CardAction::OpenReport | CardAction::OpenComparison | CardAction::OpenNewsletter => {
+            match open {
+                Some(path) => app.research_open_deck_from_menu(&name, &path),
+                None => app.research_open_from_menu(&name),
+            }
+        }
+        // A schedule runs in the window's project, and the form reads its items.
+        CardAction::Schedule if folder.as_ref().is_some_and(|folder| *folder != here) => {
+            app.status = format!(
+                "research: '{name}' belongs to another project; open that project to schedule it"
+            );
+        }
         CardAction::Schedule => crate::dialogs::research_list::open_schedule(ctx, app, &name),
         CardAction::BuildDeck => {
             app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
@@ -2421,7 +2442,7 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         }
         CardAction::Continue => app.research_continue_from_menu(&name, None),
         CardAction::OpenFolder => {
-            let folder = app.cwd_path.join("research").join(&name);
+            let folder = folder.unwrap_or(here);
             ctx.open_url(egui::OpenUrl::new_tab(format!(
                 "file://{}",
                 folder.display()

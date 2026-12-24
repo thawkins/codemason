@@ -27,7 +27,7 @@ use crate::recipe::web::{Pass, WebLog, page_label, query};
 use crate::source::{Source, canonical_url};
 
 /// The [`RecipeEvent::Tally`] label of filled cells.
-const CELLS_FILLED: &str = "cells filled";
+pub const CELLS_FILLED: &str = "cells filled";
 /// The [`RecipeEvent::Tally`] label of cells whose pages disagree.
 const CONFLICTS: &str = "conflicts";
 

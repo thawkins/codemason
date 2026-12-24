@@ -248,12 +248,7 @@ pub fn twelve() -> ResearchProgress {
         let name = format!("Example Motors Family Estate {} Hybrid Touring", at + 1);
         let (state, note, counts) = match at {
             0..4 => (Done, "", (12, 8)),
-            4 => (
-                Failed,
-                "the model did not answer: 503 Service Unavailable, the server is too busy to \
-                 take the request, try again in a few minutes",
-                (3, 0),
-            ),
+            4 => (Failed, "its searches failed", (3, 0)),
             5..8 => (Running, "waiting to be read", (10, 3)),
             _ => (Waiting, "", (0, 0)),
         };

@@ -1566,7 +1566,7 @@ Step 4 of 7: researching 5 alternatives                          3m 12s
   Nissan Juke    reading     4 pages   [#####   ] 5 of 8
   Seat Arona     failed, its searches failed
   MG ZS          waiting
-38 pages read - 2 failed - 3 not allowed by the site - 1 conflict
+38 pages read - 2 pages failed - 3 not allowed by the site - 1 conflict
 Now: reading cars.example
 > 41 log lines
 ```
@@ -1597,12 +1597,17 @@ whose best alternatives have the same score names them all, and one that found t
 little says that it has no recommendation.
 
 The first run of a tracker writes no newsletter, so its card has **Open report**.
-A stopped card reads **Stopped** and names the step it stopped at. A failed card
+A stopped card reads **Stopped** and names the step it stopped at. For a comparison
+or tracker it also gives the command that runs it again. A failed card
 gives the reason, with **Retry**, which runs the same command again, and **Copy
 error**. When the failed run had made its item, Retry runs that item again and
 deletes nothing; a comparison starts from the list that was agreed. If the run was
 refused because the name was taken, Retry is refused too. Only a report has
 **Continue**.
+
+The buttons work on the folder that the run wrote to, also when the window has moved
+to another project. **Schedule** is refused there, because a schedule runs in the
+window's project.
 
 The status bar shows the same step, `Research: 4 of 7`, with the number of runs
 when there are several. A run that waits for you comes first, `Research: waiting
@@ -1781,7 +1786,7 @@ open-access copies, and each address that a redirect leads to.
   these rules do not cover them.
 
 The card counts the pages "not allowed by the site" and, apart from them, those
-with "site rules not readable". `CORPA-<date>.md` lists each with the file. A
+"not read, their sites' rules could not be checked". `CORPA-<date>.md` lists each with the file. A
 page you named with `--from-url` is named in the report as well. In a tracker,
 an item whose page was not read for either reason is "not confirmed", never
 "removed".
@@ -2295,7 +2300,7 @@ Web search engine keys are top-level in `codemason.json`:
 | OA recovery not working | Not enabled or `contact_email` missing | Pass `--oa-enable`, or set `research.open_access_recovery: true` (plus `contact_email`) in `codemason.json` |
 | A PDF, Word or PowerPoint file was skipped | It is in the old `.doc` or `.ppt` format, has a password, is damaged or too large, or has no text (a scan) | The progress log gives the reason. Save a copy as `.pdf`, `.docx` or text, and pass a PDF or text file with `--from-file` |
 | "Pages built by JavaScript were not read" | No Google Chrome, Chromium or Microsoft Edge was found on `PATH` (or in `/Applications` on macOS), or the one that was found does not start. The note gives the reason | Install Google Chrome or Microsoft Edge and run the research again. A Chromium snap may not work. See section 13B |
-| Pages "not allowed by the site", or "site rules not readable" | `robots.txt` or `agents.txt` closes them, or one of the two could not be read | See `CORPA-<date>.md` for the file. Save the page yourself and pass it with `--from-file` if you may use it |
+| Pages "not allowed by the site", or "not read, their sites' rules could not be checked" | `robots.txt` or `agents.txt` closes them, or one of the two could not be read | See `CORPA-<date>.md` for the file. Save the page yourself and pass it with `--from-file` if you may use it |
 | Sources not reused on re-run | Vault threshold not met | The vault needs 3/8/15 sources (light/full/dissertation) before skipping web search |
 
 ---

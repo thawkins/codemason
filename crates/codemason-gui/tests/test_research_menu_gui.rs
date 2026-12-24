@@ -2482,3 +2482,61 @@ fn test_research_card_schedule_opens_the_schedule_form() {
     let row = storage.get_cron_event("research-topic-a").expect("read");
     assert_eq!(row.expect("a schedule").schedule_raw, "every 7d");
 }
+
+/// The report and the folder are those of the run too, and a schedule, which
+/// runs in the window's project, is not made for an item that is elsewhere.
+#[test]
+fn test_research_card_stays_in_the_folder_of_its_run() {
+    use codemason_gui::panels::research_widget::{
+        OPEN_FOLDER_LABEL, OPEN_REPORT_LABEL, SCHEDULE_LABEL,
+    };
+    let scratch = Scratch::new("card-folder");
+    let elsewhere = Scratch::new("card-folder-elsewhere");
+    scratch.item("topic-a", "Topic A");
+    // The window's project has an item of the same name.
+    elsewhere.item("topic-a", "Another topic");
+    let folder = scratch.dir.dir().join("research/topic-a");
+    let file = folder.join("RESEARCH-2026-12-24.md");
+    std::fs::write(&file, "---\nname: topic-a\n---\n# Of the run\n").expect("report");
+    let (runtime, mut harness) = rig(elsewhere.dir.dir());
+    finished_tracker(&runtime, &mut harness, scratch.dir.dir());
+
+    harness.get_by_label(OPEN_FOLDER_LABEL).click();
+    let mut opened = Vec::new();
+    for _ in 0..3 {
+        harness.step();
+        let commands = &harness.output().platform_output.commands;
+        opened.extend(commands.iter().filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        }));
+    }
+    assert_eq!(opened, [format!("file://{}", folder.display())]);
+
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Weekly").is_none(), "no form");
+    let status = harness.state().app().status.clone();
+    assert!(status.contains("another project"), "{status}");
+
+    // The first run of a tracker, which has the report to open. A card without
+    // the name of its file opens the newest one of its folder.
+    for open in [Some("RESEARCH-2026-12-24.md".to_string()), None] {
+        let app = harness.state_mut().app_mut();
+        let run = app.research_progress.iter_mut();
+        let run = run.into_iter().find(|run| run.name == "topic-a");
+        let recipe = run.and_then(|run| run.recipe.as_mut());
+        recipe.expect("its stages").open = open;
+        harness.run_steps(3);
+        let mut bus = harness.state().app().event_bus.subscribe();
+        harness.get_by_label(OPEN_REPORT_LABEL).click();
+        harness.run_steps(3);
+        let event = wait_for(&mut bus, |event| {
+            matches!(event, Event::OpenResearchView { .. })
+        });
+        let Event::OpenResearchView { path, .. } = event else {
+            unreachable!("the waiter matched an open-research-view event");
+        };
+        assert_eq!(path, file);
+    }
+}
