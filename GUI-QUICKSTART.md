@@ -1541,7 +1541,9 @@ What is different in such a window:
 - The tab's shortcut (`Alt+2`, `Alt+L` and so on) brings the window to the front. On
   Wayland the desktop may only mark the window as wanting attention.
 - What you type there never goes into the prompt. Shortcuts such as `Ctrl+P` still
-  work.
+  work, except while a question (such as a permission request) or a right-click menu is
+  open in the main window, while the conversation is being compacted, or while your prompt
+  is open in an external editor.
 - Dialogs open in the main window, which comes to the front. Until you have answered,
   the other windows are dimmed and say `Waiting for an answer in the main window`. A
   permission request does not dim them, and no key you press there answers it.

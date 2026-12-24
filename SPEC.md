@@ -3526,8 +3526,10 @@ window every time. When the desktop does not give it the focus within 0.3 second
 window asks for attention instead, as `winit` cannot focus a window on Wayland. A workflow
 that comes up by itself takes no focus: its window only asks for attention. What is
 typed in a panel window never reaches the prompt and answers no question. The shortcuts
-work there. `Esc` stops no turn there, but `Ctrl+X` without a selection stops a running
-one, as in the main window.
+work there, except while a permission request, a rollback offer or a context, session or
+tab menu is open in the main window, or while a compaction or the external editor locks
+the prompt (`dialogs::is_in_front`). `Esc` stops no turn there, but `Ctrl+X` without a
+selection stops a running one, as in the main window.
 
 **Dialogs** open in the main window, which is raised. Meanwhile the panel windows are
 dimmed, take no input and say `Waiting for an answer in the main window`
