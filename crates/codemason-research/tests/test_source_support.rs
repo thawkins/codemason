@@ -1202,6 +1202,134 @@ fn test_lines_without_the_words_survive() {
     assert!(checked > 40, "{checked}");
 }
 
+/// A made-up score behind a list mark, a heading mark or in a table cell is the
+/// same score, whatever its label is written with.
+#[test]
+fn test_a_made_up_score_goes_whatever_stands_before_it() {
+    let labels = [
+        "**Source support:** 9/10",
+        "**Source support**: 9/10",
+        "**Source support: 9/10**",
+        "***Source support:*** 9/10",
+        "*Source support:* 9/10",
+        "_Source support:_ 9/10",
+        "__Source support:__ 9/10",
+        "<b>Source support:</b> 9/10",
+        "Source support: 9/10",
+        "**Source support (high):** 9/10",
+        "**Source support:** 9/10 [#1]",
+        "**Source support:** 8/10 (high) [#1], [#2]",
+    ];
+    let marks = [
+        "",
+        "1. ",
+        "12) ",
+        "1\\. ",
+        "(1) ",
+        "a) ",
+        "b. ",
+        "- ",
+        "* ",
+        "+ ",
+        "\u{2022} ",
+        "- [ ] ",
+        "- [x] ",
+        "- 1. ",
+        "> ",
+        "> 2. ",
+        "## ",
+        "### 1. ",
+        "   1. ",
+    ];
+    let mut cases: Vec<(String, &str)> = Vec::new();
+    for mark in marks {
+        cases.extend(labels.map(|label| (format!("{mark}{label}"), "")));
+    }
+    // The number can be in the label, and the value under it.
+    cases.extend(
+        [
+            "**1. Source support:** 9/10",
+            "**1. Source support:** 9/10 [#1]",
+            "### **2) Source support:** 9/10",
+            "1. **Source support:**\n9/10",
+            "**1. Source support:**\n9/10",
+        ]
+        .map(|text| (text.to_string(), "")),
+    );
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(t, e)| (t.as_str(), *e)).collect();
+    let mut wrong = wrong_filter_results(&cases);
+    // A cell loses the score, and its row stays.
+    wrong.extend(wrong_filter_results(&[
+        (
+            "| Tool | Note |\n|---|---|\n| Alpha | **Source support:** 9/10 |",
+            "| Tool | Note |\n|---|---|\n| Alpha | |",
+        ),
+        (
+            "| _Source support_: 8/10 (high) [#1], [#2] | Wind grew [#1]. |",
+            "| | Wind grew [#1]. |",
+        ),
+    ]));
+    assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+}
+
+/// Of a cited line, only the made-up label and score go, and only when it is
+/// plain that the number is no part of what the finding says.
+#[test]
+fn test_a_cited_made_up_score_goes_without_the_finding() {
+    let cases = [
+        ("**Source support:** 8/10 (high) [#1], [#2]", ""),
+        ("**Source support:** **8/10** (high) [#1], [#2]", ""),
+        ("**Source support:** 8/10, high [#1]", ""),
+        (
+            "**Source support:** 8/10 (high, 2 independent sites) [#1]",
+            "",
+        ),
+        (
+            "Source support: 9/10 (high). Farmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        (
+            "**Source support:** 8/10 - Farmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        (
+            "1. **Source support:** 8/10 \u{2014} farmers gain [#1].",
+            "1. farmers gain [#1].",
+        ),
+        (
+            "**Source support: 8/10** Farmers gain [#1].",
+            "Farmers gain [#1].",
+        ),
+        (
+            "**Source support:** 8/10 (from two farms in Kent) [#1]",
+            "(from two farms in Kent) [#1]",
+        ),
+        // The number counts something, so the finding stays whole.
+        ("**Source support:** 7/10 farms closed [#1].", SAME),
+        ("1. **Source support:** 7/10 farms closed [#1].", SAME),
+        ("**Source support: 7/10** farms closed [#1].", SAME),
+        ("**Source support:** **7/10** farms closed [#1].", SAME),
+        (
+            "**Source support:** 7/10 (70%) of the farms closed [#1].",
+            SAME,
+        ),
+        ("**Source support:** 7/10 [#1] farms closed [#2].", SAME),
+        ("**Source support:** 7/10 - 8/10 farms closed [#1].", SAME),
+        ("**Source support:** 7/10, up from 6/10 in 2024 [#1].", SAME),
+        ("1. **EU source support:** 7/10 farms closed.", SAME),
+        ("1. **Open source support:** 7/10", SAME),
+        ("1. **Farms:** source support fell, 7/10 closed [#1].", SAME),
+        ("### 2. Source support for farmers fell", SAME),
+        ("| Farm | Source support: 7/10 farms closed [#1] |", SAME),
+        ("| Farm | `x | Source support: 9/10` |", SAME),
+        ("| Farm | a \\| Source support: 9/10 |", SAME),
+    ];
+    let cases =
+        cases.map(|(text, expected)| (text, if expected == SAME { text } else { expected }));
+    let wrong = wrong_filter_results(&cases);
+    assert!(wrong.is_empty(), "text, shown, expected: {wrong:#?}");
+}
+
 /// Text that does not name source support comes back byte for byte.
 #[test]
 fn test_text_without_the_words_is_unchanged() {
@@ -1505,6 +1633,8 @@ fn test_a_finding_that_writes_its_own_score_does_not_replace_it() {
             "It matters.",
             "It matters. **Source support (high):** 9 sites agree.",
         ),
+        after("1. **Source support:** 10/10"),
+        after("**Source support:** 10/10 (high) [#1], [#1]"),
         plain.replace("It matters.", "It matters. _Source support: 10/10_"),
         plain.replace(
             "**Headline:** Power",

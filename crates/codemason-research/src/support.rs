@@ -996,13 +996,17 @@ fn statement(finding: &str) -> String {
 /// of the report uses it to leave the real line out.
 ///
 /// The text is read line by line, and a sentence never goes on over the end of
-/// its line. A line of a fenced code block and a table row stay as they are.
+/// its line. A line of a fenced code block stays as it is. So does a table row,
+/// but for a cell that is no more than a label with its score, which is emptied.
 /// In every other line, each sentence that names "source support" is judged on
 /// its own, by its plain text. It is a cited one when a citation is in it or
 /// later on its line:
 ///
 /// - with a score out of ten and no citation, it goes;
-/// - with both, it goes only when it is no more than a label and its score;
+/// - with both, it goes when it is no more than a label and its score, also
+///   with a rating such as "(high)" after it. From other words after the score
+///   only label and score are cut, and only when a bracket, a dash, a full stop
+///   or the end of the label's bold text parts them: "7/10 farms" is a finding;
 /// - without a score, it goes when it opens with a bold label and a colon or a
 ///   dash, or, if it has no citation, when a bold label opens its line. A cited
 ///   one loses the label only, unless the rest is the label's value. A label
@@ -1038,7 +1042,11 @@ pub fn without_support_lines(text: &str) -> String {
         }
         let is_value = std::mem::take(&mut value_is_next);
         if words.is_fixed(line, &mut fence) {
-            kept.push(Cow::Borrowed(full));
+            let row = fence.is_none().then(|| words.without_cell_claims(line));
+            kept.push(match row.flatten() {
+                Some(row) => Cow::Owned(format!("{row}{line_end}")),
+                None => Cow::Borrowed(full),
+            });
             continue;
         }
         let is_last = at + 1 == lines.len();
@@ -1103,8 +1111,18 @@ struct ClaimWords {
     /// Raw: "Source support" with a word in brackets, all in bold, after the
     /// sign in the group `mark`.
     bold_rating: Regex,
+    /// Raw: a label with its score, before whatever follows.
+    label_score: Regex,
+    /// Raw: a dash that parts two phrases.
+    dash: Regex,
+    /// Raw: notes in brackets, citations too.
+    brackets: Regex,
+    /// Plain: words that only rate, or nothing.
+    rating: Regex,
     /// Nothing but marks, and a list number.
     marks: Regex,
+    /// Plain: the words at the start of a label, also after a number.
+    opens_with_name: Regex,
     /// Plain: the words, with "open" in the group `open` when it is before them.
     name: Regex,
     /// Plain: the words as a label and nothing else.
@@ -1132,7 +1150,7 @@ impl ClaimWords {
         const NAME: &str = r"source[\s-]+support";
         const QUALIFIERS: &str = r"(?:\s*(?:score|rating|level|\([^()]*\)))*";
         const BOLD_NAME: &str = concat!(
-            r"(?P<mark>\*\*|__|<b>|<strong>)(?:[*_\s]|&nbsp;|<[a-z]+>)*",
+            r"(?P<mark>\*\*|__|<b>|<strong>)(?:[*_\s]|&nbsp;|<[a-z]+>)*(?:\d+[.)]\s*)?",
             r"source(?:[\s*_-]|&nbsp;)+support"
         );
         const STRENGTH: &str = "(?:high|strong|medium|moderate|low|weak|good|excellent|poor)";
@@ -1141,6 +1159,10 @@ impl ClaimWords {
         // The words of `SiteType::label_for`.
         const TYPES: &str = "(?:government|academic|standards bod(?:y|ies)|news|specialist\
                              |compan(?:y|ies)|blogs?|forums?|unknown)";
+        // The number of a list that stands inside the label.
+        const NUMBER: &str = r"(?:\d+[.)]\W*)?";
+        // Signs and tags between the words of a label.
+        const SIGNS: &str = r"(?:[^\w<]|_|</?[a-z]+>|&nbsp;)*";
         const DASH: &str = r"(?:-(?:\W|$)|[\x{2013}\x{2014}])";
         // The end of bold text straight after the colon of a label.
         const CLOSERS: &str = r"(?:\*+|_+|</[a-z]+>)*";
@@ -1155,9 +1177,10 @@ impl ClaimWords {
         };
         WORDS.get_or_init(|| Self {
             markup: regex(r"</?[a-z][^<>]*>|[*~`\\]"),
-            lead: regex(
-                r"^\s*(?:(?:[-+*]|#{1,6}|\d+[.)])\s+|>\s*)*(?:\*\*[^*]+(?::\*\*|\*\*:)\s*)?",
-            ),
+            lead: regex(concat!(
+                r"^\s*(?:(?:[-+*\x{2022}]|\[[ x]\]|#{1,6}|\d+\\?[.)]|\(\d+\)|[a-z][.)])\s+",
+                r"|>\s*)*(?:\*\*[^*]+(?::\*\*|\*\*:)\s*)?"
+            )),
             stop: regex(&format!(r"(?:[.!?]+|{WIDE_STOPS}){AFTER_STOP}")),
             bold_label: regex(&format!(
                 r"^[*_\s]*?{BOLD_NAME}{QUALIFIERS}\s*(?:$|:|{DASH}|[*_]|</)"
@@ -1168,10 +1191,23 @@ impl ClaimWords {
             bold_rating: regex(&format!(
                 r"{BOLD_NAME}{QUALIFIERS}\s*\([^()]*\)\s*(?:[*_:]|</)"
             )),
-            marks: regex(r"^\W*(?:\d+[.)])?\W*$"),
+            label_score: regex(&format!(
+                r"^{SIGNS}(?:\d+[.)]{SIGNS})?source(?:[\s*_-]|&nbsp;)+support{QUALIFIERS}{SIGNS}{}",
+                format_args!(
+                    r"(?:{STRENGTH}{SIGNS})?{}[*_]*\s*(?:/|out\s+of)\s*[*_]*10",
+                    r"(?:10(?:\.0+)?|\d(?:\.\d+)?)"
+                )
+            )),
+            dash: regex(&format!(r"^{DASH}\s*")),
+            brackets: regex(r"^(?:(?:\([^()]*\)|\[[^\[\]]*\])[\s,]*)+"),
+            rating: regex(&format!(r"^\W*(?:(?:{STRENGTH}|{SITES})\b\W*)*$")),
+            marks: regex(r"^\W*(?:(?:\d+|[a-z])\\?[.)\]])?\W*$"),
+            opens_with_name: regex(&format!(r"^\W*{NUMBER}{NAME}\b")),
             name: regex(&format!(r"(?P<open>\bopen[\s-]+)?\b{NAME}\b")),
-            alone: regex(&format!(r"^\W*{NAME}{QUALIFIERS}\W*$")),
-            label: regex(&format!(r"^\W*{NAME}{QUALIFIERS}\W*(?:{STRENGTH}\W*)?$")),
+            alone: regex(&format!(r"^\W*{NUMBER}{NAME}{QUALIFIERS}\W*$")),
+            label: regex(&format!(
+                r"^\W*{NUMBER}{NAME}{QUALIFIERS}\W*(?:{STRENGTH}\W*)?$"
+            )),
             value: regex(&format!(
                 r"^\W*(?:(?:{STRENGTH}\W+)?{SCORE}|{STRENGTH}|{SITES})\W*$"
             )),
@@ -1241,12 +1277,71 @@ impl ClaimWords {
         }
     }
 
-    /// Whether `line` is one that is never changed: a line of a fenced code
-    /// block, with its fences, or a table row. `fence` is the sign and the
+    /// What the cited sentence `raw` is, which has a score: its label and score
+    /// are made up when what follows them cannot be what the score counts.
+    fn made_up_score(&self, raw: &str) -> Claim {
+        let Some(found) = self.label_score.find(raw) else {
+            return Claim::No;
+        };
+        let after = &raw[found.end()..];
+        let only_rates = |text: &str| {
+            let plain = self.plain(text);
+            self.rating.is_match(&self.citation.replace_all(&plain, ""))
+        };
+        if only_rates(after) {
+            return Claim::Score;
+        }
+        let ends_label = after.starts_with("**") && found.as_str().matches("**").count() % 2 == 1;
+        let rest = after.trim_start_matches(|c: char| matches!(c, '*' | '_') || c.is_whitespace());
+        let notes = self.brackets.find(rest).map_or("", |notes| notes.as_str());
+        let behind = &rest[notes.len()..];
+        let dash = self.dash.find(behind).map_or(0, |dash| dash.end());
+        let parted = if dash > 0 {
+            // "7/10 - 8/10" is a range.
+            self.score_in(&behind[dash..])
+                .is_none_or(|score| score.start() > 0)
+        } else {
+            (!notes.is_empty() && (behind.is_empty() || behind.starts_with('.')))
+                || (ends_label && !behind.starts_with(char::is_lowercase))
+        };
+        let left = if only_rates(notes) {
+            &behind[dash..]
+        } else {
+            rest
+        };
+        if parted {
+            Claim::LabelOnly(raw.len() - left.len())
+        } else {
+            Claim::No
+        }
+    }
+
+    /// The table row `line` without the made-up scores that fill a cell, or
+    /// `None` when it has none. In a row with code or a `|` that is text, a
+    /// cell cannot be told for sure.
+    fn without_cell_claims(&self, line: &str) -> Option<String> {
+        if line.contains('`') || line.contains(r"\|") || !self.names_support(&self.plain(line)) {
+            return None;
+        }
+        let is_claim = |cell: &str| {
+            let plain = self.plain(cell);
+            self.score_in(&plain).is_some()
+                && (self.is_label_value(&plain) || self.made_up_score(cell) == Claim::Score)
+        };
+        let cells: Vec<&str> = line.split('|').collect();
+        let left: Vec<&str> = cells
+            .iter()
+            .map(|cell| if is_claim(cell) { " " } else { cell })
+            .collect();
+        (left != cells).then(|| left.join("|"))
+    }
+
+    /// Whether `line` is one that is not read as sentences: a line of a fenced
+    /// code block, with its fences, or a table row. `fence` is the sign and the
     /// length of the fence of the open block, and is kept up to date.
     ///
     /// Every line with a `|` counts as a table row: a row needs no `|` at its
-    /// start, and to keep a line is the safe side.
+    /// start, and to keep its words is the safe side.
     fn is_fixed(&self, line: &str, fence: &mut Option<(char, usize)>) -> bool {
         let Some((sign, length)) = *fence else {
             *fence = self.fence.captures(line).and_then(|found| {
@@ -1299,7 +1394,7 @@ impl ClaimWords {
             return if !cited || self.is_label_value(plain) {
                 Claim::Score
             } else {
-                Claim::No
+                self.made_up_score(raw)
             };
         }
         if let Some(label) = self.bold_label_with_value.find(raw) {
@@ -1424,21 +1519,17 @@ impl ClaimWords {
     /// The length of the marks and the paragraph label that `line` starts with.
     fn lead_of(&self, line: &str) -> usize {
         let lead = self.lead.find(line).map_or(0, |lead| lead.end());
-        let label = self.plain(&line[..lead]);
-        let label = label.trim_start_matches(|c: char| !c.is_alphanumeric());
-        let names = self.name.captures(label).is_some_and(|found| {
-            found.name("open").is_none() && found.get(0).is_some_and(|name| name.start() == 0)
-        });
-        if names {
-            // The label is the claim itself: only the marks before it count. A
-            // label with other words before these is one of the finding.
-            let label = line[..lead]
-                .rfind("**")
-                .and_then(|end| line[..end].rfind("**"));
-            label.unwrap_or(0)
-        } else {
-            lead
-        }
+        let label = line[..lead]
+            .rfind("**")
+            .and_then(|end| line[..end].rfind("**"));
+        // When the label is the claim itself, only the marks before it count. A
+        // label with other words before these is one of the finding.
+        label
+            .filter(|&label| {
+                self.opens_with_name
+                    .is_match(&self.plain(&line[label..lead]))
+            })
+            .unwrap_or(lead)
     }
 
     /// Whether a sentence ends at `stop`, between `before` and `after`. In
@@ -1449,6 +1540,10 @@ impl ClaimWords {
         }
         // Not inside a number, a name or an address.
         if !after.starts_with(char::is_whitespace) {
+            return false;
+        }
+        // Not after the number of a label.
+        if before.len() <= Self::AHEAD && self.marks.is_match(&format!("{before}{stop}")) {
             return false;
         }
         // A label with its value is a sentence, whatever comes after it.
