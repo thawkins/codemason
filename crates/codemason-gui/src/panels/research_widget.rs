@@ -1005,11 +1005,10 @@ pub(super) fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
 
 /// The Material role a card's marker is drawn in (R-42).
 ///
-/// A finished run's check is `tertiary`, the role behind the `complete`
-/// badge's container, a failed run's cross is `error`, and a cancelled or
-/// running run's mark is `on_surface_variant`: the theme's Material roles, not
-/// the legacy `success` and `error` colours, so the marker matches the badge
-/// beside it on every theme.
+/// A finished run's check is `tertiary`, a failed run's cross is `error`, and a
+/// cancelled or running run's mark is `on_surface_variant`: the theme's Material
+/// roles, not the legacy `success` and `error` colours. The badge beside a check
+/// has the success container, which no Material role has.
 ///
 /// # Arguments
 ///
