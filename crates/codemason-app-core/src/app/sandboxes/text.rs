@@ -46,9 +46,25 @@ type Reply = (String, String);
 /// A sandbox and the place it is in.
 type Placed = (String, SandboxPanelRow);
 
-/// What the last preview of each kind offered to delete, until a `--yes` has used
-/// it. The key is the session of a `delete`, and `None` for `cleanup`.
+/// What the last preview of each kind offered to delete and is still there. The
+/// key is the session of a `delete`, or the start of it as it was typed when it was
+/// not found, and `None` for `cleanup`.
 pub(super) type Previews = HashMap<Option<String>, Vec<Placed>>;
+
+/// Whether two keys of [`Previews`] can mean the same.
+fn related(one: &Option<String>, other: &Option<String>) -> bool {
+    match (one, other) {
+        (None, None) => true,
+        (Some(one), Some(other)) => one.starts_with(other) || other.starts_with(one),
+        (None, Some(_)) | (Some(_), None) => false,
+    }
+}
+
+/// Keeps `offer` as the newest preview of `key`.
+fn keep(previews: &mut Previews, key: Option<String>, offer: Vec<Placed>) {
+    previews.retain(|known, _| !related(known, &key));
+    previews.insert(key, offer);
+}
 
 /// One host in an answer.
 struct Site {
@@ -116,12 +132,26 @@ impl Command {
 
     /// Does it and says how it went.
     ///
-    /// After a preview, the next `--yes` deletes at most what `previews` say that
-    /// it offered.
+    /// After a preview, a `--yes` deletes at most what `previews` say that it
+    /// offered, until all of that is gone.
     pub(super) async fn run(self, access: &Access, previews: &mut Previews) -> Reply {
         let configured = match access.configured().await {
             Ok(configured) => configured,
             Err(reason) => {
+                // A preview that named nothing leaves nothing to a `--yes`.
+                match self {
+                    Self::Delete {
+                        session,
+                        yes: false,
+                    } => keep(previews, Some(session), Vec::new()),
+                    Self::Cleanup { yes: false } => keep(previews, None, Vec::new()),
+                    Self::Delete { yes: true, .. }
+                    | Self::Cleanup { yes: true }
+                    | Self::Open
+                    | Self::Help
+                    | Self::List
+                    | Self::Stop { .. } => {}
+                }
                 let text = format!("From: /sandboxes\n\n[warn] {}", reason);
                 return (text, "sandboxes: not available".to_string());
             }
@@ -136,7 +166,9 @@ impl Command {
                     Err(problem) => return refusal("stop", &problem, &sites),
                 };
                 let action = SandboxAction::Stop;
-                change(access, &configured, &sites, action, "stop", chosen, None).await
+                change(access, &configured, &sites, action, "stop", chosen, None)
+                    .await
+                    .0
             }
             Self::Delete { session, yes } => {
                 let chosen = match resolve(&session, &sites) {
@@ -144,7 +176,7 @@ impl Command {
                     Err(problem) => {
                         if !yes {
                             // It named nothing, so a `--yes` after it has nothing.
-                            previews.insert(Some(session), Vec::new());
+                            keep(previews, Some(session), Vec::new());
                         }
                         return refusal("delete", &problem, &sites);
                     }
@@ -153,16 +185,11 @@ impl Command {
                 let id = id.cloned().unwrap_or_default();
                 let command = format!("delete {}", clean(&id).replace('`', ""));
                 if !yes {
-                    previews.remove(&Some(session));
-                    previews.insert(Some(id), offered(&chosen));
+                    keep(previews, Some(id), offered(&chosen));
                     return preview("delete", &command, &chosen, &sites);
                 }
-                let typed = previews.remove(&Some(session));
-                let shown = previews.remove(&Some(id)).or(typed);
-                let (chosen, new) = as_shown(shown, chosen);
-                let new = Some((command.as_str(), new));
-                let action = SandboxAction::Delete;
-                change(access, &configured, &sites, action, "delete", chosen, new).await
+                let key = Some(id);
+                delete(access, &configured, &sites, previews, key, &command, chosen).await
             }
             Self::Cleanup { yes } => {
                 let chosen: Vec<_> = sites
@@ -171,19 +198,27 @@ impl Command {
                     .filter(|(_, row)| row.is_unused())
                     .collect();
                 if !yes {
-                    previews.insert(None, offered(&chosen));
+                    keep(previews, None, offered(&chosen));
                 }
-                if chosen.is_empty() {
+                // With an open offer, say what became of it.
+                let open = yes && previews.get(&None).is_some_and(|offer| !offer.is_empty());
+                if chosen.is_empty() && !open {
                     let problem = "No sandbox of an archived or deleted session was found.";
                     return refusal("cleanup", problem, &sites);
                 }
                 if !yes {
                     return preview("cleanup", "cleanup", &chosen, &sites);
                 }
-                let (chosen, new) = as_shown(previews.remove(&None), chosen);
-                let new = Some(("cleanup", new));
-                let action = SandboxAction::Delete;
-                change(access, &configured, &sites, action, "cleanup", chosen, new).await
+                delete(
+                    access,
+                    &configured,
+                    &sites,
+                    previews,
+                    None,
+                    "cleanup",
+                    chosen,
+                )
+                .await
             }
         }
     }
@@ -195,14 +230,26 @@ fn offered(chosen: &[Placed]) -> Vec<Placed> {
     free.cloned().collect()
 }
 
-/// What a `--yes` for `chosen` may delete, and what it must leave alone because
-/// the preview before it did not offer it. Without a preview it may delete all.
+/// Carries out `command` with `--yes`: deletes what the preview of `key` offered, or
+/// `chosen` when there was none.
 ///
-/// The first are the rows as they were `shown`, so that whatever has changed since
-/// is found by [`Access::change`].
-fn as_shown(shown: Option<Vec<Placed>>, chosen: Vec<Placed>) -> (Vec<Placed>, Vec<Placed>) {
-    let Some(shown) = shown else {
-        return (chosen, Vec::new());
+/// The offer is passed on as it was shown, so that [`Access::change`] finds whatever
+/// has changed since. What it did not delete stays offered.
+async fn delete(
+    access: &Access,
+    configured: &Configured,
+    sites: &[Site],
+    previews: &mut Previews,
+    key: Option<String>,
+    command: &str,
+    chosen: Vec<Placed>,
+) -> Reply {
+    let form = command.split(' ').next().unwrap_or(command);
+    let action = SandboxAction::Delete;
+    let known = previews.iter().find(|(known, _)| related(known, &key));
+    let Some(shown) = known.map(|(_, offer)| offer.clone()) else {
+        let done = change(access, configured, sites, action, form, chosen, None);
+        return done.await.0;
     };
     let is_new = |(place, row): &Placed| {
         !shown.iter().any(|(seen_in, seen)| {
@@ -210,7 +257,15 @@ fn as_shown(shown: Option<Vec<Placed>>, chosen: Vec<Placed>) -> (Vec<Placed>, Ve
         })
     };
     let new = chosen.into_iter().filter(is_new).collect();
-    (shown, new)
+    let new = Some((command, new));
+    // Until this has ended the whole offer stands, also if it panics.
+    let (reply, rest) = change(access, configured, sites, action, form, shown, new).await;
+    if rest.is_empty() {
+        previews.retain(|known, _| !related(known, &key));
+    } else {
+        keep(previews, key, rest);
+    }
+    reply
 }
 
 /// Lists every host once, all at the same time. Two entries can name one host.
@@ -396,8 +451,11 @@ fn describe(row: &SandboxPanelRow) -> String {
     format!("{} ({}, {id})", md(&row.title), row.use_text())
 }
 
-/// Does `action` to `chosen` and says what was done and what was not. `new` are the
-/// sandboxes that a preview did not offer, with the command that would show them.
+/// Does `action` to `chosen` and says what was done and what was not. Also returns
+/// those of `chosen` that are still there.
+///
+/// After a preview, `new` are the sandboxes that it did not offer, with the command
+/// that would show them.
 async fn change(
     access: &Access,
     configured: &Configured,
@@ -406,7 +464,8 @@ async fn change(
     form: &str,
     chosen: Vec<Placed>,
     new: Option<(&str, Vec<Placed>)>,
-) -> Reply {
+) -> (Reply, Vec<Placed>) {
+    let mut rest = chosen.clone();
     let mut by_place = BTreeMap::<String, Vec<SandboxPanelRow>>::new();
     for (place, row) in chosen {
         by_place.entry(place).or_default().push(row);
@@ -418,12 +477,14 @@ async fn change(
         match sites.iter().find(|site| site.place == place) {
             Some(site) => changes.push(async move {
                 let index = site.index;
-                access.change(configured, index, &place, action, rows).await
+                let outcome = access.change(configured, index, &place, action, rows).await;
+                (place, outcome)
             }),
             None => all.leave(&rows, "no backend leads to its place any more"),
         }
     }
-    for outcome in join_all(changes).await {
+    for (place, outcome) in join_all(changes).await {
+        rest.retain(|(at, row)| *at != place || !outcome.over.contains(&row.row.sandbox.name));
         all.done.extend(outcome.done);
         all.in_part.extend(outcome.in_part);
         all.unclear.extend(outcome.unclear);
@@ -449,6 +510,13 @@ async fn change(
             let _ = writeln!(text, "- {}: {}", md(name), md(why)); // INTENTIONAL: writing to a String cannot fail
         }
     }
+    if let Some((command, _)) = new.as_ref().filter(|_| !rest.is_empty()) {
+        let _ = write!(
+            text,
+            "\nThe preview still offers what was not deleted, as it was then. Run `/sandboxes \
+             {command}` for a new one.\n"
+        ); // INTENTIONAL: writing to a String cannot fail
+    }
     if let Some((command, new)) = new.filter(|(_, new)| !new.is_empty()) {
         let _ = write!(
             text,
@@ -463,7 +531,7 @@ async fn change(
         let _ = write!(text, "\n{OTHER_PROCESSES}\n"); // INTENTIONAL: writing to a String cannot fail
     }
     text.push_str(&unlisted(sites));
-    (text, status)
+    ((text, status), rest)
 }
 
 fn refusal(form: &str, problem: &str, sites: &[Site]) -> Reply {
@@ -520,8 +588,9 @@ pub(super) fn help() -> String {
          | `/sandboxes cleanup [--yes]` | Delete the sandboxes of all archived and deleted sessions |\n\
          | `/sandboxes help` | Show this help |\n\n\
          `<session>` is a session's id, or at least the first {MIN_PREFIX} characters of it. \
-         Without `--yes`, `delete` and `cleanup` only say what they would delete. The next \
-         `--yes` then deletes no more than that. A `--yes` without such a preview deletes \
+         Without `--yes`, `delete` and `cleanup` only say what they would delete. After \
+         that, `--yes` deletes no more than what was named, also when it is repeated because \
+         something failed, until all of that is gone. A `--yes` without such a preview deletes \
          everything that the form covers at that moment. {SANDBOX_DELETE_WARNING}\n\n\
          A sandbox in use is left alone. This codemason only knows of the turns that run in it, \
          not of those in another one."

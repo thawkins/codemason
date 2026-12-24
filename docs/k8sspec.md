@@ -299,10 +299,13 @@ Text forms: `/sandboxes list`, `/sandboxes stop <session>`, `/sandboxes delete <
 --yes`, `/sandboxes cleanup --yes` (all unused), `/sandboxes help`. Without `--yes` the
 last two only say what they would delete.
 
-After such a preview, the next `--yes` of the same form deletes at most what the
-preview offered: the same sandboxes, unchanged and with the same use. It names what it
-left alone because the preview did not offer it, for example because the session was
-archived since or its backend could not be listed then. A preview serves one `--yes`.
+After such a preview, `--yes` of the same form deletes at most what the preview
+offered: the same sandboxes, unchanged and with the same use. It names what it left
+alone because the preview did not offer it, for example because the session was
+archived since or its backend could not be listed then. What it did not delete stays
+offered as it was shown, so a repeated `--yes` deletes no more either. The preview is
+used up once a `--yes` finds everything that it offered deleted or gone. A preview that
+could not read the config, or named nothing, offers nothing to the next `--yes`.
 Without a preview, `--yes` takes everything that the form covers at that moment. The
 preview and the answer to a stop say that turns in another running codemason are not
 seen.

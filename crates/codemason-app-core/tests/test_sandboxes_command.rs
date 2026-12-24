@@ -1075,6 +1075,103 @@ async fn a_cleanup_deletes_no_more_than_its_preview_named() {
     assert_eq!(host.changes().last().unwrap(), "delete sb-open");
 }
 
+/// What the `--yes` did not carry out is still all that the user agreed to.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_repeated_yes_deletes_no_more_than_the_preview_named() {
+    let storage = storage();
+    let host = all(&storage);
+    let refused = ("delete sb-archived".to_string(), "login".to_string());
+    host.failures.lock().extend([refused]);
+    let Setup {
+        mut app,
+        storage,
+        _env,
+    } = setup(storage, &host);
+    answer(&mut app, "/sandboxes cleanup").await;
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert!(text.contains("login refused"), "{text}");
+    assert!(text.contains("The preview still offers"), "{text}");
+    host.failures.lock().clear();
+    host.changes.lock().clear();
+
+    storage.archive_session(OPEN).unwrap();
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert_eq!(host.changes(), ["delete sb-archived"], "{text}");
+    assert!(text.contains("The preview did not offer these"), "{text}");
+    assert!(!text.contains("The preview still offers"), "{text}");
+    // All that it offered is gone now, so it is used up.
+    answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert_eq!(host.changes(), ["delete sb-archived", "delete sb-open"]);
+}
+
+/// An automatic cleanup was quicker, and nothing else was unused then.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_preview_ends_when_all_it_named_is_gone() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup {
+        mut app,
+        storage,
+        _env,
+    } = setup(storage, &host);
+    answer(&mut app, "/sandboxes cleanup").await;
+    let unused = [ARCHIVED, DELETED];
+    host.sandboxes
+        .lock()
+        .retain(|sandbox| !unused.contains(&sandbox.session_id.as_str()));
+    let text = answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert!(text.contains("it is no longer there"), "{text}");
+    storage.archive_session(OPEN).unwrap();
+    answer(&mut app, "/sandboxes cleanup --yes").await;
+    assert_eq!(host.changes(), ["delete sb-open"]);
+}
+
+/// The same for one session.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_failed_delete_stays_offered() {
+    let storage = storage();
+    let host = all(&storage);
+    let failed = ("delete sb-open".to_string(), "volume is stuck".to_string());
+    host.failures.lock().extend([failed]);
+    let second = HostedSandbox {
+        name: "sb-second".to_string(),
+        ..sandbox(&storage, OPEN)
+    };
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    answer(&mut app, "/sandboxes delete 0be9c1").await;
+    answer(&mut app, "/sandboxes delete 0be9c1 --yes").await;
+    host.failures.lock().clear();
+    host.changes.lock().clear();
+    host.sandboxes.lock().push(second);
+    let text = answer(&mut app, "/sandboxes delete 0be9c1 --yes").await;
+    assert_eq!(host.changes(), ["delete sb-open"], "{text}");
+}
+
+/// Nothing was shown, so a `--yes` after it has nothing to agree to.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_preview_without_a_config_offers_nothing() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    // An older preview of the same session does not count any more.
+    answer(&mut app, &format!("/sandboxes delete {OPEN}")).await;
+    configure(&app, vec![entry("a", "one")], Some("broken file".into()));
+    answer(&mut app, "/sandboxes cleanup").await;
+    answer(&mut app, "/sandboxes delete 0be9c1").await;
+    // Neither does a `--yes` that could not even begin use it up.
+    answer(&mut app, "/sandboxes cleanup --yes").await;
+    configure(&app, vec![entry("a", "one")], None);
+    for command in ["cleanup".to_string(), format!("delete {OPEN}")] {
+        let text = answer(&mut app, &format!("/sandboxes {command} --yes")).await;
+        assert_eq!(host.changes(), [""; 0], "{text}");
+        assert!(text.contains("The preview did not offer these"), "{text}");
+    }
+}
+
 /// By name, guard and use, each as it was shown.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]

@@ -105,6 +105,9 @@ pub(super) struct Outcome {
     pub(super) unclear: Vec<(String, String)>,
     /// Those that were left as they are, each with the reason.
     pub(super) left: Vec<(String, String)>,
+    /// What the host calls those that lost their workspace or are no longer
+    /// there, so that nothing is left to agree to.
+    pub(super) over: Vec<String>,
 }
 
 /// Sandboxes for which an action did not go as asked, all in the same way.
@@ -360,6 +363,7 @@ impl Access {
             let name = &seen.row.sandbox.name;
             let Some(now) = rows.iter().find(|row| row.row.sandbox.name == *name) else {
                 let reason = "it is no longer there".to_string();
+                outcome.over.push(name.clone());
                 outcome.left.push((label, reason));
                 continue;
             };
@@ -376,6 +380,7 @@ impl Access {
             });
             let (how, reason, give_up) = match tokio::time::timeout(CHANGE_LIMIT, change).await {
                 Ok(Ok(Ok(()))) => {
+                    outcome.over.push(name.clone());
                     outcome.done.push(label);
                     continue;
                 }
@@ -392,7 +397,10 @@ impl Access {
             };
             let group = match how {
                 Left::Unchanged => &mut outcome.left,
-                Left::Container => &mut outcome.in_part,
+                Left::Container => {
+                    outcome.over.push(name.clone());
+                    &mut outcome.in_part
+                }
                 Left::Unknown => &mut outcome.unclear,
             };
             group.push((label, reason));
