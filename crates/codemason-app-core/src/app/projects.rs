@@ -56,7 +56,7 @@ checkout must be inside the launch directory or a `dirs.allowed_roots` entry.";
 /// An execution backend a project can store, see
 /// [`App::project_backend_choices`].
 #[derive(Debug)]
-pub(crate) struct ProjectBackendChoice {
+pub struct ProjectBackendChoice {
     /// The stored value: a kind label or the id of a `backends` entry.
     pub value: String,
     /// The kind it runs on.
