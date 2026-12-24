@@ -391,3 +391,39 @@ fn test_saved_editions_are_newest_first() {
     ];
     assert_eq!(editions, newest_first);
 }
+
+/// The day of an end that somebody wrote by hand is read when it is a date, and
+/// is no day otherwise. It never costs the snapshot.
+#[tokio::test]
+async fn test_an_unreadable_day_of_an_end_is_no_day() {
+    // Whether a page of 28 December brings the item back, whose end a page of
+    // the 20th announced.
+    for (day, back) in [("2026-12-31", false), ("31 Dec", true), ("", true)] {
+        let text = json(|json| {
+            let item = &mut json["items"][0];
+            let mut evidence = item["evidence"][0].clone();
+            evidence["published"] = "2026-12-20".into();
+            item["ended"] = true.into();
+            item["ending"] = serde_json::json!({
+                "evidence": evidence, "day": day, "edition": item["first_seen"],
+            });
+        });
+        let tmp = crate::test_temp_dir().unwrap();
+        write_raw(tmp.path(), "SNAPSHOT-2026-12-22.json", &text);
+        let read = newest_snapshot(tmp.path(), &name()).await.unwrap().unwrap();
+        let mut evidence = read.items[0].evidence[0].clone();
+        evidence.published = Some("2026-12-28".into());
+        let live = Found {
+            title: read.items[0].title.clone(),
+            matches: None,
+            details: BTreeMap::new(),
+            ended: false,
+            end_day: None,
+            evidence,
+        };
+        let matched = match_items(&read.items, vec![live]);
+        let next = edition("2027-01-02");
+        let (next, _) = compare(&read, matched, BTreeMap::new(), 30, next);
+        assert_eq!(!next.items[0].ended, back, "{day}");
+    }
+}

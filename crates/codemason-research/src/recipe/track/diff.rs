@@ -274,7 +274,7 @@ fn settle(
             item.ended = true;
             item.ending = Some(Ending {
                 evidence: evidence.clone(),
-                day: believed.end_day,
+                day: believed.end_day.map(|day| day.to_string()),
                 edition: edition.clone(),
                 undated: Vec::new(),
             });
@@ -287,7 +287,7 @@ fn settle(
                 && is_later
             {
                 ending.evidence = believed.evidence.clone();
-                ending.day = believed.end_day;
+                ending.day = believed.end_day.map(|day| day.to_string());
             }
             note_undated_ends(&mut item, undated_ends);
         }
@@ -357,7 +357,10 @@ fn end_day(item: &TrackItem, dates: Dates) -> Option<NaiveDate> {
     match &item.ending {
         Some(end) => dates
             .page(&end.evidence)
-            .map(|published| end.day.map_or(published, |day| day.max(published)))
+            .map(|published| {
+                let day = end.day.as_deref().and_then(parse_day);
+                day.map_or(published, |day| day.max(published))
+            })
             .or_else(|| parse_day(&end.edition.date)),
         None => parse_day(&item.last_confirmed.date),
     }
@@ -506,7 +509,7 @@ fn new_item(run: &Run<'_>, id: String, title: String, mut pages: Vec<Found>) -> 
         ended: end.is_some(),
         ending: end.map(|page| Ending {
             evidence: page.evidence.clone(),
-            day: page.end_day,
+            day: page.end_day.map(|day| day.to_string()),
             edition: edition.clone(),
             undated: Vec::new(),
         }),
