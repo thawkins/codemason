@@ -385,9 +385,10 @@ fn plain_line(text: &str, most: usize) -> String {
     truncate_chars(&plain_text(&text), most)
 }
 
-/// `text` with its lines, without escape sequences and hidden characters.
+/// `text` with its lines, without escape sequences and hidden characters. A tab
+/// becomes a space.
 fn plain_lines(text: &str) -> String {
-    let text = sanitize_for_display(text);
+    let text = sanitize_for_display(text).replace('\t', " ");
     text.lines()
         .map(without_hidden)
         .collect::<Vec<_>>()
@@ -556,9 +557,10 @@ pub struct ResearchProgress {
     /// What the run produces, from its request. An update learns it when the
     /// item has been read; until then it reads as a report.
     pub kind: ResearchKind,
-    /// When the item was created that this failed run made itself: Retry then
-    /// runs that item again. `None` for a run that found the item there or made
-    /// none, and for one that has not failed.
+    /// When the item was created that this run made itself, once the run has
+    /// failed or was stopped: Retry of a failed one runs that item again. `None`
+    /// for a run that found the item there or made none, and for one that goes on
+    /// or has finished.
     pub made_item: Option<chrono::DateTime<chrono::Utc>>,
     /// The error that the run ended with, as one short plain line without the
     /// run's own name. The last step has the whole text.
@@ -1086,7 +1088,10 @@ struct ProgressPayload {
     made_item: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-fn encode_payload(payload: ProgressPayload) -> String {
+/// The message of `payload`. Its detail can quote a model, a provider, a page or
+/// a file, so it is cleaned here, for every kind of message.
+fn encode_payload(mut payload: ProgressPayload) -> String {
+    payload.detail = plain_lines(&payload.detail);
     let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     format!("{PROGRESS_SENTINEL}{json}")
 }
@@ -1185,7 +1190,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::WebQuerySearched { query } => (
                 SessionPhase::Web,
                 "query_searched",
-                format!("searched {}", sanitize_for_display(query)),
+                format!("searched {}", query),
                 None,
                 0,
                 0,
@@ -1194,7 +1199,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::WebSearchFailed { error } => (
                 SessionPhase::Web,
                 "error",
-                format!("web search failed: {}", sanitize_for_display(error)),
+                format!("web search failed: {}", error),
                 None,
                 0,
                 0,
@@ -1203,11 +1208,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::WebFetchFailed { url, error } => (
                 SessionPhase::Web,
                 "failed_url",
-                format!(
-                    "fetch failed for {}: {}",
-                    sanitize_for_display(url),
-                    sanitize_for_display(error)
-                ),
+                format!("fetch failed for {}: {}", url, error),
                 None,
                 0,
                 0,
@@ -1216,11 +1217,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::WebPageRefused { url, reason, .. } => (
                 SessionPhase::Web,
                 "refused_url",
-                format!(
-                    "not read {}: {}",
-                    sanitize_for_display(url),
-                    sanitize_for_display(reason)
-                ),
+                format!("not read {}: {}", url, reason),
                 None,
                 0,
                 0,
@@ -1229,11 +1226,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::WebSourceExcluded { url, reason } => (
                 SessionPhase::Web,
                 "excluded_url",
-                format!(
-                    "excluded {}: {}",
-                    sanitize_for_display(url),
-                    sanitize_for_display(reason)
-                ),
+                format!("excluded {}: {}", url, reason),
                 None,
                 0,
                 0,
@@ -1251,11 +1244,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             } => (
                 SessionPhase::Web,
                 "captured",
-                format!(
-                    "captured {} - {}",
-                    sanitize_for_display(url),
-                    sanitize_for_display(title)
-                ),
+                format!("captured {} - {}", url, title),
                 None,
                 0,
                 0,
@@ -1264,11 +1253,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::FromUrlBodyPreview { url, body_preview } => (
                 SessionPhase::Setup,
                 "preview",
-                format!(
-                    "--from-url body preview for {}:\n{}",
-                    sanitize_for_display(url),
-                    sanitize_for_display(body_preview)
-                ),
+                format!("--from-url body preview for {}:\n{}", url, body_preview),
                 None,
                 0,
                 0,
@@ -1277,11 +1262,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::FromFileBodyPreview { path, body_preview } => (
                 SessionPhase::Setup,
                 "preview",
-                format!(
-                    "--from-file body preview for {}:\n{}",
-                    sanitize_for_display(path),
-                    sanitize_for_display(body_preview)
-                ),
+                format!("--from-file body preview for {}:\n{}", path, body_preview),
                 None,
                 0,
                 0,
@@ -1290,7 +1271,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::LocalCaptured { path, score } => (
                 SessionPhase::Local,
                 "captured",
-                format!("captured {} (score {})", sanitize_for_display(path), score),
+                format!("captured {} (score {})", path, score),
                 None,
                 0,
                 0,
@@ -1299,7 +1280,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::SpecCaptured { spec_id } => (
                 SessionPhase::Specs,
                 "captured",
-                format!("referenced spec {}", sanitize_for_display(spec_id)),
+                format!("referenced spec {}", spec_id),
                 None,
                 0,
                 0,
@@ -1434,14 +1415,13 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             } => (
                 run_step_phase(step),
                 run_step_status(status),
-                // It can quote the topic, a file or a page.
-                plain_lines(&format!(
+                format!(
                     "pipeline step: {step}{}",
                     detail
                         .as_ref()
                         .map(|d| format!(" ({d})"))
                         .unwrap_or_default()
-                )),
+                ),
                 None,
                 0,
                 0,
@@ -1483,19 +1463,11 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                     parts.push(format!("iterations: {i}"));
                 }
                 if !from_urls.is_empty() {
-                    let urls_display = from_urls
-                        .iter()
-                        .map(|u| sanitize_for_display(u))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let urls_display = from_urls.join(", ");
                     parts.push(format!("from-url: {urls_display}"));
                 }
                 if !from_files.is_empty() {
-                    let files_display = from_files
-                        .iter()
-                        .map(|p| sanitize_for_display(p))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let files_display = from_files.join(", ");
                     parts.push(format!("from-file: {files_display}"));
                 }
                 (
@@ -1643,11 +1615,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::SubQuestionStatusChanged { id, status } => (
                 SessionPhase::Web,
                 "done",
-                format!(
-                    "sub-question {}: {}",
-                    sanitize_for_display(id),
-                    sanitize_for_display(status)
-                ),
+                format!("sub-question {}: {}", id, status),
                 None,
                 0,
                 0,
@@ -1657,12 +1625,8 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                 SessionPhase::Web,
                 "error",
                 match source {
-                    Some(s) => format!(
-                        "source failed: {} - {}",
-                        sanitize_for_display(s),
-                        sanitize_for_display(error)
-                    ),
-                    None => format!("source failed: {}", sanitize_for_display(error)),
+                    Some(s) => format!("source failed: {} - {}", s, error),
+                    None => format!("source failed: {}", error),
                 },
                 None,
                 0,
@@ -1803,7 +1767,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
             SessionEvent::NeedsClarification { question } => (
                 SessionPhase::Setup,
                 "needs_clarification",
-                format!("clarification needed: {}", sanitize_for_display(question)),
+                format!("clarification needed: {}", question),
                 None,
                 0,
                 0,

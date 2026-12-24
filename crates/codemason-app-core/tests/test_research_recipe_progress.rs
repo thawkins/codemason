@@ -15,7 +15,8 @@ use codemason_research::run_config::Depth;
 use codemason_research::{
     FetchFailure, FetchFailureKind, InputConfig, NoopAnalysisEngine, RecipeEvent, ResearchKind,
     ResearchManager, ResearchSession, SessionConfig, SessionEvent, SessionObserver, StageState,
-    WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool,
+    SynthesisEvent, SynthesizeOutcome, WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit,
+    WebSearchTool,
 };
 
 #[path = "support/mod.rs"]
@@ -473,6 +474,48 @@ fn test_the_log_line_of_a_pipeline_step_is_clean() {
         decoded.detail,
         "pipeline step: what to watch (red\n| a | b |)"
     );
+}
+
+/// Text of a model, a provider or a page is as clean in the log as the rest.
+#[test]
+fn test_no_text_in_the_log_hides_anything() {
+    let bad = "\u{1b}[31mone\u{202e}\u{61c}\u{e0041}\u{7} two\nthree\tfour".to_string();
+    let good = "one two\nthree four";
+    let cases = [
+        (
+            SessionEvent::QueriesDecomposed {
+                queries: vec![bad.clone()],
+            },
+            format!("decomposed into 1 query:\n  - {good}"),
+        ),
+        (
+            SessionEvent::ResearcherCompleted {
+                id: "r1".to_string(),
+                summary: bad.clone(),
+            },
+            format!("researcher r1 completed: {good}"),
+        ),
+        (
+            SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
+                outcome: SynthesizeOutcome::FallbackError,
+                detail: Some(bad.clone()),
+            }),
+            format!("LLM synthesis failed: {good} - using mechanical fallback"),
+        ),
+        (
+            SessionEvent::WebSearchFailed { error: bad },
+            format!("web search failed: {good}"),
+        ),
+    ];
+    let (events, expected): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    let shown: Vec<_> = events
+        .iter()
+        .map(|event| {
+            let message = encode_progress_event("suvs", "topic", event);
+            decode_progress_event(&message).expect("it decodes").detail
+        })
+        .collect();
+    assert_eq!(shown, expected);
 }
 
 /// The limit of the web search says something while the search runs, and not

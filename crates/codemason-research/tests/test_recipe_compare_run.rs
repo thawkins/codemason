@@ -839,7 +839,9 @@ async fn test_one_alternative_failing_does_not_stop_the_run() {
         [0, 1, 2, 3, 4].map(missing),
         [false, true, false, false, false]
     );
-    assert_eq!(run.events.row("Kia Niro").unwrap().0, StageState::Failed);
+    // The card puts "failed" before it.
+    let why = "the web could not be searched".to_string();
+    assert_eq!(run.events.row("Kia Niro"), Some((StageState::Failed, why)));
     assert_eq!(run.events.row("Ford Puma").unwrap().0, StageState::Done);
     let report = run.only("RESEARCH-");
     assert!(report.contains("searches for Kia Niro failed"), "{report}");

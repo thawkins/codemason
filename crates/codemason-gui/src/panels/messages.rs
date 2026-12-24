@@ -2398,6 +2398,24 @@ fn result_file(
     }
 }
 
+/// Whether `action` starts something in the window's project. There the name of a
+/// run of another project is a different item or none, so its card refuses these.
+const fn acts_in_project(action: &research_widget::CardAction) -> bool {
+    use research_widget::CardAction;
+    match action {
+        CardAction::BuildDeck | CardAction::Retry | CardAction::Continue | CardAction::Schedule => {
+            true
+        }
+        CardAction::Stop
+        | CardAction::ReviewList
+        | CardAction::OpenReport
+        | CardAction::OpenComparison
+        | CardAction::OpenNewsletter
+        | CardAction::OpenFolder
+        | CardAction::CopyError(_) => false,
+    }
+}
+
 /// Carry out a button pressed on a research run's card (R-20, R-31).
 ///
 /// Every action goes through app-core's own entry points - the ones the
@@ -2414,6 +2432,12 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         action,
     } = click;
     let here = app.cwd_path.join("research").join(&name);
+    let elsewhere = folder.as_ref().is_some_and(|folder| *folder != here);
+    if elsewhere && acts_in_project(&action) {
+        app.status =
+            format!("research: '{name}' belongs to another project; open that project to do this");
+        return;
+    }
     match action {
         CardAction::Stop => {
             app.request_research_cancel(&name);
@@ -2424,12 +2448,6 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
                 Some(path) => app.research_open_deck_from_menu(&name, &path),
                 None => app.research_open_from_menu(&name),
             }
-        }
-        // A schedule runs in the window's project, and the form reads its items.
-        CardAction::Schedule if folder.as_ref().is_some_and(|folder| *folder != here) => {
-            app.status = format!(
-                "research: '{name}' belongs to another project; open that project to schedule it"
-            );
         }
         CardAction::Schedule => crate::dialogs::research_list::open_schedule(ctx, app, &name),
         CardAction::BuildDeck => {

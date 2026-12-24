@@ -1564,7 +1564,7 @@ compare the top 5 small SUVs on the market in the UK
 Step 4 of 7: researching 5 alternatives                          3m 12s
   Ford Puma      done        6 pages   [########] 8 of 8
   Nissan Juke    reading     4 pages   [#####   ] 5 of 8
-  Seat Arona     failed, its searches failed
+  Seat Arona     failed, the web could not be searched
   MG ZS          waiting
 38 pages read - 2 pages failed - 3 not allowed by the site - 1 conflict
 Now: reading cars.example
@@ -1574,7 +1574,7 @@ Now: reading cars.example
 - The bars and counts show finished work: values found, items checked. The card
   gives no percentage and does not guess when the run ends.
 - A row that fails says why, and the rest of the run goes on.
-- Under the steps the card says why some were skipped (`Skipped Your check: the saved
+- Under these lines the card says why some were skipped (`Skipped Your check: the saved
   list is used`), and what the run does not do as asked, such as the alternatives that
   a list was too long for.
 - When nothing was reported for 20 seconds, the last line says what the run
@@ -1605,9 +1605,10 @@ deletes nothing; a comparison starts from the list that was agreed. If the run w
 refused because the name was taken, Retry is refused too. Only a report has
 **Continue**.
 
-The buttons work on the folder that the run wrote to, also when the window has moved
-to another project. **Schedule** is refused there, because a schedule runs in the
-window's project.
+The buttons that open something use the folder that the run wrote to, also when the
+window has moved to another project. **Build deck**, **Retry**, **Continue** and
+**Schedule** start work in the window's project, so they are refused there: open the
+project of the run first.
 
 The status bar shows the same step, `Research: 4 of 7`, with the number of runs
 when there are several. A run that waits for you comes first, `Research: waiting

@@ -157,14 +157,20 @@ fn test_picture_card_stopped_and_failed() {
     pictures("report-stopped", &run, (90, 1), false);
     let run = runs::stopped(runs::tracker());
     pictures("tracker-stopped", &run, (90, 1), false);
-    let why = "No page names an alternative to compare. Name some in the topic.";
-    let run = runs::failed(runs::comparison(), why);
+    let run = runs::without_pages();
     pictures("comparison-failed", &run, (200, 1), false);
 }
 
 #[test]
 fn test_picture_card_twelve_rows() {
-    pictures("comparison-twelve", &runs::twelve(), (640, 1), false);
+    let mut run = runs::twelve();
+    pictures("comparison-twelve", &run, (640, 1), false);
+    runs::skip(&mut run, 1, "you named them");
+    runs::note(
+        &mut run,
+        "You named 14 alternatives; the first 12 were used.",
+    );
+    pictures("comparison-twelve-notes", &run, (640, 1), false);
 }
 
 #[test]

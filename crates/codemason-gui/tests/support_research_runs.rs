@@ -9,7 +9,7 @@ use codemason_app_core::app::research_review_edit::ResearchKind;
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_research::recipe::compare::{Comparison, Verdict, summary_line};
 use codemason_research::recipe::{
-    Alternative, Property, RecipeEvent, RecipePlan, StageState, report,
+    Alternative, Property, RecipeError, RecipeEvent, RecipePlan, StageState, report,
 };
 
 /// The stages of a comparison.
@@ -215,7 +215,14 @@ pub fn comparison() -> ResearchProgress {
     row(&mut run, 0, names[0], Done, "", (6, 8));
     row(&mut run, 1, names[1], Running, "reading", (4, 5));
     row(&mut run, 2, names[2], Running, "searching", (1, 0));
-    row(&mut run, 3, names[3], Failed, "its searches failed", (0, 0));
+    row(
+        &mut run,
+        3,
+        names[3],
+        Failed,
+        "the web could not be searched",
+        (0, 0),
+    );
     stage(&mut run, 3, Running, (2, 5));
     tallies(
         &mut run,
@@ -233,6 +240,18 @@ pub fn comparison() -> ResearchProgress {
     run
 }
 
+/// A comparison that could read nothing, ended by the engine's error for that.
+pub fn without_pages() -> ResearchProgress {
+    let mut run = begun(ResearchKind::Compare, "small-suvs-uk", "Puma or Juke");
+    reach(&mut run, 3);
+    for (at, name) in ["Ford Puma", "Nissan Juke"].into_iter().enumerate() {
+        let why = "the web could not be searched";
+        row(&mut run, at, name, StageState::Failed, why, (0, 0));
+    }
+    stage(&mut run, 3, StageState::Running, (2, 2));
+    failed(run, &RecipeError::NoPages.to_string())
+}
+
 /// A comparison of the twelve alternatives it can hold, with long names.
 pub fn twelve() -> ResearchProgress {
     use StageState::{Done, Failed, Running, Waiting};
@@ -248,7 +267,7 @@ pub fn twelve() -> ResearchProgress {
         let name = format!("Example Motors Family Estate {} Hybrid Touring", at + 1);
         let (state, note, counts) = match at {
             0..4 => (Done, "", (12, 8)),
-            4 => (Failed, "its searches failed", (3, 0)),
+            4 => (Failed, "the web could not be searched", (3, 0)),
             5..8 => (Running, "waiting to be read", (10, 3)),
             _ => (Waiting, "", (0, 0)),
         };

@@ -650,18 +650,27 @@ fn retry(app: &mut App) {
     app.research_run_from_card(&card.name, &card.topic, &line);
 }
 
-/// Let nothing be written into the folder of `item`, or let it again.
-#[cfg(unix)]
-fn lock_item(dir: &Path, locked: bool) {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = if locked { 0o555 } else { 0o755 };
-    let item = dir.join("research/item");
-    std::fs::set_permissions(item, std::fs::Permissions::from_mode(mode)).expect("its rights");
+/// Take the places of the report's companion file, or free them again. A file
+/// cannot be written over a folder, whoever runs the test. Midnight can pass
+/// before the file is written, so the one of tomorrow is taken too.
+fn block_companion(dir: &Path, blocked: bool) {
+    for days in 0..2 {
+        let day = chrono::Utc::now() + chrono::Duration::days(days);
+        let file = format!("research/item/CORPA-{}.md", day.format("%Y-%m-%d"));
+        let file = dir.join(file);
+        if blocked {
+            if file.is_file() {
+                std::fs::remove_file(&file).expect("the first one");
+            }
+            std::fs::create_dir(&file).expect("the place of the file");
+        } else {
+            std::fs::remove_dir(&file).expect("the place of the file");
+        }
+    }
 }
 
 /// Handle the app's events until the report of the only card is past its first
 /// stage, then let it fail to write its files.
-#[cfg(unix)]
 async fn fail_the_report(
     app: &mut App,
     events: &mut tokio::sync::broadcast::Receiver<Event>,
@@ -672,11 +681,10 @@ async fn fail_the_report(
         recipe.is_some_and(|recipe| recipe.step().is_some_and(|(step, ..)| step > 1))
     })
     .await;
-    lock_item(dir, true);
+    block_companion(dir, true);
 }
 
 /// As for the other types, but for a report that can be written the second time.
-#[cfg(unix)]
 #[tokio::test]
 async fn test_retry_finishes_a_report_that_could_not_be_written() {
     let dir = crate::test_temp_dir().expect("temp dir");
@@ -686,7 +694,7 @@ async fn test_retry_finishes_a_report_that_could_not_be_written() {
         .await;
     fail_the_report(&mut app, &mut events, dir.path()).await;
     pump(&mut app, &mut events, has_ended).await;
-    lock_item(dir.path(), false);
+    block_companion(dir.path(), false);
     let error = error_of(&app);
     assert!(!error.contains("already exists"), "{error}");
     let mine = dir.path().join("research/item/mine.txt");
@@ -850,19 +858,14 @@ async fn test_a_run_that_ends_early_never_asks_for_an_answer() {
     assert!(!asked_before_the_end(&mut app, &mut events).await);
     error_of(&app);
 
-    #[cfg(unix)]
-    {
-        let dir = crate::test_temp_dir().expect("temp dir");
-        let mut app = offline_app(dir.path());
-        let mut events = app.event_bus.subscribe();
-        app.execute_slash_command("/research create item cars --max-queries 1")
-            .await;
-        fail_the_report(&mut app, &mut events, dir.path()).await;
-        let asked = asked_before_the_end(&mut app, &mut events).await;
-        lock_item(dir.path(), false);
-        assert!(!asked);
-        error_of(&app);
-    }
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = offline_app(dir.path());
+    let mut events = app.event_bus.subscribe();
+    app.execute_slash_command("/research create item cars --max-queries 1")
+        .await;
+    fail_the_report(&mut app, &mut events, dir.path()).await;
+    assert!(!asked_before_the_end(&mut app, &mut events).await);
+    error_of(&app);
 }
 
 #[tokio::test]

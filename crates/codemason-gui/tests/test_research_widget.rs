@@ -946,7 +946,10 @@ fn test_failed_row_shows_its_reason_and_the_run_goes_on() {
     let run = runs::comparison();
     assert_eq!(outcome(&run), Outcome::Running);
     let harness = card(run);
-    assert!(says(&harness, "Seat Arona: failed, its searches failed"));
+    assert!(says(
+        &harness,
+        "Seat Arona: failed, the web could not be searched"
+    ));
     assert!(says_part(&harness, "Step 4 of 7"));
     assert!(says(&harness, STOP_LABEL));
     assert!(!says(&harness, RETRY_LABEL) && !says(&harness, FAILED_WORD_ON_BADGE));
@@ -1021,13 +1024,31 @@ fn test_twelve_rows_fit_the_smallest_window() {
     }
     assert!(says_part(
         &harness,
-        "5 Hybrid Touring: failed, its searches failed"
+        "5 Hybrid Touring: failed, the web could not be searched"
     ));
     // What the run does now is in the window with them.
     let now = harness.get_by_label("Now: reading example.com").rect();
     assert!(pane.contains_rect(now), "{now:?}");
     let stop = harness.get_by_label(STOP_LABEL).rect();
     assert!(pane.contains_rect(stop), "{stop:?}");
+
+    // Also when the run has something to say about its list.
+    let mut run = runs::twelve();
+    runs::skip(&mut run, 1, "you named them");
+    runs::note(
+        &mut run,
+        "You named 14 alternatives; the first 12 were used.",
+    );
+    let (run, now) = runs::after(run, 192, 1);
+    let harness = card_in(NARROW, run, None, now);
+    let last = harness
+        .get_by_label_contains("Family Estate 12 Hybrid")
+        .rect();
+    assert!(pane.contains_rect(last), "{last:?}");
+    let now = harness.get_by_label("Now: reading example.com").rect();
+    assert!(pane.contains_rect(now), "{now:?}");
+    assert!(says_part(&harness, "the first 12 were used"));
+    assert!(says(&harness, "Skipped Find alternatives: you named them"));
 }
 
 #[test]
@@ -1071,9 +1092,8 @@ fn test_a_stopped_run_reads_stopped() {
 
 #[test]
 fn test_a_failed_run_says_why_and_offers_retry() {
-    let why = "No page names an alternative to compare. Name some in the topic.";
-    let run = runs::failed(runs::comparison(), why);
-    let mut harness = card(run);
+    let why = "no pages could be read";
+    let mut harness = card(runs::without_pages());
     assert!(says(&harness, FAILED_WORD_ON_BADGE));
     assert!(says(&harness, "Failed at step 4 of 7: Research"));
     harness.get_by_role_and_label(Role::Alert, why);

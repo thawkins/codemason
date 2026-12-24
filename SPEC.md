@@ -4955,17 +4955,18 @@ says comes from the run first and its stages second: a waiting list check shows
 `RecipeEvent::Question` until its stages start over
 (`ResearchProgress::waits_for_answer`). A live run with a failed stage and no
 question was stopped or fails: it reads `Ending the run`
-(`ResearchProgress::is_ending`). The reasons of skipped stages have a line under the
-rail and are in its accessible name, and `RecipeEvent::Note` carries what the run
-does not do as asked (`RecipeProgress::notes`). The limit of the web search shows
+(`ResearchProgress::is_ending`). The reasons of skipped stages have a line below what
+the run does now and are in the rail's accessible name, and `RecipeEvent::Note`
+carries what the run does not do as asked (`RecipeProgress::notes`). The limit of the web search shows
 while the Search stage runs (`ResearchProgress::web_search_ends`). Notes, names and
 the summary are made one short plain line in `RecipeProgress::apply`. The summary is
 the engine's: `recipe::compare::summary_line` and `recipe::report::summary_line`. A
 finished card has
 `headline` and the buttons of its type (**Open comparison** and **Open newsletter**
-open the file in `RecipeProgress::open`, **Schedule** the List's schedule form, and
-all of them use `ResearchProgress::research_root`, so **Schedule** is refused for a run
-of another project); a stopped one reads **Stopped** (`StepState::Stopped` on the
+open the file in `RecipeProgress::open`, **Schedule** the List's schedule form). The
+buttons that open a file or the folder use `ResearchProgress::research_root`. Build deck,
+Retry, Continue and Schedule act in the window's project, so all four are refused for a
+run of another one (`messages::acts_in_project`); a stopped one reads **Stopped** (`StepState::Stopped` on the
 rail), and only a report has Continue: the others say which command runs them again. A
 failed one shows `ResearchProgress::failure`. A live card asks for a
 frame a second, an ended one for none. The rest of this section is about runs

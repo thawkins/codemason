@@ -436,7 +436,12 @@ impl<'a> Researcher<'a> {
 
     fn close_row(&self, at: usize, state: &OptionState) {
         if state.failed {
-            self.row_of(at, StageState::Failed, "its searches failed", state);
+            self.row_of(
+                at,
+                StageState::Failed,
+                "the web could not be searched",
+                state,
+            );
         } else {
             self.row_of(at, StageState::Done, "", state);
         }

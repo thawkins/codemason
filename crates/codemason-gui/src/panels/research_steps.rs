@@ -383,9 +383,6 @@ pub(super) fn body(
     small(ui, palette, &progress.topic, soft);
     if standing != Standing::Finished {
         rail(ui, palette, recipe, standing);
-        for text in skipped_lines(recipe) {
-            small(ui, palette, &text, soft);
-        }
     }
     if standing.is_live() {
         // The time since the start is stated in seconds.
@@ -403,9 +400,6 @@ pub(super) fn body(
         two_ends(ui, palette, step.as_deref().unwrap_or("Working"), &elapsed);
     } else if let Some(text) = ending(progress, recipe, standing) {
         line(ui, palette, &text, text_size::BODY, strong, Weight::Regular);
-    }
-    for note in &recipe.notes {
-        paragraph(ui, note, text_size::SMALL, soft);
     }
     if standing == Standing::Working && recipe.rows.is_empty() {
         stage_count(ui, palette, recipe);
@@ -430,6 +424,15 @@ pub(super) fn body(
         if let Some(text) = now_line(progress, now) {
             small(ui, palette, &text, strong);
         }
+    }
+    // Below what changes, which has to stay in a small window with many rows.
+    if standing != Standing::Finished {
+        for text in skipped_lines(recipe) {
+            small(ui, palette, &text, soft);
+        }
+    }
+    for note in &recipe.notes {
+        paragraph(ui, note, text_size::SMALL, soft);
     }
     let next = buttons(ui, palette, progress, recipe, standing);
     stop.or(next)

@@ -2423,7 +2423,18 @@ fn finished_tracker(
     }));
     let mut run = runs::begun(ResearchKind::Track, "topic-a", "Topic A");
     runs::reach(&mut run, 5);
-    let mut run = runs::finished(run, "1 added", Some("UPDATE-2026-12-24.md"));
+    let run = runs::finished(run, "1 added", Some("UPDATE-2026-12-24.md"));
+    show_run(harness, root, run);
+}
+
+/// Put `run` in the place of the card of `topic-a`, with its folder under `root`.
+fn show_run(
+    harness: &mut Harness<'static, Shell>,
+    root: &std::path::Path,
+    mut run: codemason_app_core::research_progress::ResearchProgress,
+) {
+    let app = harness.state_mut().app_mut();
+    run.name = "topic-a".to_string();
     run.research_root = Some(root.join("research"));
     let tracker = app.research_progress.iter_mut();
     let tracker = tracker.into_iter().find(|run| run.name == "topic-a");
@@ -2538,5 +2549,126 @@ fn test_research_card_stays_in_the_folder_of_its_run() {
             unreachable!("the waiter matched an open-research-view event");
         };
         assert_eq!(path, file);
+    }
+}
+
+/// Every file and folder under `dir`, with the text of the files.
+fn tree(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("a folder").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(tree(&path));
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        found.push((path, text));
+    }
+    found.sort();
+    found
+}
+
+/// The cards whose buttons start something in the window's project, with the
+/// button: each recorded command that Retry can repeat, and the other three.
+fn starting_cards() -> Vec<(
+    codemason_app_core::research_progress::ResearchProgress,
+    &'static str,
+)> {
+    use codemason_gui::panels::research_widget::{
+        BUILD_DECK_LABEL, CONTINUE_LABEL, RETRY_LABEL, SCHEDULE_LABEL,
+    };
+    let failed = |line: &str| runs::failed(runs::report().with_invocation(line), "no model");
+    let news = Some("UPDATE-2026-12-24.md");
+    vec![
+        (runs::finished_report(20, 145), BUILD_DECK_LABEL),
+        (failed("/research create topic-a Topic A"), RETRY_LABEL),
+        (failed("/research create topic-b Topic B"), RETRY_LABEL),
+        (failed("/research update topic-a"), RETRY_LABEL),
+        (failed("/research update topic-a --type track"), RETRY_LABEL),
+        (failed("/research continue topic-a"), RETRY_LABEL),
+        (failed("/research deck topic-a"), RETRY_LABEL),
+        (runs::stopped(runs::report()), CONTINUE_LABEL),
+        (
+            runs::finished(runs::tracker(), "1 added", news),
+            SCHEDULE_LABEL,
+        ),
+    ]
+}
+
+/// The window's project can have an item of the same name. A button on the card
+/// of a run of another project starts nothing there and changes nothing.
+#[test]
+fn test_research_card_of_another_project_starts_nothing() {
+    let mut wrong = Vec::new();
+    for (at, (run, label)) in starting_cards().into_iter().enumerate() {
+        let scratch = Scratch::new(&format!("card-there-{at}"));
+        let elsewhere = Scratch::new(&format!("card-here-{at}"));
+        scratch.item("topic-a", "Topic A");
+        let line = "/research create topic-a Another topic";
+        item_with(&elsewhere, "topic-a", "completed", Some(line));
+        let case = format!("{label}: {:?}", run.invocation);
+        let (runtime, mut harness) = rig(elsewhere.dir.dir());
+        finished_tracker(&runtime, &mut harness, scratch.dir.dir());
+        show_run(&mut harness, scratch.dir.dir(), run);
+        let cards = format!("{:?}", harness.state().app().research_progress);
+        let (here, there) = (tree(elsewhere.dir.dir()), tree(scratch.dir.dir()));
+
+        harness.get_by_label(label).click();
+        harness.run_steps(5);
+        let settle = std::time::Duration::from_millis(100);
+        runtime.block_on(async { tokio::time::sleep(settle).await });
+        harness.run_steps(5);
+
+        let app = harness.state().app();
+        for (holds, what) in [
+            (
+                app.status.contains("belongs to another project"),
+                "it is refused",
+            ),
+            (
+                format!("{:?}", app.research_progress) == cards,
+                "no run starts",
+            ),
+            (
+                tree(elsewhere.dir.dir()) == here,
+                "the window's project is as it was",
+            ),
+            (
+                tree(scratch.dir.dir()) == there,
+                "the run's project is as it was",
+            ),
+            (harness.query_by_label("Weekly").is_none(), "no form opens"),
+        ] {
+            if !holds {
+                wrong.push(format!("{case}: not true that {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same buttons go on working in the project of the run.
+#[test]
+fn test_research_card_starts_runs_in_its_own_project() {
+    use codemason_gui::panels::research_widget::SCHEDULE_LABEL;
+    for (at, (run, label)) in starting_cards().into_iter().enumerate() {
+        let scratch = Scratch::new(&format!("card-own-{at}"));
+        let line = "/research create topic-a Topic A";
+        item_with(&scratch, "topic-a", "completed", Some(line));
+        let case = format!("{label}: {:?}", run.invocation);
+        let (runtime, mut harness) = rig(scratch.dir.dir());
+        finished_tracker(&runtime, &mut harness, scratch.dir.dir());
+        show_run(&mut harness, scratch.dir.dir(), run);
+        let cards = format!("{:?}", harness.state().app().research_progress);
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+        if label == SCHEDULE_LABEL {
+            wait_for_rows(&mut harness);
+            assert!(harness.query_by_label("Weekly").is_some(), "{case}");
+            continue;
+        }
+        let app = harness.state().app();
+        assert!(!app.status.contains("another project"), "{case}");
+        let after = format!("{:?}", app.research_progress);
+        assert_ne!(after, cards, "{case}: a run was started or refused");
     }
 }
