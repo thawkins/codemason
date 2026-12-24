@@ -958,7 +958,7 @@ impl Shell {
     /// Bring `pane` to the front of its tab group, and its window, if it was
     /// moved to one, before the others.
     fn bring_to_front(&mut self, ctx: &egui::Context, pane: PaneId) {
-        self.windows.raise(ctx, pane);
+        self.raise_panel(ctx, pane);
         match dock::bring_to_front(&mut self.layout, pane) {
             Ok(true) => {
                 self.layout_dirty = true;
@@ -1744,6 +1744,7 @@ impl Shell {
         let blocks_windows = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
         if blocks_windows && !self.blocked_windows {
             self.raise_main_from_window(ui.ctx());
+            self.windows.raise_main_instead(ui.ctx());
         }
         self.blocked_windows = blocks_windows;
     }

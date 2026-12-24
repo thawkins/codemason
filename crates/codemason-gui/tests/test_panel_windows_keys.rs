@@ -11,7 +11,7 @@ use std::sync::Arc;
 use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, RollbackOfferState};
 use codemason_app_core::diff_view::DiffLayout;
 use codemason_config::permission::PermissionRequest;
-use codemason_gui::dialogs::{self, blocks_panel_windows};
+use codemason_gui::dialogs::{self, ActiveDialog, blocks_panel_windows};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, viewport_id};
 use codemason_gui::panels::diff::MARK_REVIEWED;
@@ -478,6 +478,9 @@ fn only_some_dialogs_leave_the_panel_windows_alone() {
     assert!(!blocks(|_| ()));
     assert!(blocks(|app| app.show_shortcuts = true));
     assert!(blocks(|app| app.quit_confirm_open = true));
+    // The queue pane draws these two.
+    assert!(blocks(|app| app.queue_menu_open = true));
+    assert!(blocks(|app| app.queue_show_open = true));
     assert!(!blocks(|app| {
         app.session.pending_rollback = Some(RollbackOfferState {
             session_id: "session".to_string(),
@@ -505,4 +508,80 @@ fn a_second_press_in_one_frame_does_not_answer_the_dialog_of_the_first() {
     rig.steps(3);
     assert!(rig.app().pending_memory_delete.is_some());
     assert_eq!(rig.app().memory_cache_entries.len(), 3);
+}
+
+/// Whether a window was asked to come to the front, or asked for attention.
+fn calls_for_a_person(commands: &[ViewportCommand]) -> bool {
+    commands.iter().any(|command| {
+        matches!(
+            command,
+            ViewportCommand::Focus | ViewportCommand::RequestUserAttention(_)
+        )
+    })
+}
+
+#[test]
+fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
+    let workflow = PaneId::Workflow;
+    let id = viewport_id(workflow);
+    let mut rig = rig();
+    rig.open_flow();
+    rig.tear_off(workflow);
+    rig.click_in(workflow, ADD_AGENT);
+    // The person goes on in the main window.
+    rig.windows.set_focused(id, false);
+    rig.steps(10);
+    rig.windows.commands(id);
+    rig.times_raised(ViewportId::ROOT);
+
+    rig.act(App::request_quit);
+    // Longer than a window has to get the focus.
+    rig.steps(10);
+    assert_eq!(
+        dialogs::active(rig.app()),
+        Some(ActiveDialog::WorkflowQuestion)
+    );
+    assert!(rig.windows.has_label(id, WAITING));
+    let commands = rig.windows.commands(id);
+    assert!(!calls_for_a_person(&commands), "{commands:?}");
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+}
+
+#[test]
+fn a_dialog_takes_over_from_a_window_that_is_being_raised() {
+    let mut rig = rig();
+    let log = viewport_id(PaneId::Log);
+    rig.tear_off(PaneId::Log);
+    rig.windows.set_focused(log, false);
+    rig.steps(10);
+    let shortcut = press(Modifiers::ALT, Key::L);
+    rig.harness.input_mut().events.push(shortcut);
+    rig.steps(1);
+    assert_eq!(rig.times_raised(log), 1);
+    rig.times_raised(ViewportId::ROOT);
+
+    rig.act(|app| app.show_shortcuts = true);
+    rig.steps(10);
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+    let commands = rig.windows.commands(log);
+    assert!(!calls_for_a_person(&commands), "{commands:?}");
+}
+
+#[test]
+fn the_queue_menu_of_a_panel_window_opens_in_the_main_one() {
+    let mut rig = rig();
+    let log = viewport_id(PaneId::Log);
+    rig.tear_off(PaneId::Log);
+    rig.times_raised(ViewportId::ROOT);
+
+    rig.press_in(PaneId::Log, Modifiers::ALT, Key::Q);
+    assert!(rig.app().queue_menu_open);
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+    assert!(rig.windows.has_label(log, WAITING));
+
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    assert!(!rig.app().queue_menu_open);
+    assert!(!rig.windows.has_label(log, WAITING));
+    rig.press_in(PaneId::Log, Modifiers::ALT, Key::I);
+    assert!(rig.app().show_tasks_panel);
 }

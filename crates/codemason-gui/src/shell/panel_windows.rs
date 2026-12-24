@@ -117,6 +117,20 @@ impl Shell {
         }
     }
 
+    /// Bring the window of `pane` to the front, if it has one. While a dialog
+    /// waits, that is the main window: a question about the workflow is asked
+    /// together with showing it.
+    pub(super) fn raise_panel(&mut self, ctx: &egui::Context, pane: PaneId) {
+        if !self.windows.contains(pane) {
+            return;
+        }
+        if dialogs::blocks_panel_windows(ctx, &self.app) {
+            self.windows.raise_main(ctx);
+        } else {
+            self.windows.raise(ctx, pane);
+        }
+    }
+
     /// Raise the windows of the panels that a shortcut or a command has turned
     /// on. The flags are for the docked tabs, so the tab that was in front there
     /// gets its flag back, which the shortcut has turned off.
@@ -124,7 +138,7 @@ impl Shell {
         let mut is_raised = false;
         for pane in PaneId::LEFT_TABS {
             if self.windows.contains(pane) && dock::pane_is_flag_set(&self.app, pane) {
-                self.windows.raise(ctx, pane);
+                self.raise_panel(ctx, pane);
                 dock::set_flag(&mut self.app, pane, false);
                 is_raised = true;
             }

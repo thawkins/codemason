@@ -136,6 +136,21 @@ impl PanelWindows {
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
+    /// Bring the main window to the front instead of the panel windows that may
+    /// still get the focus, because a dialog waits there.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    pub fn raise_main_instead(&mut self, ctx: &egui::Context) {
+        let count = self.raised.len();
+        self.raised
+            .retain(|raised| raised.window == ViewportId::ROOT);
+        if self.raised.len() < count {
+            self.raise_main(ctx);
+        }
+    }
+
     /// Let the raised windows that did not get the focus ask for attention, once
     /// each. Call it in every frame.
     ///

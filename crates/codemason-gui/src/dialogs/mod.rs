@@ -430,6 +430,9 @@ pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
 /// ([`crate::panel_windows`]). A question about one session does not: the panels
 /// are not about it, and none of their keys answers it.
 ///
+/// The menu and the list of the input queue stop them too. The queue pane draws
+/// those, so [`active`] does not name them, but they take every key.
+///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, whose memory holds the overlays' state.
@@ -444,6 +447,7 @@ pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
         return true;
     }
     match active(app) {
+        None if app.queue_menu_open || app.queue_show_open => true,
         None
         | Some(ActiveDialog::ContextMenu)
         | Some(ActiveDialog::Permission)
