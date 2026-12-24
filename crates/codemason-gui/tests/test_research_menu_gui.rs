@@ -2510,7 +2510,7 @@ fn test_research_card_stays_in_the_folder_of_its_run() {
     scratch.item("topic-a", "Topic A");
     // The window's project has an item of the same name.
     elsewhere.item("topic-a", "Another topic");
-    let folder = scratch.dir.dir().join("research/topic-a");
+    let folder = scratch.dir.dir().join("research").join("topic-a");
     let file = folder.join("RESEARCH-2026-12-24.md");
     std::fs::write(&file, "---\nname: topic-a\n---\n# Of the run\n").expect("report");
     let (runtime, mut harness) = rig(elsewhere.dir.dir());
