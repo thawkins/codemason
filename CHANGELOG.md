@@ -216,6 +216,10 @@
 
 ### Changed
 
+- README.md is a short presentation of codemason with new screenshots of the current
+  window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
+  pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
+  be made again after a change of the window.
 - A `Workflow` or `Diff` tab that is let go outside the window opens in a window of its
   own. It used to float inside the main window; hold `Ctrl` (`Cmd` on macOS) while you
   let go inside to float it.
