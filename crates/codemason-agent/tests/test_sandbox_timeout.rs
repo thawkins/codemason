@@ -91,10 +91,12 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-/// The shells an image may have as `sh`, as far as this computer has them.
+/// The shells an image may have as `sh`.
+const KNOWN_SHELLS: [&[&str]; 4] = [&["sh"], &["bash"], &["dash"], &["busybox", "sh"]];
+
+/// Those of [`KNOWN_SHELLS`] that this computer has.
 fn shells() -> Vec<&'static [&'static str]> {
-    let known: [&[&str]; 4] = [&["sh"], &["bash"], &["dash"], &["busybox", "sh"]];
-    let found = known
+    let found = KNOWN_SHELLS
         .into_iter()
         .filter(|shell| on_path(shell[0]).is_some());
     found.collect()
@@ -177,8 +179,18 @@ async fn many_short_commands_never_wait_for_the_watchdog() {
 
 /// `dash`, the `sh` of Debian, reports a job that a signal ended. The watchdog is
 /// no part of the command, so its output must not show that.
+///
+/// Only `dash` shows the fault, so a CI run without it would prove nothing.
 #[tokio::test]
 async fn the_watchdog_leaves_no_trace_in_the_output() {
+    let missing: Vec<_> = KNOWN_SHELLS
+        .into_iter()
+        .filter(|shell| on_path(shell[0]).is_none())
+        .collect();
+    eprintln!("not tested, not on this computer: {missing:?}");
+    if std::env::var_os("CI").is_some() {
+        assert!(on_path("dash").is_some(), "CI must have `dash`");
+    }
     let scratch = crate::test_temp_dir().expect("scratch");
     for shell in shells() {
         let sandbox = HostShell::new(shell, String::new(), scratch.path());
