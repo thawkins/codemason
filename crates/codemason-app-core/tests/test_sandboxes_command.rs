@@ -1485,6 +1485,7 @@ async fn unknown_forms_do_nothing() {
     for form in app.get_command_suggestions("sandboxes") {
         assert!(help.contains(&format!("/sandboxes {form}")), "{form}");
     }
+    assert!(help.contains("archived and deleted sessions, files included"));
     for wrong in ["frob", "delete", "delete a b --yes", "stop 0be9c1 --yes"] {
         let text = answer(&mut app, &format!("/sandboxes {wrong}")).await;
         assert!(text.contains("[warn]"), "{wrong}: {text}");

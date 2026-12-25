@@ -1331,7 +1331,8 @@ impl App {
                      | `/backend <id>` | Switch to a backend by its registered id |\n\
                      | `/backend help` | Show this help |\n\n\
                      Panel keys: `Up`/`Down` move the cursor, `Enter` switches to the \
-                     highlighted backend, `Esc` closes. A backend whose health is not \
+                     highlighted backend, `S` opens the Sandboxes dialog, `Esc` closes. \
+                     A backend whose health is not \
                      `ok` cannot be selected. The switch persists to `codemason.json` and \
                      applies to the next turn.",
                 );

@@ -323,6 +323,7 @@ async fn backend_help_renders_usage_and_changes_no_state() {
         "podman",
         "docker",
         "help",
+        "`S` opens the Sandboxes dialog",
     ] {
         assert!(text.contains(needle), "help must mention {needle}: {text}");
     }

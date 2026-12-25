@@ -632,7 +632,7 @@ pub(super) fn help() -> String {
          | `/sandboxes list` | List the sandboxes of every configured backend |\n\
          | `/sandboxes stop <session>` | End the container and keep the workspace |\n\
          | `/sandboxes delete <session> [--yes]` | Delete the container and the workspace |\n\
-         | `/sandboxes cleanup [--yes]` | Delete the sandboxes of all archived and deleted sessions |\n\
+         | `/sandboxes cleanup [--yes]` | Delete the sandboxes of all archived and deleted sessions, files included |\n\
          | `/sandboxes help` | Show this help |\n\n\
          `<session>` is a session's id, or at least the first {MIN_PREFIX} characters of it. \
          Without `--yes`, `delete` and `cleanup` only say what they would delete. After \
