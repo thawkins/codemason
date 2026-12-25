@@ -173,14 +173,14 @@ impl FileDialogs {
     /// # Returns
     ///
     /// Dialogs whose answers wake the context given to [`Self::bind`]
-    /// (`ctx.request_repaint()`); before that, nothing is woken.
+    /// (its main window); before that, nothing is woken.
     #[must_use]
     pub fn new() -> Self {
         let ctx: Arc<OnceLock<egui::Context>> = Arc::new(OnceLock::new());
         let wake_ctx = Arc::clone(&ctx);
         let dialogs = Dialogs::new(Arc::new(move || {
             if let Some(ctx) = wake_ctx.get() {
-                ctx.request_repaint();
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
         }));
         Self { dialogs, ctx }

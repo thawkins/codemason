@@ -1,6 +1,7 @@
-//! Separate windows for tests: draws every immediate viewport with an input
-//! and an output of its own, as eframe does, but without opening or painting
-//! anything.
+//! Separate windows for tests: draws every other viewport with an input and an
+//! output of its own, as eframe does, but without opening or painting anything.
+//! An immediate viewport is drawn with its parent, a deferred one by
+//! [`FakeWindows::draw_waiting`].
 //!
 //! `egui_kittest` embeds a viewport in the main window by default, where it
 //! shares the main window's input, focus and accessibility tree. With
@@ -20,10 +21,10 @@ use egui_kittest::kittest::{Queryable, State as Tree};
 /// The size of a window whose builder gives none.
 const DEFAULT_SIZE: egui::Vec2 = egui::Vec2::new(800.0, 600.0);
 
-/// Draws every immediate viewport as a window of its own, with its own input.
+/// Draws every other viewport as a window of its own, with its own input.
 ///
-/// The windows are drawn while the harness draws the main window, so whatever
-/// is queued here is seen in the harness's next step. The renderer belongs to
+/// The immediate ones are drawn while the harness draws the main window, so
+/// whatever is queued for them is seen in the harness's next step. The renderer belongs to
 /// the thread: install one `FakeWindows` per test.
 pub struct FakeWindows {
     /// Never locked while a window's ui runs, which may ask for another
@@ -38,6 +39,18 @@ struct Windows {
     /// Commands that no test has taken yet. Kept apart from the windows,
     /// because the main window gets some too.
     commands: OrderedViewportIdMap<Vec<ViewportCommand>>,
+    /// The windows that draw themselves, as egui described them last.
+    deferred: OrderedViewportIdMap<Deferred>,
+    /// The time, if it has gone on since the last frame of the main window.
+    time: Option<f64>,
+}
+
+/// A window that draws itself.
+#[derive(Clone)]
+struct Deferred {
+    parent: ViewportId,
+    builder: egui::ViewportBuilder,
+    draw: Arc<egui::DeferredViewportUiCallback>,
 }
 
 /// One open window.
@@ -96,6 +109,15 @@ impl egui::plugin::Plugin for OutputRecorder {
         windows
             .open
             .retain(|id, _| output.viewport_output.contains_key(id));
+        let deferred = output.viewport_output.iter().filter_map(|(id, viewport)| {
+            let deferred = Deferred {
+                parent: viewport.parent,
+                builder: viewport.builder.clone(),
+                draw: viewport.viewport_ui_cb.clone()?,
+            };
+            Some((*id, deferred))
+        });
+        windows.deferred = deferred.collect();
     }
 }
 
@@ -120,6 +142,56 @@ impl FakeWindows {
             draw(&renderer, ctx, viewport);
         });
         Self { windows }
+    }
+
+    /// Draw the deferred windows that wait for a frame: those that have just
+    /// opened, have input or have asked for it. eframe draws no others.
+    pub fn draw_waiting(&self, ctx: &egui::Context) {
+        let deferred = self.windows.lock().deferred.clone();
+        for (id, window) in deferred {
+            let is_waiting = {
+                let windows = self.windows.lock();
+                let has_input = windows.open.get(&id).is_none_or(|window| {
+                    !window.events.is_empty() || !window.info.events.is_empty()
+                });
+                windows.deferred.contains_key(&id)
+                    && (has_input || ctx.has_requested_repaint_for(&id))
+            };
+            if !is_waiting {
+                continue;
+            }
+            let ids = egui::ViewportIdPair {
+                this: id,
+                parent: window.parent,
+            };
+            let input = next_input(&mut self.windows.lock(), ctx, ids, &window.builder);
+            let output = ctx.run_ui(input, |ui| (window.draw)(ui));
+            keep(&mut self.windows.lock(), id, output);
+        }
+    }
+
+    /// Let `seconds` pass without a frame of the main window, as while a desktop
+    /// does not draw it. eframe still runs `logic` if the window has asked for a
+    /// frame, and the windows that draw themselves go on.
+    pub fn step_without_main(
+        &self,
+        ctx: &egui::Context,
+        seconds: f64,
+        logic: impl FnOnce(&egui::Context),
+    ) {
+        let main = ctx.input_for(ViewportId::ROOT, |i| (i.time, i.raw.clone()));
+        {
+            let mut windows = self.windows.lock();
+            windows.time = Some(windows.time.unwrap_or(main.0) + seconds);
+        }
+        if ctx.has_requested_repaint_for(&ViewportId::ROOT) {
+            let output = ctx.run_logic(&main.1, logic);
+            let mut windows = self.windows.lock();
+            for (id, commands) in output.viewport_commands {
+                windows.commands.entry(id).or_default().extend(commands);
+            }
+        }
+        self.draw_waiting(ctx);
     }
 
     /// The windows that the last frame of the main window drew.
@@ -182,6 +254,16 @@ impl FakeWindows {
         self.with(id, |window| {
             let queue = Mutex::default();
             let found = window.root(&queue).query_all_by_label(label).next();
+            found.is_some()
+        })
+    }
+
+    /// Whether window `id` shows a node with `part` in its label.
+    #[track_caller]
+    pub fn has_label_with(&self, id: ViewportId, part: &str) -> bool {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            let found = window.root(&queue).query_all_by_label_contains(part).next();
             found.is_some()
         })
     }
@@ -279,11 +361,8 @@ impl Window {
 /// Draw one viewport, as `render_immediate_viewport` of eframe does.
 fn draw(windows: &Mutex<Windows>, ctx: &egui::Context, mut viewport: egui::ImmediateViewport<'_>) {
     let ids = viewport.ids;
-    let input = next_input(&mut windows.lock(), ctx, &viewport);
-    let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
-    // Nothing is painted here.
-    output.textures_delta.clear();
-
+    let input = next_input(&mut windows.lock(), ctx, ids, &viewport.builder);
+    let output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
     // An immediate viewport is only drawn with its parent, so eframe paints the
     // parent when the viewport asks for a frame.
     let repaint_delay = output.viewport_output[&ids.this].repaint_delay;
@@ -291,10 +370,17 @@ fn draw(windows: &Mutex<Windows>, ctx: &egui::Context, mut viewport: egui::Immed
         ctx.request_repaint_of(ids.parent);
     }
 
+    keep(&mut windows.lock(), ids.this, output);
+}
+
+/// Keep what window `id` has just drawn.
+fn keep(windows: &mut Windows, id: ViewportId, mut output: egui::FullOutput) {
+    // Nothing is painted here.
+    output.textures_delta.clear();
+    let repaint_delay = output.viewport_output[&id].repaint_delay;
     let update = output.platform_output.accesskit_update.take();
     let update = update.expect("the harness enables AccessKit");
-    let mut windows = windows.lock();
-    let window = windows.open.get_mut(&ids.this);
+    let window = windows.open.get_mut(&id);
     let window = window.expect("egui keeps a viewport that is being drawn");
     match &mut window.drawn {
         Some(drawn) => {
@@ -312,17 +398,18 @@ fn draw(windows: &Mutex<Windows>, ctx: &egui::Context, mut viewport: egui::Immed
     }
 }
 
-/// The input for the next frame of `viewport`, which opens if it is new.
+/// The input for the next frame of a window, which opens if it is new.
 fn next_input(
     windows: &mut Windows,
     ctx: &egui::Context,
-    viewport: &egui::ImmediateViewport<'_>,
+    ids: egui::ViewportIdPair,
+    builder: &egui::ViewportBuilder,
 ) -> RawInput {
-    let egui::ImmediateViewport { ids, builder, .. } = viewport;
     // All windows have one clock and are on one screen.
     let (time, predicted_dt, main) = ctx.input_for(ViewportId::ROOT, |i| {
         (i.time, i.predicted_dt, i.raw.viewport().clone())
     });
+    let time = windows.time.map_or(time, |it| it.max(time));
     let window = windows.open.entry(ids.this).or_insert_with(Window::new);
     window.info.parent = Some(ids.parent);
     window.info.title.clone_from(&builder.title);

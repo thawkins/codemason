@@ -1,17 +1,21 @@
 //! The panels in windows of their own: how a tab leaves the dock and comes back,
 //! and how its window is drawn.
 //!
-//! The windows are immediate viewports: they are drawn in the main window's pass,
-//! with the same App. What a panel shows is drawn by [`panel_body`] wherever it is.
+//! Each window draws by itself, with the same App (`super::shared`), also while the
+//! main one is not drawn. What it cannot do alone it leaves to the main window:
+//! [`Shell::follow_panel_windows`] does that part, which runs even then.
+//! What a panel shows is drawn by [`panel_body`] wherever it is.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the App, [`crate::panel_windows`]
 //! for the list of the windows, and the panels of [`crate::panels`].
+
+use std::time::Duration;
 
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::sessions_sidebar_state;
 use craft_window::policy::Frame;
-use egui::{Align2, Event, Sense, ViewportId};
+use egui::{Align2, Event, Sense, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::Shell;
 use crate::dialogs;
@@ -121,7 +125,7 @@ impl Shell {
         if !self.windows.contains(pane) {
             return;
         }
-        self.windows.remove(pane);
+        self.windows.close(ctx, pane);
         if pane == PaneId::Workflow {
             self.workflow_call = None;
             // It was typed in the window that is closed now.
@@ -213,44 +217,98 @@ impl Shell {
         })
     }
 
-    /// Draw the windows, and bring the tabs back whose windows are being closed.
-    pub(super) fn show_panel_windows(&mut self, ctx: &egui::Context, palette: &Palette) {
-        let mut closed = Vec::new();
+    /// The windows that are to be open, for the main window's frame.
+    pub(super) fn panel_windows(&mut self) -> Vec<(PaneId, ViewportBuilder)> {
+        let mut windows = Vec::new();
         for pane in self.windows.panes() {
             // It was moved in this frame, and the dock has drawn it already.
             if self.layout.contains(&pane) {
                 continue;
             }
             let title = tab_title(&mut self.app, pane, false);
-            let Some(builder) = self.windows.builder(pane, &title, &self.frame) else {
-                continue;
-            };
-            let is_closed = ctx.show_viewport_immediate(viewport_id(pane), builder, |ui, _| {
-                self.panel_window_ui(ui, pane, &title, palette);
-                ui.input(|i| i.viewport().close_requested())
-            });
-            if is_closed {
-                closed.push(pane);
+            if let Some(builder) = self.windows.builder(pane, &title, &self.frame) {
+                windows.push((pane, builder));
             }
         }
-        for pane in closed.into_iter().rev() {
-            self.bring_back(ctx, pane);
+        windows
+    }
+
+    /// Do what was asked for in the windows since the last call, and let them show
+    /// what has changed. It runs also while the main window is not drawn.
+    pub(super) fn follow_panel_windows(&mut self, ctx: &egui::Context) {
+        for pane in std::mem::take(&mut self.closed_windows).into_iter().rev() {
+            if pane == PaneId::Diff && !self.app.diff_pane.shown {
+                self.windows.close(ctx, pane);
+            } else {
+                self.bring_back(ctx, pane);
+            }
         }
         for action in std::mem::take(&mut self.window_actions) {
             self.run_action(ctx, &action);
         }
-        self.windows.follow_raised(ctx);
+        for pane in self.windows.panes() {
+            // Without a delay egui draws it twice.
+            ctx.request_repaint_after_for(Duration::from_nanos(1), viewport_id(pane));
+        }
+    }
+
+    /// Bring the main window to the front when a dialog has just stopped the
+    /// others: whatever has opened it, it is answered there.
+    pub(super) fn follow_dialogs(&mut self, ctx: &egui::Context) {
+        let blocks_windows = dialogs::blocks_panel_windows(ctx, &self.app);
+        if blocks_windows && !self.blocked_windows {
+            self.raise_main_from_window(ctx);
+            self.windows.raise_main_instead(ctx);
+        }
+        self.blocked_windows = blocks_windows;
+    }
+
+    /// Run a frame of the window of `pane`.
+    pub(super) fn draw_panel_window(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let runtime = self.runtime();
+        let _context = runtime.as_ref().map(tokio::runtime::Handle::enter);
+        let ctx = ui.ctx().clone();
+        let palette = Palette::from_tokens(&crate::theme::active_tokens(&self.app, &ctx));
+        if !self.windows.contains(pane) {
+            // Only a frame of the main window closes it, and there is none now.
+            // Wayland cannot hide a window, but it can minimize one.
+            let surface = rgb(palette.m3.surface_container_low);
+            ui.painter().rect_filled(ui.max_rect(), 0.0, surface);
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            return;
+        }
+        let is_first = ctx.cumulative_pass_nr() == 0;
+        let title = tab_title(&mut self.app, pane, false);
+        self.panel_window_ui(ui, pane, &title, &palette);
+        self.run_dialog_keys(&ctx);
+        self.raise_wanted_panels(&ctx);
+        self.follow_dialogs(&ctx);
+        clipboard::forward_copies(&ctx);
+        self.windows.follow_raised(&ctx);
+        let is_closed = ctx.input(|i| i.viewport().close_requested())
+            || (pane == PaneId::Diff && !self.app.diff_pane.shown);
+        if is_closed && !self.closed_windows.contains(&pane) {
+            self.closed_windows.push(pane);
+        }
+        // The main window and the others show the same App, and the work that was
+        // started here is finished in `Shell::logic`.
+        if is_first || is_closed || ctx.input(has_acted) || !self.window_actions.is_empty() {
+            ctx.request_repaint_of(ViewportId::ROOT);
+        } else if self.app.has_pending_work() {
+            let due = self.app.housekeeping_due_at();
+            let wait = due.saturating_duration_since(std::time::Instant::now());
+            ctx.request_repaint_after_for(wait, ViewportId::ROOT);
+        }
     }
 
     /// Take the keyboard from the session list when something is typed in a window,
     /// as a press outside the list does. It would get the keys otherwise.
     fn leave_session_list(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.events.iter().any(is_typed)) {
-            // What the keys do to the main window is seen in its next frame.
-            ctx.request_repaint_of(ViewportId::ROOT);
-            if self.app.sidebar.focused && !dialogs::is_in_front(ctx, &self.app) {
-                sessions_sidebar_state::unfocus(&mut self.app);
-            }
+        if ctx.input(|i| i.events.iter().any(is_typed))
+            && self.app.sidebar.focused
+            && !dialogs::is_in_front(ctx, &self.app)
+        {
+            sessions_sidebar_state::unfocus(&mut self.app);
         }
     }
 
@@ -367,6 +425,13 @@ impl Shell {
             title_bar::resize_edges(ui.ctx());
         }
     }
+}
+
+/// Whether a person has done more in this frame than move the pointer.
+fn has_acted(input: &egui::InputState) -> bool {
+    let is_move = |event: &Event| matches!(event, Event::PointerMoved(_) | Event::MouseMoved(_));
+    // The raw events, as the keys were taken from the others.
+    input.pointer.any_down() || !input.raw.events.iter().all(is_move)
 }
 
 /// Whether an event is something that a person typed or pasted.

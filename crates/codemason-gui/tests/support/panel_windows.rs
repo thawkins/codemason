@@ -4,16 +4,17 @@
 //! A test file declares it beside its `mod support;`. After every frame the rig
 //! checks that no pane is drawn in the dock and in a window at once.
 
+use std::cell::{Ref, RefMut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use codemason_app_core::app::App;
 use codemason_app_core::diff_view::file_diff;
 use codemason_app_core::workflow_editor::Document;
-use codemason_gui::Shell;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panel_windows::{TearOff, viewport_id};
+use codemason_gui::{SharedShell, Shell};
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, Location, PanelState, Placement, Zone};
 use craft_window::policy::Frame;
@@ -44,7 +45,7 @@ pub const CTRL: Modifiers = Modifiers {
 /// A running window over a project folder of its own.
 pub struct Rig {
     runtime: tokio::runtime::Runtime,
-    pub harness: Harness<'static, Shell>,
+    pub harness: Harness<'static, SharedShell>,
     pub windows: FakeWindows,
     pub dir: tempfile::TempDir,
     _config: support::ScratchGlobalConfig,
@@ -116,9 +117,13 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
     let mut harness = Harness::builder()
         .with_size(vec2(1400.0, 900.0))
         .allow_missing_glyphs()
-        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+        .build_ui_state(
+            |ui, shell: &mut SharedShell| shell.update(ui),
+            SharedShell::new(shell),
+        );
     let windows = FakeWindows::install(&harness.ctx);
     harness.run_steps(5);
+    windows.draw_waiting(&harness.ctx);
     Rig {
         runtime,
         harness,
@@ -129,24 +134,30 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
 }
 
 impl Rig {
-    pub fn app(&self) -> &App {
-        self.harness.state().app()
+    pub fn shell(&self) -> Ref<'_, Shell> {
+        self.harness.state().shell().borrow()
     }
 
-    pub fn app_mut(&mut self) -> &mut App {
-        self.harness.state_mut().app_mut()
+    pub fn app(&self) -> Ref<'_, App> {
+        Ref::map(self.shell(), Shell::app)
+    }
+
+    pub fn app_mut(&mut self) -> RefMut<'_, App> {
+        let shell = self.harness.state().shell().borrow_mut();
+        RefMut::map(shell, Shell::app_mut)
     }
 
     /// Does with the App what a command would do. Its tasks need the runtime.
     pub fn act(&mut self, act: impl FnOnce(&mut App)) {
         let _enter = self.runtime.enter();
-        act(self.harness.state_mut().app_mut());
+        act(self.harness.state().shell().borrow_mut().app_mut());
     }
 
     /// Draws some frames. A pane is never in the dock and in a window at once.
     pub fn steps(&mut self, count: usize) {
         for _ in 0..count {
             self.harness.step();
+            self.windows.draw_waiting(&self.harness.ctx);
             for (pane, _) in PANES {
                 let is_open = self.windows.open().contains(&viewport_id(pane));
                 let is_drawn_in_dock = self.find_tab(pane).is_some();
@@ -155,10 +166,20 @@ impl Rig {
         }
     }
 
+    /// Lets a second pass in which the desktop does not draw the main window, as
+    /// GNOME does while it is minimized.
+    pub fn wait_without_main(&mut self) {
+        let shell = self.harness.state().shell();
+        for _ in 0..4 {
+            self.windows
+                .step_without_main(&self.harness.ctx, 0.25, |ctx| shell.borrow_mut().logic(ctx));
+        }
+    }
+
     /// Draws frames until `done`.
     pub fn step_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
-        while !done(self.app()) {
+        while !done(&self.app()) {
             assert!(Instant::now() < deadline, "never: {what}");
             std::thread::sleep(Duration::from_millis(5));
             self.steps(1);
@@ -178,9 +199,11 @@ impl Rig {
         });
     }
 
-    pub fn document(&self) -> &Document {
-        let document = self.app().workflow_editor.document.as_ref();
-        document.expect("an open workflow")
+    pub fn document(&self) -> Ref<'_, Document> {
+        Ref::map(self.app(), |app| {
+            let document = app.workflow_editor.document.as_ref();
+            document.expect("an open workflow")
+        })
     }
 
     pub fn press_with(&mut self, modifiers: Modifiers, key: Key) {
@@ -215,7 +238,8 @@ impl Rig {
         };
         {
             let _enter = self.runtime.enter();
-            self.harness.state_mut().tear_off(&ctx, tear);
+            let mut shell = self.harness.state().shell().borrow_mut();
+            shell.tear_off(&ctx, tear);
         }
         self.steps(5);
     }
@@ -255,16 +279,17 @@ impl Rig {
     }
 
     pub fn state_of(&self, pane: PaneId) -> PanelState {
-        self.harness.state().layout().panel_state(&pane)
+        self.shell().layout().panel_state(&pane)
     }
 
     pub fn is_docked(&self, pane: PaneId) -> bool {
-        self.harness.state().layout().contains(&pane)
+        self.shell().layout().contains(&pane)
     }
 
     pub fn place_of(&self, pane: PaneId) -> Location<PaneId> {
-        let layout = self.harness.state().layout();
-        layout.location(&pane).expect("the pane is docked")
+        let shell = self.shell();
+        let place = shell.layout().location(&pane);
+        place.expect("the pane is docked")
     }
 
     /// The title of the tab of `pane`, if the dock has drawn it.

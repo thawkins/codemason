@@ -160,6 +160,7 @@
   A tab's shortcut brings its window to the front; on Wayland the desktop may only mark
   it as wanting attention. Dialogs appear in the main window, and nothing typed in
   another window goes into the prompt. The windows are not opened again after a restart.
+  They go on while the main window is minimized.
   See SPEC.md section 6.1d and "Tabs in windows of their own" in GUI-QUICKSTART.md.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow

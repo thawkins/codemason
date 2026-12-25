@@ -16,7 +16,7 @@ use codemason_gui::dock_tabs;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::label_selection;
 use codemason_gui::palette::Palette;
-use codemason_gui::panel_windows::forget_old_focus;
+use codemason_gui::panel_windows::{forget_old_focus, frame_nr};
 use codemason_gui::panels::keyboard_owner;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_tab::{keyboard, workflow_tab_ui};
@@ -605,5 +605,34 @@ fn a_window_that_opens_again_does_not_have_the_keyboard_it_had() {
     for frame in 0..8 {
         harness.step();
         assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
+}
+
+#[test]
+fn the_frame_count_of_a_window_goes_on_when_it_is_opened_again() {
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, (is_shown, count): &mut (bool, u64)| {
+            if *is_shown {
+                show_other_window(ui.ctx(), |ui| {
+                    forget_old_focus(ui.ctx());
+                    *count = frame_nr(ui.ctx());
+                });
+            }
+        },
+        // The harness has drawn some frames before the windows are apart.
+        (false, 0),
+    );
+    let _windows = FakeWindows::install(&harness.ctx);
+    for frames in [1, 20, 1, 3] {
+        harness.state_mut().0 = false;
+        harness.run_steps(2);
+        let last = harness.state().1;
+        harness.state_mut().0 = true;
+        harness.run_steps(1);
+        // What was recorded in the frame before can still be good.
+        let first = harness.state().1;
+        assert!(first > last + 1, "{last} then {first}");
+        harness.run_steps(frames);
+        assert_eq!(harness.state().1, first + frames as u64);
     }
 }

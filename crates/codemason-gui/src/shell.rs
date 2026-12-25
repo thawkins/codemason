@@ -52,6 +52,7 @@
 //! presses the dialogs' buttons sent ([`dialogs::take_keys`]).
 
 mod panel_windows;
+mod shared;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,6 +90,7 @@ use crate::platform::window::WindowGeometry;
 use crate::ribbon::{RibbonAction, RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 use panel_windows::{panel_body, tab_title};
+pub use shared::SharedShell;
 
 /// Most log records moved into the app per frame, so a burst cannot stall
 /// a frame (the terminal frontend uses the same limit).
@@ -143,8 +145,10 @@ pub struct Shell {
     /// next: [`workflow_tab::keyboard`] acts on the window that is being drawn.
     workflow_call: Option<fn(&egui::Context, &mut App)>,
     /// The actions without a key press that were asked for in a panel window.
-    /// They run once all windows are drawn.
+    /// They run in [`Self::follow_panel_windows`].
     window_actions: Vec<String>,
+    /// The panes whose windows are being closed, until the same time.
+    closed_windows: Vec<PaneId>,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
     /// Puts the floating pane window that is being dragged back where it was.
@@ -239,6 +243,7 @@ impl Shell {
             came_back: None,
             workflow_call: None,
             window_actions: Vec::new(),
+            closed_windows: Vec::new(),
             blocked_windows: false,
             window_drag: None,
             close_keys: Vec::new(),
@@ -638,7 +643,7 @@ impl Shell {
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
-            self.show_panel_windows(ui.ctx(), &palette);
+            self.windows.follow_raised(ui.ctx());
             self.show_tab_menu(ui.ctx(), &palette);
         });
         workflow_tab::keyboard::hold(ui, &self.app);
@@ -911,7 +916,7 @@ impl Shell {
     fn sync_dock(&mut self, ctx: &egui::Context) {
         self.raise_wanted_panels(ctx);
         if !self.app.diff_pane.shown {
-            self.windows.remove(PaneId::Diff);
+            self.windows.close(ctx, PaneId::Diff);
         }
         self.sync_panes(ctx);
         // Before the request for the workflow: a run that starts in a session
@@ -1644,6 +1649,7 @@ impl Shell {
         self.housekeeping(ctx);
         self.poll_timers(ctx);
         self.external_edit.poll(ctx, &mut self.app);
+        self.follow_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {
             geometry.track(ctx);
@@ -1802,13 +1808,7 @@ impl Shell {
         }
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
-        // Whatever has opened the dialog, it is answered in the main window.
-        let blocks_windows = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
-        if blocks_windows && !self.blocked_windows {
-            self.raise_main_from_window(ui.ctx());
-            self.windows.raise_main_instead(ui.ctx());
-        }
-        self.blocked_windows = blocks_windows;
+        self.follow_dialogs(ui.ctx());
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.

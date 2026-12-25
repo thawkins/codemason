@@ -28,7 +28,7 @@ use tokio::sync::oneshot;
 use craft_window::restore::{Monitor, MonitorKey};
 
 use crate::platform::window::{self, WindowGeometry};
-use crate::{GuiLaunchError, Shell, bridge, dock, keys, signal};
+use crate::{GuiLaunchError, SharedShell, Shell, bridge, dock, keys, signal};
 
 /// Window title, shown in the title bar and in the desktop's window list.
 const APP_NAME: &str = "codemason";
@@ -286,7 +286,7 @@ fn run_window(launch: GuiLaunch) -> Result<(), GuiLaunchError> {
             shell = shell
                 .with_keymap(keymap)
                 .with_leader_bindings(leader_bindings);
-            Ok(Box::new(shell))
+            Ok(Box::new(SharedShell::new(shell)))
         }),
     );
     drop(host_context);
