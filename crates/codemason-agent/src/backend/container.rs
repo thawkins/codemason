@@ -58,7 +58,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 use async_trait::async_trait;
 
-use codemason_config::{BackendConfig, ExecutionBackendKind};
+use codemason_config::{BackendConfig, Config, ExecutionBackendKind};
 
 use super::detection::ContainerRuntime;
 use super::sandbox::{Sandbox, SandboxCommand, SandboxOutput, execute_in_sandbox};
@@ -636,6 +636,22 @@ pub(super) fn container_workspace(descriptor: &BackendConfig) -> String {
         .filter(|w| w.starts_with('/'))
         .unwrap_or(CONTAINER_WORKSPACE)
         .to_string()
+}
+
+/// The folder tools work in when `config` runs them in a sandbox on this
+/// computer or a cluster; `None` when they run on the host or on a remote server.
+#[must_use]
+pub fn sandbox_workspace(config: &Config) -> Option<String> {
+    match config.effective_execution_backend() {
+        ExecutionBackendKind::Docker
+        | ExecutionBackendKind::Podman
+        | ExecutionBackendKind::Kubernetes => Some(
+            config
+                .effective_backend_config()
+                .map_or_else(|| CONTAINER_WORKSPACE.to_string(), container_workspace),
+        ),
+        ExecutionBackendKind::Local | ExecutionBackendKind::Remote => None,
+    }
 }
 
 /// Derive the sandbox container and volume names for a descriptor.

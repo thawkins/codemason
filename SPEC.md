@@ -7652,7 +7652,11 @@ each tool call into it with `<runtime> exec`:
   (FR-002, FR-037); a file/search subset (`read`, `Write`, `create`,
   `append_to_file`, `rm`, `make_directory`, `list`, `Glob`, `Grep`) is translated
   to confined sandbox `exec` scripts; every other tool is refused with no host fallback
-  (FR-031).
+  (FR-031). `AskUserQuestion` (`Tool::only_asks_user`) never reaches a backend: it only
+  shows a question in codemason, so it is answered there on every kind.
+- **System prompt.** With a `docker`, `podman` or `kubernetes` backend the prompt names
+  the sandbox's workspace as the working directory, says that it starts empty, and omits
+  the host's file tree and git status. `AGENTS.md` and the README are kept.
 - **Fail without fallback (FR-031).** A provisioning failure (missing runtime,
   missing or unpullable image) fails the turn with a `Provision` error and never
   runs the tool on the host.

@@ -335,6 +335,12 @@
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it. The same goes for the check of a GitLab token.
+- In a session whose tools run in a sandbox (Docker, Podman or Kubernetes), the agent can
+  ask you a question again: `AskUserQuestion` was refused there. Every other tool without
+  a sandbox version is still refused.
+- The system prompt of such a session names the sandbox's folder and says that it starts
+  empty. It named the project folder on your computer, its files and its git status, so
+  the agent looked for files that were not there.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an

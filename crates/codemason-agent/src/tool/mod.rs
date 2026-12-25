@@ -654,6 +654,17 @@ pub trait Tool: Send + Sync {
     fn mcp_wrapper_info(&self) -> Option<(&str, &str)> {
         None
     }
+
+    /// True when the tool only asks the user something in codemason itself, so
+    /// it runs there also when the session's other tools run in a sandbox.
+    ///
+    /// A tool that reads, writes, runs or fetches anything must not return true:
+    /// that would take it out of the sandbox (spec `openhands` FR-031). It is a
+    /// method and not a list of names, so a plugin or MCP tool that takes the
+    /// name of such a tool stays in the sandbox.
+    fn only_asks_user(&self) -> bool {
+        false
+    }
 }
 
 /// PERF-030: extracted-tool adapter that owns a per-adapter event bus so

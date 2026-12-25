@@ -2664,6 +2664,14 @@ pub fn build_system_prompt_with_storage_and_memory_and_config(
     )
 }
 
+/// What an agent must know when its tools run in a sandbox: the project of the
+/// sections around it is not there.
+const SANDBOX_SECTION: &str = "## Sandbox\n\
+         Your tools run in a sandbox, not on the user's computer. Its working directory \
+         starts empty: the user's project files are not in it, and you cannot reach them. \
+         Look at what is there before you rely on a file. If the task needs the project, \
+         clone it into the working directory or ask the user how to get it.\n\n";
+
 /// The `think` tool reminder every tool-using agent gets.
 const REASONING_TOOL_SECTION: &str = "## Reasoning Tool\n\n\
          When useful, use the `think` tool to record short reasoning notes before \
@@ -3180,12 +3188,19 @@ fn build_system_prompt_with_storage_inner(
     // Use provided agents_md content or collect it from the project tree.
     let agents_md_content =
         agents_md.map_or_else(|| collect_agents_md_content(working_dir), ToOwned::to_owned);
-    let git_status_text =
-        git_status.map_or_else(|| read_git_status(working_dir), ToOwned::to_owned);
+    // Tools in a sandbox see neither the project folder nor its git state, so
+    // naming them would send the model after files that are not there.
+    let sandbox = config.and_then(crate::backend::sandbox_workspace);
+    let git_status_text = if sandbox.is_some() {
+        String::new()
+    } else {
+        git_status.map_or_else(|| read_git_status(working_dir), ToOwned::to_owned)
+    };
     let readme_text = readme.map_or_else(|| read_readme(working_dir), ToOwned::to_owned);
     let context = ProjectContext {
-        working_dir,
-        file_tree,
+        working_dir: sandbox.as_deref().map_or(working_dir, Path::new),
+        in_sandbox: sandbox.is_some(),
+        file_tree: if sandbox.is_some() { "" } else { file_tree },
         agents_md: &agents_md_content,
         git_status: &git_status_text,
         readme: &readme_text,
@@ -3327,7 +3342,9 @@ fn build_system_prompt_with_storage_inner(
 /// The project facts a system prompt embeds, either through a custom agent's
 /// `{{...}}` template variables or as their own sections.
 struct ProjectContext<'a> {
+    /// The folder the tools work in: the sandbox's own one in a sandbox.
     working_dir: &'a Path,
+    in_sandbox: bool,
     file_tree: &'a str,
     agents_md: &'a str,
     git_status: &'a str,
@@ -3375,6 +3392,10 @@ fn push_project_context(prompt: &mut String, agent: &AgentInfo, context: &Projec
             "## Working Directory\nYou are operating in: {}\n\n",
             context.working_dir.display()
         );
+    }
+    // Also for a prompt that embeds the folder: the path alone does not say this.
+    if context.in_sandbox {
+        prompt.push_str(SANDBOX_SECTION);
     }
 
     // File tree context (skip if already embedded via template variable)

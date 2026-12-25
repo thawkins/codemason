@@ -255,6 +255,10 @@ impl Tool for AskUserTool {
         "ask_user"
     }
 
+    fn only_asks_user(&self) -> bool {
+        true
+    }
+
     /// Publishes a question event and blocks until the user submits a response.
     ///
     /// # Errors
