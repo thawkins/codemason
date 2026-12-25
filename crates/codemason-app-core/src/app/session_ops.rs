@@ -2139,6 +2139,7 @@ impl App {
         self.session.queue_next_pending = false;
         self.session.queue_awaits_focus = false;
         self.session.queue_awaits_drain = false;
+        self.session.queue_awaits_prompt = false;
         // The default branch kept for a queued **Wrap it** entry's re-check is
         // only ever read with that entry, so it goes with the queue.
         self.session.wrap_it_default_branch = None;
@@ -3862,6 +3863,10 @@ impl App {
     /// attachments so the user does not lose the message. The capacity comes
     /// from [`App::input_queue_capacity`] (FR-015).
     ///
+    /// The one message that goes to the head is the prompt that a failed
+    /// compaction gave back: the entries that wait for it were written later.
+    /// A command typed in its place is not it.
+    ///
     /// A successful enqueue also echoes a `queued (N in queue)` notice into the
     /// log panel (FR-014), where `N` is the depth *after* the append.
     pub(crate) fn enqueue_input(
@@ -3880,6 +3885,8 @@ impl App {
                 origin: MessageOrigin::User,
             });
         }
+        let waited_for = self.session.returned_prompt_waits() && !text.starts_with('/');
+        self.session.queue_awaits_prompt = false;
         // History is updated at entry time, before execution (FR-003).
         self.add_to_history(text.clone());
         self.session.input.clear();
@@ -3890,11 +3897,16 @@ impl App {
         // completion menu, otherwise it would float over a field it no longer
         // belongs to once the entry runs.
         self.slash_menu = None;
-        self.session.input_queue.push_back(QueuedInput {
+        let entry = QueuedInput {
             text,
             image_paths,
             origin: MessageOrigin::User,
-        });
+        };
+        if waited_for {
+            self.session.input_queue.push_front(entry);
+        } else {
+            self.session.input_queue.push_back(entry);
+        }
         // FR-014: echo the enqueue into the log panel with the post-enqueue depth.
         self.push_log_no_agent(
             LogLevel::Info,
@@ -3949,6 +3961,12 @@ impl App {
                 self.session.queue_next_pending = next_pending;
                 return;
             }
+            // The entries were written after the prompt that a failed compaction
+            // gave back, so only the person lets one go out before it.
+            if !next_pending && self.session.returned_prompt_waits() {
+                return;
+            }
+            self.session.queue_awaits_prompt = false;
             // The boundary is free, so a drain that waited for focus is no
             // longer waiting: the check below sets it again if this session is
             // still parked. Cleared here, not by `resume_queue_after_focus`, so
@@ -4016,8 +4034,15 @@ impl App {
     /// autopilot continuation can start one just before this, and its end
     /// comes back for the queue.
     ///
+    /// It also runs the drain once the person has erased the prompt that a
+    /// failed compaction gave back, because no turn of it will end.
+    ///
     /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
+        if self.session.queue_awaits_prompt && !self.session.returned_prompt_waits() {
+            self.session.queue_awaits_prompt = false;
+            self.session.queue_awaits_drain = true;
+        }
         if std::mem::take(&mut self.session.queue_awaits_drain)
             && self.session.cancel_flag.is_none()
         {

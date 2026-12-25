@@ -79,7 +79,10 @@ fn session_outstanding(view: &SessionView) -> bool {
             .as_ref()
             .is_some_and(|swarm| !swarm.completed)
         || view.swarm_autocomplete.is_some()
-        || view.autopilot_pending_continue.is_some()
+        // Both wait for the prompt that a failed compaction gave back, however
+        // long that is; once it is gone, the pass goes on with them.
+        || ((view.autopilot_pending_continue.is_some() || view.queue_awaits_prompt)
+            && !view.returned_prompt_waits())
 }
 
 impl App {

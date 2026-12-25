@@ -9,6 +9,7 @@
 use std::time::{Duration, Instant};
 
 use codemason_agent::event::Event;
+use codemason_agent::message::Message;
 use codemason_app_core::app::check_it::{CHECK_IT_PROMPT, CheckItCheck, CheckItResult};
 use codemason_app_core::app::merge_it::{MergeCheck, MergeResult};
 use codemason_app_core::app::research_plan::{AppPlanGate, PlanNotice};
@@ -22,7 +23,7 @@ use codemason_plugins::StoreKind;
 use codemason_research::{PlanDecision, PlanGate, PlanProposal};
 use codemason_storage::SessionKind;
 
-use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
+use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -1300,20 +1301,29 @@ async fn autopilot_and_the_queue_start_one_turn() {
 /// How the automatic compaction before a prompt ends without a history.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CompactionEnd {
+    /// Only its result says so.
     Failed,
-    /// An error event of the session arrives first, the failure after it.
-    ErrorEvent,
+    /// Its client could not be prepared: the events of that arrive first.
+    EventsThenFailed,
+    /// The same, with the result polled before the events arrive.
+    FailedThenEvents,
 }
 
-/// A prompt with a picture waits for an automatic compaction in A, with
-/// `behind` queued after it. `draft` is typed meanwhile and the compaction ends.
-async fn fail_the_compaction(
+const COMPACTION_ENDS: [CompactionEnd; 3] = [
+    CompactionEnd::Failed,
+    CompactionEnd::EventsThenFailed,
+    CompactionEnd::FailedThenEvents,
+];
+
+/// An app with session A, selected or parked. In A a prompt with a picture
+/// waits for an automatic compaction, with `behind` queued after it, and
+/// `draft` was typed meanwhile.
+async fn waiting_for_a_compaction(
     selected: bool,
     draft: &str,
     behind: &str,
-    end: CompactionEnd,
-) -> (Box<App>, String) {
-    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+) -> (Box<App>, String, tempfile::TempDir) {
+    let (mut app, a, _b, dir) = a_parked_in_its_project().await;
     if selected {
         app.switch_to_session(&a).expect("select A");
     }
@@ -1331,19 +1341,87 @@ async fn fail_the_compaction(
             view.pending_attachments = vec!["second.png".into()];
         }
     });
-    if end == CompactionEnd::ErrorEvent {
-        app.handle_event(Event::AgentError {
-            session_id: a.clone(),
-            error: "no answer".to_string(),
-        })
-        .await;
-    }
-    let view = view_of(&app, &a);
-    *view.compact_result.lock().expect("slot") = Some(Err("no answer".to_string()));
+    (app, a, dir)
+}
+
+/// The polls of one housekeeping pass that start turns, in its order.
+async fn one_pass(app: &mut App) {
+    app.session.autopilot_continued_this_wake = false;
     app.poll_compaction_result();
+    app::poll_autopilot_continue_for_tests(app);
     app.resume_queue_after_focus().await;
     app.resume_queue_after_compaction().await;
     app.poll_background_sessions().await;
+}
+
+/// Run housekeeping until the window may sleep: a wait for the person must not
+/// keep it awake.
+async fn sleeps(app: &mut App) {
+    let processor = std::sync::Arc::clone(&app.session_processor);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        app.jobs_last_poll = Instant::now() - app::HOUSEKEEPING_INTERVAL;
+        app.housekeeping(&processor).await;
+        app.history_dirty = false;
+        if !app.has_pending_work() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "nothing to wake for");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn agent_error(app: &mut App, id: &str, error: &str) {
+    app.handle_event(Event::AgentError {
+        session_id: id.to_string(),
+        error: error.to_string(),
+    })
+    .await;
+}
+
+async fn message_end(app: &mut App, id: &str, message_id: &str) {
+    app.handle_event(Event::MessageEnd {
+        session_id: id.to_string(),
+        message_id: message_id.to_string(),
+        reason: codemason_agent::event::FinishReason::Stop,
+    })
+    .await;
+}
+
+/// What `prepare_client` publishes when it fails for a compaction.
+async fn compaction_error_events(app: &mut App, id: &str) {
+    agent_error(app, id, "no answer").await;
+    message_end(app, id, "compaction").await;
+}
+
+fn deposit_compaction(app: &App, id: &str, result: Result<Vec<Message>, String>) {
+    *view_of(app, id).compact_result.lock().expect("slot") = Some(result);
+}
+
+/// Let the compaction of the session `id` fail in the way `end`, with a
+/// housekeeping pass after each step.
+async fn end_without_a_history(app: &mut App, id: &str, end: CompactionEnd) {
+    if end == CompactionEnd::EventsThenFailed {
+        compaction_error_events(app, id).await;
+        one_pass(app).await;
+    }
+    deposit_compaction(app, id, Err("no answer".to_string()));
+    one_pass(app).await;
+    if end == CompactionEnd::FailedThenEvents {
+        compaction_error_events(app, id).await;
+        one_pass(app).await;
+    }
+}
+
+/// [`waiting_for_a_compaction`], and then it fails.
+async fn fail_the_compaction(
+    selected: bool,
+    draft: &str,
+    behind: &str,
+    end: CompactionEnd,
+) -> (Box<App>, String) {
+    let (mut app, a, _dir) = waiting_for_a_compaction(selected, draft, behind).await;
+    end_without_a_history(&mut app, &a, end).await;
     (app, a)
 }
 
@@ -1354,6 +1432,35 @@ fn view_of<'a>(app: &'a App, id: &str) -> &'a SessionView {
     } else {
         parked(app, id)
     }
+}
+
+/// How many user messages a view shows.
+fn prompts(view: &SessionView) -> usize {
+    view.messages
+        .iter()
+        .filter(|message| message.role == codemason_agent::message::Role::User)
+        .count()
+}
+
+/// Send what is in the input of the selected session, as Enter does.
+async fn press_enter(app: &mut App) {
+    app.configured_provider = Some(app::ConfiguredProvider {
+        id: "test".to_string(),
+        name: "test".to_string(),
+        source: app::ProviderSource::Database,
+    });
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    app.handle_key_event(enter).await;
+}
+
+/// The prompt is back in the input of `id`, nothing was sent and the queue
+/// waits.
+fn assert_prompt_waits(app: &App, id: &str, input: &str, case: &str) {
+    let view = view_of(app, id);
+    assert_eq!(view.input, input, "{case}");
+    assert_eq!(view.input_queue.len(), 1, "{case}: the queue waits");
+    assert_eq!(prompts(view), 0, "{case}: nothing was sent");
+    assert!(view.cancel_flag.is_none(), "{case}: no turn runs");
 }
 
 /// The prompt that waited for a compaction is not lost when that fails, and
@@ -1368,20 +1475,17 @@ async fn a_failed_compaction_gives_the_waiting_prompt_back() {
             vec!["first.png", "second.png"],
         ),
     ];
-    for end in [CompactionEnd::Failed, CompactionEnd::ErrorEvent] {
+    for end in COMPACTION_ENDS {
         for selected in [true, false] {
             for (draft, input, pictures) in &cases {
                 let case = format!("{end:?}, selected {selected}, draft {draft:?}");
                 let (mut app, a) = fail_the_compaction(selected, draft, "go on", end).await;
+                assert_prompt_waits(&app, &a, input, &case);
                 let view = view_of(&app, &a);
-                assert_eq!(view.input, *input, "{case}");
                 assert_eq!(view.input_cursor, input.chars().count(), "{case}");
                 let kept: Vec<_> = pictures.iter().map(std::path::PathBuf::from).collect();
                 assert_eq!(view.pending_attachments, kept, "{case}");
                 assert!(view.pending_send_after_compact.is_none(), "{case}");
-                assert_eq!(view.input_queue.len(), 1, "{case}: the queue waits");
-                assert_eq!(last_prompt(view), None, "{case}: nothing was sent");
-                assert!(view.cancel_flag.is_none(), "{case}: no turn runs");
                 let said = "your prompt is back in the input";
                 if selected {
                     assert!(app.status.contains(said), "{case}: {}", app.status);
@@ -1394,20 +1498,247 @@ async fn a_failed_compaction_gives_the_waiting_prompt_back() {
 
                 // Sending it goes on with the queue after it.
                 app.switch_to_session(&a).expect("select A");
-                app.handle_event(Event::MessageEnd {
-                    session_id: a.clone(),
-                    message_id: "m".to_string(),
-                    reason: codemason_agent::event::FinishReason::Stop,
-                })
-                .await;
+                press_enter(&mut app).await;
+                one_pass(&mut app).await;
+                let sent = last_prompt(&app.session).expect("a prompt");
+                assert!(sent.ends_with(input), "{case}: {sent}");
+                assert_eq!(app.session.input_queue.len(), 1, "{case}: after its turn");
+                message_end(&mut app, &a, "m").await;
                 assert_eq!(
                     last_prompt(&app.session).as_deref(),
                     Some("go on"),
                     "{case}"
                 );
+                assert_eq!(prompts(&app.session), 2, "{case}");
             }
         }
     }
+}
+
+/// Autopilot does not send its own message over the prompt that came back,
+/// and goes on with the turn of that prompt.
+#[tokio::test]
+async fn autopilot_waits_for_the_prompt_that_came_back() {
+    for end in COMPACTION_ENDS {
+        for selected in [true, false] {
+            let case = format!("{end:?}, selected {selected}");
+            let (mut app, a, _dir) = waiting_for_a_compaction(selected, "", "go on").await;
+            app::with_open_session_for_tests(&mut app, &a, |app| {
+                app.session.autopilot_enabled = true;
+            });
+            end_without_a_history(&mut app, &a, end).await;
+            assert_prompt_waits(&app, &a, "the prompt", &case);
+
+            // The end of another turn arms it, and it still waits.
+            message_end(&mut app, &a, "other").await;
+            one_pass(&mut app).await;
+            assert_prompt_waits(&app, &a, "the prompt", &case);
+            sleeps(&mut app).await;
+            assert_prompt_waits(&app, &a, "the prompt", &case);
+
+            app.switch_to_session(&a).expect("select A");
+            press_enter(&mut app).await;
+            one_pass(&mut app).await;
+            assert_eq!(prompts(&app.session), 1, "{case}: one turn");
+        }
+    }
+}
+
+/// Pick the next queued entry in the queue menu, or with `/queue next` from the
+/// palette, which puts the input back after the command.
+async fn pick_next(app: &mut App, command: bool) {
+    if command {
+        let input = app.session.input.clone();
+        app.execute_slash_command("/queue next").await;
+        app.session.input = input;
+    } else {
+        app.queue_menu_select_next().await;
+    }
+}
+
+/// The queue goes on when the person picks its next entry. The prompt is then
+/// still in the input, also when autopilot goes on after that.
+#[tokio::test]
+async fn the_next_entry_can_be_picked_before_the_prompt_that_came_back() {
+    for command in [false, true] {
+        let (mut app, a) = fail_the_compaction(true, "", "go on", CompactionEnd::Failed).await;
+        app.session.autopilot_enabled = true;
+        pick_next(&mut app, command).await;
+        one_pass(&mut app).await;
+        assert_eq!(last_prompt(&app.session).as_deref(), Some("go on"));
+        assert_eq!(prompts(&app.session), 1, "command {command}: one turn");
+        message_end(&mut app, &a, "m").await;
+        one_pass(&mut app).await;
+        assert_eq!(prompts(&app.session), 2, "autopilot goes on");
+        assert_eq!(app.session.input, "the prompt", "command {command}");
+    }
+}
+
+/// `Next` picked while another turn runs is done when that ends.
+#[tokio::test]
+async fn next_during_another_turn_runs_before_the_prompt_that_came_back() {
+    for command in [false, true] {
+        let (mut app, a) = fail_the_compaction(true, "", "go on", CompactionEnd::Failed).await;
+        app.session.is_processing = true;
+        pick_next(&mut app, command).await;
+        assert_eq!(prompts(&app.session), 0, "command {command}");
+        message_end(&mut app, &a, "other").await;
+        assert_eq!(last_prompt(&app.session).as_deref(), Some("go on"));
+        assert_eq!(app.session.input, "the prompt", "command {command}");
+    }
+}
+
+/// Clearing the queue ends the wait: a message queued later is not held.
+#[tokio::test]
+async fn a_cleared_queue_does_not_wait_for_the_prompt_that_came_back() {
+    let (mut app, a) = fail_the_compaction(true, "", "go on", CompactionEnd::Failed).await;
+    app.clear_input_queue();
+    app.session
+        .input_queue
+        .push_back(queued("later", MessageOrigin::User));
+    message_end(&mut app, &a, "other").await;
+    assert_eq!(last_prompt(&app.session).as_deref(), Some("later"));
+    assert_eq!(app.session.input, "the prompt");
+}
+
+/// A person who erases the prompt does not want to send it: nothing is left
+/// to wait for.
+#[tokio::test]
+async fn erasing_the_prompt_that_came_back_lets_the_queue_go_on() {
+    for selected in [true, false] {
+        let (mut app, a) = fail_the_compaction(selected, "", "go on", CompactionEnd::Failed).await;
+        sleeps(&mut app).await;
+        app::with_open_session_for_tests(&mut app, &a, |app| {
+            app.session.input = " \n".to_string();
+            app.session.input_cursor = 2;
+        });
+        assert!(app.has_pending_work(), "selected {selected}: a pass runs");
+        one_pass(&mut app).await;
+        let view = view_of(&app, &a);
+        assert_eq!(last_prompt(view).as_deref(), Some("go on"));
+        assert_eq!(prompts(view), 1, "selected {selected}");
+    }
+}
+
+/// Sent while another turn runs, the prompt goes to the front of the queue.
+#[tokio::test]
+async fn the_prompt_that_came_back_is_queued_before_what_waits_for_it() {
+    let (mut app, a) = fail_the_compaction(true, "", "go on", CompactionEnd::Failed).await;
+    app.session.is_processing = true;
+    press_enter(&mut app).await;
+    let texts: Vec<_> = app.session.input_queue.iter().map(|e| &e.text).collect();
+    assert_eq!(texts, ["the prompt", "go on"]);
+    message_end(&mut app, &a, "other").await;
+    let sent = last_prompt(&app.session).expect("a prompt");
+    assert!(sent.ends_with("the prompt"), "{sent}");
+}
+
+/// A command typed in place of the prompt waits its turn.
+#[tokio::test]
+async fn a_command_in_place_of_the_prompt_that_came_back_is_queued_last() {
+    let (mut app, _a) = fail_the_compaction(true, "", "go on", CompactionEnd::Failed).await;
+    app.session.is_processing = true;
+    app.session.input = "/status".to_string();
+    app.session.input_cursor = 7;
+    press_enter(&mut app).await;
+    let texts: Vec<_> = app.session.input_queue.iter().map(|e| &e.text).collect();
+    assert_eq!(texts, ["go on", "/status"]);
+}
+
+/// Another turn that ends, or fails, in that session is not the prompt.
+#[tokio::test]
+async fn another_turn_does_not_run_the_queue_before_the_prompt_that_came_back() {
+    for selected in [true, false] {
+        for fails in [false, true] {
+            let case = format!("selected {selected}, fails {fails}");
+            let (mut app, a) =
+                fail_the_compaction(selected, "", "go on", CompactionEnd::Failed).await;
+            if fails {
+                agent_error(&mut app, &a, "another failure").await;
+            } else {
+                message_end(&mut app, &a, "other").await;
+            }
+            one_pass(&mut app).await;
+            assert_prompt_waits(&app, &a, "the prompt", &case);
+        }
+    }
+}
+
+/// `/update` and others report through an error event of the session. It says
+/// nothing about the compaction that runs.
+#[tokio::test]
+async fn an_unrelated_error_does_not_end_an_automatic_compaction() {
+    for selected in [true, false] {
+        let case = format!("selected {selected}");
+        let (mut app, a, _dir) = waiting_for_a_compaction(selected, "", "go on").await;
+        agent_error(&mut app, &a, "update: no release found").await;
+        one_pass(&mut app).await;
+        let view = view_of(&app, &a);
+        assert!(view.pending_send_after_compact.is_some(), "{case}");
+        assert!(view.compact_in_progress, "{case}: it still runs");
+        assert_eq!(view.input, "", "{case}: not given back");
+        assert_eq!(view.input_queue.len(), 1, "{case}");
+        assert_eq!(prompts(view), 0, "{case}");
+        let shown = transcript(view);
+        assert!(!shown.contains("compact failed"), "{case}: {shown}");
+
+        deposit_compaction(&app, &a, Ok(Vec::new()));
+        one_pass(&mut app).await;
+        one_pass(&mut app).await;
+        let view = view_of(&app, &a);
+        let sent = last_prompt(view).expect("a prompt");
+        assert!(sent.ends_with("the prompt"), "{case}: {sent}");
+        assert_eq!(prompts(view), 1, "{case}: sent once");
+        assert_eq!(view.input_queue.len(), 1, "{case}: after its turn");
+    }
+}
+
+/// No prompt waits for a `/compact`, so its failure holds up nothing.
+#[tokio::test]
+async fn the_queue_goes_on_after_a_manual_compaction_that_fails() {
+    for end in COMPACTION_ENDS {
+        for selected in [true, false] {
+            let case = format!("{end:?}, selected {selected}");
+            let (mut app, a, _dir) = waiting_for_a_compaction(selected, "draft", "go on").await;
+            app::with_open_session_for_tests(&mut app, &a, |app| {
+                app.session.auto_compact_in_progress = false;
+                app.session.pending_send_after_compact = None;
+            });
+            end_without_a_history(&mut app, &a, end).await;
+            let view = view_of(&app, &a);
+            assert_eq!(last_prompt(view).as_deref(), Some("go on"), "{case}");
+            assert_eq!(prompts(view), 1, "{case}");
+            assert_eq!(view.input, "draft", "{case}");
+        }
+    }
+}
+
+/// A compaction whose task ends without a result has failed too.
+#[tokio::test]
+async fn a_compaction_that_panics_gives_the_waiting_prompt_back() {
+    let mut app = Box::new(support::make_app_with_provider(Box::new(PanickingProvider)));
+    app.execute_slash_command("/session new").await;
+    let id = app.session.session_id.clone().expect("a session");
+    let dir = crate::test_temp_dir().expect("temp dir");
+    app.cwd_path = dir.path().to_path_buf();
+    app.session.selected_model = Some("router/any".to_string());
+    app.session.messages.push(Message::user_text(&id, "before"));
+    app.execute_slash_command("/compact").await;
+    assert!(app.session.compact_in_progress, "{}", app.status);
+    app.session.auto_compact_in_progress = true;
+    app.session.pending_send_after_compact = Some(("the prompt".to_string(), Vec::new()));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while app.session.compact_in_progress {
+        assert!(Instant::now() < deadline, "the compaction ends");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        app.poll_compaction_result();
+    }
+    assert_eq!(app.session.input, "the prompt");
+    assert!(
+        app.status.contains("ended without a result"),
+        "{}",
+        app.status
+    );
 }
 
 /// What was typed before the person looked through the history is kept too: it

@@ -5786,7 +5786,9 @@ impl App {
         }) || (self.active_bench_task_id.is_some() && !self.bench_stale())
             || self.code_index_busy
             || self.code_index_graph_busy
-            || (self.session.autopilot_enabled && self.session.autopilot_pending_continue.is_some())
+            || (self.session.autopilot_enabled
+                && self.session.autopilot_pending_continue.is_some()
+                && !self.session.returned_prompt_waits())
     }
 
     /// Save input history to the configured file.

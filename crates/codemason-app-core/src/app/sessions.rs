@@ -2280,6 +2280,7 @@ impl App {
         self.session.queue_next_pending = false;
         self.session.queue_awaits_focus = false;
         self.session.queue_awaits_drain = false;
+        self.session.queue_awaits_prompt = false;
         self.session.wrap_it_default_branch = None;
         self.session.pending_send_after_compact = None;
         self.session.last_input_tokens = 0;

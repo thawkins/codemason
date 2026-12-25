@@ -1029,12 +1029,21 @@ impl App {
             }
         }
 
+        // What waits for the prompt of a failed compaction goes on after this.
+        self.session.queue_awaits_prompt = false;
+
         // Take image attachments once; either queue for auto-compaction
         // or send immediately.
         let image_paths: Vec<std::path::PathBuf> =
             std::mem::take(&mut self.session.pending_attachments);
         if self.should_auto_compact_before_send() {
             self.session.pending_send_after_compact = Some((text, image_paths));
+            // The message has left the input, as for a direct send; a failure
+            // puts it back there.
+            self.session.input.clear();
+            self.session.input_cursor = 0;
+            self.session.history_index = None;
+            self.file_menu = None;
             if !self.start_compaction(true) {
                 // If compaction could not start, fall back to direct send.
                 if let Some((queued_text, queued_images)) =

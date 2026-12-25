@@ -11722,6 +11722,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.status = "queue: next empty".to_string();
             return;
         }
+        // Picked by the person, so it does not wait for the prompt that a failed
+        // compaction gave back.
+        self.session.queue_awaits_prompt = false;
         if self.is_input_blocked() {
             self.append_assistant_text(
                 "From: /queue next\n\n[warn] The agent is still executing - the next queued \

@@ -2023,8 +2023,23 @@ and summary output-token values).
 
 When the automatic compaction before a prompt fails, the prompt goes back into
 the input of its session with its attachments, in front of what was typed
-meanwhile (`App::give_waiting_prompt_back`). It is not sent again by itself, and
-the messages queued behind it wait as they do after a turn that was stopped.
+meanwhile (`App::give_waiting_prompt_back`). It is not sent again by itself. Only
+the compaction's own result decides this, and a compaction whose task ends
+without one has failed: an `AgentError` of the session does not end the
+compaction, and a `MessageEnd` with the id `compaction` ends no turn.
+
+The messages queued behind the prompt, and autopilot, wait as long as there is
+text in the input, whatever other turn ends in the session
+(`SessionView::returned_prompt_waits`). The queue goes on:
+
+- after the turn of the message that is sent from the input. Sent while another
+  turn runs, that message goes to the front of the queue;
+- when `Next` or `/queue next` picks its oldest entry;
+- when the text is erased and nothing is sent. Pictures that are still attached
+  hold nothing up, because they cannot be sent without text.
+
+Clearing the queue ends the wait too. A `/compact` has no prompt that waits for
+it, so the queue goes on when it fails.
 
 An explicit `threshold` is the trigger point and is honoured exactly. When
 `threshold` is null the derived buffer-based threshold is raised to at least

@@ -13,8 +13,11 @@
 //! old implementation spawned a full `process_message` agent turn instead,
 //! which re-sent the entire history plus all tool definitions, ran the
 //! AGENTS.md init acknowledgement, and could trigger double summarisation.
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+
+use futures::FutureExt;
 
 use codemason_agent::{
     agent::ModelRef,
@@ -41,10 +44,8 @@ impl App {
         let Some(outcome) = outcome else {
             return;
         };
-        // Already cleared when an error event ended the wait for this result;
-        // that event has dealt with the queue.
-        let waited_for = std::mem::take(&mut self.session.compact_in_progress);
-        let mut given_back = None;
+        self.session.compact_in_progress = false;
+        let mut given_back = false;
         let was_auto_compaction = self.session.auto_compact_in_progress;
         match outcome {
             Ok(new_messages) => {
@@ -71,15 +72,11 @@ impl App {
                     );
                 }
                 given_back = self.give_waiting_prompt_back();
-                match given_back {
-                    Some(note) => {
-                        self.refuse_in_session(format!("[warn] compact failed, {note}: {err}"));
-                    }
-                    None if waited_for => {
-                        self.status = format!("[warn] compact failed: {err}");
-                    }
-                    // The error event has said so, and where the prompt is.
-                    None => {}
+                if given_back {
+                    let note = self.returned_prompt_note();
+                    self.refuse_in_session(format!("[warn] compact failed, {note}: {err}"));
+                } else {
+                    self.status = format!("[warn] compact failed: {err}");
                 }
                 self.push_log_no_agent(LogLevel::Error, format!("compaction error: {err}"));
             }
@@ -102,8 +99,7 @@ impl App {
         // the next housekeeping pass runs the queue (`resume_queue_after_compaction`).
         // Not when the prompt went back into the input: the entries were
         // written after it and must not go out without it.
-        if waited_for && !dispatched && given_back.is_none() && !self.session.input_queue.is_empty()
-        {
+        if !dispatched && !given_back && !self.session.input_queue.is_empty() {
             self.session.queue_awaits_drain = true;
         }
     }
@@ -113,14 +109,17 @@ impl App {
     /// typed meanwhile. It is not sent again: that could start the same
     /// compaction over and over.
     ///
-    /// The queue then waits as after a turn that the person stopped: until the
-    /// next turn ends, or `Next` in the queue menu.
+    /// The queue and autopilot then wait until it is sent or erased
+    /// ([`SessionView::returned_prompt_waits`](crate::app::SessionView::returned_prompt_waits)),
+    /// whatever other turn ends in the session.
     ///
     /// # Returns
     ///
-    /// What to say about it, or `None` when no prompt was waiting.
-    pub(super) fn give_waiting_prompt_back(&mut self) -> Option<&'static str> {
-        let (text, mut attachments) = self.session.pending_send_after_compact.take()?;
+    /// Whether a prompt was waiting.
+    fn give_waiting_prompt_back(&mut self) -> bool {
+        let Some((text, mut attachments)) = self.session.pending_send_after_compact.take() else {
+            return false;
+        };
         let mut parts = vec![text];
         // While the history is looked through, what was typed is kept aside.
         if self.session.history_index.take().is_some() {
@@ -137,11 +136,17 @@ impl App {
         self.session.pending_attachments = attachments;
         self.session.queue_awaits_drain = false;
         self.session.queue_awaits_focus = false;
-        Some(if self.session.input_queue.is_empty() {
+        self.session.queue_awaits_prompt = true;
+        true
+    }
+
+    /// Where the prompt of a failed compaction is, for the status line.
+    pub(super) fn returned_prompt_note(&self) -> &'static str {
+        if self.session.input_queue.is_empty() {
             "your prompt is back in the input"
         } else {
             "your prompt is back in the input and the queue waits for it"
-        })
+        }
     }
 
     pub(crate) fn start_provider_compaction_for_session(
@@ -177,16 +182,16 @@ impl App {
         let reason = if auto_triggered { "auto" } else { "manual" };
         let cancel = Arc::new(AtomicBool::new(false));
         tokio::spawn(async move {
-            let outcome = processor
-                .compact_session(&sid, &model_ref, reason, cancel.as_ref())
-                .await
-                .map(|o: CompactionOutcome| o.new_messages)
-                .map_err(|e| e.to_string());
-            if let Ok(mut guard) = compact_result.lock() {
-                *guard = Some(outcome);
-            } else {
-                tracing::warn!("compact_result mutex poisoned, result dropped");
-            }
+            // Only the result ends the compaction, so there must be one: without
+            // it the prompt that waits for it would be held for good.
+            let run = processor.compact_session(&sid, &model_ref, reason, cancel.as_ref());
+            let outcome = match AssertUnwindSafe(run).catch_unwind().await {
+                Ok(result) => result
+                    .map(|o: CompactionOutcome| o.new_messages)
+                    .map_err(|e| e.to_string()),
+                Err(_) => Err("it ended without a result".to_string()),
+            };
+            *recover_poisoned(compact_result.lock(), "compact_result") = Some(outcome);
         });
         true
     }

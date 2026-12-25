@@ -128,6 +128,12 @@ pub struct SessionView {
     /// resumes the queue, so an entry queued behind a `/compact` is not stranded
     /// until some unrelated turn finishes (compaction emits no `MessageEnd`).
     pub queue_awaits_drain: bool,
+    /// The prompt of a failed automatic compaction went back into the input,
+    /// and the queue was written after it. Read through
+    /// [`Self::returned_prompt_waits`]; it ends when the person sends a
+    /// message, picks the next queued entry, clears the queue or erases the
+    /// input.
+    pub queue_awaits_prompt: bool,
     /// The remote's default branch as the last accepted **Wrap it** press
     /// resolved it, so the re-check a queued instruction gets as it leaves the
     /// queue compares against the same answer without querying the remote
@@ -439,6 +445,19 @@ pub enum Attention {
 }
 
 impl SessionView {
+    /// Whether the queue and autopilot wait for the prompt that a failed
+    /// compaction gave back: it is still in the input. Pictures alone cannot
+    /// be sent, so an input without text holds nothing to wait for.
+    ///
+    /// # Returns
+    ///
+    /// `true` while no queued entry and no autopilot message may go out by
+    /// itself.
+    #[must_use]
+    pub fn returned_prompt_waits(&self) -> bool {
+        self.queue_awaits_prompt && !self.input.trim().is_empty()
+    }
+
     /// Creates the view for a session that has not been created or resumed
     /// yet: empty transcript and input, no session id, idle run state.
     ///
@@ -477,6 +496,7 @@ impl SessionView {
             queue_next_pending: false,
             queue_awaits_focus: false,
             queue_awaits_drain: false,
+            queue_awaits_prompt: false,
             wrap_it_default_branch: None,
             pending_send_after_compact: None,
             session_id: None,

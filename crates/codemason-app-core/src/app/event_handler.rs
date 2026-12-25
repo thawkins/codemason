@@ -1665,6 +1665,13 @@ impl App {
             self.session.pending_reverse_answer.clear();
             return;
         }
+        // Published after the error of a compaction whose client could not be
+        // prepared. It ends no turn; the result of the compaction, which
+        // `poll_compaction_result` takes, says what happens next.
+        if message_id == "compaction" {
+            self.session.force_new_message = true;
+            return;
+        }
         self.session.is_processing = false;
         self.session.cancel_flag = None;
         if *reason == FinishReason::Cancelled {
@@ -1683,11 +1690,6 @@ impl App {
         // panel is closed or a refresh is already in flight).
         self.schedule_context_snapshot_refresh();
 
-        // Compaction no longer runs through the agent loop
-        // (SessionProcessor::compact_session is a direct runner call),
-        // so no MessageEnd arrives for it. Compaction completion and
-        // queued-send dispatch are handled by poll_compaction_result.
-        self.session.compact_in_progress = false;
         // Handle pending plan delegation: switch agent and auto-send task
         if let Some((task, context)) = self.session.pending_plan_task.take() {
             self.execute_plan_delegation(session_id, task, context);
@@ -1763,14 +1765,6 @@ impl App {
                 self.status = " autopilot".to_string();
             }
         }
-
-        // Auto-compaction no longer runs through the agent loop, so a
-        // MessageEnd can only be the init/prepare_client-failure echo
-        // of a compaction attempt and must not dispatch the queued
-        // send. poll_compaction_result handles all compaction
-        // completion paths. Consume the flag so the stale value cannot
-        // leak into a later turn-end.
-        self.session.auto_compact_in_progress = false;
 
         // FR-006/FR-019: after a non-cancelled turn the oldest queued
         // message becomes the next user turn (FIFO). A cancelled turn
@@ -2303,21 +2297,18 @@ impl App {
         self.session.is_processing = false;
         self.session.cancel_flag = None;
         self.session.agent_halted = false;
-        let mut given_back = None;
-        if self.session.auto_compact_in_progress {
-            self.session.auto_compact_in_progress = false;
-            self.session.auto_compact_failed = true;
-            given_back = self.give_waiting_prompt_back();
-            self.push_log_no_agent(
-                LogLevel::Warn,
-                "Auto-compaction failed; send blocked for this turn".to_string(),
-            );
-        }
-        self.session.compact_in_progress = false;
+        // A compaction that runs goes on: this can be the report of anything
+        // else in the session (`/update`), and only its own result ends it.
         // Full details go to the log panel only
         self.push_log_no_agent(LogLevel::Error, format!("agent error: {}", error)); // Clean summary for the status bar and chat panel
         let summary = summarise_error(error);
-        self.status = format!("error: {}", summary);
+        self.status = if self.session.returned_prompt_waits() {
+            // The events of a failed compaction can come after its result: they
+            // must not hide where the prompt is.
+            format!("error: {summary} - {}", self.returned_prompt_note())
+        } else {
+            format!("error: {summary}")
+        };
         self.append_assistant_text(&format!("[warn] {}", summary));
         // `/reverse` reports its failure with this prefix, and no `MessageEnd`
         // need follow. Left pending, the chain would take the answer of a
@@ -2328,14 +2319,10 @@ impl App {
             self.session.pending_reverse_create_folder = None;
             self.report_reverse_without_answer(&spec_name);
         }
-        // What is queued behind a prompt that was not sent waits for it.
-        if let Some(note) = given_back {
-            self.refuse_in_session(format!("[warn] compact failed, {note}: {summary}"));
-            return;
-        }
-        // FR-007/FR-018: an errored turn must not strand the queue.
-        // Every processing/compaction guard the drain checks has just
-        // been cleared above, so the oldest entry becomes the next user
+        // FR-007/FR-018: an errored turn must not strand the queue. The
+        // processing guard the drain checks has just been cleared above,
+        // so unless a compaction runs or a prompt that it gave back waits
+        // in the input, the oldest entry becomes the next user
         // turn via the shared asynchronous dispatch path; a failed turn
         // never discards the remaining entries.
         self.advance_input_queue().await;
@@ -4919,6 +4906,8 @@ impl App {
     /// as the next user turn. Clears the pending continue when the agent is
     /// busy, when autopilot is disabled, or when the task was already marked
     /// as completed by the agent (TaskCompleted consumed before or after us).
+    /// It waits while the prompt that a failed compaction gave back is in the
+    /// input, and leaves what is in the input there.
     pub fn poll_autopilot_continue(&mut self) {
         if self.session.autopilot_continued_this_wake {
             return;
@@ -4934,13 +4923,28 @@ impl App {
             );
             return;
         }
-        if !self.session.autopilot_enabled || self.session.is_processing {
+        // A turn that was dispatched has set `cancel_flag` before it starts.
+        if !self.session.autopilot_enabled
+            || self.session.is_processing
+            || self.session.cancel_flag.is_some()
+        {
             self.session.autopilot_pending_continue = None;
+            return;
+        }
+        if self.session.returned_prompt_waits() {
             return;
         }
         if let Some(text) = self.session.autopilot_pending_continue.take() {
             self.session.autopilot_continued_this_wake = true;
+            // The input can still hold the prompt that a failed compaction gave
+            // back, when the person let the queue go first.
+            let input = std::mem::take(&mut self.session.input);
+            let cursor = self.session.input_cursor;
+            let anchor = self.session.kb_select_anchor;
             self.dispatch_user_message(text, vec![]);
+            self.session.input = input;
+            self.session.input_cursor = cursor;
+            self.session.kb_select_anchor = anchor;
         }
     }
 
