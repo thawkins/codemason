@@ -166,11 +166,15 @@ impl Rig {
         self.steps(5);
     }
 
-    /// Opens the workflow `flow` in the editor.
+    /// Opens the workflow `flow` in the editor. Until the editor has looked up
+    /// which file a run would use, it refuses to run the workflow.
     pub fn open_flow(&mut self) {
         self.act(|app| app.edit_workflow("flow".to_string()));
         self.step_until("the workflow is open", |app| {
-            app.workflow_editor.document.is_some() && !app.workflow_editor_busy()
+            let looks_up = app
+                .edited_workflow_can_run()
+                .is_err_and(|why| why.contains("Looking up"));
+            app.workflow_editor.document.is_some() && !app.workflow_editor_busy() && !looks_up
         });
     }
 
