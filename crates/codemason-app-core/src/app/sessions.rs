@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use codemason_agent::backend::hosted::janitor::wake_janitor;
 use codemason_agent::event::Event;
 use codemason_agent::message::{Message, Role};
 use codemason_agent::project::worktree::{delete_branch, remove_worktree};
@@ -1562,6 +1563,7 @@ impl App {
         self.storage
             .archive_session(id)
             .map_err(|e| e.to_string())?;
+        wake_janitor();
         self.cancel_running_leaders_of(id);
         self.forget_session_step_state(id);
         self.persist_open_sessions();
@@ -2798,6 +2800,7 @@ impl App {
         self.storage
             .archive_session(&id)
             .map_err(|e| e.to_string())?;
+        wake_janitor();
         self.cancel_running_leaders_of(&id);
         if cancelled {
             self.close_focused_session_allowing(true)?;

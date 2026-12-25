@@ -55,7 +55,7 @@ pub struct ProjectRow {
     /// Friendly description shown after the name in the sidebar, if set.
     pub description: Option<String>,
     /// Execution backend new sessions use: a kind (`local`, `podman`,
-    /// `docker`, `remote`) or the id of a `backends` entry; `None` means the
+    /// `docker`, `remote`, `kubernetes`) or the id of a `backends` entry; `None` means the
     /// global `execution_backend`.
     pub execution_backend: Option<String>,
     /// The remote the worktree was checked out from, if recognised.

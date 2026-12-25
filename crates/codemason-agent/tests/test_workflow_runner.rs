@@ -18,6 +18,7 @@ use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
+use codemason_agent::session::working::{working_roots, working_sessions};
 use codemason_agent::storage::Storage;
 use codemason_agent::task::AgentManager;
 use codemason_agent::tool::create_default_registry;
@@ -1822,4 +1823,41 @@ fn split_note_cases() {
         assert_eq!(split_note(&waiting, words), expected, "{words:?}");
     }
     assert_eq!(split_note(&[], "accept it"), (None, "accept it"));
+}
+
+/// A sandbox is not taken away from a session that works, also between two steps
+/// and under a sub-agent.
+#[test]
+fn a_run_and_its_steps_work_for_the_session_that_started_it() {
+    block_on(async {
+        let (w, gate) = gated_world(vec![ScriptedReply::TextOnly("done")], 4);
+        w.storage.create_session("starter", "/work").unwrap();
+        let steps = json!({ "think": agent(), "work": command(HOLD) });
+        let links = json!([link("think", "done", "work")]);
+        let handle = w.start_from(&flow(steps, links), Some("starter")).await;
+        let run = handle.run_id.clone();
+        let whole = w.run(&run).run_session_id;
+        let works = |session: &String| working_sessions().contains(session);
+        // A step is stored before its session is.
+        let step_works = |step: &str| {
+            let session = w.attempts(&run, step)[0].session_id.clone();
+            session.is_some_and(|session| works(&session))
+        };
+
+        w.asked(1).await;
+        assert!(step_works("think"), "a turn");
+        assert!(works(&whole), "the run");
+        assert!(working_roots(&w.storage).unwrap().contains("starter"));
+
+        gate.add_permits(10);
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        eventually("a tool without a turn", || step_works("work")).await;
+        assert!(!step_works("think"));
+
+        w.create("go");
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+        let ended = || !works(&whole) && !step_works("work");
+        eventually("nothing works any more", ended).await;
+        assert!(!working_roots(&w.storage).unwrap().contains("starter"));
+    });
 }

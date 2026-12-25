@@ -76,6 +76,8 @@ codemason-specs = { workspace = true }
 # The lifecycle parity test checks the List against the research crate's
 # action table (R-55).
 codemason-research = { path = "../codemason-research" }
+# The Sandboxes dialog is tested over a sandbox host of its own.
+async-trait = { workspace = true }
 egui_kittest = { workspace = true }
 parking_lot = { workspace = true }
 tempfile = "3.5"

@@ -15,9 +15,9 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
+use codemason_agent::backend::hosted::janitor::SandboxJanitor;
 use codemason_agent::scheduled::{ConfigSource, JobEngine, service_config};
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
@@ -1505,25 +1505,20 @@ fn init_tracing(
     Option<codemason_app_core::log_channel::TuiLogReceiver>,
     bool,
 )> {
-    // `--log-level all` is the operator's "record everything" spelling. It is
-    // not an `EnvFilter` directive, so map it to the `trace` directive before
-    // the filter is parsed: `trace` is the highest verbosity `tracing` defines.
-    let log_directive = if cli.log_level.trim().eq_ignore_ascii_case("all") {
-        "trace"
-    } else {
-        cli.log_level.as_str()
+    let filter = match codemason_app_core::tracing_layer::log_filter(&cli.log_level) {
+        Ok(filter) => filter,
+        Err(_) => {
+            // Surface the fallback: a typo'd --log-level would otherwise be
+            // silently downgraded to `warn` with no hint to the user.
+            // SEC-078: `--log-level` is untrusted argv; neutralise control chars
+            // and escape sequences before echoing it to the terminal.
+            cliprintln_err!(
+                "warning: invalid log level '{}' - falling back to 'warn'",
+                codemason_types::sanitize_terminal::sanitize_terminal(&cli.log_level)
+            );
+            codemason_app_core::tracing_layer::log_filter("warn")?
+        }
     };
-    let filter = EnvFilter::try_new(log_directive).unwrap_or_else(|_| {
-        // Surface the fallback: a typo'd --log-level would otherwise be
-        // silently downgraded to `warn` with no hint to the user.
-        // SEC-078: `--log-level` is untrusted argv; neutralise control chars
-        // and escape sequences before echoing it to the terminal.
-        cliprintln_err!(
-            "warning: invalid log level '{}' - falling back to 'warn'",
-            codemason_types::sanitize_terminal::sanitize_terminal(&cli.log_level)
-        );
-        EnvFilter::new("warn")
-    });
     let gui_will_run = cli.interactive.mode() == Mode::Gui
         && matches!(
             cli.command,
@@ -2494,6 +2489,8 @@ async fn serve(
     if autofix.is_none() {
         tracing::warn!("Auto-fix watcher not started: no async runtime for this front end");
     }
+    // The config the tools of a session read, so its sandboxes are found.
+    let (processor, sandbox_sessions) = (Arc::clone(&session_processor), Arc::clone(&storage));
     let state = codemason_server::routes::AppState {
         event_bus,
         config,
@@ -2517,6 +2514,8 @@ async fn serve(
     // Only now: the engine claims due jobs at once, and a claimed due time is
     // lost if the process then ends because the port is taken.
     let _job_engine_handle = job_engine.start();
+    let _sandbox_janitor =
+        SandboxJanitor::start(move || processor.load_config_in_force(), sandbox_sessions);
     codemason_server::routes::serve_on(listener, state).await
 }
 

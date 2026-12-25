@@ -10,7 +10,8 @@
 //! columns on the right: a pull-request icon with the session's request
 //! count (always shown, `0` when it has none; see [`RequestBadge`]) and the icon
 //! of the execution backend it runs on ([`backend_name`]: local computer,
-//! Docker or Podman container, remote system). Hovering a session shows
+//! Docker or Podman container, remote system,
+//! Kubernetes cluster). Hovering a session shows
 //! its age, backend, branch and requests. The open session is highlighted,
 //! and while the sidebar has the keyboard the cursor row is too; sessions in
 //! the multi-selection carry an accent bar on their left edge. Team leaders
@@ -430,6 +431,7 @@ pub const fn backend_name(kind: ExecutionBackendKind) -> &'static str {
         ExecutionBackendKind::Docker => "Docker container",
         ExecutionBackendKind::Podman => "Podman container",
         ExecutionBackendKind::Remote => "Remote system",
+        ExecutionBackendKind::Kubernetes => "Kubernetes cluster",
     }
 }
 
@@ -671,7 +673,8 @@ fn arc(cx: f32, cy: f32, radius: f32, from: f32, to: f32) -> impl Iterator<Item 
 
 /// Paint the icon of execution backend `kind` in the square `q`: a monitor
 /// for the local computer, a shipping container for Docker, a pod of three
-/// containers for Podman and a cloud for a remote system. Points are
+/// containers for Podman, a cloud for a remote system and a seven-spoke wheel
+/// for a Kubernetes cluster. Points are
 /// fractions of `q`.
 fn paint_backend_icon(painter: &Painter, q: Rect, kind: ExecutionBackendKind, colour: Color32) {
     let at = |x: f32, y: f32| q.lerp_inside(vec2(x, y));
@@ -709,6 +712,16 @@ fn paint_backend_icon(painter: &Painter, q: Rect, kind: ExecutionBackendKind, co
                 .map(|v| q.lerp_inside(v))
                 .collect();
             painter.add(egui::Shape::closed_line(points, stroke));
+        }
+        ExecutionBackendKind::Kubernetes => {
+            let centre = at(0.5, 0.5);
+            painter.circle_stroke(centre, s * 0.36, stroke);
+            for spoke in 0..7_u8 {
+                let angle = std::f32::consts::TAU * f32::from(spoke) / 7.0;
+                // The first spoke points up.
+                let out = vec2(angle.sin(), -angle.cos());
+                painter.line_segment([centre, centre + out * (s * 0.5)], stroke);
+            }
         }
     }
 }

@@ -425,10 +425,13 @@ impl PromptInput {
             return Focus::Modal {
                 field_focused,
                 field_selection: field_focused && focused_has_selection(ctx),
-                // The theme editor and the research report viewer (its
-                // actions, outline and find bar) are driven with egui's own
-                // focus keys, so a keyboard reader can reach their controls.
-                widget_keys: app.theme_editor.is_some() || app.research_view.is_some(),
+                // The theme editor, the research report viewer (its
+                // actions, outline and find bar) and the Sandboxes dialog are
+                // driven with egui's own focus keys, so a keyboard reader can
+                // reach their controls.
+                widget_keys: app.theme_editor.is_some()
+                    || app.research_view.is_some()
+                    || crate::dialogs::active(app) == Some(crate::dialogs::ActiveDialog::Sandboxes),
             };
         }
         // The focused sessions sidebar owns the keyboard, as in the TUI,

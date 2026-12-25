@@ -751,8 +751,16 @@ async fn backend_panel_keys_route() {
     assert_eq!(app.backend_panel.as_ref().expect("open").cursor, 1);
     assert!(handle_key(&mut app, key(KeyCode::Up)).await.is_none());
     assert_eq!(app.backend_panel.as_ref().expect("open").cursor, 0);
+    let open = app.backend_panel.clone();
     assert!(handle_key(&mut app, key(KeyCode::Esc)).await.is_none());
     assert!(app.backend_panel.is_none());
+    assert!(app.sandbox_panel.is_none());
+
+    app.backend_panel = open;
+    let sandboxes = key(KeyCode::Char('s'));
+    assert!(handle_key(&mut app, sandboxes).await.is_none());
+    assert!(app.backend_panel.is_none());
+    assert!(app.sandbox_panel.is_some(), "S shows the sandboxes");
 }
 
 #[tokio::test]

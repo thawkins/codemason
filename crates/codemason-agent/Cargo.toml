@@ -32,6 +32,9 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 async-trait = { workspace = true }
 reqwest = { workspace = true }
+# Kubernetes sandbox backend: the client and the object types.
+kube = { workspace = true }
+k8s-openapi = { workspace = true }
 globset = { workspace = true }
 html2text = { workspace = true }
 similar = { workspace = true }
@@ -100,9 +103,9 @@ version = "3.5"
 chrono = { workspace = true }
 
 [dev-dependencies]
-ctor = { workspace = true }
-# The paused clock, for tests that wait.
+# Pauses time in the waits of `tests/test_kubernetes_backend.rs`.
 tokio = { workspace = true, features = ["test-util"] }
+ctor = { workspace = true }
 # The loopback escape hatch of the SSRF guard, for the tests that read pages from
 # a stub server. It also needs an environment variable, and no build of a binary
 # has it.

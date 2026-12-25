@@ -913,3 +913,24 @@ async fn test_session_menu_reset_finishes_when_the_unread_clear_fails() {
         "the remote mapping goes with the deleted history"
     );
 }
+
+/// The hosted sandbox of an archived session is removed at once (spec `k8sspec`
+/// 7.7), whichever session it is.
+#[tokio::test]
+async fn test_session_menu_archive_wakes_the_sandbox_janitor() {
+    use codemason_agent::backend::hosted::janitor::woken;
+    let (mut app, a, b) = app_with_sidebar().await;
+    assert!(futures::poll!(std::pin::pin!(woken())).is_pending());
+
+    codemason_app_core::session_menu::open(&mut app, &a, 0);
+    codemason_app_core::session_menu::handle_key(
+        &mut app,
+        crate::term_events::key_input(key(KeyCode::Char('a'))),
+    );
+    assert!(futures::poll!(std::pin::pin!(woken())).is_ready(), "{a}");
+
+    app.execute_slash_command("/session archive").await;
+    assert!(futures::poll!(std::pin::pin!(woken())).is_ready(), "{b}");
+    let archived = app.storage.list_archived_sessions().expect("archived");
+    assert_eq!(archived.len(), 2);
+}

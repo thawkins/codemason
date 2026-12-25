@@ -1689,3 +1689,73 @@ fn tool_concurrency_permit_is_acquired_around_execution_only() {
         "the permit is held across the backend execution itself"
     );
 }
+
+/// Five first calls of one session wait for one pod, which may take minutes. They
+/// must not hold the process-wide permits meanwhile, or every session stops.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn calls_waiting_for_a_sandbox_hold_no_tool_permit() -> Result<()> {
+    use codemason_types::resource::{MAX_CONCURRENT_TOOLS, available_tool_permits};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+    let _env = crate::test_kubernetes_api::Env::with(&[]);
+    // A cluster that takes the first request of the start and does not answer.
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(60)))
+        .mount(&server)
+        .await;
+    let scratch = crate::test_temp_dir()?;
+    let file = crate::test_kubernetes_api::kubeconfig(scratch.path(), &server.uri(), "{}");
+    let config = serde_json::json!({
+        "experimental": { "parallel_tool_calls": true },
+        "execution_backend": "kubernetes",
+        "backends": [{
+            "id": "c", "kind": "kubernetes", "image": "alpine",
+            "kubernetes": {"context": "dev", "namespace": "sandboxes", "kubeconfig": file},
+        }],
+    });
+    let calls = (0..MAX_CONCURRENT_TOOLS)
+        .map(|n| ("list".to_string(), format!(r#"{{"path": "dir{n}"}}"#)))
+        .collect();
+    let harness = make_processor(
+        Arc::new(EventBus::new(4096)),
+        vec![
+            ScriptedReply::Tools(calls),
+            ScriptedReply::Text("done".to_string()),
+        ],
+        Vec::new(),
+        true,
+        &config.to_string(),
+    )?;
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+    let agent = make_agent();
+    let turn = harness.processor.process_message(
+        &session.id,
+        "list five folders",
+        &agent,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let look = async {
+        while server
+            .received_requests()
+            .await
+            .is_none_or(|r| r.is_empty())
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Time for the other calls to arrive at the same place.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        available_tool_permits()
+    };
+    tokio::select! {
+        reply = turn => panic!("the turn ended without the cluster: {reply:?}"),
+        free = look => assert_eq!(free, MAX_CONCURRENT_TOOLS),
+        () = tokio::time::sleep(std::time::Duration::from_secs(20)) => panic!("no request arrived"),
+    }
+    Ok(())
+}

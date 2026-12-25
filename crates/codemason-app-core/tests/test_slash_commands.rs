@@ -3609,6 +3609,7 @@ fn test_config_restore_invalidates_config_cache() {
             config: std::sync::Arc::new(Config::default()),
             file_mtimes: Vec::new(),
             env_overrides_present: false,
+            load_error: None,
         });
     }
 

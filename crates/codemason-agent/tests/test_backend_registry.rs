@@ -9,11 +9,16 @@
 
 use axum::{Router, routing::get};
 use codemason_agent::backend::detection::command_on_path;
+use codemason_agent::backend::kubernetes::connect;
 use codemason_agent::backend::{
     BackendRegistry, ConnectionDescriptor, HealthState, LOCAL_BACKEND_ID, probe_remote,
 };
-use codemason_config::{Config, ExecutionBackendKind};
+use codemason_config::{Config, ExecutionBackendKind, KubernetesBackendConfig};
 use serde_json::json;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::test_kubernetes_api::{Env, kubeconfig};
 
 /// Parse a `Config` from a JSON object.
 fn config(value: serde_json::Value) -> Config {
@@ -292,4 +297,166 @@ fn registry_entries_are_ordered_local_first() {
         registry.entries().first().map(|e| e.id()),
         Some(LOCAL_BACKEND_ID)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Kubernetes (spec `k8sspec` sections 7.1 and 7.9).
+// ---------------------------------------------------------------------------
+
+/// The registry with one complete cluster entry whose kubeconfig is `file`,
+/// after `change` edited the entry.
+fn cluster_registry(
+    file: &std::path::Path,
+    change: impl FnOnce(&mut serde_json::Value),
+) -> BackendRegistry {
+    let mut entry = json!({
+        "id": "c", "kind": "kubernetes", "image": "alpine", "credentials": ["GITHUB_TOKEN"],
+        "kubernetes": {"context": "dev", "namespace": "sandboxes", "kubeconfig": file},
+    });
+    change(&mut entry);
+    BackendRegistry::from_config(&config(json!({ "backends": [entry] })), &dir())
+}
+
+/// Port 9 has no listener, so `ok` also shows that nothing was connected to.
+#[test]
+fn a_configured_cluster_is_ok() {
+    let _env = Env::with(&[]);
+    let scratch = crate::test_temp_dir().expect("scratch");
+    let file = kubeconfig(scratch.path(), "http://127.0.0.1:9", "{}");
+    let registry = cluster_registry(&file, |_| {});
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!(entry.detail(), None);
+    assert_eq!(entry.health(), HealthState::Ok);
+}
+
+#[test]
+fn an_incomplete_cluster_says_what_is_missing() {
+    let _env = Env::with(&[]);
+    let scratch = crate::test_temp_dir().expect("scratch");
+    let file = kubeconfig(scratch.path(), "http://127.0.0.1:9", "{}");
+    for (field, value, named) in [
+        ("/kubernetes/context", "", "`context`"),
+        ("/kubernetes/context", "staging", "`staging`"),
+        ("/kubernetes/namespace", " ", "`namespace`"),
+        ("/image", "", "`image`"),
+        ("/kubernetes/kubeconfig", "/no/such/file", "/no/such/file"),
+    ] {
+        let registry = cluster_registry(&file, |entry| {
+            *entry.pointer_mut(field).expect(field) = json!(value);
+        });
+        let entry = registry.get("c").expect("cluster");
+        assert_eq!(entry.health(), HealthState::Unavailable, "{field}");
+        let detail = entry.detail().expect(field);
+        assert!(detail.contains(named), "{field}: {detail}");
+    }
+    // The kind alone, as `/backend kubernetes` without an entry.
+    let bare = config(json!({ "execution_backend": "kubernetes" }));
+    let registry = BackendRegistry::from_config(&bare, &dir());
+    let entry = registry.get("kubernetes").expect("synthesized");
+    assert_eq!(entry.health(), HealthState::Unavailable);
+    assert!(entry.detail().expect("detail").contains("`context`"));
+}
+
+#[test]
+fn the_summary_has_no_secret() {
+    let _env = Env::with(&[]);
+    let scratch = crate::test_temp_dir().expect("scratch");
+    let user = "{token: s3cr3t-token}";
+    let file = kubeconfig(scratch.path(), "http://127.0.0.1:9", user);
+    let registry = cluster_registry(&file, |_| {});
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!(
+        entry.connection().summary(),
+        "context=dev namespace=sandboxes image=alpine credentials=1"
+    );
+    assert!(!format!("{entry:?}").contains("s3cr3t-token"));
+}
+
+/// Events only explain a start that failed.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_missing_right_to_events_leaves_the_cluster_ok() {
+    let _env = Env::with(&[]);
+    let server = MockServer::start().await;
+    let refuse = |resource: &'static str| {
+        Mock::given(method("POST")).respond_with(move |request: &wiremock::Request| {
+            let review: serde_json::Value = request.body_json().expect("review");
+            let asked = &review["spec"]["resourceAttributes"]["resource"];
+            ResponseTemplate::new(201).set_body_json(json!({
+                "apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+                "metadata": {}, "spec": {},
+                "status": {"allowed": asked != "events" && asked != resource},
+            }))
+        })
+    };
+    let scratch = crate::test_temp_dir().expect("scratch");
+    let file = kubeconfig(scratch.path(), &server.uri(), "{}");
+    let settings = KubernetesBackendConfig {
+        context: "dev".to_string(),
+        namespace: "sandboxes".to_string(),
+        kubeconfig: Some(file.display().to_string()),
+        ..KubernetesBackendConfig::default()
+    };
+    server.register(refuse("events")).await;
+    let missing = connect(&settings).await.expect("client");
+    let missing = missing.missing_permissions().await;
+    assert_eq!(missing, Ok(vec!["list events".to_string()]));
+
+    let mut registry = cluster_registry(&file, |_| {});
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!((entry.health(), entry.detail()), (HealthState::Ok, None));
+
+    server.reset().await;
+    server.register(refuse("secrets")).await;
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!(entry.health(), HealthState::Unavailable);
+    let detail = entry.detail().expect("detail");
+    assert!(
+        detail.ends_with(": get secrets, create secrets"),
+        "{detail}"
+    );
+}
+
+/// A live check says which rights are missing, or why there is no connection.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn refresh_health_asks_the_cluster_for_the_permissions() {
+    let _env = Env::with(&[]);
+    let server = MockServer::start().await;
+    let review = |allowed: bool| {
+        let body = json!({
+            "apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+            "metadata": {}, "spec": {}, "status": {"allowed": allowed},
+        });
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(body))
+            .mount(&server)
+    };
+    let scratch = crate::test_temp_dir().expect("scratch");
+    let file = kubeconfig(scratch.path(), &server.uri(), "{}");
+    let mut registry = cluster_registry(&file, |_| {});
+
+    review(true).await;
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!((entry.health(), entry.detail()), (HealthState::Ok, None));
+
+    server.reset().await;
+    review(false).await;
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!(entry.health(), HealthState::Unavailable);
+    let detail = entry.detail().expect("detail");
+    assert!(detail.contains("create pods/exec"), "{detail}");
+    assert!(detail.contains("sandboxes"), "{detail}");
+
+    let file = kubeconfig(scratch.path(), "http://127.0.0.1:9", "{}");
+    let mut registry = cluster_registry(&file, |_| {});
+    registry.refresh_health().await;
+    let entry = registry.get("c").expect("cluster");
+    assert_eq!(entry.health(), HealthState::Unavailable);
+    let detail = entry.detail().expect("detail");
+    assert!(detail.contains("cannot reach the cluster"), "{detail}");
 }

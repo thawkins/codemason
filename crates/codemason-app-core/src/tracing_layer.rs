@@ -7,9 +7,52 @@
 //!
 //! Depends on `tracing` and `tracing-subscriber`.
 
+use tracing::{Level, Subscriber};
 use tracing_subscriber::Layer;
+use tracing_subscriber::filter::{EnvFilter, ParseError, filter_fn};
+use tracing_subscriber::registry::LookupSpan;
 
 pub use crate::log_channel::{TuiLogReceiver, TuiLogRecord, TuiLogSender, tui_log_channel};
+
+/// Parts of other crates that are logged from `info` up only, because below that they
+/// log what must stay out of a log: the address of a proxy, or what runs in a sandbox.
+const GUARDED_TARGETS: [&str; 4] = [
+    // Each address that is connected to.
+    "hyper_util::client::legacy::connect",
+    "reqwest::connect",
+    // The address of each request. That of a sandbox command holds the whole script.
+    "kube_client::client",
+    // What a sandbox command reads and writes.
+    "tungstenite::protocol",
+];
+
+/// The filter for every log of the app, from the value of `--log-level`: a level,
+/// `all` for everything, or directives of [`EnvFilter`].
+///
+/// `GUARDED_TARGETS` are logged from `info` up only, whatever `log_level` says.
+/// Some of them log in tasks of their own, where a caller cannot stop them. This is a
+/// layer beside the [`EnvFilter`] because a more exact directive in
+/// `log_level` would win over one added there.
+///
+/// # Errors
+///
+/// Returns an error when `log_level` is none of these.
+pub fn log_filter<S>(log_level: &str) -> Result<impl Layer<S> + use<S>, ParseError>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+{
+    // `all` is no directive; `trace` is the highest verbosity there is.
+    let directives = if log_level.trim().eq_ignore_ascii_case("all") {
+        "trace"
+    } else {
+        log_level
+    };
+    let guard = filter_fn(|metadata| {
+        let is_guarded = |target: &&str| metadata.target().starts_with(target);
+        *metadata.level() <= Level::INFO || !GUARDED_TARGETS.iter().any(is_guarded)
+    });
+    Ok(EnvFilter::try_new(directives)?.and_then(guard))
+}
 
 /// A [`tracing_subscriber::Layer`] that sends log records to the log panel.
 ///

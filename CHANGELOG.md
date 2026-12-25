@@ -4,6 +4,17 @@
 
 ### Added
 
+- Kubernetes backend: a session's tools can run in a pod on a cluster you name, with a
+  volume that keeps its files. Set `context` and `namespace` in the new `kubernetes`
+  block of a `backends` entry and select it with `/backend`, for a project or for a
+  scheduled job. Only the tools run there. The workspace starts empty, so push or copy
+  out what you want to keep. An idle container ends by itself, also when codemason is
+  closed. See section 6 of `docs/howtos/sandbox-backends.md` for the permissions it
+  needs and the known limits.
+- `/sandboxes` and the Sandboxes dialog list the sandboxes on a cluster, and stop or
+  delete them. codemason also removes them on its own: the container when its session is
+  archived or deleted, and the files 7 days after the session was deleted
+  (`keep_workspace_days`).
 - Research: **Ignore sites' robots.txt and agents.txt** in **Research > Create**
   (`--ignore-site-rules`, and `ignore_site_rules` over HTTP) reads pages without
   requesting or applying these files. It is off by default, and the report says when
@@ -293,6 +304,10 @@
 
 ### Fixed
 
+- `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
+  no longer end with `[stderr] Terminated` after a command that worked.
+- With `--log-level debug`, `trace` or `all` the log no longer contains the address of an
+  `http://` proxy. It also leaves out the commands that run on a Kubernetes cluster.
 - Research: **Open folder** on a finished card, in the report viewer and in the list
   opens the file manager. On Linux it started the web browser instead, which could
   look like nothing happened. A folder that cannot be opened is named in the status

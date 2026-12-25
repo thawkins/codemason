@@ -188,6 +188,24 @@ async fn test_abort_session_ok_and_publishes_event() {
     assert!(data.contains("s1"));
 }
 
+/// Both routes archive a session, whose hosted sandbox is then removed at once
+/// (spec `k8sspec` 7.7).
+#[tokio::test]
+async fn archiving_and_aborting_wake_the_sandbox_janitor() {
+    use codemason_agent::backend::hosted::janitor::woken;
+    let state = crate::support::test_state("tok");
+    state.storage.create_session("s1", "/work").unwrap();
+    for request in [
+        del("tok", "/sessions/s1"),
+        post("tok", "/sessions/s1/abort", ""),
+    ] {
+        assert!(futures::poll!(std::pin::pin!(woken())).is_pending());
+        let resp = router(state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(futures::poll!(std::pin::pin!(woken())).is_ready());
+    }
+}
+
 // -- Permission reply -----------------------------------------------------
 
 #[tokio::test]

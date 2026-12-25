@@ -293,6 +293,7 @@ impl App {
         if let Some(engine) = self.job_engine_handle.take() {
             engine.stop();
         }
+        drop(self.sandbox_janitor.take());
         // Dropping a job aborts it (`Drop for SwarmAutoComplete`); doing it
         // here rather than when the App drops also covers a platform whose
         // process ends without dropping the App (macOS `terminate:`).

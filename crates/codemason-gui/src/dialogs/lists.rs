@@ -12,9 +12,10 @@
 //! draw the rows as Material list items (`super::pickers::entry_list_with`,
 //! shared with the pickers); a click moves the highlight (the state the
 //! arrows move), and the action row sends the key that does the same thing:
-//! Toggle sends Space, Switch sends Enter, and the headline's close ("X")
-//! button sends Esc. The `/backend` rows carry a `badge` on the active
-//! backend.
+//! Toggle sends Space, Switch sends Enter, Sandboxes sends `s`, and the headline's close ("X")
+//! button sends Esc. The `/backend` dialog's Sandboxes button opens the
+//! Sandboxes dialog (`super::sandboxes`) in its place. The `/backend` rows carry
+//! a `badge` on the active backend.
 //!
 //! Dependencies: `codemason-app-core`, `codemason-agent`, `egui` and this
 //! crate's Material list, badge and palette.
@@ -27,6 +28,7 @@ use super::pickers::entry_list_with;
 use super::{action_row, material_hint, material_modal_closable, plain, send_key};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::ButtonKind;
+use crate::material::dialog::dialog_error;
 use crate::material::feedback::error_banner;
 use crate::metrics::space;
 use crate::palette::palette_for;
@@ -55,16 +57,20 @@ pub const TOGGLE: &str = "Toggle";
 /// The button that switches to the highlighted backend (Enter).
 pub const SWITCH: &str = "Switch";
 
+/// The button that opens the Sandboxes dialog instead (`s`).
+pub const SANDBOXES: &str = "Sandboxes";
+
 /// The accessible name (and hover text) of each dialog's close button (Esc).
 pub const CLOSE: &str = "Close";
 
 /// Width of a list dialog's content, in points.
 const WIDTH: f32 = 440.0;
 
-/// The `/backend` title, naming the active backend's kind, as the TUI's.
+/// The `/backend` title, naming the active backend's kind. It is short because a
+/// headline is one line, which is cut at the close button.
 #[must_use]
 pub fn backend_title(active_kind: &str) -> String {
-    format!("Execution backend - active: {active_kind}")
+    format!("Backend - active: {active_kind}")
 }
 
 /// The TUI's source label of a discovered server.
@@ -306,6 +312,8 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
         .get(state.cursor)
         .is_some_and(|row| row.is_selectable());
     let cursor = state.cursor;
+    // The row has one line, which is often too short for it.
+    let reason = state.rows.get(cursor).and_then(|row| row.detail.clone());
     let warning = state.warning.clone();
     let title = backend_title(active_kind);
     let palette = palette_for(app, ctx);
@@ -336,14 +344,22 @@ pub fn show_backend_panel(ctx: &egui::Context, app: &mut App) -> bool {
                     }
                 },
             );
+            if let Some(reason) = &reason {
+                ui.add_space(space::MD);
+                dialog_error(ui, &palette, reason);
+            }
             ui.add_space(space::LG);
             action_row(
                 ui,
                 &palette,
-                &[(SWITCH, ButtonKind::Filled, &[plain(Key::Enter)], selectable)],
+                &[
+                    (SWITCH, ButtonKind::Filled, &[plain(Key::Enter)], selectable),
+                    (SANDBOXES, ButtonKind::Text, &[plain(Key::Char('s'))], true),
+                ],
             );
             ui.add_space(space::MD);
-            material_hint(ui, &palette, "Up/Down move  Enter switch  Esc close");
+            let hint = "Up/Down move  Enter switch  S sandboxes  Esc close";
+            material_hint(ui, &palette, hint);
         },
     );
     // The headline's close button is Esc's click.

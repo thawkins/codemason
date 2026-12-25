@@ -1,13 +1,13 @@
 # How-To: Switchable Execution Backends and Sandboxing
 
-codemason can run a session's tool invocations in one of four **execution
+codemason can run a session's tool invocations in one of five **execution
 backends**: on the host (`local`, the default), inside a container sandbox
-(`docker` or `podman`), or against a second codemason server reached over its
-REST+SSE API (`remote`). Selecting a backend changes *where* a tool runs - it
+(`docker` or `podman`), in a pod on a Kubernetes cluster (`kubernetes`), or against
+a second codemason server reached over its REST+SSE API (`remote`). Selecting a backend changes *where* a tool runs - it
 never changes the agent loop, the LLM providers, the tool registry, the
 permission system, or the event bus (spec `openhands` FR-001, assumption A1).
 
-This guide covers four things:
+This guide covers five things:
 
 - The `/backend` GUI command that lists, inspects, and switches the active backend.
 - How the switchable backend subsystem works end to end - the trait, resolution,
@@ -15,11 +15,13 @@ This guide covers four things:
 - The configuration that declares backends.
 - A complete worked example: building an image, storing a credential, and running
   a session inside a Podman (or Docker) sandbox.
+- The Kubernetes backend: setup, permissions, cleanup, `/sandboxes` and limits
+  ([section 6](#6-the-kubernetes-backend)).
 
 > **Scope.** This guide covers backend selection and sandboxing. For the static
 > permission pipeline and the 7-layer bash model see
 > [`permissions.md`](permissions.md). For the config key reference see
-> [`config.md`](config.md) section 7.36. For the `/backend` command quick
+> [`config.md`](config.md) section 7.34. For the `/backend` command quick
 > reference see [`slashcommands/backend.md`](slashcommands/backend.md). For the
 > requirements see `specs/openhands/SPEC.md` FR-001 through FR-037.
 
@@ -45,8 +47,17 @@ This guide covers four things:
   - [3.8 No fallback to host](#38-no-fallback-to-host)
 - [4. Configuration Reference](#4-configuration-reference)
 - [5. Worked Example: a Docker/Podman Sandbox](#5-worked-example-a-dockerpodman-sandbox)
-- [6. Troubleshooting](#6-troubleshooting)
-- [7. See Also](#7-see-also)
+- [6. The Kubernetes Backend](#6-the-kubernetes-backend)
+  - [6.1 What to know first](#61-what-to-know-first)
+  - [6.2 Configuration](#62-configuration)
+  - [6.3 Permissions in the namespace](#63-permissions-in-the-namespace)
+  - [6.4 Running tools](#64-running-tools)
+  - [6.5 Cleanup](#65-cleanup)
+  - [6.6 The `/sandboxes` command](#66-the-sandboxes-command)
+  - [6.7 Proxies](#67-proxies)
+  - [6.8 Known limits](#68-known-limits)
+- [7. Troubleshooting](#7-troubleshooting)
+- [8. See Also](#8-see-also)
 
 ---
 
@@ -55,8 +66,8 @@ This guide covers four things:
 | Term | Meaning |
 | ---- | ------- |
 | **Execution backend** | The layer that decides where one tool call executes. Selected by the `execution_backend` config key plus optional `backends` entries. |
-| **Kind** | One of `local`, `docker`, `podman`, `remote` (`ExecutionBackendKind`, `crates/codemason-config/src/config.rs`). |
-| **Descriptor** | A `BackendConfig` entry: a stable `id`, a display `name`, a `kind`, kind-specific connection fields (`image`, `workspace`, `url`, `api_key`), and a list of credential *names*. |
+| **Kind** | One of `local`, `docker`, `podman`, `remote`, `kubernetes` (`ExecutionBackendKind`, `crates/codemason-config/src/config.rs`). |
+| **Descriptor** | A `BackendConfig` entry: a stable `id`, a display `name`, a `kind`, kind-specific connection fields (`image`, `workspace`, `url`, `api_key`, `kubernetes`), and a list of credential *names*. |
 | **Registry entry** | The read model over a descriptor: id, name, kind, a secret-free `ConnectionDescriptor`, and a health state (FR-004). |
 | **Sandbox** | The long-lived container a `docker`/`podman` backend provisions for a session and dispatches every tool call into. |
 
@@ -84,6 +95,7 @@ implemented in `crates/codemason-app-core/src/app/slash.rs`
 /backend local           # switch to the local host backend
 /backend docker          # switch to a Docker sandbox backend
 /backend podman          # switch to a Podman sandbox backend
+/backend kubernetes      # switch to a Kubernetes backend
 /backend remote          # switch to a remote backend
 /backend <id>            # switch to a backend by its registered id
 /backend help            # usage help
@@ -93,7 +105,7 @@ implemented in `crates/codemason-app-core/src/app/slash.rs`
 | ---- | ----------- |
 | `/backend` | Open the switcher panel: the active backend and every registered backend's health. |
 | `/backend show` / `/backend list` | Alias of `/backend`. |
-| `/backend <kind>` | Switch directly to a backend *kind* (`local`, `docker`, `podman`, `remote`). Keeps the active entry when it is of that kind, else takes the first `backends` entry of the kind. |
+| `/backend <kind>` | Switch directly to a backend *kind* (`local`, `docker`, `podman`, `remote`, `kubernetes`). Keeps the active entry when it is of that kind, else takes the first `backends` entry of the kind. |
 | `/backend <id>` | Switch directly to a backend by its registered *id* (a `backends` entry, or an inline `execution_backend` descriptor). |
 | `/backend help` | Print the usage table. Read-only; changes no state. |
 
@@ -103,7 +115,7 @@ The selector is matched case-insensitively against a row's `id` **or** its
 ### 2.2 The switcher panel
 
 With no argument the command opens a **modal switcher panel** titled
-`Execution backend - active: <kind>`. Each row carries the backend's `id`, kind,
+`Backend - active: <kind>`. Each row carries the backend's `id`, kind,
 health, and a secret-free connection summary; the active row carries an
 `[active]` marker.
 
@@ -111,6 +123,7 @@ health, and a secret-free connection summary; the active row carries an
 | --- | ------ |
 | `Up` / `Down` | Move the block cursor between rows. |
 | `Enter` | Switch the active backend to the highlighted row. |
+| `S` | Open the Sandboxes dialog. |
 | `Esc` | Close the panel. |
 
 While the panel is open it owns the keyboard and the message input field stays
@@ -131,6 +144,7 @@ Health is computed from the config and the host, with a live probe only for
 | `local` | always - the host is always available (FR-019) | never |
 | `docker` / `podman` | the runtime binary resolves on `PATH` (FR-026) | the binary is missing (the detail names it) |
 | `remote` | a base URL and a bearer key are configured (FR-030) | either is absent; a live `GET /health` probe refines the state (no key is sent) |
+| `kubernetes` | an image, a context and a namespace are set, and the kubeconfig can be read and has the context | one of these is missing (the detail names it). The cluster is not asked: the Sandboxes dialog tests the connection |
 
 ### 2.4 Persistence
 
@@ -183,6 +197,9 @@ All of the machinery lives in `crates/codemason-agent/src/backend/`.
 | `detection.rs` | Container-runtime detection on `PATH`, with `podman` as the default (FR-026). |
 | `container.rs` | The `docker`/`podman` sandbox backend (FR-020, FR-031, FR-035). |
 | `remote.rs` | The remote REST+SSE backend (FR-021, FR-034). |
+| `sandbox.rs` | The tool scripts that the container and Kubernetes backends share. |
+| `kubernetes/` | The Kubernetes backend. |
+| `hosted/` | Listing and cleanup of sandboxes on other systems. |
 | `secrets.rs` | Spawn-time credential resolution and injection (FR-010). |
 
 ### 3.1 The `ExecutionBackend` trait
@@ -195,11 +212,12 @@ pub trait ExecutionBackend: Send + Sync {
 ```
 
 `BackendToolCall` carries the `Tool` handle, its JSON input, and the
-`ToolContext` (working directory, config, storage). Four implementations ship:
+`ToolContext` (working directory, config, storage). Five implementations ship:
 
 - `LocalBackend` - runs the tool on the host, exactly as before.
 - `ContainerBackend` - provisions a container and dispatches into it.
 - `RemoteBackend` - relays the turn to a second server.
+- `KubernetesBackend` - starts a pod and dispatches into it.
 - `PendingBackend` - a placeholder that fails every call, so a non-local kind
   with no adapter fails rather than silently running on the host (FR-031).
 
@@ -221,6 +239,8 @@ pub fn resolve_backend_with_secrets(
 - `docker` / `podman` -> a `ContainerBackend` built from the effective descriptor,
   wired to the encrypted credential store.
 - `remote` -> a `RemoteBackend`.
+- `kubernetes` -> a `KubernetesBackend`, wired to the credential store and the session
+  database.
 - An absent or unknown `execution_backend` key resolves to **`local`**
   (`Config::effective_execution_backend`, FR-019). A value that is neither a kind
   nor the id of a `backends` entry is reported at startup and in the `/backend`
@@ -372,8 +392,8 @@ to host execution (`validate_remote_backend`).
 
 ### 3.7 Credential injection
 
-A `docker`/`podman`/`remote` descriptor may list `credentials` - **names**, never
-values. At spawn time the backend resolves each name from the encrypted
+A `docker`/`podman`/`remote`/`kubernetes` descriptor may list `credentials` - **names**,
+never values. At spawn time the backend resolves each name from the encrypted
 credential store (the same `provider_auth` table the `codemason auth` command writes
 to) and injects it (FR-010):
 
@@ -386,7 +406,8 @@ pub fn resolve_descriptor_secrets(
 pub fn container_env_args(secrets: &[ResolvedSecret]) -> Vec<String>; // ["-e", "NAME=VALUE", ...]
 ```
 
-- Values are injected as container environment variables (`-e NAME=VALUE`), never
+- Values are injected as container environment variables (`-e NAME=VALUE`, on
+  Kubernetes from a secret that belongs to the pod), never
   written into the image, the workspace, or `codemason.json` (FR-035).
 - A name the store does not hold is a **hard provisioning failure** - the sandbox
   is never started with a required credential silently missing.
@@ -405,15 +426,15 @@ The single rule that ties the subsystem together (FR-031): if a non-local backen
 fails to provision, the turn fails with a `BackendError` whose
 `BackendErrorKind` is `Provision` (or `Protocol` for a mid-turn remote drop). The
 provisioning error is **sticky** - it is replayed on every subsequent dispatch in
-that session - and the tool is **never** run on the host instead. The error text
-always names the backend and states plainly "the tool was not executed on the
-host".
+that session, on Kubernetes for 60 seconds - and the tool is **never** run on the host
+instead. The error text always names the backend and states plainly "the tool was not
+executed on the host".
 
 ---
 
 ## 4. Configuration Reference
 
-Two keys drive backend selection (see `config.md` section 7.36 for the full field
+Two keys drive backend selection (see `config.md` section 7.34 for the full field
 table).
 
 ```jsonc
@@ -433,7 +454,7 @@ table).
 ```
 
 `execution_backend` accepts either a bare label (`local`, `docker`, `podman`,
-`remote`) or an inline descriptor object (`{ "id", "kind", "image", "workspace" }`).
+`remote`, `kubernetes`) or an inline descriptor object (`{ "id", "kind", "image", "workspace" }`).
 An object that names a registered `id` (with no `kind`) resolves its kind from the
 matching `backends` entry. An absent or unknown value resolves safely to `local`
 (FR-019).
@@ -444,12 +465,13 @@ matching `backends` entry. An absent or unknown value resolves safely to `local`
 | ----- | ---- | ------- | ----------- |
 | `id` | `String` | `""` | Stable identifier used to select this backend. |
 | `name` | `Option<String>` | `None` | Human-readable display name; defaults to `id`. |
-| `kind` | `String` | `""` | Backend kind: `local`, `docker`, `podman`, or `remote`. |
-| `image` | `Option<String>` | `None` | Container image reference (required for `docker`/`podman`). |
+| `kind` | `String` | `""` | Backend kind: `local`, `docker`, `podman`, `remote`, or `kubernetes`. |
+| `image` | `Option<String>` | `None` | Container image reference (required for `docker`/`podman`/`kubernetes`). |
 | `workspace` | `Option<String>` | `None` | Container-side workspace mount point. An absolute path overrides the default `/projects`; a relative value such as `"."` keeps the default. |
 | `url` | `Option<String>` | `None` | Base URL of a remote server (`remote` kind). |
 | `api_key` | `Option<String>` | `None` | Bearer key for a remote server (`remote` kind). Redacted in diagnostics. A literal `api_key` takes precedence over a named credential. |
 | `credentials` | `Vec<String>` | `[]` | Names of encrypted-store credentials resolved at spawn time and injected as container environment variables (FR-010). |
+| `kubernetes` | `Option<object>` | `None` | Where and how a `kubernetes` backend runs (see [6.2](#62-configuration)). |
 
 `podman` is the default container runtime when none is specified (FR-026).
 
@@ -628,7 +650,188 @@ podman volume rm $(podman volume ls --filter name=codemason-sandbox --format '{{
 
 ---
 
-## 6. Troubleshooting
+## 6. The Kubernetes Backend
+
+The `kubernetes` kind gives each session its own container on a cluster you name: a
+pod, a volume for the files, and a secret for the credentials. The design is in
+[`k8sspec.md`](../k8sspec.md).
+
+### 6.1 What to know first
+
+- **Only the tools run in the container.** The agent, the model calls and your model
+  keys stay on your computer.
+- **The workspace starts empty.** Your project is not copied into it. Clone what you
+  need in the session, and push or copy out what you want to keep.
+- **A deleted session's files are deleted too**, 7 days later unless you set another
+  time (see [6.5](#65-cleanup)).
+- **Anyone who can read secrets, start pods or run commands in pods of the namespace can
+  read the credentials you put there.** The last two also reach the workspace files. Use
+  a namespace per user or team.
+- **Put secrets in the entry's `credentials`, not in commands.** A command is part of the
+  address of its request, so an audit log of the cluster or the access log of a gateway
+  can hold it.
+- Sub-agents and teammates share the container of their top-level session. Two
+  sessions never share one.
+- Network access from the container is whatever the namespace allows.
+
+### 6.2 Configuration
+
+In the user-global `~/.config/codemason/codemason.json`:
+
+```jsonc
+{
+  "execution_backend": "dev-cluster",
+  "backends": [
+    {
+      "id": "dev-cluster",
+      "name": "Dev cluster",
+      "kind": "kubernetes",
+      "image": "docker.io/library/debian:stable",
+      "credentials": ["GITHUB_TOKEN"],
+      "kubernetes": {
+        "context": "dev",
+        "namespace": "codemason",
+        "idle_timeout_minutes": 60,
+        "keep_workspace_days": 7
+      }
+    }
+  ]
+}
+```
+
+`image`, `context` and `namespace` are required, and the namespace must exist.
+codemason never uses `kubectl`'s current context, so `kubectl config use-context` does
+not move your sandboxes. [`config.md`](config.md) section 7.34 lists every key of the
+`kubernetes` block.
+
+The image needs `sh`, `sed`, `grep`, `find`, `base64`, `setsid`, `date` and `sleep`,
+and must work as user 1000: the pod meets the `restricted` Pod Security Standard.
+`debian:stable` has all of them. Store each credential first, for example with
+`cdmn auth GITHUB_TOKEN <value>`; it becomes an environment variable in the
+container. A changed value reaches the sandbox when its container next starts, and the
+files are kept.
+
+### 6.3 Permissions in the namespace
+
+Your account needs this Role, bound in the namespace:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: codemason, namespace: codemason }
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list, create, delete] }
+  - { apiGroups: [""], resources: [pods/exec], verbs: [get, create] }
+  - { apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, create, patch, delete] }
+  - { apiGroups: [""], resources: [secrets], verbs: [get, create] }
+  - { apiGroups: [""], resources: [events], verbs: [list] }
+```
+
+`events` is only read to explain a start that failed; the rest is required. The
+Sandboxes dialog names each permission that is missing.
+
+### 6.4 Running tools
+
+- The same tools as in a Docker or Podman container run here (see 3.5). Every other
+  tool is refused, never run on your computer.
+- The first tool call creates the sandbox and waits up to 300 seconds for it. If it
+  does not start, the call fails with the cluster's reason. The same failure is
+  repeated to that session for 60 seconds, then the next call tries again.
+- The container ends by itself once no tool has used it for `idle_timeout_minutes` plus
+  the last call's own time limit, also when codemason is closed. The next call starts a
+  new one on the same workspace. Files outside the workspace, such as installed
+  packages, are lost.
+- If the connection drops while a command runs, the call fails and says that the
+  command may have run. It is not repeated.
+- A `Bash` script that is too long is refused. The limit is about 64 KiB as encoded for the
+  request, which is often 45 to 50 KiB of script, and less with non-ASCII text. Put a
+  longer one in a file with `Write` and run that.
+
+### 6.5 Cleanup
+
+The app and `cdmn serve` clean up at start, every 5 minutes, and right after a session
+is archived or deleted in them. Nothing is deleted while neither runs.
+
+| Session | Container | Files in the workspace |
+| ------- | --------- | ---------------------- |
+| Open | Removed once it has ended by itself, or if it never ran and is older than `idle_timeout_minutes` | Kept |
+| Archived | Removed | Kept, so that a restored session finds them |
+| Deleted | Removed | Deleted after `keep_workspace_days`: 7 by default, 0 = at once |
+| Unknown | Not touched | Kept until a person deletes them |
+| Of another codemason database | Never touched | Never touched |
+
+A session is **unknown** when your session database neither has it nor recorded its
+deletion: it was deleted by an older codemason, or it belongs to another computer's
+copy of the database. A container that has lost its workspace holds no lasting files
+and is removed whatever its session is, except one of another database.
+
+The sandboxes of a backend entry that you remove from the config are no longer cleaned
+up. Changing the `id` of an entry has the same effect. Delete its sandboxes first, after
+copying out the files you want to keep.
+
+### 6.6 The `/sandboxes` command
+
+`/sandboxes`, or `S` in the `/backend` panel, opens a dialog that lists the sandboxes
+of a backend. It shows their state and which session each belongs to, and can stop or
+delete them. The text forms cover every configured cluster:
+
+| Form | Description |
+| ---- | ----------- |
+| `/sandboxes` | Open the Sandboxes dialog. |
+| `/sandboxes list` | List the sandboxes. |
+| `/sandboxes stop <session>` | End the container and keep the files. |
+| `/sandboxes delete <session> [--yes]` | Delete the container and its files. |
+| `/sandboxes cleanup [--yes]` | Delete the sandboxes of all archived and deleted sessions, files included, without waiting for the days to pass. |
+| `/sandboxes help` | Print the usage. |
+
+`<session>` is a session id or at least its first 6 characters. Without `--yes`,
+`delete` and `cleanup` only say what they would delete. A `--yes` after such a preview
+deletes at most what the preview named. **Without a preview, or once everything in it
+is gone, `cleanup --yes` takes the sandboxes of all sessions that are archived or deleted
+at that moment.** codemason forgets a preview when it closes, so after a restart
+`cleanup --yes` counts as without one.
+
+In the dialog, **Select unused** ticks the same ones: the sandboxes of archived and
+deleted sessions. **Delete...** then deletes the ticked ones with their files.
+
+Deleted files cannot be brought back. An archived session whose sandbox was deleted can
+still be restored, but it then starts with an empty workspace.
+
+### 6.7 Proxies
+
+`proxy-url` in the kubeconfig is used, or else `HTTPS_PROXY`, except for the hosts in
+`NO_PROXY`.
+
+- Only proxies with an `http://` address work.
+- For a cluster on this computer, such as `kind`, set
+  `NO_PROXY=127.0.0.1,localhost` when a proxy is set.
+- `NO_PROXY` must be hosts and IP addresses separated by single commas. A trailing
+  comma makes the backend unavailable.
+
+codemason's log leaves out the address of a proxy, and the commands that run in a sandbox
+with their input and output, at every log level. At `debug` it does contain the cluster's
+address.
+
+### 6.8 Known limits
+
+- **Clock:** the days are counted with your computer's clock. One that is days ahead
+  deletes files early.
+- **Copied session database:** if two computers use copies of one database, a session
+  deleted on one loses its files after the set days, even if the other still has it.
+- **A second codemason:** Stop and Delete refuse a sandbox that a running turn uses,
+  but do not see turns in another running codemason.
+- **Failed login or missing permission:** when the cluster refuses the login or the list
+  of sandboxes, its cleanup pauses for 6 hours, or until its entry changes or codemason restarts. Restart
+  codemason after you have corrected the Role. A login without an answer pauses it
+  only from the second time in a row.
+- **Several entries for one cluster and namespace** are cleaned up with the login of
+  the first one. Each entry's own times still apply.
+- **Unreadable sandbox:** one that codemason cannot read is named, not listed, and not
+  cleaned up. Repair or delete it with `kubectl`.
+
+---
+
+## 7. Troubleshooting
 
 | Symptom | Cause | Fix |
 | ------- | ----- | --- |
@@ -637,15 +840,16 @@ podman volume rm $(podman volume ls --filter name=codemason-sandbox --format '{{
 | Turn fails with "has no container image configured" | `image` is missing on the descriptor | set `image`. |
 | Turn fails with "failed to start the ... sandbox container from image ..." | the image cannot be pulled/started | build or pull the image; the runtime's own error is echoed (with secrets redacted). |
 | Turn fails with "requires the credential ... which is not present" | the `credentials` name is not in the store | store it with `codemason auth <NAME> <VALUE>` (FR-010). |
+| Kubernetes: "the sandbox did not start: ..." | the reason follows, such as `ImagePullBackOff`, `Unschedulable`, a quota or a refused login | fix it on the cluster or in the entry; the next call after 60 seconds tries again. |
 | A tool is refused with "no adapter" | the tool is outside the sandbox's shell/file/search subset | use a tool in the subset, or switch to `local` (FR-031). |
 | `/backend <id>` reports "No registered backend matches" | the id is not declared in `backends` | add a descriptor, or use a kind label. |
 
 ---
 
-## 7. See Also
+## 8. See Also
 
 - [`slashcommands/backend.md`](slashcommands/backend.md) - the `/backend` command quick reference.
-- [`config.md`](config.md) section 7.36 - the `execution_backend` and `backends` config keys.
+- [`config.md`](config.md) section 7.34 - the `execution_backend` and `backends` config keys.
 - [`permissions.md`](permissions.md) - the static permission pipeline and the 7-layer bash model that run before any backend dispatch.
 - [`llmsecurity.md`](llmsecurity.md) - the optional LLM security analyzer, a tightening-only layer over the same permission system.
 - `specs/openhands/SPEC.md` - FR-001, FR-004, FR-008, FR-009, FR-010, FR-019, FR-020, FR-021, FR-023, FR-026, FR-030, FR-031, FR-033, FR-034, FR-035.

@@ -316,6 +316,8 @@ impl Runner {
 
     /// Advance the run until it ends, only waits for approvals or is lost.
     pub(super) async fn run(mut self) -> RunEnd {
+        // Its steps share one sandbox, which must last from one to the next.
+        let _working = crate::session::working::Working::begin(&self.env.run_session_id);
         let running = WorkflowRunStatus::Running.as_str();
         self.run.publish(None, None, running, None);
         let halt = match self.advance().await {

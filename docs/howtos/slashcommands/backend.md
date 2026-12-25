@@ -7,8 +7,8 @@
 `/backend` is the GUI surface for the execution backend (spec `openhands`
 FR-008). An execution backend selects **where** a session's tool invocations
 actually run: `local` runs tools on the host exactly as before (the default),
-`docker`/`podman` run them inside a sandbox container, and `remote` drives a
-second codemason server over its REST+SSE API.
+`docker`/`podman` run them inside a sandbox container, `kubernetes` runs them in a pod
+on a cluster, and `remote` drives a second codemason server over its REST+SSE API.
 
 With no argument the command opens an interactive **switcher panel** that shows
 the active backend and the health of *every* registered backend. Each row carries
@@ -29,6 +29,7 @@ the message input field stays locked.
 /backend local           # switch to the local host backend
 /backend docker          # switch to a Docker sandbox backend
 /backend podman          # switch to a Podman sandbox backend
+/backend kubernetes      # switch to a Kubernetes backend
 /backend remote          # switch to a remote backend
 /backend <id>            # switch to a backend by its registered id
 /backend help            # usage help
@@ -40,7 +41,7 @@ the message input field stays locked.
 | --- | --- |
 | `/backend` | Open the switcher panel listing the active backend and every registered backend's health |
 | `/backend show` / `/backend list` | Alias of `/backend` |
-| `/backend <kind>` | Switch directly to a backend kind (`local`, `docker`, `podman`, `remote`). Keeps the active entry when it is of that kind, else takes the first `backends` entry of the kind |
+| `/backend <kind>` | Switch directly to a backend kind (`local`, `docker`, `podman`, `remote`, `kubernetes`). Keeps the active entry when it is of that kind, else takes the first `backends` entry of the kind |
 | `/backend <id>` | Switch directly to a backend by its registered id (from `backends` in `codemason.json`) |
 | `/backend help` | Print the usage table (no state change) |
 
@@ -50,6 +51,7 @@ the message input field stays locked.
 | --- | --- |
 | `Up` / `Down` | Move the block cursor between rows |
 | `Enter` | Switch the active backend to the highlighted row |
+| `S` | Open the Sandboxes dialog |
 | `Esc` | Close the panel |
 
 A row whose health is not `ok` is dimmed and **cannot** be selected: the switch
@@ -63,6 +65,7 @@ leave the session on a backend that cannot run a tool.
 | `local` | always (the host is always available) | never |
 | `docker` / `podman` | the runtime binary resolves on `PATH` (FR-026) | the binary is missing (the detail names it) |
 | `remote` | a base URL and a key are configured (FR-030) | either is absent |
+| `kubernetes` | an image, a context and a namespace are set, and the kubeconfig can be read and has the context | one of these is missing (the detail names it) |
 
 Health is a snapshot taken when the panel opens; the panel does not re-probe on
 each frame.
@@ -116,14 +119,15 @@ Return to the host:
 
 ## Output
 
-- The panel renders a bordered modal titled `Execution backend - active: <kind>`;
+- The panel renders a bordered modal titled `Backend - active: <kind>`;
   the active row carries an `[active]` marker.
 - A switch appends an `From: /backend` message bubble and sets the status to
   `backend: <kind>`.
 - A successful switch also marks the sessions sidebar dirty, so each row
   redraws at once with the icon of the backend it now runs on (monitor for the
-  local computer, slatted container for Docker, three boxes for Podman, cloud
-  for a remote system), instead of waiting for the next unrelated reload.
+  local computer, slatted container for Docker, three boxes for Podman, a
+  seven-spoke wheel for Kubernetes, cloud for a remote system), instead of
+  waiting for the next unrelated reload.
 - A refusal appends a `[warn]` message explaining why and sets the status to
   `backend: unavailable` / `backend: unknown`.
 - No permission prompt is raised and no LLM call is made.
@@ -133,4 +137,5 @@ Return to the host:
 - `/backend help` - usage table
 - [`docs/howtos/sandbox-backends.md`](../sandbox-backends.md) - full guide to the switchable backends, the sandbox mechanism, and a worked Docker/Podman example
 - `specs/openhands/SPEC.md` - the execution backend design (`local`/`docker`/`podman`/`remote`)
-- `docs/howtos/config.md` §7.36 - the `execution_backend` and `backends` config keys
+- [`/sandboxes`](../sandbox-backends.md#66-the-sandboxes-command) - list, stop and delete the sandboxes on Kubernetes clusters
+- `docs/howtos/config.md` §7.34 - the `execution_backend` and `backends` config keys

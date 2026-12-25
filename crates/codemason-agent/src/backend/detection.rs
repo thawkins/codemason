@@ -62,7 +62,9 @@ impl ContainerRuntime {
         match kind {
             ExecutionBackendKind::Podman => Some(Self::Podman),
             ExecutionBackendKind::Docker => Some(Self::Docker),
-            ExecutionBackendKind::Local | ExecutionBackendKind::Remote => None,
+            ExecutionBackendKind::Local
+            | ExecutionBackendKind::Remote
+            | ExecutionBackendKind::Kubernetes => None,
         }
     }
 }

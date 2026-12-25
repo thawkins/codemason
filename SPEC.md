@@ -154,7 +154,7 @@ below documents the current state of all subsystems.
 - [19. MCP Integration (Model Context Protocol)](#19-mcp-integration-model-context-protocol)
 - [19B. Durable Initiatives & Skill Management](#19b-durable-initiatives--skill-management)
 - [19C. Connector System (Claude-Connector-Equivalent Integrations over MCP)](#19c-connector-system-claude-connector-equivalent-integrations-over-mcp)
-- [19D. Execution Backends (`local` / `docker` / `podman` / `remote`)](#19d-execution-backends-local--docker--podman--remote)
+- [19D. Execution Backends (`local` / `docker` / `podman` / `remote` / `kubernetes`)](#19d-execution-backends-local--docker--podman--remote--kubernetes)
 - [19E. Agent Client Protocol (`codemason-agent/src/acp/`)](#19e-agent-client-protocol-codemason-agentsrcacp)
 - [19F. Scheduled Jobs (`codemason-agent/src/scheduled/`)](#19f-scheduled-jobs-codemason-agentsrcscheduled)
 - [19G. Drift Watcher (`codemason-agent/src/drift/`)](#19g-drift-watcher-codemason-agentsrcdrift)
@@ -1893,11 +1893,15 @@ provider entry (`thinking`, `env`, `models`) still merges.
   // mount). `backends` declares the registry entries the container backend reads.
   // A `credentials` list names encrypted-store credentials to inject as container
   // environment variables at spawn time (FR-010); the value is never in this file.
+  // A `kubernetes` entry runs the tools in a pod on a cluster (section 19D.3a).
   "execution_backend": "podman",
   "backends": [
     { "id": "sandbox", "name": "Podman sandbox", "kind": "podman",
       "image": "ghcr.io/yourorg/codemason-sandbox:latest", "workspace": "/projects",
-      "credentials": ["EXAMPLE_API_KEY"] }
+      "credentials": ["EXAMPLE_API_KEY"] },
+    { "id": "dev-cluster", "kind": "kubernetes",
+      "image": "docker.io/library/debian:stable",
+      "kubernetes": { "context": "dev", "namespace": "codemason" } }
   ],
   // LLM security analyzer (spec `openhands` FR-006, FR-017). Opt-in; a
   // tightening-only layer over the static permission rules (a `deny` is hard,
@@ -2984,7 +2988,7 @@ saves all three and `Esc` discards.
 | Field | Stored | Unset |
 |-------|--------|-------|
 | Description | `projects.description` (schema 13), up to 80 characters; shown dim after the name on the heading, `codemason (AI coding agent)`, and shortened first when the sidebar is narrow | No parentheses |
-| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker`, `remote` or the id of a `backends` entry (listed as `podman: sandbox` when a kind has several). `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key. A stored entry that is not configured any more stays chosen, greyed out, so saving another field keeps it | The global `execution_backend` |
+| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker`, `remote`, `kubernetes` or the id of a `backends` entry (listed as `podman: sandbox` when a kind has several). `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key, `kubernetes` without a usable entry. A stored entry that is not configured any more stays chosen, greyed out, so saving another field keeps it | The global `execution_backend` |
 | Model | `projects.provider_id` / `model_id`: any model of a configured provider | The global model (`selected_model`) |
 
 **Bound dialog fields.** The Properties description, the **New session** name and
@@ -3607,6 +3611,7 @@ the palette work in all three cases.
 | `/plugins list\|add\|remove\|enable\|disable\|test\|stores\|marketplace\|help` | Manage sandboxed Codex/Claude plugins; `/plugins list [--verbose]` opens an interactive panel (the plugin table pinned at the top - a fixed column heading and separator - above a scrollable block-cursor list, with the capability blocks listed at the end of the same body; `Up`/`Down`/`Home`/`End` move the cursor, `Space` toggles the highlighted plugin's enabled state (enable/disable, reporting the outcome on a feedback line), and `Esc` closes); `/plugins test` runs an isolated harness; `/plugins codex [query] [--category <name>] [--refresh]` and `/plugins claude [query] [--category <name>] [--refresh]` browse each store's official marketplace with a left-hand category navigator (`ALL` plus the distinct categories the fetched index declares) operated by keyboard and mouse, its own document shape normalised by that store's `StoreProvider`, and each row showing the plugin id, version, the marketplace it came from, and the description; `/plugins stores [--check]` reports each store's effective endpoint and its source, and with `--check` also contacts each store to report availability and plugin count; `/plugins marketplace show` lists the marketplaces configured for both stores in one section each (Codex, Claude) as a name/url/description table; `/plugins marketplace <codex|claude> add <source> [--force]|remove <name>|list` manages additional marketplaces (from an `owner/repo` slug, an SSH remote, an `https://` URL, or a local directory) in the user-global `plugins.stores.marketplaces`, which the two browse panels fetch and merge into the one panel; `/plugins add` accepts a `git+<https-url>#<ref>[:<subpath>]` git source; CLI parity via `cdmn plugins` |
 | `/connectors list\|claude\|add\|remove\|enable\|disable\|connect\|disconnect\|auth\|test\|stores\|marketplace\|help` | Manage MCP-backed connectors (named integrations carrying a category, an auth shape, and one or more MCP servers); `/connectors claude [query] [--category <name>] [--refresh]` opens the interactive catalogue browser (the single catalogue surface), which merges the base catalogue endpoint and every marketplace added with `/connectors marketplace claude add`, shows each row's id, category, the marketplace it came from, and its description, and resolves blank descriptions from each entry's own repository manifest off-loop with a `loading details...` title hint; `/connectors marketplace show` lists the marketplaces configured for the Claude catalogue and `/connectors marketplace claude list\|add <source> [--force]\|remove <name>` manages them in the user-global `connectors.stores.marketplaces`; `/connectors test` runs an isolated connect-and-invoke harness; `/connectors stores [--check]` reports each catalogue endpoint's provenance; `/connectors add` accepts a catalogue id, a local directory, a local `.zip`/`.tar.gz`, or an `https://` package URL; CLI parity via `cdmn connectors` (spec `connectors`, section 19C) |
 | `/backend [<kind>]` | Open the execution-backend switcher (active backend + each backend's health) or switch to a kind/id directly; `/backend help`. See section 19D (spec `openhands` FR-008) |
+| `/sandboxes [list\|stop <session>\|delete <session> [--yes]\|cleanup [--yes]\|help]` | Sandboxes on Kubernetes clusters: with no argument opens the dialog that lists, stops and deletes them. `cleanup` covers archived and deleted sessions, files included. `delete` and `cleanup` only say what they would delete without `--yes`. See section 19D.3a |
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/automation [list]\|runs <id>\|run <id>\|help` | List and run the scheduled jobs of the user config (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
@@ -7565,7 +7570,7 @@ surface (`From: /connectors X` -> `cdmn connectors X`).
 
 ---
 
-## 19D. Execution Backends (`local` / `docker` / `podman` / `remote`)
+## 19D. Execution Backends (`local` / `docker` / `podman` / `remote` / `kubernetes`)
 
 A pluggable execution backend selects **where** a session's tool invocations run
 (spec `openhands` FR-001, FR-019, FR-020, FR-026, FR-031, FR-035). The backend
@@ -7576,11 +7581,12 @@ trait.
 
 ### 19D.1 Kinds and defaults
 
-`ExecutionBackendKind` covers `local`, `docker`, `podman`, and `remote`. With no
-`execution_backend` key configured (or a value that is neither a kind nor the id
-of a `backends` entry, which is warned about, see 19D.6) the effective kind
-resolves to `local`, the host adapter that runs the tool exactly as before
-(FR-019). `local` is a thin pass-through, so selecting it is behaviour-preserving.
+`ExecutionBackendKind` covers `local`, `docker`, `podman`, `remote`, and
+`kubernetes`. With no `execution_backend` key configured (or a value that is
+neither a kind nor the id of a `backends` entry, which is warned about, see
+19D.6) the effective kind resolves to `local`, the host adapter that runs the
+tool exactly as before (FR-019). `local` is a thin pass-through, so selecting it
+is behaviour-preserving.
 
 ### 19D.2 Container backend (T-002)
 
@@ -7647,9 +7653,50 @@ that mirrors the remote stream onto the local bus lives in
   unresponsive server cannot hang the session. `RemoteBackend::execute_tool` refuses
   every local tool dispatch, so a leaked dispatch cannot execute on the host either.
 
+### 19D.3a Kubernetes backend
+
+`KubernetesBackend` (`crates/codemason-agent/src/backend/kubernetes/`) gives each
+top-level session one pod on a cluster, driven through the Kubernetes API. The full
+specification is `docs/k8sspec.md`; the user guide with the namespace Role is section 6
+of `docs/howtos/sandbox-backends.md`.
+
+- **Config.** The entry needs `image`, and `context` and `namespace` in its
+  `kubernetes` block. `kubectl`'s current context is never used.
+- **Objects.** A pod, a volume claim mounted at `/projects`, and a secret with the
+  credentials, all named `cdmn-<hash>`. The pod meets the `restricted` Pod Security
+  Standard and gets no service account token. Sub-agents use their parent's pod.
+- **Workspace.** It starts empty and outlives the pod. Nothing is copied to or from the
+  user's computer.
+- **Dispatch.** The same tools as the container backend, after the same host-side
+  checks. A failed start fails the call; no tool runs on the host. A command whose
+  outcome is unknown is not repeated.
+- **Idle timeout.** The pod ends itself after `idle_timeout_minutes` without a tool
+  call, also when codemason is closed. The next call starts a new one.
+
+**Cleanup** (`backend/hosted/janitor.rs`). The app and `cdmn serve` run a pass at
+start, every 5 minutes, and after a session is archived or deleted in them:
+
+| Session | Pod | Workspace |
+| ------- | --- | --------- |
+| Open | Removed once it has finished, or if it never ran and is older than `idle_timeout_minutes` | Kept |
+| Archived | Removed | Kept |
+| Deleted | Removed | Deleted after `keep_workspace_days` (default 7, 0 = at once) |
+| Unknown | Kept | Kept until a person deletes it |
+| Of another session database | Kept | Kept |
+
+A session counts as deleted only when the session database recorded that
+(`deleted_sessions`, schema 30). One it neither has nor recorded is unknown. A pod
+without a workspace is removed, unless it is of another session database.
+
+**`/sandboxes`** (`crates/codemason-app-core/src/app/sandboxes.rs`), or `S` in the
+`/backend` panel, opens a dialog that lists, stops and deletes sandboxes. The text
+forms are `list`, `stop <session>`, `delete <session> [--yes]`, `cleanup [--yes]` and
+`help`. `cleanup` deletes the sandboxes of archived and deleted sessions at once, files
+included. Without `--yes`, `delete` and `cleanup` only say what they would delete.
+
 ### 19D.4 Sandbox secret injection (T-006; FR-010, FR-023)
 
-A `docker`/`podman`/`remote` descriptor may list `credentials` - non-secret
+A `docker`/`podman`/`remote`/`kubernetes` descriptor may list `credentials` - non-secret
 *names* stored in the encrypted credential store (`crates/codemason-storage`, the
 same store `/auth` writes to). The value is resolved **at spawn time** and never
 carried in `codemason.json`:
@@ -7661,17 +7708,23 @@ carried in `codemason.json`:
   later rendering of tool output masks it (FR-035). A name the store does not
   hold fails the provision with a `Provision` error - the sandbox is never
   started without a required credential.
+- **Kubernetes.** The values are stored in a secret that the pod owns and reads its
+  environment from. They are never in the pod's own spec. Anyone who can read secrets,
+  start pods or run commands in pods of the namespace can read them; the last two also
+  reach the workspace files.
 - **Remote (FR-010).** A remote descriptor that names a credential (and has no
   literal `api_key`) resolves its bearer key from the same store at turn start; a
   missing credential fails the turn rather than relaying it unauthenticated. A
   literal `api_key` still works and takes precedence, so existing configs are
   unchanged.
-- **Workspace persistence (FR-023).** The sandbox workspace is a named volume
+- **Workspace persistence (FR-023).** On `docker`/`podman` the workspace is a named volume
   derived from the *project* identity `(runtime, id, image, workspace, host
   working dir)`, so it survives replacement of the container: recreating the
   container always re-mounts the same volume. The *container* name additionally
   folds in the descriptor's credential names, so changing the credential set
-  provisions a fresh container environment while preserving the workspace.
+  provisions a fresh container environment while preserving the workspace. On
+  `kubernetes` each top-level session has a volume of its own. It survives its pod and
+  is deleted some time after its session (section 19D.3a).
 
 The credential store enters the backend through the `SecretResolver` trait
 (`crates/codemason-agent/src/backend/secrets.rs`): the production
@@ -7692,13 +7745,14 @@ separate store can drift from the configured backends. Each
 | ---------- | ----------------------------------------------------------------------- |
 | `id`       | A stable id from the descriptor's `id` (or the kind label when empty).  |
 | `name`     | The display name (`name`, defaulting to `id`).                          |
-| `kind`     | `local`, `docker`, `podman`, or `remote` (`ExecutionBackendKind`).      |
+| `kind`     | `local`, `docker`, `podman`, `remote`, or `kubernetes` (`ExecutionBackendKind`). |
 | `connection` | A secret-free `ConnectionDescriptor` (see below).                     |
 | `health`   | A `HealthState` (`ok`, `unavailable`, `unknown`) plus a `detail`.       |
 
 - **`ConnectionDescriptor`** is secret-free (FR-035): `Local`, `Container
-  { runtime, image, workspace, container, volume, credential_names }`, or
-  `Remote { url, has_api_key, credential_names }`. It records key *presence* and
+  { runtime, image, workspace, container, volume, credential_names }`,
+  `Remote { url, has_api_key, credential_names }`, or `Kubernetes { context,
+  namespace, image, credential_names }`. It records key *presence* and
   credential *names* only; `summary()` is safe to render in any log or panel.
 - **Construction.** `BackendRegistry::from_config(config, host_working_dir)` always
   registers the built-in `local` entry first (FR-019), then each entry in
@@ -7711,8 +7765,10 @@ separate store can drift from the configured backends. Each
   detail naming the missing binary otherwise. A `remote` entry is `ok` when a base
   URL and a key are configured (FR-030), `unavailable` when either is absent, and
   refined by `refresh_health` / `probe_remote`, which probe the server's **public**
-  `/health` endpoint (no bearer key materialised or sent). `refresh_health`
-  re-probes every entry.
+  `/health` endpoint (no bearer key materialised or sent). A `kubernetes` entry is
+  `ok` when its image, context and namespace are set and the kubeconfig has the
+  context, which contacts nothing. `refresh_health` re-probes every entry; for a
+  `kubernetes` one it connects to the cluster and names missing permissions.
 - **Remote registration (FR-030).** A `remote` backend is registered by declaring
   it in `backends` with its URL and key; `BackendRegistry::from_config` builds its
   entry like any other descriptor.
@@ -7777,7 +7833,7 @@ that names none of these resolves to `local` and is reported by
 `Config::unknown_execution_backend_warning`: a log warning at startup in every
 mode, a `[warn]` status line in the app and a banner in the `/backend` panel. The
 `backends` array declares the registry entries the switcher (T-005) and the
-container backend read. See §5.2 / `docs/howtos/config.md` §7.36.
+container backend read. See §5.2 / `docs/howtos/config.md` §7.34.
 
 ### 19D.7 Hardening and secret-safety invariants (T-018; FR-002, FR-024, FR-032, FR-035, FR-037, FR-038)
 

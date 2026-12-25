@@ -162,3 +162,19 @@ fn render_prompt_substitutes_payload() {
     // A template without the placeholder passes through unchanged.
     assert_eq!(render_prompt("no placeholder", "abc"), "no placeholder");
 }
+
+/// A job reaches a cluster by its kind or by the id of the entry, with the
+/// cluster settings (spec `k8sspec` section 7.9).
+#[test]
+fn backend_descriptor_carries_the_cluster_of_a_kubernetes_entry() {
+    let config: Config = serde_json::from_str(
+        r#"{ "backends": [ { "id": "dev", "kind": "kubernetes", "image": "alpine",
+             "kubernetes": { "context": "dev", "namespace": "sandboxes" } } ] }"#,
+    )
+    .expect("parse config");
+    for label in ["kubernetes", "dev"] {
+        let resolved = backend_descriptor(&config, label).expect("resolves");
+        let cluster = resolved.kubernetes.expect("cluster settings");
+        assert_eq!(cluster.namespace, "sandboxes", "{label}");
+    }
+}

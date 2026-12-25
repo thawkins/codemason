@@ -33,12 +33,16 @@
 
 pub mod container;
 pub mod detection;
+pub mod hosted;
+pub mod kubernetes;
 pub mod registry;
 pub mod remote;
+pub mod sandbox;
 pub mod secrets;
 
 pub use container::{CONTAINER_WORKSPACE, ContainerBackend};
 pub use detection::{ContainerRuntime, detect_container_runtime, resolve_container_runtime};
+pub use kubernetes::KubernetesBackend;
 pub use registry::{
     BackendRegistry, BackendRegistryEntry, ConnectionDescriptor, HealthState, LOCAL_BACKEND_ID,
     probe_remote,
@@ -49,6 +53,7 @@ pub use remote::{
     parse_remote_update, relay_turn, remember_remote_session, remote_backend_config,
     split_sse_frames, validate_remote_backend,
 };
+pub use sandbox::{Sandbox, SandboxCommand, SandboxOutput, check_call, execute_in_sandbox};
 pub use secrets::{
     MapSecretResolver, ResolvedSecret, SecretResolver, StorageSecretResolver, container_env_args,
     container_env_vars, credential_names, resolve_descriptor_secrets,
@@ -163,6 +168,21 @@ pub trait ExecutionBackend: Send + Sync {
     /// The kind this adapter implements.
     fn kind(&self) -> ExecutionBackendKind;
 
+    /// Gets ready for `call` without running it, for example by starting the
+    /// sandbox. Does nothing by default.
+    ///
+    /// It is called before the call takes one of the tool permits that all
+    /// sessions share, so this is the place for a wait of minutes. Its error is
+    /// the result of the call. [`ExecutionBackend::execute_tool`] must also work
+    /// without it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error `execute_tool` would return.
+    async fn prepare(&self, _call: &BackendToolCall<'_>) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     /// Execute `call` in this backend.
     ///
     /// # Errors
@@ -212,20 +232,33 @@ impl ExecutionBackend for LocalBackend {
     }
 }
 
-/// Placeholder adapter for a backend kind that has no implementation yet.
+/// Refuses every call: the adapter of a kind that needs a descriptor and was
+/// resolved without one, or that cannot be built.
 ///
 /// It never runs the tool. Every call fails with [`BackendErrorKind::Unavailable`]
 /// so a session configured for a non-local backend fails loudly instead of
 /// silently executing on the host (FR-031).
 pub struct PendingBackend {
     kind: ExecutionBackendKind,
+    /// Why the adapter cannot be built, when it is known.
+    reason: Option<String>,
 }
 
 impl PendingBackend {
-    /// Construct a placeholder for `kind`.
+    /// Construct a placeholder for `kind`, whose refusals say that it needs a
+    /// configured entry.
     #[must_use]
     pub const fn new(kind: ExecutionBackendKind) -> Self {
-        Self { kind }
+        Self { kind, reason: None }
+    }
+
+    /// Construct a placeholder for `kind` whose refusals give `reason`.
+    #[must_use]
+    pub const fn because(kind: ExecutionBackendKind, reason: String) -> Self {
+        Self {
+            kind,
+            reason: Some(reason),
+        }
     }
 }
 
@@ -240,14 +273,17 @@ impl ExecutionBackend for PendingBackend {
         tracing::warn!(
             backend = self.kind.as_str(),
             tool = %tool,
-            "tool call refused: execution backend has no adapter in this build"
+            "tool call refused: execution backend has no adapter"
         );
+        let reason = self
+            .reason
+            .as_deref()
+            .unwrap_or("needs a configured `backends` entry");
         Err(BackendError::new(
             self.kind,
             BackendErrorKind::Unavailable,
             format!(
-                "execution backend '{}' is not implemented in this build; \
-                 tool '{tool}' was not executed on the host",
+                "execution backend '{}' {reason}; tool '{tool}' was not executed on the host",
                 self.kind
             ),
         )
@@ -267,18 +303,19 @@ pub fn local_backend() -> Arc<dyn ExecutionBackend> {
 
 /// Resolve the adapter for `kind` (FR-001, FR-019).
 ///
-/// `Local` resolves to the host adapter, `Docker`/`Podman` to a
-/// [`PendingBackend`] because a container needs a descriptor (image, workspace),
-/// and `Remote` to a [`RemoteBackend`] with no URL, which fails at provisioning.
+/// `Local` resolves to the host adapter, `Docker`/`Podman`/`Kubernetes` to a
+/// [`PendingBackend`] because a sandbox needs a descriptor (image, workspace,
+/// cluster), and `Remote` to a [`RemoteBackend`] with no URL, which fails at
+/// provisioning.
 /// Use [`resolve_backend_for_config`] on a dispatch path so the descriptor's
 /// image, workspace, URL, and key are honoured.
 #[must_use]
 pub fn resolve_backend(kind: ExecutionBackendKind) -> Arc<dyn ExecutionBackend> {
     match kind {
         ExecutionBackendKind::Local => local_backend(),
-        ExecutionBackendKind::Docker | ExecutionBackendKind::Podman => {
-            Arc::new(PendingBackend::new(kind))
-        }
+        ExecutionBackendKind::Docker
+        | ExecutionBackendKind::Podman
+        | ExecutionBackendKind::Kubernetes => Arc::new(PendingBackend::new(kind)),
         ExecutionBackendKind::Remote => Arc::new(RemoteBackend::from_descriptor(
             &codemason_config::BackendConfig::default(),
         )),
@@ -290,8 +327,9 @@ pub fn resolve_backend(kind: ExecutionBackendKind) -> Arc<dyn ExecutionBackend> 
 ///
 /// Unlike [`resolve_backend`] this reads the configured backend entry, so a
 /// `docker`/`podman` selection carries its image and workspace into a real
-/// [`ContainerBackend`], and a `remote` selection carries its URL and key into a
-/// [`RemoteBackend`]. Each result is cached for the life of the process - keyed by
+/// [`ContainerBackend`], a `remote` selection carries its URL and key into a
+/// [`RemoteBackend`], and a `kubernetes` selection its cluster into a
+/// [`KubernetesBackend`]. Each result is cached for the life of the process - keyed by
 /// the descriptor's connection fields so a session reuses one container or one
 /// remote connection pool (FR-009) instead of provisioning a new one per tool
 /// call.
@@ -324,12 +362,19 @@ pub fn resolve_backend_with_secrets(
 ) -> Arc<dyn ExecutionBackend> {
     let kind = config.effective_execution_backend();
     let has_store = storage.is_some();
-    let resolver: Arc<dyn SecretResolver> = match storage {
+    let resolver: Arc<dyn SecretResolver> = match storage.clone() {
         Some(storage) => Arc::new(StorageSecretResolver::new(storage)),
         None => Arc::new(MapSecretResolver::default()),
     };
     match kind {
         ExecutionBackendKind::Local => local_backend(),
+        ExecutionBackendKind::Kubernetes => {
+            let descriptor = config
+                .effective_backend_config()
+                .cloned()
+                .unwrap_or_default();
+            kubernetes_backend(&descriptor, storage, resolver)
+        }
         ExecutionBackendKind::Docker | ExecutionBackendKind::Podman => {
             let descriptor = config
                 .effective_backend_config()
@@ -388,6 +433,46 @@ pub fn resolve_backend_with_secrets(
             }
         }
     }
+}
+
+/// The one adapter for `descriptor` on the session database `storage`.
+///
+/// It holds the locks and the known pods of the sessions, so every call must get
+/// the same one. The key is all it is built from: the whole descriptor, and the
+/// database by its installation id, which two handles of one database share. The
+/// working directory is no part of it, because a pod belongs to a session.
+///
+/// Reads the database, so async code calls it on a blocking thread.
+fn kubernetes_backend(
+    descriptor: &BackendConfig,
+    storage: Option<Arc<crate::storage::Storage>>,
+    resolver: Arc<dyn SecretResolver>,
+) -> Arc<dyn ExecutionBackend> {
+    let refuse = |reason: String| -> Arc<dyn ExecutionBackend> {
+        let kind = ExecutionBackendKind::Kubernetes;
+        Arc::new(PendingBackend::because(kind, reason))
+    };
+    let installation = match storage.as_ref().map(|s| s.installation_id()).transpose() {
+        Ok(id) => id,
+        Err(error) => return refuse(format!("cannot use the session database: {error}")),
+    };
+    // Not `Debug`, which leaves out values.
+    let settings = match serde_json::to_string(descriptor) {
+        Ok(settings) => settings,
+        Err(error) => return refuse(format!("cannot read its own settings: {error}")),
+    };
+    let database = installation.as_deref().unwrap_or("none");
+    cached_backend(
+        &format!("kubernetes\u{1f}{database}\u{1f}{settings}"),
+        || {
+            Arc::new(KubernetesBackend::new(
+                descriptor,
+                installation.clone().unwrap_or_default(),
+                storage,
+                resolver,
+            ))
+        },
+    )
 }
 
 /// Process-wide backend-adapter cache keyed by a descriptor's connection fields,

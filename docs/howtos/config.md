@@ -1565,7 +1565,8 @@ in the GUI or `codemason connectors <sub>` from the CLI.
 Select **where** a session's tool invocations run (spec `openhands` FR-001,
 FR-026). When unset, codemason executes tools on the host exactly as before
 (`local`, FR-019). A `docker` or `podman` selection runs the shell, file, and
-search tools inside a container instead. A `remote` selection relays the whole
+search tools inside a container instead, and `kubernetes` runs them in a pod on a
+cluster. A `remote` selection relays the whole
 turn to a second codemason server over its REST+SSE API and mirrors that server's
 event stream into the local GUI (FR-021).
 
@@ -1578,13 +1579,16 @@ event stream into the local GUI (FR-021).
     { "id": "box", "name": "Podman sandbox", "kind": "podman",
       "image": "ghcr.io/yourorg/codemason-sandbox:latest", "workspace": "/projects" },
     { "id": "build-farm", "name": "Remote build host", "kind": "remote",
-      "url": "http://10.0.0.5:9100", "api_key": "..." }
+      "url": "http://10.0.0.5:9100", "api_key": "..." },
+    { "id": "dev-cluster", "name": "Dev cluster", "kind": "kubernetes",
+      "image": "docker.io/library/debian:stable",
+      "kubernetes": { "context": "dev", "namespace": "codemason" } }
   ]
 }
 ```
 
 The `execution_backend` key accepts a bare kind label (`local`, `docker`,
-`podman`, `remote`), the `id` of a `backends` entry, or an inline descriptor
+`podman`, `remote`, `kubernetes`), the `id` of a `backends` entry, or an inline descriptor
 object (`{ "id", "kind", "image", "workspace" }`). A kind label selects the first
 `backends` entry of that kind; an id, as a string or as an object with no `kind`,
 selects that entry. Case is ignored, and a kind label wins over an entry with the
@@ -1600,12 +1604,33 @@ and the status bar at startup, and in the `/backend` panel.
 | ----- | ---- | ------- | ----------- |
 | `id` | `String` | `""` | Stable identifier used to select this backend. |
 | `name` | `Option<String>` | `None` | Human-readable display name; defaults to `id`. |
-| `kind` | `String` | `""` | Backend kind: `local`, `docker`, `podman`, or `remote`. |
-| `image` | `Option<String>` | `None` | Container image reference (`docker`/`podman`). |
+| `kind` | `String` | `""` | Backend kind: `local`, `docker`, `podman`, `remote`, or `kubernetes`. |
+| `image` | `Option<String>` | `None` | Container image reference (`docker`/`podman`/`kubernetes`). |
 | `workspace` | `Option<String>` | `None` | Container-side workspace mount point. An absolute path overrides the default `/projects`; a relative value such as `"."` keeps the default. |
 | `url` | `Option<String>` | `None` | Base URL of a remote server (`remote` kind; T-003). |
 | `api_key` | `Option<String>` | `None` | API key for a remote server (`remote` kind; T-003). Redacted in diagnostics. |
 | `credentials` | `Vec<String>` | `[]` | Names of encrypted-store credentials to inject at spawn time (T-006, FR-010). A name is not a secret: the value is resolved from the encrypted credential store when the sandbox is provisioned and injected as a container environment variable. |
+| `kubernetes` | `Option<object>` | `None` | Where and how a `kubernetes` backend runs. See below. |
+
+#### `kubernetes` block
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `context` | `String` | required | The kubeconfig context. `kubectl`'s current context is never used. |
+| `namespace` | `String` | required | The namespace. It must exist. |
+| `kubeconfig` | `Option<String>` | `$KUBECONFIG`, else `~/.kube/config` | The kubeconfig file. |
+| `storage_class` | `Option<String>` | the cluster's default | Storage class of the workspace volume. |
+| `workspace_size` | `String` | `"10Gi"` | Size of the workspace volume. |
+| `cpu` | `String` | `"1"` | CPU request and limit. |
+| `memory` | `String` | `"2Gi"` | Memory request and limit. |
+| `service_account` | `Option<String>` | the namespace's default | Service account of the pod. Its token is not mounted. |
+| `image_pull_secret` | `Option<String>` | `None` | Name of an existing secret for a private registry. |
+| `idle_timeout_minutes` | `u32` | `60` | The container ends after this time without a tool call. At least 10; a smaller value counts as 10. |
+| `keep_workspace_days` | `u32` | `7` | Days until the files of a **deleted** session are deleted. `0` deletes them with the session. |
+
+The workspace starts empty and is a volume on the cluster. The permissions the account
+needs, the cleanup, proxies and the known limits are in
+[`sandbox-backends.md`](sandbox-backends.md#6-the-kubernetes-backend).
 
 **Container isolation.** The workspace is a container-named volume, never a
 host bind mount, so a sandboxed tool cannot read or write the host working
@@ -1615,20 +1640,24 @@ never runs the tool on the host (FR-031). `podman` is the default container
 runtime when no runtime is specified (FR-026), and a container backend is only
 offered when a runtime is present on `PATH`.
 
-**Secret injection (FR-010).** A `docker`/`podman`/`remote` descriptor that
+**Secret injection (FR-010).** A `docker`/`podman`/`kubernetes`/`remote` descriptor that
 lists `credentials` has each named value resolved from the encrypted credential
 store (the same store `/auth` writes to) **at spawn time** and injected as a
-container environment variable (`-e NAME=VALUE`); a remote descriptor's first
+container environment variable (`-e NAME=VALUE`, on Kubernetes from a secret,
+which anyone who can read secrets, start pods or run commands in pods of the namespace
+can read); a remote descriptor's first
 named credential is used as its bearer key. A name the store does not hold is a
 provisioning failure - the sandbox is never started without a required
 credential. The value is never written into `codemason.json`, the container image,
 or the workspace (FR-035). A literal `api_key` on a remote descriptor still
 works and takes precedence, so existing configs are unchanged.
 
-**Workspace persistence (FR-023).** The workspace is a named volume derived from
+**Workspace persistence (FR-023).** With `docker`/`podman` the workspace is a named volume derived from
 the project identity, so it survives replacement of the container. Changing the
 `credentials` list re-provisions the container (a fresh environment) while
-re-mounting the same volume, so the conversation's files are preserved.
+re-mounting the same volume, so the conversation's files are preserved. With
+`kubernetes` each top-level session has a volume of its own, which is deleted
+`keep_workspace_days` after its session.
 
 **Remote backend.** A `remote` descriptor needs a `url` (the base URL of a
 second codemason server, for example `codemason serve --port 9100`) and an `api_key`
@@ -1650,7 +1679,9 @@ model from it. The built-in `local` entry is always present and healthy
 (FR-019); a `docker`/`podman` entry is `ok` when its runtime is on `PATH`, else
 `unavailable`; a `remote` entry is `ok` when a `url` and a key are configured
 (FR-030), and a live `/health` probe refines that state (the probe targets the
-server's **public** `/health` endpoint, so no key is sent). The GUI backend
+server's **public** `/health` endpoint, so no key is sent); a `kubernetes` entry is
+`ok` when its image, context and namespace are set and the kubeconfig has the
+context. The GUI backend
 surface (T-005, FR-008) renders this registry: the active backend, each
 registered backend's health, and a switcher.
 

@@ -431,15 +431,33 @@ fn browse_panel_key(app: &mut App, key: KeyInput) -> KeyResult {
 
     // While the `/backend` switcher panel (spec `openhands` FR-008) is open it
     // owns the keyboard: `Up`/`Down` move the block cursor, `Enter` switches the
-    // active backend to the highlighted row, and `Esc` dismisses the panel. Every
-    // other key is swallowed and the input field stays locked.
+    // active backend to the highlighted row, `s` opens the Sandboxes panel in its
+    // place, and `Esc` dismisses the panel. Every other key is swallowed and the
+    // input field stays locked.
     if app.backend_panel.is_some() {
         match key.key {
             Key::Up => app.backend_panel_move_up(),
             Key::Down => app.backend_panel_move_down(),
             Key::Enter => app.backend_panel_activate_selected(),
+            Key::Char('s') => {
+                app.close_backend_panel();
+                app.open_sandbox_panel();
+            }
             Key::Esc => app.close_backend_panel(),
             _ => {}
+        }
+        return KeyResult::Done(None);
+    }
+
+    // The Sandboxes panel: `Esc` withdraws the question before a deletion, then
+    // closes the panel. The dialog's own controls take the other keys.
+    if let Some(panel) = app.sandbox_panel.as_mut() {
+        if key.key == Key::Esc {
+            if panel.confirm_delete {
+                panel.confirm_delete = false;
+            } else {
+                app.close_sandbox_panel();
+            }
         }
         return KeyResult::Done(None);
     }

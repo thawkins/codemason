@@ -715,6 +715,7 @@ async fn test_slash_loop_one_shot_starts_with_documented_defaults() -> Result<()
         config: std::sync::Arc::new(config),
         file_mtimes: Vec::new(),
         env_overrides_present: false,
+        load_error: None,
     });
     app.execute_slash_command("/loop coder list the files and stop")
         .await;

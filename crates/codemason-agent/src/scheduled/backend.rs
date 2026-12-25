@@ -106,7 +106,8 @@ pub(crate) fn config_below_job(config: &Config, backend: &str) -> anyhow::Result
 /// The `backend` of a job selects no usable execution backend.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "backend `{0}` is not local, docker, podman, remote or the id of a usable `backends` entry"
+    "backend `{0}` is not local, docker, podman, remote, kubernetes or the id of a usable \
+     `backends` entry"
 )]
 pub struct UnknownBackend(String);
 

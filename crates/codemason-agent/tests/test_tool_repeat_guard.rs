@@ -509,6 +509,7 @@ async fn test_unanswered_prompt_times_out_as_denial() -> Result<()> {
         config: Arc::new(timeout_config),
         file_mtimes: Vec::new(),
         env_overrides_present: false,
+        load_error: None,
     });
 
     let reply = processor
@@ -658,6 +659,7 @@ async fn test_cross_session_reply_is_ignored_by_the_repeat_guard() -> Result<()>
         config: Arc::new(timeout_config),
         file_mtimes: Vec::new(),
         env_overrides_present: false,
+        load_error: None,
     });
 
     let reply = processor
