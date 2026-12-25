@@ -19,7 +19,7 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::Value;
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -3173,47 +3173,22 @@ impl SessionProcessor {
         });
         Some(registry)
     }
-    /// `cfg` with session `session_id`'s execution backend applied, for a
-    /// whole turn: remote routing and every tool dispatch read the result.
-    ///
-    /// A scheduled run's override (FR-033) wins, so its confinement
-    /// cannot be loosened by a project setting. Otherwise a session with a
-    /// stored backend (`sessions.execution_backend`) runs on that: the kind or
-    /// `backends` entry its project was set to, or the backend a job handed down
-    /// to its sub-agents. With neither, `cfg` is returned as it is.
+    /// [`session_config`] for the async turn path, off the runtime's threads.
     ///
     /// # Errors
     ///
-    /// Returns an error when the stored backend cannot be read, when its entry
-    /// is not in `backends` any more, or when that of a sandboxed job is not a
-    /// sandbox any more. The global backend may be the host, so using it instead
-    /// could take the session out of its sandbox (FR-031).
+    /// As [`session_config`].
+    ///
+    /// [`session_config`]: crate::scheduled::backend::session_config
     pub(crate) async fn session_config_for(
         &self,
         cfg: &Arc<codemason_config::Config>,
         session_id: &str,
     ) -> Result<Arc<codemason_config::Config>> {
-        use crate::scheduled::backend;
-        if backend::session_backend_override(session_id).is_some() {
-            return Ok(backend::apply_session_backend_override(cfg, session_id));
-        }
+        let cfg = Arc::clone(cfg);
         let id = session_id.to_string();
-        let stored = self
-            .storage_op(move |s| s.session_backend(&id))
+        self.storage_op(move |s| crate::scheduled::backend::session_config(&cfg, s, &id))
             .await
-            .context("the execution backend of the session could not be read")?;
-        let Some(label) = stored else {
-            return Ok(Arc::clone(cfg));
-        };
-        if let Some(backend) = codemason_config::job_backend(&label) {
-            return backend::config_below_job(cfg, backend);
-        }
-        cfg.with_backend(&label).map(Arc::new).with_context(|| {
-            format!(
-                "this session runs tools on the backend `{label}`, which is not a usable \
-                 `backends` entry any more; restore the entry or choose another with /backend"
-            )
-        })
     }
 
     /// Run a blocking storage operation on a dedicated thread to avoid

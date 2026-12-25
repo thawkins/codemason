@@ -2751,6 +2751,7 @@ impl App {
         // section drives it via Handle::block_on. The TUI event loop keeps
         // polling while this work runs.
         let working_dir = self.cwd_path.clone();
+        let session_id = self.session.session_id.clone();
         let (config, git_status, readme, agents_md, file_tree) =
             // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
             tokio::task::block_in_place(|| {
@@ -2758,6 +2759,12 @@ impl App {
                 // common case; the wrapped section also covers SkillRegistry's
                 // directory walk below.
                 let config = self.session_processor.load_config_for(&self.cwd_path);
+                let config = match session_id {
+                    Some(id) => {
+                        codemason_agent::scheduled::backend::session_config(&config, &self.storage, &id)
+                    }
+                    None => Ok(config),
+                };
                 // FUNC-015: the block_on runs inside block_in_place, which is
                 // what keeps the runtime's other tasks live while this
                 // cached context read completes.
@@ -2765,6 +2772,18 @@ impl App {
                     .block_on(async { collect_prompt_context(&working_dir).await });
                 (config, git_status, readme, agents_md, file_tree)
             });
+        // The session's turns fail with this error, so there is no prompt to show.
+        let config = match config {
+            Ok(config) => config,
+            Err(e) => {
+                self.append_assistant_text(&format!(
+                    "{}\n\n[err] No prompt is sent: {e:#}",
+                    crate::app::prompt::REPORT_PREFIX
+                ));
+                self.status = "prompt: backend not usable".to_string();
+                return;
+            }
+        };
         let skill_dirs = config.skill_dirs.clone();
         let memory_cfg = config.memory.clone();
         let storage = Arc::clone(self.session_processor.session_manager.storage());

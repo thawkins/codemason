@@ -9,11 +9,12 @@
 //! and can outlive it, so the backend is stored with the session of the run
 //! (`stored_label`): every session below it inherits it when it is created.
 //!
-//! Depends on `codemason-config` and `parking_lot`.
+//! Depends on `codemason-config`, `codemason-storage` and `parking_lot`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use codemason_config::{BackendConfig, Config, ExecutionBackendKind, JOB_BACKEND_PREFIX};
 use parking_lot::Mutex;
 
@@ -64,6 +65,48 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
         return Arc::clone(config);
     };
     with_backend(config, descriptor)
+}
+
+/// `cfg` with session `session_id`'s execution backend applied: what a turn of
+/// the session runs with, and what a view of its system prompt must read.
+///
+/// A scheduled run's override (FR-033) wins, so its confinement
+/// cannot be loosened by a project setting. Otherwise a session with a
+/// stored backend (`sessions.execution_backend`) runs on that: the kind or
+/// `backends` entry its project was set to, or the backend a job handed down
+/// to its sub-agents. With neither, `cfg` is returned as it is.
+///
+/// Reads `storage`, so async callers run it on a blocking thread.
+///
+/// # Errors
+///
+/// Returns an error when the stored backend cannot be read, when its entry
+/// is not in `backends` any more, or when that of a sandboxed job is not a
+/// sandbox any more. The global backend may be the host, so using it instead
+/// could take the session out of its sandbox (FR-031).
+pub fn session_config(
+    cfg: &Arc<Config>,
+    storage: &crate::storage::Storage,
+    session_id: &str,
+) -> anyhow::Result<Arc<Config>> {
+    if session_backend_override(session_id).is_some() {
+        return Ok(apply_session_backend_override(cfg, session_id));
+    }
+    let stored = storage
+        .session_backend(session_id)
+        .context("the execution backend of the session could not be read")?;
+    let Some(label) = stored else {
+        return Ok(Arc::clone(cfg));
+    };
+    if let Some(backend) = codemason_config::job_backend(&label) {
+        return config_below_job(cfg, backend);
+    }
+    cfg.with_backend(&label).map(Arc::new).with_context(|| {
+        format!(
+            "this session runs tools on the backend `{label}`, which is not a usable \
+             `backends` entry any more; restore the entry or choose another with /backend"
+        )
+    })
 }
 
 /// `config` with `descriptor` as its execution backend.
