@@ -316,7 +316,9 @@ pub fn result_is_appendable_for_test(
 /// runs the tool exactly as before. A configured `docker`/`podman` entry resolves
 /// to a real [`ContainerBackend`](crate::backend::ContainerBackend) that runs the
 /// invocation inside a sandbox (FR-020); any other non-local kind without an
-/// adapter fails the call instead of running it on the host (FR-031). The 7-layer
+/// adapter fails the call instead of running it on the host (FR-031). A tool that
+/// only asks the user something runs in codemason itself on every backend
+/// ([`Tool::only_asks_user`](crate::tool::Tool::only_asks_user)). The 7-layer
 /// bash validation and permission checks have already run in the caller
 /// ([`dispatch_tool_with_permissions`]) and are unaffected by this choice
 /// (FR-002, FR-037).
@@ -335,7 +337,12 @@ async fn dispatch_tool_leaf(
 ) -> anyhow::Result<crate::tool::ToolOutput> {
     // A tool can also run without a turn, as a step of a workflow does.
     let _working = super::working::Working::begin(&tool_ctx.session_id);
-    let backend = backend_for_call(tool_ctx).await?;
+    // A question is shown in codemason's own window: no sandbox has a part in it.
+    let backend = if tool.only_asks_user() {
+        crate::backend::resolve_backend(codemason_config::ExecutionBackendKind::Local)
+    } else {
+        backend_for_call(tool_ctx).await?
+    };
     // Kept for the shell-created request check below; only `Bash` needs it.
     let command = (tool.name() == "Bash")
         .then(|| tool_input["command"].as_str().map(str::to_string))

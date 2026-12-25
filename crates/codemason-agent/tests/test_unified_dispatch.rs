@@ -1759,3 +1759,117 @@ async fn calls_waiting_for_a_sandbox_hold_no_tool_permit() -> Result<()> {
     }
     Ok(())
 }
+
+/// A session whose tools run in a sandbox can still ask the user something: the
+/// question is shown in codemason, no sandbox is started for it, and a tool that
+/// does more than ask stays refused (FR-031).
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // The environment must stay as it is.
+async fn a_question_reaches_the_user_of_a_sandbox_session() -> Result<()> {
+    use wiremock::MockServer;
+
+    let _env = crate::test_kubernetes_api::Env::with(&[]);
+    let server = MockServer::start().await;
+    let scratch = crate::test_temp_dir()?;
+    let file = crate::test_kubernetes_api::kubeconfig(scratch.path(), &server.uri(), "{}");
+    let config = serde_json::json!({
+        "execution_backend": "kubernetes",
+        "backends": [{
+            "id": "c", "kind": "kubernetes", "image": "alpine",
+            "kubernetes": {"context": "dev", "namespace": "sandboxes", "kubeconfig": file},
+        }],
+    });
+    let event_bus = Arc::new(EventBus::new(4096));
+    let harness = make_processor(
+        Arc::clone(&event_bus),
+        vec![
+            ScriptedReply::ToolCall {
+                name: "AskUserQuestion".to_string(),
+                args: r#"{"question": "Which one?", "options": ["left", "right"]}"#.to_string(),
+            },
+            ScriptedReply::ToolCall {
+                name: "think".to_string(),
+                args: r#"{"thought": "hm"}"#.to_string(),
+            },
+            ScriptedReply::Text("done".to_string()),
+        ],
+        Vec::new(),
+        true,
+        &config.to_string(),
+    )?;
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+
+    let mut rx = event_bus.subscribe();
+    let answers = Arc::clone(&event_bus);
+    let user = tokio::spawn(async move {
+        while let Ok(event) = rx.recv().await {
+            if let Event::QuestionRequested {
+                session_id,
+                request_id,
+                ..
+            } = event
+            {
+                answers.publish(Event::QuestionAnswered {
+                    session_id,
+                    request_id,
+                    response: "right".to_string(),
+                    secret: false,
+                });
+            }
+        }
+    });
+    let agent = make_agent();
+    let reply = harness
+        .processor
+        .process_message(
+            &session.id,
+            "ask me",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await?;
+    user.abort();
+
+    let states: Vec<_> = reply
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            MessagePart::ToolCall { tool, state, .. } => Some((tool.as_str(), state)),
+            _ => None,
+        })
+        .collect();
+    let [("AskUserQuestion", question), ("think", think)] = states.as_slice() else {
+        panic!("two calls expected: {states:?}");
+    };
+    assert_eq!(question.status, ToolCallStatus::Completed, "{question:?}");
+    assert!(format!("{question:?}").contains("right"), "{question:?}");
+    assert_eq!(think.status, ToolCallStatus::Error, "{think:?}");
+    assert!(
+        think
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("not executed on the host")),
+        "{think:?}"
+    );
+    let requests = server.received_requests().await.unwrap_or_default();
+    assert!(requests.is_empty(), "a sandbox was started: {requests:?}");
+    Ok(())
+}
+
+/// [`Tool::only_asks_user`](tool::Tool::only_asks_user) takes a tool out of the
+/// sandbox, so a new one must be a decision and not an accident.
+#[test]
+fn only_the_question_tool_runs_outside_a_sandbox() {
+    let registry = tool::create_default_registry();
+    let outside: Vec<String> = registry
+        .list()
+        .into_iter()
+        .filter(|name| registry.get(name).is_some_and(|t| t.only_asks_user()))
+        .map(|name| name.to_string())
+        .collect();
+    assert_eq!(outside, ["AskUserQuestion"]);
+}

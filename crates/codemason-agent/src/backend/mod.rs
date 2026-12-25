@@ -40,7 +40,7 @@ pub mod remote;
 pub mod sandbox;
 pub mod secrets;
 
-pub use container::{CONTAINER_WORKSPACE, ContainerBackend};
+pub use container::{CONTAINER_WORKSPACE, ContainerBackend, sandbox_workspace};
 pub use detection::{ContainerRuntime, detect_container_runtime, resolve_container_runtime};
 pub use kubernetes::KubernetesBackend;
 pub use registry::{

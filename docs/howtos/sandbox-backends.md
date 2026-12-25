@@ -352,6 +352,12 @@ invocation:
     and never falls back to host execution (FR-031). This means that while a
     container backend is active, tools outside that subset (for example
     `webfetch`, `codeindex_*`, `mf_*`) are refused for the turn rather than routed.
+    The one exception is `AskUserQuestion`: it only shows you a question, so
+    codemason handles it itself on every backend.
+
+- **What the model is told.** The system prompt names the sandbox's folder instead of
+  your project folder, says that it starts empty, and leaves out the list of project
+  files and the git status. The rules in `AGENTS.md` and the README stay in.
 
 - **The `workspace` field.** A `BackendConfig.workspace` that is an **absolute
   path** overrides the container-side mount point; a relative value such as `"."`
@@ -841,7 +847,7 @@ address.
 | Turn fails with "failed to start the ... sandbox container from image ..." | the image cannot be pulled/started | build or pull the image; the runtime's own error is echoed (with secrets redacted). |
 | Turn fails with "requires the credential ... which is not present" | the `credentials` name is not in the store | store it with `codemason auth <NAME> <VALUE>` (FR-010). |
 | Kubernetes: "the sandbox did not start: ..." | the reason follows, such as `ImagePullBackOff`, `Unschedulable`, a quota or a refused login | fix it on the cluster or in the entry; the next call after 60 seconds tries again. |
-| A tool is refused with "no adapter" | the tool is outside the sandbox's shell/file/search subset | use a tool in the subset, or switch to `local` (FR-031). |
+| A tool is refused with "cannot dispatch the ... tool inside a sandbox" | the tool is outside the sandbox's shell/file/search subset | use a tool in the subset, or switch to `local` (FR-031). |
 | `/backend <id>` reports "No registered backend matches" | the id is not declared in `backends` | add a descriptor, or use a kind label. |
 
 ---

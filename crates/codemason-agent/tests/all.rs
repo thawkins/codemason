@@ -1031,5 +1031,7 @@ mod test_sandbox_cleanup_limits;
 mod test_sandbox_dispatch;
 #[path = "test_sandbox_lease.rs"]
 mod test_sandbox_lease;
+#[path = "test_sandbox_prompt.rs"]
+mod test_sandbox_prompt;
 #[path = "test_sandbox_timeout.rs"]
 mod test_sandbox_timeout;
