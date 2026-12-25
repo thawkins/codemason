@@ -116,9 +116,10 @@ impl App {
 | Detached sub-agent | `launch.rs` | Origin in `SubagentLaunch` |
 | Plugin and connector install, `/plugins stores --check` | `session_ops.rs` | Origin with the result; the one-place results become a `Vec` |
 | `/github login` | `slash.rs`, `event_handler.rs` | A second login while one runs is refused; the outcome goes to the origin |
-| Code index and MCP startup reports | `startup.rs`, `state.rs` | To the log |
+| Code index and MCP startup reports | `startup.rs`, `state.rs` | Into the session that was selected when the services started |
 | External editor, session closed meanwhile | `../external_editor.rs` | No draft is replaced; the text goes through `report_to_session` |
-| `AgentNotice`, `ReportBlock` and `AgentError` for a closed session | `event_handler.rs` | `report_to_session`, once per event |
+| `ReportBlock` and `AgentError` for a closed session | `event_handler.rs` | `report_to_session`, once per event |
+| `AgentNotice` for a closed session | `event_handler.rs` | To the log: most are progress, which is old when the session is opened. Trigger and review notices are stored, as today |
 
 A question of a sub-agent without an open parent stays in the selected session: someone has to answer it. MCP notifications stay there too, by design.
 
