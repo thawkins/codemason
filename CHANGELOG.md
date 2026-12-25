@@ -288,6 +288,8 @@
 
 ### Fixed
 
+- Research: two edits of a report in the same instant no longer leave the app with the
+  first of them. Its item cache told them apart by the file time alone.
 - The Log panel's entries were written to its log file again each time the panel was
   opened. Each entry is now written once.
 - `Esc` while a tab or a whole group of tabs is dragged only cancels the drag. It could
