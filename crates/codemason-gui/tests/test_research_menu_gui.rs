@@ -2326,8 +2326,9 @@ fn two_waiting_plans(
     runtime: &tokio::runtime::Runtime,
     harness: &mut Harness<'static, Shell>,
 ) -> [tokio::task::JoinHandle<codemason_research::PlanDecision>; 2] {
-    use codemason_app_core::app::research_plan::AppPlanGate;
+    use codemason_app_core::app::research_plan::{AppPlanGate, RESEARCH_PLAN_PREFIX};
     use codemason_research::{PlanGate, PlanProposal};
+    use codemason_types::event::Event;
     let app = harness.state_mut().app_mut();
     let mut events = app.event_bus.subscribe();
     [("/p1", "tokio"), ("/p2", "smol")].map(|(project, query)| {
@@ -2343,8 +2344,17 @@ fn two_waiting_plans(
         };
         let run = runtime.spawn(async move { gate.review(proposal).await });
         runtime.block_on(async {
-            let event = events.recv().await.expect("the plan is published");
-            app.handle_event(event).await;
+            // The app publishes others too, such as what it found out about
+            // the project.
+            let plan = loop {
+                let event = events.recv().await.expect("the plan is published");
+                if matches!(&event, Event::AgentNotice { message, .. }
+                    if message.starts_with(RESEARCH_PLAN_PREFIX))
+                {
+                    break event;
+                }
+            };
+            app.handle_event(plan).await;
         });
         run
     })
