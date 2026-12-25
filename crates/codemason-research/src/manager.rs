@@ -41,8 +41,12 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use thiserror::Error;
+
+/// How long a report must have been left alone before its parsed form is cached.
+/// The coarsest file times in use (FAT) are two seconds apart.
+const SETTLED_AFTER: Duration = Duration::from_secs(2);
 
 /// Errors surfaced by [`ResearchManager`].
 #[derive(Debug, Error)]
@@ -1727,7 +1731,13 @@ impl ResearchManager {
     /// redundant file reads and YAML parsing when the file hasn't changed
     /// (PERF-MGR-02). Falls back to a direct read on any cache miss or
     /// mtime mismatch.
+    ///
+    /// A file changed less than [`SETTLED_AFTER`] ago is read but not cached: a
+    /// second edit in the same tick of the file clock leaves the mtime as it is,
+    /// so the cache could not tell the two apart.
     async fn read_item_cached(&self, path: &Path) -> Result<ResearchItem> {
+        // Taken before the read, so an edit during the read counts as recent.
+        let now = SystemTime::now();
         // Check cache: if we have a fresh entry with matching mtime, return it.
         let mtime = tokio::fs::metadata(path)
             .await
@@ -1742,8 +1752,12 @@ impl ResearchManager {
         }
         // Cache miss: read and parse from disk.
         let item = Self::read_item_from_path(path).await?;
-        // Store in cache if we have the mtime.
+        // Store in cache if the mtime is known and old enough. An mtime in the
+        // future gives an error here, and is not cached either.
         if let Some(mtime) = mtime
+            && now
+                .duration_since(mtime)
+                .is_ok_and(|age| age > SETTLED_AFTER)
             && let Ok(mut cache) = self.item_cache.lock()
         {
             cache.insert(path.to_path_buf(), (mtime, item.clone()));

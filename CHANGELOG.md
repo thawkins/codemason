@@ -273,6 +273,8 @@
 
 ### Fixed
 
+- Research: two edits of a report in the same instant no longer leave the app with the
+  first of them. Its item cache told them apart by the file time alone.
 - Research: items saved at the same moment are listed by name, in `/research list` and in
   the app. Their order was that of the disk before.
 - Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of
