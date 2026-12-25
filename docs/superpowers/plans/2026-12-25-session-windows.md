@@ -179,6 +179,7 @@ Decisions:
 - **State per window** (`WindowState`, exchanged with the `App` fields on entry): the status line with its timer and snapshot, `slash_menu`, `file_menu`, `context_menu`, `context_menu_message`, `text_selection`, the queue menu, list and clear question, `esc_stops_turn`. `show_memory` is `false` in a window, because the prompt gives Up, Down, Enter and Delete to the memory panel while it is set.
 - **Menus per project** (`ProjectMenus`, by project root): the skill registry, user commands, plugin commands, agents and the file list. They are filled when the window opens, exchanged on entry, and filled again after `/reload`, a plugin change or `/browse_refresh`.
 - **Services:** `execute_slash_command` and `!` commands switch the project's services when the entered session has another project, and switch back at their end, also after an early return.
+- When the selection changes while a session is entered, the project services end up as those of the session that is selected afterwards, and no index is parked under another project's folder (`switch_project_services` parks what is loaded under `cwd_path`, which an entered session has replaced). The same for `with_open_session`, whose closure must not change the selection until then.
 - Events and polls of a session with a window go through `enter_session`, so that their status is shown in its window. Others go on with `enter_background`.
 - An open window counts as selected for the queue: `in_background_swap` stays `false`, and `resume_queue_after_focus` runs for each window.
 - `poll_timers` and `next_timer_due` cover the status line, the banner and the question countdown of every window.
@@ -187,6 +188,7 @@ Decisions:
 - [ ] **Step 1:** Tests, expected to FAIL:
   - `typing_sending_and_queueing_touch_one_session`; the same for attaching, stopping a turn and answering a permission.
   - `the_selection_may_change_while_entered`: enter A, `switch_to_session(C)` runs inside, leave: A, B and C each have their own messages and draft, and none is there twice.
+  - `a_selection_change_while_entered_keeps_the_projects_apart`: the same with three projects; afterwards the code index, spec manager, commands, `cwd` and branch are those of the selected session's project.
   - `each_window_has_its_status_and_menu`.
   - `the_menu_offers_what_the_project_has`: two projects with different `commands/*.md`; after opening, both are deleted from the disk and typing `/` still lists each in its own window.
   - `a_command_uses_the_services_of_its_project`, and the main window's services are the same objects afterwards, also when the command fails.
