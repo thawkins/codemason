@@ -478,6 +478,7 @@ fn build_web_gatherer(
                 tool: fetch,
                 ctx,
                 rules: Arc::new(SiteRules::new()),
+                no_rules: Mutex::default(),
                 browser: RunBrowser::installed(),
                 #[cfg(test)]
                 legacy_verifier: None,
@@ -825,6 +826,9 @@ struct AgentWebFetchTool {
     ctx: AgentToolContext,
     /// The rules of the sites this run reads: one for the whole run.
     rules: Arc<SiteRules>,
+    /// What a run whose user turned the rules off has in place of `rules`. It is
+    /// there from the first page on.
+    no_rules: Mutex<Option<Arc<SiteRules>>>,
     /// For pages built by JavaScript.
     browser: RunBrowser,
     /// Test-only override for the readability check on the legacy `webfetch`
@@ -847,6 +851,7 @@ impl WebFetchTool for AgentWebFetchTool {
             url,
             max_bytes,
             user_named: false,
+            ignore_site_rules: false,
             slot: FetchSlot::alone(),
         })
         .await
@@ -859,7 +864,14 @@ impl WebFetchTool for AgentWebFetchTool {
     /// Every request that the fetch tool makes is part of one [`SiteVisit`], which
     /// checks it against the rules of its site before it is sent.
     async fn fetch_page(&self, request: PageRequest<'_>) -> Result<WebFetchedPage> {
-        let visit = self.rules.visit(request.user_named, request.slot);
+        let rules = if request.ignore_site_rules {
+            let mut none = self.no_rules.lock().unwrap_or_else(PoisonError::into_inner);
+            none.get_or_insert_with(|| Arc::new(SiteRules::ignored()))
+                .clone()
+        } else {
+            self.rules.clone()
+        };
+        let visit = rules.visit(request.user_named, request.slot);
         let mut page = visit
             .scope(self.fetch_visited(request.url, &visit))
             .await
@@ -875,6 +887,7 @@ impl WebFetchTool for AgentWebFetchTool {
     fn start_run(&self) {
         let missed = &self.browser.missed;
         *missed.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *self.no_rules.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn end_run(&self) {
@@ -887,7 +900,13 @@ impl WebFetchTool for AgentWebFetchTool {
         let missed = &self.browser.missed;
         let missed = missed.lock().unwrap_or_else(PoisonError::into_inner);
         let note = |why| format!("Pages built by JavaScript were not read: {why}.");
-        missed.iter().map(note).collect()
+        let no_rules = self.no_rules.lock().unwrap_or_else(PoisonError::into_inner);
+        let ignored = no_rules.as_ref().map(|_| {
+            "Pages were read without checking the robots.txt and agents.txt of their sites, \
+             because the run was started that way."
+                .to_string()
+        });
+        missed.iter().map(note).chain(ignored).collect()
     }
 }
 

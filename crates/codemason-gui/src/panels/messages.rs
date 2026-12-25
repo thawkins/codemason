@@ -2457,11 +2457,7 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         }
         CardAction::Continue => app.research_continue_from_menu(&name, None),
         CardAction::OpenFolder => {
-            let folder = folder.unwrap_or(here);
-            ctx.open_url(egui::OpenUrl::new_tab(format!(
-                "file://{}",
-                folder.display()
-            )));
+            app.open_folder(&folder.unwrap_or(here));
         }
         CardAction::CopyError(reason) => ctx.copy_text(reason),
     }

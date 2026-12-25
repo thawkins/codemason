@@ -4,6 +4,10 @@
 
 ### Added
 
+- Research: **Ignore sites' robots.txt and agents.txt** in **Research > Create**
+  (`--ignore-site-rules`, and `ignore_site_rules` over HTTP) reads pages without
+  requesting or applying these files. It is off by default, and the report says when
+  it was used.
 - Workflows: a saved multi-agent process in one JSON file
   (`.codemason/workflows/<name>.json`, or `workflows/` in the user config
   folder). Steps are agents, shell commands, checks and approvals; links decide
@@ -288,6 +292,12 @@
 
 ### Fixed
 
+- Research: **Open folder** on a finished card, in the report viewer and in the list
+  opens the file manager. On Linux it started the web browser instead, which could
+  look like nothing happened. A folder that cannot be opened is named in the status
+  line.
+- Research: a comparison lists a product once when pages write its name in two ways,
+  such as "Framework Desktop" and "Framework's AMD Ryzen AI MAX+ 495 Desktop".
 - Research: two edits of a report in the same instant no longer leave the app with the
   first of them. Its item cache told them apart by the file time alone.
 - The Log panel's entries were written to its log file again each time the panel was

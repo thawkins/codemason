@@ -54,6 +54,7 @@ pub(super) fn apply_run_web_settings(
         ))
         .with_keep_low_relevance(config.web.use_low_relevance)
         .with_disable_scholarly(config.web.disable_scholarly)
+        .with_site_rules_ignored(config.web.ignore_site_rules)
         .with_age_window(age_window)
         .with_volume_cap(config.web.pages_per_query)
         .with_domain_filter(config.web.domain_filter.clone())
@@ -569,7 +570,10 @@ impl ResearchSession {
         item_title: &mut String,
     ) -> Result<()> {
         let web = self.web.clone();
-        let web = web.map(|web| web.with_named_pages(&config.input.from_urls));
+        let web = web.map(|web| {
+            web.with_named_pages(&config.input.from_urls)
+                .with_site_rules_ignored(config.web.ignore_site_rules)
+        });
         let mut refused = None;
         for url in &config.input.from_urls {
             let Some(web) = &web else {

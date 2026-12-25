@@ -112,7 +112,7 @@ impl WebFetchTool for Web {
                 return Err(FetchFailure::new(kind, refusal.to_string()).into());
             }
         }
-        if self.closed.contains(&url) {
+        if self.closed.contains(&url) && !request.ignore_site_rules {
             return Err(FetchFailure::new(FetchFailureKind::SiteRules, ROBOTS).into());
         }
         if self.unreadable.contains(&url) {
@@ -413,6 +413,20 @@ async fn test_refused_pages_are_counted_and_listed() {
     let read = report.split("--from-url").count();
     assert_eq!(read, 2, "one note: {report}");
     assert!(!report.contains("https://a.example/"), "{report}");
+}
+
+/// `--ignore-site-rules` reaches the fetch of every page: those that a search
+/// finds and those that the user named.
+#[tokio::test]
+async fn test_a_run_can_ignore_the_rules_of_sites() {
+    let closed = ["https://a.example/", "https://named.example/"];
+    let item = Item::new(Web::new(&closed[..1]).closing(&closed));
+    let mut config = config("AI models", &closed[1..]);
+    config.web.ignore_site_rules = true;
+    item.report(&config).await.unwrap();
+    let read: Vec<String> = item.web.fetches().into_iter().map(|(url, _)| url).collect();
+    assert!(closed.iter().all(|url| read.contains(&(*url).to_string())));
+    assert_eq!(item.events.refused(), Vec::<String>::new());
 }
 
 /// A site whose rules cannot be read is left out as well, and is told apart from

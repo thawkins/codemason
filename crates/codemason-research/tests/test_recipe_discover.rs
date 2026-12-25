@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use codemason_research::recipe::compare::{
     Brief, Candidate, Comparison, Discovery, OUTSIDE_SPAN, PAGES_READ, Pick, Verdict, apply_picks,
-    discover, extract_page, name_key, names_in, needs_search, options_wanted, propose_properties,
-    resolve_conflicts, score_cells, settle, tally, understand, write_verdict,
+    discover, extract_page, merge_same, name_key, names_in, needs_search, options_wanted,
+    propose_properties, resolve_conflicts, score_cells, settle, tally, understand, write_verdict,
 };
 use codemason_research::recipe::{
     Alternative, Better, Evidence, Property, RecipePlan, ResearchKind,
@@ -694,6 +694,129 @@ fn test_a_pick_cannot_merge_two_named_options() {
     let (chosen, _) = apply_picks(&tally, &picks, &brief, 2);
     assert_eq!(names(&chosen), ["Ford Puma", "Nissan Juke"]);
     assert_eq!((chosen[0].sites, chosen[1].sites), (1, 1));
+}
+
+// --- one alternative under two names ---------------------------------------
+
+/// The text that marks the ask about double names.
+const DOUBLES: &str = "one and the same alternative";
+const LONG_FRAMEWORK: &str = "Framework's AMD Ryzen AI MAX+ 495 Desktop";
+
+fn desktops() -> Brief {
+    Brief {
+        subject: "AMD 9 AI 396 or 495 based PCs".into(),
+        limits: Vec::new(),
+        ..brief()
+    }
+}
+
+/// The list of a real run, which had one computer twice.
+#[tokio::test]
+async fn test_one_product_under_two_names_is_one_alternative() {
+    let site = Arc::new(web(&[
+        (
+            "https://a.com/1",
+            "PAGE-A Framework's AMD Ryzen AI MAX+ 495 Desktop",
+        ),
+        (
+            "https://b.com/1",
+            "PAGE-B Framework Desktop, Beelink GTR9 Pro, HP Z2 Mini G1a",
+        ),
+    ]));
+    let rules = |doubles| {
+        Rulebook::new(vec![
+            (QUERIES, ok(json!(["AMD 495 PCs"]))),
+            (DOUBLES, doubles),
+            (PICKS, ok(json!([]))),
+            ("PAGE-A", mentions(&[LONG_FRAMEWORK])),
+            (
+                "PAGE-B",
+                mentions(&["Framework Desktop", "Beelink GTR9 Pro", "HP Z2 Mini G1a"]),
+            ),
+        ])
+    };
+    // In the order of their keys: Beelink, Framework Desktop, the long name, HP.
+    let model = rules(ok(json!([[1, 2]])));
+    let got = run(&site, &model, &desktops()).await.unwrap();
+    assert_eq!(
+        chosen_sites(&got),
+        [
+            ("Framework Desktop", 2),
+            ("Beelink GTR9 Pro", 1),
+            ("HP Z2 Mini G1a", 1)
+        ]
+    );
+    assert_eq!(got.also_seen, []);
+    assert_eq!(
+        got.notes,
+        [format!(
+            "Framework Desktop also stands for the name {LONG_FRAMEWORK}, which was taken to \
+             mean the same."
+        )]
+    );
+    // Only the names in doubt are asked about, and they are fenced.
+    let prompts = model.prompts();
+    let asked = prompts.iter().find(|p| p.contains(DOUBLES)).unwrap();
+    let parts: Vec<&str> = asked.split("```").collect();
+    assert!(parts.iter().step_by(2).all(|p| !p.contains("Framework")));
+    assert!(asked.contains(LONG_FRAMEWORK) && !asked.contains("Beelink"));
+
+    // Without a usable answer the list stays as it was found.
+    for answer in [Err("the model is down"), Ok("no idea".to_string())] {
+        let got = run(&site, &rules(answer), &desktops()).await.unwrap();
+        assert_eq!(got.chosen.len() + got.also_seen.len(), 4);
+    }
+}
+
+#[test]
+fn test_same_names_take_the_users_spelling() {
+    let found = || {
+        tally(vec![
+            found("Volkswagen Golf", "https://a.com/1"),
+            found("Volkswagen Golf", "https://b.com/1"),
+            found("Golf by VW", "https://c.com/1"),
+        ])
+    };
+    let picked = |brief: &Brief, groups: &[Vec<usize>]| {
+        let (tally, _) = merge_same(found(), groups, brief);
+        let (chosen, _) = apply_picks(&tally, &[], brief, 5);
+        chosen
+            .into_iter()
+            .map(|option| (option.name, option.sites, option.yours))
+            .collect::<Vec<_>>()
+    };
+    let golf = |name: &str, sites, yours| (name.to_string(), sites, yours);
+    // The user's option comes after the two names of the pages.
+    assert_eq!(
+        picked(&naming(&["VW Golf"]), &[vec![0, 1, 2]]),
+        [golf("VW Golf", 3, true)]
+    );
+    // Without one, the best backed name stays.
+    assert_eq!(
+        picked(&brief(), &[vec![1, 0]]),
+        [golf("Volkswagen Golf", 3, false)]
+    );
+    // Numbers of nothing, and a group of one, change nothing.
+    let two = [
+        golf("Volkswagen Golf", 2, false),
+        golf("Golf by VW", 1, false),
+    ];
+    assert_eq!(picked(&brief(), &[vec![0, 9], vec![1], vec![]]), two);
+}
+
+/// Two options that the user named are two, whatever the model says.
+#[test]
+fn test_two_named_options_are_never_made_one() {
+    let found = tally(vec![
+        found("Galaxy S24", "https://a.com/1"),
+        found("Galaxy S24 Ultra", "https://a.com/1"),
+    ]);
+    let brief = naming(&["Galaxy S24", "Galaxy S24 Ultra"]);
+    for group in [vec![0, 1], vec![2, 3], vec![0, 3]] {
+        let (tally, notes) = merge_same(found.clone(), &[group], &brief);
+        assert_eq!(tally, found);
+        assert_eq!(notes, Vec::<String>::new());
+    }
 }
 
 // --- the stage -------------------------------------------------------------

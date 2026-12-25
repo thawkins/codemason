@@ -1607,7 +1607,7 @@ fn test_every_other_option_is_kept_and_recorded() {
                 --max-concepts 2 --summarization-model a/s --research-model a/r \
                 --compression-model a/c --final-report-model a/f \
                 --max-concurrent-research-units 2 --no-clarify --evaluate \
-                --collection work --tag ai --tag \"two words\" --url-cloak --age 30d \
+                --collection work --tag ai --tag \"two words\" --url-cloak --ignore-site-rules --age 30d \
                 --site a.example,b.example --exclude-site c.example --prefer-sites";
     let request = ResearchRunRequest::from_invocation(line).unwrap();
     let from = TrackFrom {

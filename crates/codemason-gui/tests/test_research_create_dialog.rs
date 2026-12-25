@@ -14,7 +14,7 @@ use codemason_app_core::app::research_menu::{CreateContext, ResearchCreate, Rese
 use codemason_gui::dialogs::research_create::{
     ALTERNATIVES_LABEL, CANCEL_CREATE, CUSTOM_SPAN_LABEL, DETAILS_LABEL, NAME_LABEL, OK_CREATE,
     OPTIONS_LABEL, PROJECT_FILES_LABEL, PROPERTIES_LABEL, PUBLISHED_LABEL, RESEARCH_CREATE_TITLE,
-    SHOW_PROBLEM, TOPIC_LABEL, is_open, open, show_at,
+    SHOW_PROBLEM, SITE_RULES_LABEL, TOPIC_LABEL, is_open, open, show_at,
 };
 use codemason_gui::material::editable::remove_label;
 use egui::Key;
@@ -499,6 +499,24 @@ fn test_research_create_dialog_alternatives_and_properties_are_chips() {
     );
 }
 
+/// The rules of sites are kept to unless the box is ticked, for every type.
+#[test]
+fn test_site_rules_can_be_turned_off_for_every_type() {
+    for kind in ["Report", "Comparison", "Tracker"] {
+        for ticked in [false, true] {
+            let (mut harness, started) = dialog(CreateContext::default());
+            choose(&mut harness, kind);
+            type_into(&mut harness, TOPIC_LABEL, "tea growing");
+            if ticked {
+                click(&mut harness, SITE_RULES_LABEL);
+            }
+            click(&mut harness, OK_CREATE);
+            let line = taken(&started).invocation();
+            assert_eq!(line.contains(" --ignore-site-rules"), ticked, "{line}");
+        }
+    }
+}
+
 /// The Tab key follows the reading order.
 #[test]
 fn test_tab_follows_the_reading_order() {
@@ -510,6 +528,7 @@ fn test_tab_follows_the_reading_order() {
         "Deep",
         PUBLISHED_LABEL,
         OPTIONS_LABEL,
+        SITE_RULES_LABEL,
         PROJECT_FILES_LABEL,
         NAME_LABEL,
         CANCEL_CREATE,
