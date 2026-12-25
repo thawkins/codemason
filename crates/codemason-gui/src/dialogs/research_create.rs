@@ -44,12 +44,12 @@ use codemason_app_core::app::research_menu::{
     Choice, CreateContext, ResearchCreate, ResearchKind, cutoff_line, suggest_kind,
     suggest_research_name, valid_research_name,
 };
-use egui::{Align, Id, Layout, Vec2};
+use egui::{Align, Align2, Id, Layout, Vec2};
 
 use crate::dialogs::{Headline, material_modal_framed};
 use crate::material::FOCUS_RING_ROOM;
 use crate::material::button::{self, ButtonKind, button, focusable_small_button};
-use crate::material::checkbox::checkbox;
+use crate::material::checkbox::{self, checkbox};
 use crate::material::choice_card::choice_cards;
 use crate::material::dialog::dialog_error;
 use crate::material::editable::{chip_input_checked, clear_draft, commit_draft};
@@ -139,6 +139,9 @@ pub const DETAILS_LABEL: &str = "Details to record";
 
 /// Label of the switch that adds the project's files to a report's sources.
 pub const PROJECT_FILES_LABEL: &str = "Also search this project's files";
+
+/// Label of the checkbox that turns the rules of sites off for the run.
+pub const SITE_RULES_LABEL: &str = "Ignore sites' robots.txt and agents.txt";
 
 /// Label of the name field, also its accessible name.
 pub const NAME_LABEL: &str = "Name";
@@ -535,12 +538,52 @@ fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc
     } else {
         Disclosure::Expanded
     };
-    if dense_item(ui, palette, 0.0, disclosure, None, OPTIONS_LABEL, &[]).clicked() {
+    let width = ui.available_width();
+    // The box is beside the heading, because an empty comparison has no row to
+    // spare in the normal window.
+    let heading = if form.options_closed {
+        width
+    } else {
+        PUBLISHED_WIDTH
+    };
+    let row = ui.scope(|ui| {
+        ui.set_max_width(heading);
+        dense_item(ui, palette, 0.0, disclosure, None, OPTIONS_LABEL, &[])
+    });
+    if !form.options_closed {
+        site_rules(
+            ui,
+            palette,
+            form,
+            row.response.rect,
+            width - heading - space::MD,
+        );
+    }
+    if row.inner.clicked() {
         form.options_closed = !form.options_closed;
     }
     if !form.options_closed {
         ui.add_space(space::XS);
         options(ui, palette, form);
+    }
+}
+
+/// Draw the box that turns the rules of sites off, `width` wide, to the right of
+/// `heading`. It takes no room below the heading.
+fn site_rules(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    form: &mut Form,
+    heading: egui::Rect,
+    width: f32,
+) {
+    let size = Vec2::new(width, checkbox::HEIGHT);
+    let left = egui::pos2(heading.right() + space::MD, heading.center().y);
+    let place = Align2::LEFT_CENTER.anchor_size(left, size);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let on = form.create.is_on("--ignore-site-rules");
+    if checkbox(&mut ui, palette, on, SITE_RULES_LABEL).clicked() {
+        form.create.set_on("--ignore-site-rules", !on);
     }
 }
 

@@ -115,6 +115,7 @@ step reports as a `title` `RunStep` event.
 | `--clarify` / `--no-clarify` | Force on or off the clarification stage. Off by default. |
 | `--evaluate` | Enable evaluation scoring of findings. |
 | `--url-cloak` | Emit web source URLs as defanged plain text (`hxxps://host[.]tld/...` in a code span) in the `Sources` bullets and `References Index` table. Off by default. |
+| `--ignore-site-rules` | Do not read or apply the `robots.txt` and `agents.txt` of sites. Off by default. |
 | `--age <span>` | Reject web sources published longer ago than the span (`30d`, `6m`, `2y`); undated sources are rejected too. The window's start date (`today - span`, as ISO `YYYY-MM-DD`) is appended to every decomposed search query so the engines steer towards material inside the window. |
 
 ## Deck flags

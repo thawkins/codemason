@@ -144,6 +144,9 @@ pub struct WebConfig {
     /// scholarly search engines (e.g. OpenAlex). Scholarly engines are
     /// excluded by default; the flag opts them back in.
     pub disable_scholarly: bool,
+    /// `--ignore-site-rules` - read pages without fetching or applying the
+    /// `robots.txt` and `agents.txt` of their sites. Off by default.
+    pub ignore_site_rules: bool,
     /// `--use-pdf`: does nothing. PDFs are always read; the setting is kept so
     /// that requests, schedules and checkpoints that have it still work.
     pub use_pdf_web_sources: bool,
@@ -438,6 +441,7 @@ impl Default for WebConfig {
             fetch_timeout_secs: 30,
             use_low_relevance: false,
             disable_scholarly: false,
+            ignore_site_rules: false,
             use_pdf_web_sources: false,
             web_phase_timeout_secs: Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS),
             max_search_calls: None,

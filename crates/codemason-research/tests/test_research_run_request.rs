@@ -132,6 +132,7 @@ fn build_session_config_maps_all_explicit_fields() {
         max_concurrent_research_units: Some(7),
         evaluate: Some(true),
         url_cloak: true,
+        ignore_site_rules: true,
         max_age: AgeSpan::parse("6m").ok(),
         domain_filter: Default::default(),
         review_plan: false,
@@ -160,6 +161,7 @@ fn build_session_config_maps_all_explicit_fields() {
     assert_eq!(cfg.output.output_format, OutputFormat::Imrad);
     assert_eq!(cfg.output.template.as_deref(), Some("imrad"));
     assert!(cfg.output.url_cloak);
+    assert!(cfg.web.ignore_site_rules);
 
     // Web
     assert_eq!(cfg.web.max_web_results, 50);

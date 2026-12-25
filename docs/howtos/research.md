@@ -214,7 +214,7 @@ These are for experts, and most are for reports only (see
   [--max-queries N] [--chapter-count N]
   [--max-concepts N] [--max-findings N]
   [--use-local] [--use-specs] [--use-low-relevance] [--papers]
-  [--oa-enable] [--no-oa] [--url-cloak]
+  [--oa-enable] [--no-oa] [--url-cloak] [--ignore-site-rules]
 ```
 
 `--mode competitive` runs the multi-researcher competitive pipeline and
@@ -243,7 +243,10 @@ you type quickly when the name is valid.
 /research export ai-models --update
 ```
 
-- **Comparison.** Without `--alternative` the run finds the alternatives. A number
+- **Comparison.** Without `--alternative` the run finds the alternatives. When pages
+  write one product under two names ("Framework Desktop" and "Framework's AMD Ryzen AI
+  MAX+ 495 Desktop"), it is listed once and the report says which names were joined.
+  Two alternatives that you name yourself are never joined. A number
   in the topic ("top 5") says how many, up to 12; else the depth does. A value
   that no page states is shown as `Not found` and gets no score. An alternative
   with scores for less than half of what counts cannot be the recommendation.
@@ -1503,6 +1506,7 @@ These flags control the performance and resilience of the gathering phases.
 | `--oa-enable` | `research.open_access_recovery` (off) | Force open-access recovery on for this run, overriding `codemason.json`. |
 | `--no-oa` | `research.open_access_recovery` (off) | Force open-access recovery off for this run, overriding `codemason.json`. |
 | `--url-cloak` | off | Emit web source URLs as defanged plain text (`hxxps://host[.]tld/...` in a code span) in the `Sources` bullets and the `References Index` table, so automated URL scanners do not flag the document. Non-URL rows are unchanged. |
+| `--ignore-site-rules` | off | Do not read or apply the `robots.txt` and `agents.txt` of sites. See [Site rules](#13a-site-rules-robotstxt-and-agentstxt) |
 | `--age <span>` | off | Reject web sources published longer ago than the span (`30d`, `6m`, `2y`); a source with no publication date is rejected too. The window's start date (`today - span`, rendered as an ISO `YYYY-MM-DD`) is appended to every decomposed search query, so the engines steer towards material inside the window rather than the run discarding an all-old result set after fetching it. |
 
 GitHub `blob/` file-view URLs (`github.com/owner/repo/blob/...`) are
@@ -1910,8 +1914,7 @@ These require API keys configured in `codemason.json`:
 ## 13A. Site rules (robots.txt and agents.txt)
 
 Before a run reads a page of a site, it reads the site's rules and keeps to them.
-This holds for reports, comparisons and trackers, at every depth, and there is no
-option to turn it off. It covers every request for a page: search results,
+This holds for reports, comparisons and trackers, at every depth. It covers every request for a page: search results,
 `--from-url` pages, a tracker's own pages, the request for a page's date,
 open-access copies, and each address that a redirect leads to.
 
@@ -1938,6 +1941,14 @@ The card counts the pages "not allowed by the site" and, apart from them, those
 page you named with `--from-url` is named in the report as well. In a tracker,
 an item whose page was not read for either reason is "not confirmed", never
 "removed".
+
+**Turning the rules off.** Tick **Ignore sites' robots.txt and agents.txt** under
+**Options** in **Research > Create**, or pass `--ignore-site-rules`. The run then
+neither asks for these files nor applies them, a `Crawl-delay` included, and its
+report says so. It is off unless you choose it, and an update or a schedule of the
+item runs with the same choice. Sites publish these files to say what automated
+readers may read, so some may block a run that ignores them. Private and local
+addresses are never read, with or without this option.
 
 ---
 

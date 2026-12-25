@@ -213,6 +213,9 @@ pub enum ResearchCliCommand {
         /// plain text rather than clickable links. Used when the report is
         /// consumed by tooling that rejects or flags live URLs.
         url_cloak: bool,
+        /// `--ignore-site-rules` - read pages without fetching or applying the
+        /// `robots.txt` and `agents.txt` of their sites. Off by default.
+        ignore_site_rules: bool,
         /// `--age <span>` - reject web sources published longer ago than this
         /// span (`30d`, `6m`, `2y`). When set, a web source with no
         /// publication date is rejected too. When absent, publication age is
@@ -771,6 +774,7 @@ impl ResearchCliCommand {
         let mut collection: Option<String> = None;
         let mut tags: Vec<String> = Vec::new();
         let mut url_cloak = false;
+        let mut ignore_site_rules = false;
         let mut max_age: Option<crate::source_age::AgeSpan> = None;
         let mut sites: Vec<String> = Vec::new();
         let mut exclude_sites: Vec<String> = Vec::new();
@@ -997,6 +1001,7 @@ impl ResearchCliCommand {
                 "--evaluate" => evaluate = true,
                 "--review-plan" => review_plan = true,
                 "--url-cloak" => url_cloak = true,
+                "--ignore-site-rules" => ignore_site_rules = true,
                 "--prefer-sites" => prefer_sites = true,
                 "--no-review" => no_review = true,
                 switch if !strict && PROGRAM_SWITCHES.contains(&switch) => {}
@@ -1079,6 +1084,7 @@ impl ResearchCliCommand {
             collection,
             tags,
             url_cloak,
+            ignore_site_rules,
             max_age,
             domain_filter: crate::domain_filter::DomainFilter::new(
                 sites,
@@ -1526,6 +1532,7 @@ Expert options:
   --oa-enable                                        Force open-access recovery on
   --no-oa                                            Force open-access recovery off
   --url-cloak                                        Emit source URLs as defanged plain text
+  --ignore-site-rules                                Do not read or apply robots.txt and agents.txt
   --site <SITES>                                     Keep web sources from these sites only (comma-
                                                      separated; a site covers its subdomains)
   --exclude-site <SITES>                             Drop web sources from these sites
@@ -1685,6 +1692,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--evaluate",
     "--review-plan",
     "--url-cloak",
+    "--ignore-site-rules",
     "--prefer-sites",
     // The other verbs' flags.
     "--all",
