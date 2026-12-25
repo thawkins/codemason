@@ -1426,6 +1426,10 @@ struct CreateResearchRequest {
     /// clickable links.
     #[serde(default)]
     url_cloak: bool,
+    /// `--ignore-site-rules` - read pages without fetching or applying the
+    /// `robots.txt` and `agents.txt` of their sites. Off by default.
+    #[serde(default)]
+    ignore_site_rules: bool,
     /// `--age <span>` - reject web sources published longer ago than this span
     /// (`30d`, `6m`, `2y`). When set, a web source that carries no publication
     /// date is rejected as well. Deserialised from the command-line spelling, so
@@ -1643,6 +1647,9 @@ impl CreateResearchRequest {
         if self.url_cloak {
             parts.push("--url-cloak".to_string());
         }
+        if self.ignore_site_rules {
+            parts.push("--ignore-site-rules".to_string());
+        }
         if let Some(v) = &self.max_age {
             parts.push(format!("--age {v}"));
         }
@@ -1777,6 +1784,7 @@ impl CreateResearchRequest {
             max_concurrent_research_units: self.max_concurrent_research_units,
             evaluate: self.evaluate,
             url_cloak: self.url_cloak,
+            ignore_site_rules: self.ignore_site_rules,
             max_age: self.max_age.clone(),
             domain_filter: self.domain_filter(),
             invocation: Some(self.invocation_summary()),

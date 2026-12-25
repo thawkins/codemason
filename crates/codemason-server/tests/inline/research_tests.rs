@@ -103,6 +103,7 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         max_concurrent_research_units: None,
         evaluate: None,
         url_cloak: false,
+        ignore_site_rules: false,
         max_age: None,
         sites: Vec::new(),
         exclude_sites: Vec::new(),
@@ -131,6 +132,19 @@ fn invocation_summary_emits_canonical_papers_spelling() {
     let replayed = codemason_research::ResearchRunRequest::from_invocation(&summary)
         .expect("canonical summary must replay");
     assert!(replayed.papers);
+}
+
+#[test]
+fn test_ignored_site_rules_reach_the_run_and_its_replay() {
+    for ignore_site_rules in [false, true] {
+        let request = CreateResearchRequest {
+            ignore_site_rules,
+            ..minimal_request("rules", false)
+        };
+        let summary = request.invocation_summary();
+        let replayed = codemason_research::ResearchRunRequest::from_invocation(&summary);
+        assert_eq!(replayed.unwrap().ignore_site_rules, ignore_site_rules);
+    }
 }
 
 #[test]
@@ -365,7 +379,7 @@ request_fields! {
         local_phase_timeout_secs, search_max_retries, search_retry_base_delay_ms, max_web_results,
         max_search_calls, max_queries, max_local_sources, max_synthesis_sources, max_concepts,
         max_findings, max_concurrent_research_units, evaluate, url_cloak, max_age, prefer_sites,
-        unknown,
+        ignore_site_rules, unknown,
     ]
 }
 

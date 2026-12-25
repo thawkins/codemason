@@ -89,6 +89,7 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--review-plan",
         "--evaluate",
         "--url-cloak",
+        "--ignore-site-rules",
     ];
     let flags: Vec<&str> = CREATE_OPTIONS.iter().map(|spec| spec.flag).collect();
     assert_eq!(
@@ -158,6 +159,7 @@ fn test_a_blank_option_is_the_option_left_out() {
         collection,
         tags,
         url_cloak,
+        ignore_site_rules,
         chapter_count: _,
         max_age,
         domain_filter,
@@ -210,7 +212,7 @@ fn test_a_blank_option_is_the_option_left_out() {
         "a blank field set no option"
     );
     assert!(!use_local && !use_specs && !use_low_relevance && !papers && !use_pdf);
-    assert!(!evaluate && !review_plan && !url_cloak);
+    assert!(!evaluate && !review_plan && !url_cloak && !ignore_site_rules);
     assert!(collection.is_none() && tags.is_empty());
     assert!(domain_filter.is_empty() && !domain_filter.prefer);
 }
@@ -264,6 +266,7 @@ fn test_every_option_reaches_the_command_it_names() {
     create.set_on("--clarify", true);
     create.set_on("--evaluate", true);
     create.set_on("--url-cloak", true);
+    create.set_on("--ignore-site-rules", true);
     assert_eq!(create.problem(), None);
     let ResearchCliCommand::Create {
         from_urls,
@@ -298,6 +301,7 @@ fn test_every_option_reaches_the_command_it_names() {
         brief,
         evaluate,
         url_cloak,
+        ignore_site_rules,
         max_age,
         ..
     } = create_command(&create)
@@ -341,7 +345,7 @@ fn test_every_option_reaches_the_command_it_names() {
     // A switch is on, and the open-access choice is the answer that was picked
     // rather than the configuration's.
     assert!(use_local && use_specs && use_low_relevance && papers && !use_pdf);
-    assert!(evaluate && url_cloak);
+    assert!(evaluate && url_cloak && ignore_site_rules);
     assert_eq!(clarify, Some(true));
     assert_eq!(oa_recovery, Some(false));
 }

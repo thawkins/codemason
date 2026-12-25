@@ -350,6 +350,10 @@ pub enum ResearchCommands {
         /// or reject the document.
         #[arg(long, hide_short_help = true)]
         url_cloak: bool,
+        /// Read pages without fetching or applying the `robots.txt` and
+        /// `agents.txt` of their sites. By default a run keeps to them.
+        #[arg(long, hide_short_help = true)]
+        ignore_site_rules: bool,
         /// Reject web sources published longer ago than this span (`30d`
         /// days, `6m` months, `2y` years). When set, a web source that carries
         /// no publication date is rejected as well. When omitted, publication
@@ -800,6 +804,7 @@ fn research_cli_command(
             brief,
             evaluate,
             url_cloak,
+            ignore_site_rules,
             max_age,
             sites,
             exclude_sites,
@@ -872,6 +877,7 @@ fn research_cli_command(
                 collection: None,
                 tags: Vec::new(),
                 url_cloak,
+                ignore_site_rules,
                 max_age: parse_age_span(max_age)?,
                 domain_filter: codemason_research::DomainFilter::new(
                     sites
@@ -1136,6 +1142,7 @@ fn create_run_request(
         collection,
         tags,
         url_cloak,
+        ignore_site_rules,
         max_age,
         summarization_model,
         oa_recovery,
@@ -1210,6 +1217,7 @@ fn create_run_request(
         collection,
         tags,
         url_cloak,
+        ignore_site_rules,
         max_age,
         domain_filter,
         // The verbatim command line, for frontmatter replay.

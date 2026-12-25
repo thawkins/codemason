@@ -156,6 +156,7 @@ fn test_agent_web_fetch_tool_uses_mf_fetch_youtube_title() {
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake.clone(),
             ctx: AgentToolContext {
                 session_id: "test".to_string(),
@@ -245,6 +246,7 @@ fn test_agent_web_fetch_tool_youtube_error_output_fails_fetch() {
     let err = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: Arc::new(FakeYoutubeErrorTool),
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -306,6 +308,7 @@ fn test_agent_web_fetch_tool_content_not_ok_fails_fetch() {
     let err = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: Arc::new(FakeNotOkTool),
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -366,6 +369,7 @@ fn test_agent_web_fetch_tool_content_not_ok_takes_priority_over_readability() {
     let err = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: Arc::new(FakeFailedHtmlTool),
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -539,6 +543,7 @@ fn test_mf_fetch_readability_method_accepted() {
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake,
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -562,6 +567,7 @@ fn test_mf_fetch_html2text_fallback_rejected() {
     let result = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake,
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -631,6 +637,7 @@ fn test_mf_fetch_missing_extraction_method_rejected() {
     let result = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake,
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -656,6 +663,7 @@ fn test_mf_fetch_pdf_bypasses_readability_check() {
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake,
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -683,6 +691,7 @@ fn test_mf_fetch_non_html_content_type_bypasses_readability_check() {
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake,
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -748,6 +757,7 @@ fn test_github_blob_fetch_uses_rewritten_raw_url() {
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: fake,
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -774,6 +784,7 @@ fn test_legacy_webfetch_fallback_verified_rejected() {
     let result = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: Arc::new(FakeLegacyWebfetch),
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -793,6 +804,7 @@ fn test_legacy_webfetch_fallback_verified_accepted() {
     let page = rt.block_on(async {
         let fetcher = AgentWebFetchTool {
             rules: no_site_rules(),
+            no_rules: Mutex::default(),
             tool: Arc::new(FakeLegacyWebfetch),
             ctx: test_tool_context(),
             browser: RunBrowser::with(None),
@@ -1185,6 +1197,7 @@ async fn test_research_adapter_fetch_skips_head_fetch_when_envelope_has_date() {
     let (url, hits) = counting_html_server().await;
     let fetcher = AgentWebFetchTool {
         rules: no_site_rules(),
+        no_rules: Mutex::default(),
         tool: Arc::new(EnvelopeMfFetch {
             published_time: Some("2024-05-06T00:00:00Z"),
         }),
@@ -1243,6 +1256,7 @@ async fn site_with_a_private_page(
 fn undated_fetcher(rules: Arc<SiteRules>) -> AgentWebFetchTool {
     AgentWebFetchTool {
         rules,
+        no_rules: Mutex::default(),
         tool: Arc::new(EnvelopeMfFetch {
             published_time: None,
         }),
@@ -1305,6 +1319,7 @@ async fn test_the_registry_tool_keeps_to_the_rules_of_a_run() {
     ctx.working_dir = dir.path().to_path_buf();
     let fetcher = AgentWebFetchTool {
         rules: Arc::new(SiteRules::new()),
+        no_rules: Mutex::default(),
         tool: crate::tool::create_default_registry()
             .get("mf_fetch")
             .unwrap(),
@@ -1366,6 +1381,7 @@ fn run_fetcher(dir: &tempfile::TempDir) -> AgentWebFetchTool {
     ctx.working_dir = dir.path().to_path_buf();
     AgentWebFetchTool {
         rules: Arc::new(SiteRules::new()),
+        no_rules: Mutex::default(),
         tool: crate::tool::create_default_registry()
             .get("mf_fetch")
             .unwrap(),
@@ -1498,6 +1514,7 @@ async fn test_ai_use_n_does_not_apply_to_a_named_page() {
             url: "https://site.invalid/page",
             max_bytes: 100,
             user_named,
+            ignore_site_rules: false,
             slot: FetchSlot::alone(),
         })
     };
@@ -1505,6 +1522,40 @@ async fn test_ai_use_n_does_not_apply_to_a_named_page() {
     // Cut to the limit, with a note on that, from 560 bytes.
     let body = page(true).await.unwrap().body;
     assert!((100..300).contains(&body.len()), "{body}");
+}
+
+/// A run whose user turned the rules off reads every page, asks for no rule file
+/// and says so in its notes. The next run keeps to the rules again.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_ignored_site_rules_are_not_read() {
+    let (site, log) = site_with_a_private_page("User-agent: *\nDisallow: /").await;
+    let dir = target_temp::test_temp_dir().unwrap();
+    let mut fetcher = run_fetcher(&dir);
+    // The page is only a letter long, which the tool's own reader would refuse.
+    fetcher.legacy_verifier = Some(Box::new(|| true));
+    fetcher.tool = crate::tool::create_default_registry()
+        .get("webfetch")
+        .unwrap();
+    let url = format!("{site}/private");
+    let page = |ignore_site_rules| {
+        fetcher.fetch_page(PageRequest {
+            url: &url,
+            max_bytes: 10_000,
+            user_named: false,
+            ignore_site_rules,
+            slot: FetchSlot::alone(),
+        })
+    };
+    fetcher.start_run();
+    page(true).await.unwrap();
+    assert_eq!(*log.lock().unwrap(), ["/private"], "no rule file");
+    let notes = fetcher.run_notes();
+    assert!(notes[0].contains("robots.txt and agents.txt"), "{notes:?}");
+
+    fetcher.start_run();
+    assert!(is_site_rules(&page(false).await.unwrap_err()));
+    assert_eq!(fetcher.run_notes(), Vec::<String>::new());
 }
 
 // -- resolve_base_url arms (2026-12-15 scan) ------------------------------
@@ -1992,6 +2043,7 @@ fn fetcher_with(renderer: Option<Arc<dyn PageRenderer>>) -> (AgentWebFetchTool, 
     ctx.working_dir = dir.path().to_path_buf();
     let fetcher = AgentWebFetchTool {
         rules: no_site_rules(),
+        no_rules: Mutex::default(),
         tool: crate::tool::create_default_registry()
             .get("mf_fetch")
             .unwrap(),
@@ -2225,6 +2277,7 @@ async fn test_a_page_in_the_browser_holds_no_place() {
             url,
             max_bytes: usize::MAX,
             user_named: false,
+            ignore_site_rules: false,
             slot: slot.clone(),
         };
         let page = fetcher.fetch_page(request).await;

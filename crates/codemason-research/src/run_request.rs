@@ -162,6 +162,9 @@ pub struct ResearchRunRequest {
     /// `RESEARCH.md` and `CORPA.md` so automated URL scanners do not treat
     /// them as live, clickable links. Defaults to off.
     pub url_cloak: bool,
+    /// `--ignore-site-rules` - read pages without fetching or applying the
+    /// `robots.txt` and `agents.txt` of their sites. Off by default.
+    pub ignore_site_rules: bool,
     /// `--age <span>` - reject web sources published longer ago than this span
     /// (`30d`, `6m`, `2y`). When `Some`, a web source that carries no
     /// publication date is rejected as well. When `None` (the default)
@@ -408,6 +411,7 @@ impl ResearchRunRequest {
             collection,
             tags,
             url_cloak,
+            ignore_site_rules,
             max_age,
             domain_filter,
             invocation: _,
@@ -443,6 +447,7 @@ impl ResearchRunRequest {
             collection,
             tags,
             url_cloak,
+            ignore_site_rules,
             max_age,
             domain_filter,
             recipe: RecipeOptions {
@@ -480,6 +485,7 @@ impl ResearchRunRequest {
         switch("--no-clarify", self.clarify == Some(false));
         switch("--evaluate", self.evaluate == Some(true));
         switch("--url-cloak", self.url_cloak);
+        switch("--ignore-site-rules", self.ignore_site_rules);
         switch("--prefer-sites", self.domain_filter.prefer);
 
         let mut value = |flag: &str, value: Option<String>| {
@@ -612,6 +618,7 @@ impl ResearchRunRequest {
                 collection,
                 tags,
                 url_cloak,
+                ignore_site_rules,
                 max_age,
                 domain_filter,
                 research_type: _,
@@ -669,6 +676,7 @@ impl ResearchRunRequest {
                     collection,
                     tags,
                     url_cloak,
+                    ignore_site_rules,
                     max_age,
                     domain_filter,
                     // Keep the recorded command verbatim so the replayed run
@@ -922,6 +930,7 @@ pub fn build_session_config(
             // exclusion; scholarly engines are already off by default, so the
             // setting has no additional effect on a run.
             disable_scholarly: !req.papers,
+            ignore_site_rules: req.ignore_site_rules,
             use_pdf_web_sources: req.use_pdf,
             web_phase_timeout_secs: req
                 .web_phase_timeout_secs

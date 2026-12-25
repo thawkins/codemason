@@ -480,7 +480,8 @@ per-project state lives in `.codemason/`. Start with
   depth with a line on what the run can cost, how old pages may be with the
   date that gives, and a few options that depend on the type, such as the
   alternatives to compare; a topic that reads like another type gets a hint
-  with a button, never a switch; the other options are typed, and only
+  with a button, never a switch; a box turns off the check of sites' `robots.txt`
+  and `agents.txt` for the run; the other options are typed, and only
   Ctrl+Enter or Start research begins a run) and
   **List** (this project's
   research items as a large Material dialog: a searchable, sortable table of
@@ -839,7 +840,8 @@ per-project state lives in `.codemason/`. Start with
   persists the exclusion), open-access toggles
   (`--oa-enable`/`--no-oa`), URL cloaking (`--url-cloak`) that defangs web
   source URLs in the `Sources` bullets and `References Index` so scanners do
-  not flag them, a publication-age cut-off (`--age 30d|6m|2y`) that rejects
+  not flag them, an option to read pages without checking their sites' `robots.txt`
+  and `agents.txt` (`--ignore-site-rules`, off by default), a publication-age cut-off (`--age 30d|6m|2y`) that rejects
   sources older than the span - and undated sources with it - while appending
   the window's start date to every decomposed search query so the engines steer
   towards material inside the window, `mf_search` `exclude_engines` /

@@ -1212,12 +1212,7 @@ fn run_action(
     let name = view.name.clone();
     let (folder, open) = (view.base_dir.clone(), view.path.clone());
     match action {
-        ViewAction::OpenFolder => {
-            ctx.open_url(egui::OpenUrl::new_tab(format!(
-                "file://{}",
-                folder.display()
-            )));
-        }
+        ViewAction::OpenFolder => app.open_folder(&folder),
         ViewAction::CopyPath => ctx.copy_text(folder.display().to_string()),
         ViewAction::OpenDeck(path) => app.research_open_deck_from_menu(&name, &path),
         ViewAction::BuildDeck => {
