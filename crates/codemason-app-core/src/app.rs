@@ -67,6 +67,11 @@ mod reverse;
 mod review;
 pub use self::project_services::ProjectServices;
 pub use self::review::ReviewSettings;
+mod sandboxes;
+pub use self::sandboxes::{
+    SANDBOX_DELETE_WARNING, SANDBOX_OTHER_PROCESSES, SandboxAction, SandboxJobs, SandboxLoad,
+    SandboxPanel, SandboxPanelRow,
+};
 pub mod store_cache;
 pub use self::store_cache::{
     CacheSlot, CacheView, CachedIndex, ConnectorSlot, PluginSlot, RefreshError, SharedStoreCache,

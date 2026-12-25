@@ -70,8 +70,9 @@ per-project state lives in `.codemason/`. Start with
 - **Pluggable execution backends** — select *where* a session's tools run without
   changing the agent loop: `local` (host, the default), `docker`/`podman` (a
   per-session container whose workspace is a named volume, never a host bind mount),
-  and `remote` (drive a second codemason server over REST+SSE and mirror its events
-  locally). A durable backend registry reports each backend's health, the GUI
+  `kubernetes` (a pod per session on your cluster, listed and removed with
+  `/sandboxes`), and `remote` (drive a second codemason server over REST+SSE and
+  mirror its events locally). A durable backend registry reports each backend's health, the GUI
   `/backend` switcher shows and changes the active backend, sandbox credentials are
   resolved from the encrypted store at spawn time and injected as container
   environment variables, and a provisioning failure fails the turn rather than
@@ -522,7 +523,7 @@ per-project state lives in `.codemason/`. Start with
   (`/session new --branch`), and the session sidebar groups sessions by
   project and shows each session's pull/merge request count (`0` when it has
   none) and an icon for the execution backend it runs on (local, Docker,
-  Podman or remote) (`/project`, `cdmn project`). Rows carry a coloured
+  Podman, Kubernetes or remote) (`/project`, `cdmn project`). Rows carry a coloured
   attention dot (amber waiting, accent running, red failed, blue unread), and
   a project heading is drawn a fifth larger than the session titles under it
   with a tighter gap above it. Every agent row also starts with an activity

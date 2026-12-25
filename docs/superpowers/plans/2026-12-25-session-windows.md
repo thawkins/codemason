@@ -225,7 +225,7 @@ pub fn action_place(id: &str) -> CommandPlace;
 | --- | --- |
 | `Selects` | `/session` with `new`, `switch`, `close`, `fork`, `archive`, `delete` |
 | `Panel` | `/log`, `/task`, `/memory` without arguments, `/memory show`, `/workflow` with `view`, `edit`, `new`, `run` |
-| `App` | `about` `alog` `automation` `backend` `config` `connectors` `cron` `db` `doctor` `exit` `gcf` `github` `gitlab` `help` `i18n` `mcp` `mouse` `plugins` `provider` `provider_reset` `quit` `reload` `router` `security` `security-analyzer` `stats` `status` `theme` `thinking-display` `update` `verbosity` `webapi` `websearch` `yolo` `editlog`; `/init config`; `/drift` with `on`, `off`, `export`; `/review` with `on`, `off`, `model`; `/project` with `list`, `add`, `prune`, `remove` |
+| `App` | `about` `alog` `automation` `backend` `config` `connectors` `cron` `db` `doctor` `exit` `gcf` `github` `gitlab` `help` `i18n` `mcp` `mouse` `plugins` `provider` `provider_reset` `quit` `reload` `router` `sandboxes` `security` `security-analyzer` `stats` `status` `theme` `thinking-display` `update` `verbosity` `webapi` `websearch` `yolo` `editlog`; `/init config`; `/drift` with `on`, `off`, `export`; `/review` with `on`, `off`, `model`; `/project` with `list`, `add`, `prune`, `remove` |
 | `Session` | Everything else in `SLASH_COMMANDS`, `compress`, all other subcommands, skills, user and plugin commands, `!` commands |
 
 This differs from the examples in the spec in two places, because of what the code does: `/triggers` keeps its rules per session, so it is `Session`; `/log clear` clears the log files of the project, so only `/log` alone is `Panel`.
@@ -310,6 +310,7 @@ Decisions:
 - After `leave_session` the window takes the main requests and runs them. An outcome that shows something raises the main window. While that is not drawn, the request still runs, and the main window is called for once (`go_on_without_main`).
 - The window that has the focus is told to app-core with `note_focused_window` in every pass.
 - The session list never takes keys typed in a session window.
+- The Sandboxes dialog selects a session (`App::sandbox_open_session`): from a session window that changes the main window, as `/session switch` does.
 
 - [ ] **Step 1:** Tests, expected to FAIL: `enter_sends_in_its_own_session`, `escape_stops_only_its_own_turn`, `the_queue_menu_and_history_work_in_a_window`, `the_slash_menu_opens_in_its_window_only`, `a_theme_command_works_for_all_windows`, `session_switch_changes_the_main_window` (it is raised, and the window keeps its session), `alt_l_shows_the_log_of_the_main_window_for_this_session`, `a_command_runs_while_the_main_window_is_minimized` (one attention request), `ctrl_down_moves_the_selection_of_the_main_window`.
 - [ ] **Step 2:** Implement. **Step 3:** Run the crate's tests. Expected: PASS. Commit `feat: the whole prompt works in a session window`.

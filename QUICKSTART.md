@@ -483,6 +483,7 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
   // workspace is a named volume, never a host bind mount; `remote` drives a
   // second codemason server. `credentials` names encrypted-store secrets injected as
   // container env vars at spawn time (the value is never in this file).
+  // `kubernetes` runs the tools in a pod on a cluster; see "Execution backends".
   "execution_backend": "podman",
   "backends": [
     { "id": "sandbox", "name": "Podman sandbox", "kind": "podman",
@@ -1699,7 +1700,7 @@ Each sidebar row shows a pull-request icon with the
 session's request count (`0` when it has none), drawn purple once its newest
 request is merged and red while that request cannot land (its CI failed, or it
 conflicts with its target branch), and an icon for the backend it runs on
-(local computer, Docker, Podman or remote); hover the row for its age, branch
+(local computer, Docker, Podman, Kubernetes or remote); hover the row for its age, branch
 and the pull/merge requests from that branch, which the card lists as Material
 list items - the state in a round container and again as a small badge beside
 the repository and number, an error badge naming why a request cannot land,
@@ -1885,8 +1886,8 @@ calls back as ACP `session/update` notifications.
 
 A pluggable execution backend selects **where** a session's tools run. The
 default is `local` (the host, exactly as before); `docker`/`podman` run them
-inside a per-session container, and `remote` drives a second codemason server over
-REST+SSE and mirrors its events locally.
+inside a per-session container, `kubernetes` runs them in a pod on a cluster, and
+`remote` drives a second codemason server over REST+SSE and mirrors its events locally.
 
 ```
 /backend            # open the switcher: active backend + each backend's health
@@ -1900,6 +1901,36 @@ gated by the full 7-layer host validator, and a provisioning failure fails the
 turn instead of falling back to the host. Configure backends under the
 `execution_backend` / `backends` keys (see the example `codemason.json` above).
 `cdmn config` prints the resolved registry.
+
+#### Kubernetes
+
+Each session gets its own pod and volume in a namespace you name. Only the tools run
+there; the agent and your model keys stay on your computer.
+
+```jsonc
+"backends": [
+  { "id": "dev-cluster", "kind": "kubernetes",
+    "image": "docker.io/library/debian:stable",
+    "kubernetes": { "context": "dev", "namespace": "codemason" } }
+]
+```
+
+```
+/backend dev-cluster          # run the tools on the cluster
+/sandboxes                    # list, stop and delete the sandboxes
+/sandboxes cleanup            # preview: delete those of archived and deleted sessions, with files
+```
+
+- The workspace starts **empty**. Clone your project in the session, and push or copy
+  out what you want to keep.
+- An idle container ends after 60 minutes and its workspace is kept. Archiving a
+  session removes the container only. **Deleting a session also deletes its files,
+  7 days later** (`keep_workspace_days`).
+- Anyone who can read secrets, start pods or run commands in pods of the namespace can
+  read the credentials you put there. The last two also reach the workspace files.
+
+The permissions your account needs, every setting and the known limits are in section 6
+of [`docs/howtos/sandbox-backends.md`](docs/howtos/sandbox-backends.md).
 
 ### LLM security analyzer (`/security`)
 
@@ -3153,7 +3184,7 @@ Good to know:
 - The app applies a config change by itself. Restart `cdmn serve` after changing a
   job, or it may keep running the old version.
 - A one-time job (`at ...`) runs once. To run it again, change its schedule text.
-- `backend` is a kind (`local`, `docker`, `podman`, `remote`) or the `id` of an entry
+- `backend` is a kind (`local`, `docker`, `podman`, `remote`, `kubernetes`) or the `id` of an entry
   in `backends`. Any other value fails the run before a tool runs; it never moves to
   the host. The run history gives the reason.
 

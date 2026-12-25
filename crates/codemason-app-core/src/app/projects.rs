@@ -38,7 +38,7 @@ this directory and register it |\n\
 | `/project model clear` | Remove the base model |\n\
 | `/project describe <text>` | Set the description shown after the name in the sidebar \
 (`clear` removes it) |\n\
-| `/project backend <local\\|podman\\|docker\\|remote\\|id>` | Set the execution backend new \
+| `/project backend <local\\|podman\\|docker\\|remote\\|kubernetes\\|id>` | Set the execution backend new \
 sessions in the project use, by kind or by the id of a `backends` entry (`global` uses the \
 global one; existing sessions keep theirs) |\n\
 | `/project refresh` | Re-read the remote and refresh pull/merge request counts |\n\
@@ -724,7 +724,7 @@ impl App {
         }
     }
 
-    /// `/project backend [--project <id>] [<local|podman|docker|remote|id> |
+    /// `/project backend [--project <id>] [<local|podman|docker|remote|kubernetes|id> |
     /// global]`: the execution backend sessions created in the project from
     /// now on use. Existing sessions keep theirs.
     fn project_backend(&self, project: &Project, kind: &str) -> Result<String, String> {
@@ -766,8 +766,8 @@ impl App {
                     .find(|choice| choice.value.eq_ignore_ascii_case(label))
                     .ok_or_else(|| {
                         format!(
-                            "unknown backend `{label}`: local, podman, docker, remote, the id \
-                             of a `backends` entry, or global"
+                            "unknown backend `{label}`: local, podman, docker, remote, \
+                             kubernetes, the id of a `backends` entry, or global"
                         )
                     })?;
                 if let Some(why) = choice.unavailable {
@@ -798,6 +798,7 @@ impl App {
             ExecutionBackendKind::Podman,
             ExecutionBackendKind::Docker,
             ExecutionBackendKind::Remote,
+            ExecutionBackendKind::Kubernetes,
         ]
         .into_iter()
         .flat_map(|kind| {

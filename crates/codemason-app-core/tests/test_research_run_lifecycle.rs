@@ -791,6 +791,9 @@ async fn test_update_with_type_track_turns_only_a_finished_report() {
         ),
     ] {
         let text = item_of(kind, status);
+        // In a later clock tick than the text before. An item is read again only when
+        // its file time changed, and the clock of Windows ticks about every 16 ms.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         std::fs::write(&report, &text).expect("write");
         app.execute_slash_command(&format!("/research update cars {line}"))
             .await;

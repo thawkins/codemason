@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_storage::storage::{SessionKind, SessionSearchParams, Storage};
+use codemason_storage::storage::{SessionKind, SessionPresence, SessionSearchParams, Storage};
 use codemason_types::message::Message;
 
 /// A fresh, empty fixture directory unique to `name`.
@@ -216,4 +216,56 @@ fn test_session_delete_fork_migrates_a_v5_database() {
         )
         .expect("version");
     assert_eq!(version, codemason_storage::SCHEMA_VERSION.to_string());
+}
+
+/// Whether a session's files on another system may be deleted hangs on this
+/// answer, so "not there" and "could not look" must differ (spec `k8sspec` 7.7).
+#[test]
+fn the_presence_of_sessions_is_told_from_a_failure() {
+    let dir = fixture_dir("presence");
+    let storage = Storage::open(&dir.join("codemason.db")).expect("storage");
+    storage.create_session("open", "/tmp/p").expect("create");
+    storage.create_session("filed", "/tmp/p").expect("create");
+    storage.archive_session("filed").expect("archive");
+    storage.create_session("gone", "/tmp/p").expect("create");
+    storage.delete_session("gone").expect("delete");
+
+    let odd = "it's \"odd\", [\u{e9}]";
+    let ids = ["open", "filed", "gone", "never", "", odd].map(str::to_string);
+    let found = storage.session_presence(&ids).expect("presence");
+    let expected = [
+        SessionPresence::Open,
+        SessionPresence::Archived,
+        SessionPresence::Deleted,
+        SessionPresence::Unknown,
+        SessionPresence::Unknown,
+        SessionPresence::Unknown,
+    ];
+    assert_eq!(found.len(), ids.len(), "every id has an answer");
+    for (id, presence) in ids.iter().zip(expected) {
+        assert_eq!(found[id], presence, "{id}");
+    }
+    let many: Vec<String> = (0..50_000).map(|n| format!("s{n}")).collect();
+    assert_eq!(storage.session_presence(&many).expect("many").len(), 50_000);
+    assert!(storage.session_presence(&[]).expect("none").is_empty());
+
+    for table in ["deleted_sessions", "sessions"] {
+        let rename = |from: &str, to: &str| {
+            let conn = storage.conn_lock_for_test().expect("lock");
+            conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+                .expect("rename");
+        };
+        rename(table, "unreadable");
+        assert!(storage.session_presence(&ids).is_err(), "{table}");
+        rename("unreadable", table);
+    }
+}
+
+/// A turn stores its message before it runs a tool, so a session is stored
+/// before anything is made for it on another system.
+#[test]
+fn a_message_needs_its_session() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let message = Message::user_text("nobody", "hi");
+    assert!(storage.create_message(&message).is_err());
 }

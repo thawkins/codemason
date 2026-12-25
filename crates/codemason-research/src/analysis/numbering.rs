@@ -43,6 +43,9 @@ const NO_DEPENDENCIES: &str = "No direct dependencies.";
 
 /// The new number of every finding of a list, by its old one.
 #[derive(Debug, Clone)]
+// reason: crate-internal by design; `pub` here trips the CI dead-code gate
+// (-D unreachable_pub), so keep pub(crate) and silence the opposing lint.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) struct FindingNumbers {
     /// The old index of each finding kept, in the new order.
     order: Vec<usize>,

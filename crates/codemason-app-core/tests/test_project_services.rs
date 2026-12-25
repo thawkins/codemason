@@ -253,6 +253,7 @@ async fn test_project_services_project_mcp_opens_lists_and_releases() {
             config: std::sync::Arc::new(config),
             file_mtimes: Vec::new(),
             env_overrides_present: false,
+            load_error: None,
         });
 
     app.switch_to_session(&b).expect("focus B");

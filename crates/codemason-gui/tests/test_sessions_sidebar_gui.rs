@@ -747,6 +747,17 @@ fn test_sessions_sidebar_backend_names() {
     assert_eq!(backend_name(ExecutionBackendKind::Remote), "Remote system");
 }
 
+#[test]
+fn kubernetes_backend_has_its_name() {
+    use codemason_config::ExecutionBackendKind;
+    use codemason_gui::panels::sessions::backend_name;
+
+    assert_eq!(
+        backend_name(ExecutionBackendKind::Kubernetes),
+        "Kubernetes cluster"
+    );
+}
+
 #[tokio::test]
 async fn test_sessions_sidebar_session_details_name_backend_and_requests() {
     use codemason_config::ExecutionBackendKind;

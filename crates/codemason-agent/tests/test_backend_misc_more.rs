@@ -126,6 +126,7 @@ fn descriptor(kind: &str, image: Option<&str>) -> BackendConfig {
         url: None,
         api_key: None,
         credentials: Vec::new(),
+        kubernetes: None,
     }
 }
 

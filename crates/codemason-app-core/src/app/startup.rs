@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use codemason_agent::StartupTimings;
+use codemason_agent::backend::hosted::janitor::SandboxJanitor;
 use codemason_llm::providers::openrouter::OpenRouterProvider;
 use codemason_llm::providers::router::RouterProvider;
 
@@ -346,6 +347,11 @@ impl super::App {
         ));
 
         self.job_engine_handle = Some(self.job_engine.start());
+        let processor = Arc::clone(&self.session_processor);
+        self.sandbox_janitor = Some(SandboxJanitor::start(
+            move || processor.load_config_in_force(),
+            Arc::clone(&self.storage),
+        ));
 
         // Warm the marketplace index cache so the store browsers open instantly.
         self.prefetch_store_indexes();

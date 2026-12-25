@@ -990,6 +990,8 @@ mod test_pr_review_prompt;
 #[path = "test_pr_review_reviewer.rs"]
 mod test_pr_review_reviewer;
 
+#[path = "test_kubernetes_kind.rs"]
+mod test_kubernetes_kind;
 #[path = "test_plugin_host.rs"]
 mod test_plugin_host;
 #[path = "test_pr_review_worktree.rs"]
@@ -1012,3 +1014,22 @@ mod test_workflow_render;
 mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;
+
+#[path = "test_kubernetes_api.rs"]
+mod test_kubernetes_api;
+#[path = "test_kubernetes_backend.rs"]
+mod test_kubernetes_backend;
+#[path = "test_kubernetes_live.rs"]
+mod test_kubernetes_live;
+#[path = "test_kubernetes_manifest.rs"]
+mod test_kubernetes_manifest;
+#[path = "test_sandbox_cleanup.rs"]
+mod test_sandbox_cleanup;
+#[path = "test_sandbox_cleanup_limits.rs"]
+mod test_sandbox_cleanup_limits;
+#[path = "test_sandbox_dispatch.rs"]
+mod test_sandbox_dispatch;
+#[path = "test_sandbox_lease.rs"]
+mod test_sandbox_lease;
+#[path = "test_sandbox_timeout.rs"]
+mod test_sandbox_timeout;

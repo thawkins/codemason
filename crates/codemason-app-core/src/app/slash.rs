@@ -1038,7 +1038,16 @@ impl App {
                 "reject", "cancel", "resume", "help",
             ],
             "skill" => &["list", "help"],
-            "backend" => &["show", "local", "docker", "podman", "remote", "help"],
+            "backend" => &[
+                "show",
+                "local",
+                "docker",
+                "podman",
+                "remote",
+                "kubernetes",
+                "help",
+            ],
+            "sandboxes" => &["list", "stop", "delete", "cleanup", "help"],
             "automation" => &["list", "runs", "run", "help"],
             // FR-033: the one `/tools` table `commands_info` publishes, the
             // parameter hint and the handler all read. A hand-written copy here
@@ -1328,16 +1337,17 @@ impl App {
                      invocations run (spec `openhands` FR-001). `local` runs tools on \
                      the host as before; `docker`/`podman` run them inside a sandbox \
                      container; `remote` drives a second codemason server over its REST+SSE \
-                     API.\n\n\
+                     API; `kubernetes` runs them in a pod on a cluster.\n\n\
                      | Subcommand | Description |\n\
                      |---|---|\n\
                      | `/backend` | Open the switcher panel (active backend + health of every registered backend) |\n\
                      | `/backend show` | Alias of `/backend` |\n\
-                     | `/backend <kind>` | Switch to a backend kind: `local`, `docker`, `podman`, `remote` |\n\
+                     | `/backend <kind>` | Switch to a backend kind: `local`, `docker`, `podman`, `remote`, `kubernetes` |\n\
                      | `/backend <id>` | Switch to a backend by its registered id |\n\
                      | `/backend help` | Show this help |\n\n\
                      Panel keys: `Up`/`Down` move the cursor, `Enter` switches to the \
-                     highlighted backend, `Esc` closes. A backend whose health is not \
+                     highlighted backend, `S` opens the Sandboxes dialog, `Esc` closes. \
+                     A backend whose health is not \
                      `ok` cannot be selected. The switch persists to `codemason.json` and \
                      applies to the next turn.",
                 );
@@ -3559,6 +3569,7 @@ impl App {
             "db" => self.handle_db_command(args),
             "stats" => self.handle_stats_command(args),
             "backend" => self.handle_backend_command(args),
+            "sandboxes" => self.handle_sandboxes_command(args),
             "automation" => self.handle_automation_command(args).await,
             "about" => self.slash_about(),
             "agent" => {

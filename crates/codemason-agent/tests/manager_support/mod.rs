@@ -53,6 +53,7 @@ pub fn stub_processor(event_bus: Arc<EventBus>) -> Arc<SessionProcessor> {
                 config: Arc::new(config),
                 file_mtimes: Vec::new(),
                 env_overrides_present: false,
+                load_error: None,
             },
         )),
         extraction_engine: std::sync::OnceLock::new(),

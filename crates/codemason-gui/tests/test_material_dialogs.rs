@@ -56,6 +56,7 @@ use codemason_gui::dialogs::properties::properties_title;
 use codemason_gui::dialogs::provider::SELECT_PROVIDER_TITLE;
 use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::dialogs::router::ROUTER_TITLE;
+use codemason_gui::dialogs::sandboxes::SANDBOXES_TITLE;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::dialogs::stores::{CONNECTORS_TITLE, PLUGIN_STORE_TITLE};
@@ -118,6 +119,7 @@ fn case(dialog: ActiveDialog) -> Case {
         ActiveDialog::PluginStore => row(Surface::Dialog, open_plugin_store),
         ActiveDialog::ConnectorStore => row(Surface::Dialog, open_connector_store),
         ActiveDialog::BackendPanel => row(Surface::Dialog, open_backend_panel),
+        ActiveDialog::Sandboxes => row(Surface::Dialog, open_sandboxes),
         ActiveDialog::ContextMenu => row(Surface::MenuPopup, open_context_menu),
         ActiveDialog::Shortcuts => row(Surface::Dialog, open_shortcuts),
         ActiveDialog::Provider => row(Surface::Dialog, open_provider),
@@ -164,6 +166,7 @@ const VARIANTS: &[ActiveDialog] = &[
     ActiveDialog::PluginStore,
     ActiveDialog::ConnectorStore,
     ActiveDialog::BackendPanel,
+    ActiveDialog::Sandboxes,
     ActiveDialog::ContextMenu,
     ActiveDialog::Shortcuts,
     ActiveDialog::Provider,
@@ -343,6 +346,12 @@ fn open_backend_panel(app: &mut App) -> String {
         warning: None,
     });
     backend_title("local")
+}
+
+/// The Sandboxes panel.
+fn open_sandboxes(app: &mut App) -> String {
+    app.open_sandbox_panel();
+    SANDBOXES_TITLE.to_string()
 }
 
 /// The right-click Cut/Copy/Paste menu on a prompt selection.

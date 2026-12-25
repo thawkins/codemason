@@ -543,6 +543,7 @@ fn only_some_dialogs_leave_the_panel_windows_alone() {
     assert!(!blocks(|_| ()));
     assert!(blocks(|app| app.show_shortcuts = true));
     assert!(blocks(|app| app.quit_confirm_open = true));
+    assert!(blocks(App::open_sandbox_panel));
     // The queue pane draws these two.
     assert!(blocks(|app| app.queue_menu_open = true));
     assert!(blocks(|app| app.queue_show_open = true));
@@ -663,13 +664,26 @@ fn describe(app: &mut App, text: &str) {
     assert!(app.change_workflow(|document| document.edit(&edit, None)));
 }
 
-/// Starts `work` on the workflow in its window, goes to another program before it
-/// is done, and expects the question that it ends with in the main window.
+/// Does `work` on the workflow in its window while the person is in another
+/// program, and expects the question that it ends with in the main window.
 fn ask_after_work(work: fn(&mut App), is_wanted: fn(&Question) -> bool) {
+    ask_after_work_with_focus(false, work, is_wanted);
+}
+
+/// As [`ask_after_work`]; with `has_focus` the person is still in the window when
+/// the work starts, and leaves it before the next frame.
+fn ask_after_work_with_focus(
+    has_focus: bool,
+    work: fn(&mut App),
+    is_wanted: fn(&Question) -> bool,
+) {
     let id = viewport_id(PaneId::Workflow);
     let mut rig = rig();
     rig.open_flow();
     rig.tear_off(PaneId::Workflow);
+    // A window that has lost the focus says so with its next frame. The work may
+    // be done before that, so it starts after it.
+    rig.windows.set_focused(id, has_focus);
     rig.steps(10);
     // What is done is adopted in a later frame.
     rig.act(work);
@@ -707,7 +721,9 @@ fn a_question_that_is_there_at_once_raises_the_main_window_once() {
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    ask_after_work(run, |question| matches!(question, Question::Start { .. }));
+    ask_after_work_with_focus(true, run, |question| {
+        matches!(question, Question::Start { .. })
+    });
 }
 
 #[test]

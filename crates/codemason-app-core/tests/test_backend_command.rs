@@ -323,6 +323,7 @@ async fn backend_help_renders_usage_and_changes_no_state() {
         "podman",
         "docker",
         "help",
+        "`S` opens the Sandboxes dialog",
     ] {
         assert!(text.contains(needle), "help must mention {needle}: {text}");
     }
@@ -706,6 +707,170 @@ fn a_session_below_a_sandboxed_job_keeps_the_backend_of_the_job() {
     let text = last_text(&app);
     assert!(text.contains("`sandbox`"), "{text}");
     assert_eq!(active_ids(&app), ["sandbox"]);
+}
+
+/// Every place that offers a backend accepts a configured cluster and says why an
+/// incomplete one cannot be used (spec `k8sspec` section 7.9).
+#[tokio::test]
+async fn a_kubernetes_entry_can_be_chosen_wherever_a_backend_is() {
+    let (_guard, _env, temp) = enter_project("{}");
+    // The machine's own proxy would make every cluster unavailable.
+    let _proxy = ProxyGuard::cleared();
+    let kubeconfig = temp.path().join("kubeconfig");
+    std::fs::write(
+        &kubeconfig,
+        "apiVersion: v1\nkind: Config\n\
+         clusters: [{name: dev, cluster: {server: 'https://127.0.0.1:9'}}]\n\
+         contexts: [{name: dev, context: {cluster: dev, user: dev}}]\n\
+         users: [{name: dev, user: {}}]\n",
+    )
+    .expect("write kubeconfig");
+    let write_config = |namespace: &str| {
+        let config = serde_json::json!({ "backends": [{
+            "id": "dev-cluster", "kind": "kubernetes", "image": "alpine",
+            "kubernetes": {"context": "dev", "namespace": namespace, "kubeconfig": kubeconfig},
+        }]});
+        std::fs::write(".config/codemason/codemason.json", config.to_string()).expect("write");
+    };
+    let mut app = support::make_app();
+    app.cwd_path = temp.path().to_path_buf();
+    app.cwd = temp.path().display().to_string();
+    app.sidebar.visible = true;
+    write_config("");
+    app.execute_slash_command("/session list").await;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);
+    let project = app.sidebar.groups[0].project_id.clone();
+    let properties = |app: &mut App| {
+        codemason_app_core::project_properties::open(app, &project).expect("properties");
+        let dialog = app.sidebar.properties.take().expect("open");
+        dialog
+            .backends
+            .into_iter()
+            .find(|choice| choice.value.as_deref() == Some("kubernetes"))
+            .expect("listed")
+    };
+
+    app.execute_slash_command("/backend kubernetes").await;
+    assert_eq!(app.session.active_backend, "local");
+    assert!(
+        last_text(&app).contains("no `namespace` set"),
+        "{}",
+        last_text(&app)
+    );
+    let choice = properties(&mut app);
+    assert!(!choice.enabled);
+    assert!(
+        choice.label.contains("no `namespace` set"),
+        "{}",
+        choice.label
+    );
+    let set = format!("/project backend --project {project} kubernetes");
+    app.execute_slash_command(&set).await;
+    let stored = |app: &App| {
+        let row = app
+            .storage
+            .get_project(&project)
+            .expect("get")
+            .expect("row");
+        row.execution_backend
+    };
+    assert_eq!(stored(&app), None);
+
+    write_config("sandboxes");
+    let choice = properties(&mut app);
+    assert!(choice.enabled, "{}", choice.label);
+    app.execute_slash_command("/backend kubernetes").await;
+    // The status bar shows this value.
+    assert_eq!(
+        app.session.active_backend,
+        "kubernetes",
+        "{}",
+        last_text(&app)
+    );
+    assert_eq!(saved_config()["execution_backend"], "kubernetes");
+    app.open_backend_panel();
+    assert_eq!(active_ids(&app), ["dev-cluster"]);
+    app.close_backend_panel();
+    app.execute_slash_command(&set).await;
+    assert_eq!(stored(&app).as_deref(), Some("kubernetes"));
+
+    app.execute_slash_command("/backend help").await;
+    let help = last_text(&app);
+    assert!(help.contains("`kubernetes`"), "{help}");
+    assert!(!help.contains("not available yet"), "{help}");
+}
+
+/// With two clusters a project names the one it uses by its id, and its sessions
+/// run there and not on the first of them.
+#[tokio::test]
+async fn a_project_uses_the_cluster_it_names() {
+    let (_guard, _env, temp) = enter_project("{}");
+    let _proxy = ProxyGuard::cleared();
+    let kubeconfig = temp.path().join("kubeconfig");
+    std::fs::write(
+        &kubeconfig,
+        "apiVersion: v1\nkind: Config\n\
+         clusters: [{name: dev, cluster: {server: 'https://127.0.0.1:9'}}]\n\
+         contexts: [{name: dev, context: {cluster: dev, user: dev}}]\n\
+         users: [{name: dev, user: {}}]\n",
+    )
+    .expect("write kubeconfig");
+    let entry = |id: &str| {
+        serde_json::json!({
+            "id": id, "kind": "kubernetes", "image": "alpine",
+            "kubernetes": {"context": "dev", "namespace": id, "kubeconfig": kubeconfig},
+        })
+    };
+    let config = serde_json::json!({ "backends": [entry("first"), entry("second")] });
+    std::fs::write(".config/codemason/codemason.json", config.to_string()).expect("write");
+    let mut app = support::make_app();
+    app.cwd_path = temp.path().to_path_buf();
+    app.cwd = temp.path().display().to_string();
+    app.sidebar.visible = true;
+    app.execute_slash_command("/session list").await;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);
+    let project = app.sidebar.groups[0].project_id.clone();
+
+    let set = format!("/project backend --project {project} second");
+    app.execute_slash_command(&set).await;
+    app.execute_slash_command("/session new").await;
+
+    let session = app.session.session_id.clone().expect("a session");
+    assert_eq!(
+        app.storage.session_backend(&session).expect("read"),
+        Some("second".to_string()),
+        "{}",
+        last_text(&app)
+    );
+    app.open_backend_panel();
+    assert_eq!(active_ids(&app), ["second"]);
+}
+
+/// Removes the proxy variables until dropped. Create it while `test_lock` is
+/// held.
+struct ProxyGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl ProxyGuard {
+    fn cleared() -> Self {
+        let names = ["HTTPS_PROXY", "https_proxy"];
+        let saved = names.map(|name| (name, std::env::var_os(name))).to_vec();
+        for name in names {
+            // env-isolation: the caller holds the binary-wide lock.
+            unsafe { std::env::remove_var(name) };
+        }
+        Self(saved)
+    }
+}
+
+impl Drop for ProxyGuard {
+    fn drop(&mut self) {
+        for (name, value) in &self.0 {
+            if let Some(value) = value {
+                // env-isolation: the caller holds the binary-wide lock.
+                unsafe { std::env::set_var(name, value) };
+            }
+        }
+    }
 }
 
 #[test]

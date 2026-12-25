@@ -98,7 +98,18 @@ const PROJECT_SUBS: &[&str] = &[
     "show", "list", "add", "rename", "model", "refresh", "prune", "remove", "help",
 ];
 const HELP_ONLY: &[&str] = &["help"];
-const BACKEND_SUBS: &[&str] = &["show", "local", "docker", "podman", "remote", "help"];
+const BACKEND_SUBS: &[&str] = &[
+    "show",
+    "local",
+    "docker",
+    "podman",
+    "remote",
+    "kubernetes",
+    "help",
+];
+const SANDBOXES_SUBS: &[&str] = &["list", "stop", "delete", "cleanup", "help"];
+/// `--yes` does what `delete` and `cleanup` only describe without it.
+const SANDBOXES_FLAGS: &[&str] = &["--yes"];
 const AUTOMATION_SUBS: &[&str] = &["list", "runs", "run", "help"];
 const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];
@@ -231,6 +242,12 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         description: "Execution backend: /backend [<kind>] | open the switcher, or switch to a kind",
         subcommands: BACKEND_SUBS,
         flags: EMPTY,
+    },
+    CommandCatalogEntry {
+        trigger: "sandboxes",
+        description: "Sandboxes on other systems: /sandboxes | list | stop <session> | delete <session> [--yes] | cleanup [--yes] | help",
+        subcommands: SANDBOXES_SUBS,
+        flags: SANDBOXES_FLAGS,
     },
     CommandCatalogEntry {
         trigger: "automation",

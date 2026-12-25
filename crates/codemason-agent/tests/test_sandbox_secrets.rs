@@ -166,6 +166,7 @@ fn container_descriptor(image: Option<&str>, credentials: Vec<String>) -> Backen
         url: None,
         api_key: None,
         credentials,
+        kubernetes: None,
     }
 }
 

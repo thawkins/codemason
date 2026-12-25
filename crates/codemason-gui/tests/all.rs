@@ -309,6 +309,8 @@ mod test_research_widget;
 mod test_ribbon_overflow_gui;
 #[path = "test_runtime_context.rs"]
 mod test_runtime_context;
+#[path = "test_sandboxes_dialog.rs"]
+mod test_sandboxes_dialog;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
 #[path = "test_sessions_row_card.rs"]

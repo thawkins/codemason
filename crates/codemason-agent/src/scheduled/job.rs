@@ -81,7 +81,7 @@ pub(super) fn timer_folder(schedule: &CronSchedule, job: &Job) -> String {
 }
 
 /// `path` with a leading `~/` replaced by the home folder.
-fn expand_home(path: &Path) -> PathBuf {
+pub(crate) fn expand_home(path: &Path) -> PathBuf {
     match (
         path.strip_prefix("~"),
         codemason_config::user_dirs::home_dir(),

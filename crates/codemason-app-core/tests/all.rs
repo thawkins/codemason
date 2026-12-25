@@ -349,6 +349,8 @@ mod test_input_unicode;
 mod test_late_results;
 #[path = "test_layout_extra.rs"]
 mod test_layout_extra;
+#[path = "test_log_filter.rs"]
+mod test_log_filter;
 #[path = "test_loop_dialog.rs"]
 mod test_loop_dialog;
 #[path = "test_markdown.rs"]
@@ -863,6 +865,8 @@ mod test_model_picker_fallback_window;
 mod test_plugin_hosts;
 #[path = "test_quit_confirmation.rs"]
 mod test_quit_confirmation;
+#[path = "test_sandboxes_command.rs"]
+mod test_sandboxes_command;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
 #[path = "test_subagent_tooltip_model.rs"]

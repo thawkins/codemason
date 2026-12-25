@@ -71,6 +71,7 @@ pub fn processor(
             config: Arc::new(config),
             file_mtimes: Vec::new(),
             env_overrides_present: false,
+            load_error: None,
         })),
         team_context_cache: Arc::new(parking_lot::RwLock::new(HashMap::new())),
         tool_repeat_guard: Arc::new(parking_lot::Mutex::new(HashMap::new())),

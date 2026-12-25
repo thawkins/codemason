@@ -11,12 +11,12 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,171,586 (1,158,959 in `crates/` + 12,627 in root `src/`/`tests/`) |
-| Total Rust files | 2,819 (2,787 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,125 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,580 consolidated `tests/test_*.rs` files (1,566 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 125 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,191,081 (1,178,455 in `crates/` + 12,626 in root `src/`/`tests/`) |
+| Total Rust files | 2,853 (2,821 under `crates/` + 32 in root `src/`/`tests/`) |
+| Tests defined | 21,453 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,596 consolidated `tests/test_*.rs` files (1,582 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 125 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
-| Tests executed | 21,083 run and passed by `cargo nextest run --workspace` on 2026-12-25 (19 more skipped) |
+| Tests executed | 21,384 run and passed by `cargo nextest run --workspace` on 2026-12-25 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 16 (+1 in `vendor/html2text`) |
 | Tools registered | 159 in 22 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |

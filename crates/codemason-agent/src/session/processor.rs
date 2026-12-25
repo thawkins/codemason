@@ -324,11 +324,30 @@ pub fn result_is_appendable_for_test(
 /// The session's encrypted credential store is passed through so a container or
 /// remote sandbox resolves its credentials at spawn time (FR-010); the values are
 /// never read from the config.
+///
+/// The backend prepares itself before the call takes a tool permit, so a sandbox
+/// that needs minutes to start does not hold up the tools of other sessions. A
+/// failure to prepare is the result of the call.
 async fn dispatch_tool_leaf(
     tool: &std::sync::Arc<dyn crate::tool::Tool>,
     tool_input: Value,
     tool_ctx: &ToolContext,
 ) -> anyhow::Result<crate::tool::ToolOutput> {
+    // A tool can also run without a turn, as a step of a workflow does.
+    let _working = super::working::Working::begin(&tool_ctx.session_id);
+    let backend = backend_for_call(tool_ctx).await?;
+    // Kept for the shell-created request check below; only `Bash` needs it.
+    let command = (tool.name() == "Bash")
+        .then(|| tool_input["command"].as_str().map(str::to_string))
+        .flatten();
+    let call = crate::backend::BackendToolCall {
+        tool: tool.as_ref(),
+        input: tool_input,
+        ctx: tool_ctx,
+    };
+    // Starting a sandbox on another system can take minutes, and uses nothing
+    // of this computer that the permit protects.
+    backend.prepare(&call).await?;
     // The process-wide tool concurrency permit covers only the tool's
     // execution: never the security-analyzer request or the interactive
     // permission prompt, which can wait minutes for a human answer and
@@ -336,27 +355,7 @@ async fn dispatch_tool_leaf(
     let _permit = crate::resource::acquire_tool_permit()
         .await
         .map_err(|e| anyhow::anyhow!("tool permit acquisition failed: {e}"))?;
-    let backend = tool_ctx.config.as_ref().map_or_else(
-        || crate::backend::resolve_backend(codemason_config::ExecutionBackendKind::Local),
-        |config| {
-            crate::backend::resolve_backend_with_secrets(
-                config,
-                &tool_ctx.working_dir,
-                tool_ctx.storage.clone(),
-            )
-        },
-    );
-    // Kept for the shell-created request check below; only `Bash` needs it.
-    let command = (tool.name() == "Bash")
-        .then(|| tool_input["command"].as_str().map(str::to_string))
-        .flatten();
-    let output = backend
-        .execute_tool(crate::backend::BackendToolCall {
-            tool: tool.as_ref(),
-            input: tool_input,
-            ctx: tool_ctx,
-        })
-        .await;
+    let output = backend.execute_tool(call).await;
     // A pull/merge request opened with `gh pr create` / `glab mr create` is
     // bound to the session like one opened by `github_create_pr`. `Bash`
     // returns `Ok` for a nonzero exit too, so only a successful run counts.
@@ -370,6 +369,35 @@ async fn dispatch_tool_leaf(
         crate::tool::bind_shell_created_request(tool_ctx, command, &output.content);
     }
     output
+}
+
+/// The backend the call in `tool_ctx` runs on.
+///
+/// # Errors
+///
+/// Returns an error when resolving it panicked. The tool must not run then.
+async fn backend_for_call(
+    tool_ctx: &ToolContext,
+) -> anyhow::Result<Arc<dyn crate::backend::ExecutionBackend>> {
+    use codemason_config::ExecutionBackendKind;
+
+    let Some(config) = tool_ctx.config.clone() else {
+        return Ok(crate::backend::resolve_backend(ExecutionBackendKind::Local));
+    };
+    let storage = tool_ctx.storage.clone();
+    if config.effective_execution_backend() != ExecutionBackendKind::Kubernetes {
+        let dir = &tool_ctx.working_dir;
+        return Ok(crate::backend::resolve_backend_with_secrets(
+            &config, dir, storage,
+        ));
+    }
+    // This one reads the session database.
+    let dir = tool_ctx.working_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::backend::resolve_backend_with_secrets(&config, &dir, storage)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("the execution backend could not be resolved: {e}"))
 }
 
 /// B3: dispatches a validated tool call through the permission layer.
@@ -974,6 +1002,8 @@ pub struct CachedConfig {
     pub file_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     /// Whether env-var overrides were present when this entry was built.
     pub env_overrides_present: bool,
+    /// Why loading failed; [`Self::config`] is then only the user-global config.
+    pub load_error: Option<String>,
 }
 
 /// Serializes the loop-state map transitions.
@@ -2537,6 +2567,38 @@ impl SessionProcessor {
     /// Returns the config wrapped in `Arc` so it can be cloned cheaply into
     /// the per-turn `TurnClient` and per-tool-call [`ToolContext`]s.
     pub fn load_config_cached(&self) -> Arc<codemason_config::Config> {
+        self.read_config().0
+    }
+
+    /// [`Self::load_config_cached`] without its fallback: the config that is in
+    /// force, for a caller that must not act on another one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error while a config file cannot be loaded, and while the file
+    /// that `CODEMASON_CONFIG` names is missing.
+    pub fn load_config_in_force(&self) -> anyhow::Result<Arc<codemason_config::Config>> {
+        let (config, load_error) = self.read_config();
+        if let Some(error) = load_error {
+            anyhow::bail!(error);
+        }
+        // Loading skips a file that is not there, for example while it is being
+        // replaced.
+        if let Some(named) = std::env::var_os("CODEMASON_CONFIG")
+            && !named.to_string_lossy().trim().is_empty()
+            && !config.config_paths.contains(&PathBuf::from(&named))
+        {
+            anyhow::bail!(
+                "`{}`, which CODEMASON_CONFIG names, was not found",
+                PathBuf::from(named).display()
+            );
+        }
+        Ok(config)
+    }
+
+    /// The config from the cache or the disk, and why it is only the fallback if
+    /// it is.
+    fn read_config(&self) -> (Arc<codemason_config::Config>, Option<String>) {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
             || std::env::var_os("CODEMASON_CONFIG_CONTENT").is_some();
@@ -2553,20 +2615,20 @@ impl SessionProcessor {
                     std::fs::metadata(path).and_then(|m| m.modified()).ok() == *mtime
                 })
             {
-                return cached.config.clone();
+                return (Arc::clone(&cached.config), cached.load_error.clone());
             }
         }
         // Cache miss (or invalid): reload from disk. A broken project
         // codemason.json must not drop the user's global deny rules and hooks,
         // so the fallback is the user-global config alone rather than defaults.
-        let cfg = match codemason_config::Config::load() {
-            Ok(cfg) => cfg,
+        let (cfg, load_error) = match codemason_config::Config::load() {
+            Ok(cfg) => (cfg, None),
             Err(e) => {
                 tracing::warn!(
                     error = %e,
                     "config load failed; using user-global config only"
                 );
-                fallback_global_config()
+                (fallback_global_config(), Some(format!("{e:#}")))
             }
         };
         // Record every candidate config path, including the ones that did not
@@ -2599,8 +2661,9 @@ impl SessionProcessor {
             config: Arc::clone(&arc),
             file_mtimes,
             env_overrides_present,
+            load_error: load_error.clone(),
         });
-        arc
+        (arc, load_error)
     }
 
     /// The code index for the project that contains `working_dir`
@@ -3246,6 +3309,7 @@ impl SessionProcessor {
         let session_id_arc: std::sync::Arc<str> = std::sync::Arc::from(session_id);
         #[allow(clippy::needless_borrow)]
         let session_id: &str = &session_id_arc;
+        let _working = super::working::Working::begin(session_id);
 
         // 1. Store user message, then start the turn's activity-log run.
         let run_id = self.store_turn_user_message(session_id, &user_msg).await?;

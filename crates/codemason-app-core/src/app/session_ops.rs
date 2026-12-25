@@ -1932,6 +1932,8 @@ impl App {
             // overlay: every key routes to it, so no character may reach the
             // input buffer while it is open.
             || self.backend_panel.is_some()
+            // The Sandboxes panel is a dialog of its own.
+            || self.sandbox_panel.is_some()
     }
 
     /// Return the number of Unicode code points currently in the input buffer.

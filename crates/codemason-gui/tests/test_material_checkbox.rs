@@ -3,7 +3,10 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::checkbox::{HEIGHT, TWO_LINE_HEIGHT, checkbox, checkbox_row};
+use codemason_gui::material::DISABLED_CONTENT_OPACITY;
+use codemason_gui::material::checkbox::{
+    HEIGHT, TWO_LINE_HEIGHT, checkbox, checkbox_box, checkbox_row,
+};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
@@ -98,4 +101,79 @@ fn test_material_checkbox_grows_to_hold_a_wrapped_label() {
     harness.run();
     let response_rect = harness.get_by_label(label).rect();
     assert!(response_rect.height() > TWO_LINE_HEIGHT + 0.5, "{rect:?}");
+}
+
+#[test]
+fn test_material_checkbox_box_is_a_named_square_that_toggles() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder().build_ui_state(
+        move |ui, checked: &mut bool| {
+            if checkbox_box(ui, &palette, *checked, "Select this row").clicked() {
+                *checked = !*checked;
+            }
+            ui.add_enabled_ui(false, |ui| {
+                checkbox_box(ui, &palette, false, "Not this one");
+            });
+        },
+        false,
+    );
+    let node = harness.get_by_label("Select this row");
+    assert_eq!(node.rect().size(), egui::Vec2::splat(HEIGHT));
+    let state = node.accesskit_node().toggled();
+    assert_eq!(state, Some(egui::accesskit::Toggled::False));
+    node.click();
+    harness.run();
+    assert!(*harness.state());
+    let state = harness.get_by_label("Select this row").accesskit_node();
+    assert_eq!(state.toggled(), Some(egui::accesskit::Toggled::True));
+    // Its name is not drawn, and a disabled one says so.
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Label, "Select this row")
+            .is_none()
+    );
+    let disabled = harness.get_by_label("Not this one").accesskit_node();
+    assert!(disabled.is_disabled());
+}
+
+/// A ticked box that cannot be changed must not look like one that can.
+#[test]
+fn test_material_checkbox_ticked_and_disabled_has_the_disabled_colour() {
+    use codemason_gui::palette::rgb;
+    let palette = support_material::palette();
+    let primary = rgb(palette.m3.primary);
+    let disabled = rgb(palette.m3.on_surface).gamma_multiply(DISABLED_CONTENT_OPACITY);
+    for enabled in [true, false] {
+        for alone in [true, false] {
+            let mut harness = support_material::builder().build_ui(move |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    if alone {
+                        checkbox_box(ui, &palette, true, "Tick");
+                    } else {
+                        checkbox(ui, &palette, true, "Tick");
+                    }
+                });
+            });
+            harness.run();
+            // egui fades everything in a disabled ui as well.
+            let fade = harness.ctx.global_style().visuals.disabled_alpha();
+            let (expected, wrong) = if enabled {
+                (primary, disabled)
+            } else {
+                (disabled.gamma_multiply(fade), primary.gamma_multiply(fade))
+            };
+            let fills: Vec<_> = harness
+                .output()
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect) => Some(rect.fill),
+                    _ => None,
+                })
+                .collect();
+            let why = format!("enabled {enabled}, alone {alone}: {fills:?}");
+            assert!(fills.contains(&expected), "{why}");
+            assert!(!fills.contains(&wrong), "{why}");
+        }
+    }
 }

@@ -1100,6 +1100,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Execution backend: /backend [<kind>] | open the switcher, or switch to a kind",
     },
     SlashCommandDef {
+        trigger: "sandboxes",
+        description: "Sandboxes on other systems: /sandboxes | list | stop <session> | delete <session> [--yes] | cleanup [--yes] | help",
+    },
+    SlashCommandDef {
         trigger: "automation",
         description: "Automation service: /automation [list] | runs <id> | run <id> | help",
     },
@@ -4261,6 +4265,11 @@ pub struct App {
     /// (spec `openhands` FR-008). `None` when no panel is showing; while it is
     /// `Some` the panel swallows every keystroke and locks the input field.
     pub backend_panel: Option<BackendPanelState>,
+    /// The Sandboxes panel (`/sandboxes`), present while it is open. Boxed to
+    /// keep `App` small.
+    pub sandbox_panel: Option<Box<super::SandboxPanel>>,
+    /// The background work of that panel and of `/sandboxes`. Boxed as well.
+    pub sandbox_jobs: Box<super::SandboxJobs>,
     /// Whether the log panel is visible.
     pub show_log: bool,
     /// Whether the TASKS side panel is visible.
@@ -4456,6 +4465,8 @@ pub struct App {
     pub job_engine: Arc<codemason_agent::scheduled::JobEngine>,
     /// Keeps the engine's loop going from launch on; stopped on quit.
     pub job_engine_handle: Option<codemason_agent::scheduled::EngineHandle>,
+    /// Cleans up hosted sandboxes from launch on; ended on quit.
+    pub sandbox_janitor: Option<codemason_agent::backend::hosted::janitor::SandboxJanitor>,
     /// Active MCP discovery dialog, if any.
     pub mcp_discover: Option<McpDiscoverState>,
     /// Active `/plugins list` dialog, if any (spec `plugins` FR-009).

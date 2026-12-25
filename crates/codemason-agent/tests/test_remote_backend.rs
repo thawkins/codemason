@@ -108,6 +108,7 @@ fn descriptor(url: Option<&str>) -> BackendConfig {
         url: url.map(str::to_string),
         api_key: Some("test-key".to_string()),
         credentials: Vec::new(),
+        kubernetes: None,
     }
 }
 

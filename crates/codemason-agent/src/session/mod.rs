@@ -42,6 +42,7 @@ pub mod tool_input_error;
 pub mod tool_suggestion;
 pub mod turn_snapshot;
 pub mod verification;
+pub mod working;
 
 use crate::event::FinishReason;
 
@@ -61,6 +62,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
+use crate::backend::hosted::janitor::wake_janitor;
 use crate::event::{Event, EventBus};
 
 /// Global cache of in-memory [`SessionState`] values keyed by session id.
@@ -481,6 +483,9 @@ impl SessionManager {
         for deleted in &ids {
             self.remove_session_state(deleted);
         }
+        if !ids.is_empty() {
+            wake_janitor();
+        }
         Ok(ids)
     }
 
@@ -526,6 +531,7 @@ impl SessionManager {
     /// ```
     pub fn archive_session(&self, id: &str) -> anyhow::Result<()> {
         self.storage.archive_session(id)?;
+        wake_janitor();
         // R-3: Remove the session state cache entry so the global
         // `session_state_cache` static does not accumulate one entry per
         // session (including every sub-agent child session) for the process

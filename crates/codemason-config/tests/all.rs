@@ -197,6 +197,8 @@ mod test_websearch_config;
 /// Redirects the user-profile variables before any test runs.
 #[path = "../../../tests/common/profile_isolation.rs"]
 mod profile_isolation;
+#[path = "test_kubernetes_config.rs"]
+mod test_kubernetes_config;
 #[path = "test_vcs_review_config.rs"]
 mod test_vcs_review_config;
 #[path = "test_vcs_review_persist.rs"]
