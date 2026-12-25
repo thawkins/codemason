@@ -16,6 +16,9 @@
 //! A site is a scheme, host and port. The rules looked for are those for
 //! [`PRODUCT_TOKEN`], or else for `*`.
 //!
+//! A user can turn the rules off for a run: [`SiteRules::ignored`] then requests
+//! no rule file. The address checks stay.
+//!
 //! A [`SiteVisit`] is the fetch of one page under these rules. While its
 //! [`SiteVisit::scope`] runs, [`send_page`](super::http::send_page) asks it
 //! before every request, redirects included, right after the address check. Code
@@ -169,6 +172,16 @@ impl RuleReader for WebRuleReader {
     }
 }
 
+/// Says of every site that it has no rule file, without asking it.
+struct NoRuleFiles;
+
+#[async_trait::async_trait]
+impl RuleReader for NoRuleFiles {
+    async fn read(&self, _url: &Url) -> RuleText {
+        RuleText::Missing
+    }
+}
+
 async fn fetch_rule_file(url: &Url) -> RuleText {
     let Ok(client) = super::http::shared_unredirected_client() else {
         return RuleText::Unreadable;
@@ -286,6 +299,13 @@ impl SiteRules {
     #[must_use]
     pub fn new() -> Self {
         Self::with_reader(Arc::new(WebRuleReader))
+    }
+
+    /// Rules for a run whose user turned them off: no rule file is requested, and
+    /// every page that has a public address may be read, without a wait.
+    #[must_use]
+    pub fn ignored() -> Self {
+        Self::with_reader(Arc::new(NoRuleFiles))
     }
 
     /// [`Self::new`] with `reader` in place of the web, for tests.

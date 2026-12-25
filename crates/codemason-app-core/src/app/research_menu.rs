@@ -583,6 +583,12 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         hint: "Emit source URLs as defanged plain text",
         kind: Kind::Switch,
     },
+    OptionSpec {
+        flag: "--ignore-site-rules",
+        label: "Ignore site rules",
+        hint: "Do not read or apply robots.txt and agents.txt",
+        kind: Kind::Switch,
+    },
 ];
 
 /// The [`OptionSpec`] whose flag is `flag`.
@@ -1051,6 +1057,7 @@ impl ResearchCreate {
             collection: Some(self.text("--collection").to_string()).filter(|c| !c.is_empty()),
             tags: self.lines("--tag"),
             url_cloak: self.is_on("--url-cloak"),
+            ignore_site_rules: self.is_on("--ignore-site-rules"),
             max_age: self.age()?,
             domain_filter: codemason_research::DomainFilter::new(
                 self.lines("--site"),

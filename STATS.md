@@ -11,12 +11,12 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,189,412 (1,176,794 in `crates/` + 12,618 in root `src/`/`tests/`) |
-| Total Rust files | 2,850 (2,818 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,437 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Total Rust lines | 1,190,052 (1,177,426 in `crates/` + 12,626 in root `src/`/`tests/`) |
+| Total Rust files | 2,851 (2,819 under `crates/` + 32 in root `src/`/`tests/`) |
+| Tests defined | 21,445 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
 | Test files | 1,595 consolidated `tests/test_*.rs` files (1,581 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 125 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
-| Tests executed | 21,374 run and passed by `cargo nextest run --workspace` on 2026-12-25 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
+| Tests executed | 21,384 run and passed by `cargo nextest run --workspace` on 2026-12-25 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 16 (+1 in `vendor/html2text`) |
 | Tools registered | 159 in 22 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |

@@ -1854,6 +1854,26 @@ impl App {
         Ok(())
     }
 
+    /// Opens the folder `dir` in the system's file manager. A failure is shown
+    /// on the status line.
+    ///
+    /// egui's own `open_url` does not do for a folder: on Linux it starts the
+    /// default web browser, whatever the address is.
+    ///
+    /// # Arguments
+    ///
+    /// * `dir` - the folder to open.
+    pub fn open_folder(&mut self, dir: &std::path::Path) {
+        let opened = if dir.is_dir() {
+            self.open_directory_in(dir, crate::open_in::OpenTarget::FileManager)
+        } else {
+            Err("it does not exist".to_string())
+        };
+        if let Err(e) = opened {
+            self.status = format!("Could not open the folder {}: {e}", dir.display());
+        }
+    }
+
     /// Opens the pull/merge request session `id` is bound to in the browser
     /// (SESSIONMENU T4.4).
     ///

@@ -2498,6 +2498,53 @@ fn test_research_card_schedule_opens_the_schedule_form() {
     assert_eq!(row.expect("a schedule").schedule_raw, "every 7d");
 }
 
+/// Press `button` and check that it starts the file manager on `folder`. What
+/// egui's own `open_url` starts is a web browser, which shows no folder.
+fn assert_opens_folder(
+    harness: &mut Harness<'static, Shell>,
+    button: &str,
+    folder: &std::path::Path,
+) {
+    use codemason_app_core::open_in::{LaunchEnv, OpenTarget, launch_spec};
+    harness.state_mut().app_mut().sidebar.launch_log = Some(Vec::new());
+    harness.get_by_label(button).click();
+    for _ in 0..3 {
+        harness.step();
+        let commands = &harness.output().platform_output.commands;
+        let opens_url = |c: &egui::OutputCommand| matches!(c, egui::OutputCommand::OpenUrl(_));
+        assert!(!commands.iter().any(opens_url), "{commands:?}");
+    }
+    let started = harness.state().app().sidebar.launch_log.clone();
+    let wanted = launch_spec(OpenTarget::FileManager, folder, &LaunchEnv::current());
+    assert_eq!(started, Some(vec![wanted.expect("a file manager")]));
+}
+
+/// The folder buttons of the list and the viewer, and a folder that is gone.
+#[test]
+fn test_every_open_folder_button_starts_the_file_manager() {
+    let scratch = Scratch::new("open-folder");
+    three_types(&scratch);
+    let research = scratch.dir.dir().join("research");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    open_menu(&mut harness, "a-report");
+    assert_opens_folder(&mut harness, "Open folder", &research.join("a-report"));
+
+    let (_, mut harness) = {
+        let (_, mut harness) = rig(scratch.dir.dir());
+        open_long_report(&scratch, &runtime, &mut harness, "a-view");
+        ((), harness)
+    };
+    let folder = research.join("a-view");
+    assert_opens_folder(&mut harness, "Open folder", &folder);
+
+    let app = harness.state_mut().app_mut();
+    app.sidebar.launch_log = Some(Vec::new());
+    app.open_folder(&research.join("gone"));
+    assert_eq!(app.sidebar.launch_log, Some(Vec::new()));
+    assert!(app.status.contains("it does not exist"), "{}", app.status);
+}
+
 /// The report and the folder are those of the run too, and a schedule, which
 /// runs in the window's project, is not made for an item that is elsewhere.
 #[test]
@@ -2516,17 +2563,7 @@ fn test_research_card_stays_in_the_folder_of_its_run() {
     let (runtime, mut harness) = rig(elsewhere.dir.dir());
     finished_tracker(&runtime, &mut harness, scratch.dir.dir());
 
-    harness.get_by_label(OPEN_FOLDER_LABEL).click();
-    let mut opened = Vec::new();
-    for _ in 0..3 {
-        harness.step();
-        let commands = &harness.output().platform_output.commands;
-        opened.extend(commands.iter().filter_map(|command| match command {
-            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
-            _ => None,
-        }));
-    }
-    assert_eq!(opened, [format!("file://{}", folder.display())]);
+    assert_opens_folder(&mut harness, OPEN_FOLDER_LABEL, &folder);
 
     harness.get_by_label(SCHEDULE_LABEL).click();
     harness.run_steps(3);

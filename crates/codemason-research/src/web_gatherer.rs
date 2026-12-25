@@ -981,6 +981,9 @@ pub struct PageRequest<'a> {
     /// The user named the page with `--from-url`, so `Content-Usage: ai-use=n`
     /// does not close it. Every other rule of the site does.
     pub user_named: bool,
+    /// The user turned the rules of sites off for this run: robots.txt and
+    /// agents.txt are neither fetched nor applied.
+    pub ignore_site_rules: bool,
     /// The page's place among those fetched at once: given back while the page
     /// waits for its site's `Crawl-delay`.
     pub slot: FetchSlot,
@@ -1008,7 +1011,7 @@ pub trait WebFetchTool: Send + Sync {
     ///
     /// The gatherer reads every page through this method. An implementation that
     /// requests pages from the web must check robots.txt and agents.txt before
-    /// each request, and give a [`FetchFailure`] of the kind
+    /// each request, unless [`PageRequest::ignore_site_rules`] is set, and give a [`FetchFailure`] of the kind
     /// [`FetchFailureKind::SiteRules`] for a page they close, or
     /// [`FetchFailureKind::SiteRulesUnreadable`] when it cannot read them. The default
     /// implementation, for tools that hold their pages themselves, only calls
@@ -1277,6 +1280,8 @@ pub struct WebGatherer {
     /// filtered out during gathering so only general web search results are
     /// captured. Defaults to `false`.
     disable_scholarly: bool,
+    /// See [`PageRequest::ignore_site_rules`].
+    ignore_site_rules: bool,
     /// Maximum number of retry attempts for a failed sub-query search
     /// (Milestone H-002). Retries use exponential backoff with a base delay of
     /// `Self::search_retry_base_delay_ms`. Defaults to
@@ -1372,6 +1377,7 @@ impl std::fmt::Debug for WebGatherer {
             .field("fetch_timeout_ms", &self.fetch_timeout.as_millis())
             .field("keep_low_relevance", &self.keep_low_relevance)
             .field("disable_scholarly", &self.disable_scholarly)
+            .field("ignore_site_rules", &self.ignore_site_rules)
             .field("age_window", &self.age_window)
             .field("domain_filter", &self.domain_filter)
             .field("search_max_retries", &self.search_max_retries)
@@ -1400,6 +1406,7 @@ impl WebGatherer {
             fetch_timeout: DEFAULT_FETCH_TIMEOUT,
             keep_low_relevance: false,
             disable_scholarly: false,
+            ignore_site_rules: false,
             search_max_retries: DEFAULT_SEARCH_MAX_RETRIES,
             search_retry_base_delay_ms: DEFAULT_SEARCH_RETRY_BASE_DELAY_MS,
             gather_log: None,
@@ -1654,6 +1661,16 @@ impl WebGatherer {
         self
     }
 
+    /// Read pages without the rules of their sites (`--ignore-site-rules`).
+    ///
+    /// # Arguments
+    /// * `ignore` - whether robots.txt and agents.txt are left unread.
+    #[must_use]
+    pub const fn with_site_rules_ignored(mut self, ignore: bool) -> Self {
+        self.ignore_site_rules = ignore;
+        self
+    }
+
     /// Reject web sources published longer ago than `span` (`--age`).
     ///
     /// When set, a page whose publication date is older than the span is
@@ -1858,6 +1875,7 @@ impl WebGatherer {
                 url,
                 max_bytes: MAX_SOURCE_BODY_BYTES,
                 user_named: self.is_named(url),
+                ignore_site_rules: self.ignore_site_rules,
                 slot: slot.clone(),
             };
             let page = slot.bounded(self.fetch_timeout, self.fetch.fetch_page(request));

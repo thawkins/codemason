@@ -13,6 +13,7 @@ use std::time::Instant;
 use futures::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 
+use super::same::unite;
 use super::understand::{DEFAULT_RANKING, described};
 use super::{Brief, name_key, names_in};
 use crate::recipe::depth_plan::{ComparePlan, MAX_ALTERNATIVES};
@@ -28,7 +29,7 @@ use crate::web_gatherer::WebGatherer;
 const PAGES_AT_ONCE: usize = 4;
 
 /// The most candidates the model picks from: the best backed ones.
-const LISTED_CANDIDATES: usize = 60;
+pub(super) const LISTED_CANDIDATES: usize = 60;
 
 /// An option that at least one page names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,7 +323,8 @@ async fn find_options(
             why_nothing(&e)
         ));
     }
-    let tally = tally(found);
+    let (tally, same) = unite(model, brief, tally(found)).await?;
+    notes.extend(same);
     let picks = if tally.is_empty() {
         Vec::new()
     } else {

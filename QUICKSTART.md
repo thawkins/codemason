@@ -2377,7 +2377,8 @@ it writes a newsletter with what was added, changed, removed or not confirmed.
   their list. `--no-review` skips that; the command line, HTTP and schedules never wait.
 - "Source support: 8/10" says how well independent sites back a finding, value or item.
 - A run keeps to `robots.txt` and `agents.txt`. A missing file restricts nothing; any
-  other failure to read one skips the site.
+  other failure to read one skips the site. `--ignore-site-rules`, or the checkbox in
+  **Research > Create**, turns this off for an item.
 - PDF, Markdown, Word (`.docx`) and PowerPoint (`.pptx`) files are read without an
   option (`--use-pdf` is no longer needed). Pages built by JavaScript need an installed
   Chrome, Chromium or Edge, and are skipped on Windows.

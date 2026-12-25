@@ -4664,6 +4664,14 @@ item's frontmatter records it as `type:`; an item without that line is a report.
 - **Site rules.** Every request for a page is checked against `robots.txt` and
   `agents.txt` of its site. Only a missing file (404, 410 or a web page in its
   place) restricts nothing. Any other failure to read one skips the site.
+  `--ignore-site-rules` (a checkbox in **Research > Create**, `ignore_site_rules`
+  over HTTP) neither requests nor applies these files; the address checks stay, and
+  the report notes it.
+- **One product, two names.** When names found for a comparison share a word that its
+  subject does not have, the model is asked once which of them are the same
+  alternative. Those are joined before the list is picked, with a note in the report.
+  Two alternatives that the user named are never joined, and without a usable answer
+  the list stays as found.
 - **Source formats.** Web pages, PDF, Markdown, plain text, Word (`.docx`) and
   PowerPoint (`.pptx`) are always read; `--use-pdf` is no longer needed. A page
   built by JavaScript is opened in an installed Chrome, Chromium or Edge, and is
