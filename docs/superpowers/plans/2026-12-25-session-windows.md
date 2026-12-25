@@ -83,6 +83,14 @@ The bench draws four `MessagesView`s, each with a session of 1,000 messages (tex
 - [ ] **Step 2:** Write the bench. Run `cargo bench -p codemason-gui --bench bench_session_windows`, output to `target/temp/`.
 - [ ] **Step 3:** Write the figure for one and for four windows into this file, below this step. **Over 16 ms for four: stop, and show the user the figures before Task 3.** Commit `bench: four transcripts at once`.
 
+Measured 2026-12-25, release build, 11th Gen Intel Core i7-1165G7 @ 2.80GHz, median time of one frame:
+
+| Windows of 1,000 messages | Per frame |
+| --- | --- |
+| 1, streaming | 0.46 ms |
+| 4, one streaming | 1.05 ms |
+| 4, nothing changing | 0.75 ms |
+
 ### Task 3: A late result goes to the session it was started for
 
 **Files:** Create `app/late_results.rs`, `crates/codemason-app-core/tests/test_late_results.rs`; modify the files in the table.

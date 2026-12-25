@@ -232,6 +232,8 @@ mod test_menu;
 mod test_mermaid_gui;
 #[path = "test_messages.rs"]
 mod test_messages;
+#[path = "test_messages_windows.rs"]
+mod test_messages_windows;
 #[path = "test_openai_account_dialog_gui.rs"]
 mod test_openai_account_dialog_gui;
 #[path = "test_overlays.rs"]

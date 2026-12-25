@@ -1596,6 +1596,7 @@ dependencies = [
  "craft-quit",
  "craft-ui",
  "craft-window",
+ "criterion",
  "ctor",
  "eframe",
  "egui",

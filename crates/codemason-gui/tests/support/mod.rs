@@ -19,6 +19,8 @@ use codemason_agent::{
 use codemason_app_core::app::App;
 
 #[allow(dead_code)]
+pub mod session_windows;
+#[allow(dead_code)]
 pub mod windows;
 
 /// Build an [`App`] backed by an in-memory database.
