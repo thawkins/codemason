@@ -1047,7 +1047,11 @@ async fn the_turn_after_a_branch_check_uses_the_folder_of_its_session() {
             assert!(Instant::now() < deadline, "{prompt}: the turn asks");
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
-        let names = |dir: &tempfile::TempDir| asked.contains(&*dir.path().to_string_lossy());
+        // The request is `Debug` text, which has each backslash of a path twice.
+        let names = |dir: &tempfile::TempDir| {
+            let path = format!("{:?}", dir.path().to_string_lossy());
+            asked.contains(path.trim_matches('"'))
+        };
         assert!(names(&in_a), "{prompt}: {asked}");
         assert!(!names(&in_b), "{prompt}: {asked}");
         assert_eq!(app.cwd_path, in_b.path(), "B is still selected");
