@@ -910,51 +910,38 @@ impl SessionProcessor {
             && let Some(ref spec_mgr) = self.spec_manager.get()
             && let Some(spec_id) = codemason_specs::spec::SpecId::new(active_spec_id)
         {
-            // P-24: check the SystemPromptCache for a pre-rendered spec
-            // section keyed by (spec_id, spec.modified_at). A cache hit
-            // skips the disk read and the re-render of the requirements +
-            // tasks sections on every turn.
-            let cache = self.system_prompt_cache();
+            // Rendered from disk every turn. SPEC.md's modification time cannot
+            // key a cache of it: the tasks come from PLAN.md, and the time has
+            // only one-second resolution.
             match spec_mgr.read_spec(&spec_id).await {
                 Ok(spec) => {
-                    if let Some(cached) = cache.get_spec_section(active_spec_id, spec.modified_at) {
-                        tail.push_str(&cached);
-                    } else {
-                        let mut spec_section = format!(
-                            "\n## Active Specification: {}\n\n\
-                             **Status:** {}\n\
-                             **Title:** {}\n\n\
-                             ### Requirements\n\n",
-                            spec.id,
-                            spec.status.as_str(),
-                            spec.title
-                        );
-                        for req in &spec.requirements {
-                            spec_section.push_str(&format!(
-                                "- `{}` ({:?}) - {}\n",
-                                req.id, req.template, req.text
-                            ));
-                        }
-                        spec_section.push_str("\n### Tasks\n\n");
-                        for task in &spec.tasks {
-                            spec_section.push_str(&format!(
-                                "- `{}` - {} ({})\n",
-                                task.id,
-                                task.title,
-                                task.status.as_str()
-                            ));
-                        }
-                        spec_section.push_str(
-                            "\nWhen implementing this spec, use the spec_task_update tool to mark tasks as completed.\n",
-                        );
-                        // P-24: cache the rendered section for subsequent turns.
-                        cache.store_spec_section(
-                            active_spec_id.clone(),
-                            spec.modified_at,
-                            spec_section.clone(),
-                        );
-                        tail.push_str(&spec_section);
+                    tail.push_str(&format!(
+                        "\n## Active Specification: {}\n\n\
+                         **Status:** {}\n\
+                         **Title:** {}\n\n\
+                         ### Requirements\n\n",
+                        spec.id,
+                        spec.status.as_str(),
+                        spec.title
+                    ));
+                    for req in &spec.requirements {
+                        tail.push_str(&format!(
+                            "- `{}` ({:?}) - {}\n",
+                            req.id, req.template, req.text
+                        ));
                     }
+                    tail.push_str("\n### Tasks\n\n");
+                    for task in &spec.tasks {
+                        tail.push_str(&format!(
+                            "- `{}` - {} ({})\n",
+                            task.id,
+                            task.title,
+                            task.status.as_str()
+                        ));
+                    }
+                    tail.push_str(
+                        "\nWhen implementing this spec, use the spec_task_update tool to mark tasks as completed.\n",
+                    );
                     tracing::info!(spec_id = %active_spec_id, "Injected active spec into system prompt");
                 }
                 Err(e) => {

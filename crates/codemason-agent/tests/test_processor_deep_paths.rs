@@ -793,6 +793,68 @@ async fn test_spec_task_not_completed_for_unrelated_write() -> Result<()> {
     Ok(())
 }
 
+/// An edit to PLAN.md alone reaches the next turn's prompt. SPEC.md keeps its
+/// modification time on such an edit, so a prompt section remembered by that
+/// time would go on listing the old task status.
+#[tokio::test]
+async fn test_active_spec_prompt_follows_a_plan_only_edit() -> Result<()> {
+    use codemason_specs::{SpecIo, SpecManager};
+
+    let (processor, working_dir, captured, _dir) = make_processor(
+        Arc::new(EventBus::new(4096)),
+        vec![ScriptedReply::Text("ok".into())],
+        true,
+        no_retry(),
+        128_000,
+        default_config(),
+    )?;
+
+    let specs_root = working_dir.join("specs");
+    std::fs::create_dir_all(&specs_root).expect("specs root");
+    let id = codemason_specs::spec::SpecId::new("testspec").expect("valid id");
+    let plan_md = "# Plan\n\n## Tasks\n\n\
+                   | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
+                   |----|-------|-------------|--------|----------|--------|--------------|\n\
+                   | T-001 | Do X | - | S | High | pending | - |\n";
+    SpecIo::create_spec_dir(&specs_root, &id, "# Test Spec\n", plan_md)
+        .await
+        .expect("create spec dir");
+    processor
+        .spec_manager
+        .set(Arc::new(SpecManager::new(&specs_root)))
+        .map_err(|_| anyhow::anyhow!("spec_manager already set"))?;
+    *processor.active_spec.write().await = Some("testspec".to_string());
+
+    let session = processor
+        .session_manager
+        .create_session(working_dir.clone())
+        .expect("session created");
+    let agent = make_agent();
+    processor
+        .process_message(&session.id, "one", &agent, Arc::new(AtomicBool::new(false)))
+        .await?;
+
+    std::fs::write(
+        specs_root.join("testspec").join("PLAN.md"),
+        plan_md.replace("pending", "completed"),
+    )
+    .expect("edit plan");
+    processor
+        .process_message(&session.id, "two", &agent, Arc::new(AtomicBool::new(false)))
+        .await?;
+
+    let requests = captured.lock().expect("captured requests lock");
+    let prompts: Vec<String> = requests.iter().map(|r| format!("{r:?}")).collect();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("Do X (pending)"), "{}", prompts[0]);
+    assert!(
+        prompts[1].contains("Do X (completed)"),
+        "the edited status reaches the next turn"
+    );
+    assert!(!prompts[1].contains("Do X (pending)"));
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Pre-stream provider error: retryable retry succeeds, permanent bails
 // ---------------------------------------------------------------------------

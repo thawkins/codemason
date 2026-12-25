@@ -359,6 +359,8 @@
   and the snapshot stores of projects and worktrees not used since. This runs
   whether or not `storage.retention.enabled` is set. Undoing a turn whose
   snapshot has expired still removes its messages but changes no file.
+- With an active spec, a change made only to its `PLAN.md` reaches the assistant on
+  the next turn. It went on seeing the old task list until `SPEC.md` changed too.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds
@@ -544,6 +546,8 @@
   selection is unchanged.
 - Removed the unused `Storage::delete_initiative`. Nothing in the app called
   it; a finished initiative is closed, which keeps its history.
+- Removed the unused parts of the system-prompt cache from `codemason-agent`.
+  Nothing in the app called them, so prompts are unchanged.
 
 ### Security
 

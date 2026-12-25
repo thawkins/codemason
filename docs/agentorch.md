@@ -81,7 +81,7 @@ Tool-definition caching is managed by:
 
 Config resolution:
 
-- `system_prompt_cache` / `invalidate_system_prompt_cache` — `processor.rs:307` / `325`
+- `system_prompt_cache` — `processor.rs:307`
 - `invalidate_config_cache` — `processor.rs:333`
 - `load_config_cached` — `processor.rs:344` (mtime-keyed `CachedConfig`, struct at `processor.rs:167`)
 
@@ -143,8 +143,8 @@ Assembles the per-turn system prompt from:
 - memory section via `spawn_blocking` (`loop_steps.rs:382`)
 - durable initiatives section (`loop_steps.rs:395`)
 - base prompt via `build_system_prompt_with_storage_and_memory` (`loop_steps.rs:405`)
-- tool reference (compact for lead, detailed for subagent) via
-  `SystemPromptCache` (`loop_steps.rs:421`)
+- tool reference (compact for lead, detailed for subagent), from the tool
+  definitions in `SystemPromptCache` (`loop_steps.rs:421`)
 - question-tool usage guidance (`loop_steps.rs:442`)
 - codeindex guidance (active/disabled, cached) (`loop_steps.rs:458`)
 - tool-calling directive `TOOL_CALLING_GUIDANCE` (`prompt_builders.rs:16`)
@@ -391,12 +391,10 @@ Key events the loop emits: `MessageStart`, `ToolsSent`, `RequestStarted`,
 
 ### 7.4 Session-state / system-prompt cache (`session/cache.rs`)
 
-- `SystemPromptCache` — `cache.rs:103` (agent prompt `:172`, tool reference
-  `:217`, codeindex guidance `:252`, team guidance `:297`, spec section
-  `:390`/`:405`)
+- `SystemPromptCache` — `cache.rs` (tool definitions, sub-agent tool
+  definitions, codeindex guidance), each keyed by its inputs
 - `SessionState` — `cache.rs:427` (chat-message cache by history version
   `:504`, serialised cache `:528`)
-- `invalidate_all_caches` / `current_cache_version` — `cache.rs:24` / `30`
 
 ### 7.5 Hooks (`hooks/mod.rs`)
 

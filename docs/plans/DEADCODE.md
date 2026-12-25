@@ -342,10 +342,13 @@ Progress:
     are now resolved against the working directory before matching, and a
     loop without a `scope` is held to its working directory (owner decision
     2026-12-15).
-  - Prompt cache: `SessionProcessor::invalidate_system_prompt_cache` (the
-    only caller of `invalidate_all`), `invalidate_codeindex_cache` and
-    `invalidate_team_cache` are never called, and `get_agent_prompt` /
-    `get_team_guidance` never fill their caches in production.
+  - Prompt cache: resolved, deleted (owner decision 2026-12-25). Removed
+    `SessionProcessor::invalidate_system_prompt_cache`, every `invalidate_*`
+    method of `SystemPromptCache`, its unused agent-prompt, tool-reference and
+    team-guidance caches, the global cache version with `Cached<T>`, and the
+    `CachedSessionProcessor` trait. The caches that stay (tool definitions,
+    code-index guidance) are keyed by their inputs. The cached spec section
+    was in use but went stale; it is now rendered every turn.
   - `SessionProcessor::announce_instruction_files` (#38) and
     `history::detect_incomplete_file_task` are never called.
   - `SnapshotRepo::forget_turn` (drop a turn's git ref): resolved, wired

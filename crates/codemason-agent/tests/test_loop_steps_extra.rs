@@ -15,7 +15,7 @@
 //! - a goal-driven loop (`start_loop` / `process_message` / `request_loop_interrupt`
 //!   / `clear_loop` / `loop_active`);
 //! - the cache accessors `invalidate_tool_cache`, `system_prompt_cache`,
-//!   `invalidate_system_prompt_cache`, `invalidate_config_cache`,
+//!   `invalidate_config_cache`,
 //!   `load_config_cached`, and `last_message_end_reason`.
 
 #[path = "support/processor_fixture.rs"]
@@ -641,7 +641,7 @@ async fn test_loop_lifecycle_start_interrupt_clear() -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Exercise the cache accessors on a constructed processor: tool-definition
-/// invalidation, system-prompt cache creation/invalidation, config cache
+/// invalidation, system-prompt cache creation, config cache
 /// invalidation + reload, and the terminal-reason getter/setter round trip.
 #[tokio::test]
 async fn test_cache_accessors_and_end_reason() -> Result<()> {
@@ -653,14 +653,13 @@ async fn test_cache_accessors_and_end_reason() -> Result<()> {
     processor.invalidate_tool_cache();
     processor.invalidate_tool_cache();
 
-    // `system_prompt_cache` lazily creates a singleton; invalidation is safe.
+    // `system_prompt_cache` lazily creates a singleton.
     let a = processor.system_prompt_cache();
     let b = processor.system_prompt_cache();
     assert!(
         Arc::ptr_eq(&a, &b),
         "system_prompt_cache returns the same instance"
     );
-    processor.invalidate_system_prompt_cache();
 
     // `load_config_cached` returns the seeded config while the cache is warm.
     let cfg = processor.load_config_cached();
