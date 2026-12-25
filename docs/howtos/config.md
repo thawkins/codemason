@@ -1643,18 +1643,21 @@ offered when a runtime is present on `PATH`.
 **Secret injection (FR-010).** A `docker`/`podman`/`kubernetes`/`remote` descriptor that
 lists `credentials` has each named value resolved from the encrypted credential
 store (the same store `/auth` writes to) **at spawn time** and injected as a
-container environment variable (`-e NAME=VALUE`, on Kubernetes from a secret in the
-namespace, which anyone who can read secrets there can read); a remote descriptor's first
+container environment variable (`-e NAME=VALUE`, on Kubernetes from a secret,
+which anyone who can read secrets, start pods or run commands in pods of the namespace
+can read); a remote descriptor's first
 named credential is used as its bearer key. A name the store does not hold is a
 provisioning failure - the sandbox is never started without a required
 credential. The value is never written into `codemason.json`, the container image,
 or the workspace (FR-035). A literal `api_key` on a remote descriptor still
 works and takes precedence, so existing configs are unchanged.
 
-**Workspace persistence (FR-023).** The workspace is a named volume derived from
+**Workspace persistence (FR-023).** With `docker`/`podman` the workspace is a named volume derived from
 the project identity, so it survives replacement of the container. Changing the
 `credentials` list re-provisions the container (a fresh environment) while
-re-mounting the same volume, so the conversation's files are preserved.
+re-mounting the same volume, so the conversation's files are preserved. With
+`kubernetes` each top-level session has a volume of its own, which is deleted
+`keep_workspace_days` after its session.
 
 **Remote backend.** A `remote` descriptor needs a `url` (the base URL of a
 second codemason server, for example `codemason serve --port 9100`) and an `api_key`

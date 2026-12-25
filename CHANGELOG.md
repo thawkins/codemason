@@ -140,6 +140,10 @@
 
 ### Fixed
 
+- `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
+  no longer end with `[stderr] Terminated` after a command that worked.
+- With `--log-level debug`, `trace` or `all` the log no longer contains the address of a
+  proxy. It also leaves out the commands that run on a Kubernetes cluster.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds

@@ -352,8 +352,11 @@ a start that fails. Without it everything works, with a less exact reason.
 
 - Credential values reach the cluster only in the Secret. They are never in the pod
   spec, an annotation, a log or an error.
-- Anyone who may read secrets or start pods in the namespace can read them. The
-  documentation says so and recommends a namespace per user or team.
+- Anyone who may read secrets, start pods or run commands in pods of the namespace can
+  read them. The last two also reach the files in the workspaces. The documentation says
+  so and recommends a namespace per user or team.
+- A command is part of its request's address, so an audit log of the cluster or the
+  access log of a gateway can hold it. Codemason's own log does not, at any level.
 - Installation labels prevent accidents. They do not protect against another person
   with rights in the namespace.
 - Outgoing network access is whatever the namespace allows.
@@ -367,6 +370,7 @@ a start that fails. Without it everything works, with a less exact reason.
 | A proxy is set (`proxy-url`, `HTTPS_PROXY`) | It is used, except for the hosts in `NO_PROXY`. HTTP proxies only; another kind is reported as unsupported |
 | Kubeconfig or context missing | Backend is `unavailable`; the message names the file and context |
 | Image cannot be pulled, no room, quota reached | Fails with the cluster's reason: at once where the cluster refuses the pod, after 30 s where the image cannot be pulled, else after 300 s |
+| Image name not valid, container cannot be created, the new pod ends or is deleted, the old workspace is still being deleted | The start fails at once with the reason |
 | Pod evicted or node lost | The next call starts a new pod on the same workspace |
 | Workspace stuck on a lost node | Fails with the cluster's attach error; the workspace is not deleted |
 | Backend entry removed from the config | Its sandboxes are no longer checked. Idle pods still end by themselves. Workspaces stay until the entry returns or they are deleted by hand |

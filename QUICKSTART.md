@@ -1908,7 +1908,7 @@ there; the agent and your model keys stay on your computer.
 ```
 /backend dev-cluster          # run the tools on the cluster
 /sandboxes                    # list, stop and delete the sandboxes
-/sandboxes cleanup            # say what deleting all unused ones would delete
+/sandboxes cleanup            # preview: delete those of archived and deleted sessions, with files
 ```
 
 - The workspace starts **empty**. Clone your project in the session, and push or copy
@@ -1916,7 +1916,8 @@ there; the agent and your model keys stay on your computer.
 - An idle container ends after 60 minutes and its workspace is kept. Archiving a
   session removes the container only. **Deleting a session also deletes its files,
   7 days later** (`keep_workspace_days`).
-- Anyone who can read secrets in the namespace can read the credentials you put there.
+- Anyone who can read secrets, start pods or run commands in pods of the namespace can
+  read the credentials you put there. The last two also reach the workspace files.
 
 The permissions your account needs, every setting and the known limits are in section 6
 of [`docs/howtos/sandbox-backends.md`](docs/howtos/sandbox-backends.md).

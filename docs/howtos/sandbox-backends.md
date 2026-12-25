@@ -66,8 +66,8 @@ This guide covers five things:
 | Term | Meaning |
 | ---- | ------- |
 | **Execution backend** | The layer that decides where one tool call executes. Selected by the `execution_backend` config key plus optional `backends` entries. |
-| **Kind** | One of `local`, `docker`, `podman`, `remote` (`ExecutionBackendKind`, `crates/codemason-config/src/config.rs`). |
-| **Descriptor** | A `BackendConfig` entry: a stable `id`, a display `name`, a `kind`, kind-specific connection fields (`image`, `workspace`, `url`, `api_key`), and a list of credential *names*. |
+| **Kind** | One of `local`, `docker`, `podman`, `remote`, `kubernetes` (`ExecutionBackendKind`, `crates/codemason-config/src/config.rs`). |
+| **Descriptor** | A `BackendConfig` entry: a stable `id`, a display `name`, a `kind`, kind-specific connection fields (`image`, `workspace`, `url`, `api_key`, `kubernetes`), and a list of credential *names*. |
 | **Registry entry** | The read model over a descriptor: id, name, kind, a secret-free `ConnectionDescriptor`, and a health state (FR-004). |
 | **Sandbox** | The long-lived container a `docker`/`podman` backend provisions for a session and dispatches every tool call into. |
 
@@ -392,8 +392,8 @@ to host execution (`validate_remote_backend`).
 
 ### 3.7 Credential injection
 
-A `docker`/`podman`/`remote` descriptor may list `credentials` - **names**, never
-values. At spawn time the backend resolves each name from the encrypted
+A `docker`/`podman`/`remote`/`kubernetes` descriptor may list `credentials` - **names**,
+never values. At spawn time the backend resolves each name from the encrypted
 credential store (the same `provider_auth` table the `codemason auth` command writes
 to) and injects it (FR-010):
 
@@ -406,7 +406,8 @@ pub fn resolve_descriptor_secrets(
 pub fn container_env_args(secrets: &[ResolvedSecret]) -> Vec<String>; // ["-e", "NAME=VALUE", ...]
 ```
 
-- Values are injected as container environment variables (`-e NAME=VALUE`), never
+- Values are injected as container environment variables (`-e NAME=VALUE`, on
+  Kubernetes from a secret that belongs to the pod), never
   written into the image, the workspace, or `codemason.json` (FR-035).
 - A name the store does not hold is a **hard provisioning failure** - the sandbox
   is never started with a required credential silently missing.
@@ -425,9 +426,9 @@ The single rule that ties the subsystem together (FR-031): if a non-local backen
 fails to provision, the turn fails with a `BackendError` whose
 `BackendErrorKind` is `Provision` (or `Protocol` for a mid-turn remote drop). The
 provisioning error is **sticky** - it is replayed on every subsequent dispatch in
-that session - and the tool is **never** run on the host instead. The error text
-always names the backend and states plainly "the tool was not executed on the
-host".
+that session, on Kubernetes for 60 seconds - and the tool is **never** run on the host
+instead. The error text always names the backend and states plainly "the tool was not
+executed on the host".
 
 ---
 
@@ -663,8 +664,12 @@ pod, a volume for the files, and a secret for the credentials. The design is in
   need in the session, and push or copy out what you want to keep.
 - **A deleted session's files are deleted too**, 7 days later unless you set another
   time (see [6.5](#65-cleanup)).
-- **Anyone who can read secrets or start pods in the namespace can read the
-  credentials you put there.** Use a namespace per user or team.
+- **Anyone who can read secrets, start pods or run commands in pods of the namespace can
+  read the credentials you put there.** The last two also reach the workspace files. Use
+  a namespace per user or team.
+- **Put secrets in the entry's `credentials`, not in commands.** A command is part of the
+  address of its request, so an audit log of the cluster or the access log of a gateway
+  can hold it.
 - Sub-agents and teammates share the container of their top-level session. Two
   sessions never share one.
 - Network access from the container is whatever the namespace allows.
@@ -733,12 +738,14 @@ Sandboxes dialog names each permission that is missing.
   does not start, the call fails with the cluster's reason. The same failure is
   repeated to that session for 60 seconds, then the next call tries again.
 - The container ends by itself once no tool has used it for `idle_timeout_minutes` plus
-  the last call's own time limit, also when codemason is closed. The next call starts a new one on the same workspace.
-  Files outside the workspace, such as installed packages, are lost.
+  the last call's own time limit, also when codemason is closed. The next call starts a
+  new one on the same workspace. Files outside the workspace, such as installed
+  packages, are lost.
 - If the connection drops while a command runs, the call fails and says that the
   command may have run. It is not repeated.
-- A `Bash` script over about 64 KiB is refused. Put it in a file with `Write` and run
-  that.
+- A `Bash` script that is too long is refused. The limit is about 64 KiB as encoded for the
+  request, which is often 45 to 50 KiB of script, and less with non-ASCII text. Put a
+  longer one in a file with `Write` and run that.
 
 ### 6.5 Cleanup
 
@@ -747,7 +754,7 @@ is archived or deleted in them. Nothing is deleted while neither runs.
 
 | Session | Container | Files in the workspace |
 | ------- | --------- | ---------------------- |
-| Open | Removed once it has ended by itself | Kept |
+| Open | Removed once it has ended by itself, or if it never ran and is older than `idle_timeout_minutes` | Kept |
 | Archived | Removed | Kept, so that a restored session finds them |
 | Deleted | Removed | Deleted after `keep_workspace_days`: 7 by default, 0 = at once |
 | Unknown | Not touched | Kept until a person deletes them |
@@ -758,8 +765,9 @@ deletion: it was deleted by an older codemason, or it belongs to another compute
 copy of the database. A container that has lost its workspace holds no lasting files
 and is removed whatever its session is, except one of another database.
 
-A backend entry that you remove from the config is no longer cleaned up. Delete its
-sandboxes first.
+The sandboxes of a backend entry that you remove from the config are no longer cleaned
+up. Changing the `id` of an entry has the same effect. Delete its sandboxes first, after
+copying out the files you want to keep.
 
 ### 6.6 The `/sandboxes` command
 
@@ -779,8 +787,15 @@ delete them. The text forms cover every configured cluster:
 `<session>` is a session id or at least its first 6 characters. Without `--yes`,
 `delete` and `cleanup` only say what they would delete. A `--yes` after such a preview
 deletes at most what the preview named. **Without a preview, or once everything in it
-is gone, `cleanup --yes` takes everything that is unused at that moment.** Deleted
-files cannot be brought back.
+is gone, `cleanup --yes` takes the sandboxes of all sessions that are archived or deleted
+at that moment.** codemason forgets a preview when it closes, so after a restart
+`cleanup --yes` counts as without one.
+
+In the dialog, **Select unused** ticks the same ones: the sandboxes of archived and
+deleted sessions. **Delete...** then deletes the ticked ones with their files.
+
+Deleted files cannot be brought back. An archived session whose sandbox was deleted can
+still be restored, but it then starts with an empty workspace.
 
 ### 6.7 Proxies
 
@@ -793,9 +808,9 @@ files cannot be brought back.
 - `NO_PROXY` must be hosts and IP addresses separated by single commas. A trailing
   comma makes the backend unavailable.
 
-The log leaves out the addresses that the HTTP client connects to, at every log level,
-because one can be a proxy's. At `debug` it does contain the cluster's address and the
-commands that run in the sandbox.
+codemason's log leaves out the address of a proxy, and the commands that run in a sandbox
+with their input and output, at every log level. At `debug` it does contain the cluster's
+address.
 
 ### 6.8 Known limits
 
@@ -805,8 +820,9 @@ commands that run in the sandbox.
   deleted on one loses its files after the set days, even if the other still has it.
 - **A second codemason:** Stop and Delete refuse a sandbox that a running turn uses,
   but do not see turns in another running codemason.
-- **Failed login:** after a refused login, cleanup of that cluster pauses for 6 hours,
-  or until its entry changes or codemason restarts. A login without an answer pauses it
+- **Failed login or missing permission:** when the cluster refuses the login or a request,
+  its cleanup pauses for 6 hours, or until its entry changes or codemason restarts. Restart
+  codemason after you have corrected the Role. A login without an answer pauses it
   only from the second time in a row.
 - **Several entries for one cluster and namespace** are cleaned up with the login of
   the first one. Each entry's own times still apply.
