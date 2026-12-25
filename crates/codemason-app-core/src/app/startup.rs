@@ -360,7 +360,8 @@ impl super::App {
     /// Apply the background code-index startup result if it has arrived:
     /// install the index and its watcher, keep the fallback thread, report
     /// the outcome in the session that was selected at launch and record its
-    /// duration in the startup timings. Called from housekeeping; does nothing once applied.
+    /// duration in the startup timings. Called from housekeeping; does nothing
+    /// once applied.
     pub fn poll_code_index_startup(&mut self) {
         let Some(rx) = self.code_index_startup_rx.as_mut() else {
             return;

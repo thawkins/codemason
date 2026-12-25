@@ -126,10 +126,6 @@ impl App {
         match result.outcome {
             Ok(task_id) => {
                 self.status = format!("spawn: detached task {} running", short_id(&task_id));
-                self.push_log_no_agent(
-                    LogLevel::Info,
-                    format!("spawn: detached background task launched ({task_id})"),
-                );
                 let text = format!(
                     "From: {label}\n## Detached sub-agent launched\n\n\
                      Task **{task_id}** is running in the background.\n\n\
@@ -139,15 +135,24 @@ impl App {
                      `/cancel {}`.\n",
                     short_id(&task_id)
                 );
-                self.report_to_origin(origin.as_deref(), &text);
+                self.report_outcome(
+                    origin.as_deref(),
+                    LogLevel::Info,
+                    format!("spawn: detached background task launched ({task_id})"),
+                    &text,
+                );
             }
             Err(msg) => {
                 self.status = format!("[warn] spawn failed: {msg}");
-                self.push_log_no_agent(LogLevel::Warn, format!("spawn failed: {msg}"));
                 let text = format!(
                     "From: {label}\n## [err] Could not launch detached sub-agent\n\n{msg}\n"
                 );
-                self.report_to_origin(origin.as_deref(), &text);
+                self.report_outcome(
+                    origin.as_deref(),
+                    LogLevel::Warn,
+                    format!("spawn failed: {msg}"),
+                    &text,
+                );
                 tracing::warn!(agent = %agent, "sub-agent launch failed");
             }
         }

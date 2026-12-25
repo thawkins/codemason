@@ -11,11 +11,17 @@
 use codemason_storage::SessionKind;
 
 use crate::app::helpers::summarise_error;
-use crate::app::state::{App, LogLevel};
+use crate::app::state::{App, DeviceFlowKind, LogLevel, ProviderSetupStep};
 
-/// The log level of a report: the marker it carries says how it ended.
+/// The log level of a report without one of its own: the marker it starts
+/// with, after an optional `From: <command>` line, says how it ended.
 fn report_level(text: &str) -> LogLevel {
-    if text.contains("[err]") || text.contains("[warn]") {
+    let text = text.trim_start();
+    let body = match text.split_once('\n') {
+        Some((first, rest)) if first.starts_with("From: ") => rest.trim_start(),
+        _ => text,
+    };
+    if body.starts_with("[err]") || body.starts_with("[warn]") {
         LogLevel::Warn
     } else {
         LogLevel::Info
@@ -27,11 +33,15 @@ impl App {
     ///
     /// For a parked session, the status line, the `/` and `@` menus and
     /// `cwd_path` that `f` leaves behind are the parked session's and are
-    /// dropped, so a caller that wants a status line sets it afterwards. The
-    /// selected session is put back by its id, because `f` may select or
-    /// close sessions and so move it. The project's services are not
-    /// switched. If `f` deletes the selected session, the one `f` left
-    /// current stays selected.
+    /// dropped, so a caller that wants a status line sets it afterwards.
+    ///
+    /// `f` must not select another session. Selecting one of another project
+    /// switches the project's services (code index, commands, `cwd`, git
+    /// branch), and only the view and `cwd_path` are put back here, so those
+    /// services would stay the other project's. `f` may close or delete
+    /// sessions, also the one it runs in: that moves the parked ones, so the
+    /// selected session is put back by its id. If `f` deletes the selected
+    /// session, the one `f` left current stays selected.
     ///
     /// # Arguments
     ///
@@ -80,20 +90,14 @@ impl App {
     ///
     /// * `id` - full session id.
     /// * `text` - the report.
-    pub(crate) fn report_to_session(&mut self, id: &str, text: &str) {
-        let parked = !self.is_current_session(id);
-        let shown = self.with_open_session(id, |app| {
-            app.on_report_block(text);
-            app.session.unread |= parked;
-        });
-        if shown.is_none() {
-            self.report_to_closed_session(id, text, text.trim().to_string());
-        } else if parked {
-            self.sidebar.dirty = true;
-            if let Err(e) = self.storage.set_session_unread(id, true) {
-                tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
-            }
-        }
+    ///
+    /// # Returns
+    ///
+    /// Whether the session shows the text, now or when it is opened again;
+    /// `false` when only the log has it.
+    pub(crate) fn report_to_session(&mut self, id: &str, text: &str) -> bool {
+        self.report_in_open_session(id, text)
+            || self.report_to_closed_session(id, report_level(text), text, text.trim().to_string())
     }
 
     /// [`Self::report_to_session`] for the session that started a job, or the
@@ -103,11 +107,64 @@ impl App {
     ///
     /// * `origin` - the id recorded when the job started.
     /// * `text` - the report.
-    pub(crate) fn report_to_origin(&mut self, origin: Option<&str>, text: &str) {
-        match origin {
-            Some(id) => self.report_to_session(id, text),
-            None => self.push_log_no_agent(report_level(text), text.trim().to_string()),
+    ///
+    /// # Returns
+    ///
+    /// As [`Self::report_to_session`].
+    pub(crate) fn report_to_origin(&mut self, origin: Option<&str>, text: &str) -> bool {
+        if let Some(id) = origin {
+            return self.report_to_session(id, text);
         }
+        self.push_log_no_agent(report_level(text), text.trim().to_string());
+        false
+    }
+
+    /// [`Self::report_to_origin`] for a job that also writes a log line. The
+    /// log gets one line: `line` when the transcript has the report, else the
+    /// report itself.
+    ///
+    /// # Arguments
+    ///
+    /// * `origin` - the id recorded when the job started.
+    /// * `level` - the level of the log line.
+    /// * `line` - the short log line.
+    /// * `text` - the report.
+    pub(crate) fn report_outcome(
+        &mut self,
+        origin: Option<&str>,
+        level: LogLevel,
+        line: String,
+        text: &str,
+    ) {
+        match origin {
+            Some(id) if self.report_in_open_session(id, text) => {
+                self.push_log_no_agent(level, line);
+            }
+            Some(id) => {
+                self.report_to_closed_session(id, level, text, text.trim().to_string());
+            }
+            None => self.push_log_no_agent(level, text.trim().to_string()),
+        }
+    }
+
+    /// Put `text` in the transcript of the session `id` and mark a parked one
+    /// unread; `false`, with nothing done, when the session is closed.
+    fn report_in_open_session(&mut self, id: &str, text: &str) -> bool {
+        let parked = !self.is_current_session(id);
+        let shown = self.with_open_session(id, |app| {
+            app.on_report_block(text);
+            app.session.unread |= parked;
+        });
+        if shown.is_none() {
+            return false;
+        }
+        if parked {
+            self.sidebar.dirty = true;
+            if let Err(e) = self.storage.set_session_unread(id, true) {
+                tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
+            }
+        }
+        true
     }
 
     /// Report what the background services found, in the session that was
@@ -128,24 +185,24 @@ impl App {
 
     /// Report the error that ended a turn of a session that is not open.
     ///
-    /// Only for a session a person works in: the sessions of sub-agents,
-    /// teammates, workflows and scheduled runs are normally not open, and
-    /// their failure is reported by what started them.
+    /// A session a person can open (a cron run's too) shows it later. Nobody
+    /// opens the session of a scheduled run or a skill, so its error is only
+    /// logged. The failure of a sub-agent, teammate or workflow is reported by
+    /// what started it.
     pub(super) fn report_closed_session_error(&mut self, id: &str, error: &str) {
+        let line = format!("agent error: {error}");
         match self.storage.session_kind(id) {
-            Ok(Some(SessionKind::Interactive) | None) | Err(_) => {}
-            Ok(Some(
-                SessionKind::Subagent
-                | SessionKind::Teammate
-                | SessionKind::Skill
-                | SessionKind::ScheduledRun
-                | SessionKind::Cron
-                | SessionKind::Workflow,
-            )) => return,
+            Ok(Some(SessionKind::Interactive | SessionKind::Cron) | None) | Err(_) => {
+                // As for an open session: a summary to read, the full text in
+                // the log.
+                let summary = format!("[warn] {}", summarise_error(error));
+                self.report_to_closed_session(id, LogLevel::Warn, &summary, line);
+            }
+            Ok(Some(SessionKind::ScheduledRun | SessionKind::Skill)) => {
+                self.push_log_for(LogLevel::Warn, line, None, Some(id.to_string()));
+            }
+            Ok(Some(SessionKind::Subagent | SessionKind::Teammate | SessionKind::Workflow)) => {}
         }
-        // As for an open session: a summary to read, the full text in the log.
-        let summary = format!("[warn] {}", summarise_error(error));
-        self.report_to_closed_session(id, &summary, format!("agent error: {error}"));
     }
 
     /// Log a notice for a session that is not open. It is not stored: most
@@ -160,12 +217,18 @@ impl App {
 
     /// Log `logged`, and keep `shown` until the closed session `id` is opened.
     /// A deleted session gets the log line only: storage would keep a notice
-    /// for it that nobody can ever read.
-    fn report_to_closed_session(&mut self, id: &str, shown: &str, logged: String) {
-        self.push_log_for(report_level(shown), logged, None, Some(id.to_string()));
+    /// for it that nobody can ever read. Returns whether the notice is stored.
+    fn report_to_closed_session(
+        &mut self,
+        id: &str,
+        level: LogLevel,
+        shown: &str,
+        logged: String,
+    ) -> bool {
+        self.push_log_for(level, logged, None, Some(id.to_string()));
         let stored = match self.storage.get_session(id) {
             Ok(Some(_)) => self.storage.add_session_notice(id, shown.trim()),
-            Ok(None) => return,
+            Ok(None) => return false,
             Err(e) => Err(e),
         };
         if let Err(e) = stored {
@@ -175,21 +238,44 @@ impl App {
                 None,
                 Some(id.to_string()),
             );
+            return false;
         }
+        true
     }
 
-    /// Why a `/github login` is refused now, or `None` when it may start: one
-    /// that is running keeps its code, and a second would leave two tasks
-    /// waiting for different codes.
-    pub(super) fn github_login_refusal(&self) -> Option<String> {
-        let login = self
+    /// Answer a `/github login` while another one runs: show the dialog of
+    /// the running login again, which Esc closes without ending the login. A
+    /// second login would leave two tasks waiting for different codes.
+    ///
+    /// When another setup dialog is open, the code is given as text instead.
+    ///
+    /// # Returns
+    ///
+    /// `false`, with nothing done, when no login runs and one may start.
+    pub(super) fn resume_github_login(&mut self) -> bool {
+        let Some(login) = self
             .github_login
             .as_ref()
-            .filter(|login| std::time::Instant::now() < login.expires_at)?;
-        Some(format!(
-            "From: /github login\n[warn] A GitHub login is already running. Enter the code {} at \
-             {}, or try again when that login has ended.",
-            login.user_code, login.verification_uri
-        ))
+            .filter(|login| std::time::Instant::now() < login.expires_at)
+        else {
+            return false;
+        };
+        let (user_code, verification_uri) =
+            (login.user_code.clone(), login.verification_uri.clone());
+        if self.provider_setup.is_some() {
+            self.append_assistant_text(&format!(
+                "From: /github login\n[warn] A GitHub login is already running. Enter the code \
+                 {user_code} at {verification_uri}, or try again when that login has ended."
+            ));
+        } else {
+            self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
+                flow: DeviceFlowKind::GitHub,
+                user_code,
+                verification_uri,
+                error: None,
+            });
+        }
+        self.status = "GitHub login is already running".to_string();
+        true
     }
 }

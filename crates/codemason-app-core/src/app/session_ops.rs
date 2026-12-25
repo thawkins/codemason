@@ -5430,18 +5430,19 @@ impl App {
         let origin = self.code_index_origin_session.take();
         match outcome {
             Ok((message, status)) => {
-                self.report_to_origin(origin.as_deref(), &message);
-                self.status = status;
-                self.arm_status_expiry();
-                self.push_log_no_agent(
+                self.report_outcome(
+                    origin.as_deref(),
                     LogLevel::Info,
                     "Finished /codeindex background task".to_string(),
+                    &message,
                 );
+                self.status = status;
+                self.arm_status_expiry();
             }
             Err(msg) => {
-                self.report_to_origin(origin.as_deref(), &format!("[err] {msg}"));
+                let text = format!("[err] {msg}");
+                self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
                 self.status = "[warn] codeindex: background task failed".to_string();
-                self.push_log_no_agent(LogLevel::Error, msg);
             }
         }
     }

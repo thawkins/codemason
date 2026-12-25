@@ -297,14 +297,22 @@ impl App {
             Ok((summary, stack_note)) => {
                 let mut text = format!("From: /new\n\n{summary}");
                 text.push_str(&stack_note);
-                self.report_to_origin(origin.as_deref(), &text);
+                self.report_outcome(
+                    origin.as_deref(),
+                    LogLevel::Info,
+                    "new: scaffold complete".to_owned(),
+                    &text,
+                );
                 self.status = "new: scaffolded".to_string();
-                self.push_log_no_agent(LogLevel::Info, "new: scaffold complete".to_owned());
             }
             Err(err) => {
-                self.report_to_origin(origin.as_deref(), &format!("From: /new\n\n[err] **{err}**"));
+                self.report_outcome(
+                    origin.as_deref(),
+                    LogLevel::Warn,
+                    "new: scaffold failed".to_owned(),
+                    &format!("From: /new\n\n[err] **{err}**"),
+                );
                 self.status = "new: emission failed".to_string();
-                self.push_log_no_agent(LogLevel::Warn, "new: scaffold failed".to_owned());
             }
         }
         // Arm the status auto-expiry timer so the terminal status

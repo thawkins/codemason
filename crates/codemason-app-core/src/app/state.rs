@@ -3954,7 +3954,7 @@ pub struct App {
     /// Session that was selected when the background services started; the
     /// code index and MCP startup reports go there.
     pub startup_session: Option<String>,
-    /// The `/github login` in progress; a second one is refused meanwhile.
+    /// The `/github login` in progress; a second one reopens its dialog.
     pub github_login: Option<GithubLogin>,
     /// Whether the event loop should keep running.
     pub is_running: bool,

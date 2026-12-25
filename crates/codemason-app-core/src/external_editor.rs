@@ -140,15 +140,20 @@ impl App {
                     view.input_cursor = text.chars().count();
                     view.input = text;
                 } else {
-                    self.report_to_origin(
+                    let kept = self.report_to_origin(
                         owner.as_deref(),
                         &format!(
                             "From: /editor\n\nThis session was closed while its prompt was \
                              in the external editor. The edited prompt:\n\n{text}"
                         ),
                     );
+                    let place = if kept {
+                        "shown when it is opened again"
+                    } else {
+                        "in the log"
+                    };
                     self.status =
-                        "[warn] editor: the session was closed; the text is in the log".to_string();
+                        format!("[warn] editor: the session was closed; the text is {place}");
                     return;
                 }
                 self.status = "editor: prompt updated".to_string();

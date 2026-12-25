@@ -375,17 +375,18 @@ impl App {
         self.govcreate_running = false;
         self.govcreate_origin_session = None;
         let rendered = report.render();
-        self.report_to_origin(
+        let (status, level, line) = if report.succeeded() {
+            ("complete", LogLevel::Info, "govcreate: run completed")
+        } else {
+            ("failed", LogLevel::Warn, "govcreate: run failed")
+        };
+        self.report_outcome(
             origin.as_deref(),
+            level,
+            line.to_owned(),
             &format!("From: /spec govcreate\n\n{rendered}"),
         );
-        if report.succeeded() {
-            self.status = "spec govcreate: complete".to_string();
-            self.push_log_no_agent(LogLevel::Info, "govcreate: run completed".to_owned());
-        } else {
-            self.status = "spec govcreate: failed".to_string();
-            self.push_log_no_agent(LogLevel::Warn, "govcreate: run failed".to_owned());
-        }
+        self.status = format!("spec govcreate: {status}");
         // T-014: drop the cancel handle so a stale run cannot be cancelled
         // after its terminal report has already landed. Recover a poisoned
         // lock the same way as the drain above.
@@ -7697,9 +7698,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = "github: help".to_string();
             }
             "login" => {
-                if let Some(refusal) = self.github_login_refusal() {
-                    self.append_assistant_text(&refusal);
-                    self.status = "GitHub login is already running".to_string();
+                if self.resume_github_login() {
                     return std::ops::ControlFlow::Break(());
                 }
                 // Start the device flow synchronously so we can show the

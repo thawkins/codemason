@@ -219,7 +219,9 @@ impl App {
             Event::ReportBlock {
                 ref session_id,
                 ref text,
-            } => self.report_to_session(session_id, text),
+            } => {
+                self.report_to_session(session_id, text);
+            }
             // Not guarded: which session a run belongs to is kept also while
             // that session is closed.
             Event::WorkflowRunUpdated {
@@ -1352,12 +1354,10 @@ impl App {
             .take()
             .and_then(|login| login.origin_session);
         if success {
-            self.push_log_no_agent(
-                LogLevel::Info,
-                "GitHub authentication successful".to_string(),
-            );
-            self.report_to_origin(
+            self.report_outcome(
                     origin.as_deref(),
+                    LogLevel::Info,
+                    "GitHub authentication successful".to_string(),
                     "From: /github login\n[ok] GitHub authentication successful! Token saved to ~/.codemason/github_token.",
                 );
             self.status = "GitHub authenticated".to_string();
@@ -1365,9 +1365,10 @@ impl App {
             let msg = error
                 .clone()
                 .unwrap_or_else(|| "GitHub login failed.".to_string());
-            self.push_log_no_agent(LogLevel::Warn, format!("GitHub login failed: {msg}"));
-            self.report_to_origin(
+            self.report_outcome(
                 origin.as_deref(),
+                LogLevel::Warn,
+                format!("GitHub login failed: {msg}"),
                 &format!("From: /github login\n[err] {msg}"),
             );
             self.status = "GitHub login failed".to_string();

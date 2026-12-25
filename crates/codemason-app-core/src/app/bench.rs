@@ -69,16 +69,14 @@ impl App {
                 .unwrap_or(0);
             self.clear_active_bench();
             self.status = "bench: timed out".to_string();
-            self.push_log_no_agent(
+            self.report_outcome(
+                origin.as_deref(),
                 LogLevel::Warn,
                 format!(
                     "Benchmark run exceeded the {} minute watchdog and was detached (elapsed {}s)",
                     crate::BENCH_STALE_SECS / 60,
                     elapsed
                 ),
-            );
-            self.report_to_origin(
-                origin.as_deref(),
                 "[warn] **Benchmark watchdog**\n\nThe benchmark run did not finish within the \
                  watchdog window and was detached. It may still be wedged in the background; \
                  check process state before retrying.",
@@ -115,12 +113,13 @@ impl App {
                 self.bench_last_summary = Some(message.clone());
                 self.bench_last_workbooks = workbook_paths.clone();
                 self.bench_last_finished_at = Some(chrono::Utc::now());
-                self.report_to_origin(origin.as_deref(), &message);
-                self.status = "bench: done".to_string();
-                self.push_log_no_agent(
+                self.report_outcome(
+                    origin.as_deref(),
                     LogLevel::Info,
                     format!("Finished /bench run - {} workbook(s)", workbook_paths.len()),
+                    &message,
                 );
+                self.status = "bench: done".to_string();
                 // Arm the status auto-expiry timer so "bench: done" transitions
                 // to "ready" after the grace period.
                 self.arm_status_expiry();
@@ -129,8 +128,12 @@ impl App {
                 self.bench_last_summary = Some(format!("Benchmark run failed: {msg}"));
                 self.bench_last_finished_at = Some(chrono::Utc::now());
                 self.status = format!("[warn] bench failed: {msg}");
-                self.report_to_origin(origin.as_deref(), &format!("From: /bench run\n[err] {msg}"));
-                self.push_log_no_agent(LogLevel::Warn, format!("bench error: {msg}"));
+                self.report_outcome(
+                    origin.as_deref(),
+                    LogLevel::Warn,
+                    format!("bench error: {msg}"),
+                    &format!("From: /bench run\n[err] {msg}"),
+                );
             }
         }
     }
