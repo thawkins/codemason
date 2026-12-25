@@ -657,6 +657,8 @@ async fn test_search_finds_the_backslashes_of_code() {
     let report = report.await.unwrap();
     let mut text = std::fs::read_to_string(&report).unwrap();
     text.push_str("\n## More\n\n```text\n\\d+\\.\\d+\n\\\\server\\share\n```\n");
+    // In a later clock tick than the index, as in `test_search_reads_escaped_text`.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     std::fs::write(&report, text).unwrap();
     for from_index in [false, true] {
         if from_index {
