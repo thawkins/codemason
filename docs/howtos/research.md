@@ -760,7 +760,14 @@ or **Cancel run** to stop the run. From the prompt:
 /research plan cancel rust-async
 ```
 
-A plan nobody answers within 5 minutes is searched as proposed. Only
+The command answers a run of the current project. Answer the plan of another
+project in the dialog, or select a session of that project first. Plans are
+shown one at a time, and a plan that has just appeared takes no click or key for
+half a second.
+
+A plan nobody answers within 5 minutes is searched as proposed. The 5 minutes
+also run while a plan waits behind another one, so it can be searched before it
+was shown. Only
 single-pass runs are reviewed; `--depth deep`, `--iterations` and
 supervisor runs plan each round themselves and do not pause. CLI, HTTP and
 scheduled runs never pause.

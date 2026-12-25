@@ -225,10 +225,18 @@ impl App {
             self.show_next_research_plan();
             return;
         }
-        self.status = format!(
-            "research: '{}' is waiting for plan approval (/research plan approve {})",
-            key.name, key.name
-        );
+        // The command answers a run of the current project only.
+        self.status = if key == PlanKey::new(&self.cwd_path, &key.name) {
+            format!(
+                "research: '{}' is waiting for plan approval (/research plan approve {})",
+                key.name, key.name
+            )
+        } else {
+            format!(
+                "research: '{}' of project '{}' is waiting for plan approval",
+                key.name, key.project
+            )
+        };
         self.research_plans_waiting.push_back(PendingPlan {
             project: key.project,
             name: key.name,

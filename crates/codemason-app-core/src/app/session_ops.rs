@@ -877,12 +877,17 @@ impl App {
     /// refresh is in flight, further scheduling is a no-op. The finished
     /// snapshot is deposited into [`crate::app::SessionView::context_snapshot_result`] and
     /// adopted by [`App::poll_context_snapshot_refresh`] on a later frame.
+    /// Nothing is scheduled for a parked session, whose panel nobody sees: its
+    /// snapshot is refreshed when the session is selected.
     pub fn schedule_context_snapshot_refresh(&mut self) {
         // Only schedule when the panel is actually open (shown, or in a window):
         // the snapshot exists purely for the panel render, and skipping while
         // closed also keeps non-TUI code paths that poll without a tokio reactor
         // (unit tests, headless flows) from reaching `spawn_blocking` needlessly.
-        if self.session.context_refresh_inflight || !self.context_panel_open() {
+        if self.session.context_refresh_inflight
+            || self.in_background_swap
+            || !self.context_panel_open()
+        {
             return;
         }
         self.session.context_refresh_inflight = true;
@@ -4006,9 +4011,16 @@ impl App {
     /// boundary guard - not this method - decides whether a turn or a fresh
     /// compaction still owns the boundary.
     ///
+    /// Nothing runs while a dispatched turn has not started yet: it has set
+    /// `cancel_flag` but not `is_processing`, which that guard reads. An
+    /// autopilot continuation can start one just before this, and its end
+    /// comes back for the queue.
+    ///
     /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
-        if std::mem::take(&mut self.session.queue_awaits_drain) {
+        if std::mem::take(&mut self.session.queue_awaits_drain)
+            && self.session.cancel_flag.is_none()
+        {
             self.advance_input_queue().await;
         }
     }

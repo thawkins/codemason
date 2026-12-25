@@ -2447,6 +2447,8 @@ Check and edit the search queries before a run searches:
 
 In the GUI, turn on **Review the plan before searching** in the Create
 dialog; the queries open in a dialog for editing before the search starts.
+`/research plan` answers a run of the current project only; answer a plan of
+another project in the dialog.
 
 Group runs in a collection with shared instructions:
 

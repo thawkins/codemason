@@ -124,7 +124,7 @@ pub const CLOSING_SECS: f64 = 3.0;
 
 /// How long the pointer does nothing on a screen that has just opened, or where
 /// a row has just gone, in seconds.
-const GRACE_SECS: f64 = 0.5;
+pub(super) const GRACE_SECS: f64 = 0.5;
 
 /// Width of the screen, in points.
 const WIDTH: f32 = 640.0;
@@ -505,7 +505,7 @@ struct Frame {
 }
 
 /// Take the pointer away from `place`, over everything drawn there.
-fn shield(ctx: &egui::Context, place: egui::Rect) {
+pub(super) fn shield(ctx: &egui::Context, place: egui::Rect) {
     egui::Area::new(Id::unique("codemason_research_review_shield"))
         .order(egui::Order::Tooltip)
         .fixed_pos(place.min)

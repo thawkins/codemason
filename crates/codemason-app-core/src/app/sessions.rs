@@ -961,6 +961,8 @@ impl App {
         self.persist_open_sessions();
         self.release_unused_projects();
         self.nudge_request_counts();
+        // Not kept up to date while the session was parked.
+        self.schedule_context_snapshot_refresh();
     }
 
     /// Makes the focused session's directory the TUI's working directory

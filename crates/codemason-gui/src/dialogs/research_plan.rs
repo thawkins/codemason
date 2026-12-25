@@ -5,13 +5,19 @@
 //! a field with a remove button, and a last field adds one. [`START_RESEARCH`] searches the queries as edited;
 //! [`CANCEL_RUN`] stops the run. The run waits until one is pressed (or
 //! `/research plan approve|cancel <name>` is typed), and approves the plan as
-//! proposed when nobody answers within the review timeout.
+//! proposed when nobody answers within the review timeout. A plan that has just
+//! appeared takes no answer for a moment, as the screen of
+//! [`research_review`](super::research_review) does: the next plan opens where
+//! the last one was, and the second press of a double click is not for it.
 //!
 //! Dependencies: `codemason-app-core` (the pending plan and the decision),
 //! `egui`, and this crate's Material dialog, editable list and buttons.
 
+use std::time::Duration;
+
 use codemason_app_core::app::App;
 
+use super::research_review::{GRACE_SECS, shield};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::{dialog_actions, dialog_body, dialog_frame, dialog_headline};
 use crate::material::editable::editable_lines;
@@ -39,6 +45,15 @@ const WIDTH: f32 = 560.0;
 /// The tallest the query list grows before it scrolls, in points.
 const QUERIES_HEIGHT: f32 = 200.0;
 
+/// The plan on screen, and since when.
+#[derive(Clone)]
+struct Shown {
+    /// Its project folder and item name.
+    key: (String, String),
+    /// The time of the frame that first showed it.
+    since: f64,
+}
+
 /// Draw the dialog while a plan waits for review.
 ///
 /// # Arguments
@@ -50,9 +65,22 @@ const QUERIES_HEIGHT: f32 = 200.0;
 ///
 /// `true` while the dialog is shown.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
+    let shown_id = egui::Id::unique("codemason_research_plan_shown");
     let Some(mut plan) = app.research_plan.clone() else {
+        ctx.data_mut(|data| data.remove::<Shown>(shown_id));
         return false;
     };
+    let key = (plan.project.clone(), plan.name.clone());
+    let time = ctx.input(|i| i.time);
+    let since = match ctx.data(|data| data.get_temp::<Shown>(shown_id)) {
+        Some(shown) if shown.key == key => shown.since,
+        _ => {
+            let key = key.clone();
+            ctx.data_mut(|data| data.insert_temp(shown_id, Shown { key, since: time }));
+            time
+        }
+    };
+    let ready = time - since >= GRACE_SECS;
     let palette = palette_for(app, ctx);
     let mut decision = None;
     let modal = egui::Modal::new(egui::Id::unique("codemason_research_plan_modal"))
@@ -80,21 +108,24 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 &palette,
                 // Its own for each plan: what is typed in the list is kept
                 // under the id, and must not go to the next plan's run.
-                egui::Id::unique("codemason_research_plan_queries")
-                    .with((&plan.project, &plan.name)),
+                egui::Id::unique("codemason_research_plan_queries").with(&key),
                 QUERIES_LABEL,
                 ADD_QUERY,
                 &mut plan.queries,
                 QUERIES_HEIGHT,
             );
             ui.add_space(space::LG);
-            dialog_actions(ui, |ui| {
-                if button(ui, &palette, ButtonKind::Filled, None, START_RESEARCH).clicked() {
-                    decision = Some(true);
-                }
-                if button(ui, &palette, ButtonKind::Text, None, CANCEL_RUN).clicked() {
-                    decision = Some(false);
-                }
+            // Buttons of its own for each plan, so that the next one does not
+            // take over the keyboard focus, and with it an Enter that is held.
+            ui.push_id(&key, |ui| {
+                dialog_actions(ui, |ui| {
+                    if button(ui, &palette, ButtonKind::Filled, None, START_RESEARCH).clicked() {
+                        decision = Some(true);
+                    }
+                    if button(ui, &palette, ButtonKind::Text, None, CANCEL_RUN).clicked() {
+                        decision = Some(false);
+                    }
+                });
             });
         });
     modal
@@ -102,7 +133,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, PLAN_TITLE));
     // Keep the edits for the next frame; a decision clears the plan.
     app.research_plan = Some(plan);
-    if let Some(approve) = decision {
+    if !ready {
+        shield(ctx, ctx.content_rect());
+        ctx.request_repaint_after(Duration::from_secs_f64(since + GRACE_SECS - time));
+    } else if let Some(approve) = decision {
         app.research_plan_from_dialog(approve);
     }
     true

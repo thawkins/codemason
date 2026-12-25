@@ -877,6 +877,87 @@ async fn a_branch_check_lands_in_its_session() {
     }
 }
 
+/// Records what a turn asks the model.
+struct RecordingModel(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl codemason_agent::llm::LlmClient for RecordingModel {
+    async fn chat(
+        &self,
+        request: codemason_agent::llm::ChatRequest,
+    ) -> anyhow::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = codemason_agent::llm::StreamEvent> + Send>>,
+    > {
+        self.0
+            .lock()
+            .expect("requests")
+            .push(format!("{request:?}"));
+        anyhow::bail!("the request is all this test needs")
+    }
+}
+
+#[async_trait::async_trait]
+impl codemason_agent::provider::Provider for RecordingModel {
+    fn id(&self) -> &'static str {
+        "ollama"
+    }
+
+    fn name(&self) -> &'static str {
+        "Recording model"
+    }
+
+    fn default_models(&self) -> Vec<codemason_agent::provider::ModelInfo> {
+        Vec::new()
+    }
+
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> anyhow::Result<Box<dyn codemason_agent::llm::LlmClient>> {
+        Ok(Box::new(Self(self.0.clone())))
+    }
+}
+
+/// The turn works in the folder of A, not in the one of the selected session.
+#[tokio::test]
+async fn the_turn_after_a_branch_check_uses_the_folder_of_its_session() {
+    for (prompt, deliver, _) in ACCEPTED {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = Box::new(RecordingModel(requests.clone()));
+        let mut app = Box::new(support::make_app_with_provider(provider));
+        let [in_a, in_b] = [(); 2].map(|()| crate::test_temp_dir().expect("temp dir"));
+        app.open_new_session_in(in_a.path().to_path_buf())
+            .expect("session A");
+        app.session.selected_model = Some("ollama/any".to_string());
+        let a = app.session.session_id.clone().expect("session A");
+        app.open_new_session_in(in_b.path().to_path_buf())
+            .expect("session B");
+
+        deliver(&mut app, &a);
+
+        let first_line = prompt.lines().next().expect("a prompt");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let asked = loop {
+            let requests = requests.lock().expect("requests").clone();
+            if let Some(asked) = requests.into_iter().find(|r| r.contains(first_line)) {
+                break asked;
+            }
+            assert!(Instant::now() < deadline, "{prompt}: the turn asks");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        let names = |dir: &tempfile::TempDir| asked.contains(&*dir.path().to_string_lossy());
+        assert!(names(&in_a), "{prompt}: {asked}");
+        assert!(!names(&in_b), "{prompt}: {asked}");
+        assert_eq!(app.cwd_path, in_b.path(), "B is still selected");
+    }
+}
+
 /// What the check resolved is kept in A, for the check when the instruction
 /// leaves the queue; B's is its own.
 #[tokio::test]
@@ -938,6 +1019,21 @@ async fn a_full_queue_is_reported_in_its_session() {
         assert!(view.unread, "{prompt}");
         assert!(!app.notice_open, "{prompt}");
     }
+}
+
+/// The same for a merge of the selected session: first that it was done.
+#[tokio::test]
+async fn a_done_merge_is_reported_when_the_queue_is_full() {
+    let (mut app, a, _b) = app_in_a().await;
+    app.input_queue_capacity = 0;
+    app.session.is_processing = true;
+    merged(&mut app, &a);
+    for shown in [app.status.clone(), transcript(&app.session)] {
+        let done = shown.find("PR #12 merged at abcdef0");
+        let full = shown.find("queue is full");
+        assert!(done.is_some() && done < full, "{shown}");
+    }
+    assert!(app.session.input_queue.is_empty());
 }
 
 #[tokio::test]
@@ -1172,6 +1268,35 @@ async fn a_parked_queue_goes_on_after_compaction() {
     assert_eq!(app.session.input, "draft of B");
 }
 
+/// Autopilot and the queue both go on after a compaction. A turn that was
+/// started but has not answered yet is a turn: the queue waits for its end.
+#[tokio::test]
+async fn autopilot_and_the_queue_start_one_turn() {
+    let arm = |view: &mut SessionView| {
+        view.selected_model = Some("unregistered-test-model".to_string());
+        view.autopilot_enabled = true;
+        view.autopilot_pending_continue = Some("continue".to_string());
+    };
+    let one_turn = |view: &SessionView| {
+        assert_eq!(last_prompt(view).as_deref(), Some("continue"));
+        assert_eq!(view.input_queue.len(), 1, "the entry waits for the turn");
+    };
+    let entry = || queued("go on", MessageOrigin::User);
+
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    let index = app.background.position(&a).expect("A is parked");
+    arm(app.background.view_mut_for_test(index));
+    end_compaction(&mut app, &a, vec![entry()]).await;
+    one_turn(parked(&app, &a));
+
+    arm(&mut app.session);
+    app.session.input_queue.push_back(entry());
+    app.session.queue_awaits_drain = true;
+    app::poll_autopilot_continue_for_tests(&mut app);
+    app.resume_queue_after_compaction().await;
+    one_turn(&app.session);
+}
+
 /// As before, a command waits until its session is selected.
 #[tokio::test]
 async fn a_parked_command_waits_after_compaction() {
@@ -1216,6 +1341,30 @@ async fn a_parked_context_snapshot_is_adopted() {
     let view = parked(&app, &a);
     assert_eq!(view.context_snapshot_cache, Some(snapshot));
     assert!(!view.context_refresh_inflight, "the next one may start");
+}
+
+/// Nobody sees the snapshot of a parked session, so a new one is computed
+/// when the session is selected.
+#[tokio::test]
+async fn a_context_snapshot_is_computed_for_the_selected_session_only() {
+    let (mut app, a, b) = app_in_a().await;
+    app.switch_to_session(&b).expect("select B");
+    app.set_context_panel_shown(true);
+    let index = app.background.position(&a).expect("A is parked");
+    let view = app.background.view_mut_for_test(index);
+    // One of before the last message: it is dropped.
+    view.context_refresh_inflight = true;
+    *view.context_snapshot_result.lock().expect("slot") = Some(ContextPartitionSnapshot {
+        memory_message_count: view.messages.len() + 1,
+        ..ContextPartitionSnapshot::default()
+    });
+    app.poll_background_sessions().await;
+    assert!(!parked(&app, &a).context_refresh_inflight);
+    app.switch_to_session(&a).expect("select A");
+    assert!(
+        app.session.context_refresh_inflight,
+        "A is read when selected"
+    );
 }
 
 #[tokio::test]
@@ -1359,4 +1508,25 @@ async fn a_research_plan_command_answers_its_own_project() {
     app.research_plan_from_dialog(false);
     assert!(first.await.is_ok());
     assert_eq!(app.research_plan, None, "the decided one is not shown");
+}
+
+/// The command answers a run of the current project only, so the status line
+/// offers it for those and names the project of another.
+#[tokio::test]
+async fn the_status_line_of_a_research_plan_names_another_project() {
+    let (mut app, _a, _b) = app_in_a().await;
+    let _other = waiting_plan(&mut app, "/work/p1", "runtimes", "tokio").await;
+    assert!(
+        app.status.contains("'runtimes' of project '/work/p1'"),
+        "{}",
+        app.status
+    );
+    assert!(!app.status.contains("/research plan"), "{}", app.status);
+    let here = app.cwd_path.display().to_string();
+    let _own = waiting_plan(&mut app, &here, "runtimes", "smol").await;
+    assert!(
+        app.status.contains("/research plan approve runtimes"),
+        "{}",
+        app.status
+    );
 }

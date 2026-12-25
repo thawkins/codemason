@@ -566,7 +566,8 @@ impl App {
     /// the wrong one, and the report turn starts there. A merge that already
     /// happened is a fact about the forge, so the status line names it too, and
     /// the session is told of it when no turn can: when its queue is busy or
-    /// full, or when it is closed, for when it is opened again.
+    /// full, or when it is closed, for when it is opened again. A full queue of
+    /// the selected session is reported in the same way.
     ///
     /// # Returns
     ///
@@ -596,8 +597,15 @@ impl App {
             } => {
                 let turn = merge_report(&label, &url, &head_sha, note.as_deref());
                 let outcome = self.with_open_session(&session_id, |app| app.start_merge_turn(turn));
-                if !selected {
-                    let merged = format!("merge it: {label} merged at {}", short_sha(&head_sha));
+                let full = outcome == Some(FixedTurnOutcome::QueueFull);
+                if !selected || full {
+                    let mut merged =
+                        format!("merge it: {label} merged at {}", short_sha(&head_sha));
+                    if full {
+                        merged.push_str(
+                            ", but the queue is full, so its report to the agent was not queued",
+                        );
+                    }
                     if outcome != Some(FixedTurnOutcome::Dispatched) {
                         let note = note.map(|note| format!("\n{note}")).unwrap_or_default();
                         self.report_to_session(&session_id, &format!("{merged}\n{url}{note}"));

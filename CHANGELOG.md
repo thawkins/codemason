@@ -303,12 +303,16 @@
   one while the branch or the request is checked. They did nothing then. In a closed
   session nothing is started, and it says so when you open it again; a merge that was done
   is reported there.
+- **Merge it** says that the request was merged, and at which commit, also when the message
+  queue is full and its report cannot be queued. It only said that the queue is full.
 - A second `/new` or `/spec govcreate` is refused while one runs. It took over the output of
   the first.
 - A message queued behind a compaction is sent when the compaction ends, also in a session
   that is not selected. It waited until you selected the session.
+- Autopilot and a queued message no longer start two turns at once after a compaction.
 - Research: when two runs wait for the review of their plan, the second plan is shown after
-  the first is decided. It replaced the first one on screen, with your edits.
+  the first is decided. It replaced the first one on screen, with your edits. A plan takes
+  no click or key for half a second after it appears, so a double click answers one plan.
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it.
