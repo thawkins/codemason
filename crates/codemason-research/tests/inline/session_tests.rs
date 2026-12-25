@@ -51,8 +51,8 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
             captured: 2,
             excluded: 3,
             excluded_by_reason: [
-                (ExclusionReason::PdfDisabled, 1usize),
-                (ExclusionReason::LowRelevance, 1),
+                (ExclusionReason::LowRelevance, 1usize),
+                (ExclusionReason::ContentTooShort, 1),
                 (ExclusionReason::FetchFailed, 1),
             ]
             .into_iter()
@@ -71,8 +71,8 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     ];
     let excluded_by_reason = [
         (ExclusionReason::ScholarlyEngine, 1usize),
-        (ExclusionReason::PdfDisabled, 1),
         (ExclusionReason::LowRelevance, 1),
+        (ExclusionReason::ContentTooShort, 1),
         (ExclusionReason::FetchFailed, 1),
     ]
     .into_iter()
@@ -97,7 +97,7 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     );
     assert!(
         detail.ends_with(
-            "| totals | 7 | 3 | 4 | 1 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |\n\n"
+            "| totals | 7 | 3 | 4 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |\n\n"
         ),
         "table must be followed by a blank line and the totals row must \
          carry the reason and fetch-failure columns:\n{detail}"
@@ -107,22 +107,19 @@ fn format_width_sweep_detail_renders_reason_columns_and_blank_lines() {
     // delimiter row that left-aligns the label and right-aligns every count.
     assert!(
         detail.contains(
-            "| engine | considered | captured | excluded | papers | pdf | relev | short | age | fetch | t/o | net | blk | http | wall | js | extr |\n\
-             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+            "| engine | considered | captured | excluded | papers | relev | short | age | fetch | t/o | net | blk | http | wall | js | extr |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n"
         ),
         "header and delimiter rows must form a markdown table:\n{detail}"
     );
     // Per-engine breakdown row.
     assert!(
-        detail.contains(
-            "| langsearch | 5 | 2 | 3 | 0 | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |"
-        ),
+        detail
+            .contains("| langsearch | 5 | 2 | 3 | 0 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |"),
         "langsearch row must break exclusions out by reason:\n{detail}"
     );
     assert!(
-        detail.contains(
-            "| openalex | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"
-        ),
+        detail.contains("| openalex | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"),
         "openalex row must break exclusions out by reason:\n{detail}"
     );
 }
@@ -2251,28 +2248,54 @@ async fn multiple_from_files_all_captured_as_sources() {
     );
 }
 
-/// D-007: A PDF supplied via `--from-file` automatically enables PDF web
-/// sources for the gather phase even when `--use-pdf` is not set.
+/// A PDF of one page with these lines.
+fn text_pdf(lines: &[&str]) -> Vec<u8> {
+    let lines: String = lines
+        .iter()
+        .map(|line| format!("({line}) Tj T* "))
+        .collect();
+    let content = format!("BT /F1 12 Tf 14 TL 50 700 Td {lines}ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+         /Resources << /Font << /F1 4 0 R >> >> >>"
+            .to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    let mut pdf = "%PDF-1.4\n".to_string();
+    let mut table = "xref\n0 6\n0000000000 65535 f \n".to_string();
+    for (index, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let start = pdf.len();
+    pdf.push_str(&format!(
+        "{table}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    ));
+    pdf.into_bytes()
+}
+
+/// D-007: a run seeded with a PDF via `--from-file` needs no flag for it: it ends
+/// well, or says that the text of this one could not be extracted.
 #[tokio::test]
-async fn from_file_pdf_auto_enables_pdf_web_sources() {
+async fn from_file_pdf_needs_no_flag() {
     let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
-
-    // Create a minimal valid PDF bytestream so the extension check
-    // passes without needing the full PDF parser in this unit test.
+    let text = "The price of a small car went up in the spring.";
     let pdf = tmp.path().join("report.pdf");
-    tokio::fs::write(
-        &pdf,
-        b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-    )
-    .await
-    .unwrap();
+    let bytes = text_pdf(&[text; 12]);
+    tokio::fs::write(&pdf, bytes).await.unwrap();
 
-    let manager = ResearchManager::new(&research_root);
     let web = WebGatherer::new(Arc::new(NoSearch), Arc::new(NoFetch));
     let session = ResearchSession::new(
-        manager,
+        ResearchManager::new(&research_root),
         Some(web),
         None,
         Arc::new(crate::analysis::NoopAnalysisEngine),
@@ -2283,56 +2306,16 @@ async fn from_file_pdf_auto_enables_pdf_web_sources() {
             from_files: vec![pdf],
             ..InputConfig::default()
         },
-        web: WebConfig {
-            use_pdf_web_sources: false,
-            ..WebConfig::default()
-        },
         ..SessionConfig::default()
     };
-
-    // The effective flag: a .pdf --from-file seed implies PDF web sources even
-    // with `--use-pdf` off, while a non-PDF seed (or no seed) with the flag off
-    // does not.
-    assert!(
-        cfg.allow_pdf_web_sources(),
-        "a .pdf --from-file entry must enable PDF web sources"
-    );
-    let non_pdf = SessionConfig {
-        input: InputConfig {
-            from_files: vec![tmp.path().join("notes.txt")],
-            ..InputConfig::default()
-        },
-        web: WebConfig {
-            use_pdf_web_sources: false,
-            ..WebConfig::default()
-        },
-        ..SessionConfig::default()
-    };
-    assert!(
-        !non_pdf.allow_pdf_web_sources(),
-        "a non-PDF --from-file entry must not enable PDF web sources"
-    );
-    let explicit = SessionConfig {
-        web: WebConfig {
-            use_pdf_web_sources: true,
-            ..WebConfig::default()
-        },
-        ..SessionConfig::default()
-    };
-    assert!(
-        explicit.allow_pdf_web_sources(),
-        "--use-pdf must enable PDF web sources without a PDF seed"
-    );
-
-    // The actual extraction may fail due to the stub PDF content, so we allow
-    // either success or a FromFileExtractFailed error.
-    let result = session
+    let outcome = session
         .run("pdf-flag-test", "PDF Flag", &cfg, Arc::new(NoopObserver))
         .await;
-    match result {
-        Ok(_) | Err(ResearchError::FromFileExtractFailed { .. }) => {}
-        Err(e) => panic!("unexpected error: {e:?}"),
-    }
+    outcome.expect("the PDF is read");
+    let name = ResearchName::try_new("pdf-flag-test").unwrap();
+    let report = ResearchIo::find_research_md(&research_root, &name).await;
+    let report = tokio::fs::read_to_string(report.unwrap()).await.unwrap();
+    assert!(report.contains("price of a small car"), "{report}");
 }
 
 #[test]
@@ -2599,8 +2582,8 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
 async fn h001_local_phase_timeout_aborts_slow_local_gather() {
     use crate::local_gatherer::{GrepMatch, LocalGatherer, LocalTool};
 
-    // LocalTool that sleeps 5s on glob and would then yield one matching
-    // source, so a run without the phase timeout takes ~5s *and* captures a
+    // LocalTool that sleeps 60s on glob and would then yield one matching
+    // source, so a run without the phase timeout takes ~60s *and* captures a
     // local source.
     struct SlowLocal;
     #[async_trait]
@@ -2610,7 +2593,7 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
             _root: &std::path::Path,
             _pattern: &str,
         ) -> anyhow::Result<Vec<std::path::PathBuf>> {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             Ok(vec![std::path::PathBuf::from("src/lib.rs")])
         }
         async fn grep(
@@ -2671,9 +2654,10 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
         outcome.is_ok(),
         "run should complete even with local timeout"
     );
-    // The 1 s phase timeout must fire well before the mock's 5 s sleep ends.
+    // The 1 s phase timeout must fire well before the mock's 60 s sleep ends. The wide gap
+    // keeps a busy machine from failing the test: the rest of the run alone can take 2 s.
     assert!(
-        elapsed < std::time::Duration::from_secs(3),
+        elapsed < std::time::Duration::from_secs(30),
         "local phase timeout must abort the gather, took {elapsed:?}"
     );
     // The local phase timed out so no local sources should be captured.
@@ -3100,6 +3084,90 @@ fn verify_and_polish_marks_unsupported_citations_instead_of_aborting() {
     assert_eq!(synth.cite_check.failed_claims.len(), 2);
 }
 
+/// What the audits wrote about a finding follows it when the polish step drops an
+/// empty finding before it.
+#[test]
+fn verify_and_polish_renumbers_the_audits_after_an_empty_finding() {
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+    let router_observer = TierRouterToSessionObserver::new(observer.clone());
+    let mut router = TierRouter::new_with_mode(
+        "polish",
+        "polish",
+        "topic",
+        crate::run_config::Tier::Full,
+        crate::run_config::ResearchMode::default(),
+    );
+    while let Some(step) = router.next_step() {
+        if step == RunStep::Polish {
+            break;
+        }
+        router.start_step(step, &router_observer);
+        router.finish_step(step, &router_observer);
+    }
+    assert_eq!(router.next_step(), Some(RunStep::Polish));
+
+    let about = || vec!["Finding 3 cites no source".to_string()];
+    let mut synth = SynthesisArtifacts {
+        analysis: AnalysisResult {
+            summary: "Finding 3 leads.".to_string(),
+            findings: ["One.", " ", "Three."].map(String::from).to_vec(),
+            ..AnalysisResult::default()
+        },
+        synth_outcome: SynthesizeOutcome::Llm,
+        final_model_label: None,
+        synthesis_audit: crate::synthesis::SynthesisAudit {
+            critic_reports: vec![crate::synthesis::CriticReport {
+                issues: about(),
+                gaps: about(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        patch_result: PatchResult {
+            patches: vec![crate::patcher::SurgicalPatch {
+                reason: about().remove(0),
+                ..Default::default()
+            }],
+            ..PatchResult::empty()
+        },
+        cite_check: CitationCheckResult {
+            failed_claims: about(),
+            issues: about(),
+            ..CitationCheckResult::empty()
+        },
+        polish_result: PolishResult::empty(),
+        readability_audit: ReadabilityAudit::empty(),
+    };
+
+    ResearchSession::verify_and_polish(
+        &SessionConfig::default(),
+        &observer,
+        &[],
+        &mut synth,
+        &mut router,
+        &router_observer,
+    );
+
+    assert_eq!(synth.analysis.summary, "Finding 2 leads.");
+    let critic = &synth.synthesis_audit.critic_reports[0];
+    let reason = [synth.patch_result.patches[0].reason.clone()];
+    for texts in [
+        &critic.issues[..],
+        &critic.gaps,
+        &reason,
+        &synth.cite_check.failed_claims,
+        &synth.cite_check.issues,
+    ] {
+        assert_eq!(texts, ["Finding 2 cites no source"]);
+    }
+    // The readability audit comes after the polish, so it had the new numbers.
+    let readability = &synth.readability_audit.issues;
+    assert!(
+        readability[1].starts_with("Finding 2 is missing"),
+        "{readability:?}"
+    );
+}
+
 /// R-07: separate gather passes each number bodies from `web-01`, so two web
 /// sources can carry the same `body_path`. `write_document` numbers the files
 /// by position, so the concept-citation map must use that position too, not
@@ -3192,7 +3260,7 @@ async fn iterative_pass_applies_run_web_settings() {
     cfg.analysis.iterations = Some(2);
 
     session
-        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver), None, None)
+        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver), None, None, None)
         .await
         .unwrap();
 
@@ -3226,7 +3294,7 @@ async fn run_analysis_applies_synthesis_cap_before_indexing_sources() {
     cfg.analysis.max_synthesis_sources = Some(2);
 
     let name = ResearchName::try_new("r04").unwrap();
-    let mut state = ResearchSession::new_run_state(name, "R04", &cfg);
+    let mut state = ResearchSession::new_run_state(name, "R04", &cfg, chrono::Utc::now());
     state.sources = ["a", "b", "c"]
         .iter()
         .map(|id| Source::Spec {
@@ -3320,7 +3388,7 @@ async fn researcher_web_settings_requires_the_tier_threshold_from_the_vault() {
     let web = WebGatherer::new(log.clone(), fetch).with_vault(Arc::new(vault));
     let config = SessionConfig::default();
     assert!(config.engine.tier.sufficient_sources() > 1);
-    let web = researcher_web_settings(web, &config);
+    let web = researcher_web_settings(web, &config, None);
     let _ = web
         .gather_with_observer("rust async runtime", 5, None)
         .await;

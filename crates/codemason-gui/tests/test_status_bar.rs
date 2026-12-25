@@ -742,3 +742,97 @@ fn test_status_bar_research_chip_click_scrolls_to_the_card() {
         "the click brought the card into view"
     );
 }
+
+#[path = "support_research_runs.rs"]
+mod runs;
+
+/// The chip counts the same steps as the card, and says how many runs go on
+/// only when there is more than one.
+#[test]
+fn test_status_chip_shows_the_step() {
+    use codemason_gui::panels::status_bar::research_chip;
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let label = |app: &App| {
+        let chip = research_chip(app, std::time::Instant::now());
+        chip.expect("a chip").label
+    };
+    app.research_progress.push(runs::comparison());
+    assert_eq!(label(&app), "Research: 4 of 7");
+    app.research_progress.push(runs::tracker());
+    assert_eq!(label(&app), "Research: 4 of 6 - 2 running", "the newest");
+
+    // A run that waits for the reader comes first, however old it is.
+    app.research_reviews.push(waiting("small-suvs-uk"));
+    assert_eq!(label(&app), "Research: waiting for your check - 2 running");
+    let chip = research_chip(&app, std::time::Instant::now()).expect("a chip");
+    assert_eq!((chip.name.as_str(), chip.review), ("small-suvs-uk", true));
+    app.research_reviews.clear();
+
+    let asked = codemason_research::recipe::RecipeEvent::stage(
+        3,
+        codemason_research::recipe::StageState::Failed,
+        "clarification needed",
+    );
+    app.research_progress[0].apply_recipe(asked);
+    assert_eq!(label(&app), "Research: 4 of 6 - 2 running", "it is ending");
+    app.research_progress[0].apply_recipe(codemason_research::recipe::RecipeEvent::Question);
+    assert_eq!(label(&app), "Research: waiting for your answer - 2 running");
+    app.research_progress = vec![runs::stopped(runs::comparison())];
+    assert!(research_chip(&app, std::time::Instant::now()).is_none());
+}
+
+/// The list of the run `name`, in session `s`, waiting to be checked.
+fn waiting(name: &str) -> codemason_app_core::app::research_review::PendingReview {
+    use codemason_app_core::app::research_review_edit::{
+        Alternative, Property, RecipePlan, ResearchKind,
+    };
+    codemason_app_core::app::research_review::PendingReview {
+        name: name.to_string(),
+        topic: "small SUVs".to_string(),
+        plan: RecipePlan {
+            kind: ResearchKind::Compare,
+            ranked_by: String::new(),
+            alternatives: vec![Alternative {
+                name: "Ford Puma".to_string(),
+                sites: 2,
+                yours: false,
+                named_by: Vec::new(),
+            }],
+            also_seen: Vec::new(),
+            item_kind: String::new(),
+            properties: vec![Property::named("Price")],
+        },
+        deadline: None,
+        session_id: Some("s".to_string()),
+    }
+}
+
+/// While a list waits, the chip opens it.
+#[test]
+fn test_status_chip_opens_the_waiting_check() {
+    use codemason_gui::dialogs::research_review::COMPARE_TITLE;
+    let mut rig = rig(|_, app| {
+        app.session.session_id = Some("s".to_string());
+        app.research_progress.push(runs::comparison());
+        // Something typed keeps the screen from opening by itself.
+        app.session.input = "a message".to_string();
+        app.research_reviews.push(waiting("small-suvs-uk"));
+    });
+    rig.harness.run_steps(5);
+    let open = |rig: &Rig| {
+        rig.harness
+            .query_all_by_label(COMPARE_TITLE)
+            .next()
+            .is_some()
+    };
+    assert!(!open(&rig));
+    rig.harness
+        .get_by_label("Research: waiting for your check")
+        .click();
+    rig.harness.run_steps(5);
+    assert!(open(&rig));
+}

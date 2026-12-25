@@ -86,6 +86,7 @@ pub mod planner;
 mod polarity;
 pub mod provider_stats;
 pub mod readability;
+pub mod recipe;
 pub mod reconcile;
 pub mod research_name;
 pub mod run_claim;
@@ -102,6 +103,7 @@ pub mod source_vault;
 pub mod state;
 pub mod status;
 pub mod supervisor;
+pub mod support;
 pub mod synthesis;
 pub mod tier_router;
 pub mod verify;
@@ -121,7 +123,7 @@ pub use cancel::RunCancel;
 pub use cite_checker::{CitationCheckResult, check_citations};
 pub use clarify::needs_clarification;
 pub use cli::{
-    CliEventLine, ResearchCliCommand, quote_recorded_value, render_deck_event_json,
+    CliEventLine, ResearchCliCommand, TrackFrom, quote_recorded_value, render_deck_event_json,
     render_list_output, render_list_output_json, render_search_output, render_search_output_json,
     render_session_event_cli, render_session_event_human, render_session_event_json,
     render_show_output, render_show_output_json, session_event_json, show_source_rows,
@@ -163,8 +165,8 @@ pub use entities::{
     extract_entities_for_competitive_analysis, infer_competitive_set,
 };
 pub use evaluation::{EvaluationScorecard, evaluate_report, render_scorecard};
-pub use export::{ExportError, ExportFormat, export_item};
-pub use io::{IndexEntry, ResearchIo, ResearchIoError, is_valid_template_name};
+pub use export::{ExportError, ExportFormat, ExportWhich, export_item};
+pub use io::{IndexEntry, ResearchIo, ResearchIoError, file_in_its_folder, is_valid_template_name};
 pub use item::{
     DERIVED_TITLE_MAX_CHARS, ResearchItem, ResearchItemError, derive_title, derive_title_files,
     derive_title_full,
@@ -202,6 +204,11 @@ pub use provider_stats::ProviderCallStats;
 pub use readability::{
     PolishChange, PolishResult, ReadabilityAudit, audit_readability, polish_analysis,
 };
+pub use recipe::{
+    Bounds, ComparePlan, MAX_ALTERNATIVES, RecipeError, RecipeEvent, RecipeGate, RecipeModel,
+    RecipeOptions, RecipePlan, RecipeWork, ReportPlan, ResearchKind, ReviewDecision, StageState,
+    TrackPlan, compare_plan, cost_line, report_plan, stated_count, track_plan,
+};
 pub use reconcile::{
     CrossLocusReconcile, ReconcilePair, SourceTensions, TensionKind, TensionRecord,
     build_cross_locus_reconcile, build_source_tensions,
@@ -212,7 +219,8 @@ pub use run_manifest::{
     ResumeOutcome, RunManifest, RunManifestError, RunStep, StepEntry, StepStatus,
 };
 pub use run_request::{
-    InvocationParseError, ResearchRunRequest, build_session_config, effective_research_settings,
+    InvocationParseError, ResearchRunRequest, UpdateRefusal, build_session_config,
+    effective_research_settings,
 };
 pub use scoreboard::{GradeBand, METER_CELLS, render_meter_bar};
 pub use search_budget::{SearchBudget, SharedQueryCache};
@@ -223,7 +231,7 @@ pub use session::{
     SupervisorConfig, SynthesisEvent, SynthesizeOutcome, WebConfig, parse_model_ref,
 };
 pub use source::{LocalSourceKind, Source};
-pub use source_age::{AgeSpan, AgeSpanError, AgeUnit};
+pub use source_age::{AgeSpan, AgeSpanError, AgeUnit, AgeWindow};
 pub use source_vault::{NewVaultSource, SourceVault, SourceVaultError, VaultSource};
 pub use state::{
     EvidenceGap, ResearchPlan, ResearchState, StateCounts, SubQuestion, SubQuestionStatus,
@@ -233,6 +241,10 @@ pub use supervisor::{
     DEFAULT_MAX_CONCURRENT_RESEARCH_UNITS, IterativeResearcherNode, ResearcherAssignment,
     ResearcherNode, ResearcherStatus, SupervisorNode, SupervisorState,
 };
+pub use support::{
+    Copies, SitePage, SiteType, Support, SupportInputs, SupportPage, TextPrint, site_type_by_rule,
+    site_types, support, support_line, support_text,
+};
 pub use synthesis::{CriticReport, SynthesisAudit, build_synthesis_audit};
 pub use tier_router::{TierRouter, TierRouterObserver, TierRouterToSessionObserver};
 pub use verify::{KeywordVerifier, VerificationResult, Verifier};
@@ -240,7 +252,8 @@ pub use web_date::extract_published_at;
 pub use web_gatherer::{
     DEFAULT_FETCH_CONCURRENCY, DEFAULT_FETCH_TIMEOUT, DEFAULT_MAX_QUERIES, DEFAULT_MAX_WEB_RESULTS,
     DEFAULT_SEARCH_MAX_RETRIES, DEFAULT_SEARCH_RETRY_BASE_DELAY_MS, FetchFailure, FetchFailureKind,
-    GatherEvent, GatherResult, HeuristicQueryDecomposer, LlmQueryDecomposer, QueryDecomposer,
-    WebFetchTool, WebFetchedPage, WebGatherError, WebGatherer, WebSearchHit, WebSearchTool,
-    WebSourceKind, classify_web_source, search_query_age_hint,
+    GatherEvent, GatherResult, HeuristicQueryDecomposer, LlmQueryDecomposer, PageMemo, PageRequest,
+    QueryDecomposer, RefusalKind, RefusedPage, RefusedPages, WebFetchTool, WebFetchedPage,
+    WebGatherError, WebGatherer, WebSearchHit, WebSearchTool, WebSourceKind, classify_web_source,
+    search_query_age_hint,
 };

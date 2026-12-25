@@ -476,27 +476,12 @@ per-project state lives in `.codemason/`. Start with
   spec already implemented or verified is listed but cannot be chosen, because
   `/spec impl` refuses it). The **Research** tab after it, the last one before
   **Help**, carries **Create** (a dialog of the `/research create` options:
-  Topic first, with the Name suggested from it, then Depth, Tier, Mode and
-  Format with a hint per value, and under Advanced one Material tab per option
-  group - Run, Sources, Models, Limits, Options - each saying when it has an
-  error or how many fields it changes, holding a field for every flag the
-  command takes (model options are dropdowns over the configured models, and
-  only Ctrl+Enter or Start begins a run),
-  over the option list itself rather than a copy of it, so a value the command
-  would refuse is marked where it was typed and Start research waits for a
-  valid research name and every field on every tab to be usable; the four
-  options with a closed set of values (Depth, Tier, Mode, Format) are dropdowns
-  over exactly those values, opened on the value the run uses when the flag is
-  not given - `standard`, `full`, `tiered`, `report`, except that a competitive
-  mode produces a `comparison-table` unless a format is named, so the Format
-  dropdown follows the Mode it is under - so the field says what will happen
-  rather than naming nothing, and a field left on it writes nothing, leaving the
-  option out exactly as a typed command does, while picking another value writes
-  it and picking the run's own value again takes the pick back (a format the
-  mode's default makes a real choice, `report` under a competitive mode, is
-  written rather than left out, because omitting it there produces the
-  comparison table); any other blank field is the option left out too, so the
-  run's configured default applies exactly as it does to a typed command) and
+  the type as three cards - Report, Comparison, Tracker - then the topic, the
+  depth with a line on what the run can cost, how old pages may be with the
+  date that gives, and a few options that depend on the type, such as the
+  alternatives to compare; a topic that reads like another type gets a hint
+  with a button, never a switch; the other options are typed, and only
+  Ctrl+Enter or Start research begins a run) and
   **List** (this project's
   research items as a large Material dialog: a searchable, sortable table of
   every item's name, title with its topic, status and the day it was last
@@ -838,12 +823,15 @@ per-project state lives in `.codemason/`. Start with
   remote creation + push (`--github`/`--gitlab`); progress streams live in the
   message window; also available as the `cdmn new` CLI subcommand
 - **Research system** — `/research` slash command family and `cdmn research` CLI for
-  structured information gathering (web search + local file cross-referencing) with
+  structured information gathering (web search + local file cross-referencing) in
+  three types - a report, a comparison of alternatives with quoted values and a
+  ranking (`--type compare`), and a tracker that writes a newsletter of what changed
+  (`--type track`) - with
   self-contained dated report outputs (`research/<name>/RESEARCH-<YYYY-MM-DD>.md`
   plus the `CORPA-<YYYY-MM-DD>.md` QA companion, so a `/research update` re-run
   keeps the earlier run's report; an item created by an older codemason keeps its
   legacy undated `RESEARCH.md` / `CORPA.md`, and every read surface resolves
-  whichever exists) and `GET/POST/DELETE /research` HTTP endpoints;
+  whichever exists) and `GET/POST/PUT/DELETE /research` HTTP endpoints;
   concept/finding output limits (`--max-concepts`/`--max-findings`, `research.max_concepts`/
   `research.max_findings`), a topic-decomposition query limit (`--max-queries`,
   `research.max_queries`, default 20; `0` = unbounded), scholarly-engine control (scholarly backends are

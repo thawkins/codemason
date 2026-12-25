@@ -20,19 +20,22 @@
 //! background tasks.
 
 use crate::deck::{DeckElement, ReportSeries};
+use crate::document::without_escapes;
 use crate::document::{
-    AssembledDocument, ResearchDocument, assemble_document, mark_in_progress,
-    render_corpa_skeleton, render_skeleton, render_supporting_file,
+    AssembledDocument, ResearchDocument, assemble_document, assemble_recipe_document,
+    mark_in_progress, render_corpa_skeleton, render_skeleton, render_supporting_file,
 };
 use crate::io::{IndexEntry, ResearchIo, ResearchIoError};
 use crate::item::ResearchItem;
+use crate::recipe::{ResearchKind, continue_refusal};
 use crate::research_name::{ResearchName, ResearchNameError};
 use crate::source::Source;
 use crate::state::{ResearchState, SubQuestionStatus};
 use crate::status::ResearchStatus;
+use crate::support::SiteType;
 use chrono::{DateTime, Utc};
 use codemason_types::strutil::truncate_bytes;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 // PERF-080: FxHash for the short non-adversarial item-path/key sets.
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -64,6 +67,13 @@ pub enum ResearchError {
     /// A duplicate create attempt (FR-016).
     #[error("research item '{0}' already exists; use `/research open {0}` to view it")]
     AlreadyExists(String),
+    /// A comparison or tracker run failed: the message of its
+    /// [`RecipeError`](crate::recipe::RecipeError).
+    #[error("{0}")]
+    Recipe(String),
+    /// `continue` on an item whose type cannot be continued.
+    #[error("{0}")]
+    ContinueNotSupported(String),
     /// The primary `--from-url` page could not be fetched.
     #[error("failed to fetch --from-url '{url}': {message}")]
     FromUrlFetchFailed {
@@ -178,7 +188,8 @@ pub struct SearchIndexEntry {
     pub modified_at: DateTime<Utc>,
     /// Full body text (after frontmatter) of the research report. Used by
     /// [`ResearchManager::search`] to match queries against the complete
-    /// document content without re-reading each file from disk.
+    /// document content without re-reading each file from disk. Marks that the
+    /// report escapes are as a reader sees them.
     #[serde(default)]
     pub search_text: String,
     /// When this entry was built from the report (UTC). A report modified
@@ -411,7 +422,11 @@ impl ResearchManager {
             }
         }
         // Sort by modified descending (FR-004) - newest first.
-        items.sort_by_key(|a| std::cmp::Reverse(a.modified_at));
+        // The folder is read in the order of the disk, so ties go by name.
+        items.sort_by(|a, b| {
+            let newest = b.modified_at.cmp(&a.modified_at);
+            newest.then_with(|| a.name.as_str().cmp(b.name.as_str()))
+        });
         Ok(items)
     }
 
@@ -616,7 +631,7 @@ impl ResearchManager {
                         )
                     });
             let body = match tokio::fs::read_to_string(&path).await {
-                Ok(b) => b,
+                Ok(b) => without_escapes(&b),
                 Err(_) => continue,
             };
             if let Some((byte_idx, match_len)) = find_case_insensitive(&body, &q_lower) {
@@ -775,11 +790,95 @@ impl ResearchManager {
                 self.suggest_closest(name.as_str()).await,
             ));
         }
-        // 1. Render frontmatter + body for the new content.
-        let assembled = assemble_document(doc);
+        // Assembly reads every cited page to score the findings, which would
+        // hold up the other tasks of an async worker.
+        let owned = doc.clone();
+        let assembled = tokio::task::spawn_blocking(move || assemble_document(&owned))
+            .await
+            .map_err(|e| ResearchError::Io(std::io::Error::other(e).into()))?;
+        // Named for the day of the run, not for the day the item was created.
+        self.write_files(&doc.item, &assembled, Utc::now()).await?;
+        Ok(assembled)
+    }
 
-        // 2. Rewrite supporting files for every source that has a body.
-        for (idx, source) in doc.item.sources.iter().enumerate() {
+    /// Write the report and the CORPA companion of a comparison or tracker run
+    /// for an existing item, and its `sources` as [`Self::write_document`]
+    /// does: source `n` of the item is `sources/web-<n>.md`.
+    ///
+    /// # Arguments
+    /// * `item` - the item with the run's sources; its frontmatter is written, and
+    ///   its creation day names the two files.
+    /// * `body` - the report from its first section on, without a title.
+    /// * `corpa` - the sections of the companion before its sources table.
+    /// * `site_types` - the types of the sites, for that table.
+    ///
+    /// # Errors
+    /// [`ResearchError::NotFound`] when there is no such item, and
+    /// [`ResearchError::Io`] when a file cannot be written.
+    pub async fn write_recipe_document(
+        &self,
+        item: &ResearchItem,
+        body: &str,
+        corpa: &str,
+        site_types: &BTreeMap<String, SiteType>,
+    ) -> Result<AssembledDocument> {
+        let assembled = assemble_recipe_document(item, body, corpa, site_types);
+        self.write_assembled(item, &assembled).await?;
+        Ok(assembled)
+    }
+
+    /// Write the files that [`Self::document_files`] gives.
+    ///
+    /// # Errors
+    /// Those of [`Self::write_recipe_document`].
+    pub(crate) async fn write_assembled(
+        &self,
+        item: &ResearchItem,
+        assembled: &AssembledDocument,
+    ) -> Result<()> {
+        if !ResearchIo::item_exists(&self.research_root, &item.name).await {
+            return Err(ResearchError::NotFound(
+                item.name.to_string(),
+                self.suggest_closest(item.name.as_str()).await,
+            ));
+        }
+        self.write_files(item, assembled, item.created_at).await
+    }
+
+    /// Write `assembled`, named for `day`, and the supporting files of `item`'s
+    /// sources.
+    async fn write_files(
+        &self,
+        item: &ResearchItem,
+        assembled: &AssembledDocument,
+        day: DateTime<Utc>,
+    ) -> Result<()> {
+        for (path, text) in self.document_files(item, assembled, day) {
+            ResearchIo::atomic_write(&path, &text).await?;
+        }
+        let stamp = crate::io::dated_stamp(day);
+        let path = ResearchIo::dated_research_md_path(&self.research_root, &item.name, &stamp);
+        tracing::info!(
+            name = %item.name,
+            sources = item.sources.len(),
+            path = %path.display(),
+            "research: wrote research report"
+        );
+        self.refresh_index_entry(&item.name).await
+    }
+
+    /// The files of `assembled`, named for `day`, with their texts, in the order
+    /// in which they are written.
+    pub(crate) fn document_files(
+        &self,
+        item: &ResearchItem,
+        assembled: &AssembledDocument,
+        day: DateTime<Utc>,
+    ) -> Vec<(PathBuf, String)> {
+        let (root, name) = (&self.research_root, &item.name);
+        let mut files = Vec::new();
+        // 1. A supporting file for every source that has a body.
+        for (idx, source) in item.sources.iter().enumerate() {
             let prefix = match source {
                 Source::Web { .. } => "web",
                 Source::Local { .. } => "local",
@@ -788,31 +887,25 @@ impl ResearchManager {
             };
             // Supporting files use 1-based zero-padded numbering (`web-01.md`),
             // not the position within the sources list.
-            let index = supporting_index(prefix, &doc.item.sources[..=idx]);
-            let path = ResearchIo::source_body_path(&self.research_root, &name, prefix, index);
-            if let Some(body) = render_supporting_file(source, doc.item.url_cloak) {
-                ResearchIo::atomic_write(&path, &body).await?;
+            let index = supporting_index(prefix, &item.sources[..=idx]);
+            if let Some(body) = render_supporting_file(source, item.url_cloak) {
+                files.push((
+                    ResearchIo::source_body_path(root, name, prefix, index),
+                    body,
+                ));
             }
         }
 
-        // 3. Write the report under this run's dated name, so an earlier
-        //    run's `RESEARCH-<date>.md` survives.
-        let stamp = crate::io::dated_stamp(Utc::now());
-        let path = ResearchIo::dated_research_md_path(&self.research_root, &name, &stamp);
-        ResearchIo::atomic_write(&path, &assembled.content).await?;
+        // 2. The report under this run's dated name, so an earlier run's
+        //    `RESEARCH-<date>.md` survives.
+        let stamp = crate::io::dated_stamp(day);
+        let path = ResearchIo::dated_research_md_path(root, name, &stamp);
+        files.push((path, assembled.content.clone()));
 
-        // 4. Write the CORPA companion with the QA render sections.
-        let corpa_path = ResearchIo::dated_corpa_md_path(&self.research_root, &name, &stamp);
-        ResearchIo::atomic_write(&corpa_path, &assembled.corpa).await?;
-
-        tracing::info!(
-            name = %name,
-            sources = doc.item.sources.len(),
-            path = %path.display(),
-            "research: wrote research report"
-        );
-        self.refresh_index_entry(&name).await?;
-        Ok(assembled)
+        // 3. The CORPA companion with the QA render sections.
+        let path = ResearchIo::dated_corpa_md_path(root, name, &stamp);
+        files.push((path, assembled.corpa.clone()));
+        files
     }
 
     /// Mark the item `InProgress` and persist.
@@ -824,8 +917,81 @@ impl ResearchManager {
         Ok(())
     }
 
+    /// Mark the item `InProgress` as a run of type `kind`, and persist both, so
+    /// that a run that is stopped leaves an item of its type.
+    ///
+    /// The finished report of an item is not touched by a comparison or
+    /// tracker run: it stays as it is until the new one is written, whatever
+    /// ends the run.
+    ///
+    /// # Arguments
+    /// * `name` - the item.
+    /// * `kind` - the type of the run that starts.
+    /// * `invocation` - the command to record for `/research update`; `None`
+    ///   keeps the recorded one.
+    ///
+    /// # Returns
+    /// The report as it was, when this changed it: see
+    /// [`Self::settle_superseded`].
+    ///
+    /// # Errors
+    /// Those of [`Self::show`], and [`ResearchError::Io`] when the report
+    /// cannot be read or written.
+    pub(crate) async fn start_run(
+        &self,
+        name: &str,
+        kind: ResearchKind,
+        invocation: Option<&str>,
+    ) -> Result<Option<ReportBefore>> {
+        let mut item = self.show(name).await?;
+        let finished = match item.status {
+            ResearchStatus::Complete | ResearchStatus::Archived => true,
+            ResearchStatus::Draft | ResearchStatus::InProgress => false,
+        };
+        if finished && kind != ResearchKind::Report {
+            return Ok(None);
+        }
+        let path = ResearchIo::find_research_md(&self.research_root, &item.name).await?;
+        let mut content = ResearchIo::read_file(&path).await?;
+        if item.status == ResearchStatus::InProgress {
+            // Left by a run that was killed.
+            content = replace_frontmatter_status_line(&content, ResearchStatus::Draft);
+        }
+        item.kind = kind;
+        if let Some(invocation) = invocation {
+            item.invocation = Some(invocation.to_string());
+        }
+        mark_in_progress(&mut item);
+        self.persist_frontmatter(&item).await?;
+        self.refresh_index_entry(&item.name).await?;
+        Ok(Some(ReportBefore { path, content }))
+    }
+
+    /// Put the report that [`Self::start_run`] changed back as it was, when the
+    /// run has written another one. Nothing else would end its `InProgress`.
+    ///
+    /// # Errors
+    /// [`ResearchError::Io`] when a file cannot be read or written.
+    pub(crate) async fn settle_superseded(
+        &self,
+        name: &ResearchName,
+        before: &ReportBefore,
+    ) -> Result<()> {
+        let newest = ResearchIo::find_research_md(&self.research_root, name).await?;
+        if newest != before.path {
+            ResearchIo::atomic_write(&before.path, &before.content).await?;
+        }
+        Ok(())
+    }
+
     /// Mark the item `Complete` and persist.
     pub async fn complete_gathering(&self, name: &str) -> Result<()> {
+        self.replace_status(name, ResearchStatus::Complete).await
+    }
+
+    /// Set the status in the item's newest report and leave the rest of the
+    /// report as it is.
+    pub(crate) async fn replace_status(&self, name: &str, status: ResearchStatus) -> Result<()> {
         let name = ResearchName::try_new(name)?;
         let path = ResearchIo::find_research_md(&self.research_root, &name).await?;
         let content = ResearchIo::read_file(&path).await?;
@@ -833,13 +999,9 @@ impl ResearchManager {
         // only replace the status line. Re-rendering from a re-read item would
         // drop the `sources` count because `from_frontmatter` treats it as a
         // count-only hint and initialises `sources` to an empty vec.
-        let new_content = replace_frontmatter_status_line(&content, ResearchStatus::Complete);
+        let new_content = replace_frontmatter_status_line(&content, status);
         ResearchIo::atomic_write(&path, &new_content).await?;
-        tracing::info!(
-            name = %name,
-            status = %ResearchStatus::Complete.as_str(),
-            "research: marked item complete"
-        );
+        tracing::info!(name = %name, status = %status.as_str(), "research: set the item's status");
         self.refresh_index_entry(&name).await?;
         Ok(())
     }
@@ -879,6 +1041,13 @@ impl ResearchManager {
         name: &str,
         follow_up: Option<&str>,
     ) -> Result<ResearchState> {
+        // Checked before anything is written. An item that cannot be read is
+        // left to the steps below to report.
+        if let Ok(item) = self.show(name).await
+            && let Some(refusal) = continue_refusal(item.kind, name)
+        {
+            return Err(ResearchError::ContinueNotSupported(refusal));
+        }
         // A run never writes `state.json`, so an item a run created has none:
         // its plan starts from the item's own topic (R-21).
         let mut state = match self.load_state(name).await {
@@ -1385,7 +1554,7 @@ impl ResearchManager {
     /// `.index.json`, and rewrite both index files from the cache. No other
     /// item is read (R-18). Falls back to a full rebuild when the cache is
     /// missing or cannot be parsed.
-    async fn refresh_index_entry(&self, name: &ResearchName) -> Result<()> {
+    pub(crate) async fn refresh_index_entry(&self, name: &ResearchName) -> Result<()> {
         let index_lock = self.index_write_lock();
         let _index_guard = index_lock.lock().await;
         let _index_file_lock = self.lock_index_file().await?;
@@ -1452,7 +1621,7 @@ impl ResearchManager {
         };
         let (_, body_after_fm) = ResearchIo::split_frontmatter(&body);
         let summary = if readable {
-            extract_one_line_summary(&body_after_fm)
+            without_escapes(&extract_one_line_summary(&body_after_fm))
         } else {
             format!("[unreadable: {}]", research_md.display())
         };
@@ -1466,7 +1635,7 @@ impl ResearchManager {
             summary,
             created_at: i.created_at,
             modified_at: i.modified_at,
-            search_text: body_after_fm,
+            search_text: without_escapes(&body_after_fm),
             indexed_at: Some(indexed_at),
         }
     }
@@ -1618,7 +1787,7 @@ impl ResearchManager {
     /// sees a half-written item. Writers of one item take this lock, so the pair
     /// is always published as one step. Keyed by the item directory, so two
     /// managers over the same root serialise too.
-    fn item_write_lock(&self, name: &ResearchName) -> Arc<tokio::sync::Mutex<()>> {
+    pub(crate) fn item_write_lock(&self, name: &ResearchName) -> Arc<tokio::sync::Mutex<()>> {
         use std::collections::HashMap;
         use std::sync::{Mutex, OnceLock};
 
@@ -1680,6 +1849,13 @@ impl ResearchManager {
         };
         suggest_closest_from(&names, target)
     }
+}
+
+/// A report as it was before a run marked it as in progress.
+#[derive(Debug)]
+pub(crate) struct ReportBefore {
+    path: PathBuf,
+    content: String,
 }
 
 // -- Free helpers ---------------------------------------------------------
@@ -1871,6 +2047,10 @@ pub fn render_document_for(
         item.add_source(s.clone());
     }
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: crate::SupportInputs::default(),
         item,
         summary: summary.to_string(),
         findings: Vec::new(),

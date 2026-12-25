@@ -387,3 +387,27 @@ fn test_material_error_banner_states_the_error_and_its_actions() {
     );
     harness.get_by_label("Retry");
 }
+
+/// A banner without actions ends with its text: no empty row is left for them.
+#[test]
+fn test_material_error_banner_without_actions_is_only_its_text() {
+    let height = |action: bool| {
+        let palette = support_material::palette();
+        let harness = support_material::builder()
+            .with_size(egui::vec2(300.0, 200.0))
+            .build_ui(move |ui| {
+                codemason_gui::material::feedback::error_banner(ui, &palette, "refused", |ui| {
+                    if action {
+                        let _ = ui.button("Retry");
+                    }
+                });
+            });
+        let banner = harness.get_by_role_and_label(Role::Alert, "refused").rect();
+        let text = harness.get_by_role_and_label(Role::Label, "refused").rect();
+        (text.top() - banner.top(), banner.bottom() - text.bottom())
+    };
+    let (above, below) = height(false);
+    assert!((above - below).abs() < 1.0, "{above} above, {below} below");
+    let (above, below) = height(true);
+    assert!(below > above + 15.0, "the action has its row: {below}");
+}

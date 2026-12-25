@@ -10,7 +10,8 @@
 //! The types defined here are the foundation for the entire masterfetch
 //! toolset. Subsequent tasks populate the sibling modules
 //! (`security`, `http`, `urlnorm`, `extractor`, `metadata`, `links`,
-//! `envelope`, `focus`, `robots`, `cache`, `search`, `crawl`, `tools`).
+//! `envelope`, `focus`, `robots`, `site_rules`, `cache`, `search`, `crawl`,
+//! `tools`).
 //!
 //! # Requirements
 //!
@@ -28,10 +29,13 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod browser;
 pub mod cache;
+mod content_usage;
 pub mod crawl;
 pub mod envelope;
 pub mod extractor;
+pub mod fetch_slots;
 pub mod focus;
 pub mod http;
 pub mod language;
@@ -41,6 +45,8 @@ pub mod pdf;
 pub mod robots;
 pub mod search;
 pub mod security;
+pub mod site_rules;
+pub mod source_format;
 pub mod tools;
 pub mod urlnorm;
 pub mod youtube;

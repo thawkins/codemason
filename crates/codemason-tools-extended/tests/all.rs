@@ -121,6 +121,8 @@ mod test_masterfetch_language;
 
 #[path = "test_mf_aux.rs"]
 mod test_mf_aux;
+#[path = "test_mf_browser.rs"]
+mod test_mf_browser;
 
 #[path = "test_mf_cache.rs"]
 mod test_mf_cache;
@@ -208,6 +210,8 @@ mod test_mf_security;
 
 #[path = "test_mf_security_notation.rs"]
 mod test_mf_security_notation;
+#[path = "test_mf_site_rules.rs"]
+mod test_mf_site_rules;
 #[path = "test_mf_ssrf_gaps.rs"]
 mod test_mf_ssrf_gaps;
 
@@ -238,6 +242,8 @@ mod test_mf_youtube;
 #[path = "test_no_percall_regex.rs"]
 mod test_no_percall_regex;
 
+#[path = "test_office_text.rs"]
+mod test_office_text;
 #[path = "test_pdf_expert_cff.rs"]
 mod test_pdf_expert_cff;
 

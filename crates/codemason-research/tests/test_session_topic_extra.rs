@@ -128,3 +128,11 @@ fn truncate_at_char_boundary_keeps_exactly_max_chars() {
         MAX_DERIVED_TOPIC_CHARS
     );
 }
+
+#[test]
+fn a_point_inside_a_name_ends_no_sentence() {
+    let body = "Apply on the GOV.UK website for a heat pump grant of 7.5 thousand. More.";
+    let topic = "Apply on the GOV.UK website for a heat pump grant of 7.5 thousand";
+    assert_eq!(derive_topic_from_body(body), topic);
+    assert_eq!(derive_topic_description(body, None).as_deref(), Some(topic));
+}

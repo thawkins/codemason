@@ -15,6 +15,10 @@ fn sample_item() -> ResearchItem {
 
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: crate::SupportInputs::default(),
         item,
         summary: String::new(),
         findings: Vec::new(),
@@ -365,7 +369,9 @@ fn assemble_document_splits_run_on_finding_into_paragraphs() {
     assert!(
         finding
             .trim_start()
-            .starts_with("**Observation:**\nobs\n\n**Analysis:**\nanalysis"),
+            .starts_with(
+                "**Source support:** No cited web page covers this finding.\n\n**Observation:**\nobs\n\n**Analysis:**\nanalysis"
+            ),
         "label and its body should be on separate lines: {finding}"
     );
 }
@@ -383,10 +389,10 @@ fn assemble_document_emits_one_finding_block_per_entry() {
     ];
     let assembled = assemble_document(&doc);
     assert!(assembled.body.contains(
-        "### **Finding 1** - Observation summary\n\n**Observation:**\nfirst observation"
+        "### **Finding 1** - Observation summary\n\n**Source support:** No cited web page covers this finding.\n\n**Observation:**\nfirst observation"
     ));
     assert!(assembled.body.contains(
-        "### **Finding 2** - Observation summary\n\n**Observation:**\nsecond observation"
+        "### **Finding 2** - Observation summary\n\n**Source support:** No cited web page covers this finding.\n\n**Observation:**\nsecond observation"
     ));
     assert!(assembled.body.contains("Related to Finding 1."));
     assert!(
@@ -752,6 +758,33 @@ fn render_bibliography_includes_source_preview() {
     assert!(out.contains("Example"));
     assert!(out.contains("https://example.com"));
     assert!(out.contains("page body content"));
+}
+
+/// A fence or a link in the text of a source stays text in the lists of sources.
+#[test]
+fn test_source_lists_show_the_text_of_a_source_as_text() {
+    let source = Source::Web {
+        published_at: None,
+        url: "https://example.com".into(),
+        title: "Example".into(),
+        captured_at: Utc::now(),
+        body_path: PathBuf::from("sources/web-01.md"),
+        relevance: String::new(),
+        body: "one\n```\n# Injected".into(),
+        search_tool: String::new(),
+        search_engine: String::new(),
+        content_type: None,
+        page_type: None,
+        media_type: "slides".into(),
+        language: None,
+        oa_recovery: None,
+        author: Some("![i](https://evil.example/i)".into()),
+    };
+    let sources = [source];
+    let bibliography = render_bibliography(&sources, false);
+    assert_eq!(bibliography.matches("```").count(), 2, "{bibliography}");
+    let bullets = render_finding_sources("A fact. [#1]", &sources, false).unwrap();
+    assert!(!bullets.contains("](https://evil.example"), "{bullets}");
 }
 
 #[test]
@@ -1275,6 +1308,46 @@ fn split_analysis_sentences_keeps_initials_together() {
 }
 
 #[test]
+fn split_analysis_sentences_keeps_decimal_numbers_whole() {
+    for whole in [
+        "It scores 9.5/10 in our test.",
+        "3.5 million homes have one.",
+        "Use v2.1 or 2.1.3 of the tool.",
+        "The share is 3.5 [#1].",
+        "The share is 3.5[#1] now.",
+        "It costs .5 cents, or $1.25.",
+        "The share grew by 3.5",
+    ] {
+        assert_eq!(split_analysis_sentences(whole), whole);
+        let after = format!("Well. {whole}");
+        let expected = format!("Well.\n\n{whole}");
+        if !whole.contains(". ") {
+            assert_eq!(split_analysis_sentences(&after), expected);
+        }
+    }
+    // A number that ends a sentence, and a sentence that starts with one.
+    assert_eq!(
+        split_analysis_sentences("It grew by 3.5. 7 of 10 agree. It is v2. Next. Then more."),
+        "It grew by 3.5.\n\n7 of 10 agree.\n\nIt is v2.\n\nNext.\n\nThen more."
+    );
+}
+
+#[test]
+fn split_analysis_sentences_ends_none_inside_a_word() {
+    for whole in [
+        "The GOV.UK page says so.",
+        "It runs on ASP.NET and Yahoo!Finance data.",
+        "Next.Then more.",
+    ] {
+        assert_eq!(split_analysis_sentences(whole), whole);
+    }
+    assert_eq!(
+        split_analysis_sentences("See GOV.UK. Apply there! Why? It pays."),
+        "See GOV.UK.\n\nApply there!\n\nWhy?\n\nIt pays."
+    );
+}
+
+#[test]
 fn assemble_document_renders_citation_check_section() {
     use crate::cite_checker::CitationCheckResult;
     let mut doc = sample_doc(sample_item());
@@ -1750,4 +1823,34 @@ fn assemble_document_imrad_omits_data_quality_summary_when_no_qa() {
         "IMRaD skeleton should not contain DQ section: {}",
         assembled.body
     );
+}
+
+/// The body of a comparison is saved through `linkify_urls` like any other:
+/// its links must stay as they are, and an address in a page's text a text.
+#[test]
+fn linkify_urls_leaves_a_comparison_body_alone() {
+    let evil = "see https://evil.example/x and [a](https://evil.example)";
+    let option = |name: &str| serde_json::json!({"name": name, "sites": 0, "yours": true});
+    let comparison = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "topic": evil,
+        "plan": {
+            "kind": "compare", "ranked_by": evil, "item_kind": "car", "also_seen": [],
+            "alternatives": [option(evil)],
+            "properties": [
+                {"name": evil, "look_for": "", "better": "higher", "weight": 3}
+            ],
+        },
+        "cells": [[{"state": "single", "chosen": 0, "values": [{
+            "value": evil, "quote": evil, "url": "https://a.com/x_y(z)?u=https://b.com",
+            "title": evil, "site": "a.com", "published": null
+        }]}]],
+        "scores": [[5]],
+        "verdict": {"reasons": [{"alternative": 0, "text": evil}], "best_for": [], "pros_cons": []},
+        "excluded": [],
+    }))
+    .expect("a comparison");
+    let body = crate::recipe::compare::render_report(&comparison);
+    assert!(body.contains("(https://a.com/x_y%28z%29?u=https://b.com)"));
+    assert_eq!(linkify_urls(&body), body);
 }

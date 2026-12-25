@@ -837,10 +837,9 @@ pub struct SessionProcessor {
     pub auto_approve: bool,
     /// Cached per-component system-prompt builders (FR-008, FR-009).
     ///
-    /// Sharing a single cache across all turns of a session lets the
-    /// `tool_reference`, `codeindex_guidance`, and `team_guidance` strings
-    /// be computed at most once per process-user-message, instead of once
-    /// per step.  Treated as a best-effort cache: a miss is always
+    /// Sharing a single cache across all turns of a session lets the tool
+    /// definitions and the code-index guidance be computed at most once per
+    /// process-user-message, instead of once per step.  Treated as a best-effort cache: a miss is always
     /// acceptable, the cache exists only to skip the work when inputs are
     /// unchanged.
     pub system_prompt_cache: parking_lot::RwLock<Option<Arc<SystemPromptCache>>>,
@@ -2518,9 +2517,8 @@ impl SessionProcessor {
     /// on first use (FR-008, FR-009).
     ///
     /// Sharing a single `SystemPromptCache` across all turns of a session
-    /// lets the `tool_reference`, `codeindex_guidance`, and `team_guidance`
-    /// strings be computed at most once per process-user-message instead
-    /// of once per step.  The cache is advisory: a miss is always
+    /// lets the tool definitions and the code-index guidance be computed at
+    /// most once per process-user-message instead of once per step.  The cache is advisory: a miss is always
     /// acceptable, it exists only to skip the work when inputs are
     /// unchanged.
     pub fn system_prompt_cache(&self) -> Arc<SystemPromptCache> {
@@ -2534,15 +2532,6 @@ impl SessionProcessor {
         let mut guard = self.system_prompt_cache.write();
         *guard = Some(cache.clone());
         cache
-    }
-
-    /// Invalidate the system-prompt component cache.
-    ///
-    /// Call this when the tool registry, code-index state, or team
-    /// membership changes.  Cheap: just bumps a global version counter
-    /// and clears the per-component entries.
-    pub fn invalidate_system_prompt_cache(&self) {
-        self.system_prompt_cache().invalidate_all();
     }
 
     /// Terminal [`FinishReason`] of the last `MessageEnd` on `session_id`,

@@ -294,10 +294,14 @@ pub fn build_corpus_critic(
     }
 }
 
+/// The most queries one gap-fill pass searches.
+pub const MAX_GAP_QUERIES: usize = 5;
+
 /// Derive gap-fill queries from the critic report and the corpus.
 ///
 /// The queries combine the research topic with each gap dimension and with a
-/// generic adversarial prompt, producing up to five focused sub-queries.
+/// generic adversarial prompt, producing up to [`MAX_GAP_QUERIES`] focused
+/// sub-queries.
 #[must_use]
 pub fn derive_gap_queries(
     report: &CorpusCriticReport,
@@ -335,8 +339,8 @@ pub fn derive_gap_queries(
         }
     }
 
-    // Cap at five queries to keep the gap-fill pass bounded.
-    queries.into_iter().take(5).collect()
+    // Capped to keep the gap-fill pass bounded.
+    queries.into_iter().take(MAX_GAP_QUERIES).collect()
 }
 
 /// Count sources that appear to take a positive or negative stance on the topic.

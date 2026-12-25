@@ -164,6 +164,8 @@ impl App {
                 .load(std::sync::atomic::Ordering::Relaxed)
                 != self.seen_event_lag
             || (!self.mcp_client_adopted && self.session_processor.mcp_client.get().is_some())
+            // A scheduled update that the List shows as running ends without a card.
+            || !self.research_list_claimed.is_empty()
             || self.history_dirty;
         jobs || sessions || watched
     }

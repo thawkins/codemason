@@ -103,6 +103,9 @@ impl App {
             // Write research progress the refresh throttle held back (R-24).
             self.flush_research_progress();
 
+            // Close the reviews of runs that ended, or whose session closed.
+            self.sync_research_reviews();
+
             // The same for **Merge it**: merge the checked request, or raise the
             // alert box that says why it cannot be merged.
             self.poll_merge_it_result();

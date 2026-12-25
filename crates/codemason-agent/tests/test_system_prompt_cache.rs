@@ -54,32 +54,6 @@ fn system_prompt_cache_is_singleton() {
 }
 
 #[test]
-fn invalidate_system_prompt_cache_clears_entries() {
-    let processor = test_processor();
-    let cache = processor.system_prompt_cache();
-    // Populate one component.
-    let populated = cache.get_tool_reference(&processor.tool_registry, |_r| {
-        "## Available Tools\n\n- `read`\n".to_string()
-    });
-    assert_eq!(
-        populated,
-        Some("## Available Tools\n\n- `read`\n".to_string())
-    );
-    // The cache now has the entry.
-    let second = cache
-        .get_tool_reference(&processor.tool_registry, |_r| {
-            panic!("compute fn must not be called on cache hit")
-        })
-        .expect("cache hit on unchanged registry");
-    assert_eq!(second, "## Available Tools\n\n- `read`\n");
-    // Invalidate and try again - the compute fn runs again.
-    processor.invalidate_system_prompt_cache();
-    let after_invalidate =
-        cache.get_tool_reference(&processor.tool_registry, |_r| "fresh".to_string());
-    assert_eq!(after_invalidate, Some("fresh".to_string()));
-}
-
-#[test]
 fn codeindex_guidance_caches_active_state() {
     let processor = test_processor();
     let cache = processor.system_prompt_cache();
@@ -113,15 +87,6 @@ fn system_prompt_cache_field_is_exposed() {
     // (and tests) to inspect the cache contents.
     let guard = processor.system_prompt_cache.read();
     assert!(guard.is_none());
-}
-
-#[test]
-fn default_system_prompt_cache_works_through_cache_module() {
-    // Direct sanity test: a freshly-constructed `SystemPromptCache` populates
-    // entries on first call (returns `Some` after the compute runs).
-    let cache = SystemPromptCache::new();
-    let result = cache.get_tool_reference(&ToolRegistry::new(), |_r| "x".to_string());
-    assert_eq!(result, Some("x".to_string()));
 }
 
 /// PERF-034: the subagent wire surface is computed once per tool-registry

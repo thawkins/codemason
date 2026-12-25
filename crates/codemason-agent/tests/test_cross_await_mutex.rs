@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use codemason_agent::event::EventBus;
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::session::SessionManager;
-use codemason_agent::session::cache::{SessionState, SystemPromptCache};
+use codemason_agent::session::cache::SessionState;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::ToolRegistry;
@@ -82,14 +82,4 @@ fn cached_tool_definitions_uses_parking_lot() {
     let processor = test_processor();
     let guard = processor.cached_tool_definitions.read();
     assert!(guard.is_none());
-}
-
-#[test]
-fn system_prompt_cache_invalidate_is_idempotent() {
-    let cache = SystemPromptCache::new();
-    cache.invalidate_all();
-    cache.invalidate_all();
-    cache.invalidate_tool_cache();
-    cache.invalidate_codeindex_cache();
-    cache.invalidate_team_cache();
 }

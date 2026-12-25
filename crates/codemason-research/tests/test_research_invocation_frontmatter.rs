@@ -114,3 +114,30 @@ fn invocation_field_is_public_for_front_ends() {
         Some("POST /research x \"topic\"")
     );
 }
+
+/// A title or topic was written with bare backslashes, and two in a row were read
+/// as an escaped one.
+#[test]
+fn test_backslashes_in_title_and_topic_round_trip() {
+    let name = ResearchName::try_new("paths").expect("a name");
+    for text in [r"C:\\share", r"a \d+ pattern", r#"ends in \""#, r"\"] {
+        let item = ResearchItem::new(name.clone(), text, text);
+        let read = ResearchItem::from_frontmatter(&item.render_frontmatter()).expect("the item");
+        assert_eq!((read.title.as_str(), read.topic.as_str()), (text, text));
+    }
+}
+
+/// The queries and the model lost a backslash at each rewrite of the file.
+#[test]
+fn test_backslashes_in_queries_and_model_stay_over_two_rewrites() {
+    let texts = [r"C:\\share", r"a \d+ pattern", r#"ends in \""#, r"\"];
+    let mut item = sample_item();
+    item.queries = texts.map(str::to_string).to_vec();
+    item.model = Some(r"local/C:\\models".to_string());
+    let mut read = item.clone();
+    for _ in 0..2 {
+        read = ResearchItem::from_frontmatter(&read.render_frontmatter()).expect("the item");
+        assert_eq!(read.queries, item.queries);
+        assert_eq!(read.model, item.model);
+    }
+}

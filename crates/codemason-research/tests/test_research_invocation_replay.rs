@@ -142,7 +142,7 @@ fn from_invocation_rejects_create_without_name() {
 #[test]
 fn parse_update_takes_first_positional_name() {
     match ResearchCliCommand::parse("update my-research") {
-        ResearchCliCommand::Update { name } => assert_eq!(name, "my-research"),
+        ResearchCliCommand::Update { name, .. } => assert_eq!(name, "my-research"),
         other => panic!("expected Update, got {other:?}"),
     }
 }
@@ -152,7 +152,7 @@ fn parse_update_tolerates_extra_arguments() {
     // Recorded CLI/TUI/HTTP update invocations may carry stray arguments;
     // they are tolerated and ignored so replay stays simple.
     match ResearchCliCommand::parse("update my-research --flag value") {
-        ResearchCliCommand::Update { name } => assert_eq!(name, "my-research"),
+        ResearchCliCommand::Update { name, .. } => assert_eq!(name, "my-research"),
         other => panic!("expected Update, got {other:?}"),
     }
 }
@@ -243,4 +243,108 @@ fn typed_parse_is_unchanged_by_the_recorded_escaping() {
         }
         other => panic!("expected Create, got {other:?}"),
     }
+}
+
+// -- research types --------------------------------------------------------
+
+#[test]
+fn test_type_options_survive_the_recording_round_trip() {
+    use codemason_research::cli::quote_recorded_value;
+    let alternatives = [
+        "Ford Puma",
+        "the \"sport\" model",
+        "Acme, Inc.",
+        "--no-review",
+    ];
+    let mut recorded = format!(
+        "/research create suvs {} --type compare --property {} --no-review",
+        quote_recorded_value("small SUVs"),
+        quote_recorded_value("boot \\ space"),
+    );
+    for name in alternatives {
+        recorded.push_str(&format!(" --alternative {}", quote_recorded_value(name)));
+    }
+
+    let req = ResearchRunRequest::from_invocation(&recorded).expect("must replay");
+
+    assert_eq!(req.topic, "small SUVs");
+    assert_eq!(req.recipe.kind.as_str(), "compare");
+    assert_eq!(req.recipe.alternatives, alternatives);
+    assert_eq!(req.recipe.properties, ["boot \\ space"]);
+    assert!(req.recipe.no_review);
+}
+
+/// Reads the checked-in `research/` folder; never writes to it.
+#[test]
+fn test_every_recorded_invocation_still_parses() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research");
+    let mut seen = 0;
+    for item in std::fs::read_dir(&root).expect("research folder") {
+        let dir = item.expect("entry").path();
+        let Ok(files) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for file in files {
+            let path = file.expect("file").path();
+            let report = path.extension().is_some_and(|e| e == "md")
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("RESEARCH"));
+            if !report {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read report");
+            let Some(line) = text.lines().find(|l| l.starts_with("invocation: ")) else {
+                continue;
+            };
+            let block = format!("name: replay\ntitle: replay\n{line}\n");
+            let recorded = codemason_research::ResearchItem::from_frontmatter(&block)
+                .expect("frontmatter")
+                .invocation
+                .expect("invocation");
+            ResearchRunRequest::from_invocation(&recorded)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            seen += 1;
+        }
+    }
+    assert!(
+        seen > 0,
+        "no recorded invocation found under {}",
+        root.display()
+    );
+}
+
+// -- Flags of the program, not of the item ----------------------------------
+
+#[test]
+fn from_invocation_keeps_flags_of_the_program_out_of_the_topic() {
+    for recorded in [
+        "cdmn research create x --json heat pump grants",
+        "cdmn research create --json x heat pump grants",
+        "cdmn research create x heat pump grants --json --tier full",
+        "cdmn research create x heat --yes pump --log grants --no-tui --dry-run",
+        "cdmn research create x heat pump grants --log-level debug --model a:b",
+        "cdmn research create x heat pump grants --log-level=debug --agent=general",
+    ] {
+        let req = ResearchRunRequest::from_invocation(recorded).expect(recorded);
+        assert_eq!(
+            (&*req.name, &*req.topic),
+            ("x", "heat pump grants"),
+            "{recorded}"
+        );
+    }
+    let quoted = r#"cdmn research create x "--json" output of "--model" flags"#;
+    let req = ResearchRunRequest::from_invocation(quoted).expect("quoted");
+    assert_eq!(req.topic, "--json output of --model flags");
+}
+
+/// Typed at the slash command they are still refused.
+#[test]
+fn a_typed_create_refuses_flags_of_the_program() {
+    let typed = ResearchCliCommand::parse("create x --json heat pumps");
+    assert!(
+        matches!(&typed, ResearchCliCommand::Invalid(why) if why.contains("--json")),
+        "{typed:?}"
+    );
 }

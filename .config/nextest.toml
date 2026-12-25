@@ -92,6 +92,19 @@ tool-rename-guard = { max-threads = 1 }
 # (headless) never sees this; a developer desktop with a real clipboard does.
 clipboard = { max-threads = 1 }
 
+# Each of these cases starts a browser of ten or more processes and waits for its
+# pages. They do not disturb each other, but all at once take the cores that the
+# waits of the others count on.
+page-browser = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'test(/real_browser_/)'
+test-group = 'page-browser'
+
+[[profile.ci.overrides]]
+filter = 'test(/real_browser_/)'
+test-group = 'page-browser'
+
 [[profile.default.overrides]]
 filter = 'test(/^test_tool_rename_guard::/)'
 test-group = 'tool-rename-guard'

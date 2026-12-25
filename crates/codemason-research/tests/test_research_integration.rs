@@ -90,6 +90,10 @@ async fn write_document_persists_supports_files_and_index() {
         body: "fn main() {}".into(),
     });
     let doc = codemason_research::ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "Captured one web source and one local cross-reference.".into(),
         findings: vec!["Finding 1".into()],

@@ -442,8 +442,7 @@ impl App {
         self.status = format!("spec: invalid spec ID: {spec_id}");
     }
 
-    /// Clear the active spec on the app and the session processor, and drop
-    /// the cached system-prompt spec section.
+    /// Clear the active spec on the app and the session processor.
     ///
     /// Returns the previously active spec ID, if any.
     fn clear_active_spec(&mut self) -> Option<String> {
@@ -455,9 +454,6 @@ impl App {
             // INTENTIONAL: the value is the previous spec id, not an error
             rt.block_on(async { self.session_processor.active_spec.write().await.take() })
         });
-        self.session_processor
-            .system_prompt_cache()
-            .invalidate_spec_cache();
         Some(prev)
     }
 

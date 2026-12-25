@@ -56,6 +56,10 @@ fn newsletter_doc() -> ResearchDocument {
         author: None,
     });
     ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "The sources agree that A is fast [#1].".into(),
         findings: vec![

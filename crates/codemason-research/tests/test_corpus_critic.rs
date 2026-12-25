@@ -7,7 +7,7 @@ use codemason_research::contradiction::{
     ContradictionClaim, ContradictionEdge, ContradictionGraph,
 };
 use codemason_research::corpus_critic::{
-    CorpusCriticReport, build_corpus_critic, derive_gap_queries,
+    CorpusCriticReport, MAX_GAP_QUERIES, build_corpus_critic, derive_gap_queries,
 };
 use codemason_research::digest::{DigestClaim, EvidenceDigest};
 use codemason_research::locus::{Locus, LocusSet};
@@ -185,4 +185,13 @@ fn derive_gap_queries_includes_shallow_and_opposing() {
     assert_ne!(queries, [] as [std::string::String; 0]);
     assert!(queries.iter().any(|q| q.contains("cost evidence")));
     assert!(queries.iter().any(|q| q.contains("opposing view")));
+}
+
+/// The cost line of the Create screen states this number.
+#[test]
+fn derive_gap_queries_stops_at_the_stated_maximum() {
+    let mut report = CorpusCriticReport::empty();
+    report.shallow_dimensions = (0..9).map(|n| format!("Dimension {n}")).collect();
+    let queries = derive_gap_queries(&report, &LocusSet::empty(), "AI coding agents");
+    assert_eq!(queries.len(), MAX_GAP_QUERIES);
 }

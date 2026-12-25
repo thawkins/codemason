@@ -3090,3 +3090,7 @@ fn main_body(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+#[path = "../tests/inline/main_tests.rs"]
+mod main_tests;

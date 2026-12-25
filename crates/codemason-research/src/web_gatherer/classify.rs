@@ -1,5 +1,5 @@
 //! URL/source classification - classify a web URL by content type and host
-//! (page, PDF, YouTube).
+//! (page, PDF, YouTube, text, Word, PowerPoint).
 //!
 //! These helpers were previously inline in `web_gatherer.rs`.
 
@@ -14,17 +14,26 @@ pub enum WebSourceKind {
     /// captured body contains the caption text; otherwise the body contains the
     /// watch-page chrome and description.
     YouTube,
+    /// Markdown or plain text.
+    Text,
+    /// A Word document.
+    Word,
+    /// A PowerPoint presentation.
+    Slides,
 }
 
 /// Classify a web URL by its `Content-Type` and host.
 ///
-/// PDFs are recognised by an `application/pdf` content type or by a `.pdf`
-/// path extension. YouTube URLs are recognised by host (`youtube.com` or
-/// `youtu.be`). Everything else is treated as a generic page.
+/// PDFs are recognised by an `application/pdf` content type or, unless the type
+/// says that it is a page, by a `.pdf` path extension. YouTube URLs are
+/// recognised by host (`youtube.com` or `youtu.be`). Text, Word documents and
+/// presentations are recognised by content type only: the fetcher gives them
+/// theirs when the server does not. Everything else is treated as a generic page.
 #[must_use]
 pub fn classify_web_source(url: &str, content_type: Option<&str>) -> WebSourceKind {
-    if content_type.is_some_and(|ct| ct.to_ascii_lowercase().contains("application/pdf"))
-        || url.to_ascii_lowercase().ends_with(".pdf")
+    let kind = content_type.unwrap_or_default().trim().to_ascii_lowercase();
+    let is_page = kind.contains("text/html") || kind.contains("application/xhtml");
+    if kind.contains("application/pdf") || (!is_page && url.to_ascii_lowercase().ends_with(".pdf"))
     {
         return WebSourceKind::Pdf;
     }
@@ -34,7 +43,18 @@ pub fn classify_web_source(url: &str, content_type: Option<&str>) -> WebSourceKi
             return WebSourceKind::YouTube;
         }
     }
-    WebSourceKind::Page
+    if kind.contains("wordprocessingml") {
+        WebSourceKind::Word
+    } else if kind.contains("presentationml") {
+        WebSourceKind::Slides
+    } else if ["text/plain", "text/markdown", "text/x-markdown"]
+        .iter()
+        .any(|text| kind.starts_with(text))
+    {
+        WebSourceKind::Text
+    } else {
+        WebSourceKind::Page
+    }
 }
 
 impl WebSourceKind {
@@ -46,6 +66,9 @@ impl WebSourceKind {
             Self::Page => "page",
             Self::Pdf => "pdf",
             Self::YouTube => "youtube",
+            Self::Text => "text",
+            Self::Word => "word",
+            Self::Slides => "slides",
         }
     }
 }

@@ -413,6 +413,106 @@ fn raw_text_result(cleaned_html: &str, max_chars: usize) -> ExtractResult {
     }
 }
 
+/// Elements that a reader sees on a line or in a table cell of their own.
+const BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "br",
+    "caption",
+    "dd",
+    "details",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "option",
+    "p",
+    "pre",
+    "section",
+    "summary",
+    "table",
+    "td",
+    "th",
+    "tr",
+    "ul",
+];
+
+/// `html` with whitespace at the start of each text that a block element, or only
+/// whitespace, separates from the text before it.
+///
+/// `readability-rs` joins all texts as they are and drops those of whitespace
+/// only, so the words of `<li>one</li> <li>two</li>` would run together.
+pub(crate) fn separate_blocks(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    // What goes before the next text, unless `apart`: the last text ends with
+    // whitespace, or there is none yet.
+    let mut gap = "";
+    let mut apart = true;
+    let mut pos = 0;
+    while pos < html.len() {
+        let mut tag = None;
+        for (at, _) in html[pos..].match_indices('<') {
+            let start = pos + at;
+            if is_tag_start(html.as_bytes().get(start + 1).copied()) {
+                // Without a closing `>` the rest is text.
+                tag = find_tag_end(html, start).map(|end| (start, end));
+                break;
+            }
+        }
+        let text = &html[pos..tag.map_or(html.len(), |(start, _)| start)];
+        if text.replace("&nbsp;", " ").trim().is_empty() {
+            if !text.is_empty() && gap.is_empty() {
+                gap = " ";
+            }
+        } else {
+            if !apart && !text.starts_with(char::is_whitespace) {
+                out.push_str(gap);
+            }
+            gap = "";
+            apart = text.ends_with(char::is_whitespace);
+        }
+        out.push_str(text);
+        let Some((start, end)) = tag else {
+            break;
+        };
+        pos = end + 1;
+        if let Some(
+            HtmlToken::OpenTag { name, .. }
+            | HtmlToken::SelfClosingTag { name, .. }
+            | HtmlToken::CloseTag { name },
+        ) = parse_tag(&html[start + 1..end])
+        {
+            if BLOCK_TAGS.contains(&name.as_str()) {
+                gap = "\n";
+            }
+            // The body of a script or style is no markup.
+            if is_raw_text_tag(&name) {
+                pos = find_raw_text_close(html, pos, &name).map_or(pos, |close| close + 1);
+            }
+        }
+        out.push_str(&html[start..pos]);
+    }
+    out
+}
+
 /// Extract article text and title using `readability-rs`.
 ///
 /// Returns `None` if readability fails to parse or produces empty text.
@@ -420,7 +520,7 @@ fn raw_text_result(cleaned_html: &str, max_chars: usize) -> ExtractResult {
 /// stage of the chain.
 fn extract_readability(html: &str, url: &str) -> Option<(String, String)> {
     let parsed_url = url::Url::parse(url).ok()?;
-    let mut input = std::io::Cursor::new(html.as_bytes());
+    let mut input = std::io::Cursor::new(separate_blocks(html));
     let readable = readability::extract(
         &mut input,
         &parsed_url,
@@ -720,7 +820,8 @@ pub(crate) struct HtmlAttr {
 ///
 /// This is a minimal tokenizer sufficient for CSS selector matching and noise
 /// tag stripping. It does not build a full DOM - it produces a flat sequence
-/// of opening tags, closing tags, self-closing tags, and text nodes.
+/// of opening tags, closing tags, self-closing tags, and text nodes. Text of
+/// whitespace only is kept, because it separates the words around it.
 pub(crate) fn tokenize_tags(html: &str) -> Vec<HtmlToken<'_>> {
     let mut tokens = Vec::new();
     let bytes = html.as_bytes();
@@ -737,10 +838,7 @@ pub(crate) fn tokenize_tags(html: &str) -> Vec<HtmlToken<'_>> {
             };
             // Emit any accumulated text.
             if pos > text_start {
-                let text = &html[text_start..pos];
-                if !text.trim().is_empty() {
-                    tokens.push(HtmlToken::Text(text));
-                }
+                tokens.push(HtmlToken::Text(&html[text_start..pos]));
             }
             let tag_content = &html[pos + 1..end];
             let raw_text_name = parse_tag(tag_content).map(|token| match token {
@@ -772,10 +870,7 @@ pub(crate) fn tokenize_tags(html: &str) -> Vec<HtmlToken<'_>> {
         }
     }
     if pos > text_start && text_start < html.len() {
-        let text = &html[text_start..];
-        if !text.trim().is_empty() {
-            tokens.push(HtmlToken::Text(text));
-        }
+        tokens.push(HtmlToken::Text(&html[text_start..]));
     }
     tokens
 }
@@ -814,8 +909,13 @@ fn find_raw_text_close(html: &str, start: usize, name: &str) -> Option<usize> {
     None
 }
 
-/// Find the position of the `>` that closes the tag starting at `start`.
+/// Find the position of the `>` that closes the tag or comment starting at
+/// `start`.
 fn find_tag_end(html: &str, start: usize) -> Option<usize> {
+    if html[start..].starts_with("<!--") {
+        // A quote or a `>` in a comment means nothing. `<!-->` is a whole one.
+        return html[start + 2..].find("-->").map(|at| start + 2 + at + 2);
+    }
     let bytes = html.as_bytes();
     let mut pos = start + 1;
     let mut in_quote = b'\0';
@@ -1037,7 +1137,10 @@ fn strip_noise_tags(html: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Check if a `Content-Type` header value indicates HTML content.
-fn is_html(content_type: &str) -> bool {
+///
+/// It is lenient: some servers send types that are not written as they should
+/// be, such as `text/html charset=utf-8`.
+pub(crate) fn is_html(content_type: &str) -> bool {
     let ct = content_type.to_ascii_lowercase();
     ct.contains("text/html") || ct.contains("application/xhtml")
 }

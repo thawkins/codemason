@@ -27,7 +27,7 @@ use codemason_app_core::app::{
 };
 use egui::{Align, Id, Layout, RichText, Vec2};
 
-use super::{material_hint, material_modal_framed};
+use super::{Headline, material_hint, material_modal_framed};
 use crate::material::button::{self, ButtonKind, button, focusable_small_button, link};
 use crate::material::checkbox::{checkbox, checkbox_box};
 use crate::material::dialog::{dialog_actions, dialog_error};
@@ -399,7 +399,7 @@ fn question(
         "codemason_sandboxes_question",
         &question_title(labels.len()),
         QUESTION_WIDTH,
-        None,
+        Headline::Plain,
         &mut act,
         |ui, _| {
             for label in &labels {
@@ -451,7 +451,7 @@ fn list(
         "codemason_sandboxes_dialog",
         SANDBOXES_TITLE,
         WIDTH,
-        Some(CLOSE),
+        Headline::Close(CLOSE),
         &mut act,
         |ui, act| {
             // The select's label stands on its border.

@@ -35,14 +35,20 @@ use crate::digest::{EvidenceDigest, TripleDraft};
 use crate::io::{ResearchIo, cloak_url};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
+use crate::recipe::markdown::{Mark, marks, web_address};
+#[doc(hidden)]
+pub use crate::recipe::markdown::{page_text, without_escapes};
 use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};
 use crate::status::ResearchStatus;
+use crate::support::{ReportSupport, SiteType, SupportInputs, without_support_lines};
 use crate::synthesis::SynthesisAudit;
+use crate::web_gatherer::{RefusalKind, RefusedPage};
 use chrono::{Datelike, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// Maximum number of bytes allowed in a single untrusted source excerpt.
@@ -78,6 +84,17 @@ pub const REQUIRED_SECTIONS: &[&str] = &[
 /// before committing them to disk.
 #[derive(Debug, Clone)]
 pub struct ResearchDocument {
+    /// The sentence stating the run's `--age` time span, printed directly
+    /// under the topic. `None` without `--age`.
+    pub time_span: Option<String>,
+    /// What the source support line of each finding, and the site types in the
+    /// references, are made from.
+    pub support: SupportInputs,
+    /// The pages that were not read because of the rules of their sites. All are
+    /// listed in the companion, and those the user named in the notes too.
+    pub refused_pages: Vec<RefusedPage>,
+    /// Sentences on how the run's pages were read, for the notes.
+    pub web_notes: Vec<String>,
     /// The item this document belongs to.
     pub item: ResearchItem,
     /// Rendered under `## Executive Summary` in the report layout. In the
@@ -260,10 +277,20 @@ fn extract_headline(finding: &str, finding_number: usize) -> (String, String) {
 /// and trims trailing punctuation. If there is no Observation paragraph, the
 /// entire finding body is used as a last resort.
 pub fn make_headline_from_observation(observation: &str) -> String {
-    let cleaned = observation
-        .replace("[#", " ")
-        .replace([']', '`'], " ")
-        .replace("**", " ");
+    // What is escaped is a word of a page, no mark to take out.
+    let mut cleaned = String::with_capacity(observation.len());
+    let mut chars = marks(observation).peekable();
+    while let Some(mark) = chars.next() {
+        match mark {
+            Mark::Escaped(ch) => cleaned.extend(['\\', ch]),
+            // One in code, which is no code any more without its backticks.
+            Mark::Plain('\\') => cleaned.push_str(r"\\"),
+            Mark::Plain(']' | '`') => cleaned.push(' '),
+            Mark::Plain('[') if chars.next_if_eq(&Mark::Plain('#')).is_some() => cleaned.push(' '),
+            Mark::Plain('*') if chars.next_if_eq(&Mark::Plain('*')).is_some() => cleaned.push(' '),
+            Mark::Plain(ch) => cleaned.push(ch),
+        }
+    }
     let words: Vec<&str> = cleaned.split_whitespace().take(15).collect();
     if words.is_empty() {
         return String::from("(no headline available)");
@@ -309,7 +336,6 @@ fn derive_headline_from_observation(finding: &str, finding_number: usize) -> Str
 /// for downstream tooling.
 #[must_use]
 pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
-    let frontmatter = doc.item.render_frontmatter();
     let title = strip_control_chars(&doc.item.title);
     let topic = strip_control_chars(&doc.item.topic);
 
@@ -359,6 +385,72 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
         }
     }
 
+    let references = references_table(doc);
+    finish_document(
+        &doc.item,
+        &title,
+        body,
+        &assemble_corpa_body(doc),
+        &references,
+    )
+}
+
+/// Assemble the report of a comparison or tracker run and its companion.
+///
+/// They have the frame of every report: the frontmatter and the title line
+/// around `body`, and the header and the sources table around `corpa`.
+///
+/// # Arguments
+/// * `item` - the item with the run's sources.
+/// * `body` - the report from its first section on.
+/// * `corpa` - the companion's own sections.
+/// * `site_types` - the types of the sites, for the sources table.
+#[must_use]
+pub fn assemble_recipe_document(
+    item: &ResearchItem,
+    body: &str,
+    corpa: &str,
+    site_types: &BTreeMap<String, SiteType>,
+) -> AssembledDocument {
+    let title = strip_control_chars(&item.title);
+    let body = linkify_urls(&format!("# Title: {title}\n\n{body}"));
+    let cloak = item.url_cloak;
+    // The addresses become links below, so nothing in them may end one early.
+    let mut sources = item.sources.clone();
+    for source in &mut sources {
+        if let Source::Web { url, .. } = source
+            && let Some(address) = web_address(url)
+        {
+            *url = address;
+        }
+    }
+    let text = |text: &str| page_text(text, cloak);
+    let references =
+        ResearchIo::references_index_table(&sources, Utc::now(), cloak, &text, Some(site_types));
+    finish_document(item, &title, body, corpa, &references)
+}
+
+/// The table of `doc`'s sources, with the type of each web site.
+fn references_table(doc: &ResearchDocument) -> String {
+    ResearchIo::references_index_table(
+        &doc.item.sources,
+        Utc::now(),
+        doc.item.url_cloak,
+        &|text| page_text(text, false),
+        Some(&doc.support.site_types),
+    )
+}
+
+/// Put the frontmatter on `body`, and the companion around `corpa_body` and the
+/// table `references`.
+fn finish_document(
+    item: &ResearchItem,
+    title: &str,
+    body: String,
+    corpa_body: &str,
+    references: &str,
+) -> AssembledDocument {
+    let frontmatter = item.render_frontmatter();
     // -- CORPA.md companion document --------------------------------------
     // The QA render sections are split into this separate per-research
     // `CORPA.md` file so RESEARCH.md keeps its narrative focus (spec
@@ -371,13 +463,9 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
          together with `RESEARCH.md`; the `[#N]` source indices reference \
          the Sources Reference table at the bottom of this file.\n\n"
     ));
-    corpa.push_str(&assemble_corpa_body(doc));
+    corpa.push_str(corpa_body);
     corpa.push_str("## Sources Reference\n\n");
-    corpa.push_str(&ResearchIo::render_references_index_table(
-        &doc.item.sources,
-        Utc::now(),
-        doc.item.url_cloak,
-    ));
+    corpa.push_str(references);
     let corpa = linkify_urls(&corpa);
 
     let mut content = String::with_capacity(frontmatter.len() + 1 + body.len());
@@ -407,6 +495,8 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
 /// 5. Source Tensions
 /// 6. Synthesis Audit
 /// 7. Corpus Critic
+/// 8. Pages Not Allowed by Their Site
+/// 9. Pages of Sites Whose Rules Could Not Be Read
 ///
 /// Each section is emitted only when its artifact was produced, so a light
 /// tier run yields a short file. The `Sources Reference` table is appended by
@@ -526,6 +616,28 @@ fn assemble_corpa_body(doc: &ResearchDocument) -> String {
     if let Some(report) = &doc.corpus_critic {
         body.push_str("## Corpus Critic\n\n");
         body.push_str(&render_corpus_critic(report));
+    }
+
+    // -- Pages that the rules of their sites closed ----------------------
+    for (kind, heading) in [
+        (RefusalKind::NotAllowed, "Pages Not Allowed by Their Site"),
+        (
+            RefusalKind::RulesUnreadable,
+            "Pages of Sites Whose Rules Could Not Be Read",
+        ),
+    ] {
+        let pages = doc.refused_pages.iter().filter(|page| page.kind == kind);
+        let mut pages = pages.peekable();
+        if pages.peek().is_none() {
+            continue;
+        }
+        body.push_str(&format!("## {heading}\n\n| Page | Why |\n|---|---|\n"));
+        for page in pages {
+            let address = page_text(&page.url, doc.item.url_cloak);
+            let reason = page_text(&page.reason, doc.item.url_cloak);
+            body.push_str(&format!("| {address} | {reason} |\n"));
+        }
+        body.push('\n');
     }
 
     body
@@ -776,7 +888,9 @@ fn render_data_quality_summary(doc: &ResearchDocument) -> String {
     let has_reconcile = doc.cross_locus_reconcile.is_some();
     let has_audit = doc.synthesis_audit.is_some();
     if !(has_corpus || has_contradictions || has_tensions || has_reconcile || has_audit) {
-        return String::new();
+        // A run without quality data can still have something to say about its
+        // scores.
+        return key_concerns(&run_notes(doc));
     }
 
     let mut out = String::new();
@@ -949,16 +1063,38 @@ fn render_data_quality_summary(doc: &ResearchDocument) -> String {
     {
         concerns.push(format!("Audit: {}", escape_pipe(audit.summary.trim())));
     }
-
-    if !concerns.is_empty() {
-        out.push_str("**Key concerns:**\n");
-        for concern in &concerns {
-            out.push_str(&format!("- {concern}\n"));
-        }
-        out.push('\n');
-    }
-
+    concerns.extend(run_notes(doc));
+    out.push_str(&key_concerns(&concerns));
     out
+}
+
+/// `concerns` as a list, or nothing when there are none.
+fn key_concerns(concerns: &[String]) -> String {
+    if concerns.is_empty() {
+        return String::new();
+    }
+    let lines: String = concerns.iter().map(|c| format!("- {c}\n")).collect();
+    format!("**Key concerns:**\n{lines}\n")
+}
+
+/// What a reader must know of how the run went, one sentence or two each.
+fn run_notes(doc: &ResearchDocument) -> Vec<String> {
+    let named = doc.refused_pages.iter().filter(|page| page.named);
+    let named = named.map(|page| {
+        format!(
+            "The page {}, given with `--from-url`, was not read: {}.",
+            page_text(&page.url, doc.item.url_cloak),
+            page.reason
+        )
+    });
+    let web = doc.web_notes.iter().cloned();
+    doc.support
+        .note
+        .iter()
+        .cloned()
+        .chain(named)
+        .chain(web)
+        .collect()
 }
 
 fn render_citation_check(result: &crate::cite_checker::CitationCheckResult) -> String {
@@ -1365,8 +1501,9 @@ fn cited_date_span(doc: &ResearchDocument, cited: &[usize]) -> Option<(i32, i32,
 #[allow(clippy::redundant_pub_crate)]
 mod layout {
     use super::{
-        ResearchDocument, ResearchIo, Utc, escape_pipe, extract_headline, normalize_finding_labels,
-        render_finding_sources, render_search_engine_summary, strip_control_chars,
+        ReportSupport, ResearchDocument, escape_pipe, extract_headline, normalize_finding_labels,
+        references_table, render_finding_sources, render_search_engine_summary,
+        strip_control_chars, without_support_lines,
     };
 
     /// Heading prefix for a section at the given nesting level (`1` = `##`).
@@ -1443,10 +1580,23 @@ mod layout {
             return;
         }
         let cloak_urls = doc.item.url_cloak;
+        let mut support = ReportSupport::new(&doc.item.sources, &doc.support);
         for (idx, finding) in doc.findings.iter().enumerate() {
             let n = idx + 1;
-            let normalized = normalize_finding_labels(strip_control_chars(finding).trim());
+            let finding = without_support_lines(&strip_control_chars(finding));
+            // Again after the labels are normalised, which also removes tags
+            // that can hide such a line.
+            let normalized = without_support_lines(&normalize_finding_labels(finding.trim()));
+            let support_line = support.line(&normalized);
             let (headline, mut remainder) = extract_headline(&normalized, n);
+            // A heading is one line, and the support line goes under it.
+            let headline = match headline.split_once('\n') {
+                Some((first, rest)) => {
+                    remainder = format!("{}\n\n{remainder}", rest.trim());
+                    first.trim_end().to_string()
+                }
+                None => headline,
+            };
             if let Some(sources_list) =
                 render_finding_sources(&remainder, &doc.item.sources, cloak_urls)
             {
@@ -1454,7 +1604,7 @@ mod layout {
                 remainder.push_str(&sources_list);
             }
             body.push_str(&format!(
-                "\n### **Finding {n}** - {headline}\n\n{remainder}\n\n"
+                "\n### **Finding {n}** - {headline}\n\n{support_line}\n\n{remainder}\n\n"
             ));
         }
     }
@@ -1530,11 +1680,8 @@ mod layout {
 
     /// `References Index` block (shared verbatim; date captured at call time).
     pub(crate) fn push_references_index(body: &mut String, doc: &ResearchDocument) {
-        body.push_str(&ResearchIo::render_references_index(
-            &doc.item.sources,
-            Utc::now(),
-            doc.item.url_cloak,
-        ));
+        body.push_str("## References Index\n\n");
+        body.push_str(&references_table(doc));
     }
 }
 
@@ -1542,6 +1689,28 @@ use layout::{
     push_cross_references, push_findings, push_open_questions, push_provider_requests,
     push_qa_sections, push_references_index, push_search_engine_summary, push_search_queries,
 };
+
+/// The line under the topic stating the run's `--age` time span, if it had one.
+fn push_time_span(body: &mut String, doc: &ResearchDocument) {
+    if let Some(line) = &doc.time_span {
+        body.push_str(line);
+        body.push_str("\n\n");
+    }
+}
+
+/// The run's notes, in the layouts that have no Data Quality & Consistency
+/// section to list them in.
+fn push_run_notes(body: &mut String, doc: &ResearchDocument) {
+    for note in run_notes(doc) {
+        body.push_str(&format!("_{note}_\n\n"));
+    }
+}
+
+/// The findings without any support line that the model wrote in them.
+fn shown_findings(doc: &ResearchDocument) -> Vec<String> {
+    let findings = doc.findings.iter();
+    findings.map(|text| without_support_lines(text)).collect()
+}
 
 /// Build the body of a legacy multi-section `RESEARCH.md` report.
 ///
@@ -1562,6 +1731,7 @@ fn assemble_report_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Topic\n\n");
     body.push_str(topic.trim());
     body.push_str("\n\n");
+    push_time_span(&mut body, doc);
 
     // -- Research Brief (FR-004 / T-004) -------------------------------
     if let Some(brief) = doc.brief.as_deref().filter(|b| !b.is_empty()) {
@@ -1640,7 +1810,9 @@ fn assemble_report_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Findings\n\n");
     push_findings(&mut body, doc);
     // -- Findings Relationship Diagram (FR-001 / FR-002 / FR-012) ------------
-    body.push_str(&crate::diagram::render_findings_diagram(&doc.findings));
+    body.push_str(&crate::diagram::render_findings_diagram(&shown_findings(
+        doc,
+    )));
     // NOTE: the QA render sections (Contradiction Graph, Loci Analysis,
     // Depth Investigation, Cross-Locus Reconcile, Source Tensions,
     // Synthesis Audit, Corpus Critic) moved to the per-research CORPA.md
@@ -1683,6 +1855,7 @@ fn assemble_newsletter_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Topic\n\n");
     body.push_str(strip_control_chars(topic).trim());
     body.push_str("\n\n");
+    push_time_span(&mut body, doc);
 
     // -- Executive Summary -------------------------------------------------
     body.push_str("## Executive Summary\n\n");
@@ -1721,10 +1894,13 @@ fn assemble_newsletter_body(doc: &ResearchDocument, topic: &str) -> String {
 
     // -- Findings ---------------------------------------------------------
     body.push_str("## Findings\n\n");
+    push_run_notes(&mut body, doc);
     push_findings(&mut body, doc);
 
     // -- Findings Relationship Diagram ------------------------------------
-    body.push_str(&crate::diagram::render_findings_diagram(&doc.findings));
+    body.push_str(&crate::diagram::render_findings_diagram(&shown_findings(
+        doc,
+    )));
 
     body
 }
@@ -1759,9 +1935,11 @@ fn assemble_imrad_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Introduction\n\n");
     if topic.trim().is_empty() {
         body.push_str("_(no research topic specified)_\n\n");
+        push_time_span(&mut body, doc);
     } else {
         body.push_str(strip_control_chars(topic).trim());
         body.push_str("\n\n");
+        push_time_span(&mut body, doc);
         // -- Research Brief (FR-004 / T-004) ------------------------------
         if let Some(brief) = doc.brief.as_deref().filter(|b| !b.is_empty()) {
             body.push_str("### Research Brief\n\n");
@@ -1815,7 +1993,9 @@ fn assemble_imrad_body(doc: &ResearchDocument, topic: &str) -> String {
     // IMRaD layout it is a sub-section of Results, so we use a `###` heading
     // and ask the diagram renderer to return only the body.
     body.push_str("### Findings Relationship Diagram\n\n");
-    body.push_str(&crate::diagram::render_findings_diagram_body(&doc.findings));
+    body.push_str(&crate::diagram::render_findings_diagram_body(
+        &shown_findings(doc),
+    ));
 
     // -- Discussion (FR-009) ------------------------------------------------
     body.push_str("## Discussion\n\n");
@@ -1858,6 +2038,7 @@ fn assemble_comparison_table_body(doc: &ResearchDocument, topic: &str) -> String
     body.push_str("## Topic\n\n");
     body.push_str(topic.trim());
     body.push_str("\n\n");
+    push_time_span(&mut body, doc);
 
     if let Some(brief) = doc.brief.as_deref().filter(|b| !b.is_empty()) {
         body.push_str("## Research Brief\n\n");
@@ -1890,30 +2071,10 @@ fn assemble_comparison_table_body(doc: &ResearchDocument, topic: &str) -> String
     }
 
     body.push_str("## Findings\n\n");
-    if doc.findings.is_empty() {
-        body.push_str("_(no findings yet - the gathering pass will populate this section)_\n\n");
-    } else {
-        for (idx, finding) in doc.findings.iter().enumerate() {
-            let n = idx + 1;
-            let normalized = normalize_finding_labels(strip_control_chars(finding).trim());
-            let (headline, mut remainder) = extract_headline(&normalized, n);
-            if let Some(sources_list) =
-                render_finding_sources(&remainder, &doc.item.sources, doc.item.url_cloak)
-            {
-                remainder.push_str("\n\n");
-                remainder.push_str(&sources_list);
-            }
-            body.push_str(&format!(
-                "\n### **Finding {n}** - {headline}\n\n{remainder}\n\n"
-            ));
-        }
-    }
+    push_run_notes(&mut body, doc);
+    push_findings(&mut body, doc);
 
-    body.push_str(&ResearchIo::render_references_index(
-        &doc.item.sources,
-        Utc::now(),
-        doc.item.url_cloak,
-    ));
+    push_references_index(&mut body, doc);
 
     body
 }
@@ -1967,6 +2128,10 @@ fn placeholder_document(
         placeholder.output_format = Some(output_format.as_str().to_string());
     }
     ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: SupportInputs::default(),
         item: placeholder,
         summary: String::new(),
         findings: Vec::new(),
@@ -2060,9 +2225,9 @@ fn render_finding_sources(finding: &str, sources: &[Source], cloak_urls: bool) -
         if let Some(src) = sources.get(idx - 1) {
             any = true;
             let author = src.author().filter(|a| !a.is_empty());
-            let _ = write!(out, "- [{idx}] {}", src.title()); // INTENTIONAL: write to a String buffer is infallible
+            let _ = write!(out, "- [{idx}] {}", page_text(src.title(), false)); // INTENTIONAL: write to a String buffer is infallible
             if let Some(a) = author {
-                let _ = write!(out, " [{a}]"); // INTENTIONAL: write to a String buffer is infallible
+                let _ = write!(out, " [{}]", page_text(a, false)); // INTENTIONAL: write to a String buffer is infallible
             }
             // `--url-cloak`: defang web URLs so this bullet carries them as
             // plain text rather than a clickable link.
@@ -2393,6 +2558,9 @@ pub fn truncate_body_to_bytes(body: &str, max_bytes: usize) -> String {
     out
 }
 
+/// What a web source's supporting file holds in place of a body it has not got.
+pub(crate) const NO_BODY: &str = "(no body captured for this source)";
+
 /// Build the on-disk content of a numbered supporting file for a captured
 /// `Source`. The format is intentionally simple: a YAML-ish header so the
 /// file is self-describing, followed by the fenced body.
@@ -2469,7 +2637,7 @@ pub fn render_supporting_file(source: &Source, cloak_urls: bool) -> Option<Strin
                     relevance.as_str()
                 },
                 body = if body.is_empty() {
-                    "(no body captured for this source)"
+                    NO_BODY
                 } else {
                     body.as_str()
                 },
@@ -2550,7 +2718,8 @@ static STRIKE_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new()
 ///
 /// The content between tags/markers is preserved; only the wrapping markers are
 /// removed. This handles crossed-out text (`<s>`, `<del>`, `~~...~~`) and any
-/// inline HTML styling attributes (`<span class="...">`, etc.).
+/// inline HTML styling attributes (`<span class="...">`, etc.). An escaped `<`
+/// opens no tag: it is text, and stays.
 fn strip_inline_text_attributes(text: &str) -> String {
     let html = HTML_TAG_RE.get_or_init(|| {
         // HTML/XML-style tags, case-insensitive, preserving inner text.
@@ -2562,15 +2731,28 @@ fn strip_inline_text_attributes(text: &str) -> String {
         // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
         Regex::new(r"~~(.+?)~~").expect("valid regex")
     });
-    let mut out = html.replace_all(text, "").to_string();
-    out = strike.replace_all(&out, "$1").to_string();
-    out
+    let mut out = String::with_capacity(text.len());
+    let (mut done, mut from) = (0, 0);
+    while let Some(tag) = html.find_at(text, from) {
+        let before = &text[done..tag.start()];
+        let backslashes = before.len() - before.trim_end_matches('\\').len();
+        if backslashes % 2 == 1 {
+            // A real tag can still open before the next `>`.
+            from = tag.start() + 1;
+            continue;
+        }
+        out.push_str(before);
+        done = tag.end();
+        from = done;
+    }
+    out.push_str(&text[done..]);
+    strike.replace_all(&out, "$1").to_string()
 }
 
 /// Known abbreviations whose trailing period should not be treated as a
 /// sentence boundary (e.g. "e.g.", "i.e.", "etc."). Compared case-insensitively
 /// against the token immediately preceding the terminator.
-const SENTENCE_ABBREVIATIONS: &[&str] = &[
+pub(crate) const SENTENCE_ABBREVIATIONS: &[&str] = &[
     "e.g", "i.e", "etc", "vs", "versus", "cf", "approx", "fig", "no", "vol", "pp", "ch", "sec",
     "ref", "eq", "al", "inc", "ltd", "co", "st", "dr", "mr", "mrs", "ms", "prof", "sr", "jr",
 ];
@@ -2585,9 +2767,10 @@ const SENTENCE_ABBREVIATIONS: &[&str] = &[
 /// keep their original (single-paragraph) body. Sentences are split after a
 /// `.`, `!`, or `?` that is followed by whitespace and a capital letter or digit,
 /// skipping common abbreviations so mid-sentence periods do not create spurious
-/// breaks. Single-letter uppercase initials (e.g. "J. P. Morgan") are treated as
-/// part of the same sentence when the word after the period is another
-/// uppercase initial or capitalized name.
+/// breaks; a point inside a number or a name (`9.5`, `GOV.UK`) has no whitespace
+/// after it. Single-letter uppercase initials
+/// (e.g. "J. P. Morgan") are treated as part of the same sentence when the word
+/// after the period is another uppercase initial or capitalized name.
 fn split_analysis_sentences(body: &str) -> String {
     // Remove raw HTML tags and markdown emphasis/strikethrough markers first.
     let body = strip_inline_text_attributes(body);
@@ -2608,16 +2791,16 @@ fn split_analysis_sentences(body: &str) -> String {
     }
 
     // Walk the text collecting sentence boundaries. A boundary occurs after a
-    // terminator character when the following non-whitespace char starts a new
-    // sentence (uppercase ASCII letter or digit) and the token ending at the
-    // terminator is not a known abbreviation.
+    // terminator character when whitespace or the end follows, the next
+    // non-whitespace char starts a new sentence (uppercase ASCII letter or
+    // digit) and the token ending at the terminator is not a known abbreviation.
     let chars: Vec<char> = collapsed.chars().collect();
     let mut sentences: Vec<String> = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     while i < chars.len() {
         let c = chars[i];
-        if c == '.' || c == '!' || c == '?' {
+        if matches!(c, '.' | '!' | '?') && chars.get(i + 1).is_none_or(|c| c.is_whitespace()) {
             // Look ahead past whitespace for the next non-space char.
             let mut j = i + 1;
             while j < chars.len() && chars[j].is_whitespace() {
@@ -2772,7 +2955,7 @@ fn normalize_finding_labels(finding: &str) -> String {
 ///
 /// Each [`Source::Web`] carries a comma-separated `search_engine` field (e.g.
 /// `"openalex, wikipedia"`). This function splits that field, counts the
-/// `media_type` (`"page"`, `"pdf"`, `"youtube"`) per engine, and emits a
+/// `media_type` per engine (all but `"pdf"` and `"youtube"` as pages), and emits a
 /// Markdown table:
 ///
 /// ```text
@@ -2923,7 +3106,7 @@ pub fn render_bibliography(sources: &[Source], cloak_urls: bool) -> String {
         } else {
             source.path_or_url().to_string()
         };
-        let title = source.title();
+        let title = page_text(source.title(), false);
         let captured = source.captured_at().to_rfc3339();
         let _ = write!(
             // INTENTIONAL: write to a String buffer is infallible
@@ -2948,6 +3131,7 @@ pub fn render_bibliography(sources: &[Source], cloak_urls: bool) -> String {
             } else {
                 body.to_string()
             };
+            let preview = neutralise_fenced_body(&preview);
             if !preview.is_empty() {
                 out.push_str("- **Preview:**\n\n  ```text\n  ");
                 out.push_str(&preview.replace('\n', "\n  "));

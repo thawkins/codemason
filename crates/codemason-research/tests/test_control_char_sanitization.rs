@@ -19,6 +19,10 @@ fn sample_item() -> ResearchItem {
 /// Build a [`ResearchDocument`] with controlled fields, using the report layout.
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: String::new(),
         findings: Vec::new(),
@@ -80,6 +84,10 @@ fn assemble_document_strips_control_chars_from_title_and_topic() {
 #[test]
 fn assemble_document_strips_control_chars_from_summary() {
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: "Summary with \x01 control \x02 chars".to_string(),
         findings: Vec::new(),
@@ -120,6 +128,10 @@ fn assemble_document_strips_control_chars_from_summary() {
 #[test]
 fn assemble_document_strips_control_chars_from_findings() {
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: vec!["Finding with \x01 ctrl \x02 chars".to_string()],
@@ -160,6 +172,10 @@ fn assemble_document_strips_control_chars_from_findings() {
 #[test]
 fn assemble_document_strips_control_chars_from_cross_references() {
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: Vec::new(),
@@ -203,6 +219,10 @@ fn assemble_document_strips_control_chars_from_cross_references() {
 #[test]
 fn assemble_document_strips_control_chars_from_open_questions() {
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: Vec::new(),
@@ -243,6 +263,10 @@ fn assemble_document_strips_control_chars_from_open_questions() {
 #[test]
 fn assemble_document_strips_control_chars_from_decomposed_queries() {
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: String::new(),
         findings: Vec::new(),
@@ -284,6 +308,10 @@ fn assemble_document_strips_control_chars_from_decomposed_queries() {
 #[test]
 fn assemble_document_strips_control_chars_in_imrad_layout() {
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item: sample_item(),
         summary: "Abstract\x01 with ctrl".to_string(),
         findings: vec!["Finding\x02 with ctrl".to_string()],

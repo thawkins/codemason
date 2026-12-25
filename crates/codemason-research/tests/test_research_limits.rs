@@ -172,6 +172,16 @@ fn analysis_config_defaults_to_the_spec_limits() {
 
 // -- T-003: cap_findings_to_limit orders then truncates and renumbers -------
 
+/// A finding that starts with a decimal number is not a numbered one.
+#[test]
+fn cap_findings_keeps_a_decimal_number_at_the_start() {
+    let findings = vec!["3.5 million homes have one.".to_string(), "2. Two.".into()];
+    assert_eq!(
+        cap_findings_to_limit(findings, 0, &[]),
+        ["3.5 million homes have one.", "2. Two."]
+    );
+}
+
 /// The cap keeps the most-relevant findings, drops the least-relevant ones,
 /// and renumbers the survivors contiguously from 1 (FR-003, FR-010).
 #[test]

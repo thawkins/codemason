@@ -696,6 +696,11 @@ impl Shell {
                     dialogs::research_list::ResearchActionKind::Update => {
                         self.app.research_update_from_menu(&action.name);
                     }
+                    dialogs::research_list::ResearchActionKind::Track { folder } => {
+                        if !self.app.research_refuse_elsewhere(&action.name, &folder) {
+                            self.app.research_track_from_menu(&action.name);
+                        }
+                    }
                     dialogs::research_list::ResearchActionKind::Continue(follow_up) => {
                         self.app
                             .research_continue_from_menu(&action.name, follow_up.as_deref());
@@ -761,6 +766,9 @@ impl Shell {
                         ui.ctx().copy_text(folder.display().to_string());
                     }
                 }
+            }
+            if !dialogs::research_list::is_open(ui.ctx()) {
+                self.app.close_research_list();
             }
             if let Some(pick) = dialogs::template::show(ui.ctx(), &palette) {
                 self.app

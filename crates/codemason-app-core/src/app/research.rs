@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::research_adapter::TuiResearchObserver;
 
+use crate::app::research_documents::read_in_its_folder;
 use crate::app::research_menu::ResearchCreate;
 use crate::app::session_ops::QUESTION_DISMISSED_MARKER;
 use crate::app::state::{App, LogLevel};
@@ -192,12 +193,18 @@ fn publish_run_result(event_bus: &EventBus, session_id: &str, name: &str, detail
     });
 }
 
-/// Record a setup step `detail` for research run `name` in the run's card.
-fn publish_run_step(event_bus: &EventBus, session_id: &str, name: &str, detail: &str) {
-    use crate::research_progress::{SessionPhase, encode_cluster_progress_event};
+/// Record in research run `name`'s card the setup step `detail` and the type
+/// `kind` of what it runs.
+fn publish_run_step(
+    event_bus: &EventBus,
+    session_id: &str,
+    name: &str,
+    detail: &str,
+    kind: codemason_research::ResearchKind,
+) {
     event_bus.publish(Event::AgentNotice {
         session_id: session_id.to_string(),
-        message: encode_cluster_progress_event(name, name, SessionPhase::Setup, "done", detail),
+        message: crate::research_progress::encode_run_kind(name, detail, kind),
     });
 }
 
@@ -289,6 +296,8 @@ struct ResearchRunContext {
     cancel: Option<codemason_research::RunCancel>,
     /// Where a `--review-plan` run waits for its decision (gap G5).
     plan_gates: crate::app::research_plan::PlanGates,
+    /// Where a comparison or tracker waits for its list to be checked.
+    recipe_gate: crate::app::research_review::AppRecipeGate,
 }
 
 impl ResearchRunContext {
@@ -315,10 +324,19 @@ impl ResearchRunContext {
             gates: self.plan_gates.clone(),
             event_bus: self.event_bus.clone(),
         }));
+        let session = session.with_recipe_gate(Arc::new(self.recipe_gate.clone()));
         match &self.cancel {
             Some(cancel) => session.with_cancel(cancel.clone()),
             None => session,
         }
+    }
+
+    /// Tell run `name`'s card that the run made its item, at `created`.
+    fn publish_made_item(&self, name: &str, created: chrono::DateTime<chrono::Utc>) {
+        self.event_bus.publish(Event::AgentNotice {
+            session_id: self.session_id.clone(),
+            message: crate::research_progress::encode_made_item(name, created),
+        });
     }
 
     /// Close run `name`'s card with its outcome: the result line, a
@@ -346,10 +364,11 @@ impl ResearchRunContext {
             &self.session_id,
             name,
             &format!(
-                "{verb} `research/{}` with {} sources{}",
+                "{verb} `research/{}` with {} sources{}{}",
                 outcome.research_name,
                 outcome.sources.len(),
                 format_provider_calls(&outcome.provider_tool_calls),
+                outcome.recipe_suffix(),
             ),
         );
     }
@@ -372,6 +391,15 @@ impl ResearchRunContext {
 /// surfaces render the summary identically (see `ANTIPAT.md` M3.10).
 fn format_provider_calls(calls: &[(String, usize)]) -> String {
     codemason_research::provider_calls_suffix(calls)
+}
+
+/// Why `create` does not run for a `name` that has an item, and what does.
+fn name_taken(name: &str) -> String {
+    format!(
+        "{}. `/research update {name}` runs it again, `/research continue {name}` resumes it \
+         and `/research delete {name}` removes it.",
+        codemason_research::ResearchError::AlreadyExists(name.to_string())
+    )
 }
 
 /// Run a research session, routing a `NeedsClarification` result through the
@@ -567,6 +595,19 @@ fn format_deck_pptx_line(outcome: &codemason_research::deck::DeckOutcome) -> Str
     }
 }
 
+/// What the file at `path` of an item is, in words, by its name.
+fn document_word(path: &std::path::Path) -> &'static str {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let words = [
+        ("UPDATE-", "newsletter"),
+        ("RESEARCH", "report"),
+        ("REPORT-", "report"),
+        ("CHANGES-", "list of changes"),
+    ];
+    let word = words.iter().find(|(start, _)| name.starts_with(start));
+    word.map_or("deck", |(_, word)| word)
+}
+
 impl App {
     /// Render `/research` help and update the status message. Used by both the
     /// Help early-return and the defensive fallback in the dispatch match.
@@ -581,9 +622,13 @@ impl App {
         use codemason_research::cli::ResearchCliCommand;
 
         let cmd = ResearchCliCommand::parse(args);
-        // Record the verbatim slash command for frontmatter replay.
-        let invocation = format!("/research {args}");
-        self.dispatch_research_command(cmd, invocation);
+        // The card and the frontmatter get the form that replays to the same
+        // values. A line that means nothing stays as typed.
+        let line = match cmd {
+            ResearchCliCommand::Invalid(_) => format!("/research {args}"),
+            _ => codemason_research::cli::recorded_slash_invocation(args),
+        };
+        self.dispatch_research_command(cmd, line);
     }
 
     /// Run an already-parsed `/research` command.
@@ -596,11 +641,34 @@ impl App {
     /// # Arguments
     ///
     /// * `cmd` - the parsed command.
-    /// * `invocation` - the `/research …` line the run records for replay.
+    /// * `invocation` - the `/research` line, in the form
+    ///   [`recorded_slash_invocation`] writes: the run's card shows it, Retry
+    ///   runs it again, and the item's frontmatter records it.
+    ///
+    /// [`recorded_slash_invocation`]:
+    /// codemason_research::cli::recorded_slash_invocation
     pub(crate) fn dispatch_research_command(
         &mut self,
         cmd: codemason_research::cli::ResearchCliCommand,
         invocation: String,
+    ) {
+        self.dispatch_research_run(cmd, invocation, None);
+    }
+
+    /// [`Self::dispatch_research_command`], for a `create` that may run an item
+    /// which is there already.
+    ///
+    /// # Arguments
+    ///
+    /// * `cmd`, `invocation` - as there.
+    /// * `made` - when the item was created, if an earlier run of the same
+    ///   command made it: `create` then runs that item again, and no other of
+    ///   its name.
+    fn dispatch_research_run(
+        &mut self,
+        cmd: codemason_research::cli::ResearchCliCommand,
+        invocation: String,
+        made: Option<chrono::DateTime<chrono::Utc>>,
     ) {
         use codemason_research::cli::ResearchCliCommand;
         use codemason_research::{ResearchIo, ResearchManager, ResearchName};
@@ -635,6 +703,10 @@ impl App {
         }
         // Session id: ensure_session() guarantees this is Some.
         let session_id = self.session.session_id.clone().unwrap_or_default();
+
+        // Checked here too: the Create dialog builds its command without the
+        // parser that refuses a flag the type does not take.
+        let recipe = cmd.recipe_options();
 
         match cmd {
             // FUNC-043: `Help` is handled above; a no-op here avoids the
@@ -690,7 +762,19 @@ impl App {
                 url_cloak,
                 max_age,
                 domain_filter,
+                research_type: _,
+                alternatives: _,
+                properties: _,
+                no_review: _,
             } => {
+                let recipe = match recipe {
+                    Ok(recipe) => recipe,
+                    Err(refusal) => {
+                        self.status = "research: create invalid option".to_string();
+                        self.refuse_research_run(&name, &topic, Some(&invocation), &refusal);
+                        return;
+                    }
+                };
                 // Reject an unusable name before announcing the run or seeding
                 // its progress tracker.
                 let research_name = match ResearchName::try_new(&name) {
@@ -715,18 +799,10 @@ impl App {
                     "research_live_runs",
                 )
                 .contains(&name);
-                if !live && ResearchIo::item_dir(manager.root(), &research_name).is_dir() {
+                let is_there = ResearchIo::item_dir(manager.root(), &research_name).is_dir();
+                if !live && made.is_none() && is_there {
                     self.status = "research: create name exists".to_string();
-                    self.refuse_research_run(
-                        &name,
-                        &topic,
-                        Some(&invocation),
-                        &format!(
-                            "{}. `/research update {name}` runs it again, `/research continue \
-                             {name}` resumes it and `/research delete {name}` removes it.",
-                            codemason_research::ResearchError::AlreadyExists(name.clone())
-                        ),
-                    );
+                    self.refuse_research_run(&name, &topic, Some(&invocation), &name_taken(&name));
                     return;
                 }
                 // A run in a collection takes its instructions, pinned sources
@@ -782,10 +858,12 @@ impl App {
                 // Seed the live progress tracker so the message window shows
                 // the run's card. Each `/research create` gets its own tracker
                 // so older runs stay visible. The card carries the command
-                // line that ran, verbatim, along with everything else the run
-                // reports, so nothing about the run is written outside it.
+                // that ran, in the form that Retry reads back, along with
+                // everything else the run reports, so nothing about the run is
+                // written outside it.
                 self.begin_research_progress(
                     crate::research_progress::ResearchProgress::new(&name, &topic)
+                        .with_kind(recipe.kind)
                         .with_invocation(invocation.clone()),
                 );
                 // Use the shared `derive_title` so the TUI produces the same
@@ -847,7 +925,10 @@ impl App {
                     url_cloak,
                     max_age,
                     domain_filter,
-                    invocation: Some(invocation.clone()),
+                    invocation: Some(invocation),
+                    recipe,
+                    ignored_settings: Vec::new(),
+                    dropped_options: Vec::new(),
                 };
                 if let Some(spec) = &collection_spec {
                     codemason_research::collection::apply_to_request(spec, &mut req);
@@ -860,6 +941,14 @@ impl App {
                 tokio::spawn(async move {
                     let _live = live;
                     let name = name_for_spawn;
+                    // The item can have been replaced since the card's run made it.
+                    if let Some(made) = made
+                        && let Ok(item) = manager.show(&name).await
+                        && item.created_at != made
+                    {
+                        ctx.publish_outcome("Created", &name, Err(name_taken(&name)));
+                        return;
+                    }
                     let outcome = run_with_clarification(
                         &session,
                         &name,
@@ -871,6 +960,13 @@ impl App {
                         ctx.cancel.as_ref(),
                     )
                     .await;
+                    // There was no item, or this card's own: the one that is
+                    // there now can be run again.
+                    if outcome.is_err()
+                        && let Ok(item) = manager.show(&name).await
+                    {
+                        ctx.publish_made_item(&name, item.created_at);
+                    }
                     ctx.publish_outcome("Created", &name, outcome);
                 });
             }
@@ -908,7 +1004,7 @@ impl App {
                 self.status = format!("research: opening '{name}'...");
                 let mgr = manager.clone();
                 let event_bus = self.event_bus.clone();
-                self.spawn_research_query(&session_id, "open", async move {
+                self.spawn_research_opening(&session_id, async move {
                     let item = mgr.show(&name).await.map_err(|e| e.to_string())?;
                     // The report may be dated (`RESEARCH-YYYY-MM-DD.md`) or the
                     // legacy undated `RESEARCH.md`; resolve the one that exists.
@@ -1024,19 +1120,13 @@ impl App {
                     Ok(Some(format!("[ok] Archived research/{name}.")))
                 });
             }
-            ResearchCliCommand::Export { name, format } => {
-                self.status = format!("research: exporting '{name}' as {format}...");
-                let mgr = manager.clone();
-                self.spawn_research_query(&session_id, "export", async move {
-                    let path = codemason_research::export_item(&mgr, &name, format)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    Ok(Some(format!(
-                        "[ok] Exported research/{name} as {}: {}",
-                        format.label(),
-                        path.display()
-                    )))
-                });
+            ResearchCliCommand::Export {
+                name,
+                format,
+                update,
+            } => {
+                let which = codemason_research::ExportWhich::newest(update);
+                self.spawn_research_export(manager, &name, format, which);
             }
             ResearchCliCommand::Schedule {
                 name,
@@ -1044,7 +1134,10 @@ impl App {
                 notify_always,
             } => {
                 let body = match self.research_schedule(&name, &schedule, notify_always) {
-                    Ok(line) => format!("[ok] {line}"),
+                    Ok(line) => match self.research_span_warning(&name, &schedule) {
+                        Some(warning) => format!("[ok] {line}\n\n**Warning:** {warning}"),
+                        None => format!("[ok] {line}"),
+                    },
                     Err(e) => format!("**Error:** {e}"),
                 };
                 self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
@@ -1193,17 +1286,24 @@ impl App {
                     ctx.publish_outcome("Continued", &name, run_result);
                 });
             }
-            ResearchCliCommand::Update { name } => {
+            ResearchCliCommand::Update { name, track } => {
                 // Replay the invocation recorded in the item's frontmatter and
                 // overwrite RESEARCH.md (and its supporting files) with a
-                // fresh run. The lookup is async, so all item work happens in
+                // fresh run, or turn a report into a tracker. The lookup is async, so all item work happens in
                 // the spawned task - mirroring the `create` spawn pattern.
                 let Some(live) = self.claim_research_run("update", &name) else {
                     return;
                 };
                 self.push_log_no_agent(LogLevel::Info, format!("research: update '{name}'"));
+                // The type of a plain update is known once its item is read,
+                // which the task below does and reports.
+                let kind = match track {
+                    Some(_) => codemason_research::ResearchKind::Track,
+                    None => codemason_research::ResearchKind::Report,
+                };
                 self.begin_research_progress(
                     crate::research_progress::ResearchProgress::new(&name, UPDATE_TOPIC)
+                        .with_kind(kind)
                         .with_invocation(invocation.clone()),
                 );
                 let ctx = self.research_run_context(&manager, &session_id, &name);
@@ -1215,32 +1315,20 @@ impl App {
                             .show(&name)
                             .await
                             .map_err(|e| format!("research item `{name}` not found: {e}"))?;
-                        let recorded = item.invocation.clone().ok_or_else(|| {
-                            format!(
-                                "research/{name} has no invocation recorded in its \
-                                 frontmatter; only runs created with an invocation-aware \
-                                 front-end can be replayed"
-                            )
-                        })?;
+                        let req = codemason_research::ResearchRunRequest::for_update(
+                            ctx.manager.root(),
+                            &item,
+                            track.as_ref(),
+                        )?;
                         // Echo the replayed command line in the run's card so
                         // it shows what was executed.
+                        let command = req.invocation.as_deref().unwrap_or_default();
                         publish_run_step(
                             &ctx.event_bus,
                             &ctx.session_id,
                             &name,
-                            &format!("replaying `{recorded}`"),
-                        );
-                        let mut req =
-                            codemason_research::ResearchRunRequest::from_invocation(&recorded)
-                                .map_err(|e| format!("cannot replay research/{name}: {e}"))?;
-                        // The item name and title from the frontmatter are
-                        // authoritative for a replay.
-                        req.name = name.clone();
-                        req.title = Some(item.title.clone());
-                        codemason_research::collection::apply_current(
-                            ctx.manager.root(),
-                            item.collection.as_deref(),
-                            &mut req,
+                            &format!("replaying `{command}`"),
+                            req.recipe.kind,
                         );
                         let config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
@@ -1520,33 +1608,18 @@ impl App {
         }
     }
 
-    /// What the Research menu's Create dialog shows beside its fields (R-36):
-    /// the configured models a model option offers, and the value each option
-    /// takes when left blank, from the loaded configuration.
+    /// What the Research menu's Create dialog needs beside its fields: the
+    /// loaded `research` configuration, from which it states what a run costs.
     ///
     /// Read when the dialog opens, so a configuration changed since shows.
     /// A configuration that fails to load gives the built-in defaults, as a
     /// run would use them.
     #[must_use]
     pub fn research_create_context(&self) -> crate::app::research_menu::CreateContext {
-        let research = codemason_agent::Config::load_for(&self.cwd_path)
-            .unwrap_or_default()
-            .research;
-        // The registry is a hash map: sorted by provider, so the list reads the
-        // same every time the dialog opens.
-        let mut providers = self.provider_registry.list();
-        providers.sort_by(|a, b| a.id.cmp(&b.id));
-        let models = providers
-            .iter()
-            .flat_map(|provider| {
-                self.models_for_provider(&provider.id)
-                    .into_iter()
-                    .map(|model| format!("{}:{}", model.provider_id, model.id))
-            })
-            .collect();
         crate::app::research_menu::CreateContext {
-            models,
-            defaults: crate::app::research_menu::create_defaults(&research),
+            research: codemason_agent::Config::load_for(&self.cwd_path)
+                .unwrap_or_default()
+                .research,
         }
     }
 
@@ -1566,7 +1639,15 @@ impl App {
     /// while the scan is still running.
     #[must_use]
     pub fn research_list_rows(&self) -> Option<&[crate::app::research_menu::ResearchRow]> {
-        self.research_list_rows.as_deref()
+        let scan = self.research_list_rows.as_ref()?;
+        Some(&scan.rows)
+    }
+
+    /// The `research/` folder that [`Self::research_list_rows`] were read from.
+    #[must_use]
+    pub fn research_list_root(&self) -> Option<&std::path::Path> {
+        let scan = self.research_list_rows.as_ref()?;
+        Some(&scan.root)
     }
 
     /// Open the Research menu's List dialog: read the project's research items
@@ -1605,6 +1686,21 @@ impl App {
             .filter(move |run| run.is_running() && run.research_root.as_deref() == Some(&root))
     }
 
+    /// The items of this project that a run or another change holds, a scheduled
+    /// update included, which has no card. As of the last housekeeping pass, and
+    /// only once the List has its rows.
+    #[must_use]
+    pub fn research_claimed(&self) -> &[String] {
+        &self.research_list_claimed
+    }
+
+    /// Forget what the Research menu's List shows, because it is closed. Until it is
+    /// opened again nothing is looked up for it.
+    pub fn close_research_list(&mut self) {
+        self.research_list_rows = None;
+        self.research_list_claimed.clear();
+    }
+
     /// Read the List's rows again when one of this project's runs has finished
     /// since the last pass, keeping the rows shown until the new scan lands.
     ///
@@ -1612,8 +1708,16 @@ impl App {
     /// running row and is not shown with the status it wrote until the dialog
     /// is opened again.
     pub fn rescan_research_list_after_runs(&mut self) {
-        let live = self.research_runs_in_project().count();
-        let finished = live < self.research_list_live;
+        // Only the List shows them, so nothing is looked up while it is closed.
+        let claimed = match &self.research_list_rows {
+            Some(scan) => codemason_research::run_claim::claimed_items(&scan.root),
+            None => Vec::new(),
+        };
+        let cards = self.research_runs_in_project().map(|run| run.name.clone());
+        let live: std::collections::BTreeSet<String> = cards.chain(claimed.clone()).collect();
+        self.research_list_claimed = claimed;
+        // By name: another run can have started in the place of one that ended.
+        let finished = !self.research_list_live.is_subset(&live);
         self.research_list_live = live;
         if finished && self.research_list_rows.is_some() {
             self.scan_research_list();
@@ -1670,7 +1774,7 @@ impl App {
             self.open_research_list();
             return true;
         }
-        self.research_list_rows = Some(scan.rows);
+        self.research_list_rows = Some(scan);
         true
     }
 
@@ -1698,10 +1802,16 @@ impl App {
     ///
     /// * `name` - the item's name, as the List dialog's row carries it.
     pub fn research_update_from_menu(&mut self, name: &str) {
+        self.research_update_as(name, None);
+    }
+
+    /// Run `/research update <name>`, with `--type track` when `track` is given.
+    fn research_update_as(&mut self, name: &str, track: Option<codemason_research::TrackFrom>) {
         // Each menu action is a command of its own, so it opens its own report
         // block, exactly as `research_create_from_menu` does.
         self.session.force_new_message = true;
-        let invocation = format!("/research update {name}");
+        let kind = if track.is_some() { " --type track" } else { "" };
+        let invocation = format!("/research update {name}{kind}");
         if self.research_menu_refuse_while_busy("/research update", name, UPDATE_TOPIC, &invocation)
         {
             return;
@@ -1709,9 +1819,21 @@ impl App {
         self.dispatch_research_command(
             codemason_research::cli::ResearchCliCommand::Update {
                 name: name.to_string(),
+                track,
             },
             invocation,
         );
+    }
+
+    /// Turn the finished report `name` into a tracker, as `/research update <name>
+    /// --type track` does: what to watch is reviewed first, and the item stays a
+    /// report until the first newsletter is written.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    pub fn research_track_from_menu(&mut self, name: &str) {
+        self.research_update_as(name, Some(codemason_research::TrackFrom::default()));
     }
 
     /// Continue the research item `name`, as `/research continue <name>
@@ -1750,6 +1872,7 @@ impl App {
     ///
     /// * `name` - the item's name, as the List dialog's row carries it.
     pub fn research_open_from_menu(&mut self, name: &str) {
+        self.research_opening = std::sync::Arc::default();
         self.dispatch_research_command(
             codemason_research::cli::ResearchCliCommand::Open {
                 name: name.to_string(),
@@ -1776,6 +1899,7 @@ impl App {
             codemason_research::cli::ResearchCliCommand::Export {
                 name: name.to_string(),
                 format,
+                update: false,
             },
             format!("/research export {name} --format {format}"),
         );
@@ -1822,7 +1946,8 @@ impl App {
     }
 
     /// Open the deck at `path`, item `name`'s newest `DECK-*.md`, in the
-    /// markdown viewer, as `/research open` opens a report (R-32).
+    /// markdown viewer, as `/research open` opens a report (R-32). The change
+    /// alert, a run's card and a link in a newsletter open their file the same way.
     ///
     /// The file is read off the UI thread; a read that fails (the deck was
     /// removed or became unreadable after the List found it) is reported in
@@ -1836,12 +1961,24 @@ impl App {
         let event_bus = self.event_bus.clone();
         let name = name.to_string();
         let path = path.to_path_buf();
-        self.status = format!("research: opening the deck of '{name}'...");
+        self.status = format!("research: opening '{name}'...");
         let session_id = self.session.session_id.clone().unwrap_or_default();
-        self.spawn_research_query(&session_id, "open", async move {
-            let markdown = tokio::fs::read_to_string(&path)
-                .await
-                .map_err(|error| format!("failed to read the deck {}: {error}", path.display()))?;
+        self.spawn_research_opening(&session_id, async move {
+            let what = document_word(&path);
+            let read = if matches!(what, "newsletter" | "report") {
+                // A link in a document can have named it.
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || read_in_its_folder(&path))
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+            } else {
+                tokio::fs::read_to_string(&path).await
+            };
+            let markdown = read.map_err(|error| {
+                format!("failed to read the {what} {}: {error}", path.display())
+            })?;
+            // A tracker's newsletter has one, which is not for reading.
+            let (_, markdown) = codemason_research::ResearchIo::split_frontmatter(&markdown);
             event_bus.publish(Event::OpenResearchView {
                 name,
                 path,
@@ -1855,10 +1992,13 @@ impl App {
     /// replays the card's recorded invocation, Build deck runs
     /// `/research deck <name>`.
     ///
-    /// The command is parsed as a typed one is and refused, like a menu
+    /// The command is parsed in the form a card records and refused, like a menu
     /// action, while a turn is executing. A line that is not a `/research`
     /// command is refused with a status message rather than run: only the
     /// research commands a card recorded are replayed here.
+    ///
+    /// A `create` whose run failed after it had made its item runs that item
+    /// again. The name of any other item is refused, as when it is typed.
     ///
     /// # Arguments
     ///
@@ -1871,11 +2011,46 @@ impl App {
             return;
         };
         self.session.force_new_message = true;
-        if self.research_menu_refuse_while_busy(invocation, name, topic, invocation) {
-            return;
+        let owner = self.session.session_id.clone();
+        let root = self.cwd_path.join("research");
+        let card = |card: &&mut crate::research_progress::ResearchProgress| {
+            card.name == name && card.session_id == owner && !card.is_running()
+        };
+        let made = self
+            .research_progress
+            .iter_mut()
+            .find(card)
+            .filter(|card| card.research_root.as_ref() == Some(&root))
+            .and_then(|card| card.made_item);
+        if !self.research_menu_refuse_while_busy(invocation, name, topic, invocation) {
+            let cmd = codemason_research::cli::ResearchCliCommand::parse_escaped(args);
+            self.dispatch_research_run(cmd, invocation.trim().to_string(), made);
         }
-        let cmd = codemason_research::cli::ResearchCliCommand::parse(args);
-        self.dispatch_research_command(cmd, invocation.trim().to_string());
+        // Refused before it started: the item is still the card's own.
+        if let Some(card) = self.research_progress.iter_mut().find(card) {
+            card.made_item = made;
+        }
+    }
+
+    /// Refuse to start or write something for the item `name` whose folder is
+    /// `folder`, when that is not in this window's project. There the name is a
+    /// different item or none. The status line says why.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name.
+    /// * `folder` - the item's own folder.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the action was refused, so the caller must not run it.
+    pub fn research_refuse_elsewhere(&mut self, name: &str, folder: &std::path::Path) -> bool {
+        if folder == self.cwd_path.join("research").join(name) {
+            return false;
+        }
+        self.status =
+            format!("research: '{name}' belongs to another project; open that project to do this");
+        true
     }
 
     /// Refuse a Research menu action that would start work while a turn is
@@ -2016,8 +2191,7 @@ impl App {
                 name,
                 &format!(
                     "a second `/research {verb}`: a research run for `{name}` is already \
-                     in progress in this session. Wait for it to finish, then run the \
-                     command again."
+                     in progress. Wait for it to finish, then run the command again."
                 ),
                 &format!("/research {verb}"),
             );
@@ -2100,6 +2274,8 @@ impl App {
     /// Returns `false` when no run of that name is in progress.
     pub fn request_research_cancel(&mut self, name: &str) -> bool {
         let cancelled = self.cancel_research_run(name);
+        // After the cancel, so that the run ends as stopped.
+        self.close_research_review(name);
         self.status = if cancelled {
             format!("research: cancelling '{name}'...")
         } else {
@@ -2187,6 +2363,45 @@ impl App {
         });
     }
 
+    /// [`Self::spawn_research_query`], for `work` that opens a file in the viewer.
+    /// [`Self::research_opening`] becomes this request's.
+    fn spawn_research_opening<F>(&mut self, session_id: &str, work: F)
+    where
+        F: std::future::Future<Output = Result<Option<String>, String>> + Send + 'static,
+    {
+        let opening = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        self.research_opening = std::sync::Arc::clone(&opening);
+        self.spawn_research_query(session_id, "open", async move {
+            let done = work.await;
+            opening.store(done.is_ok(), std::sync::atomic::Ordering::Release);
+            done
+        });
+    }
+
+    /// Export the document `which` of the item `name` of `manager`, and report where
+    /// it is in the session's transcript.
+    pub(crate) fn spawn_research_export(
+        &mut self,
+        manager: codemason_research::ResearchManager,
+        name: &str,
+        format: codemason_research::ExportFormat,
+        which: codemason_research::ExportWhich,
+    ) {
+        self.status = format!("research: exporting '{name}' as {format}...");
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        let name = name.to_string();
+        self.spawn_research_query(&session_id, "export", async move {
+            let path = codemason_research::export_item(&manager, &name, format, which)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(Some(format!(
+                "[ok] Exported research/{name} as {}: {}",
+                format.label(),
+                path.display()
+            )))
+        });
+    }
+
     /// Load `codemason.json` for a research run, reporting a load failure.
     ///
     /// A broken config is not fatal - the run falls back to the built-in
@@ -2253,6 +2468,7 @@ impl App {
             .get(name)
             .cloned(),
             plan_gates: self.research_plan_gates.clone(),
+            recipe_gate: self.research_recipe_gate(session_id),
         }
     }
 

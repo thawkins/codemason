@@ -932,6 +932,9 @@ def _code_part(line: str) -> str:
     Returns:
         The line's code part. Empty when the line is a comment.
     """
+    # Most lines have no `//`, and the scan below reads one character at a time.
+    if "//" not in line:
+        return line
     leading = len(line) - len(line.lstrip())
     if line.lstrip().startswith("//"):
         return ""
@@ -992,6 +995,8 @@ def retired_literals(line: str, before: frozenset[str]) -> tuple[str, ...]:
         The sorted retired spellings whose literal value appears in the line's
         code part. Empty when the line carries none.
     """
+    if '"' not in line and "`" not in line:
+        return ()
     found = set()
     for match in _LITERAL_RE.finditer(_code_part(line)):
         value = match.group(1) if match.group(1) is not None else match.group(2)
@@ -1021,14 +1026,13 @@ class ExemptionProblem(NamedTuple):
 
 def _scanned_files(root: pathlib.Path) -> list[pathlib.Path]:
     """Return the shipped Rust sources under ``root`` in a stable order."""
-    seen: list[pathlib.Path] = []
+    seen: set[pathlib.Path] = set()
     for pattern in SCAN_GLOBS:
         for path in root.glob(pattern):
             relative = path.relative_to(root).as_posix()
             if "/tests/" in relative or relative in STRUCTURAL_SKIP:
                 continue
-            if path not in seen:
-                seen.append(path)
+            seen.add(path)
     return sorted(seen)
 
 
@@ -1628,6 +1632,9 @@ def _delegate_violations(
     """
     hits: list[Violation] = []
     for index, raw in enumerate(source.code):
+        # Both forms the pattern reads hold this, and few lines do.
+        if "::new" not in raw:
+            continue
         match = _DELEGATE_RE.search(raw)
         if match is None:
             continue

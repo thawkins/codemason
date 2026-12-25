@@ -22,14 +22,18 @@ fn claims() -> &'static Mutex<HashSet<PathBuf>> {
 /// The key for item `name` under `research_root`: the root made absolute when
 /// it exists, so a relative and an absolute spelling of one project agree.
 fn key(research_root: &Path, name: &str) -> PathBuf {
-    let root = research_root
+    absolute(research_root).join(name)
+}
+
+/// `research_root`, made absolute when its project exists.
+fn absolute(research_root: &Path) -> PathBuf {
+    research_root
         .parent()
         .and_then(|project| std::fs::canonicalize(project).ok())
         .map_or_else(
             || research_root.to_path_buf(),
             |project| project.join(research_root.file_name().unwrap_or_default()),
-        );
-    root.join(name)
+        )
 }
 
 /// Holds one research item; dropping it releases the item.
@@ -66,4 +70,30 @@ impl Drop for ItemRunClaim {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
+}
+
+/// The items under `research_root` that something in this process holds.
+///
+/// # Arguments
+/// * `research_root` - the project's `research/` directory.
+///
+/// # Returns
+/// Their names, in no order. The disk is only looked at while something is held.
+#[must_use]
+pub fn claimed_items(research_root: &Path) -> Vec<String> {
+    let held = || {
+        claims()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if held().is_empty() {
+        return Vec::new();
+    }
+    // Without the lock: a slow disk must not hold up a run that starts or ends.
+    let root = absolute(research_root);
+    held()
+        .iter()
+        .filter(|item| item.parent() == Some(&root))
+        .filter_map(|item| Some(item.file_name()?.to_str()?.to_string()))
+        .collect()
 }
