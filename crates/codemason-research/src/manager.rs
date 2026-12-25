@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use thiserror::Error;
 
 /// Errors surfaced by [`ResearchManager`].
@@ -257,6 +257,11 @@ fn extract_one_line_summary(body: &str) -> String {
     }
     String::new()
 }
+
+/// How old an item's mtime must be before its content is cached. Two writes
+/// within one tick of the file system's clock (about 16 ms on Windows, 2 s on
+/// FAT) have the same mtime, and the cache would keep the first of them.
+const MTIME_SETTLED: Duration = Duration::from_secs(2);
 
 /// High-level async API for the `research/` directory.
 ///
@@ -1726,13 +1731,19 @@ impl ResearchManager {
     /// Read a research item from disk, using the mtime-keyed cache to skip
     /// redundant file reads and YAML parsing when the file hasn't changed
     /// (PERF-MGR-02). Falls back to a direct read on any cache miss or
-    /// mtime mismatch.
+    /// mtime mismatch, and for a file written within [`MTIME_SETTLED`].
     async fn read_item_cached(&self, path: &Path) -> Result<ResearchItem> {
         // Check cache: if we have a fresh entry with matching mtime, return it.
         let mtime = tokio::fs::metadata(path)
             .await
             .ok()
             .and_then(|m| m.modified().ok());
+        // Taken before the read, so that a write after it has another mtime.
+        let settled = mtime.is_some_and(|mtime| {
+            SystemTime::now()
+                .duration_since(mtime)
+                .is_ok_and(|age| age > MTIME_SETTLED)
+        });
         if let Some(mtime) = mtime
             && let Ok(cache) = self.item_cache.lock()
             && let Some((cached_mtime, item)) = cache.get(path)
@@ -1742,8 +1753,9 @@ impl ResearchManager {
         }
         // Cache miss: read and parse from disk.
         let item = Self::read_item_from_path(path).await?;
-        // Store in cache if we have the mtime.
-        if let Some(mtime) = mtime
+        // Store in cache if the mtime can tell this content from the next.
+        if settled
+            && let Some(mtime) = mtime
             && let Ok(mut cache) = self.item_cache.lock()
         {
             cache.insert(path.to_path_buf(), (mtime, item.clone()));

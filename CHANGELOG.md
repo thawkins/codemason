@@ -283,6 +283,8 @@
   line.
 - Research: a comparison lists a product once when pages write its name in two ways,
   such as "Framework Desktop" and "Framework's AMD Ryzen AI MAX+ 495 Desktop".
+- Research: an item rewritten twice within one tick of the file clock, as happens on
+  Windows, is read again. The first version could be kept in memory.
 - Research: items saved at the same moment are listed by name, in `/research list` and in
   the app. Their order was that of the disk before.
 - Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of

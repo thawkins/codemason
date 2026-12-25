@@ -228,6 +228,42 @@ async fn refresh_index_writes_index_md_with_one_row() {
     assert!(body.contains("tokio-runtime"));
 }
 
+/// Two writes within one tick of the file system's clock have the same mtime,
+/// as they often do on Windows; the second must still be read.
+#[tokio::test]
+async fn test_item_rewritten_within_one_clock_tick_is_read_again() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let mgr = ResearchManager::new(tmp.path());
+    let path = tmp.path().join("cars").join("RESEARCH-2026-12-01.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let tick = SystemTime::now();
+    for title in ["Cars one", "Cars two"] {
+        let text = format!(
+            "---\nname: cars\ntitle: \"{title}\"\ntopic: \"New cars\"\nstatus: complete\n\
+             created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# Cars\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(tick).unwrap();
+        assert_eq!(mgr.read_item_cached(&path).await.unwrap().title, title);
+    }
+}
+
+/// An item that has not changed for a while is still read from the cache.
+#[tokio::test]
+async fn test_settled_item_is_cached() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let mgr = ResearchManager::new(tmp.path());
+    let item = mgr.create("cars", "Cars", "New cars").await.unwrap();
+    let path = tmp.path().join("cars").join("settled.md");
+    std::fs::write(&path, item.render_frontmatter()).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+    mgr.read_item_cached(&path).await.unwrap();
+    assert!(mgr.item_cache.lock().unwrap().contains_key(&path));
+}
+
 // -- Milestone G: search index cache tests -------------------------------
 
 #[tokio::test]
