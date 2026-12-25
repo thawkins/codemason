@@ -4005,6 +4005,8 @@ impl App {
     /// pass. It goes through the shared [`App::advance_input_queue`], so its
     /// boundary guard - not this method - decides whether a turn or a fresh
     /// compaction still owns the boundary.
+    ///
+    /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
         if std::mem::take(&mut self.session.queue_awaits_drain) {
             self.advance_input_queue().await;
@@ -4069,7 +4071,7 @@ impl App {
                 Some(_) => None,
             };
             if let Some(status) = refusal {
-                self.status = status;
+                self.refuse_in_session(status);
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     "wrap it: queued instruction dropped - the checkout is no longer on a branch \
@@ -4101,8 +4103,9 @@ impl App {
                 Err(message) => Some(message),
             };
             if let Some(reason) = refusal {
-                self.status =
-                    format!("[warn] check it: the queued instruction was dropped - {reason}");
+                self.refuse_in_session(format!(
+                    "[warn] check it: the queued instruction was dropped - {reason}"
+                ));
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     "check it: queued instruction dropped - there is no open bound request"

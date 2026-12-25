@@ -209,6 +209,17 @@ pub fn with_open_session_for_tests<R>(
     app.with_open_session(id, f)
 }
 
+/// Test hook: run `job` as the workers of `/new` and `/spec govcreate` do
+/// (`tests/test_late_results.rs`).
+#[doc(hidden)]
+pub fn deposit_result_for_tests<T>(
+    slot: &std::sync::Mutex<Option<T>>,
+    lost: impl FnOnce() -> T,
+    job: impl FnOnce() -> T,
+) {
+    late_results::deposit_result(slot, lost, job);
+}
+
 /// Test hook: how many launches are currently registered as in flight (D3).
 #[doc(hidden)]
 pub fn pending_spawn_launches_for_tests(app: &App) -> usize {

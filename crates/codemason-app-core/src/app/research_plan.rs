@@ -10,10 +10,15 @@
 //! `/research plan approve|cancel <name>` - sends the decision. A run nobody
 //! answers is approved as proposed after the review timeout.
 //!
+//! One plan is on screen; the others wait behind it, oldest first, and the
+//! next one is shown when it is decided or its run stops waiting. A plan
+//! belongs to its project folder and item name ([`PlanKey`]).
+//!
 //! Dependencies: `codemason-research` (the plan gate), `tokio` (the decision
 //! channel).
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -23,16 +28,39 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use super::App;
+use super::session_ops::recover_poisoned;
 
 /// Sentinel prefix of an `AgentNotice` that carries a [`PlanNotice`].
 pub const RESEARCH_PLAN_PREFIX: &str = "\u{1}research-plan:";
 
-/// The decision channels of the runs waiting for plan review, by item name.
-pub type PlanGates = Arc<Mutex<HashMap<String, oneshot::Sender<PlanDecision>>>>;
+/// Which run a plan belongs to. Items of two projects can have the same name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlanKey {
+    /// The project folder of the run.
+    pub project: String,
+    /// The research item.
+    pub name: String,
+}
+
+impl PlanKey {
+    /// The key of item `name` in the project folder `project`.
+    #[must_use]
+    pub fn new(project: &Path, name: &str) -> Self {
+        Self {
+            project: project.to_string_lossy().into_owned(),
+            name: name.to_string(),
+        }
+    }
+}
+
+/// The decision channels of the runs waiting for plan review.
+pub type PlanGates = Arc<Mutex<HashMap<PlanKey, oneshot::Sender<PlanDecision>>>>;
 
 /// A run's plan, published to the App.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanNotice {
+    /// The project folder of the run.
+    pub project: String,
     /// The research item.
     pub name: String,
     /// The run's topic.
@@ -65,12 +93,21 @@ impl PlanNotice {
 /// The plan waiting for review, as the plan dialog edits it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingPlan {
+    /// The project folder of the run.
+    pub project: String,
     /// The research item.
     pub name: String,
     /// The run's topic.
     pub topic: String,
     /// The queries, one per line, as edited.
     pub queries: String,
+}
+
+impl PendingPlan {
+    /// Whether this is the plan of `key`.
+    fn is_for(&self, key: &PlanKey) -> bool {
+        self.project == key.project && self.name == key.name
+    }
 }
 
 /// The plan gate of a run started from the app.
@@ -80,28 +117,32 @@ pub struct AppPlanGate {
     pub gates: PlanGates,
     /// Where the plan is published.
     pub event_bus: Arc<codemason_types::event::EventBus>,
+    /// The project folder of the run.
+    pub project: PathBuf,
 }
 
 #[async_trait]
 impl PlanGate for AppPlanGate {
     async fn review(&self, proposal: PlanProposal) -> PlanDecision {
         let (tx, rx) = oneshot::channel();
+        let key = PlanKey::new(&self.project, &proposal.name);
         {
             let Ok(mut gates) = self.gates.lock() else {
                 // A poisoned registry cannot take the decision: search the
                 // plan as proposed rather than stall the run.
                 return PlanDecision::Approve(Vec::new());
             };
-            gates.insert(proposal.name.clone(), tx);
+            gates.insert(key.clone(), tx);
         }
         // Runs however the wait ends, including when `decide` drops this
         // future at the review timeout or the run is cancelled.
         let _end = ReviewEnd {
             gates: self.gates.clone(),
             event_bus: self.event_bus.clone(),
-            name: proposal.name.clone(),
+            key: key.clone(),
         };
         let notice = PlanNotice {
+            project: key.project,
             name: proposal.name,
             topic: proposal.topic,
             queries: proposal.queries,
@@ -129,7 +170,7 @@ impl PlanGate for AppPlanGate {
 struct ReviewEnd {
     gates: PlanGates,
     event_bus: Arc<codemason_types::event::EventBus>,
-    name: String,
+    key: PlanKey,
 }
 
 impl Drop for ReviewEnd {
@@ -138,14 +179,13 @@ impl Drop for ReviewEnd {
             let Ok(mut gates) = self.gates.lock() else {
                 return;
             };
-            let stale = gates
-                .get(&self.name)
-                .is_some_and(oneshot::Sender::is_closed);
-            stale && gates.remove(&self.name).is_some()
+            let stale = gates.get(&self.key).is_some_and(oneshot::Sender::is_closed);
+            stale && gates.remove(&self.key).is_some()
         };
         if removed {
             let notice = PlanNotice {
-                name: self.name.clone(),
+                project: self.key.project.clone(),
+                name: self.key.name.clone(),
                 topic: String::new(),
                 queries: Vec::new(),
                 ended: true,
@@ -159,7 +199,8 @@ impl Drop for ReviewEnd {
 }
 
 impl App {
-    /// Show a published plan for review.
+    /// Show a published plan for review, or keep it until the plans before it
+    /// are done.
     ///
     /// # Arguments
     ///
@@ -170,32 +211,65 @@ impl App {
             tracing::warn!("undecodable research plan notice");
             return;
         };
+        let key = PlanKey {
+            project: notice.project,
+            name: notice.name,
+        };
+        // A run has one plan at a time, so an older one of the same item is
+        // the plan of a run that stopped waiting.
+        let known = self.drop_research_plan(&key);
         if notice.ended {
-            if self
-                .research_plan
-                .as_ref()
-                .is_some_and(|plan| plan.name == notice.name)
-            {
-                self.research_plan = None;
-                self.status = format!(
-                    "research: '{}' no longer waits for plan approval",
-                    notice.name
-                );
+            if known {
+                self.status = format!("research: '{}' no longer waits for plan approval", key.name);
             }
+            self.show_next_research_plan();
             return;
         }
         self.status = format!(
             "research: '{}' is waiting for plan approval (/research plan approve {})",
-            notice.name, notice.name
+            key.name, key.name
         );
-        self.research_plan = Some(Box::new(PendingPlan {
-            name: notice.name,
+        self.research_plans_waiting.push_back(PendingPlan {
+            project: key.project,
+            name: key.name,
             topic: notice.topic,
             queries: notice.queries.join("\n"),
-        }));
+        });
+        self.show_next_research_plan();
     }
 
-    /// Answer run `name`'s plan review.
+    /// Take the plan of `key` off the screen or out of the queue. Returns
+    /// whether there was one.
+    fn drop_research_plan(&mut self, key: &PlanKey) -> bool {
+        let waiting = self.research_plans_waiting.len();
+        self.research_plans_waiting.retain(|plan| !plan.is_for(key));
+        let shown = self
+            .research_plan
+            .take_if(|plan| plan.is_for(key))
+            .is_some();
+        shown || self.research_plans_waiting.len() < waiting
+    }
+
+    /// Show the oldest waiting plan when none is on screen. One whose run
+    /// stopped waiting is skipped: nobody would take the answer.
+    fn show_next_research_plan(&mut self) {
+        while self.research_plan.is_none()
+            && let Some(plan) = self.research_plans_waiting.pop_front()
+        {
+            let key = PlanKey {
+                project: plan.project.clone(),
+                name: plan.name.clone(),
+            };
+            let waits = recover_poisoned(self.research_plan_gates.lock(), "research_plan_gates")
+                .get(&key)
+                .is_some_and(|sender| !sender.is_closed());
+            if waits {
+                self.research_plan = Some(Box::new(plan));
+            }
+        }
+    }
+
+    /// Answer the plan review of run `name` of the current session's project.
     ///
     /// # Arguments
     ///
@@ -215,14 +289,23 @@ impl App {
         name: &str,
         decision: PlanDecision,
     ) -> Result<String, String> {
-        if self.research_plan.as_ref().is_some_and(|p| p.name == name) {
-            self.research_plan = None;
-        }
+        self.decide_research_plan(&PlanKey::new(&self.cwd_path, name), decision)
+    }
+
+    /// Answer the plan review of the run `key`, and show the next plan.
+    fn decide_research_plan(
+        &mut self,
+        key: &PlanKey,
+        decision: PlanDecision,
+    ) -> Result<String, String> {
+        self.drop_research_plan(key);
+        self.show_next_research_plan();
+        let name = &key.name;
         let sender = self
             .research_plan_gates
             .lock()
             .map_err(|_| "the plan registry is unavailable".to_string())?
-            .remove(name);
+            .remove(key);
         let Some(sender) = sender else {
             return Err(format!("no run of '{name}' is waiting for plan approval"));
         };
@@ -250,7 +333,11 @@ impl App {
         } else {
             PlanDecision::Cancel
         };
-        match self.research_plan_decide(&plan.name, decision) {
+        let key = PlanKey {
+            project: plan.project,
+            name: plan.name,
+        };
+        match self.decide_research_plan(&key, decision) {
             Ok(line) | Err(line) => self.status = format!("research: {line}"),
         }
     }

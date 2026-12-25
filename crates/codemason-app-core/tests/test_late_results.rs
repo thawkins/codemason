@@ -9,11 +9,17 @@
 use std::time::{Duration, Instant};
 
 use codemason_agent::event::Event;
+use codemason_app_core::app::check_it::{CHECK_IT_PROMPT, CheckItCheck, CheckItResult};
+use codemason_app_core::app::merge_it::{MergeCheck, MergeResult};
+use codemason_app_core::app::research_plan::{AppPlanGate, PlanNotice};
+use codemason_app_core::app::wrap_it::{WRAP_IT_PROMPT, WrapCheck, WrapVerdict};
 use codemason_app_core::app::{
-    self, App, ConnectorCatalogueInstallResult, DeviceFlowKind, GithubLogin, LogLevel,
-    PluginStoreInstallResult, ProviderSetupStep, SessionView, StoreProbeReport, WebsearchReport,
+    self, App, ConnectorCatalogueInstallResult, ContextPartitionSnapshot, DeviceFlowKind,
+    GithubLogin, LogLevel, MessageOrigin, PluginStoreInstallResult, ProviderSetupStep, QueuedInput,
+    SessionView, StoreProbeReport, WebsearchReport,
 };
 use codemason_plugins::StoreKind;
+use codemason_research::{PlanDecision, PlanGate, PlanProposal};
 use codemason_storage::SessionKind;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
@@ -732,4 +738,625 @@ async fn with_open_session_restores_the_selected_session() {
     .expect("B is open");
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
     assert!(!app.in_background_swap);
+}
+
+// ---------------------------------------------------------------------------
+// Wrap it, Merge it and Check it
+// ---------------------------------------------------------------------------
+
+/// The finished check of one ribbon command, delivered as its worker does.
+type Deliver = fn(&mut App, &str);
+
+fn deliver_wrap(app: &mut App, id: &str, verdict: WrapVerdict) {
+    *app.wrap_it_check.lock().expect("slot") = Some(WrapCheck {
+        session_id: id.to_string(),
+        verdict,
+    });
+    assert!(app.poll_wrap_it_result());
+}
+
+fn deliver_merge(app: &mut App, id: &str, result: MergeResult) {
+    *app.merge_it_check.lock().expect("slot") = Some(MergeCheck {
+        session_id: id.to_string(),
+        result,
+    });
+    assert!(app.poll_merge_it_result());
+}
+
+fn deliver_check(app: &mut App, id: &str, result: CheckItResult) {
+    *app.check_it_check.lock().expect("slot") = Some(CheckItCheck {
+        session_id: id.to_string(),
+        result,
+    });
+    assert!(app.poll_check_it_result());
+}
+
+fn wrap_allowed(app: &mut App, id: &str) {
+    let verdict = WrapVerdict::Wrap {
+        branch: "feature/x".to_string(),
+        default_branch: Some("trunk".to_string()),
+    };
+    deliver_wrap(app, id, verdict);
+}
+
+fn merged(app: &mut App, id: &str) {
+    let result = MergeResult::Merged {
+        label: "PR #12".to_string(),
+        url: "https://example.invalid/pull/12".to_string(),
+        head_sha: "abcdef0123456789".to_string(),
+        note: Some("The branch was kept.".to_string()),
+    };
+    deliver_merge(app, id, result);
+}
+
+fn check_accepted(app: &mut App, id: &str) {
+    let result = CheckItResult::Accepted {
+        notice: "Checking PR #12 in owner/name.".to_string(),
+        url: "https://example.invalid/pull/12".to_string(),
+    };
+    deliver_check(app, id, result);
+}
+
+/// The three commands with a check that lets them go on: what the turn's
+/// prompt contains, and the status line of the running check.
+const ACCEPTED: [(&str, Deliver, &str); 3] = [
+    (
+        WRAP_IT_PROMPT,
+        wrap_allowed,
+        "wrap it: checking the branch...",
+    ),
+    (
+        "Merged PR #12 at abcdef0",
+        merged,
+        "merge it: checking the request...",
+    ),
+    (
+        CHECK_IT_PROMPT,
+        check_accepted,
+        "check it: reading the request...",
+    ),
+];
+
+/// The three commands with a check that refuses.
+const REFUSED: [Deliver; 3] = [
+    |app, id| {
+        let status = format!("[warn] wrap it: {REPORT}");
+        deliver_wrap(app, id, WrapVerdict::Refuse { status });
+    },
+    |app, id| {
+        let message = REPORT.to_string();
+        deliver_merge(app, id, MergeResult::Refuse { message });
+    },
+    |app, id| {
+        let message = REPORT.to_string();
+        deliver_check(app, id, CheckItResult::Refuse { message });
+    },
+];
+
+/// The text of the last message a person or a command sent in `view`.
+fn last_prompt(view: &SessionView) -> Option<String> {
+    view.messages
+        .iter()
+        .rev()
+        .find(|message| message.role == codemason_agent::message::Role::User)
+        .map(|message| message.text_content())
+}
+
+/// An app with A parked, working in a project folder of its own, and B
+/// selected. The turns A starts find no provider, so nothing is sent.
+async fn a_parked_in_its_project() -> (Box<App>, String, String, tempfile::TempDir) {
+    let (mut app, a, b) = app_in_a().await;
+    let dir = crate::test_temp_dir().expect("temp dir");
+    app.session.directory = dir.path().to_path_buf();
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    app.switch_to_session(&b).expect("select B");
+    (app, a, b, dir)
+}
+
+#[tokio::test]
+async fn a_branch_check_lands_in_its_session() {
+    for (prompt, deliver, checking) in ACCEPTED {
+        let (mut app, a, b, _dir) = a_parked_in_its_project().await;
+        app.status = checking.to_string();
+        let (cwd, before) = (app.cwd_path.clone(), transcript(&app.session));
+
+        deliver(&mut app, &a);
+
+        assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
+        assert_eq!(transcript(&app.session), before, "{prompt}: B is unchanged");
+        assert!(app.session.cancel_flag.is_none(), "{prompt}: no turn in B");
+        assert_eq!(app.cwd_path, cwd, "{prompt}");
+        assert!(!app.notice_open, "{prompt}: no dialog over B");
+        assert_ne!(app.status, checking, "the check is not running any more");
+        let in_a = last_prompt(parked(&app, &a)).expect("the turn's prompt");
+        assert!(in_a.contains(prompt), "{in_a}");
+        assert!(
+            parked(&app, &a).cancel_flag.is_some(),
+            "{prompt}: a turn runs in A"
+        );
+    }
+}
+
+/// What the check resolved is kept in A, for the check when the instruction
+/// leaves the queue; B's is its own.
+#[tokio::test]
+async fn a_branch_check_behind_a_running_turn_is_queued_in_its_session() {
+    for (prompt, deliver, _) in ACCEPTED {
+        let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+        let index = app.background.position(&a).expect("A is parked");
+        app.background.view_mut_for_test(index).is_processing = true;
+        deliver(&mut app, &a);
+        assert!(app.session.input_queue.is_empty(), "{prompt}: not in B");
+        let view = parked(&app, &a);
+        assert_eq!(view.input_queue.len(), 1, "{prompt}");
+        assert!(view.input_queue[0].text.contains(prompt));
+        if prompt == WRAP_IT_PROMPT {
+            assert_eq!(view.wrap_it_default_branch.as_deref(), Some("trunk"));
+            assert_eq!(app.session.wrap_it_default_branch, None);
+            assert!(transcript(view).contains("queued"), "{}", transcript(view));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_accepted_check_says_so_in_its_session() {
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    check_accepted(&mut app, &a);
+    let in_a = transcript(parked(&app, &a));
+    assert!(in_a.contains("Checking PR #12 in owner/name."), "{in_a}");
+    assert!(in_a.contains("https://example.invalid/pull/12"), "{in_a}");
+}
+
+#[tokio::test]
+async fn a_refused_branch_check_is_reported_in_its_session() {
+    for refuse in REFUSED {
+        lands_in_its_session(
+            |_, _| {},
+            async |app, a| {
+                refuse(app, a);
+                assert!(!app.notice_open, "no dialog over B");
+            },
+        )
+        .await;
+    }
+}
+
+/// Nothing is started and nothing is queued, and A says why. A merge that was
+/// done is a fact, so it is told with its commit.
+#[tokio::test]
+async fn a_full_queue_is_reported_in_its_session() {
+    let said = ["queue is full", "PR #12 merged at abcdef0", "queue is full"];
+    for ((prompt, deliver, _), said) in ACCEPTED.into_iter().zip(said) {
+        let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+        app.input_queue_capacity = 0;
+        let index = app.background.position(&a).expect("A is parked");
+        app.background.view_mut_for_test(index).is_processing = true;
+        deliver(&mut app, &a);
+        let view = parked(&app, &a);
+        assert!(view.input_queue.is_empty(), "{prompt}");
+        assert!(transcript(view).contains(said), "{}", transcript(view));
+        assert!(view.unread, "{prompt}");
+        assert!(!app.notice_open, "{prompt}");
+    }
+}
+
+#[tokio::test]
+async fn an_accepted_check_starts_nothing_in_a_closed_session() {
+    for (deliver, name) in [
+        (wrap_allowed as Deliver, "wrap it"),
+        (check_accepted, "check it"),
+    ] {
+        let (mut app, a, _b) = app_in_a().await;
+        app.close_focused_session().expect("close A");
+        let before = transcript(&app.session);
+        deliver(&mut app, &a);
+        assert_eq!(transcript(&app.session), before, "{name}: B is unchanged");
+        assert!(app.session.cancel_flag.is_none(), "{name}: no turn in B");
+        assert!(app.background.is_empty(), "{name}: A is not opened");
+        assert!(!app.notice_open, "{name}");
+        app.switch_to_session(&a).expect("open A again");
+        let in_a = transcript(&app.session);
+        let line = format!("[warn] {name}: not started, because the session was closed");
+        assert_eq!(in_a.matches(&line).count(), 1, "{in_a}");
+        assert_eq!(last_prompt(&app.session), None, "{name}: no turn in A");
+    }
+}
+
+#[tokio::test]
+async fn a_done_merge_is_reported_for_a_closed_session() {
+    let (mut app, a, _b) = app_in_a().await;
+    app.close_focused_session().expect("close A");
+    let before = transcript(&app.session);
+    merged(&mut app, &a);
+    assert_eq!(transcript(&app.session), before, "B is unchanged");
+    assert_eq!(app.status, "merge it: PR #12 merged at abcdef0");
+    app.switch_to_session(&a).expect("open A again");
+    let in_a = transcript(&app.session);
+    for part in [
+        "PR #12 merged at abcdef0",
+        "https://example.invalid/pull/12",
+        "The branch was kept.",
+    ] {
+        assert_eq!(in_a.matches(part).count(), 1, "{part}: {in_a}");
+    }
+    assert_eq!(last_prompt(&app.session), None, "no turn was started");
+}
+
+// ---------------------------------------------------------------------------
+// /new and /spec govcreate, one run at a time
+// ---------------------------------------------------------------------------
+
+const NEW: &str = "/new --language rust --type cmdline";
+
+fn govcreate_command(dir: &std::path::Path) -> String {
+    let source = dir.join("architecture.md");
+    std::fs::write(&source, "# Payments\n\nThe ledger stores payments.\n").expect("source");
+    format!(
+        "/spec govcreate payments {} {} --language rust --type cmdline",
+        source.display(),
+        dir.join("out").display()
+    )
+}
+
+#[tokio::test]
+async fn a_second_new_is_refused() {
+    let (mut app, a, b) = app_in_a().await;
+    app.newproj_running = true;
+    app.newproj_origin_session = Some(a.clone());
+    app.newproj_progress_slug = Some("Scaffolding 'demo'...".to_string());
+    app.switch_to_session(&b).expect("select B");
+    let dir = crate::test_temp_dir().expect("temp dir");
+    app.cwd_path = dir.path().to_path_buf();
+    let before = transcript(&app.session);
+
+    app.execute_slash_command(NEW).await;
+
+    assert_eq!(app.status, "[warn] /new is already running");
+    assert_eq!(transcript(&app.session), before);
+    assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);
+
+    app.newproj_progress
+        .lock()
+        .expect("progress")
+        .push("[ ok ] a step".to_string());
+    *app.newproj_result.lock().expect("result") = Some(Ok((REPORT.to_string(), String::new())));
+    app.poll_newproj_result();
+    assert_eq!(transcript(&app.session), before, "B is unchanged");
+    let in_a = transcript(parked(&app, &a));
+    assert!(in_a.contains("Scaffolding 'demo'...\n[ ok ] a step"));
+    assert!(in_a.contains(REPORT), "{in_a}");
+    assert!(!app.newproj_running, "the next one may start");
+}
+
+#[tokio::test]
+async fn a_second_govcreate_is_refused() {
+    use codemason_tools_extended::archdoc::{GovCreateOutcome, GovCreateRunReport};
+    let (mut app, a, b) = app_in_a().await;
+    app.govcreate_running = true;
+    app.govcreate_origin_session = Some(a.clone());
+    app.govcreate_progress_slug = Some("Govcreate 'demo'...".to_string());
+    app.switch_to_session(&b).expect("select B");
+    app.session.selected_model = Some("none/none".to_string());
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let before = transcript(&app.session);
+
+    app.execute_slash_command(&govcreate_command(dir.path()))
+        .await;
+
+    assert_eq!(app.status, "[warn] /spec govcreate is already running");
+    assert_eq!(transcript(&app.session), before);
+    assert!(!dir.path().join("out").exists(), "nothing is written");
+
+    app.govcreate_progress
+        .lock()
+        .expect("progress")
+        .push("[ .. ] guard".to_string());
+    *app.govcreate_result.lock().expect("result") = Some(GovCreateRunReport {
+        completed: Vec::new(),
+        outcome: GovCreateOutcome::StageFailed {
+            stage: "extract",
+            cause: REPORT.to_string(),
+        },
+    });
+    app.poll_govcreate_result();
+    assert_eq!(transcript(&app.session), before, "B is unchanged");
+    let in_a = transcript(parked(&app, &a));
+    assert!(in_a.contains("Govcreate 'demo'...\n[ .. ] guard"), "{in_a}");
+    assert!(in_a.contains(REPORT), "{in_a}");
+    assert!(!app.govcreate_running, "the next one may start");
+}
+
+/// A provider whose client panics, as a defect in a run would.
+struct PanickingProvider;
+
+#[async_trait::async_trait]
+impl codemason_agent::provider::Provider for PanickingProvider {
+    fn id(&self) -> &'static str {
+        "router"
+    }
+
+    fn name(&self) -> &'static str {
+        "Panicking provider"
+    }
+
+    fn default_models(&self) -> Vec<codemason_agent::provider::ModelInfo> {
+        Vec::new()
+    }
+
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> anyhow::Result<Box<dyn codemason_agent::llm::LlmClient>> {
+        panic!("a defect in the run")
+    }
+}
+
+/// Without a result the flag would stay set and refuse every later run.
+#[tokio::test]
+async fn a_govcreate_that_panics_ends() {
+    let (mut app, _a, _b) = app_in_a().await;
+    let mut registry = codemason_agent::provider::ProviderRegistry::new();
+    registry.register(Box::new(PanickingProvider));
+    app.provider_registry = std::sync::Arc::new(registry);
+    app.session.selected_model = Some("router/any".to_string());
+    let dir = crate::test_temp_dir().expect("temp dir");
+    app.cwd_path = dir.path().to_path_buf();
+    app.execute_slash_command(&govcreate_command(dir.path()))
+        .await;
+    assert!(app.govcreate_running, "{}", app.status);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.govcreate_running {
+        assert!(Instant::now() < deadline, "the run ends");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        app.poll_govcreate_result();
+    }
+    assert_eq!(app.status, "spec govcreate: failed");
+    let shown = transcript(&app.session);
+    assert!(shown.contains("ended without a result"), "{shown}");
+}
+
+/// The same for the worker of `/new`, whose steps no test can make panic.
+#[test]
+fn a_job_that_panics_leaves_a_result() {
+    let slot = std::sync::Mutex::new(None);
+    app::deposit_result_for_tests(&slot, || "lost", || panic!("a defect in the job"));
+    assert_eq!(slot.lock().expect("slot").take(), Some("lost"));
+    app::deposit_result_for_tests(&slot, || "lost", || "done");
+    assert_eq!(slot.lock().expect("slot").take(), Some("done"));
+}
+
+// ---------------------------------------------------------------------------
+// Polls of a parked session
+// ---------------------------------------------------------------------------
+
+fn queued(text: &str, origin: MessageOrigin) -> QueuedInput {
+    QueuedInput {
+        text: text.to_string(),
+        image_paths: Vec::new(),
+        origin,
+    }
+}
+
+/// Let the running compaction of the parked session `id` end, with `entries`
+/// queued behind it.
+async fn end_compaction(app: &mut App, id: &str, entries: Vec<QueuedInput>) {
+    let index = app.background.position(id).expect("parked");
+    let view = app.background.view_mut_for_test(index);
+    view.input_queue.extend(entries);
+    view.compact_in_progress = true;
+    *view.compact_result.lock().expect("slot") = Some(Ok(Vec::new()));
+    app.poll_background_sessions().await;
+}
+
+#[tokio::test]
+async fn a_parked_queue_goes_on_after_compaction() {
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    app.session.input = "draft of B".to_string();
+    let before = transcript(&app.session);
+    let entries = vec![
+        queued("go on", MessageOrigin::User),
+        queued("/status", MessageOrigin::User),
+    ];
+    end_compaction(&mut app, &a, entries).await;
+    let view = parked(&app, &a);
+    assert_eq!(last_prompt(view).as_deref(), Some("go on"));
+    assert_eq!(view.input_queue.len(), 1, "the command waits for the turn");
+    assert!(view.cancel_flag.is_some(), "a turn runs in A");
+    assert_eq!(transcript(&app.session), before, "B is unchanged");
+    assert_eq!(app.session.input, "draft of B");
+}
+
+/// As before, a command waits until its session is selected.
+#[tokio::test]
+async fn a_parked_command_waits_after_compaction() {
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    let entries = vec![queued("/status", MessageOrigin::User)];
+    end_compaction(&mut app, &a, entries).await;
+    assert_eq!(parked(&app, &a).input_queue.len(), 1);
+    app.switch_to_session(&a).expect("select A");
+    app.resume_queue_after_focus().await;
+    assert!(app.session.input_queue.is_empty(), "the command ran");
+}
+
+/// A queued `Check it` whose request is gone is dropped, and A says so.
+#[tokio::test]
+async fn a_parked_instruction_that_is_dropped_is_reported() {
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    let entries = vec![queued(CHECK_IT_PROMPT, MessageOrigin::CheckIt)];
+    end_compaction(&mut app, &a, entries).await;
+    let view = parked(&app, &a);
+    assert!(view.input_queue.is_empty());
+    let in_a = transcript(view);
+    assert!(in_a.contains("instruction was dropped"), "{in_a}");
+    assert!(view.unread, "A is marked unread");
+}
+
+#[tokio::test]
+async fn a_parked_context_snapshot_is_adopted() {
+    let (mut app, a, _b) = app_in_a().await;
+    app.session.context_refresh_inflight = true;
+    let snapshot = ContextPartitionSnapshot {
+        memory_message_count: app.session.messages.len(),
+        ..ContextPartitionSnapshot::default()
+    };
+    *app.session.context_snapshot_result.lock().expect("slot") = Some(snapshot.clone());
+    let b = app
+        .background
+        .iter()
+        .next()
+        .and_then(|view| view.session_id.clone());
+    app.switch_to_session(&b.expect("B")).expect("select B");
+    app.poll_background_sessions().await;
+    let view = parked(&app, &a);
+    assert_eq!(view.context_snapshot_cache, Some(snapshot));
+    assert!(!view.context_refresh_inflight, "the next one may start");
+}
+
+#[tokio::test]
+async fn a_parked_run_cost_banner_ends() {
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    app.status_set_at = None;
+    assert_eq!(app.next_timer_due(), None, "nothing is armed");
+    let index = app.background.position(&a).expect("A is parked");
+    let view = app.background.view_mut_for_test(index);
+    view.run_cost_banner = Some("run complete".to_string());
+    view.run_cost_banner_at = Some(Instant::now());
+    let due = app.next_timer_due().expect("the app wakes for it");
+    assert!(due <= Duration::from_secs(15), "{due:?}");
+    app.poll_background_sessions().await;
+    assert!(parked(&app, &a).run_cost_banner.is_some(), "not yet");
+
+    let shown_at = Instant::now().checked_sub(Duration::from_secs(16));
+    app.background.view_mut_for_test(index).run_cost_banner_at = shown_at;
+    app.poll_background_sessions().await;
+    let view = parked(&app, &a);
+    assert!(view.run_cost_banner.is_none() && view.run_cost_banner_at.is_none());
+    assert_eq!(app.next_timer_due(), None);
+}
+
+// ---------------------------------------------------------------------------
+// Research plans
+// ---------------------------------------------------------------------------
+
+/// A run of item `name` in `project` that waits for the review of its plan.
+async fn waiting_plan(
+    app: &mut App,
+    project: &str,
+    name: &str,
+    query: &str,
+) -> tokio::task::JoinHandle<PlanDecision> {
+    let gate = AppPlanGate {
+        gates: app.research_plan_gates.clone(),
+        event_bus: app.event_bus.clone(),
+        project: project.into(),
+    };
+    let proposal = PlanProposal {
+        name: name.to_string(),
+        topic: format!("topic of {name}"),
+        queries: vec![query.to_string()],
+    };
+    let mut rx = app.event_bus.subscribe();
+    let run = tokio::spawn(async move { gate.review(proposal).await });
+    deliver_plan_notice(app, &mut rx, false).await;
+    run
+}
+
+/// Hand the next plan notice with this `ended` to the app.
+async fn deliver_plan_notice(
+    app: &mut App,
+    rx: &mut tokio::sync::broadcast::Receiver<Event>,
+    ended: bool,
+) {
+    let notice = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let event = rx.recv().await.expect("the bus stays open");
+            if let Event::AgentNotice { message, .. } = &event
+                && PlanNotice::from_notice(message).is_some_and(|n| n.ended == ended)
+            {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("the notice is published");
+    app.handle_event(notice).await;
+}
+
+fn shown_queries(app: &App) -> Option<&str> {
+    app.research_plan.as_ref().map(|plan| plan.queries.as_str())
+}
+
+#[tokio::test]
+async fn two_research_plans_wait_in_turn() {
+    let (mut app, _a, _b) = app_in_a().await;
+    let first = waiting_plan(&mut app, "/p1", "runtimes", "tokio").await;
+    app.research_plan.as_mut().expect("shown").queries = "edited".to_string();
+
+    // The same name in another project, and a third plan.
+    let second = waiting_plan(&mut app, "/p2", "runtimes", "smol").await;
+    let third = waiting_plan(&mut app, "/p1", "parsers", "nom").await;
+    assert_eq!(shown_queries(&app), Some("edited"), "the edits stay");
+
+    app.research_plan_from_dialog(true);
+    assert_eq!(
+        first.await.expect("first"),
+        PlanDecision::Approve(vec!["edited".to_string()])
+    );
+    assert_eq!(shown_queries(&app), Some("smol"));
+    app.research_plan_from_dialog(false);
+    assert_eq!(second.await.expect("second"), PlanDecision::Cancel);
+    assert_eq!(shown_queries(&app), Some("nom"));
+    app.research_plan_from_dialog(true);
+    assert!(third.await.is_ok());
+    assert_eq!(app.research_plan, None);
+}
+
+/// The plan on screen and one that waits both leave when their run ends.
+#[tokio::test]
+async fn a_research_plan_whose_run_ends_leaves_the_queue() {
+    let (mut app, _a, _b) = app_in_a().await;
+    let first = waiting_plan(&mut app, "/p1", "runtimes", "tokio").await;
+    let second = waiting_plan(&mut app, "/p2", "runtimes", "smol").await;
+    let third = waiting_plan(&mut app, "/p2", "parsers", "nom").await;
+    let mut rx = app.event_bus.subscribe();
+
+    second.abort();
+    deliver_plan_notice(&mut app, &mut rx, true).await;
+    assert_eq!(shown_queries(&app), Some("tokio"), "the other one stays");
+
+    first.abort();
+    deliver_plan_notice(&mut app, &mut rx, true).await;
+    assert_eq!(shown_queries(&app), Some("nom"), "the ended one is skipped");
+    app.research_plan_from_dialog(false);
+    assert_eq!(third.await.expect("third"), PlanDecision::Cancel);
+    assert_eq!(app.research_plan, None);
+}
+
+/// `/research plan` answers the run of the project it is typed in, also one
+/// that waits behind the plan on screen.
+#[tokio::test]
+async fn a_research_plan_command_answers_its_own_project() {
+    let (mut app, _a, _b) = app_in_a().await;
+    let mut first = waiting_plan(&mut app, "/p1", "runtimes", "tokio").await;
+    let here = app.cwd_path.display().to_string();
+    let second = waiting_plan(&mut app, &here, "runtimes", "smol").await;
+    app.research_plan_decide("runtimes", PlanDecision::Cancel)
+        .expect("a run waits here");
+    assert_eq!(second.await.expect("second"), PlanDecision::Cancel);
+    assert_eq!(shown_queries(&app), Some("tokio"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut first)
+            .await
+            .is_err(),
+        "the run of the other project still waits"
+    );
+    app.research_plan_from_dialog(false);
+    assert!(first.await.is_ok());
+    assert_eq!(app.research_plan, None, "the decided one is not shown");
 }

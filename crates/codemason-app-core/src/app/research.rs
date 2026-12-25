@@ -323,6 +323,7 @@ impl ResearchRunContext {
         let session = session.with_plan_gate(Arc::new(crate::app::research_plan::AppPlanGate {
             gates: self.plan_gates.clone(),
             event_bus: self.event_bus.clone(),
+            project: self.cwd.clone(),
         }));
         let session = session.with_recipe_gate(Arc::new(self.recipe_gate.clone()));
         match &self.cancel {

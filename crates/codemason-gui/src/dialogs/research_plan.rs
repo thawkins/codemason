@@ -78,7 +78,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             editable_lines(
                 ui,
                 &palette,
-                egui::Id::unique("codemason_research_plan_queries"),
+                // Its own for each plan: what is typed in the list is kept
+                // under the id, and must not go to the next plan's run.
+                egui::Id::unique("codemason_research_plan_queries")
+                    .with((&plan.project, &plan.name)),
                 QUERIES_LABEL,
                 ADD_QUERY,
                 &mut plan.queries,

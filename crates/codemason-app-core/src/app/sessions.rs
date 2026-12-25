@@ -820,8 +820,9 @@ impl App {
     }
 
     /// Runs the session-scoped housekeeping polls for every background
-    /// session, so their compaction, rollback, swarm, question-timeout and
-    /// autopilot results land while they are not focused.
+    /// session, so their compaction, rollback, swarm, question-timeout,
+    /// autopilot and Context panel results land while they are not focused,
+    /// the queue goes on after a compaction, and the run-cost banner ends.
     pub async fn poll_background_sessions(&mut self) {
         for index in 0..self.background.len() {
             let saved = self.enter_background(index);
@@ -832,6 +833,9 @@ impl App {
             self.poll_swarm_unblock();
             self.poll_swarm_completion().await;
             self.poll_autopilot_continue();
+            self.resume_queue_after_compaction().await;
+            self.poll_context_snapshot_refresh();
+            self.poll_run_cost_banner_expiry();
             self.leave_background(index, saved);
         }
     }

@@ -3987,10 +3987,13 @@ pub struct App {
     /// to come or has come: `false` once it could not be opened. Each request has a
     /// flag of its own, so that what was asked for with one is dropped with it.
     pub research_opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The plan a `--review-plan` run is waiting on, as the plan dialog
+    /// The plan a `--review-plan` run is waiting on that is on screen, as the plan dialog
     /// edits it (gap G5). Boxed to keep `App` futures under clippy's
     /// large-future limit.
     pub research_plan: Option<Box<crate::app::research_plan::PendingPlan>>,
+    /// The plans that wait behind [`Self::research_plan`], oldest first.
+    pub(crate) research_plans_waiting:
+        std::collections::VecDeque<crate::app::research_plan::PendingPlan>,
     /// The decision channels of the runs waiting for plan review.
     pub research_plan_gates: crate::app::research_plan::PlanGates,
     /// The comparisons and trackers waiting for the user to check their list,
@@ -5934,7 +5937,8 @@ impl App {
     /// `RUN_COST_BANNER_EXPIRY_SECS` seconds so it does not obstruct the
     /// status bar during long unattended runs (e.g. `/spec impl`).
     ///
-    /// Called from `App::poll_timers` every frame.
+    /// Called from `App::poll_timers` every frame, and per background session
+    /// from `App::poll_background_sessions`.
     pub fn poll_run_cost_banner_expiry(&mut self) {
         if let Some(shown_at) = self.session.run_cost_banner_at {
             if shown_at.elapsed() >= std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS) {
@@ -5961,7 +5965,8 @@ impl App {
 
     /// How long until the next timer [`Self::poll_timers`] runs is due, so
     /// an idle frontend can wake for it. Background sessions' timed
-    /// questions count too (the housekeeping pass answers them).
+    /// questions and run-cost banners count too (the housekeeping pass
+    /// handles them).
     ///
     /// A pending question in the focused session also arms
     /// [`QUESTION_COUNTDOWN_TICK`]: its widget paints a countdown that must
@@ -5982,10 +5987,14 @@ impl App {
             (set_at + std::time::Duration::from_millis(STATUS_EXPIRY_MS))
                 .saturating_duration_since(now)
         });
-        let banner = self.session.run_cost_banner_at.map(|shown_at| {
-            (shown_at + std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS))
-                .saturating_duration_since(now)
-        });
+        let banner = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .filter_map(|view| view.run_cost_banner_at)
+            .min()
+            .map(|shown_at| {
+                (shown_at + std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS))
+                    .saturating_duration_since(now)
+            });
         // The focused session's timed questions, and every background
         // session's: `poll_background_sessions` answers those too. Each
         // question carries its own deadline, so the earliest across all of

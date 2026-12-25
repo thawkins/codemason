@@ -25,6 +25,7 @@ use codemason_tools_extended::project_scaffold::{
     init_github_remote, init_gitlab_remote, parse_flags, plan_and_emit, recipe_for,
 };
 
+use crate::app::late_results::deposit_result;
 use crate::app::state::{App, LogLevel};
 
 /// Header line of the streamed scaffold progress message (T-013). Must stay
@@ -95,12 +96,16 @@ impl App {
     ///   FR-002 guard runs inline, then the emit / git / remote pipeline is
     ///   handed to a worker thread while streamed progress lines land in the
     ///   message window; `poll_newproj_result` prints the FR-011 summary.
+    ///   Refused while another run goes on: both would use the one panel.
     pub(crate) fn handle_new_command(&mut self, args: &str) {
         let argv: Vec<&str> = args.split_whitespace().collect();
         match parse_flags(&argv) {
             Ok(request) if request.is_help() => {
                 self.append_assistant_text(&format!("From: /new\n\n{}", new_usage_message()));
                 self.status = "new: help".to_string();
+            }
+            Ok(_) if self.newproj_running => {
+                self.status = "[warn] /new is already running".to_string();
             }
             Ok(request) => self.run_scaffold(&request),
             Err(err) => {
@@ -200,17 +205,20 @@ impl App {
                     ProgressLine::Done("guard passed, emitting files".to_owned(), true),
                 );
 
-                let outcome = run_scaffold_steps(
-                    &worker_cwd,
-                    &worker_slug,
-                    &worker_request,
-                    recipe,
-                    hosting,
-                    &progress_for_worker,
+                deposit_result(
+                    &result_slot,
+                    || Err("the scaffold ended without a result".to_owned()),
+                    || {
+                        run_scaffold_steps(
+                            &worker_cwd,
+                            &worker_slug,
+                            &worker_request,
+                            recipe,
+                            hosting,
+                            &progress_for_worker,
+                        )
+                    },
                 );
-                if let Ok(mut slot) = result_slot.lock() {
-                    *slot = Some(outcome);
-                }
             });
         match spawn_result {
             Ok(handle) => {

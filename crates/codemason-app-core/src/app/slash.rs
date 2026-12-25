@@ -189,6 +189,8 @@ impl App {
     /// `From: /spec govcreate` message through the NFR-005 builders. When
     /// the worker cannot spawn the fallback renders the report inline so a
     /// valid invocation still completes.
+    ///
+    /// Refused while another run goes on: both would use the one panel.
     fn run_govcreate_orchestration(
         &mut self,
         spec_id: String,
@@ -197,7 +199,14 @@ impl App {
         scaffold: codemason_tools_extended::project_scaffold::ScaffoldRequest,
         force: bool,
     ) {
-        use codemason_tools_extended::archdoc::{CancellationToken, GovCreateRun};
+        use codemason_tools_extended::archdoc::{
+            CancellationToken, GovCreateOutcome, GovCreateRun, GovCreateRunReport,
+        };
+
+        if self.govcreate_running {
+            self.status = "[warn] /spec govcreate is already running".to_string();
+            return;
+        }
 
         // Resolve the session model before any I/O so a missing provider is
         // reported as a usage-level error, not a mid-run failure.
@@ -310,10 +319,17 @@ impl App {
         let spawn_result = std::thread::Builder::new()
             .name("govcreate-run".to_owned())
             .spawn(move || {
-                let report = drive();
-                if let Ok(mut slot) = result_slot.lock() {
-                    *slot = Some(report);
-                }
+                super::late_results::deposit_result(
+                    &result_slot,
+                    || GovCreateRunReport {
+                        completed: Vec::new(),
+                        outcome: GovCreateOutcome::StageFailed {
+                            stage: "run",
+                            cause: "the run ended without a result".to_string(),
+                        },
+                    },
+                    drive,
+                );
             });
         if let Err(err) = spawn_result {
             // The worker could not spawn; the run could not start. Mark the

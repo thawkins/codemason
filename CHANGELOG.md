@@ -293,6 +293,25 @@
 
 ### Fixed
 
+- What a command reports goes to the session it was started in, also when you selected
+  another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
+  `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents
+  and the reports at startup. A session that was closed shows the text when you open it
+  again, and also an error that ended its turn. Such texts went to the selected session or
+  were lost.
+- **Wrap it**, **Merge it** and **Check it** go on in their session when you select another
+  one while the branch or the request is checked. They did nothing then. In a closed
+  session nothing is started, and it says so when you open it again; a merge that was done
+  is reported there.
+- A second `/new` or `/spec govcreate` is refused while one runs. It took over the output of
+  the first.
+- A message queued behind a compaction is sent when the compaction ends, also in a session
+  that is not selected. It waited until you selected the session.
+- Research: when two runs wait for the review of their plan, the second plan is shown after
+  the first is decided. It replaced the first one on screen, with your edits.
+- `/github login` opens the dialog of a login that still runs again, after you closed it
+  with `Esc`. The end of a login closes only its own dialog, and no longer another setup
+  dialog with what you typed in it.
 - Research: **Open folder** on a finished card, in the report viewer and in the list
   opens the file manager. On Linux it started the web browser instead, which could
   look like nothing happened. A folder that cannot be opened is named in the status

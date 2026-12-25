@@ -8,9 +8,13 @@
 //! Work that needs the session's own state uses [`App::with_open_session`],
 //! the swap that parked sessions' events use (`sessions.rs`).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
+
 use codemason_storage::SessionKind;
 
 use crate::app::helpers::summarise_error;
+use crate::app::session_ops::recover_poisoned;
 use crate::app::state::{App, DeviceFlowKind, LogLevel, ProviderSetupStep};
 
 /// The log level of a report without one of its own: the marker it starts
@@ -26,6 +30,28 @@ fn report_level(text: &str) -> LogLevel {
     } else {
         LogLevel::Info
     }
+}
+
+/// Run `job` and put its result in `slot`, or `lost()` when it panics.
+///
+/// A worker that ended without a result would leave its command marked as
+/// running, and every later one would be refused.
+///
+/// # Arguments
+///
+/// * `slot` - where the poll of the job looks for the result.
+/// * `lost` - the result of a job that panicked.
+/// * `job` - the work.
+pub(super) fn deposit_result<T>(
+    slot: &Mutex<Option<T>>,
+    lost: impl FnOnce() -> T,
+    job: impl FnOnce() -> T,
+) {
+    let result = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
+        tracing::warn!("a background job panicked");
+        lost()
+    });
+    *recover_poisoned(slot.lock(), "job result") = Some(result);
 }
 
 impl App {
@@ -150,21 +176,54 @@ impl App {
     /// Put `text` in the transcript of the session `id` and mark a parked one
     /// unread; `false`, with nothing done, when the session is closed.
     fn report_in_open_session(&mut self, id: &str, text: &str) -> bool {
-        let parked = !self.is_current_session(id);
-        let shown = self.with_open_session(id, |app| {
+        self.with_open_session(id, |app| {
             app.on_report_block(text);
-            app.session.unread |= parked;
-        });
-        if shown.is_none() {
-            return false;
+            app.mark_parked_unread();
+        })
+        .is_some()
+    }
+
+    /// Mark the current session unread when it is a parked one that is
+    /// swapped in.
+    fn mark_parked_unread(&mut self) {
+        if !self.in_background_swap {
+            return;
         }
-        if parked {
-            self.sidebar.dirty = true;
-            if let Err(e) = self.storage.set_session_unread(id, true) {
-                tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
-            }
+        self.session.unread = true;
+        self.sidebar.dirty = true;
+        if let Some(id) = self.session.session_id.as_deref()
+            && let Err(e) = self.storage.set_session_unread(id, true)
+        {
+            tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
         }
-        true
+    }
+
+    /// Say in the current session why something was not done: on the status
+    /// line, and for a parked session that is swapped in, whose status line
+    /// is dropped, in its transcript.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the refusal.
+    pub(super) fn refuse_in_session(&mut self, text: String) {
+        if self.in_background_swap {
+            self.on_report_block(&text);
+            self.mark_parked_unread();
+        }
+        self.status = text;
+    }
+
+    /// Take the line of a check that has ended off the status line. For a
+    /// check whose session is not selected: that one gets the outcome, and
+    /// nothing else would replace the line.
+    ///
+    /// # Arguments
+    ///
+    /// * `checking` - the line that was shown when the check started.
+    pub(super) fn end_check_status(&mut self, checking: &str) {
+        if self.status == checking {
+            self.status = "ready".to_string();
+        }
     }
 
     /// Report what the background services found, in the session that was

@@ -190,6 +190,7 @@ impl App {
             research_documents: Default::default(),
             research_opening: Default::default(),
             research_plan: None,
+            research_plans_waiting: Default::default(),
             research_plan_gates: Default::default(),
             research_reviews: Vec::new(),
             research_review_desk: Default::default(),

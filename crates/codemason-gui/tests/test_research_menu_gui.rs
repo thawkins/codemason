@@ -1913,7 +1913,7 @@ fn test_research_view_ask_without_a_model_says_so() {
 /// research sends the listed queries to the run and closes it.
 #[test]
 fn test_research_plan_dialog_approves_the_queries() {
-    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_app_core::app::research_plan::{PendingPlan, PlanKey};
     use codemason_gui::dialogs::research_plan::{PLAN_TITLE, START_RESEARCH};
     use codemason_research::PlanDecision;
     let scratch = Scratch::new("plan-review");
@@ -1924,8 +1924,9 @@ fn test_research_plan_dialog_approves_the_queries() {
         app.research_plan_gates
             .lock()
             .expect("gates")
-            .insert("runtimes".to_string(), tx);
+            .insert(PlanKey::new("/project".as_ref(), "runtimes"), tx);
         app.research_plan = Some(Box::new(PendingPlan {
+            project: "/project".to_string(),
             name: "runtimes".to_string(),
             topic: "rust async runtimes".to_string(),
             queries: "tokio\nsmol".to_string(),
@@ -2320,11 +2321,78 @@ fn test_research_list_collection_editor_pins_sources() {
     );
 }
 
+/// A second plan is shown when the first is decided, without what was being
+/// typed for the first.
+#[test]
+fn test_research_plan_dialog_shows_the_next_plan() {
+    use codemason_app_core::app::research_plan::AppPlanGate;
+    use codemason_gui::dialogs::research_plan::{ADD_QUERY, PLAN_TITLE, START_RESEARCH};
+    use codemason_gui::material::editable::remove_label;
+    use codemason_research::{PlanDecision, PlanGate, PlanProposal};
+    let scratch = Scratch::new("plan-review-next");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let app = harness.state_mut().app_mut();
+    let mut events = app.event_bus.subscribe();
+    let runs = [("/p1", "tokio"), ("/p2", "smol")].map(|(project, query)| {
+        let gate = AppPlanGate {
+            gates: app.research_plan_gates.clone(),
+            event_bus: app.event_bus.clone(),
+            project: project.into(),
+        };
+        let proposal = PlanProposal {
+            name: "runtimes".to_string(),
+            topic: "rust async runtimes".to_string(),
+            queries: vec![query.to_string()],
+        };
+        let run = runtime.spawn(async move { gate.review(proposal).await });
+        runtime.block_on(async {
+            let event = events.recv().await.expect("the plan is published");
+            app.handle_event(event).await;
+        });
+        run
+    });
+    harness.run();
+    harness.get_by_label(ADD_QUERY).click();
+    harness.run();
+    harness.get_by_label(ADD_QUERY).type_text("half typed");
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label(&remove_label("tokio"))
+            .next()
+            .is_some()
+    );
+
+    // As `/research plan` or the end of the run does, while the field still
+    // holds the keyboard.
+    harness
+        .state_mut()
+        .app_mut()
+        .research_plan_from_dialog(false);
+    harness.run();
+    let [first, second] = runs;
+    assert_eq!(runtime.block_on(first).expect("run"), PlanDecision::Cancel);
+    assert!(harness.query_all_by_label(PLAN_TITLE).next().is_some());
+    assert!(
+        harness
+            .query_all_by_label(&remove_label("smol"))
+            .next()
+            .is_some()
+    );
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run();
+    assert_eq!(
+        runtime.block_on(second).expect("run"),
+        PlanDecision::Approve(vec!["smol".to_string()])
+    );
+    assert_eq!(harness.state().app().research_plan, None);
+}
+
 /// Gap G5: the plan dialog's queries are an editable list: a removed query
 /// is not searched and an added one is.
 #[test]
 fn test_research_plan_dialog_edits_the_query_list() {
-    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_app_core::app::research_plan::{PendingPlan, PlanKey};
     use codemason_gui::dialogs::research_plan::{ADD_QUERY, START_RESEARCH};
     use codemason_gui::material::editable::remove_label;
     use codemason_research::PlanDecision;
@@ -2336,8 +2404,9 @@ fn test_research_plan_dialog_edits_the_query_list() {
         app.research_plan_gates
             .lock()
             .expect("gates")
-            .insert("runtimes".to_string(), tx);
+            .insert(PlanKey::new("/project".as_ref(), "runtimes"), tx);
         app.research_plan = Some(Box::new(PendingPlan {
+            project: "/project".to_string(),
             name: "runtimes".to_string(),
             topic: "rust async runtimes".to_string(),
             queries: "tokio\nsmol".to_string(),
