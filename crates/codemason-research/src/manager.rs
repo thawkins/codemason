@@ -44,6 +44,10 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 use thiserror::Error;
 
+/// How long a report must have been left alone before its parsed form is cached.
+/// The coarsest file times in use (FAT) are two seconds apart.
+const SETTLED_AFTER: Duration = Duration::from_secs(2);
+
 /// Errors surfaced by [`ResearchManager`].
 #[derive(Debug, Error)]
 pub enum ResearchError {
@@ -257,11 +261,6 @@ fn extract_one_line_summary(body: &str) -> String {
     }
     String::new()
 }
-
-/// How old an item's mtime must be before its content is cached. Two writes
-/// within one tick of the file system's clock (about 16 ms on Windows, 2 s on
-/// FAT) have the same mtime, and the cache would keep the first of them.
-const MTIME_SETTLED: Duration = Duration::from_secs(2);
 
 /// High-level async API for the `research/` directory.
 ///
@@ -1731,19 +1730,19 @@ impl ResearchManager {
     /// Read a research item from disk, using the mtime-keyed cache to skip
     /// redundant file reads and YAML parsing when the file hasn't changed
     /// (PERF-MGR-02). Falls back to a direct read on any cache miss or
-    /// mtime mismatch, and for a file written within [`MTIME_SETTLED`].
+    /// mtime mismatch.
+    ///
+    /// A file changed less than [`SETTLED_AFTER`] ago is read but not cached: a
+    /// second edit in the same tick of the file clock leaves the mtime as it is,
+    /// so the cache could not tell the two apart.
     async fn read_item_cached(&self, path: &Path) -> Result<ResearchItem> {
+        // Taken before the read, so an edit during the read counts as recent.
+        let now = SystemTime::now();
         // Check cache: if we have a fresh entry with matching mtime, return it.
         let mtime = tokio::fs::metadata(path)
             .await
             .ok()
             .and_then(|m| m.modified().ok());
-        // Taken before the read, so that a write after it has another mtime.
-        let settled = mtime.is_some_and(|mtime| {
-            SystemTime::now()
-                .duration_since(mtime)
-                .is_ok_and(|age| age > MTIME_SETTLED)
-        });
         if let Some(mtime) = mtime
             && let Ok(cache) = self.item_cache.lock()
             && let Some((cached_mtime, item)) = cache.get(path)
@@ -1753,9 +1752,12 @@ impl ResearchManager {
         }
         // Cache miss: read and parse from disk.
         let item = Self::read_item_from_path(path).await?;
-        // Store in cache if the mtime can tell this content from the next.
-        if settled
-            && let Some(mtime) = mtime
+        // Store in cache if the mtime is known and old enough. An mtime in the
+        // future gives an error here, and is not cached either.
+        if let Some(mtime) = mtime
+            && now
+                .duration_since(mtime)
+                .is_ok_and(|age| age > SETTLED_AFTER)
             && let Ok(mut cache) = self.item_cache.lock()
         {
             cache.insert(path.to_path_buf(), (mtime, item.clone()));

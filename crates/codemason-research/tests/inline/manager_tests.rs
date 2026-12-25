@@ -228,42 +228,6 @@ async fn refresh_index_writes_index_md_with_one_row() {
     assert!(body.contains("tokio-runtime"));
 }
 
-/// Two writes within one tick of the file system's clock have the same mtime,
-/// as they often do on Windows; the second must still be read.
-#[tokio::test]
-async fn test_item_rewritten_within_one_clock_tick_is_read_again() {
-    let tmp = target_temp::test_temp_dir().unwrap();
-    let mgr = ResearchManager::new(tmp.path());
-    let path = tmp.path().join("cars").join("RESEARCH-2026-12-01.md");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let tick = SystemTime::now();
-    for title in ["Cars one", "Cars two"] {
-        let text = format!(
-            "---\nname: cars\ntitle: \"{title}\"\ntopic: \"New cars\"\nstatus: complete\n\
-             created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n---\n\n# Cars\n"
-        );
-        std::fs::write(&path, text).unwrap();
-        let file = std::fs::File::options().write(true).open(&path).unwrap();
-        file.set_modified(tick).unwrap();
-        assert_eq!(mgr.read_item_cached(&path).await.unwrap().title, title);
-    }
-}
-
-/// An item that has not changed for a while is still read from the cache.
-#[tokio::test]
-async fn test_settled_item_is_cached() {
-    let tmp = target_temp::test_temp_dir().unwrap();
-    let mgr = ResearchManager::new(tmp.path());
-    let item = mgr.create("cars", "Cars", "New cars").await.unwrap();
-    let path = tmp.path().join("cars").join("settled.md");
-    std::fs::write(&path, item.render_frontmatter()).unwrap();
-    let file = std::fs::File::options().write(true).open(&path).unwrap();
-    file.set_modified(SystemTime::now() - Duration::from_secs(60))
-        .unwrap();
-    mgr.read_item_cached(&path).await.unwrap();
-    assert!(mgr.item_cache.lock().unwrap().contains_key(&path));
-}
-
 // -- Milestone G: search index cache tests -------------------------------
 
 #[tokio::test]
@@ -782,4 +746,46 @@ async fn write_document_persists_body_and_supports_files() {
     // Supporting file must exist on disk.
     let supp = ResearchIo::source_body_path(tmp.path(), &name, "web", 1);
     assert!(supp.is_file());
+}
+
+// -- Item cache (PERF-MGR-02) --------------------------------------------
+
+/// Give `path` the modified time `at`, as an edit in that clock tick would.
+fn set_modified(path: &std::path::Path, at: SystemTime) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
+}
+
+/// Show an item, edit its title without the manager so that the file keeps the
+/// modified time `at`, and return the title a second show gives.
+async fn title_after_edit_at(at: SystemTime) -> String {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let mgr = ResearchManager::new(tmp.path());
+    mgr.create("cars", "Before", "New cars").await.unwrap();
+    let name = ResearchName::try_new("cars").unwrap();
+    let path = ResearchIo::find_research_md(tmp.path(), &name)
+        .await
+        .unwrap();
+    set_modified(&path, at);
+    assert_eq!(mgr.show("cars").await.unwrap().title, "Before");
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("Before", "After")).unwrap();
+    set_modified(&path, at);
+    mgr.show("cars").await.unwrap().title
+}
+
+/// Two edits in one tick of the file clock have the same modified time. The
+/// time is a minute ahead, so that a slow machine cannot make the file old.
+#[tokio::test]
+async fn test_show_reads_a_second_edit_in_the_same_clock_tick() {
+    let at = SystemTime::now() + std::time::Duration::from_secs(60);
+    assert_eq!(title_after_edit_at(at).await, "After");
+}
+
+/// A file that has been left alone is still served from the cache.
+#[tokio::test]
+async fn test_show_does_not_read_an_unchanged_old_file_again() {
+    let at = SystemTime::now() - std::time::Duration::from_secs(3600);
+    assert_eq!(title_after_edit_at(at).await, "Before");
 }

@@ -298,8 +298,8 @@
   line.
 - Research: a comparison lists a product once when pages write its name in two ways,
   such as "Framework Desktop" and "Framework's AMD Ryzen AI MAX+ 495 Desktop".
-- Research: an item rewritten twice within one tick of the file clock, as happens on
-  Windows, is read again. The first version could be kept in memory.
+- Research: two edits of a report in the same instant no longer leave the app with the
+  first of them. Its item cache told them apart by the file time alone.
 - The Log panel's entries were written to its log file again each time the panel was
   opened. Each entry is now written once.
 - `Esc` while a tab or a whole group of tabs is dragged only cancels the drag. It could
