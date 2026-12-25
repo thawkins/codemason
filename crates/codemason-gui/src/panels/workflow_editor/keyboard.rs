@@ -53,7 +53,9 @@ fn commands_slot() -> Id {
     Id::unique("codemason_workflow_editor_commands")
 }
 
-/// The egui memory slot of the input that waits for the next frame.
+/// The egui memory slot of the input that waits for the next frame. One window
+/// shows the editor at a time. When the editor goes to another one, the shell
+/// calls [`drop_waiting_input`], so that this never reaches another keyboard.
 fn waiting_slot() -> Id {
     Id::unique("codemason_workflow_editor_waiting_input")
 }

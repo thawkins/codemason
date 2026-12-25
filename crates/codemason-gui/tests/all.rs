@@ -240,6 +240,10 @@ mod test_overlays;
 mod test_palette;
 #[path = "test_panel_cards.rs"]
 mod test_panel_cards;
+#[path = "test_panel_windows_gui.rs"]
+mod test_panel_windows_gui;
+#[path = "test_panel_windows_keys.rs"]
+mod test_panel_windows_keys;
 #[path = "test_panels.rs"]
 mod test_panels;
 #[path = "test_plan_widget.rs"]
@@ -327,6 +331,8 @@ mod test_theme;
 mod test_theme_editor_dialog;
 #[path = "test_window.rs"]
 mod test_window;
+#[path = "test_window_input.rs"]
+mod test_window_input;
 
 /// The one mutex that serialises every test mutating a process-global
 /// (environment variables, cwd) in this binary.
@@ -428,6 +434,8 @@ mod test_spec_menu_gui;
 mod test_spec_widget;
 #[path = "test_swarm_gui.rs"]
 mod test_swarm_gui;
+#[path = "test_tab_tear_off.rs"]
+mod test_tab_tear_off;
 #[path = "test_tasks_panel_gui.rs"]
 mod test_tasks_panel_gui;
 #[path = "test_teams_tui_gui.rs"]

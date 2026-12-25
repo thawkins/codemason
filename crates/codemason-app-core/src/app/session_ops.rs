@@ -873,11 +873,11 @@ impl App {
     /// snapshot is deposited into [`crate::app::SessionView::context_snapshot_result`] and
     /// adopted by [`App::poll_context_snapshot_refresh`] on a later frame.
     pub fn schedule_context_snapshot_refresh(&mut self) {
-        // Only schedule when the panel is actually open: the snapshot exists
-        // purely for the panel render, and skipping while closed also keeps
-        // non-TUI code paths that poll without a tokio reactor (unit tests,
-        // headless flows) from reaching `spawn_blocking` needlessly.
-        if self.session.context_refresh_inflight || !self.show_context_panel {
+        // Only schedule when the panel is actually open (shown, or in a window):
+        // the snapshot exists purely for the panel render, and skipping while
+        // closed also keeps non-TUI code paths that poll without a tokio reactor
+        // (unit tests, headless flows) from reaching `spawn_blocking` needlessly.
+        if self.session.context_refresh_inflight || !self.context_panel_open() {
             return;
         }
         self.session.context_refresh_inflight = true;
@@ -6965,7 +6965,7 @@ impl App {
         let entry = LogEntry {
             timestamp: chrono::Utc::now(),
             level,
-            message: message.clone(),
+            message,
             session_id: session_id.or_else(|| self.session.session_id.clone()),
             agent_id,
             seq: self.log_seq,
@@ -6984,30 +6984,7 @@ impl App {
         // mirror `log_line_cache`) do not grow without bound over a long
         // session.
         self.trim_log_entries_if_needed();
-        if self.show_log {
-            if let Some(ref path) = self.log_window_path {
-                self.append_log_entry_to_spool(path, level, &message);
-            }
-        }
-    }
-
-    /// Append a single formatted log line to the log-window spool file.
-    fn append_log_entry_to_spool(&self, path: &std::path::Path, level: LogLevel, message: &str) {
-        use std::io::Write;
-        let level_str = crate::app::helpers::log_level_str(level);
-        let ts = chrono::Utc::now().to_rfc3339();
-        let message = codemason_types::sanitize::redact_secrets(message);
-        let line = format!("{ts} {level_str} {message}\n");
-        // SEC-codemason-tui-005 (SECTASKS T-066): every log line (raw tool output,
-        // command output, stderr) was appended to a file created at the process
-        // umask default, so on a multi-user host the session transcript was
-        // world-readable. `open_log_spool` creates it owner-only, and tightens
-        // a pre-existing file.
-        if let Some(mut file) = crate::app::helpers::open_log_spool(path) {
-            if let Err(e) = file.write_all(line.as_bytes()) {
-                tracing::warn!(error = %e, "failed to append log entry to spool");
-            }
-        }
+        self.spool_log_window_history();
     }
 
     /// Convenience wrapper for [`push_log_for`](Self::push_log_for) that stamps
@@ -7083,6 +7060,7 @@ impl App {
         if self.log_entries.len() > MAX_LOG_ENTRIES {
             let drop_count = self.log_entries.len() - MAX_LOG_ENTRIES;
             self.log_entries.drain(0..drop_count);
+            self.log_spooled = self.log_spooled.saturating_sub(drop_count);
             if self.log_line_cache.len() > MAX_LOG_ENTRIES {
                 let drop_cache = self.log_line_cache.len() - MAX_LOG_ENTRIES;
                 self.log_line_cache.drain(0..drop_cache);
@@ -7090,25 +7068,34 @@ impl App {
         }
     }
 
-    /// Flush every current log entry to the log-window spool file. Called when
-    /// the log panel is toggled on so the file contains the full history that
-    /// is currently visible in the panel. The file is opened once and all
-    /// entries are written in a single buffered pass instead of one open/write
-    /// syscall per entry.
+    /// Append the log entries that the log-window spool file does not have yet.
+    /// Does nothing while the Log panel is not open: neither shown nor in a
+    /// window of its own.
+    ///
+    /// Called with every new entry and whenever the panel may have opened, so
+    /// that the file has all that the panel shows, and has it once whichever
+    /// way the panel was opened. The file is opened once for all entries.
     pub(crate) fn spool_log_window_history(&mut self) {
         use std::io::Write;
-        if !self.show_log {
+        if !self.log_panel_open() {
             return;
         }
         let Some(ref path) = self.log_window_path else {
             return;
         };
-        // SEC-codemason-tui-005 (SECTASKS T-066): same owner-only creation as
-        // `append_log_entry_to_spool` - both route through `open_log_spool`.
+        let new = self.log_entries.iter().skip(self.log_spooled);
+        if new.len() == 0 {
+            return;
+        }
+        // SEC-codemason-tui-005 (SECTASKS T-066): every log line (raw tool output,
+        // command output, stderr) was appended to a file created at the process
+        // umask default, so on a multi-user host the session transcript was
+        // world-readable. `open_log_spool` creates it owner-only, and tightens
+        // a pre-existing file.
         let Some(mut file) = crate::app::helpers::open_log_spool(path) else {
             return;
         };
-        for entry in &self.log_entries {
+        for entry in new {
             let level_str = crate::app::helpers::log_level_str(entry.level);
             let ts = chrono::Utc::now().to_rfc3339();
             let message = codemason_types::sanitize::redact_secrets(&entry.message);
@@ -7117,6 +7104,7 @@ impl App {
                 tracing::warn!(error = %e, "failed to spool log entry");
                 break;
             }
+            self.log_spooled += 1;
         }
     }
 

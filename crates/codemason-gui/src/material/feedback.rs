@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{
-    Align2, Area, Color32, CornerRadius, FontId, Frame, Galley, Id, Key, Margin, Order, Rect,
+    Align2, Area, Color32, CornerRadius, FontId, Frame, Galley, Id, Key, Margin, Order, Pos2, Rect,
     Response, Role, Sense, Stroke, Vec2, WidgetInfo, text::LayoutJob,
 };
 
@@ -531,27 +531,55 @@ const ERROR_BANNER_PADDING: i8 = 8;
 /// `response`, for chaining.
 pub fn plain_tooltip(response: Response, palette: &Palette, text: &str) -> Response {
     if response.hovered() {
-        let m3 = &palette.m3;
         Area::new(response.id.with("material_tooltip"))
             .order(Order::Tooltip)
             .fixed_pos(response.rect.center_bottom() + Vec2::new(0.0, 4.0))
             .pivot(Align2::CENTER_TOP)
             .interactable(false)
-            .show(&response.ctx, |ui| {
-                Frame::new()
-                    .fill(rgb(m3.inverse_surface))
-                    .corner_radius(CornerRadius::same(radius::XS))
-                    .inner_margin(Margin::symmetric(8, 4))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(text)
-                                .size(text_size::SMALL)
-                                .color(rgb(m3.inverse_on_surface)),
-                        );
-                    });
-            });
+            .show(&response.ctx, |ui| tooltip_surface(ui, palette, text));
     }
     response
+}
+
+/// Show a plain tooltip beside the pointer during a drag, inside the window even
+/// while the pointer is outside.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `palette` - the colours.
+/// * `id` - a stable id for the tooltip.
+/// * `pointer` - where the pointer is.
+/// * `text` - the tooltip's text.
+pub fn drag_tooltip(ctx: &egui::Context, palette: &Palette, id: Id, pointer: Pos2, text: &str) {
+    Area::new(id)
+        .order(Order::Tooltip)
+        .fixed_pos(pointer + DRAG_TOOLTIP_OFFSET)
+        .constrain_to(ctx.content_rect().shrink(DRAG_TOOLTIP_MARGIN))
+        .interactable(false)
+        .show(ctx, |ui| tooltip_surface(ui, palette, text));
+}
+
+/// How far a [`drag_tooltip`] is from the pointer, in points.
+const DRAG_TOOLTIP_OFFSET: Vec2 = Vec2::new(12.0, 16.0);
+
+/// How far a [`drag_tooltip`] stays from the edges of the window, in points.
+const DRAG_TOOLTIP_MARGIN: f32 = 8.0;
+
+/// The surface of a plain tooltip with its text, on one line.
+fn tooltip_surface(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    let m3 = &palette.m3;
+    Frame::new()
+        .fill(rgb(m3.inverse_surface))
+        .corner_radius(CornerRadius::same(radius::XS))
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .size(text_size::SMALL)
+                    .color(rgb(m3.inverse_on_surface)),
+            );
+        });
 }
 
 /// The colour a [`TipTone`] state line is drawn in: a working agent's cyan

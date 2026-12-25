@@ -25,8 +25,7 @@ async fn request(
     description: &str,
     call: Option<(&str, Value)>,
 ) -> codemason_config::permission::PermissionRequest {
-    // On the heap: the whole app would make this future too large for clippy.
-    let mut app = Box::new(support::make_app());
+    let mut app = support::make_app();
     let session = app
         .session
         .session_id

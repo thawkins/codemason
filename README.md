@@ -26,7 +26,8 @@ What you get out of the box:
 
 - **A desktop workspace** — a word-processor style window with a ribbon,
   a transcript page, dockable side panels (sessions, log, tasks,
-  memory, context, agents, teams) and Material light/dark themes
+  memory, context, agents, teams) that can move to windows of their own on
+  another monitor, and Material light/dark themes
 - **Any model** — Anthropic, OpenAI, OpenAI Account (ChatGPT), Gemini, Copilot,
   Bedrock, Azure, OpenRouter, Ollama and more; local providers are preferred
   when nothing is configured

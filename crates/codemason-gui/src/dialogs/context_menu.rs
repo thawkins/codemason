@@ -58,6 +58,7 @@ use egui::Id;
 
 use super::{plain, send_key};
 use crate::icons::Icon;
+use crate::label_selection;
 use crate::material::menu::{menu_frame, menu_item, menu_item_selected};
 use crate::palette::palette_for;
 use crate::panels::prompt::prompt_id;
@@ -208,6 +209,11 @@ impl egui::plugin::Plugin for TranscriptSelection {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // The transcript is in the main window; the plugin sees every window's
+        // input.
+        if input.viewport_id != egui::ViewportId::ROOT {
+            return;
+        }
         // egui's label selection reacts to a press of any button, so a
         // right-press on the transcript never reaches it.
         input.events.retain(|event| {
@@ -236,15 +242,15 @@ impl egui::plugin::Plugin for TranscriptSelection {
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
+        if ctx.viewport_id() != egui::ViewportId::ROOT {
+            return;
+        }
         if ctx.input(|i| i.pointer.primary_pressed()) {
             self.text = None;
         }
         // The prompt's TextEdit reports its selection the same way; keep
         // only a report made while a label (transcript) selection exists.
-        let label_selected = ctx
-            .with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.has_selection())
-            .unwrap_or(false);
-        if !label_selected {
+        if !label_selection::has_selection(ctx) {
             return;
         }
         let settled = ctx.output(|o| {
@@ -341,6 +347,7 @@ pub fn clear_selection_after_menu(ctx: &egui::Context, app: &App) {
 ///
 /// * `ctx` - the window's context.
 pub fn install(ctx: &egui::Context) {
+    label_selection::install(ctx);
     if ctx.with_plugin::<TranscriptSelection, _>(|_| ()).is_none() {
         ctx.add_plugin(TranscriptSelection::default());
     }

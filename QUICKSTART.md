@@ -2567,6 +2567,10 @@ The GUI supports mouse interaction:
 - **Drag a pane tab** — move, split or float a dockable pane; the layout is
   saved and restored on the next start (see `GUI-QUICKSTART.md`, "Panes and
   layout").
+- **Drag a tab out of the window** — `Workflow`, `Diff`, `Context`, `Auto-fix`,
+  `Log`, `Tasks` and `Memory` open in a window of their own. `Move to own window` in
+  the tab's right-click menu does the same. Close the window to put the tab back (see
+  `GUI-QUICKSTART.md`, "Tabs in windows of their own").
 - **Right-click** — opens a context menu: **Copy**, **Cut** or **Paste** on the
   prompt, and **Cut**, **Copy**, **Paste** or **Select all** on any dialog text
   field (the field it is opened on takes the keyboard and keeps the selection
@@ -3324,6 +3328,8 @@ cdmn workflow resume <run>        # after a crash or Ctrl+C
 Both show the `Run` side of the Workflow tab, beside the Transcript tab. Starting a
 run does so too. `Alt+1` goes back to the transcript and `Alt+2` to the workflow
 (`Cmd+1` and `Cmd+2` on macOS). Opening a session goes back to the transcript too.
+The tab can have a window of its own, beside the main one; `Alt+2` then brings that
+window to the front.
 When an approval waits that you do not see, the tab says so. From top to bottom it
 has:
 
