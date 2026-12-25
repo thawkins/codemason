@@ -44,6 +44,7 @@ pub mod plan_widget;
 pub mod prompt;
 pub mod question_widget;
 pub mod queue;
+pub mod research_steps;
 pub mod research_widget;
 pub mod rows;
 pub mod sessions;

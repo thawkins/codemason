@@ -107,8 +107,12 @@ mod test_deck_render;
 mod test_deck_select;
 #[path = "test_dissertation_chapters.rs"]
 mod test_dissertation_chapters;
+#[path = "test_documented_commands.rs"]
+mod test_documented_commands;
 #[path = "test_domain_filter.rs"]
 mod test_domain_filter;
+#[path = "test_finding_numbers.rs"]
+mod test_finding_numbers;
 #[path = "test_findings_diagram_section.rs"]
 mod test_findings_diagram_section;
 #[path = "test_findings_diagram_section_skeleton.rs"]
@@ -142,6 +146,44 @@ mod test_plan_review;
 mod test_property;
 #[path = "test_provider_stats.rs"]
 mod test_provider_stats;
+#[path = "test_recipe_cells.rs"]
+mod test_recipe_cells;
+#[path = "test_recipe_cli.rs"]
+mod test_recipe_cli;
+#[path = "test_recipe_compare_changes.rs"]
+mod test_recipe_compare_changes;
+#[path = "test_recipe_compare_render.rs"]
+mod test_recipe_compare_render;
+#[path = "test_recipe_compare_run.rs"]
+mod test_recipe_compare_run;
+#[path = "test_recipe_depth_plan.rs"]
+mod test_recipe_depth_plan;
+#[path = "test_recipe_discover.rs"]
+mod test_recipe_discover;
+#[path = "test_recipe_events.rs"]
+mod test_recipe_events;
+#[path = "test_recipe_export.rs"]
+mod test_recipe_export;
+#[path = "test_recipe_model.rs"]
+mod test_recipe_model;
+#[path = "test_recipe_newsletter.rs"]
+mod test_recipe_newsletter;
+#[path = "test_recipe_report_depth.rs"]
+mod test_recipe_report_depth;
+#[path = "test_recipe_score.rs"]
+mod test_recipe_score;
+#[path = "test_recipe_setup.rs"]
+mod test_recipe_setup;
+#[path = "test_recipe_snapshot.rs"]
+mod test_recipe_snapshot;
+#[path = "test_recipe_support.rs"]
+mod test_recipe_support;
+#[path = "test_recipe_track_diff.rs"]
+mod test_recipe_track_diff;
+#[path = "test_recipe_track_from_report.rs"]
+mod test_recipe_track_from_report;
+#[path = "test_recipe_track_run.rs"]
+mod test_recipe_track_run;
 #[path = "test_reconcile.rs"]
 mod test_reconcile;
 #[path = "test_research_ask.rs"]
@@ -212,6 +254,12 @@ mod test_session_fallback;
 mod test_session_topic;
 #[path = "test_session_topic_extra.rs"]
 mod test_session_topic_extra;
+#[path = "test_site_rules.rs"]
+mod test_site_rules;
+#[path = "test_source_formats.rs"]
+mod test_source_formats;
+#[path = "test_source_support.rs"]
+mod test_source_support;
 #[path = "test_source_vault.rs"]
 mod test_source_vault;
 mod test_synthesis_budget;

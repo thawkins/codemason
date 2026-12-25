@@ -248,7 +248,8 @@ pub fn extract_metadata(html: &str) -> PageMetadata {
 /// Handles both `property="..."` and `name="..."` attributes, and both
 /// attribute orders (property-before-content and content-before-property).
 /// Meta tags with no content attribute are skipped. Attribute names are
-/// matched case-insensitively (`PROPERTY` and `property` both work).
+/// matched case-insensitively (`PROPERTY` and `property` both work). The
+/// entities of the content are decoded.
 fn collect_meta_tags(html: &str) -> Vec<(String, String)> {
     let mut metas = Vec::new();
     for cap in META_TAG_RE.captures_iter(html) {
@@ -265,7 +266,7 @@ fn collect_meta_tags(html: &str) -> Vec<(String, String)> {
                 .and_then(|c| c.get(1))
                 .map_or("", |m| m.as_str());
             if !content.trim().is_empty() {
-                metas.push((key.to_ascii_lowercase(), content.trim().to_string()));
+                metas.push((key.to_ascii_lowercase(), decode_entities(content.trim())));
             }
         }
     }
@@ -284,11 +285,81 @@ fn meta_value(metas: &[(String, String)], key: &str) -> Option<String> {
 // <title> tag extraction
 // ---------------------------------------------------------------------------
 
-/// Extract the text content of the first `<title>` tag.
+/// Extract the text content of the first `<title>` tag, its entities decoded.
 fn extract_title_tag(html: &str) -> Option<String> {
     let cap = TITLE_RE.captures(html)?;
-    let title = cap.get(1)?.as_str().trim().to_string();
-    if title.is_empty() { None } else { Some(title) }
+    let title = cap.get(1)?.as_str().trim();
+    (!title.is_empty()).then(|| decode_entities(title))
+}
+
+// ---------------------------------------------------------------------------
+// Entities
+// ---------------------------------------------------------------------------
+
+/// The length of the longest entity that is decoded, such as `&#x0010FFFF;`. A
+/// page controls its title, so the search for each `;` must not go on to the end.
+const LONGEST_ENTITY: usize = "&#x0010FFFF;".len();
+
+/// `text` with its HTML entities decoded once: `&amp;` is `&`, and `&amp;amp;` is
+/// `&amp;`. The numeric ones and the named ones that titles have are known; any
+/// other stays as it is.
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let mut near = rest.bytes().take(LONGEST_ENTITY);
+        if let Some(end) = near.position(|b| b == b';')
+            && let Some(decoded) = decoded_entity(&rest[1..end])
+        {
+            out.push(decoded);
+            rest = &rest[end + 1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character of the entity `name`, which is without its `&` and `;`.
+fn decoded_entity(name: &str) -> Option<char> {
+    if let Some(number) = name.strip_prefix('#') {
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => number.parse(),
+        };
+        // A number that is no character stays as it is written.
+        return char::from_u32(code.ok()?).filter(|c| !c.is_control());
+    }
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "ldquo" => '\u{201c}',
+        "rdquo" => '\u{201d}',
+        "laquo" => '\u{ab}',
+        "raquo" => '\u{bb}',
+        "hellip" => '\u{2026}',
+        "bull" => '\u{2022}',
+        "middot" => '\u{b7}',
+        "pound" => '\u{a3}',
+        "euro" => '\u{20ac}',
+        "deg" => '\u{b0}',
+        "copy" => '\u{a9}',
+        "reg" => '\u{ae}',
+        "trade" => '\u{2122}',
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -409,8 +480,9 @@ fn extract_jsonld_object(obj: &serde_json::Value) -> JsonLdFields {
         .or_else(|| get_str("image"));
 
     JsonLdFields {
-        headline: get_str("headline"),
-        description: get_str("description"),
+        // Many sites write entities here too, though JSON needs none.
+        headline: get_str("headline").map(|text| decode_entities(&text)),
+        description: get_str("description").map(|text| decode_entities(&text)),
         date_published: get_str("datePublished"),
         date_modified: get_str("dateModified"),
         author,

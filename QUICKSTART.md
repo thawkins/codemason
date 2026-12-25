@@ -2166,6 +2166,9 @@ as one `gather+analysis` stage.
 /research create local-only "Project error handling" --use-local --papers
 /research create vendors "Managed vector db vendors" --url-cloak
 /research create llm-pricing "Current frontier model pricing" --age 30d
+/research create small-suvs "compare the top 5 small SUVs in the UK" --type compare
+/research create ai-models "AI model releases" --type track --property "price"
+/research update rust-async --type track   # turn a finished report into a tracker
 /spec create async-await Add async/await ergonomics --from-research rust-async
 /spec specify async-await Add async/await ergonomics --from-research rust-async
 /spec clarify async-await
@@ -2272,6 +2275,10 @@ cdmn research create --max-concepts 3 --max-findings 10 brief "Vector databases"
 cdmn research create --use-local --papers local-only "Project error handling"
 cdmn research create --url-cloak vendors "Managed vector db vendors"
 cdmn research create --age 30d llm-pricing "Current frontier model pricing"
+cdmn research create --type compare --alternative PostgreSQL --alternative SQLite databases "databases for a small web shop"
+cdmn research create --type track --property "price" ai-models "AI model releases"
+cdmn research update rust-async --type track
+cdmn research export ai-models --update   # the newest newsletter
 cdmn research list          # aligned table; add --json for machine-readable output
 # create, continue and update print a line per phase on stderr; add --json to
 # stream every event as a `codemason-research: {json}` line on stdout
@@ -2312,7 +2319,37 @@ gets the earlier ones replayed, and the stream ends with `done` or `failed`).
 continues from its checkpoint with `research continue <name>`, without fetching
 again; Ctrl-C stops a CLI run the same way.
 `GET /research/<name>` supports `?full=true` to include `topic`, `queries`,
-`output_format`, `model`, `mode`, `summarization_model`, `evaluate`, and `brief` metadata.
+`output_format` and `model`.
+
+Over HTTP, `type`, `alternatives` and `properties` choose and steer the type, and
+`max_age` is `--age`:
+
+```bash
+curl -s -X POST http://localhost:3000/research \
+  -H "Authorization: Bearer $CODEMASON_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"databases","topic":"databases for a small web shop","type":"compare","alternatives":["PostgreSQL","SQLite"]}'
+```
+
+`PUT /research/<name>` runs an item again, and with `{"type":"track"}` it turns a
+finished report into a tracker. `GET /research/<name>/export?update=true` returns the
+newest newsletter.
+
+**Three types.** `--type report` (default) answers what is known about a topic.
+`--type compare` finds alternatives, or takes yours (`--alternative`, up to 12),
+fills a table with quoted values and ranks them. `--type track` follows the items of
+a topic: the first run writes the current list, and every `/research update` after
+it writes a newsletter with what was added, changed, removed or not confirmed.
+`--property` names what to compare or record. The last two need a selected model.
+
+- `--depth shallow|standard|deep` sets the searches, pages and time of all three.
+- In the app, a comparison and a new tracker wait up to 5 minutes for you to check
+  their list. `--no-review` skips that; the command line, HTTP and schedules never wait.
+- "Source support: 8/10" says how well independent sites back a finding, value or item.
+- A run keeps to `robots.txt` and `agents.txt`. A missing file restricts nothing; any
+  other failure to read one skips the site.
+- PDF, Markdown, Word (`.docx`) and PowerPoint (`.pptx`) files are read without an
+  option (`--use-pdf` is no longer needed). Pages built by JavaScript need an installed
+  Chrome, Chromium or Edge, and are skipped on Windows.
 
 A run caps its `## Concepts` and `## Findings` sections at 5 and 20 entries by
 default, ordering each most-relevant-first (highest cited source rank, then
@@ -2363,7 +2400,7 @@ a site covers its subdomains), `--exclude-site <SITES>` to drop sites, and
 /research create llm-evals "LLM evaluation methods" --exclude-site medium.com
 ```
 
-In the GUI the same options are on the Create dialog's Advanced > Sources tab.
+The Create dialog does not show these options; type them in the prompt.
 
 Export a report as PDF, Word, HTML or citations (written to
 `research/<name>/export/`):
@@ -2371,13 +2408,17 @@ Export a report as PDF, Word, HTML or citations (written to
 ```text
 /research export tokio-io --format docx
 /research export tokio-io --format bib
+/research export ai-models --format docx --update
 ```
+
+`--update` exports the newest newsletter of a tracker.
 
 In the GUI, use the viewer's **Export** button or the List row menu's
 **Export as ...** entries.
 
-Re-run a research item on a schedule and get an alert when its findings
-change (runs while the app is open):
+Re-run a research item on a schedule and get an alert when something changed:
+the findings of a report, the values, alternatives or ranking of a comparison, or
+the items of a tracker, with its new newsletter (runs while the app is open):
 
 ```text
 /research schedule tokio-io weekly
@@ -2429,12 +2470,12 @@ The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 `--chapter-count N` chapters, default 5, max 12). The `--mode` flag selects the execution strategy:
 `tiered` (default single pipeline), `supervisor` (parallel sub-topic
 researchers coordinated by a lead supervisor), or `competitive`
-(supervisor graph specialised for comparing entities). In `supervisor`
+(supervisor graph specialised for comparing entities named in the topic; to have
+alternatives found and scored, use `--type compare`). In `supervisor`
 and `competitive` modes, `--max-concurrent-research-units N` caps the
-number of parallel researchers (default 5). `--summarization-model` (GUI
-`/research create` only)
+number of parallel researchers (default 5). `--summarization-model`
 selects a lightweight model for per-page webpage summaries, and
-`--evaluate` (GUI `/research create` only) appends a deterministic quality scorecard to the final report.
+`--evaluate` appends a deterministic quality scorecard to the final report.
 
 The report is written to a **dated** file, `research/<name>/RESEARCH-<YYYY-MM-DD>.md`,
 alongside the QA companion `CORPA-<YYYY-MM-DD>.md`. The primary report is named
@@ -3392,12 +3433,12 @@ Configuration" for the full schema):
   `final_report_model`, `research.supervisor.max_concurrent_research_units`
   and `research.evaluate.enabled` set the default for every run. A per-run
   flag wins (`--research-model`, `--compression-model`,
-  `--final-report-model`, `--max-concurrent-research-units`, and `--evaluate`
-  on the GUI `/research create`). Each model override (`provider:model`)
+  `--final-report-model`, `--max-concurrent-research-units`, and
+  `--evaluate`). Each model override (`provider:model`)
   selects the model for its phase; an unset phase uses the active model
   (compression falls back to the research model).
   The per-page summarization model has no config key; pass
-  `--summarization-model` to the GUI `/research create` command.
+  `--summarization-model` to `research create`.
 
 ```jsonc
 {

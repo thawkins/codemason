@@ -59,7 +59,7 @@ pub const DENSE_HEIGHT: f32 = 20.0;
 const DENSE_PADDING: f32 = 8.0;
 
 /// Horizontal padding inside the field, in points.
-const PADDING: f32 = 16.0;
+pub(super) const PADDING: f32 = 16.0;
 
 /// Size of the input text and of the resting label, in points.
 const INPUT_SIZE: f32 = 16.0;
@@ -491,6 +491,37 @@ pub fn outlined_text_field_with_id(
     field(ui, palette, id, label, text, false, None, supporting, error)
 }
 
+/// [`outlined_text_field_with_id`] that takes no more than `char_limit`
+/// characters.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id, unique among the fields drawn at once.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `char_limit` - the most characters the field may hold.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+pub fn outlined_text_field_limited(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    supporting: Option<&str>,
+    char_limit: usize,
+) -> Response {
+    let limit = Some(char_limit);
+    field_with_placeholder(
+        ui, palette, id, label, text, false, None, supporting, false, None, limit,
+    )
+}
+
 /// [`outlined_text_field_with_id`] with placeholder text: what the field
 /// means when left blank (R-36), drawn in the empty editor while it has the
 /// focus.
@@ -531,6 +562,7 @@ pub fn outlined_text_field_placeholder(
         supporting,
         error,
         Some(placeholder),
+        None,
     )
 }
 
@@ -725,7 +757,11 @@ pub fn outlined_text_area(
     // The border is drawn once the edit's focus is known; reserve its place
     // under the edit now.
     let border_slot = ui.painter().add(Shape::Noop);
-    let input = area_rect(rect);
+    let line = line_height(ui);
+    let input = area_rect(rect, line);
+    // The editor covers the area, so that a click below the text still places
+    // the caret, and no more than it, so that a short text does not scroll.
+    let rows = (input.height() / line + 0.01).floor().max(1.0) as usize;
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
     save_state_before_right_press(ui.ctx(), id, input);
     let response = ui
@@ -743,7 +779,7 @@ pub fn outlined_text_area(
                             .font(egui::FontId::proportional(INPUT_SIZE))
                             .text_color(on_surface)
                             .desired_width(ui.available_width())
-                            .desired_rows(2),
+                            .desired_rows(rows),
                     );
                     editor_context_menu(palette, &edit, id, text, false);
                     edit
@@ -935,6 +971,7 @@ fn bound_text(
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(input.width());
     if char_limit > 0 {
         edit = edit.char_limit(char_limit);
@@ -1032,7 +1069,7 @@ pub fn outlined_dense_field(
         rect.center(),
         Vec2::new(
             DENSE_PADDING.mul_add(-2.0, rect.width()).max(0.0),
-            (font.size + 4.0).min(DENSE_HEIGHT),
+            DENSE_HEIGHT,
         ),
     );
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
@@ -1041,6 +1078,7 @@ pub fn outlined_dense_field(
         .frame(Frame::NONE)
         .font(font)
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(input.width());
     save_state_before_right_press(ui.ctx(), id, input);
     let response = ui.place(input, edit);
@@ -1162,13 +1200,13 @@ fn field(
     error: bool,
 ) -> Response {
     field_with_placeholder(
-        ui, palette, id, label, text, password, reveal, supporting, error, None,
+        ui, palette, id, label, text, password, reveal, supporting, error, None, None,
     )
 }
 
-/// [`field`] with placeholder text, drawn in the empty editor while it has the
-/// focus (M3: the label sits in the box while the field is empty and idle, so a
-/// placeholder there would be drawn over it).
+/// [`field`] with an optional limit in characters, and placeholder text, drawn in
+/// the empty editor while it has the focus (M3: the label sits in the box while
+/// the field is empty and idle, so a placeholder there would be drawn over it).
 #[allow(clippy::too_many_arguments)]
 fn field_with_placeholder(
     ui: &mut egui::Ui,
@@ -1181,6 +1219,7 @@ fn field_with_placeholder(
     supporting: Option<&str>,
     error: bool,
     placeholder: Option<&str>,
+    char_limit: Option<usize>,
 ) -> Response {
     let m3 = &palette.m3;
     let focused = ui.memory(|m| m.has_focus(id));
@@ -1208,9 +1247,13 @@ fn field_with_placeholder(
         .font(egui::FontId::proportional(INPUT_SIZE))
         .password(password && !revealed)
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(edit_area.width());
     if focused && let Some(placeholder) = placeholder {
         edit = edit.hint_text(egui::RichText::new(placeholder).color(rgb(m3.on_surface_variant)));
+    }
+    if let Some(limit) = char_limit {
+        edit = edit.char_limit(limit);
     }
     save_state_before_right_press(ui.ctx(), id, edit_area);
     let response = ui.place(edit_area, edit);
@@ -1234,6 +1277,72 @@ fn field_with_placeholder(
             *flag = !*flag;
         }
     }
+    response
+}
+
+/// The room of a field that holds more than its editor, from the field's
+/// top-left corner.
+pub(super) struct Room {
+    /// The field's height, in points.
+    pub height: f32,
+    /// Where the editor goes.
+    pub editor: Rect,
+    /// Whether the field holds anything beside the editor, which keeps its
+    /// label on the border.
+    pub filled: bool,
+}
+
+/// [`outlined_text_field_with_id`] with room for other widgets inside its
+/// border, which `inside` draws given the field's top-left corner. They come
+/// before the editor in the order of the Tab key.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field (`id`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn outlined_field_holding(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    room: &Room,
+    supporting: Option<&str>,
+    error: bool,
+    inside: impl FnOnce(&mut egui::Ui, egui::Pos2),
+) -> Response {
+    let size = Vec2::new(ui.available_width(), room.height);
+    // As in a plain field: a click on the padding edits it, and the border's
+    // place is under what it holds.
+    let (rect, field) = ui.allocate_exact_size(size, Sense::CLICK);
+    let field = field.on_hover_cursor(egui::CursorIcon::Text);
+    let border_slot = ui.painter().add(Shape::Noop);
+    inside(ui, rect.min);
+    let editor = room.editor.translate(rect.min.to_vec2());
+    let on_surface = content_colour(ui, palette, rgb(palette.m3.on_surface));
+    let edit = TextEdit::singleline(text)
+        .id(id)
+        .frame(Frame::NONE)
+        .font(egui::FontId::proportional(INPUT_SIZE))
+        .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(editor.width());
+    save_state_before_right_press(ui.ctx(), id, editor);
+    let response = ui.place(editor, edit);
+    editor_context_menu(palette, &response, id, text, false);
+    if field.clicked() {
+        ui.memory_mut(|m| m.request_focus(response.id));
+    }
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+    let look = Look {
+        label,
+        empty: text.is_empty() && !room.filled,
+        focused: response.has_focus(),
+        error,
+        supporting,
+    };
+    decorate(ui, palette, rect, border_slot, &look);
     response
 }
 
@@ -1875,13 +1984,40 @@ fn input_rect(rect: Rect) -> Rect {
     )
 }
 
-/// The inner editing rect of a text area: the field inset by [`PADDING`] on
-/// its sides and its bottom, with a floating label's room at the top.
-fn area_rect(rect: Rect) -> Rect {
-    Rect::from_min_max(
-        egui::pos2(rect.left() + PADDING, rect.top() + PADDING + SMALL_SIZE),
-        egui::pos2(rect.right() - PADDING, rect.bottom() - PADDING),
-    )
+/// The height an [`outlined_text_area`] over the available width needs to show
+/// `text`, up to `max_lines` lines; [`HEIGHT`] with one line.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the area is drawn in.
+/// * `text` - the area's text.
+/// * `max_lines` - the most lines to make room for; a longer text scrolls.
+///
+/// # Returns
+///
+/// The height, in points.
+#[must_use]
+pub fn text_area_height(ui: &egui::Ui, text: &str, max_lines: usize) -> f32 {
+    let width = PADDING.mul_add(-2.0, ui.available_width()).max(1.0);
+    let font = egui::FontId::proportional(INPUT_SIZE);
+    let laid_out = ui
+        .painter()
+        .layout(text.to_string(), font, Color32::TRANSPARENT, width);
+    let more = laid_out.rows.len().clamp(1, max_lines.max(1)) - 1;
+    line_height(ui).mul_add(more as f32, HEIGHT)
+}
+
+/// The height of one line of a field's text.
+fn line_height(ui: &egui::Ui) -> f32 {
+    ui.ctx()
+        .fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(INPUT_SIZE)))
+}
+
+/// The inner editing rect of a text area whose lines are `line` points high:
+/// its first line sits where the text of a single-line field does, so an area
+/// of [`HEIGHT`] with one line looks like such a field.
+fn area_rect(rect: Rect, line: f32) -> Rect {
+    rect.shrink2(Vec2::new(PADDING, (HEIGHT - line) / 2.0))
 }
 
 /// The state a field is drawn in.

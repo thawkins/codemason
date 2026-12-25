@@ -5,6 +5,7 @@
 //! the active LLM provider's context window (FR-003, FR-004, NFR-002).
 
 use crate::io::{ResearchIo, ResearchIoError};
+use crate::recipe::markdown::page_text;
 use crate::research_name::ResearchName;
 use std::path::{Path, PathBuf};
 
@@ -144,8 +145,11 @@ pub fn format_concepts_md(raw: &str) -> String {
 /// `**WebSources:**` block by [`format_concepts_md_with_sources`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WebSourceMeta {
-    /// 1-based source index parsed from the `web-NN.md` filename. This is the
-    /// same number used by `[#N]` citations in `RESEARCH.md`.
+    /// The number of the source, from 1. From [`load_web_source_metadata`] it
+    /// is that of the `web-NN.md` filename, which counts web sources only.
+    /// [`load_cited_web_sources`] puts the number of the report's `[#N]`
+    /// citations in its place, or one above the report's index for a source
+    /// the report does not list.
     pub index: usize,
     /// Supporting-file basename (e.g. `web-01.md`).
     pub file: String,
@@ -208,7 +212,10 @@ pub fn load_web_source_metadata(
 /// extraction tables and the viewer's Sources tab cite by the report's
 /// numbers, so they read sources through this. Each source is matched to a
 /// `web` row of the References Index by its URL (as written there, cloaked or
-/// not); a source the report does not list keeps its file number.
+/// not). A source the report does not list gets a number above the highest one
+/// of the index, in the order of the files, so that no two sources share one.
+/// Without a report, or without a number in its index, every source keeps its
+/// file number.
 ///
 /// Use it only once a run has written its report: during a run the newest
 /// report is the previous run's.
@@ -220,31 +227,81 @@ pub fn load_cited_web_sources(
     research_root: &Path,
     name: &ResearchName,
 ) -> Result<Vec<WebSourceMeta>, ResearchIoError> {
-    let mut metas = load_web_source_metadata(research_root, name)?;
-    let numbers = report_web_numbers(research_root, name);
-    if numbers.is_empty() {
-        return Ok(metas);
+    Ok(cited_and_listed(research_root, name)?.0)
+}
+
+/// The web sources of [`load_cited_web_sources`] that the newest report lists.
+/// A file it does not list is left over from an earlier report. All of them
+/// when it has no numbered index to tell by.
+///
+/// # Errors
+///
+/// As [`load_web_source_metadata`].
+pub(crate) fn listed_web_sources(
+    research_root: &Path,
+    name: &ResearchName,
+) -> Result<Vec<WebSourceMeta>, ResearchIoError> {
+    let (mut metas, highest_listed) = cited_and_listed(research_root, name)?;
+    if let Some(highest) = highest_listed {
+        metas.retain(|meta| meta.index <= highest);
     }
-    for meta in &mut metas {
-        let written = [
-            crate::io::sanitize_inline(&meta.url),
-            crate::io::cloak_url(&meta.url),
-        ];
-        if let Some(n) = written.iter().find_map(|url| numbers.get(url)) {
-            meta.index = *n;
-        }
-    }
-    metas.sort_by_key(|m| m.index);
     Ok(metas)
 }
 
-/// The References Index number of each `web` row of the item's newest
-/// report, by the URL cell as written; empty when there is no readable
-/// report.
-fn report_web_numbers(
+/// The sources as [`load_cited_web_sources`] numbers them, and the highest
+/// number in the report's index: a source above it is not listed there.
+fn cited_and_listed(
     research_root: &Path,
     name: &ResearchName,
-) -> std::collections::HashMap<String, usize> {
+) -> Result<(Vec<WebSourceMeta>, Option<usize>), ResearchIoError> {
+    let mut metas = load_web_source_metadata(research_root, name)?;
+    let mut rows = report_index_rows(research_root, name);
+    let highest_listed = rows.iter().map(|row| row.number).max();
+    let Some(mut highest) = highest_listed else {
+        return Ok((metas, None));
+    };
+    for meta in &mut metas {
+        // The file has the address defanged when the report has.
+        let url = crate::io::uncloak_url(&meta.url);
+        let plain = crate::io::sanitize_inline(&url);
+        let written = [
+            // What is left of an address that could not be made a link whole.
+            crate::document::linkify_urls(&plain),
+            plain,
+            crate::io::cloak_url(&url),
+            // As a comparison's report writes it.
+            crate::recipe::markdown::web_address(&url).unwrap_or_default(),
+        ];
+        let listed = rows.iter().position(|row| {
+            row.web && (written.contains(&row.address) || written.contains(&row.cell))
+        });
+        meta.index = match listed {
+            // Taken out: the same page saved twice must not have it twice.
+            Some(row) => rows.remove(row).number,
+            None => {
+                highest += 1;
+                highest
+            }
+        };
+    }
+    metas.sort_by_key(|m| m.index);
+    Ok((metas, highest_listed))
+}
+
+/// A numbered row of a report's References Index.
+struct IndexRow {
+    number: usize,
+    /// It is a web page.
+    web: bool,
+    /// The URL cell as written.
+    cell: String,
+    /// The address in it when the report has made it a link, else the cell.
+    address: String,
+}
+
+/// The rows of the References Index of the item's newest report; empty when
+/// there is no readable report or it has no sources.
+fn report_index_rows(research_root: &Path, name: &ResearchName) -> Vec<IndexRow> {
     let dir = ResearchIo::item_dir(research_root, name);
     let names: Vec<String> = std::fs::read_dir(&dir)
         .map(|entries| {
@@ -256,11 +313,15 @@ fn report_web_numbers(
     let Some(report) = crate::io::pick_research_file_name(&names)
         .and_then(|file| std::fs::read_to_string(dir.join(file)).ok())
     else {
-        return std::collections::HashMap::new();
+        return Vec::new();
     };
-    let Some(index) = report.split("## References Index").nth(1) else {
-        return std::collections::HashMap::new();
+    // The last one: a page's text can hold the same words earlier on.
+    let Some((_, index)) = report.rsplit_once("\n## References Index") else {
+        return Vec::new();
     };
+    // ["", "#", "Type", "Media", "Language", "Path/URL", ...], and fewer
+    // columns in a comparison's report.
+    let mut url_column = 5;
     index
         .lines()
         .take_while(|line| !line.starts_with("## "))
@@ -271,12 +332,27 @@ fn report_web_numbers(
                 .split('|')
                 .map(|cell| cell.trim().replace('\u{0}', r"\|"))
                 .collect();
-            // ["", "#", "Type", "Media", "Language", "Path/URL", ...]
-            let n = cells.get(1)?.parse::<usize>().ok()?;
-            if cells.get(2)?.as_str() != "web" {
+            if let Some(column) = cells.iter().position(|cell| cell == "Path/URL") {
+                url_column = column;
                 return None;
             }
-            Some((cells.get(5)?.clone(), n))
+            let number = cells.get(1)?.parse::<usize>().ok()?;
+            // The one row of a report without sources.
+            if cells.iter().any(|cell| cell == "No sources captured") {
+                return None;
+            }
+            let cell = cells.get(url_column)?;
+            // `[url](url)`, as `linkify_urls` writes it.
+            let linked = cell
+                .strip_suffix(')')
+                .and_then(|cell| cell.split_once("]("))
+                .map(|(_, url)| url);
+            Some(IndexRow {
+                number,
+                web: cells.get(2)? == "web",
+                address: linked.unwrap_or(cell).to_string(),
+                cell: cell.clone(),
+            })
         })
         .collect()
 }
@@ -328,14 +404,15 @@ fn parse_web_source_header(body: &str, index: usize, filename: &str) -> WebSourc
 /// author and published segments omitted when unknown. Mirrors
 /// `crate::document::render_finding_sources`.
 fn render_web_source_bullet(meta: &WebSourceMeta) -> String {
+    // The file of a source has them as the page does.
     let title = if meta.title.is_empty() {
-        meta.url.as_str()
+        meta.url.clone()
     } else {
-        meta.title.as_str()
+        page_text(&meta.title, false)
     };
     let mut out = format!("- [{}] {}", meta.index, title);
     if !meta.author.is_empty() {
-        out.push_str(&format!(" [{}]", meta.author));
+        out.push_str(&format!(" [{}]", page_text(&meta.author, false)));
     }
     out.push_str(" - ");
     out.push_str(&meta.url);
@@ -375,7 +452,6 @@ pub fn format_concepts_md_with_sources(raw: &str, sources: &[WebSourceMeta]) -> 
     }
 
     static HASH_REF_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let num_prefix_re = crate::limits::num_prefix_re();
     let web_ref_re = crate::limits::web_ref_re();
     let hash_ref_re =
         // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
@@ -390,7 +466,7 @@ pub fn format_concepts_md_with_sources(raw: &str, sources: &[WebSourceMeta]) -> 
     for line in formatted.lines() {
         if line.starts_with("## ") {
             concept_no += 1;
-            let label = num_prefix_re.replace(&line[3..], "").trim().to_string();
+            let label = crate::limits::without_number_prefix(&line[3..]).trim();
             numbered.push_str(&format!("## {concept_no}. {label}\n"));
         } else {
             numbered.push_str(line);
@@ -826,13 +902,12 @@ pub fn concepts_section_for_research<S: std::hash::BuildHasher>(
 /// Renumber every `### ` concept heading contiguously from 1, preserving any
 /// existing heading text (spec researchmax; FR-011).
 fn renumber_concept_headings(body: &str) -> String {
-    let num_prefix_re = crate::limits::num_prefix_re();
     let mut out = String::with_capacity(body.len() + 32);
     let mut concept_no = 0usize;
     for line in body.lines() {
         if let Some(rest) = line.strip_prefix("### ") {
             concept_no += 1;
-            let label = num_prefix_re.replace(rest, "").trim().to_string();
+            let label = crate::limits::without_number_prefix(rest).trim();
             out.push_str(&format!("### {concept_no}. {label}\n"));
         } else {
             out.push_str(line);

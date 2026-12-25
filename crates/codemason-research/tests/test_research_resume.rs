@@ -301,6 +301,7 @@ async fn test_research_resume_ignores_a_checkpoint_of_another_kind() {
         .unwrap();
     let name = codemason_research::ResearchName::try_new("kind").unwrap();
     let checkpoint = GatherCheckpoint {
+        outside_window: 0,
         supervisor: Some(Vec::new()),
         ..GatherCheckpoint::new("Rust async", Vec::new())
     };
@@ -315,4 +316,88 @@ async fn test_research_resume_ignores_a_checkpoint_of_another_kind() {
         search.searches.load(Ordering::SeqCst) > before,
         "the tiered run gathered its own sources"
     );
+}
+
+/// An `--age 7d` configuration.
+fn aged_config(resume: bool, mode: codemason_research::ResearchMode) -> SessionConfig {
+    let mut c = config(resume);
+    c.web.max_age = Some(codemason_research::AgeSpan::parse("7d").unwrap());
+    c.engine.mode = mode;
+    c
+}
+
+/// Stop a run started on 1 December once it has gathered, drop the fields
+/// `forget` names from its checkpoint, continue it on 6 December and return
+/// the report.
+async fn continue_five_days_later(
+    mode: codemason_research::ResearchMode,
+    forget: &[&str],
+) -> String {
+    let tmp = crate::test_temp_dir().unwrap();
+    let root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&root).await.unwrap();
+    let search = Arc::new(CountingSearch::default());
+    let day = |d: u32| {
+        chrono::DateTime::parse_from_rfc3339(&format!("2026-12-{d:02}T12:00:00Z"))
+            .unwrap()
+            .to_utc()
+    };
+
+    let cancel = RunCancel::new();
+    let stop: Arc<dyn SessionObserver> = match mode {
+        codemason_research::ResearchMode::Tiered => Arc::new(CancelAtAnalysis(cancel.clone())),
+        codemason_research::ResearchMode::Supervisor
+        | codemason_research::ResearchMode::Competitive => {
+            Arc::new(CancelAtSupervisorSynthesis(cancel.clone()))
+        }
+    };
+    let stopped = counted_session(&root, &search, cancel)
+        .with_run_start(day(1))
+        .run("aged", "Aged", &aged_config(false, mode), stop)
+        .await;
+    assert!(
+        matches!(stopped, Err(ResearchError::Cancelled)),
+        "{stopped:?}"
+    );
+
+    let path = root.join("aged").join("checkpoint.json");
+    let mut checkpoint: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for field in forget {
+        checkpoint.as_object_mut().unwrap().remove(*field);
+    }
+    std::fs::write(&path, checkpoint.to_string()).unwrap();
+
+    let resumed = Arc::new(SawResume::default());
+    let outcome = counted_session(&root, &search, RunCancel::new())
+        .with_run_start(day(6))
+        .run("aged", "Aged", &aged_config(true, mode), resumed.clone())
+        .await
+        .unwrap();
+    assert!(resumed.0.load(Ordering::SeqCst), "the run resumed");
+    outcome.document.content
+}
+
+#[tokio::test]
+async fn test_research_resume_states_the_span_its_sources_were_gathered_under() {
+    use codemason_research::ResearchMode::{Supervisor, Tiered};
+    for mode in [Tiered, Supervisor] {
+        let report = continue_five_days_later(mode, &[]).await;
+        assert!(
+            report.contains("Sources published from 2026-11-24 to 2026-12-01 (`--age 7d`)."),
+            "{mode:?}:\n{report}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_research_resume_of_an_old_checkpoint_states_no_span() {
+    use codemason_research::ResearchMode::{Supervisor, Tiered};
+    for mode in [Tiered, Supervisor] {
+        let report = continue_five_days_later(mode, &["window_now", "outside_window"]).await;
+        assert!(
+            !report.contains("Sources published from"),
+            "{mode:?}:\n{report}"
+        );
+    }
 }

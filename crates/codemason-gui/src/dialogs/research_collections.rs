@@ -17,8 +17,9 @@
 use codemason_app_core::app::research_collection::{Collection, CollectionDefaults};
 use codemason_app_core::app::research_menu::ResearchRow;
 
+use crate::dialogs::research_list::{CHIP_WIDTH, chip_line, follow_chip};
 use crate::material::button::{ButtonKind, button};
-use crate::material::chip::{ChipKind, chip_dense};
+use crate::material::chip::{ChipKind, focusable_chip_dense};
 use crate::material::editable::editable_lines;
 use crate::material::list::dense_item_option;
 use crate::material::sheet::{drawer_item_with_count, sheet_frame};
@@ -32,7 +33,8 @@ pub const ALL_RESEARCH: &str = "All research";
 /// The drawer button that opens the editor on a new collection.
 pub const NEW_COLLECTION: &str = "+ New collection";
 
-/// The button over the table that edits the chosen collection.
+/// The button over the table, or the chip in a narrow window, that edits the chosen
+/// collection.
 pub const EDIT_COLLECTION: &str = "Edit collection";
 
 /// The row menu entry that moves an item.
@@ -144,6 +146,8 @@ impl CollectionDraft {
 pub enum DrawerAction {
     /// Open the editor on a new collection.
     New,
+    /// Open the editor on the chosen collection.
+    Edit,
 }
 
 /// Draw the collection drawer.
@@ -191,8 +195,9 @@ pub fn drawer(
     action
 }
 
-/// Draw the collections as a row of filter chips, for a dialog too narrow
-/// for the drawer. The chips carry the drawer items' labels.
+/// Draw the collections as one line of filter chips, for a dialog too narrow
+/// for the drawer. The chips carry the drawer items' labels, and the chosen
+/// collection has one beside it that edits it.
 ///
 /// # Arguments
 ///
@@ -209,12 +214,16 @@ pub fn compact_drawer(
     filter: &mut Option<String>,
 ) -> Option<DrawerAction> {
     let mut action = None;
-    ui.horizontal_wrapped(|ui| {
+    let show = |ui: &mut egui::Ui, kind, label: &str| {
+        let chip = focusable_chip_dense(ui, palette, kind, label, CHIP_WIDTH);
+        follow_chip(&chip).clicked()
+    };
+    chip_line(ui, "codemason_research_list_collection_chips", |ui| {
         let all = format!("{ALL_RESEARCH} ({})", rows.len());
         let kind = ChipKind::Filter {
             selected: filter.is_none(),
         };
-        if chip_dense(ui, palette, kind, None, &all).clicked() {
+        if show(ui, kind, &all) {
             *filter = None;
         }
         for collection in collections {
@@ -224,15 +233,18 @@ pub fn compact_drawer(
                 .count();
             let on = filter.as_deref() == Some(collection.name.as_str());
             let label = format!("{} ({count})", collection.name);
-            if chip_dense(ui, palette, ChipKind::Filter { selected: on }, None, &label).clicked() {
+            if show(ui, ChipKind::Filter { selected: on }, &label) {
                 *filter = Some(collection.name.clone());
             }
+            // A button above the table would take a row's room.
+            if on && show(ui, ChipKind::Assist, EDIT_COLLECTION) {
+                action = Some(DrawerAction::Edit);
+            }
         }
-        if chip_dense(ui, palette, ChipKind::Assist, None, NEW_COLLECTION).clicked() {
+        if show(ui, ChipKind::Assist, NEW_COLLECTION) {
             action = Some(DrawerAction::New);
         }
     });
-    ui.add_space(space::SM);
     action
 }
 

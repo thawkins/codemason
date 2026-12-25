@@ -35,10 +35,14 @@ readability-rs = { workspace = true }
 reqwest = { workspace = true, features = ["cookies", "gzip", "deflate", "blocking"] }
 regex = { workspace = true }
 quick-xml = { workspace = true }
+# The package of Word and PowerPoint files (office_text.rs).
+zip = { workspace = true }
 printpdf = { workspace = true }
 pdf-extract = { workspace = true }
 lopdf = { workspace = true }
 url = { workspace = true }
+# The debugging protocol of a browser carries bodies in base64 (browser.rs).
+base64 = { workspace = true }
 rusqlite = { workspace = true }
 lingua = { workspace = true }
 # PERF-080: FxHash for short non-adversarial map keys (URLs, engine names).
@@ -49,13 +53,15 @@ ctor = { workspace = true }
 tempfile = "3.14"
 axum = { workspace = true }
 wiremock = "0.6"
+# The paused clock, for the tests of time limits and crawl delays.
+tokio = { workspace = true, features = ["test-util"] }
 # Self-reference with the test-only SSRF bypass enabled: the integration tests
 # drive `mf_fetch`/`mf_crawl` against a loopback axum server, which the SSRF
-# guard rejects unless the bypass is compiled in. Enabling it here (and nowhere
-# else) keeps it out of `default` and out of every release build, so a shipped
-# binary still cannot be talked out of its SSRF guard by an environment
-# variable. Without this the loopback fetch tests fail with
-# "URL rejected by SSRF security check".
+# guard rejects unless the bypass is compiled in. Enabling it only as a
+# dev-dependency (here and in codemason-agent) keeps it out of `default` and out
+# of every release build, so a shipped binary still cannot be talked out of its
+# SSRF guard by an environment variable. Without this the loopback fetch tests
+# fail with "URL rejected by SSRF security check".
 codemason-tools-extended = { path = ".", features = ["test-ssrf-bypass"] }
 
 [features]

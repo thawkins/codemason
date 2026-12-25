@@ -12,9 +12,9 @@
 //! silently dropped.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::json;
 
@@ -24,18 +24,29 @@ use crate::{
     event::EventBus,
     provider::ProviderRegistry,
     storage::Storage,
-    tool::{Tool as AgentTool, ToolContext as AgentToolContext, ToolRegistry},
+    tool::{Tool as AgentTool, ToolContext as AgentToolContext, ToolOutput, ToolRegistry},
 };
 use codemason_research::{
     AnalysisEngine, Critic, FetchFailure, FetchFailureKind, GrepMatch, HeuristicPlanner,
     HeuristicQueryDecomposer, LlmAnalysisEngine, LlmPlanner, LlmQueryDecomposer, LocalGatherer,
-    LocalTool, NoopAnalysisEngine, Planner, ProviderCallStats, QueryDecomposer, ResearchManager,
-    ResearchSession, SimpleCritic, WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit,
-    WebSearchTool,
+    LocalTool, NoopAnalysisEngine, PageRequest, Planner, ProviderCallStats, QueryDecomposer,
+    ResearchManager, ResearchSession, SimpleCritic, WebFetchTool, WebFetchedPage, WebGatherer,
+    WebSearchHit, WebSearchTool,
 };
+#[cfg(test)]
+use codemason_tools_extended::masterfetch::browser::RenderedPage;
+use codemason_tools_extended::masterfetch::browser::{BrowserError, PageBrowser, PageRenderer};
+use codemason_tools_extended::masterfetch::envelope::is_bot_check;
+use codemason_tools_extended::masterfetch::fetch_slots::FetchSlot;
+use codemason_tools_extended::masterfetch::security::validate_url;
+use codemason_tools_extended::masterfetch::site_rules::{PAGE_HEAD_BYTES, SiteRules, SiteVisit};
+#[cfg(test)]
+use codemason_tools_extended::masterfetch::site_rules::{RuleReader, RuleText};
+use codemason_tools_extended::masterfetch::tools::fetch::rendered_page_output;
 
-/// A model `/research ask` and `POST /research/{name}/ask` call: one
-/// [`crate::send_one_shot`] completion per question.
+/// The model behind `/research ask`, `POST /research/{name}/ask` and the
+/// comparison and tracker runs: one [`crate::send_one_shot`] completion per
+/// ask.
 pub struct OneShotAskModel {
     /// The providers.
     pub provider_registry: Arc<ProviderRegistry>,
@@ -43,18 +54,26 @@ pub struct OneShotAskModel {
     pub storage: Option<Arc<Storage>>,
     /// The model to ask.
     pub model_ref: ModelRef,
+    /// The most tokens one answer may have: [`ASK_MAX_TOKENS`] or
+    /// [`RECIPE_MAX_TOKENS`].
+    pub max_tokens: u32,
 }
 
 impl std::fmt::Debug for OneShotAskModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OneShotAskModel")
             .field("model_ref", &self.model_ref)
+            .field("max_tokens", &self.max_tokens)
             .finish_non_exhaustive()
     }
 }
 
-/// Answers are short; this caps one at about 1,500 words.
-const ASK_MAX_TOKENS: u32 = 2_048;
+/// The limit for a question's answer, which is short: about 1,500 words.
+pub const ASK_MAX_TOKENS: u32 = 2_048;
+
+/// The limit for a comparison or tracker ask: a page of tracker items as JSON
+/// does not fit in [`ASK_MAX_TOKENS`], and a cut-off reply cannot be used.
+pub const RECIPE_MAX_TOKENS: u32 = 8_192;
 
 #[async_trait]
 impl codemason_research::AskModel for OneShotAskModel {
@@ -65,7 +84,7 @@ impl codemason_research::AskModel for OneShotAskModel {
             self.model_ref.clone(),
             Some(system.to_string()),
             prompt.to_string(),
-            Some(ASK_MAX_TOKENS),
+            Some(self.max_tokens),
         )
         .await
     }
@@ -181,6 +200,17 @@ pub fn build_research_session(
             .with_summarizer(sum.clone())
             .with_concepts_engine(sum),
         None => session,
+    };
+    let session = match (provider_registry.clone(), active_model) {
+        (Some(provider_registry), Some(model_ref)) => {
+            session.with_recipe_model(Arc::new(OneShotAskModel {
+                provider_registry,
+                storage: storage.clone(),
+                model_ref,
+                max_tokens: RECIPE_MAX_TOKENS,
+            }))
+        }
+        _ => session,
     };
     let session = match provider_registry {
         Some(reg) => {
@@ -447,6 +477,8 @@ fn build_web_gatherer(
             Arc::new(AgentWebFetchTool {
                 tool: fetch,
                 ctx,
+                rules: Arc::new(SiteRules::new()),
+                browser: RunBrowser::installed(),
                 #[cfg(test)]
                 legacy_verifier: None,
             }),
@@ -681,27 +713,127 @@ fn parse_mf_search_metadata(metadata: &serde_json::Value, tool_name: &str) -> Ve
         .collect()
 }
 
+/// The browser that a run opens pages built by JavaScript in, if there is one.
+struct RunBrowser {
+    renderer: Option<Arc<dyn PageRenderer>>,
+    /// Why the run could not open such a page, when there is no browser or it does
+    /// not start: the first reason, which does not change in a run.
+    missed: Mutex<Option<String>>,
+}
+
+impl RunBrowser {
+    /// The browser installed on this computer. It starts with the first page.
+    fn installed() -> Self {
+        Self::with(PageBrowser::find().map(|browser| Arc::new(browser) as Arc<dyn PageRenderer>))
+    }
+
+    fn with(renderer: Option<Arc<dyn PageRenderer>>) -> Self {
+        Self {
+            renderer,
+            missed: Mutex::default(),
+        }
+    }
+
+    /// Keep the first reason why pages were not opened.
+    fn note(&self, why: &str) {
+        let mut missed = self.missed.lock().unwrap_or_else(PoisonError::into_inner);
+        missed.get_or_insert_with(|| why.to_string());
+    }
+
+    /// Open the page at `url`, which came back as an empty shell, and read it as
+    /// `mf_fetch` reads a page.
+    async fn open(&self, url: &str, visit: &SiteVisit) -> Result<ToolOutput, FetchFailure> {
+        let Some(renderer) = &self.renderer else {
+            self.note(if cfg!(windows) {
+                "codemason cannot open them in a browser on Windows"
+            } else {
+                "no browser was found to open them in. Install Google Chrome, Chromium or \
+                 Microsoft Edge to have such pages read"
+            });
+            let why = "the page is built by JavaScript, and there is no browser to open it in";
+            return Err(FetchFailure::new(FetchFailureKind::JsShell, why));
+        };
+        // Other pages go on while this one waits for the browser.
+        let page = visit.without_place(renderer.render(url, visit)).await;
+        let page = page.map_err(|error| {
+            if let BrowserError::CannotStart(why) = &error {
+                self.note(why);
+            }
+            browser_failure(&error)
+        })?;
+        let output = rendered_page_output(&page);
+        let metadata = output.metadata.as_ref();
+        let length = metadata.and_then(|m| m["total_extracted_chars"].as_u64());
+        let length = usize::try_from(length.unwrap_or(0)).unwrap_or(usize::MAX);
+        if is_bot_check(&page.html, length) {
+            return Err(bot_check());
+        }
+        let (kind, why) = match metadata.and_then(|m| m["page_type"].as_str()) {
+            Some("auth_wall") => (FetchFailureKind::AuthWall, "the page requires a login"),
+            Some("paywall") => (FetchFailureKind::AuthWall, "the page is behind a paywall"),
+            Some("js_shell") => (
+                FetchFailureKind::JsShell,
+                "the page has no text in the browser either",
+            ),
+            _ => {
+                return Ok(ToolOutput {
+                    content: output.content,
+                    metadata: output.metadata,
+                });
+            }
+        };
+        Err(FetchFailure::new(kind, why))
+    }
+}
+
+/// The failure of a page that asks whether its reader is a person.
+fn bot_check() -> FetchFailure {
+    let why = "the site asks whether the reader is a person";
+    FetchFailure::new(FetchFailureKind::AuthWall, why)
+}
+
+/// The failure of a page that the browser did not read. That of a page which the
+/// rules of its site close is made from its visit, by [`refusal_of`].
+fn browser_failure(error: &BrowserError) -> FetchFailure {
+    let kind = match error {
+        BrowserError::CannotStart(_) | BrowserError::PagesUsed(_) | BrowserError::Broken => {
+            FetchFailureKind::JsShell
+        }
+        BrowserError::OutOfTime(_) => FetchFailureKind::Timeout,
+        BrowserError::Refused(_) => FetchFailureKind::SiteRules,
+        BrowserError::Status(_) => FetchFailureKind::HttpStatus,
+        BrowserError::NoPage(_) => FetchFailureKind::Extraction,
+    };
+    let why = format!("the page is built by JavaScript: {error}");
+    FetchFailure::new(kind, why)
+}
+
+/// Whether the output of `mf_fetch` is an empty page that its scripts would fill,
+/// and not the page of an error.
+fn is_empty_shell(output: &ToolOutput) -> bool {
+    let Some(metadata) = output.metadata.as_ref() else {
+        return false;
+    };
+    let status = metadata["status"].as_u64().unwrap_or(200);
+    metadata["page_type"].as_str() == Some("js_shell")
+        && status < 400
+        && metadata["error"].as_str().is_none_or(str::is_empty)
+}
+
 struct AgentWebFetchTool {
     tool: Arc<dyn AgentTool>,
     ctx: AgentToolContext,
+    /// The rules of the sites this run reads: one for the whole run.
+    rules: Arc<SiteRules>,
+    /// For pages built by JavaScript.
+    browser: RunBrowser,
     /// Test-only override for the readability check on the legacy `webfetch`
     /// path (which does not report which extraction stage produced its
     /// output). `Some(f)` replaces the check with `f()`, so a test can drive
-    /// the bail branch deterministically; `None` runs the real
-    /// `verify_readability_on_raw_html` check.
+    /// the bail branch deterministically; `None` runs the real check.
     #[cfg(test)]
     legacy_verifier: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
-
-/// Maximum number of bytes of raw HTML to download when extracting page
-/// metadata. Author and publication-date metadata live in the page `<head>`,
-/// which is always near the start of the document, so a small cap is plenty
-/// and keeps the extra request cheap.
-const HEAD_METADATA_MAX_HTML_BYTES: usize = 64 * 1024;
-
-/// User-Agent used for the supplementary raw-HTML fetch performed to extract
-/// page metadata. Mirrors the one used by the `webfetch` tool.
-const HEAD_METADATA_USER_AGENT: &str = "codemason/0.1 (https://github.com/thawkins/codemason)";
 
 #[async_trait]
 impl WebFetchTool for AgentWebFetchTool {
@@ -711,16 +843,69 @@ impl WebFetchTool for AgentWebFetchTool {
     /// this truncates the extracted body to the research boundary budget. It is
     /// an explicit implementation (the trait no longer has an unbounded default).
     async fn fetch_with_limit(&self, url: &str, max_bytes: usize) -> Result<WebFetchedPage> {
-        let mut page = self.fetch(url).await?;
-        if page.body.len() > max_bytes {
+        self.fetch_page(PageRequest {
+            url,
+            max_bytes,
+            user_named: false,
+            slot: FetchSlot::alone(),
+        })
+        .await
+    }
+
+    async fn fetch(&self, url: &str) -> Result<WebFetchedPage> {
+        self.fetch_with_limit(url, usize::MAX).await
+    }
+
+    /// Every request that the fetch tool makes is part of one [`SiteVisit`], which
+    /// checks it against the rules of its site before it is sent.
+    async fn fetch_page(&self, request: PageRequest<'_>) -> Result<WebFetchedPage> {
+        let visit = self.rules.visit(request.user_named, request.slot);
+        let mut page = visit
+            .scope(self.fetch_visited(request.url, &visit))
+            .await
+            .map_err(|error| refusal_of(&visit).unwrap_or(error))?;
+        if page.body.len() > request.max_bytes {
             let truncated =
-                codemason_research::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
+                codemason_research::truncate_body_to_bytes(page.body.as_ref(), request.max_bytes);
             page.body = Arc::from(truncated);
         }
         Ok(page)
     }
 
-    async fn fetch(&self, url: &str) -> Result<WebFetchedPage> {
+    fn start_run(&self) {
+        let missed = &self.browser.missed;
+        *missed.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn end_run(&self) {
+        if let Some(renderer) = &self.browser.renderer {
+            renderer.end();
+        }
+    }
+
+    fn run_notes(&self) -> Vec<String> {
+        let missed = &self.browser.missed;
+        let missed = missed.lock().unwrap_or_else(PoisonError::into_inner);
+        let note = |why| format!("Pages built by JavaScript were not read: {why}.");
+        missed.iter().map(note).collect()
+    }
+}
+
+/// The failure of a page that the rules of its site closed, by saying no or by
+/// being unreadable.
+fn refusal_of(visit: &SiteVisit) -> Option<anyhow::Error> {
+    let refusal = visit.refusal()?;
+    let kind = if refusal.is_unavailable() {
+        FetchFailureKind::SiteRulesUnreadable
+    } else {
+        FetchFailureKind::SiteRules
+    };
+    Some(FetchFailure::new(kind, refusal.to_string()).into())
+}
+
+impl AgentWebFetchTool {
+    /// Fetch `url` with the agent's tool, inside the scope of `visit`.
+    async fn fetch_visited(&self, url: &str, visit: &SiteVisit) -> Result<WebFetchedPage> {
         // Rewrite `github.com` file-view URLs to their raw counterparts.
         // The blob page is heavy GitHub chrome (nav, file tree, buttons)
         // that readability cannot extract as an article, so fetching it
@@ -744,7 +929,20 @@ impl WebFetchTool for AgentWebFetchTool {
                 "format": "text",
             })
         };
-        let output = self.tool.execute(input, &self.ctx).await?;
+        // The tool checks its own requests. This holds for a tool that sends none
+        // through the shared client too. An address that must not be read is left
+        // to the tool to refuse.
+        if validate_url(&url).is_ok() {
+            visit.check(&url).await?;
+        }
+        let mut output = self.tool.execute(input, &self.ctx).await?;
+        if is_mf_fetch && is_empty_shell(&output) {
+            // The shell has almost no text, so its length says nothing.
+            if visit.html().is_some_and(|html| is_bot_check(&html, 0)) {
+                return Err(bot_check().into());
+            }
+            output = self.browser.open(&url, visit).await?;
+        }
 
         // `mf_fetch` returns a structured envelope. If the envelope is present,
         // use its metadata and content; otherwise treat the legacy `webfetch`
@@ -860,9 +1058,38 @@ impl WebFetchTool for AgentWebFetchTool {
         // the `readability-rs` crate. Pages where readability failed - and the
         // fetch tool silently fell back to html2text / raw tag-stripping - are
         // rejected so fallback-extracted noise never enters the research
-        // corpus. PDFs and YouTube transcripts bypass readability entirely by
-        // design, so they are exempt from the check.
+        // corpus. PDFs, Office files, text and YouTube transcripts bypass
+        // readability entirely by design, so they are exempt from the check.
+        //
+        // A file whose first bytes the legacy tool gives as text is no text.
+        if !is_mf_fetch && body.starts_with("%PDF-") {
+            let why = "the file is a PDF, which the webfetch tool cannot read";
+            return Err(FetchFailure::new(FetchFailureKind::Extraction, why).into());
+        }
+        // `mf_fetch` names the type of a document only. All else counts as a page,
+        // also at an address that ends in `.pdf`.
+        let content_type = match page_type.as_deref() {
+            Some("pdf") if content_type.is_some() => Some("application/pdf".to_string()),
+            _ if is_mf_fetch || visit.html().is_some() => {
+                content_type.or_else(|| Some("text/html".to_string()))
+            }
+            _ => content_type,
+        };
         let media_kind = codemason_research::classify_web_source(&url, content_type.as_deref());
+        // The text of a file is all there is to it, so an error status is not
+        // seen from it as it is from the text of a page.
+        if let Some(status) = output
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("status"))
+            .and_then(serde_json::Value::as_u64)
+            && status >= 400
+            && media_kind != codemason_research::WebSourceKind::Page
+            && media_kind != codemason_research::WebSourceKind::YouTube
+        {
+            let why = format!("the site answered with HTTP status {status}");
+            return Err(FetchFailure::new(FetchFailureKind::HttpStatus, why).into());
+        }
         // The readability chain only runs for HTML bodies (`extract()` returns
         // non-HTML content types unchanged). For those, the body IS the
         // document content - e.g. `text/plain` served by
@@ -886,17 +1113,21 @@ impl WebFetchTool for AgentWebFetchTool {
                     == Some("readability")
             } else {
                 // The legacy `webfetch` tool does not report which extraction
-                // stage produced its output. Re-verify by re-running
-                // readability on the raw HTML: a second (cheap) fetch keeps
-                // the guarantee honest without trusting the tool implicitly.
+                // stage produced its output. Run readability on the raw HTML,
+                // which keeps the guarantee honest without trusting the tool
+                // implicitly. What is not HTML it returns as it is.
+                let verify = || {
+                    let html = visit.html();
+                    readability_extract_ok(html.as_deref().unwrap_or(&body), &url)
+                };
                 #[cfg(test)]
                 if let Some(verifier) = self.legacy_verifier.as_ref() {
                     verifier()
                 } else {
-                    verify_readability_on_raw_html(&self.tool, &self.ctx, &url).await
+                    verify()
                 }
                 #[cfg(not(test))]
-                verify_readability_on_raw_html(&self.tool, &self.ctx, &url).await
+                verify()
             };
             if !readability_used {
                 return Err(FetchFailure::new(
@@ -911,19 +1142,17 @@ impl WebFetchTool for AgentWebFetchTool {
             }
         }
 
-        // When the envelope carries no publication date, read the page's
-        // `<head>` once more for one: `extract_published_at` also finds dates
+        // When the envelope carries no publication date, look for one in the
+        // start of the page's HTML: `extract_published_at` also finds dates
         // in `<time>` elements and visible text, which the envelope's
         // metadata extraction does not. The author comes from the same bytes
-        // when it is still missing. A page whose envelope has a date is not
-        // downloaded a second time (R-14). Best-effort: any failure leaves the
-        // fields as `None`.
-        let page_meta = if envelope_published.is_none() {
-            extract_head_metadata_for_url(&url, author.is_none())
-                .await
-                .unwrap_or_default()
-        } else {
-            HeadMetadata::default()
+        // when it is still missing. A document that is not HTML has none of
+        // this. The page is not requested again for it: at a site with a
+        // `Crawl-delay` the page that was read would wait for another turn, and
+        // be lost when the run's web time ends first.
+        let page_meta = match visit.html() {
+            Some(html) if envelope_published.is_none() => head_metadata(&html, author.is_none()),
+            Some(_) | None => HeadMetadata::default(),
         };
         let published_at = envelope_published.or(page_meta.published_at);
         if author.is_none() {
@@ -965,7 +1194,11 @@ fn fetch_failure(page_type: Option<&str>, error: &str) -> FetchFailure {
                 FetchFailureKind::Timeout
             } else if m.contains("ssrf") || m.contains("robots.txt") {
                 FetchFailureKind::SecurityBlocked
-            } else if m.contains("extraction") || m.contains("content_ok") {
+            } else if m.contains("extraction")
+                || m.contains("content_ok")
+                || m.contains("too large to read")
+                || matches!(page_type, Some("pdf" | "document" | "text"))
+            {
                 FetchFailureKind::Extraction
             } else if let Some(status) = first_http_status(&m)
                 && status >= 400
@@ -990,36 +1223,6 @@ fn first_http_status(message: &str) -> Option<u16> {
         }
     }
     None
-}
-
-/// Re-verify readability extraction for the legacy `webfetch` tool path.
-///
-/// The legacy tool applies readability -> html2text fallbacks internally but
-/// does not report which stage produced its output. To keep the mandatory
-/// readability guarantee for research sources honest, fetch the raw HTML via
-/// the same tool (`format=raw`) and run `readability-rs` on it directly,
-/// applying the same minimum-length threshold the fetch tools use
-/// ([`MIN_READABILITY_EXTRACT_CHARS`]).
-///
-/// Returns `true` when readability successfully extracts article text of at
-/// least the threshold length; `false` on any fetch/parse error or short
-/// extraction.
-async fn verify_readability_on_raw_html(
-    tool: &Arc<dyn AgentTool>,
-    ctx: &AgentToolContext,
-    url: &str,
-) -> bool {
-    let raw_output = tool
-        .execute(json!({"url": url, "format": "raw"}), ctx)
-        .await;
-    let Ok(raw_output) = raw_output else {
-        tracing::warn!(
-            url,
-            "research: legacy webfetch raw-HTML refetch failed; rejecting page"
-        );
-        return false;
-    };
-    readability_extract_ok(&raw_output.content, url)
 }
 
 /// Minimum extracted text length for a readability extraction to count as
@@ -1383,8 +1586,7 @@ fn parse_mf_fetch_youtube_body(content: &str) -> Option<(String, String)> {
 
 /// Publication metadata recovered from a page's own HTML `<head>`.
 ///
-/// Produced by the supplementary raw-HTML head fetch
-/// ([`extract_head_metadata_for_url`]). Both fields are optional: pages that
+/// Produced by [`head_metadata`]. Both fields are optional: pages that
 /// do not embed parseable author/publication-date metadata simply leave the
 /// corresponding field as `None`.
 #[derive(Debug, Default)]
@@ -1398,78 +1600,27 @@ struct HeadMetadata {
     author: Option<String>,
 }
 
-/// Fetch the raw HTML for `url` and extract embedded head metadata.
-///
-/// This is the **URL-only fallback** for author provenance: when neither the
-/// search backend nor the `mf_fetch` metadata envelope reported an author, we
-/// still read the page's own HTML to look for standard author markup. Only
-/// the first [`HEAD_METADATA_MAX_HTML_BYTES`] bytes are read because the
-/// metadata lives in the document `<head>`, which appears near the start of
-/// the response. The request goes through masterfetch's shared client, whose
-/// resolver and redirect policy apply the same SSRF guard as `mf_fetch`, after
-/// the URL itself passes that guard.
+/// The metadata in the first [`PAGE_HEAD_BYTES`] of a page's HTML, where its
+/// `<head>` is.
 ///
 /// `want_author` controls whether author extraction is attempted. When `false`
-/// the caller already has an author (e.g. from the metadata envelope or the
-/// search backend) and only the publication date is needed, so the more
-/// expensive metadata scan is skipped. Non-HTML responses and any network error
-/// are mapped to `Ok(HeadMetadata::default())` so callers can treat the
-/// extraction as best-effort.
-async fn extract_head_metadata_for_url(url: &str, want_author: bool) -> Result<HeadMetadata> {
-    if !codemason_types::strutil::is_http_url(url)
-        || codemason_tools_extended::masterfetch::security::validate_url(url).is_err()
-    {
-        return Ok(HeadMetadata::default());
-    }
-    let client = codemason_tools_extended::masterfetch::http::shared_client()
-        .context("failed to get HTTP client for head-metadata extraction")?;
-    let mut response = client
-        .get(url)
-        .timeout(std::time::Duration::from_secs(20))
-        .header(reqwest::header::USER_AGENT, HEAD_METADATA_USER_AGENT)
-        .send()
-        .await
-        .with_context(|| format!("head-metadata fetch failed for {url}"))?;
-    if !response.status().is_success() {
-        return Ok(HeadMetadata::default());
-    }
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
-    if !content_type.contains("text/html") && !content_type.contains("application/xhtml") {
-        return Ok(HeadMetadata::default());
-    }
-    // Read only the leading bytes: the <head> with the metadata is at the
-    // top of the document, so the rest of the body is never downloaded.
-    let mut head_bytes: Vec<u8> = Vec::new();
-    while head_bytes.len() < HEAD_METADATA_MAX_HTML_BYTES {
-        let Some(chunk) = response
-            .chunk()
-            .await
-            .with_context(|| format!("failed to read body for head-metadata extraction: {url}"))?
-        else {
-            break;
-        };
-        head_bytes.extend_from_slice(&chunk);
-    }
-    head_bytes.truncate(HEAD_METADATA_MAX_HTML_BYTES);
-    let html = String::from_utf8_lossy(&head_bytes);
-    let published_at = codemason_research::extract_published_at(&html);
+/// the caller already has an author, so the more expensive metadata scan is
+/// skipped.
+fn head_metadata(html: &str, want_author: bool) -> HeadMetadata {
+    let end = codemason_types::strutil::floor_char_boundary(html, PAGE_HEAD_BYTES);
+    let html = &html[..end];
     let author = if want_author {
-        codemason_tools_extended::masterfetch::metadata::extract_metadata(&html)
+        codemason_tools_extended::masterfetch::metadata::extract_metadata(html)
             .author
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     } else {
         None
     };
-    Ok(HeadMetadata {
-        published_at,
+    HeadMetadata {
+        published_at: codemason_research::extract_published_at(html),
         author,
-    })
+    }
 }
 
 struct AgentLocalTool {

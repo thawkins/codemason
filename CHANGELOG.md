@@ -20,6 +20,124 @@
   Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
+- Research: `/research create <name> <topic> --type compare` (and
+  `cdmn research create ... --type compare`, and schedules) compares alternatives.
+  The run finds the alternatives the prompt asks for, fills a table of properties
+  with quoted sources, scores each alternative and writes the report and
+  `COMPARISON-<date>.json`. The settled list is kept in `plan.json`, so an
+  update researches the same alternatives again.
+- Research: `/research create <name> <topic> --type track` (and
+  `cdmn research create ... --type track`, and schedules) follows the items of a
+  topic, such as releases or prices. The first run agrees what to watch, keeps
+  it in `plan.json` and writes the current list. Every later run searches again,
+  looks up the items it did not find, and writes a newsletter,
+  `UPDATE-<edition>.md`, with what was added, changed, removed or not confirmed.
+  An item is only called removed when a page says so.
+- Research over HTTP: `POST /research` takes `type` (`report`, `compare` or `track`),
+  `alternatives` and `properties`. A field that does not fit the type is refused with
+  400 and its name, and so is a control character; a comparison or tracker without a
+  model gets 503.
+  `PUT /research/{name}` with `{"type": "track"}` turns a finished report into a
+  tracker. `GET /research/{name}/export?update=true` returns the newest newsletter.
+  The list and an item show their `type`, and the event stream has a `plan` event
+  with the list a run works from, which a client that connects late always gets.
+- Research: **Research > Create** is one short screen: the type (Report,
+  Comparison or Tracker), the topic, the depth with what the run can cost, how
+  old pages may be, and a few options such as the alternatives to compare. A
+  topic that reads like a comparison or a tracker gets a hint; the type changes
+  only when you change it. The tabs are gone; every other option of
+  `/research create` still works when typed, and settings in `codemason.json`
+  still apply.
+- Research: a comparison or tracker started in the app waits up to 5 minutes for its
+  list to be checked before it searches, and then goes on with its own list. The
+  window shows the list on one screen: remove or add alternatives, take one that was
+  also seen, set what is better and how much each property counts, or change what a
+  tracker records. The first change stops the clock. Closing the screen does not stop
+  the run; **Review list** on its card opens it again. `--no-review` starts at once, and `/research cancel <name>` or
+  the card's Stop ends the run. Schedules and the command line never wait.
+- Research: the card of a run shows its steps, "Step 4 of 7: researching 5
+  alternatives", a row for each alternative with its pages and the values found, and
+  all totals. After 20 seconds without news it says what the run waits for. Bars show
+  finished work only. A row that fails says why while the run goes on. The card says why
+  steps were skipped and which alternatives a list was too long for. A finished card
+  says what was found and has the buttons for its type, a stopped one reads "Stopped"
+  and how to run it again,
+  and one with an open question says that it waits for your answer. **Retry** runs the item
+  of a failed run again, with the same options and, for a comparison, the list that was
+  agreed. The status bar shows "Research: 4 of 7", or "Research: waiting for your check",
+  which opens the list.
+- Research: the viewer opens a comparison on a **Comparison** tab: the ranking with its
+  reasons, stars to try another importance without saving it, and a grid of all values in
+  which you choose one to see its quotes and pages. It opens a tracker on an **Updates**
+  tab with every newsletter, newest first. **Open comparison** and **Open newsletter** on a
+  card lead there, and **Export** writes the document that is open, an older report too, in every
+  format. A report that a tracker began from keeps the tracker's tabs. A link in any
+  document of the viewer opens a web page or a report of the same item, and nothing else.
+- Research: **Research > List** has a **Type** column and a chip for each type. A tracker
+  shows what its last edition found, such as "+4, 2 changed, -1". Older items are
+  Reports. **Track changes** in the menu of a finished report turns it into a tracker,
+  after it says what that means. When the filters leave nothing, the list says which ones
+  are on, and **Clear filters** clears them. Many tags or collections stay on one line
+  that scrolls, Tab goes through all rows and scrolls to them, and
+  an item that a scheduled update works on shows as running. The schedule form now says "Only notify when
+  something changes".
+- Research: `/research update <name> --type track` (and
+  `cdmn research update ... --type track`) turns a finished report into a
+  tracker. The report's own pages become its first edition, read in full while
+  the project's source vault has them and else from the texts saved with the
+  report. The same run writes a newsletter with what changed since. Every edition links to the
+  report. `--property` names what to watch and `--no-review` skips the review.
+  An item that is a tracker already keeps its list: the run's card and
+  `cdmn research update` say that `--property` is not used, and `PUT /research/{name}` refuses `properties` with 400.
+  A run that is stopped or fails leaves the report as it was, and files that
+  something else changed meanwhile alone.
+- Research: schedules alert on what each type finds. A tracker's alert shows the
+  counts of the new newsletter and opens it, and no `CHANGES-<date>.md` is
+  written. A comparison's alert counts changed values, alternatives added or removed
+  and a changed ranking order, instead of comparing parts of the report text.
+  `/research schedule` and the Schedule form warn when a tracker's `--age` is
+  shorter than the time between runs. The form says it in words: "This runs monthly but
+  reads only the last 7 days."
+- Research: `/research export <name> --update` (and `cdmn research export`)
+  exports a tracker's newest newsletter to `export/UPDATE-<edition>.<ext>`.
+- Research: every finding in a report has a "Source support" line under its
+  heading, with a score out of 10 for how well its web pages back it and the
+  independent sites behind it by type. Code computes the score. The model only
+  sorts the sites that no rule covers, in one request per run, from their names
+  and page titles. The References Index lists the type of each site.
+- Research: comparisons and trackers show "Source support" too. A comparison
+  has a score for each value and the average for each option, which never
+  changes the ranking. A tracker has one for each item, in the newsletter and in
+  the current list, and keeps the type of each site between editions. A new
+  score alone is no change and no alert. `COMPARISON-<date>.json` and
+  `SNAPSHOT-<edition>.json` store the site types and which pages carry the same
+  text, so an edition that does not read a page again gives the same score.
+- Research: every run keeps to the rules of the sites it reads. Before it requests a
+  page, follows a redirect or reads an open-access copy, it reads
+  the site's `robots.txt` and `agents.txt`, once a run, and leaves out what they do not
+  allow. `Content-Usage: ai-use=n` closes a page too, unless `--from-url` names it.
+  A `Crawl-delay` of up to 10 seconds is kept, and a longer one means one page of that
+  site. No site has to have these files: a missing one (404 or 410) restricts nothing.
+  Any other failure to read one, such as 403, 429, 5xx or a timeout, leaves the site out
+  of the run. The card counts the pages "not allowed by the site" and those not read
+  because their sites' rules could not be checked, `CORPA-<date>.md` lists both with the file, and the report names
+  those given with `--from-url`. There is no option to
+  turn this off. `mf_fetch` and `mf_crawl` work as before when the agent calls them.
+- Research reads PDF, Word (`.docx`), PowerPoint (`.pptx`) and Markdown files from the
+  web, in all three types. The sources list shows the format of each. Word files keep
+  their headings, lists and tables, and slides come in the order of the show with their
+  notes. A file in the old `.doc` or `.ppt` format, with a password, damaged, too large
+  or without text is skipped with that reason. Hidden text and hidden slides are left
+  out. `mf_fetch` reads these files too.
+- Research reads pages that are built by JavaScript, in all three types. A page that
+  comes back as an empty shell is opened in Google Chrome, Chromium or Microsoft Edge,
+  if one is installed, with a new profile that is deleted after the run. The browser
+  has no access to the network: codemason makes each request in its place, after the
+  address checks and the site's rules. Up to 10 pages a run, one at a time, 20 seconds
+  each. Pages with a login, a paywall or a check for robots are not opened. Without a
+  browser that starts, and on Windows, such pages are skipped as before, and the report's
+  notes say so once. Tried with Chrome and Edge on Linux; Chromium was not tried, and one
+  installed as a snap may not work. `mf_fetch` works as before when the agent calls it.
 - Workflow editor: make and change a workflow in the app, by mouse or by keyboard only.
   `/workflow new <name>`, `/workflow edit [name]` or `Edit Workflow` in the command
   palette open the `Edit` side of the Workflow tab, with a graph, a step list, settings,
@@ -73,6 +191,12 @@
 
 ### Changed
 
+- Research: the depth now sets the searches, pages and web time of a report. Older
+  items keep their recorded command, with two differences when they are updated: a
+  recorded `--depth shallow` does a smaller run, and a recorded `--depth deep` without
+  a time limit of its own may search for 10 minutes, not 3.
+- Research: PDFs are always read. `--use-pdf` and `use_pdf` are still accepted and do
+  nothing, and are gone from the help, completion and the Create screen.
 - **Old automation runs are deleted.** At the first start of this version, the run
   history of automations and the sessions of those runs, archived ones included, are
   removed and cannot be brought back. All other sessions stay, and so do the
@@ -149,6 +273,87 @@
 
 ### Fixed
 
+- Research: items saved at the same moment are listed by name, in `/research list` and in
+  the app. Their order was that of the disk before.
+- Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of
+  a new item, and no longer "it has already ended: ended".
+- Research: a tracker no longer lists an item as removed because a page announces its end
+  for a later day. It is listed once that day is reached. Until then the CORPA file has it
+  under "Dropped Values". Other days in the sentence, such as the last day of support, do
+  not hold back an end.
+- Web pages: the title and description of a page no longer show HTML entities, such as
+  `&amp;` in the list of references of a report.
+- Web pages: the words of neighbouring list items, table cells and lines no longer run
+  together in the text of a page, as in "competentthe". It applies to `/research`,
+  `webfetch` and the other tools that read pages.
+- Research: a tracker no longer reports a detail as changed when the new value only says
+  more, less or another part of it, such as "March 2027" and "31 March 2027". A change is
+  one where the earlier value is wrong now.
+- Research: an update, or a tracker made from a report, no longer has `--json` or another
+  option of the program, such as `--log-level debug`, in its topic when the item was
+  created with it. An item whose saved topic already holds one keeps it.
+- Research: `Finding N` in the text of a report, in its implications and in its open
+  questions is the finding that has that number in the report. The numbers were those
+  from before the findings were put in order and cut to the limit, so they named another
+  finding, one that was dropped, or the finding itself. The words around a reference to a
+  dropped finding stay, without a number.
+- Research: names such as "GOV.UK" are no longer cut in two at the point, in the analysis
+  of a finding, a topic taken from a page, a comparison table or a chapter title.
+- Research: a comparison no longer calls one value in other words a conflict. "4-star"
+  and "4/5", or "456 litres" and "up to 456 litres", now back each other in the table, the
+  source support and **Conflicts and gaps**. Values with different numbers still conflict.
+- Research: a run with a thinking model no longer writes a warning to the log for every
+  piece of its reasoning. One run wrote tens of megabytes.
+- Research over HTTP: every text value of a `POST /research` request is recorded
+  quoted. A depth, tier, mode, format, model, site or collection with a space in it
+  could add options, such as a file to read, to a later update of the item. An entry of
+  `tags` or `sites` that holds commas is now several, as `--tag` and `--site` are.
+  Line breaks and tabs in the topic, brief or title are spaces from the first run on.
+  Before, only the update read them so.
+- Research over HTTP: a client that disconnects while an update or a continued run is
+  prepared no longer leaves the item in progress until the server restarts. Neither
+  does a run that ends in an internal error: its events end with `failed`.
+- Research: `cdmn research` prints what a run does not do as asked, such as options
+  that a tracker does not take. Only `--json` showed it.
+- Research: a title, topic, search query or model name with two backslashes in a row
+  keeps both when the item is read again.
+- GUI: a badge for something that went well, such as "complete", is green now, and
+  so is the check mark on a finished research card. Both were pink in the light
+  theme, which looked like an error.
+- Research: an HTML export has links to web pages, mail addresses and files beside it
+  only. Of any other link the words stay. `bib` and `ris` say that a report has no list
+  of sources, instead of writing an empty file.
+- GUI: the menu of a row in **Research > List** stays inside a small window and scrolls.
+  Its last entries, **Delete** among them, were below the window's edge.
+- Research: the viewer no longer acts on the item of the same name in the window's
+  project when the open item belongs to another one. Its tabs show the open item, and
+  Build deck, Update, Export, Ask, Research this further and the Table tab's buttons
+  say that it belongs to another project.
+- Research: **Retry** on the card of a run started from **Research > Create** runs the
+  same command again. Quotes and backslashes in the topic or a name were changed.
+- An `--age` value that ends in an accented letter, an emoji or another wide
+  character is refused with a message instead of crashing the app.
+- Chips are inside the field they belong to, under its label. They go on to the
+  next row at the end of one, stand level, and are cut when they are longer than
+  a row, instead of widening the dialog.
+- The text in outlined fields and text areas is level with its box, with the chips
+  before it and with a dropdown beside it.
+- Research: a page served as HTML at an address ending in `.pdf` is read as the page it
+  is, and a page whose type is written unusually, such as `text/html charset=utf-8`,
+  keeps its date.
+- Research: titles and excerpts of sources in a report are shown as plain text. Links,
+  images and HTML in them were live. Decks, the search over research and the outline
+  of the viewer show them without the escapes.
+- Research: a pipe in the title of a source no longer cuts it off in a deck.
+- robots.txt rules are matched as RFC 9309 says, for `mf_fetch` and `mf_crawl` with
+  `respect_robots` and for `/spec` crawls. Several groups for one agent count together,
+  percent-encoded and plain characters compare as the same, a `*` or `$` written as
+  `%2A` or `%24` stands for itself, an empty query counts, `/robots.txt` itself is
+  always allowed, a `Crawl-delay` that is no length of time is ignored, and an agent line
+  such as `codemason crawler` is matched by the name it starts with.
+- Research: a decimal number such as 9.5 or v2.1 in a finding is no longer split
+  into two paragraphs, and a finding or a concept heading that starts with one
+  keeps it.
 - `/undo` snapshots no longer pile up on disk. Startup now removes the ones older
   than `storage.retention.snapshot_days` (default 14, `0` keeps them forever)
   and the snapshot stores of projects and worktrees not used since. This runs

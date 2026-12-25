@@ -10,18 +10,24 @@
 //!
 //! When such an event comes due, the scheduler does not spawn an agent. It
 //! runs [`run_scheduled_update`], which replays the item's recorded invocation
-//! the way `/research update` and `PUT /research/{name}` do, then compares the
-//! report before and after with the diff deck's parser
-//! ([`codemason_research::parse_report`] and
-//! [`codemason_research::deck::diff_reports`]). Comparing the two texts held in
-//! memory, rather than two dated files, also covers a same-day update that
-//! rewrote the day's report in place.
+//! the way `/research update` and `PUT /research/{name}` do, then tells what
+//! changed ([`BeforeRun`]):
 //!
-//! When findings changed (or `--notify-always` is set), the summary is written
-//! to `research/<name>/CHANGES-<date>.md` and a [`ResearchAlert`] is published
-//! on the event bus as an `AgentNotice` carrying [`RESEARCH_ALERT_PREFIX`]. The
-//! App turns it into `App::research_alert`, which the GUI shows as a
-//! snackbar with a **View changes** action.
+//! - **Report**: the report before and after, with the diff deck's parser
+//!   ([`codemason_research::parse_report`] and
+//!   [`codemason_research::deck::diff_reports`]).
+//! - **Comparison**: the comparison before and after, with
+//!   [`codemason_research::recipe::compare::comparison_changes`].
+//! - **Tracker**: the run's own newsletter, which has the changes already.
+//!
+//! What a report or comparison was before is held in memory, because a same-day
+//! update rewrites the day's files in place.
+//!
+//! When something changed (or `--notify-always` is set), the summary is written
+//! to `research/<name>/CHANGES-<date>.md`, except for a tracker, and a
+//! [`ResearchAlert`] is published on the event bus as an `AgentNotice` carrying
+//! [`RESEARCH_ALERT_PREFIX`]. The App turns it into `App::research_alert`,
+//! which the GUI shows as a snackbar with a **View changes** action.
 //!
 //! Dependencies: `codemason-research` (manager, replay, deck diff),
 //! `codemason-agent` (research session adapter, session processor).
@@ -30,8 +36,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use codemason_research::deck::{DeckElement, ItemStatus, diff_reports};
-use codemason_research::{ResearchIo, ResearchManager, ResearchName, ResearchRunRequest};
+use codemason_research::recipe::ResearchKind;
+use codemason_research::recipe::compare::{
+    Comparison, comparison_changes, load_comparison, newest_comparison,
+};
+use codemason_research::recipe::track::read_update_counts;
+use codemason_research::{
+    AgeSpan, AgeUnit, ResearchIo, ResearchItem, ResearchManager, ResearchName, ResearchRunRequest,
+};
 use serde::{Deserialize, Serialize};
+
+use super::research_menu::{read_frontmatter_block, report_path};
 
 /// The agent name that marks a cron event as a research schedule.
 pub const RESEARCH_CRON_AGENT: &str = "research";
@@ -140,21 +155,133 @@ pub fn schedule_preview(expr: &str) -> Result<String, String> {
     Ok(format!("Next run: {}", local.format("%Y-%m-%d %H:%M")))
 }
 
+/// The recorded command of a tracker, or `None` for another type.
+fn tracker_request(invocation: &str) -> Option<ResearchRunRequest> {
+    let request = ResearchRunRequest::from_invocation(invocation).ok()?;
+    match request.recipe.kind {
+        ResearchKind::Track => Some(request),
+        ResearchKind::Report | ResearchKind::Compare => None,
+    }
+}
+
+/// The name pattern of the file in which a scheduled update tells what changed,
+/// for the Schedule form.
+///
+/// # Arguments
+/// * `invocation` - the item's recorded command, when it has one.
+#[must_use]
+pub fn changes_file(invocation: Option<&str>) -> &'static str {
+    match invocation.and_then(tracker_request) {
+        Some(_) => "UPDATE-<edition>.md",
+        None => "CHANGES-<date>.md",
+    }
+}
+
+/// A warning when a tracker's `--age` is shorter than the time between its runs,
+/// so that some days are never searched.
+///
+/// # Arguments
+/// * `invocation` - the item's recorded command.
+/// * `cadence` - a cadence word or a schedule expression, as [`schedule_for`]
+///   takes it.
+///
+/// # Returns
+/// The warning, or `None` when every day is searched, the item is no tracker or
+/// has no `--age`, or the schedule does not repeat or cannot be read.
+#[must_use]
+pub fn span_warning(invocation: &str, cadence: &str) -> Option<String> {
+    let (span, between) = unsearched(invocation, cadence)?;
+    Some(format!(
+        "`--age {span}` is shorter than the {} between runs, so the days in between are not \
+         searched.",
+        interval_text(between)
+    ))
+}
+
+/// The `--age` of a tracker and the seconds between its runs, when the runs are
+/// further apart than what each of them reads.
+fn unsearched(invocation: &str, cadence: &str) -> Option<(AgeSpan, u64)> {
+    let span = tracker_request(invocation)?.max_age?;
+    let parsed =
+        codemason_types::parse_schedule(&schedule_for(cadence), chrono::Utc::now()).ok()?;
+    let between = u64::try_from(parsed.schedule.positive_duration_secs()?).ok()?;
+    (span.days().saturating_mul(SECS_PER_DAY) < between).then_some((span, between))
+}
+
+/// [`span_warning`] in the words of the Schedule form, such as `This runs monthly
+/// but reads only the last 7 days.`
+///
+/// # Arguments
+/// * `invocation` - the item's recorded command.
+/// * `cadence` - a cadence word or a schedule expression, as [`schedule_for`]
+///   takes it.
+///
+/// # Returns
+/// `None` when [`span_warning`] has nothing to warn of.
+#[must_use]
+pub fn form_span_warning(invocation: &str, cadence: &str) -> Option<String> {
+    let (span, between) = unsearched(invocation, cadence)?;
+    let every = interval_text(between);
+    // An interval that has a word is called by it, however it was typed.
+    let word = CADENCES.iter().find(|(label, _)| {
+        codemason_types::parse_schedule(&schedule_for(label), chrono::Utc::now())
+            .ok()
+            .and_then(|parsed| parsed.schedule.positive_duration_secs())
+            .is_some_and(|secs| u64::try_from(secs) == Ok(between))
+    });
+    let runs = word.map_or_else(
+        || format!("every {every}"),
+        |(label, _)| label.to_ascii_lowercase(),
+    );
+    let unit = match span.unit() {
+        AgeUnit::Days => "day",
+        AgeUnit::Months => "month",
+        AgeUnit::Years => "year",
+    };
+    let reads = match span.amount() {
+        1 => unit.to_string(),
+        many => format!("{many} {unit}s"),
+    };
+    Some(format!("This runs {runs} but reads only the last {reads}."))
+}
+
+const SECS_PER_DAY: u64 = 24 * 60 * 60;
+
+/// `"30 days"`, `"36 hours"`: `secs` in the largest unit that fits it exactly.
+fn interval_text(secs: u64) -> String {
+    let units = [(SECS_PER_DAY, "day"), (60 * 60, "hour"), (60, "minute")];
+    let (count, unit) = units
+        .into_iter()
+        .find(|(size, _)| secs.is_multiple_of(*size))
+        .map_or((secs, "second"), |(size, unit)| (secs / size, unit));
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
 /// What a scheduled update found, published to the App.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchAlert {
     /// The research item name.
     pub name: String,
-    /// New, added or updated items across the report's sections.
+    /// New, added or updated items across the report's sections; for a
+    /// comparison its changed values, options and ranking; for a tracker the
+    /// items added, changed or removed.
     pub changed: usize,
-    /// The written change summary, when there was one to write.
+    /// The file that tells what changed: the written summary, or a tracker's
+    /// newsletter. For the first run of a tracker, its report.
     pub changes_path: Option<PathBuf>,
+    /// What the run found, in its own words, instead of the count of
+    /// `changed`. A notice from an older version has none.
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 impl ResearchAlert {
     /// The line the snackbar and the log show.
     #[must_use]
     pub fn message(&self) -> String {
+        if let Some(summary) = &self.summary {
+            return format!("Scheduled update of {}: {summary}", self.name);
+        }
         match self.changed {
             0 => format!("Scheduled update of {}: no findings changed", self.name),
             1 => format!("Scheduled update of {}: 1 item changed", self.name),
@@ -237,6 +364,175 @@ pub fn diff_findings(name: &str, older: &str, newer: &str) -> ResearchChanges {
         markdown.push_str("\nNo findings changed.\n");
     }
     ResearchChanges { changed, markdown }
+}
+
+/// An item before a scheduled update, to tell afterwards what the run changed.
+#[derive(Debug)]
+pub struct BeforeRun {
+    root: PathBuf,
+    name: ResearchName,
+    /// `--url-cloak`.
+    cloak: bool,
+    state: Before,
+}
+
+/// What must be known of the time before the run, by research type.
+#[derive(Debug)]
+enum Before {
+    /// The report's text; empty when it could not be read.
+    Report(String),
+    /// The newest comparison, or `None` for a first run.
+    Comparison(Option<Box<Comparison>>),
+    /// There is a comparison, but it cannot be read.
+    UnreadableComparison,
+    /// Nothing: a tracker compares its editions itself.
+    Tracker,
+}
+
+impl BeforeRun {
+    /// Read what the item is before the run.
+    ///
+    /// # Arguments
+    /// * `root` - the `research/` folder.
+    /// * `name` - the item.
+    /// * `kind` - the type of the run.
+    /// * `cloak` - whether the item is written with `--url-cloak`.
+    pub async fn read(root: &Path, name: &ResearchName, kind: ResearchKind, cloak: bool) -> Self {
+        let state = match kind {
+            ResearchKind::Report => {
+                Before::Report(newest_report(root, name).await.unwrap_or_default())
+            }
+            ResearchKind::Compare => {
+                let (folder, item) = (root.to_path_buf(), name.clone());
+                match blocking(move || newest_comparison(&folder, &item)).await {
+                    Ok(comparison) => Before::Comparison(comparison.map(Box::new)),
+                    Err(e) => {
+                        tracing::warn!(item = %name, error = %e, "the last comparison is unusable");
+                        Before::UnreadableComparison
+                    }
+                }
+            }
+            ResearchKind::Track => Before::Tracker,
+        };
+        Self {
+            root: root.to_path_buf(),
+            name: name.clone(),
+            cloak,
+            state,
+        }
+    }
+
+    /// What the finished run changed. Writes `CHANGES-<date>.md` when there is
+    /// something to tell, except for a tracker.
+    ///
+    /// # Arguments
+    /// * `file` - the run's [`RunOutcome::recipe_file`].
+    /// * `headline` - the run's [`RunOutcome::headline`].
+    /// * `notify_always` - alert even with no change.
+    ///
+    /// # Returns
+    /// The alert, or `None` when nothing changed and `notify_always` is off. The
+    /// first run of a tracker has nothing to compare with, so it changes
+    /// nothing; with `notify_always` its alert says how many items it tracks and
+    /// opens the report. When the last comparison cannot be read there is always
+    /// an alert, because the changes are not known.
+    ///
+    /// # Errors
+    /// A message when a file of the run cannot be read or the summary cannot be
+    /// written.
+    ///
+    /// [`RunOutcome::recipe_file`]: codemason_research::RunOutcome::recipe_file
+    /// [`RunOutcome::headline`]: codemason_research::RunOutcome::headline
+    pub async fn alert(
+        self,
+        file: Option<&Path>,
+        headline: Option<&str>,
+        notify_always: bool,
+    ) -> Result<Option<ResearchAlert>, String> {
+        let (changes, summary) = match &self.state {
+            Before::Tracker => return self.tracker_alert(file, headline, notify_always).await,
+            Before::Report(before) => {
+                let after = newest_report(&self.root, &self.name).await?;
+                (diff_findings(self.name.as_str(), before, &after), None)
+            }
+            Before::Comparison(before) => {
+                let file = file.ok_or("the run wrote no comparison")?.to_path_buf();
+                let after = blocking(move || load_comparison(&file)).await?;
+                let changes = comparison_changes(before.as_deref(), &after);
+                let changes = ResearchChanges {
+                    changed: changes.count(),
+                    markdown: changes.markdown(self.name.as_str(), self.cloak),
+                };
+                (changes, None)
+            }
+            Before::UnreadableComparison => {
+                let summary = "the last comparison could not be read, so what changed is not known";
+                let changes = ResearchChanges {
+                    changed: 0,
+                    markdown: format!(
+                        "# Changes in {}\n\nThis is a new comparison: {summary}.\n",
+                        self.name
+                    ),
+                };
+                (changes, Some(summary.to_string()))
+            }
+        };
+        if changes.changed == 0 && summary.is_none() && !notify_always {
+            return Ok(None);
+        }
+        let stamp = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let path = ResearchIo::item_dir(&self.root, &self.name).join(format!("CHANGES-{stamp}.md"));
+        ResearchIo::atomic_write(&path, &changes.markdown)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Some(ResearchAlert {
+            name: self.name.to_string(),
+            changed: changes.changed,
+            changes_path: Some(path),
+            summary,
+        }))
+    }
+
+    /// The alert of a tracker: the counts of the run's newsletter.
+    async fn tracker_alert(
+        &self,
+        newsletter: Option<&Path>,
+        headline: Option<&str>,
+        notify_always: bool,
+    ) -> Result<Option<ResearchAlert>, String> {
+        let (changed, path, summary) = match newsletter {
+            Some(path) => {
+                let file = path.to_path_buf();
+                let counts = blocking(move || {
+                    read_update_counts(&file)
+                        .ok_or_else(|| format!("{} has no counts", file.display()))
+                })
+                .await?;
+                (counts.news(), path.to_path_buf(), Some(counts.to_string()))
+            }
+            None => {
+                let report = ResearchIo::find_research_md(&self.root, &self.name).await;
+                let report = report.map_err(|e| e.to_string())?;
+                (0, report, headline.map(str::to_string))
+            }
+        };
+        Ok((changed > 0 || notify_always).then(|| ResearchAlert {
+            name: self.name.to_string(),
+            changed,
+            changes_path: Some(path),
+            summary,
+        }))
+    }
+}
+
+/// Run `read`, which blocks, off the async threads.
+async fn blocking<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    read: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, String> {
+    match tokio::task::spawn_blocking(read).await {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// What a scheduled update needs from the session processor, cloned out of it
@@ -325,7 +621,9 @@ pub async fn run_scheduled_update(
     // Nobody is there to approve a plan on a schedule.
     request.review_plan = false;
 
-    let before = newest_report(&root, name).await.unwrap_or_default();
+    let research_name = ResearchName::try_new(name).map_err(|e| e.to_string())?;
+    let kind = request.recipe.kind;
+    let before = BeforeRun::read(&root, &research_name, kind, request.url_cloak).await;
     let cfg = deps.config.clone();
     let config = codemason_research::build_session_config(&request, Some(&cfg));
     let active_model = codemason_agent::agent::resolve_agent_with_model(
@@ -348,7 +646,7 @@ pub async fn run_scheduled_update(
         Some(name),
         config.web.max_queries,
     );
-    session
+    let outcome = session
         .run(
             name,
             &item.title,
@@ -358,28 +656,13 @@ pub async fn run_scheduled_update(
         .await
         .map_err(|e| e.to_string())?;
 
-    let after = newest_report(&root, name).await?;
-    let changes = diff_findings(name, &before, &after);
-    if changes.changed == 0 && !notify_always {
-        return Ok(None);
-    }
-    let stamp = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let research_name = ResearchName::try_new(name).map_err(|e| e.to_string())?;
-    let path = ResearchIo::item_dir(&root, &research_name).join(format!("CHANGES-{stamp}.md"));
-    ResearchIo::atomic_write(&path, &changes.markdown)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Some(ResearchAlert {
-        name: name.to_string(),
-        changed: changes.changed,
-        changes_path: Some(path),
-    }))
+    let (file, headline) = (outcome.recipe_file.as_deref(), outcome.headline.as_deref());
+    before.alert(file, headline, notify_always).await
 }
 
 /// The newest report's text.
-async fn newest_report(root: &Path, name: &str) -> Result<String, String> {
-    let name = ResearchName::try_new(name).map_err(|e| e.to_string())?;
-    let path = ResearchIo::find_research_md(root, &name)
+async fn newest_report(root: &Path, name: &ResearchName) -> Result<String, String> {
+    let path = ResearchIo::find_research_md(root, name)
         .await
         .map_err(|e| e.to_string())?;
     ResearchIo::read_file(&path)
@@ -432,6 +715,22 @@ impl crate::app::App {
         )?;
         self.status = format!("research: scheduled '{name}'");
         Ok(line)
+    }
+
+    /// The [`span_warning`] for running item `name` at `cadence`, from the
+    /// command its report records.
+    ///
+    /// # Arguments
+    /// * `name` - the research item name.
+    /// * `cadence` - `daily`, `weekly`, `monthly` or a cron schedule.
+    #[must_use]
+    pub fn research_span_warning(&self, name: &str, cadence: &str) -> Option<String> {
+        let name = ResearchName::try_new(name).ok()?;
+        let dir = ResearchIo::item_dir(&self.cwd_path.join("research"), &name);
+        let text = read_frontmatter_block(&report_path(&dir)?)?;
+        let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
+        let item = ResearchItem::from_frontmatter(&frontmatter).ok()?;
+        span_warning(&item.invocation?, cadence)
     }
 
     /// Remove `name`'s schedule, as `/research unschedule` does.

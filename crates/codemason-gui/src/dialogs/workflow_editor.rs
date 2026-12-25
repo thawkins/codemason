@@ -34,7 +34,7 @@ use codemason_app_core::diff_view::FileDiff;
 use codemason_app_core::workflow_editor::{Document, Input, Role, Step, Workflow};
 use egui::{FontId, Id, Key, RichText, ScrollArea};
 
-use super::{ActiveDialog, answer_guard, material_hint, material_modal_framed};
+use super::{ActiveDialog, Headline, answer_guard, material_hint, material_modal_framed};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::dialog_actions_wrapped;
@@ -217,7 +217,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
         id,
         title,
         width,
-        None,
+        Headline::Plain,
         &mut dialog,
         |ui, dialog| dialog.body(ui),
         |ui, dialog| dialog.footer(ui),

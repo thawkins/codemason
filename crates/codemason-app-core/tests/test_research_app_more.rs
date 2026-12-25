@@ -71,6 +71,30 @@ async fn research_export_and_import_are_unknown() {
     assert!(text.contains("--format odt"), "export: {text}");
 }
 
+/// `--update` reaches the exporter: a report has no newsletter to export.
+#[tokio::test]
+async fn research_export_update_asks_for_the_newsletter() {
+    let dir = temp_dir("export-update");
+    let item = dir.join("research/topic-a");
+    std::fs::create_dir_all(&item).expect("item dir");
+    std::fs::write(
+        item.join("RESEARCH-2026-12-22.md"),
+        "---\nname: topic-a\ntitle: A\ntopic: A\nstatus: complete\n\
+         created: 2026-12-22T09:00:00Z\nmodified: 2026-12-22T09:00:00Z\n---\n\n# A\n",
+    )
+    .expect("report");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir.clone();
+    app.session.directory = dir.clone();
+    let mut bus = app.event_bus.clone().subscribe();
+    app.execute_slash_command("/research export topic-a --update --format html")
+        .await;
+    let said = report_of(&mut bus, "export").await;
+    assert!(said.contains("has no newsletter"), "{said}");
+    assert!(!item.join("export").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn research_config_describes_defaults_source() {
     let mut app = app_with_session("s1");
@@ -429,6 +453,31 @@ async fn research_open_deck_that_cannot_be_read_reports_the_error() {
         report.contains("**Error:** failed to read the deck"),
         "the failure is reported; got: {report}"
     );
+}
+
+/// The View changes action opens a tracker's newsletter, whose frontmatter is
+/// not for reading.
+#[tokio::test]
+async fn research_opened_newsletter_shows_no_frontmatter() {
+    let dir = temp_dir("open-newsletter");
+    let path = dir.join("UPDATE-2026-12-22.md");
+    let text = "---\nedition: 2026-12-22\ncounts: 1 added\n---\n\n# News\n\nText.\n";
+    std::fs::write(&path, text).expect("newsletter");
+    let mut app = app_with_session("s1");
+    let mut bus = app.event_bus.clone().subscribe();
+    app.research_open_deck_from_menu("topic-a", &path);
+    let wait = std::time::Duration::from_secs(20);
+    let shown = tokio::time::timeout(wait, async {
+        loop {
+            if let codemason_types::event::Event::OpenResearchView { markdown, .. } =
+                bus.recv().await.expect("an event")
+            {
+                break markdown;
+            }
+        }
+    });
+    assert_eq!(shown.await.expect("it opens"), "# News\n\nText.\n");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// PR 244 review: a second create of a name whose run is live (its directory

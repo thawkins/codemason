@@ -880,3 +880,132 @@ fn existing_item_refusal_refuses_a_name_on_disk() {
     assert!(super::existing_item_refusal(&root, "free-name").is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The CLI takes the research-type flags, and its recording replays them,
+/// names with spaces and quotes included.
+#[test]
+fn research_type_flags_reach_the_command_and_replay() {
+    let argv = [
+        "cdmn",
+        "research",
+        "create",
+        "suvs",
+        "small SUVs",
+        "--type",
+        "compare",
+        "--alternative",
+        "Ford Puma",
+        "--alternative=the \"sport\" one",
+        "--property",
+        "boot space",
+        "--no-review",
+    ]
+    .map(String::from);
+    let cli = TestCli::parse_from(argv[1..].iter());
+    let command = super::research_cli_command(cli.command).expect("maps");
+    let typed = command.recipe_options().expect("options");
+
+    let req = super::create_run_request(command, Some(super::record_cli_invocation(argv)))
+        .expect("request");
+    let replayed = codemason_research::ResearchRunRequest::from_invocation(
+        req.invocation.as_deref().expect("recorded"),
+    )
+    .expect("replays");
+
+    assert_eq!(req.recipe, typed);
+    assert_eq!(replayed.recipe, typed);
+    assert_eq!(typed.alternatives, ["Ford Puma", "the \"sport\" one"]);
+    assert_eq!(typed.properties, ["boot space"]);
+    assert!(typed.no_review);
+}
+
+#[test]
+fn research_export_takes_update() {
+    use codemason_research::cli::ResearchCliCommand;
+    for (args, wanted) in [
+        (&["research", "export", "models"][..], false),
+        (&["research", "export", "models", "--update"][..], true),
+    ] {
+        let cli = TestCli::parse_from(args);
+        match super::research_cli_command(cli.command).expect("maps") {
+            ResearchCliCommand::Export { update, .. } => assert_eq!(update, wanted),
+            other => panic!("expected Export, got {other:?}"),
+        }
+    }
+}
+
+/// `research update --type track` takes what the slash command takes, and
+/// nothing else becomes a tracker.
+#[test]
+fn research_update_takes_type_track_and_its_options() {
+    let parse = |options: &[&str]| {
+        let line = ["research", "update", "cars"].into_iter();
+        let cli = TestCli::parse_from(line.chain(options.iter().copied()));
+        super::research_cli_command(cli.command)
+    };
+    let update = |track| codemason_research::ResearchCliCommand::Update {
+        name: "cars".to_string(),
+        track,
+    };
+    assert_eq!(parse(&[]).expect("plain"), update(None));
+    let from = codemason_research::TrackFrom {
+        properties: vec!["price".to_string(), "release date".to_string()],
+        no_review: true,
+    };
+    let options = [
+        "--type",
+        "track",
+        "--property",
+        "price",
+        "--property",
+        "release date",
+        "--no-review",
+    ];
+    assert_eq!(parse(&options).expect("track"), update(Some(from)));
+    for refused in [
+        &["--type", "compare"][..],
+        &["--type", "report"],
+        &["--type", "news"],
+        &["--property", "price"],
+        &["--no-review"],
+    ] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
+}
+
+/// Every `cdmn research` line in the documents is one the command line takes.
+#[test]
+fn documented_research_commands_parse() {
+    let documents = [
+        include_str!("../../QUICKSTART.md"),
+        include_str!("../../docs/howtos/research.md"),
+    ];
+    let mut refused = Vec::new();
+    let mut parsed = 0;
+    for line in documents.iter().flat_map(|text| text.lines()) {
+        let line = line.trim().trim_start_matches("$ ");
+        let Some(command) = line.strip_prefix("cdmn research ") else {
+            continue;
+        };
+        let command = command.split(" | ").next().unwrap_or(command);
+        let command = command.split("  #").next().unwrap_or(command);
+        let command = command.trim().trim_end_matches(" 2>&1");
+        // What is between two quotes is one word.
+        let words = command.split('"').enumerate().flat_map(|(at, part)| {
+            if at % 2 == 1 {
+                vec![part]
+            } else {
+                part.split_whitespace().collect()
+            }
+        });
+        let words = std::iter::once("research").chain(words);
+        match TestCli::try_parse_from(words).map(|cli| super::research_cli_command(cli.command)) {
+            Ok(Ok(_)) => parsed += 1,
+            Err(help) if help.kind() == clap::error::ErrorKind::DisplayHelp => parsed += 1,
+            Ok(Err(why)) => refused.push(format!("{command}: {why}")),
+            Err(why) => refused.push(format!("{command}: {why}")),
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(parsed > 30, "only {parsed} commands were found");
+}

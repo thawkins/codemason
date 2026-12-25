@@ -20,6 +20,7 @@ use crate::web_gatherer::WebGatherer;
 use async_trait::async_trait;
 use codemason_types::strutil::truncate_bytes;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Default maximum number of parallel researcher agents (FR-012).
 pub const DEFAULT_MAX_CONCURRENT_RESEARCH_UNITS: usize = 5;
@@ -328,6 +329,8 @@ pub struct IterativeResearcherNode {
     /// captured by this researcher (FR-003). When present, the web gatherer
     /// used by the internal engine is configured with the same vault.
     vault: Option<Arc<SourceVault>>,
+    /// Adds up the pages `--age` left out, across the researchers sharing it.
+    outside_window: Arc<AtomicUsize>,
     /// Whether the researcher's summary is compressed by an LLM call. Only
     /// the competitive comparison table reads the summaries; every other
     /// mode re-reads the raw sources for the final synthesis, so there the
@@ -361,6 +364,7 @@ impl IterativeResearcherNode {
             research_model: None,
             brief: None,
             vault: None,
+            outside_window: Arc::default(),
             llm_compression: true,
             web_deadline: None,
         }
@@ -437,6 +441,14 @@ impl IterativeResearcherNode {
         self
     }
 
+    /// Add the pages `--age` leaves out of this researcher's gathering to
+    /// `counter`.
+    #[must_use]
+    pub fn with_outside_window_counter(mut self, counter: Arc<AtomicUsize>) -> Self {
+        self.outside_window = counter;
+        self
+    }
+
     /// Attach a persistent source vault so every source captured by the
     /// internal web gatherer is stored with its original URL and timestamp
     /// (FR-003). The same vault is reused by the session's final synthesis.
@@ -487,6 +499,8 @@ impl ResearcherNode for IterativeResearcherNode {
         .with_phase_deadline(self.web_deadline);
 
         let state = engine.run(sub_topic, observer.clone()).await?;
+        self.outside_window
+            .fetch_add(state.outside_window, Ordering::Relaxed);
 
         // Emit a note for each captured source so the UI sees structured
         // per-source findings as they are produced.

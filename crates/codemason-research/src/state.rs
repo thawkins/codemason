@@ -35,6 +35,9 @@ pub struct ResearchState {
     pub follow_up_queries: Vec<String>,
     /// Recorded source-fetch failures (FR-006).
     pub failed_attempts: Vec<FailedSource>,
+    /// Pages left out by `--age`, summed over the iterations.
+    #[serde(default)]
+    pub outside_window: usize,
 }
 
 impl ResearchState {

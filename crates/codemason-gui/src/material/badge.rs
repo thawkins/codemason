@@ -4,8 +4,8 @@
 //! [`badge`] draws one: [`HEIGHT`] points high with 8 point corners, the
 //! label in the small label size, filled with the tone's `<tone>_container`
 //! role and the text in `on_<tone>_container`. The palette's M3 roles have
-//! no success container, so [`BadgeTone::Success`] uses the tertiary one, and
-//! [`BadgeTone::TertiarySolid`] fills with the `tertiary` role itself, for a
+//! no success container, so [`BadgeTone::Success`] uses the one of the state
+//! colour, and [`BadgeTone::TertiarySolid`] fills with the `tertiary` role itself, for a
 //! state whose colour is shared with a stroke elsewhere in the window.
 //!
 //! [`paint_badge`] draws the same pill into a rectangle of the caller's
@@ -68,20 +68,21 @@ pub enum BadgeTone {
 ///
 /// # Returns
 ///
-/// `(fill, text)`: the tone's container role and its `on_` role.
+/// `(fill, text)`: the tone's container role and its `on_` role, or for a state
+/// colour its container and `on_surface`.
 #[must_use]
 pub fn badge_colours(palette: &Palette, tone: BadgeTone) -> (Color32, Color32) {
     let m3 = &palette.m3;
     match tone {
-        BadgeTone::Success | BadgeTone::Tertiary => {
-            (rgb(m3.tertiary_container), rgb(m3.on_tertiary_container))
-        }
-        // The Material roles have no progress container either, so the state
-        // colour's own container carries it, inked with `on_surface`: a
-        // progress container is the state colour mixed 20% into the
-        // background, which `on_surface` reads against in every theme.
+        // The Material roles have no container for these two, and the tertiary one
+        // is pink in the light theme, which reads as an error. The state colour's
+        // own container carries them, inked with `on_surface`: it is the state
+        // colour mixed 20% into the background, which `on_surface` reads against
+        // in every theme.
+        BadgeTone::Success => (palette.success_container, rgb(m3.on_surface)),
         BadgeTone::Progress => (palette.progress_container, rgb(m3.on_surface)),
         BadgeTone::TertiarySolid => (rgb(m3.tertiary), rgb(m3.on_tertiary)),
+        BadgeTone::Tertiary => (rgb(m3.tertiary_container), rgb(m3.on_tertiary_container)),
         BadgeTone::Primary => (rgb(m3.primary_container), rgb(m3.on_primary_container)),
         BadgeTone::Secondary => (rgb(m3.secondary_container), rgb(m3.on_secondary_container)),
         BadgeTone::Error => (rgb(m3.error_container), rgb(m3.on_error_container)),

@@ -10,16 +10,23 @@
 //! Centralising the builder eliminates the three independent `SessionConfig`
 //! literals that previously drifted out of sync (RESEARCHPLAN.md R-001).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::cli::{TrackFrom, quote_recorded_value};
+use crate::item::ResearchItem;
+use crate::recipe::{
+    RecipeOptions, ResearchKind, compare_plan, given_report_flags, report_plan, track_plan,
+    type_change_refusal,
+};
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::session::{
     AnalysisConfig, InputConfig, LocalConfig, ModelConfig, OutputConfig, ResilienceConfig,
     RunEngineConfig, SessionConfig, WebConfig,
 };
 use crate::source_age::AgeSpan;
+use crate::status::ResearchStatus;
 use crate::web_gatherer::{
     DEFAULT_FETCH_CONCURRENCY, DEFAULT_FETCH_TIMEOUT, DEFAULT_SEARCH_MAX_RETRIES,
     DEFAULT_SEARCH_RETRY_BASE_DELAY_MS,
@@ -76,7 +83,7 @@ pub struct ResearchRunRequest {
     /// excluded from the web-gathering phase by default; the flag opts them
     /// back in.
     pub papers: bool,
-    /// `--use-pdf` - allow PDF documents from web search/`--from-url`.
+    /// `--use-pdf` - does nothing: PDFs are always read.
     pub use_pdf: bool,
     /// `--oa-enable` / `--no-oa` - per-run open-access recovery override.
     ///
@@ -171,6 +178,15 @@ pub struct ResearchRunRequest {
     /// "topic" --tier full`) recorded in `RESEARCH.md` frontmatter so a future
     /// `/research update` command can replay the run.
     pub invocation: Option<String>,
+    /// `--type` and what the user fixed for it.
+    pub recipe: RecipeOptions,
+    /// Collection settings dropped because only a report takes them, by flag
+    /// name; filled by [`crate::collection::apply_to_request`].
+    pub ignored_settings: Vec<String>,
+    /// Options that an update does not use, by flag name; filled by
+    /// [`Self::for_update`]. Those of a report that becomes a tracker, or
+    /// `--property` when the item is a tracker already and keeps its list.
+    pub dropped_options: Vec<String>,
 }
 
 impl ResearchRunRequest {
@@ -239,6 +255,287 @@ impl ResearchRunRequest {
         req
     }
 
+    /// The run that `/research update` starts for `item`: its recorded command, or
+    /// that command as a tracker with `--type track`.
+    ///
+    /// Call it with the item as it is on disk while its run claim is held. A
+    /// tracker is updated as usual, whatever `track` holds: its list is settled, so
+    /// properties given for it are only named in [`Self::dropped_options`].
+    ///
+    /// # Arguments
+    /// * `root` - the research root.
+    /// * `item` - the item. Its name, title and collection are used in place of
+    ///   the recorded ones.
+    /// * `track` - what `--type track` came with, when it was given.
+    ///
+    /// # Errors
+    /// Why the item cannot be updated: it has no recorded command or one that
+    /// cannot be read, or `track` is given and it is not a finished report.
+    pub fn for_update(
+        root: &Path,
+        item: &ResearchItem,
+        track: Option<&TrackFrom>,
+    ) -> std::result::Result<Self, UpdateRefusal> {
+        let name = item.name.as_str();
+        let unused = track
+            .is_some_and(|track| item.kind == ResearchKind::Track && !track.properties.is_empty());
+        // An update of a tracker, with nothing to turn into one.
+        let track = track.filter(|_| item.kind != ResearchKind::Track);
+        if track.is_some() {
+            if let Some(refusal) = type_change_refusal(item.kind, ResearchKind::Track, name) {
+                return Err(UpdateRefusal::TypeStays(refusal));
+            }
+            match item.status {
+                ResearchStatus::Complete | ResearchStatus::Archived => {}
+                ResearchStatus::Draft | ResearchStatus::InProgress => {
+                    return Err(UpdateRefusal::NotFinished(name.to_string()));
+                }
+            }
+        }
+        let recorded = item
+            .invocation
+            .as_deref()
+            .ok_or_else(|| UpdateRefusal::NoCommand(name.to_string()))?;
+        let mut req =
+            Self::from_invocation(recorded).map_err(|source| UpdateRefusal::Unreadable {
+                name: name.to_string(),
+                source,
+            })?;
+        if unused {
+            req.dropped_options = vec![PROPERTY_FLAG.to_string()];
+        }
+        req.name = name.to_string();
+        req.title = Some(item.title.clone());
+        if let Some(track) = track {
+            // A report made from a page or a file can have recorded no topic.
+            if req.topic.trim().is_empty() {
+                req.topic.clone_from(&item.topic);
+            }
+            let (tracker, dropped) = req.into_tracker(track);
+            req = tracker;
+            req.dropped_options = dropped;
+        }
+        // After the type is settled: a tracker takes less from a collection.
+        crate::collection::apply_current(root, item.collection.as_deref(), &mut req);
+        Ok(req)
+    }
+
+    /// The flags of the options given that only a report takes, which are those
+    /// that `--type compare` and `--type track` refuse (spec section 11).
+    #[must_use]
+    pub fn report_only_flags(&self) -> Vec<&'static str> {
+        given_report_flags([
+            self.mode.is_some(),
+            self.tier.is_some(),
+            self.output_format.is_some(),
+            self.iterations.is_some(),
+            self.chapter_count.is_some(),
+            self.template.is_some(),
+            self.brief.is_some(),
+            self.review_plan,
+            self.clarify == Some(true),
+            self.max_queries.is_some(),
+            self.max_findings.is_some(),
+            !self.from_urls.is_empty(),
+            !self.from_files.is_empty(),
+            self.use_local,
+            self.use_specs,
+            self.sources_dir.is_some(),
+            self.max_local_sources.is_some(),
+            self.local_concurrency.is_some(),
+            self.local_phase_timeout_secs.is_some(),
+        ])
+    }
+
+    /// This report's request as one for a tracker on the same topic, with a
+    /// recorded command that replays it.
+    ///
+    /// # Arguments
+    /// * `from` - what to watch, and whether to review that.
+    ///
+    /// # Returns
+    /// The request, and the flags of the options it does not take, which are
+    /// those that `--type track` refuses.
+    #[must_use]
+    pub fn into_tracker(self, from: &TrackFrom) -> (Self, Vec<String>) {
+        let dropped = self.report_only_flags();
+        let dropped = dropped.into_iter().map(str::to_string).collect();
+        // Taken apart in full, so that a new option must be put on one side: those
+        // that are `_` here are in `report_only_flags`.
+        let Self {
+            name,
+            topic,
+            title,
+            from_urls: _,
+            from_files: _,
+            sources_dir: _,
+            template: _,
+            depth,
+            tier: _,
+            chapter_count: _,
+            iterations: _,
+            output_format: _,
+            use_local: _,
+            use_specs: _,
+            use_low_relevance,
+            papers,
+            use_pdf,
+            open_access_recovery,
+            fetch_concurrency,
+            local_concurrency: _,
+            fetch_timeout_secs,
+            web_phase_timeout_secs,
+            local_phase_timeout_secs: _,
+            search_max_retries,
+            search_retry_base_delay_ms,
+            max_web_results,
+            max_search_calls,
+            max_queries: _,
+            max_local_sources: _,
+            max_synthesis_sources,
+            max_concepts,
+            max_findings: _,
+            summarization_model,
+            mode: _,
+            max_concurrent_research_units,
+            clarify,
+            brief: _,
+            research_model,
+            compression_model,
+            final_report_model,
+            evaluate,
+            review_plan: _,
+            collection,
+            tags,
+            url_cloak,
+            max_age,
+            domain_filter,
+            invocation: _,
+            recipe: _,
+            ignored_settings,
+            dropped_options: _,
+        } = self;
+        let mut tracker = Self {
+            name,
+            topic,
+            title,
+            depth,
+            use_low_relevance,
+            papers,
+            use_pdf,
+            open_access_recovery,
+            fetch_concurrency,
+            fetch_timeout_secs,
+            web_phase_timeout_secs,
+            search_max_retries,
+            search_retry_base_delay_ms,
+            max_web_results,
+            max_search_calls,
+            max_synthesis_sources,
+            max_concepts,
+            summarization_model,
+            max_concurrent_research_units,
+            clarify: clarify.filter(|asks| !asks),
+            research_model,
+            compression_model,
+            final_report_model,
+            evaluate,
+            collection,
+            tags,
+            url_cloak,
+            max_age,
+            domain_filter,
+            recipe: RecipeOptions {
+                kind: ResearchKind::Track,
+                alternatives: Vec::new(),
+                properties: from.properties.clone(),
+                no_review: from.no_review,
+            },
+            ignored_settings,
+            ..Self::default()
+        };
+        tracker.invocation = Some(tracker.tracker_command());
+        (tracker, dropped)
+    }
+
+    /// The `/research create` line that [`Self::from_invocation`] reads this
+    /// tracker's request from again. The options a tracker does not take are not
+    /// in it.
+    fn tracker_command(&self) -> String {
+        let name = &self.name;
+        let topic = quote_recorded_value(&self.topic);
+        let mut line = format!("/research create {name} {topic} --type track");
+        let mut switch = |flag: &str, on: bool| {
+            if on {
+                line.push(' ');
+                line.push_str(flag);
+            }
+        };
+        switch("--no-review", self.recipe.no_review);
+        switch("--use-low-relevance", self.use_low_relevance);
+        switch("--papers", self.papers);
+        switch("--use-pdf", self.use_pdf);
+        switch("--oa-enable", self.open_access_recovery == Some(true));
+        switch("--no-oa", self.open_access_recovery == Some(false));
+        switch("--no-clarify", self.clarify == Some(false));
+        switch("--evaluate", self.evaluate == Some(true));
+        switch("--url-cloak", self.url_cloak);
+        switch("--prefer-sites", self.domain_filter.prefer);
+
+        let mut value = |flag: &str, value: Option<String>| {
+            if let Some(value) = value {
+                line.push_str(&format!(" {flag} {}", quote_recorded_value(&value)));
+            }
+        };
+        for property in &self.recipe.properties {
+            value("--property", Some(property.clone()));
+        }
+        value("--depth", self.depth.clone());
+        value("--age", self.max_age.map(|span| span.to_string()));
+        for site in &self.domain_filter.include {
+            value("--site", Some(site.clone()));
+        }
+        for site in &self.domain_filter.exclude {
+            value("--exclude-site", Some(site.clone()));
+        }
+        value("--collection", self.collection.clone());
+        for tag in &self.tags {
+            value("--tag", Some(tag.clone()));
+        }
+        value("--summarization-model", self.summarization_model.clone());
+        value("--research-model", self.research_model.clone());
+        value("--compression-model", self.compression_model.clone());
+        value("--final-report-model", self.final_report_model.clone());
+        for (flag, number) in [
+            ("--fetch-concurrency", self.fetch_concurrency),
+            ("--max-web-results", self.max_web_results),
+            ("--max-search-calls", self.max_search_calls),
+            ("--max-synthesis-sources", self.max_synthesis_sources),
+            ("--max-concepts", self.max_concepts),
+            (
+                "--max-concurrent-research-units",
+                self.max_concurrent_research_units,
+            ),
+        ] {
+            value(flag, number.map(|number| number.to_string()));
+        }
+        for (flag, number) in [
+            ("--fetch-timeout-secs", self.fetch_timeout_secs),
+            ("--web-phase-timeout-secs", self.web_phase_timeout_secs),
+            (
+                "--search-max-retries",
+                self.search_max_retries.map(u64::from),
+            ),
+            (
+                "--search-retry-base-delay-ms",
+                self.search_retry_base_delay_ms,
+            ),
+        ] {
+            value(flag, number.map(|number| number.to_string()));
+        }
+        line
+    }
+
     /// Rebuild a [`ResearchRunRequest`] from a recorded front-end invocation
     /// string so `/research update` can replay the original run.
     ///
@@ -265,7 +562,11 @@ impl ResearchRunRequest {
             return Err(InvocationParseError::Empty);
         }
         let command = normalize_invocation(trimmed);
-        match crate::cli::ResearchCliCommand::parse_recorded(&command) {
+        let parsed = crate::cli::ResearchCliCommand::parse_recorded(&command);
+        let recipe = parsed
+            .recipe_options()
+            .map_err(InvocationParseError::InvalidArgument)?;
+        match parsed {
             crate::cli::ResearchCliCommand::Create {
                 name,
                 topic,
@@ -313,6 +614,10 @@ impl ResearchRunRequest {
                 url_cloak,
                 max_age,
                 domain_filter,
+                research_type: _,
+                alternatives: _,
+                properties: _,
+                no_review: _,
             } => {
                 if name.is_empty() {
                     return Err(InvocationParseError::MissingName);
@@ -369,6 +674,9 @@ impl ResearchRunRequest {
                     // Keep the recorded command verbatim so the replayed run
                     // re-stamps the original invocation in frontmatter.
                     invocation: Some(trimmed.to_string()),
+                    recipe,
+                    ignored_settings: Vec::new(),
+                    dropped_options: Vec::new(),
                 })
             }
             crate::cli::ResearchCliCommand::Invalid(diagnostic)
@@ -386,6 +694,44 @@ impl ResearchRunRequest {
                 "a non-create research command".to_string(),
             )),
         }
+    }
+}
+
+/// The option that a tracker, whose list is settled, does not use.
+pub(crate) const PROPERTY_FLAG: &str = "--property";
+
+/// Why [`ResearchRunRequest::for_update`] refuses an item, in the words of the
+/// typed command. Another front end can match on it to use its own.
+#[derive(Debug, Error)]
+pub enum UpdateRefusal {
+    /// The item cannot get the type asked for.
+    #[error("{0}")]
+    TypeStays(String),
+    /// The report of the item named is not finished, so it cannot become a tracker.
+    #[error(
+        "the report of research/{0} is not finished: run `/research update {0}` first, and \
+         then turn it into a tracker"
+    )]
+    NotFinished(String),
+    /// The item named has no recorded command.
+    #[error(
+        "research/{0} has no invocation recorded in its frontmatter; only runs created with \
+         an invocation-aware front-end can be replayed"
+    )]
+    NoCommand(String),
+    /// The recorded command cannot be read.
+    #[error("cannot replay research/{name}: {source}")]
+    Unreadable {
+        /// The item.
+        name: String,
+        /// Why.
+        source: InvocationParseError,
+    },
+}
+
+impl From<UpdateRefusal> for String {
+    fn from(refusal: UpdateRefusal) -> Self {
+        refusal.to_string()
     }
 }
 
@@ -544,7 +890,7 @@ pub fn build_session_config(
         None => OutputFormat::Report,
     };
 
-    SessionConfig {
+    let mut session = SessionConfig {
         input: InputConfig {
             topic: req.topic.clone(),
             from_urls: req.from_urls.clone(),
@@ -583,6 +929,7 @@ pub fn build_session_config(
                 .or(Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS)),
             max_search_calls: req.max_search_calls.or(limits.max_search_calls),
             max_queries,
+            pages_per_query: None,
             max_age: req.max_age,
             domain_filter: req.domain_filter.clone(),
         },
@@ -685,10 +1032,79 @@ pub fn build_session_config(
             .unwrap_or_else(|| cfg_research.is_some_and(|r| r.evaluate.enabled)),
         // A fresh run gathers; `continue` opts in to the checkpoint (R-21).
         resume: false,
+        recipe: req.recipe.clone(),
+        ignored_settings: req.ignored_settings.clone(),
+        dropped_options: req.dropped_options.clone(),
         review_plan: req.review_plan,
         review_plan_timeout_secs: 0,
         collection: req.collection.clone(),
         tags: req.tags.clone(),
+    };
+    apply_depth_plan(&mut session, req, &limits);
+    session
+}
+
+/// Set a report's limits from the depth table ([`report_plan`]), and the web
+/// time of a comparison or a tracker from its own ([`compare_plan`],
+/// [`track_plan`]).
+///
+/// Each number is the typed flag, else the `research.limits` value, else the
+/// table's. `config` already holds the first two, or today's default. Standard
+/// is that default, and a run without `--depth` is standard, so only shallow
+/// and deep change anything. Supervisor and competitive runs, and the other
+/// research types, do not use the report's table.
+fn apply_depth_plan(
+    config: &mut SessionConfig,
+    req: &ResearchRunRequest,
+    limits: &codemason_config::ResearchLimitsConfig,
+) {
+    let depth = config.analysis.depth.unwrap_or(Depth::Standard);
+    let recipe_web_secs = match config.recipe.kind {
+        ResearchKind::Report => None,
+        ResearchKind::Compare => Some(compare_plan(depth).web_secs),
+        ResearchKind::Track => Some(track_plan(depth).web_secs),
+    };
+    if let Some(web_secs) = recipe_web_secs {
+        // The other limits of a recipe are read from its table as it runs.
+        config.web.web_phase_timeout_secs = req
+            .web_phase_timeout_secs
+            .or(limits.web_phase_timeout_secs)
+            .or(Some(web_secs));
+        return;
+    }
+    if config.engine.mode != ResearchMode::Tiered {
+        return;
+    }
+    let Some(depth) = config.analysis.depth else {
+        return;
+    };
+    let plan = report_plan(depth);
+    if req.tier.as_deref().and_then(Tier::parse).is_none() {
+        config.engine.tier = plan.tier;
+    }
+    config.web.web_phase_timeout_secs = req
+        .web_phase_timeout_secs
+        .or(limits.web_phase_timeout_secs)
+        .or(Some(plan.web_secs));
+    match depth {
+        Depth::Shallow => {
+            config.web.pages_per_query = plan.pages_per_query;
+            // `research.max_queries` and `research.max_findings` always hold a
+            // value, so the smaller of it and the table applies; 0 (unbounded)
+            // is the larger. A typed flag wins outright.
+            let smaller = |configured: usize, table: usize| match configured {
+                0 => table,
+                n => n.min(table),
+            };
+            if req.max_queries.is_none() {
+                config.web.max_queries = smaller(config.web.max_queries, plan.max_queries);
+            }
+            if req.max_findings.is_none() {
+                config.analysis.max_findings =
+                    smaller(config.analysis.max_findings, plan.max_findings);
+            }
+        }
+        Depth::Standard | Depth::Deep => {}
     }
 }
 

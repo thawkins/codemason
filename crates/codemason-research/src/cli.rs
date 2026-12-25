@@ -12,6 +12,7 @@
 //! without pulling in heavy CLI machinery.
 
 use crate::deck::DeckElement;
+use crate::recipe::ResearchKind;
 use crate::run_config::{Depth, ResearchMode, Tier};
 
 /// What `/research collection` does (gap G6).
@@ -36,6 +37,15 @@ pub enum CollectionAction {
         /// The collection's name.
         name: String,
     },
+}
+
+/// What `update --type track` takes: how to turn a report into a tracker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackFrom {
+    /// `--property <text>` (repeatable): what to watch.
+    pub properties: Vec<String>,
+    /// `--no-review` - do not pause to review what to watch.
+    pub no_review: bool,
 }
 
 /// Parsed `codemason research` sub-command.
@@ -124,10 +134,8 @@ pub enum ResearchCliCommand {
         /// the web-gathering phase. Scholarly engines are excluded by default;
         /// this flag opts back in so their hits are captured.
         papers: bool,
-        /// `--use-pdf` - allow PDF documents returned by web search or
-        /// `--from-url` to be captured as sources. By default PDF web sources
-        /// are skipped because they require extra extraction time and are often
-        /// paywalled or large.
+        /// `--use-pdf` - does nothing, and is accepted for commands written when
+        /// PDFs were read only with it.
         use_pdf: bool,
         /// `--oa-enable` / `--no-oa` - per-run open-access recovery override.
         /// `Some(true)` forces OA recovery on, `Some(false)` forces it off, and
@@ -213,6 +221,14 @@ pub enum ResearchCliCommand {
         /// `--site <list>` / `--exclude-site <list>` / `--prefer-sites` - the
         /// site filter for web search hits. Empty when no site flag is given.
         domain_filter: crate::domain_filter::DomainFilter,
+        /// `--type report|compare|track`; `None` means report.
+        research_type: Option<String>,
+        /// `--alternative <name>` (repeatable): options to compare.
+        alternatives: Vec<String>,
+        /// `--property <text>` (repeatable): what to compare or watch.
+        properties: Vec<String>,
+        /// `--no-review` - do not pause to review the plan.
+        no_review: bool,
     },
     /// `codemason research open <name>`
     Open {
@@ -265,19 +281,25 @@ pub enum ResearchCliCommand {
         /// Optional follow-up message for the resumed session.
         message: Option<String>,
     },
-    /// `codemason research update <name>` - replay the invocation recorded in
-    /// the item's frontmatter and overwrite `RESEARCH.md`.
+    /// `codemason research update <name> [--type track [--property <text>]
+    /// [--no-review]]` - replay the invocation recorded in the item's
+    /// frontmatter and overwrite `RESEARCH.md`.
     Update {
         /// URL-safe research item name.
         name: String,
+        /// `--type track`: turn a finished report into a tracker.
+        track: Option<TrackFrom>,
     },
-    /// `codemason research export <name> [--format pdf|docx|html|bib|ris]` -
-    /// write the newest report to `research/<name>/export/` in that format.
+    /// `codemason research export <name> [--format pdf|docx|html|bib|ris]
+    /// [--update]` - write the newest report, or a tracker's newest newsletter,
+    /// to `research/<name>/export/` in that format.
     Export {
         /// URL-safe research item name.
         name: String,
         /// The export format; `pdf` when `--format` is omitted.
         format: crate::export::ExportFormat,
+        /// Export the newest newsletter instead of the report.
+        update: bool,
     },
     /// `/research schedule <name> <daily|weekly|monthly|schedule>
     /// [--notify-always]` - re-run the item on a schedule and alert when its
@@ -394,38 +416,53 @@ impl ResearchCliCommand {
     /// folded into the item name or topic.
     #[must_use]
     pub fn parse(input: &str) -> Self {
-        Self::parse_with(input, true)
+        Self::parse_with(input, true, false)
+    }
+
+    /// Parse a line as [`recorded_slash_invocation`] writes it, for running it
+    /// again: as strict as [`ResearchCliCommand::parse`], but `\"` and `\\`
+    /// stand for a quote and a backslash.
+    #[must_use]
+    pub fn parse_escaped(input: &str) -> Self {
+        Self::parse_with(input, true, true)
     }
 
     /// Parse a recorded invocation for replay (`research update`).
     ///
     /// Unlike [`ResearchCliCommand::parse`], unknown `create` flags are
-    /// tolerated: a CLI-recorded argv can carry global flags such as
-    /// `--log-level`, which must not stop an old run from replaying.
+    /// tolerated: a CLI-recorded argv can carry flags of the program such as
+    /// `--json` or `--log-level`, which must not stop an old run from replaying.
+    /// Those of [`PROGRAM_SWITCHES`] and [`PROGRAM_VALUE_FLAGS`] are left out;
+    /// any other one is topic text.
     #[must_use]
     pub(crate) fn parse_recorded(input: &str) -> Self {
-        Self::parse_with(input, false)
+        Self::parse_with(input, false, true)
     }
 
-    fn parse_with(input: &str, strict: bool) -> Self {
+    fn parse_with(input: &str, strict: bool, escapes: bool) -> Self {
         // Typed input only: a CLI recording is `argv.join(" ")`, so a topic
         // that contained a literal `"` legitimately records an odd count and
         // must still replay.
-        if strict && input.chars().filter(|c| *c == '"').count() % 2 == 1 {
+        if strict && !quotes_are_closed(input, escapes) {
             return Self::Invalid("unterminated `\"` in arguments".to_string());
         }
         let (tokens, quoted) = if strict {
-            split_args(input)
+            split_tokens(input, escapes)
         } else {
             expand_equals_flags(split_recorded(input))
         };
+        // A recorded line quotes a value that would otherwise read as a flag, so
+        // a quoted token is a literal: a topic of `--use-local` is a topic, not
+        // the switch. Typed input keeps its own reading, where quoting groups
+        // words but a flag is still a flag.
+        let literal: Vec<bool> = quoted.iter().map(|quoted| escapes && *quoted).collect();
         let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
         if args.is_empty() {
             // A bare `/research` asks what the command can do.
             return Self::Help;
         }
         let command = match args[0] {
-            "create" => Self::parse_create(&args[1..], &quoted[1..], strict),
+            "create" => Self::parse_create(&args[1..], &literal[1..], strict),
             "list" => Self::parse_list(&args[1..]),
             "show" => Self::parse_show(&args[1..]),
             "search" => Self::parse_search(&args[1..]),
@@ -438,7 +475,7 @@ impl ResearchCliCommand {
             // `resume` is `continue` under its other name (R-21).
             "resume" => Self::parse_continue(&args[1..]),
             "continue" => Self::parse_continue(&args[1..]),
-            "update" => Self::parse_update(&args[1..]),
+            "update" => Self::parse_update(&args[1..], &literal[1..]),
             "cluster" => Self::parse_cluster(&args[1..]),
             "export" => Self::parse_export(&args[1..]),
             "schedule" => Self::parse_schedule(&args[1..]),
@@ -482,6 +519,74 @@ impl ResearchCliCommand {
         command.reject_missing_target()
     }
 
+    /// The type of the run a `create` command names, with what it fixed in
+    /// advance. Any other command gives the report defaults.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of [`crate::recipe::recipe_options`].
+    pub fn recipe_options(&self) -> Result<crate::recipe::RecipeOptions, String> {
+        let Self::Create {
+            research_type,
+            alternatives,
+            properties,
+            no_review,
+            mode,
+            tier,
+            format,
+            iterations,
+            chapter_count,
+            template,
+            brief,
+            review_plan,
+            clarify,
+            max_queries,
+            max_findings,
+            from_urls,
+            from_files,
+            use_local,
+            use_specs,
+            sources_dir,
+            max_local_sources,
+            local_concurrency,
+            local_phase_timeout_secs,
+            ..
+        } = self
+        else {
+            return Ok(crate::recipe::RecipeOptions::default());
+        };
+        // The flags that steer only the report pipeline (spec section 11).
+        let report_flags = crate::recipe::given_report_flags([
+            mode.is_some(),
+            tier.is_some(),
+            format.is_some(),
+            iterations.is_some(),
+            chapter_count.is_some(),
+            template.is_some(),
+            brief.is_some(),
+            *review_plan,
+            *clarify == Some(true),
+            max_queries.is_some(),
+            max_findings.is_some(),
+            !from_urls.is_empty(),
+            !from_files.is_empty(),
+            *use_local,
+            *use_specs,
+            sources_dir.is_some(),
+            max_local_sources.is_some(),
+            local_concurrency.is_some(),
+            local_phase_timeout_secs.is_some(),
+        ]);
+        crate::recipe::recipe_options(
+            research_type.as_deref(),
+            alternatives,
+            properties,
+            *no_review,
+            &report_flags,
+        )
+        .map_err(|refusal| refusal.to_string())
+    }
+
     /// Turn a verb parsed without its required name (or query/path) into a
     /// usage error naming what is missing, instead of passing an empty name
     /// on to the manager.
@@ -494,7 +599,7 @@ impl ResearchCliCommand {
             | Self::Unarchive { name }
             | Self::Cancel { name }
             | Self::Continue { name, .. }
-            | Self::Update { name }
+            | Self::Update { name, .. }
             | Self::Cluster { name, .. }
             | Self::Export { name, .. }
             | Self::Unschedule { name }
@@ -617,7 +722,10 @@ impl ResearchCliCommand {
         Self::Collection(action)
     }
 
-    fn parse_create(rest: &[&str], quoted: &[bool], strict: bool) -> Self {
+    /// Parse the words after `create`. A word marked in `literal` is a value,
+    /// also when it looks like a flag.
+    fn parse_create(rest: &[&str], literal: &[bool], strict: bool) -> Self {
+        let is_literal = |at: usize| literal.get(at).copied().unwrap_or(false);
         let mut i = 0;
         let mut name: Option<String> = None;
         let mut topic_words: Vec<&str> = Vec::new();
@@ -667,6 +775,10 @@ impl ResearchCliCommand {
         let mut sites: Vec<String> = Vec::new();
         let mut exclude_sites: Vec<String> = Vec::new();
         let mut prefer_sites = false;
+        let mut research_type: Option<String> = None;
+        let mut alternatives: Vec<String> = Vec::new();
+        let mut properties: Vec<String> = Vec::new();
+        let mut no_review = false;
         // Set when `--max-concepts` / `--max-findings` receives a value that is
         // not a non-negative integer, so the run is rejected instead of the
         // invalid argument being silently ignored (FR-019).
@@ -678,12 +790,7 @@ impl ResearchCliCommand {
 
         while i < rest.len() {
             let arg = rest[i];
-            if !strict && quoted.get(i).copied().unwrap_or(false) {
-                // A recorded line quotes a value the tokenizer would otherwise
-                // read as a flag, so a quoted token is a literal: a topic of
-                // `--use-local` is a topic, not the switch. Typed input keeps
-                // its own reading, where quoting groups words but a flag is
-                // still a flag.
+            if is_literal(i) {
                 if name.is_none() {
                     name = Some(arg.to_string());
                 } else {
@@ -698,7 +805,8 @@ impl ResearchCliCommand {
                     // the value belongs, is refused without consuming that
                     // flag (`--depth --use-local` must not set depth to
                     // "--use-local" and drop `--use-local`).
-                    if strict && rest.get(i + 1).is_none_or(|next| next.starts_with("--")) {
+                    let is_flag = |next: &&str| next.starts_with("--") && !is_literal(i + 1);
+                    if strict && rest.get(i + 1).is_none_or(is_flag) {
                         if rejected.is_none() {
                             rejected = Some(format!("`{arg}` requires a value"));
                         }
@@ -713,6 +821,9 @@ impl ResearchCliCommand {
                                 from_files.push((*v).to_string());
                             }
                             "--depth" => depth = Some((*v).to_string()),
+                            "--type" => research_type = Some((*v).to_string()),
+                            "--alternative" => alternatives.push((*v).to_string()),
+                            "--property" => properties.push((*v).to_string()),
                             "--tier" => tier = Some((*v).to_string()),
                             "--mode" => mode = Some((*v).to_string()),
                             "--summarization-model" => {
@@ -887,6 +998,10 @@ impl ResearchCliCommand {
                 "--review-plan" => review_plan = true,
                 "--url-cloak" => url_cloak = true,
                 "--prefer-sites" => prefer_sites = true,
+                "--no-review" => no_review = true,
+                switch if !strict && PROGRAM_SWITCHES.contains(&switch) => {}
+                // Its value is skipped too.
+                flag if !strict && PROGRAM_VALUE_FLAGS.contains(&flag) => i += 1,
                 _ if strict && arg.starts_with("--") => {
                     if rejected.is_none() {
                         rejected = Some(format!("unknown flag `{arg}` for `create`"));
@@ -919,7 +1034,7 @@ impl ResearchCliCommand {
             });
         }
         let topic = topic_words.join(" ");
-        Self::Create {
+        let command = Self::Create {
             name,
             topic,
             from_urls,
@@ -970,6 +1085,14 @@ impl ResearchCliCommand {
                 exclude_sites,
                 prefer_sites,
             ),
+            research_type,
+            alternatives,
+            properties,
+            no_review,
+        };
+        match command.recipe_options() {
+            Ok(_) => command,
+            Err(message) => Self::Invalid(message),
         }
     }
 
@@ -1104,21 +1227,53 @@ impl ResearchCliCommand {
         }
     }
 
-    /// Parse `update <name>`. Extra arguments are tolerated and ignored so
-    /// the recorded CLI/TUI/HTTP invocation forms replay unchanged.
-    fn parse_update(rest: &[&str]) -> Self {
-        Self::Update {
-            name: Self::first_positional(rest, &[]).unwrap_or_default(),
+    /// Parse `update <name> [--type track [--property <text>] [--no-review]]`.
+    /// Other arguments are tolerated and ignored so the recorded CLI/TUI/HTTP
+    /// invocation forms replay unchanged. A word marked in `literal` is a value,
+    /// also when it looks like a flag.
+    fn parse_update(rest: &[&str], literal: &[bool]) -> Self {
+        let mut research_type: Option<&str> = None;
+        let mut from = TrackFrom::default();
+        let mut words = rest.iter().copied().zip(literal.iter().copied());
+        while let Some((word, _)) = words.next() {
+            let (flag, inline) = match word.split_once('=') {
+                Some((flag, value)) if UPDATE_VALUE_FLAGS.contains(&flag) => (flag, Some(value)),
+                _ => (word, None),
+            };
+            if flag == "--no-review" {
+                from.no_review = true;
+            }
+            if !UPDATE_VALUE_FLAGS.contains(&flag) {
+                continue;
+            }
+            let value = inline.or_else(|| {
+                let next = words.next();
+                next.filter(|(value, literal)| *literal || !value.starts_with("--"))
+                    .map(|(value, _)| value)
+            });
+            let Some(value) = value else {
+                return Self::Invalid(format!("`{flag}` requires a value"));
+            };
+            if flag == "--type" {
+                research_type = Some(value);
+            } else {
+                from.properties.push(value.to_string());
+            }
+        }
+        match track_from(research_type, from) {
+            Ok(track) => Self::Update {
+                name: Self::first_positional(rest, UPDATE_VALUE_FLAGS).unwrap_or_default(),
+                track,
+            },
+            Err(message) => Self::Invalid(message),
         }
     }
 
-    /// Parse `export <name> [--format <fmt>]`; an unknown format is refused
+    /// Parse `export <name> [--format <fmt>] [--update]`; an unknown format is refused
     /// naming the accepted ones.
     fn parse_export(rest: &[&str]) -> Self {
-        if let Some(flag) = rest
-            .iter()
-            .find(|a| a.starts_with("--") && **a != "--format" && !a.starts_with("--format="))
-        {
+        let known = |a: &str| matches!(a, "--format" | "--update") || a.starts_with("--format=");
+        if let Some(flag) = rest.iter().find(|a| a.starts_with("--") && !known(a)) {
             return Self::Invalid(format!("unknown flag `{flag}` for `export`"));
         }
         let name = Self::first_positional(rest, &["--format"]).unwrap_or_default();
@@ -1139,7 +1294,12 @@ impl ResearchCliCommand {
                 }
             },
         };
-        Self::Export { name, format }
+        let update = rest.contains(&"--update");
+        Self::Export {
+            name,
+            format,
+            update,
+        }
     }
 
     /// Parse `schedule <name> <schedule words...> [--notify-always]`: every
@@ -1273,6 +1433,12 @@ impl ResearchCliCommand {
         format!(
             r"Available `{prefix}` commands:
 
+Types (`create <name> <topic> --type <type>`):
+  report    What is known about this topic? (default)
+  compare   Which of these options should I choose?
+  track     What is new or different since last time?
+
+Commands:
   create <name> [topic] [flags]    Start a new research run
   list [--all] [--json]            List research items
   show <name> [--json]             Show one research item
@@ -1282,10 +1448,14 @@ impl ResearchCliCommand {
   archive <name>                   Archive a research item
   unarchive <name>                 Return an archived item to the list
   continue <name> [--message ...]  Continue a run (resume: same), with a follow-up
-  update <name>                    Replay the recorded invocation for a run
+  update <name> [--type track [--property <text>] [--no-review]]
+                                   Replay the recorded invocation for a run; with
+                                   --type track turn a finished report into a tracker
   cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
-  export <name> [--format <fmt>]   Export the newest report (pdf, docx, html, bib, ris)
+  export <name> [--format <fmt>] [--update]
+                                   Export the newest report (pdf, docx, html, bib, ris),
+                                   or with --update a tracker's newest newsletter
   schedule <name> <when> [--notify-always]
                                    Re-run on a schedule (daily, weekly, monthly or
                                    `every <duration>`); alert when findings change
@@ -1304,13 +1474,24 @@ impl ResearchCliCommand {
   help                             Show this help message
 
 Common create flags:
+  --type report|compare|track                        Kind of research (default report)
+  --depth shallow|standard|deep
+  --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
+                                                     implies rejecting undated web sources; the window
+                                                     start date is appended to every search query
+  --alternative <NAME> (repeatable)                  An option to compare (compare)
+  --property <TEXT> (repeatable)                     What to compare or watch (compare, track)
+  --no-review                                        Do not pause to review the plan
+                                                     (compare, track)
+
+Expert options:
   --from-url <URL> (repeatable)                      Seed the run from URL(s)
   --from-file <PATH> (repeatable)                    Seed the run from file(s)
   --iterations N                                     Gather-loop iteration budget
-  --depth shallow|standard|deep
   --tier light|full|dissertation
   --chapter-count N                                  Dissertation chapters (default 5, max 12)
   --mode tiered|supervisor|competitive (competitive implies --format comparison-table)
+                                                     (see --type compare)
   --format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter
   --sources-dir <dir>                                Extra local sources directory
   --template <name>                                  Output template override
@@ -1342,13 +1523,9 @@ Common create flags:
   --use-specs                                        Include spec documents as sources
   --use-low-relevance                                Keep low-relevance web hits
   --papers                                           Include scholarly-paper engines (excluded by default)
-  --use-pdf                                          Enable PDF extraction
   --oa-enable                                        Force open-access recovery on
   --no-oa                                            Force open-access recovery off
   --url-cloak                                        Emit source URLs as defanged plain text
-  --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
-                                                     implies rejecting undated web sources; the window
-                                                     start date is appended to every search query
   --site <SITES>                                     Keep web sources from these sites only (comma-
                                                      separated; a site covers its subdomains)
   --exclude-site <SITES>                             Drop web sources from these sites
@@ -1378,6 +1555,42 @@ Deck flags (`deck <name>`, spec diffdeck):
 /// [`crate::ResearchRunRequest::from_invocation`], which maps it to
 /// `InvocationParseError::MissingName`.
 pub(crate) const CREATE_MISSING_NAME: &str = "`create` requires a research item name";
+
+/// The `update` flags that consume the following token as their value.
+const UPDATE_VALUE_FLAGS: &[&str] = &["--type", "--property"];
+
+/// What `update` was given to turn a report into a tracker, or `None` for an
+/// ordinary update.
+///
+/// # Arguments
+/// * `research_type` - the `--type` value.
+/// * `from` - the other options, which need `--type track`.
+///
+/// # Errors
+/// A message naming the type an item cannot be changed to, or the flag that
+/// does not fit.
+pub fn track_from(
+    research_type: Option<&str>,
+    from: TrackFrom,
+) -> Result<Option<TrackFrom>, String> {
+    let properties = from.properties;
+    // The same checks and the same cleaning as `create` has.
+    let options =
+        crate::recipe::recipe_options(research_type, &[], &properties, from.no_review, &[])
+            .map_err(|refusal| refusal.to_string())?;
+    match (research_type, options.kind) {
+        (_, ResearchKind::Track) => Ok(Some(TrackFrom {
+            properties: options.properties,
+            no_review: options.no_review,
+        })),
+        (None, _) => Ok(None),
+        (Some(_), kind @ (ResearchKind::Report | ResearchKind::Compare)) => Err(format!(
+            "`update` cannot make a `{}` item: only `--type track` can be given, to turn a report \
+             into a tracker",
+            kind.as_str()
+        )),
+    }
+}
 
 /// The `deck` flags that consume the following token as their value.
 ///
@@ -1424,6 +1637,9 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--from-file",
     "--iterations",
     "--depth",
+    "--type",
+    "--alternative",
+    "--property",
     "--tier",
     "--mode",
     "--summarization-model",
@@ -1457,11 +1673,11 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--site",
     "--exclude-site",
     // `create` switches.
+    "--no-review",
     "--use-local",
     "--use-specs",
     "--use-low-relevance",
     "--papers",
-    "--use-pdf",
     "--oa-enable",
     "--no-oa",
     "--clarify",
@@ -1546,6 +1762,31 @@ pub const LIFECYCLE_ACTIONS: &[LifecycleAction] = &[
     },
 ];
 
+/// The switches that `cdmn research create` takes for the run of the program and
+/// not for the item: how it prints, asks and starts. A recorded command can hold
+/// them, and a replay leaves them out.
+pub const PROGRAM_SWITCHES: &[&str] = &[
+    "--json",
+    "--log",
+    "--yes",
+    "--no-prompt",
+    "--dry-run",
+    "--wire-matrix",
+    "--no-git-context",
+    "--no-readme-context",
+    "--no-tui",
+    "--gui",
+];
+
+/// As [`PROGRAM_SWITCHES`], for the flags that take a value.
+pub const PROGRAM_VALUE_FLAGS: &[&str] = &[
+    "--model",
+    "--agent",
+    "--log-level",
+    "--config",
+    "--maxsteps",
+];
+
 /// `create` flags whose next token is their value rather than a positional.
 #[doc(hidden)]
 pub const CREATE_VALUE_FLAGS: &[&str] = &[
@@ -1555,6 +1796,9 @@ pub const CREATE_VALUE_FLAGS: &[&str] = &[
     "--from-files",
     "--iterations",
     "--depth",
+    "--type",
+    "--alternative",
+    "--property",
     "--tier",
     "--mode",
     "--summarization-model",
@@ -1615,7 +1859,7 @@ pub fn run_target(input: &str) -> Option<(&'static str, String)> {
     let (verb, value_flags): (&'static str, &[&str]) = match *args.first()? {
         "create" => ("create", CREATE_VALUE_FLAGS),
         "continue" => ("continue", &["--message"]),
-        "update" => ("update", &[]),
+        "update" => ("update", UPDATE_VALUE_FLAGS),
         "cluster" => ("cluster", &[]),
         "deck" => ("deck", DECK_VALUE_FLAGS),
         _ => return None,
@@ -1787,6 +2031,55 @@ pub fn quote_recorded_value(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The `/research` line to record for a typed command, so that replaying it
+/// gives the values the typed line gave.
+///
+/// Typed input has no escapes, but the replay tokenizer reads `\"` and `\\`
+/// as escapes. A line holding neither a quote nor a backslash reads the same
+/// both ways and is recorded as typed; any other is rewritten from its
+/// tokens.
+///
+/// # Arguments
+/// * `args` - what was typed after `/research`.
+///
+/// # Returns
+/// The line, with its `/research ` prefix.
+#[must_use]
+pub fn recorded_slash_invocation(args: &str) -> String {
+    if !args.contains(['"', '\\']) {
+        return format!("/research {args}");
+    }
+    let (tokens, _) = split_args(args);
+    let words: Vec<String> = tokens
+        .into_iter()
+        .map(|token| {
+            if token.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\') {
+                quote_recorded_value(&token)
+            } else {
+                token
+            }
+        })
+        .collect();
+    format!("/research {}", words.join(" "))
+}
+
+/// Whether every `"` of `input` that opens a quoted value has one that closes
+/// it. With `escapes`, a `\"` is part of a value.
+fn quotes_are_closed(input: &str, escapes: bool) -> bool {
+    let mut open = false;
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if escapes => {
+                chars.next_if(|next| matches!(next, '"' | '\\'));
+            }
+            '"' => open = !open,
+            _ => {}
+        }
+    }
+    !open
 }
 
 /// Split `input` into tokens and quoted flags.
@@ -2054,6 +2347,10 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
             "web_fetch_failed",
             serde_json::json!({ "url": url, "error": error }),
         ),
+        SessionEvent::WebPageRefused { url, kind, reason } => (
+            "web_page_refused",
+            serde_json::json!({ "url": url, "kind": kind, "reason": reason }),
+        ),
         SessionEvent::WebSourceExcluded { url, reason } => (
             "web_source_excluded",
             serde_json::json!({ "url": url, "reason": reason }),
@@ -2283,6 +2580,7 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
                 "from_files": from_files,
             }),
         ),
+        SessionEvent::Recipe(event) => ("recipe", serde_json::json!(event)),
     };
     serde_json::to_string(&serde_json::json!({
         "kind": kind,
@@ -2334,13 +2632,14 @@ pub fn render_session_event_cli(
 
 /// A readable line for the session events that mark a run's progress
 /// (R-40b): each phase, the planned and searched web queries, a failed step,
-/// a question the run needs answered, and the final source count.
+/// what the run does not do as asked, a question the run needs answered, and the final source count.
 ///
 /// # Returns
 ///
 /// The line, or `None` for the many per-source and internal events.
 #[must_use]
 pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Option<String> {
+    use crate::recipe::RecipeEvent;
     use crate::session::SessionEvent;
     match event {
         SessionEvent::Phase { phase } => Some(format!("research: phase {}", phase.as_str())),
@@ -2356,6 +2655,14 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
             Some(detail) => format!("research: step {step} failed: {detail}"),
             None => format!("research: step {step} failed"),
         }),
+        SessionEvent::RunStep {
+            step,
+            status,
+            detail,
+        } if status == "dropped" => Some(format!(
+            "research: not used: {}",
+            detail.as_deref().unwrap_or(step)
+        )),
         SessionEvent::NeedsClarification { question } => {
             Some(format!("research: needs clarification: {question}"))
         }
@@ -2375,6 +2682,7 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
         | SessionEvent::SpecCaptured { .. }
         | SessionEvent::WebSearchFailed { .. }
         | SessionEvent::WebFetchFailed { .. }
+        | SessionEvent::WebPageRefused { .. }
         | SessionEvent::WebSourceExcluded { .. }
         | SessionEvent::SourceFailed { .. }
         | SessionEvent::PlanUpdated { .. }
@@ -2393,6 +2701,20 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
         | SessionEvent::ResearcherCompleted { .. }
         | SessionEvent::SupervisorMerged { .. }
         | SessionEvent::ConfigSnapshot { .. } => None,
+        // A Report run's phases above already say where it is, so its stages
+        // print nothing here.
+        SessionEvent::Recipe(event) => match event {
+            RecipeEvent::Now { text, .. } if !text.is_empty() => Some(format!("research: {text}")),
+            RecipeEvent::Result { headline, .. } => Some(format!("research: {headline}")),
+            RecipeEvent::Note { text } => Some(format!("research: {text}")),
+            RecipeEvent::Now { .. }
+            | RecipeEvent::Stages { .. }
+            | RecipeEvent::Stage { .. }
+            | RecipeEvent::Row { .. }
+            | RecipeEvent::Tally { .. }
+            | RecipeEvent::Plan { .. }
+            | RecipeEvent::Question => None,
+        },
     }
 }
 

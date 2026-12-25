@@ -197,7 +197,9 @@ pub fn load_table(root: &Path, name: &str) -> Result<Option<ExtractTable>, Extra
 
 /// `text` lowercased with every run of whitespace made one space.
 fn normalise(text: &str) -> String {
-    text.split_whitespace()
+    // A pipe in a cell of a table is stored as `\|`. A quote may have it bare.
+    text.replace(r"\|", "|")
+        .split_whitespace()
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ")

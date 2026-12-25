@@ -2,8 +2,8 @@
 //! values a frontend's Create dialog hands over, and the items its List dialog
 //! shows.
 //!
-//! Neither entry travels as command text: the frontend asks for
-//! [`CREATE_OPTIONS`] to draw a field per option and calls
+//! Neither entry travels as command text: the frontend fills a
+//! [`ResearchCreate`] and calls
 //! [`App::research_create_from_menu`](crate::app::App::research_create_from_menu)
 //! with the answer, and it reads [`research_index`] to draw the List dialog and
 //! acts on a row through
@@ -25,9 +25,11 @@
 //! dialog draws at once in its loading state and fills when the scan lands.
 //!
 //! [`CREATE_OPTIONS`] is the one place the option list lives: it is what a
-//! dialog draws (one field per entry, grouped by [`OptionSpec::group`]) and
-//! what [`ResearchCreate::to_command`] reads, so a flag cannot be offered in
-//! the dialog and then dropped on the way to the backend. An option's value is
+//! dialog can draw and what
+//! [`ResearchCreate::to_command`] reads, so a flag cannot be offered in a
+//! dialog and then dropped on the way to the backend. The research type and its
+//! names are fields of their own, because which of them a command may carry
+//! depends on the type. An option's value is
 //! a string in [`ResearchCreate`]'s value map: empty means "not given", so the
 //! run's configured default applies exactly as it does when the flag is
 //! omitted - which is the difference between a dialog and a form that silently
@@ -40,16 +42,31 @@
 //!
 //! Dependencies: `codemason-research` (the command the dialog builds, the
 //! name rule, the `--age` span parser, the report's frontmatter and the report
-//! file naming).
+//! file naming, and what a run costs), `codemason-config` (the limits a run
+//! takes from the configuration), `chrono` (the time span's date).
 
 /// The research export formats, re-exported for the GUI's Export menus.
 pub use codemason_research::ExportFormat;
+/// The research types, re-exported for the GUI's Create screen.
+pub use codemason_research::ResearchKind;
+/// The viewer of a report shows headings as plain text with it.
+pub use codemason_research::document::without_escapes;
+
 use std::collections::BTreeMap;
 
+use crate::app::research_documents::kind_of_item;
+use crate::research_progress::plain_line;
+use chrono::{DateTime, Datelike, Utc};
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
+use codemason_research::recipe::compare::distinct_names;
+use codemason_research::recipe::track::MAX_DETAILS;
+use codemason_research::recipe::track::{newest_update, read_update_counts};
 use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
-use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName};
+use codemason_research::{
+    AgeSpan, MAX_ALTERNATIVES, RecipeOptions, ResearchIo, ResearchItem, ResearchName,
+    ResearchRunRequest, build_session_config,
+};
 
 /// How an option's value is written, which is also how it is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,8 +247,6 @@ pub struct OptionSpec {
     /// The supporting text under the field: what the option does, and the
     /// values it takes when it is not free text.
     pub hint: &'static str,
-    /// The heading the dialog draws it under.
-    pub group: &'static str,
     /// How the value is written and checked.
     pub kind: Kind,
 }
@@ -277,30 +292,6 @@ impl OptionSpec {
     }
 }
 
-/// The heading of the options that shape the run itself.
-pub const GROUP_RUN: &str = "Run";
-/// The heading of the options that choose where sources come from.
-pub const GROUP_SOURCES: &str = "Sources";
-/// The heading of the options that name the models a run uses.
-pub const GROUP_MODELS: &str = "Models";
-/// The heading of the options that bound a run's work.
-pub const GROUP_LIMITS: &str = "Limits";
-/// The heading of the options that switch a behaviour on.
-pub const GROUP_OPTIONS: &str = "Options";
-
-/// The option groups, in the order a dialog draws them.
-///
-/// [`CREATE_OPTIONS`] is ordered to match, so a dialog that filters the list
-/// by group draws every option of one group together, in the help block's
-/// order.
-pub const GROUPS: &[&str] = &[
-    GROUP_RUN,
-    GROUP_SOURCES,
-    GROUP_MODELS,
-    GROUP_LIMITS,
-    GROUP_OPTIONS,
-];
-
 /// Every option `/research create` takes, in the order the dialog draws them.
 ///
 /// The list is the help block's "Common create flags" in the same order, so a
@@ -313,7 +304,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Depth",
         hint: "shallow: 1 pass, 2 sources a question, quickest; standard: 3 passes, 3 \
                sources; deep: 5 passes, 5 sources, slowest",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Depth),
     },
     OptionSpec {
@@ -321,14 +311,12 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Tier",
         hint: "light: quick draft and polish; full: all 16 pipeline steps; dissertation: \
                full plus a search pass per chapter",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Tier),
     },
     OptionSpec {
         flag: "--chapter-count",
         label: "Chapter count",
         hint: "Chapters a dissertation run searches (default 5, max 12)",
-        group: GROUP_RUN,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
@@ -336,7 +324,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Mode",
         hint: "tiered: one adversarial pipeline; supervisor: parallel sub-topic \
                researchers; competitive: compares a set of entities",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Mode),
     },
     OptionSpec {
@@ -344,21 +331,18 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Format",
         hint: "The shape of the written result: a full report, a short executive summary, \
                a comparison table, a bibliography, an IMRaD paper or a newsletter",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Format),
     },
     OptionSpec {
         flag: "--iterations",
         label: "Iterations",
         hint: "Gather-loop iteration budget",
-        group: GROUP_RUN,
         kind: Kind::Integer(Integer::U32),
     },
     OptionSpec {
         flag: "--brief",
         label: "Brief",
         hint: "Explicit research brief (skips clarification)",
-        group: GROUP_RUN,
         kind: Kind::Text,
     },
     OptionSpec {
@@ -366,112 +350,90 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Collection",
         hint: "Create the item in this collection: its instructions, pinned sources and \
                defaults apply",
-        group: GROUP_RUN,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--tag",
         label: "Tags",
         hint: "Labels for the item; separate several with commas",
-        group: GROUP_RUN,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--from-url",
         label: "From URLs",
         hint: "Seed the run from these pages; separate several with commas, and write \\, for a comma inside one",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--from-file",
         label: "From files",
         hint: "Seed the run from these documents; separate several with commas, and write \\, for a comma inside one",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--sources-dir",
         label: "Sources directory",
         hint: "Extra local sources directory",
-        group: GROUP_SOURCES,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--template",
         label: "Template",
         hint: "Output template override",
-        group: GROUP_SOURCES,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--age",
         label: "Maximum source age",
         hint: "Reject web sources older than this span (30d, 6m, 2y)",
-        group: GROUP_SOURCES,
         kind: Kind::Age,
     },
     OptionSpec {
         flag: "--site",
         label: "Only these sites",
         hint: "Keep web sources from these sites only (example.com, docs.rs); separate several with commas",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--exclude-site",
         label: "Never these sites",
         hint: "Drop web sources from these sites; separate several with commas",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--prefer-sites",
         label: "Prefer instead of restrict",
         hint: "Favour the sites above instead of keeping only them",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--use-local",
         label: "Use local sources",
         hint: "Include local file sources",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--use-specs",
         label: "Use specs",
         hint: "Include spec documents as sources",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--use-low-relevance",
         label: "Use low-relevance sources",
         hint: "Keep web hits that would be filtered out",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--papers",
         label: "Papers",
         hint: "Include scholarly-paper engines (excluded by default)",
-        group: GROUP_SOURCES,
-        kind: Kind::Switch,
-    },
-    OptionSpec {
-        flag: "--use-pdf",
-        label: "Use PDFs",
-        hint: "Enable PDF extraction",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--oa-enable",
         label: "Open-access recovery",
         hint: "Leave it to the configuration, or force it on or off for this run",
-        group: GROUP_SOURCES,
         kind: Kind::TriSwitch {
             on: "--oa-enable",
             off: "--no-oa",
@@ -481,133 +443,114 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         flag: "--summarization-model",
         label: "Summarisation model",
         hint: "Per-page webpage summariser (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--research-model",
         label: "Research model",
         hint: "Sub-topic researcher model (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--compression-model",
         label: "Compression model",
         hint: "Intermediate-compression model (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--final-report-model",
         label: "Final-report model",
         hint: "Final-report writer model (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--max-concurrent-research-units",
         label: "Concurrent research units",
         hint: "Parallel researcher cap (default 5)",
-        group: GROUP_MODELS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--fetch-concurrency",
         label: "Fetch concurrency",
         hint: "Parallel page fetch cap (default 10)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--local-concurrently",
         label: "Local concurrency",
         hint: "Parallel local reads (default 8)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--fetch-timeout-secs",
         label: "Fetch timeout (secs)",
         hint: "Per-fetch timeout (default 30)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--web-phase-timeout-secs",
         label: "Web phase timeout (secs)",
         hint: "Web-gathering wall-clock budget",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--local-phase-timeout-secs",
         label: "Local phase timeout (secs)",
         hint: "Local-gathering wall-clock budget",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--search-max-retries",
         label: "Search retries",
         hint: "Retries for a failed sub-query search (default 2)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U32),
     },
     OptionSpec {
         flag: "--search-retry-base-delay-ms",
         label: "Search retry backoff (ms)",
         hint: "Base delay for the first retry (default 200)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--max-web-results",
         label: "Maximum web results",
         hint: "Web result cap",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-search-calls",
         label: "Maximum search calls",
         hint: "Total web-search call cap",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-queries",
         label: "Maximum queries",
         hint: "Decomposed query cap (default 20; 0 = unbounded)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-local-sources",
         label: "Maximum local sources",
         hint: "Local source cap",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-synthesis-sources",
         label: "Maximum synthesis sources",
         hint: "Sources admitted into synthesis",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-concepts",
         label: "Maximum concepts",
         hint: "Concept cap (default 5; 0 = unbounded)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-findings",
         label: "Maximum findings",
         hint: "Finding cap (default 20; 0 = unbounded)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
@@ -615,7 +558,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Clarify first",
         hint: "Leave it to the configuration (research.clarify, off by default), or force \
                a clarifying question on or off for this run",
-        group: GROUP_OPTIONS,
         // Three answers, so an explicit Off can override `research.clarify`
         // (PR 244 review).
         kind: Kind::TriSwitch {
@@ -627,21 +569,18 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         flag: "--review-plan",
         label: "Review the plan before searching",
         hint: "Show the search queries for editing and approval before any web search",
-        group: GROUP_OPTIONS,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--evaluate",
         label: "Evaluate",
         hint: "Append the self-evaluation scorecard",
-        group: GROUP_OPTIONS,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--url-cloak",
         label: "Cloak URLs",
         hint: "Emit source URLs as defanged plain text",
-        group: GROUP_OPTIONS,
         kind: Kind::Switch,
     },
 ];
@@ -673,10 +612,6 @@ pub fn option(flag: &str) -> Option<&'static OptionSpec> {
 pub fn valid_research_name(name: &str) -> bool {
     ResearchName::try_new(name.trim()).is_ok()
 }
-
-/// The options the Create dialog shows on its first screen, beside Topic and
-/// Name (R-36); every other option is under its Advanced section.
-pub const PRIMARY_OPTIONS: &[&str] = &["--depth", "--tier", "--mode", "--format"];
 
 /// A research name suggested from `topic` (R-36): its words, lowercase, joined
 /// by `-`, cut to the name rule's 64 characters.
@@ -714,114 +649,175 @@ pub fn suggest_research_name(topic: &str) -> String {
     name.trim_end_matches('-').to_string()
 }
 
-/// What the Create dialog shows beside its fields (R-36): the models a model
-/// option can be set to, and the value each option takes when left blank.
+/// What the Create dialog knows of the run it starts beside the typed values:
+/// the configuration, from which it states the cost.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CreateContext {
-    /// The configured models, as `provider:model`, in the order the model
-    /// picker lists them.
-    pub models: Vec<String>,
-    /// The effective value of an option left blank, keyed by its flag, for the
-    /// options the configuration sets.
-    pub defaults: BTreeMap<&'static str, String>,
+    /// The `research` section of the loaded configuration, which sets what the
+    /// screen does not ask for.
+    pub research: codemason_config::ResearchConfig,
 }
 
-/// The effective blank-field values the research configuration sets (R-36).
+impl CreateContext {
+    /// What the run that `create` starts can cost, in one line.
+    ///
+    /// The line is made from the settings the run itself resolves, so it
+    /// follows the configured limits. An `--age` that is not a span yet does
+    /// not matter here.
+    ///
+    /// # Arguments
+    ///
+    /// * `create` - the values typed so far.
+    #[must_use]
+    pub fn cost_line(&self, create: &ResearchCreate) -> String {
+        let text = |flag| optional(create.text(flag).trim());
+        let request = ResearchRunRequest {
+            topic: create.topic.trim().to_string(),
+            depth: text("--depth"),
+            use_local: create.sends_project_files(),
+            recipe: RecipeOptions {
+                kind: create.kind,
+                alternatives: create.sent_alternatives().to_vec(),
+                properties: create.sent_properties().to_vec(),
+                ..RecipeOptions::default()
+            },
+            ..ResearchRunRequest::default()
+        };
+        let mut config = codemason_config::Config::default();
+        config.research = self.research.clone();
+        codemason_research::cost_line(&build_session_config(&request, Some(&config)))
+    }
+}
+
+/// The line under the time span: the date the run counts back to.
 ///
 /// # Arguments
 ///
-/// * `research` - the `research` section of the loaded configuration.
+/// * `span` - the `--age` value as typed.
+/// * `now` - when the run would start.
+///
+/// # Errors
+///
+/// The span parser's own message for a value that names no span, as a sentence
+/// without the backticks a terminal shows.
+pub fn cutoff_line(span: &str, now: DateTime<Utc>) -> Result<String, String> {
+    let span = AgeSpan::parse(span).map_err(|error| sentence(&error.to_string()))?;
+    let oldest = span.oldest_allowed(now);
+    // A span longer than the calendar reaches back before the year 1.
+    let reach = if oldest.year() < 1 {
+        "Pages of any age".to_string()
+    } else {
+        format!("Since {}", oldest.format("%-d %B %Y"))
+    };
+    Ok(format!("{reach}. Pages without a date are left out."))
+}
+
+/// An error `message` as a sentence for a form: with a capital and a full stop,
+/// and without backticks.
+fn sentence(message: &str) -> String {
+    let plain = message.replace('`', "");
+    let mut letters = plain.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), letters.as_str())
+}
+
+/// Words for what a tracker follows; next to "track" or "monitor" they make it
+/// a request.
+const CHANGING: [&str; 10] = [
+    "price", "prices", "new", "news", "release", "releases", "change", "changes", "update",
+    "updates",
+];
+
+/// What follows "best" where it does not ask for the best of several things.
+const NOT_BEST: [&str; 9] = [
+    "",
+    "practice",
+    "practices",
+    "way",
+    "ways",
+    "man",
+    "friend",
+    "before",
+    "of",
+];
+
+/// `words` without a polite start, such as "please" or "I want to".
+fn without_lead_in<'a, 'b>(words: &'a [&'b str]) -> &'a [&'b str] {
+    match words {
+        ["please", rest @ ..]
+        | ["i", "want" | "need", "to", rest @ ..]
+        | ["i'd", "like", "to", rest @ ..]
+        | ["i", "would", "like", "to", rest @ ..]
+        | ["can" | "could", "you", rest @ ..] => without_lead_in(rest),
+        _ => words,
+    }
+}
+
+/// The research type the words of `topic` hint at, if any.
+///
+/// A short list of plain phrases, matched as whole words, so "best" is not
+/// found in "asbestos". It is a hint for a person who can ignore it, so it
+/// stays silent where the words have a common other meaning ("best
+/// practices", "race track", "monitor arms"): a wrong hint is worse than none.
+///
+/// # Arguments
+///
+/// * `topic` - the topic as typed so far.
 ///
 /// # Returns
 ///
-/// One entry per option whose default the configuration holds.
+/// [`ResearchKind::Compare`], [`ResearchKind::Track`], or `None` when the words
+/// hint at neither.
 #[must_use]
-pub fn create_defaults(
-    research: &codemason_config::config::ResearchConfig,
-) -> BTreeMap<&'static str, String> {
-    let mut out = BTreeMap::new();
-    out.insert("--max-concepts", research.max_concepts.to_string());
-    out.insert("--max-findings", research.max_findings.to_string());
-    out.insert("--max-queries", research.max_queries.to_string());
-    out.insert(
-        "--max-concurrent-research-units",
-        research
-            .supervisor
-            .max_concurrent_research_units
-            .to_string(),
-    );
-    // R-47: the tuning knobs set once in `research.limits`.
-    let limits = &research.limits;
-    let knobs = [
-        (
-            "--fetch-concurrency",
-            limits.fetch_concurrency.map(|v| v.to_string()),
-        ),
-        (
-            "--local-concurrently",
-            limits.local_concurrency.map(|v| v.to_string()),
-        ),
-        (
-            "--fetch-timeout-secs",
-            limits.fetch_timeout_secs.map(|v| v.to_string()),
-        ),
-        (
-            "--web-phase-timeout-secs",
-            limits.web_phase_timeout_secs.map(|v| v.to_string()),
-        ),
-        (
-            "--local-phase-timeout-secs",
-            limits.local_phase_timeout_secs.map(|v| v.to_string()),
-        ),
-        (
-            "--search-max-retries",
-            limits.search_max_retries.map(|v| v.to_string()),
-        ),
-        (
-            "--search-retry-base-delay-ms",
-            limits.search_retry_base_delay_ms.map(|v| v.to_string()),
-        ),
-        (
-            "--max-search-calls",
-            limits.max_search_calls.map(|v| v.to_string()),
-        ),
-        (
-            "--max-web-results",
-            limits.max_web_results.map(|v| v.to_string()),
-        ),
-        (
-            "--max-local-sources",
-            limits.max_local_sources.map(|v| v.to_string()),
-        ),
-        (
-            "--max-synthesis-sources",
-            limits.max_synthesis_sources.map(|v| v.to_string()),
-        ),
-    ];
-    for (flag, value) in knobs {
-        if let Some(value) = value {
-            out.insert(flag, value);
+pub fn suggest_kind(topic: &str) -> Option<ResearchKind> {
+    let topic = topic.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = topic
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .collect();
+    // What the topic asks for first says more than a word further on.
+    let words = without_lead_in(&words);
+    let word = |at: usize| words.get(at).copied().unwrap_or("");
+    let count = |at: usize| {
+        let digits = word(at).parse::<u16>().is_ok_and(|count| count > 0);
+        digits
+            || matches!(
+                word(at),
+                "three" | "four" | "five" | "six" | "seven" | "ten"
+            )
+    };
+    match (word(0), word(1), word(2)) {
+        ("compare" | "comparison", ..) => return Some(ResearchKind::Compare),
+        // Both are names of things too ("track and field", "monitor arms"), so
+        // only what can change makes them a request.
+        ("track" | "monitor", ..) if words.iter().any(|word| CHANGING.contains(word)) => {
+            return Some(ResearchKind::Track);
         }
+        ("what's" | "whats", "new" | "changed", _)
+        | ("what", "is", "new")
+        | ("what", "changed", _)
+        | ("what", "has", "changed")
+        | ("changes" | "updates", "to", _) => return Some(ResearchKind::Track),
+        _ => {}
     }
-    // The answer Clarify's unset segment gives (PR 244 review).
-    if let Some(clarify) = research.clarify {
-        out.insert("--clarify", if clarify { "on" } else { "off" }.to_string());
+    let compares = (0..words.len()).any(|at| match word(at) {
+        "comparison" | "versus" => true,
+        "vs" => at > 0 && at + 1 < words.len(),
+        "alternatives" => word(at + 1) == "to",
+        "best" => (at == 0 || word(at - 1) != "at") && !NOT_BEST.contains(&word(at + 1)),
+        "top" => count(at + 1),
+        _ => false,
+    });
+    if compares {
+        return Some(ResearchKind::Compare);
     }
-    let models = [
-        (
-            "--summarization-model",
-            &research.models.summarization_model,
-        ),
-        ("--research-model", &research.models.research_model),
-        ("--compression-model", &research.models.compression_model),
-        ("--final-report-model", &research.models.final_report_model),
-    ];
-    for (flag, model) in models {
-        if let Some(model) = model {
-            out.insert(flag, model.clone());
-        }
-    }
-    out
+    let tracks = (0..words.len()).any(|at| match word(at) {
+        "keep" => word(at + 1) == "track" && word(at + 2) == "of",
+        "what's" | "whats" => word(at + 1) == "new",
+        _ => false,
+    });
+    tracks.then_some(ResearchKind::Track)
 }
 
 /// What the Research menu's Create dialog hands over: the two positionals and
@@ -832,6 +828,13 @@ pub struct ResearchCreate {
     pub name: String,
     /// The topic, which a run seeded only from URLs or files leaves empty.
     pub topic: String,
+    /// The research type (`--type`).
+    pub kind: ResearchKind,
+    /// The options to compare (`--alternative`), which only a comparison sends.
+    pub alternatives: Vec<String>,
+    /// What to compare on or to record (`--property`), which a report does not
+    /// send.
+    pub properties: Vec<String>,
     /// One value per option, keyed by [`OptionSpec::flag`]. An absent or empty
     /// value is the option left out, so the configured default applies.
     values: BTreeMap<&'static str, String>,
@@ -928,30 +931,66 @@ impl ResearchCreate {
         })
     }
 
-    /// How a group's options stand (R-37): whether any holds a value the
-    /// command would refuse, and how many hold a value at all (a blank option
-    /// is its default, so a value is a change from it).
-    ///
-    /// # Arguments
-    ///
-    /// * `group` - the group's heading, one of [`GROUPS`].
-    /// * `skip` - flags not counted (the ones a dialog shows elsewhere).
-    ///
-    /// # Returns
-    ///
-    /// `(has_error, changed)`.
+    /// The alternatives the command carries: none unless a comparison is made,
+    /// whatever the form still holds.
+    fn sent_alternatives(&self) -> &[String] {
+        match self.kind {
+            ResearchKind::Compare => &self.alternatives,
+            ResearchKind::Report | ResearchKind::Track => &[],
+        }
+    }
+
+    /// The properties the command carries: a report takes none.
+    fn sent_properties(&self) -> &[String] {
+        match self.kind {
+            ResearchKind::Compare | ResearchKind::Track => &self.properties,
+            ResearchKind::Report => &[],
+        }
+    }
+
+    /// Whether the command carries `--use-local`: only a report searches the
+    /// project's files.
+    fn sends_project_files(&self) -> bool {
+        self.kind == ResearchKind::Report && self.is_on("--use-local")
+    }
+
+    /// How many alternatives are past the run's limit, or `None` when they fit.
     #[must_use]
-    pub fn group_status(&self, group: &str, skip: &[&str]) -> (bool, usize) {
-        CREATE_OPTIONS
-            .iter()
-            .filter(|spec| spec.group == group && !skip.contains(&spec.flag))
-            .fold((false, 0), |(error, changed), spec| {
-                let value = self.text(spec.flag);
-                (
-                    error || spec.error(value).is_some(),
-                    changed + usize::from(!value.trim().is_empty()),
-                )
-            })
+    pub fn alternatives_over(&self) -> Option<usize> {
+        excess(self.sent_alternatives(), MAX_ALTERNATIVES)
+    }
+
+    /// How many details are past a tracker's limit, or `None` when they fit.
+    ///
+    /// Only a tracker has a limit: a comparison keeps every property it is
+    /// given.
+    #[must_use]
+    pub fn details_over(&self) -> Option<usize> {
+        if self.kind != ResearchKind::Track {
+            return None;
+        }
+        excess(&self.properties, MAX_DETAILS)
+    }
+
+    /// Why the alternatives cannot all be compared, or `None` when they can.
+    ///
+    /// The run would leave out the ones past its limit, so a form says so
+    /// before the start. Alternatives that are not sent are never a problem.
+    #[must_use]
+    pub fn alternatives_problem(&self) -> Option<String> {
+        let over = self.alternatives_over()?;
+        Some(format!(
+            "A comparison holds up to {MAX_ALTERNATIVES} alternatives. Remove {over}."
+        ))
+    }
+
+    /// Why the details cannot all be recorded, or `None` when they can.
+    #[must_use]
+    pub fn properties_problem(&self) -> Option<String> {
+        let over = self.details_over()?;
+        Some(format!(
+            "A tracker records up to {MAX_DETAILS} details. Remove {over}."
+        ))
     }
 
     /// The `/research create` command these values name.
@@ -987,11 +1026,12 @@ impl ResearchCreate {
             template: optional(&flag("--template")),
             fetch_concurrency: self.number("--fetch-concurrency")?,
             local_concurrency: self.number("--local-concurrently")?,
-            use_local: self.is_on("--use-local"),
+            use_local: self.sends_project_files(),
             use_specs: self.is_on("--use-specs"),
             use_low_relevance: self.is_on("--use-low-relevance"),
             papers: self.is_on("--papers"),
-            use_pdf: self.is_on("--use-pdf"),
+            // PDFs are always read.
+            use_pdf: false,
             oa_recovery: self.tri("--oa-enable"),
             fetch_timeout_secs: self.number("--fetch-timeout-secs")?,
             web_phase_timeout_secs: self.number("--web-phase-timeout-secs")?,
@@ -1017,6 +1057,10 @@ impl ResearchCreate {
                 self.lines("--exclude-site"),
                 self.is_on("--prefer-sites"),
             ),
+            research_type: self.type_value().map(str::to_string),
+            alternatives: self.sent_alternatives().to_vec(),
+            properties: self.sent_properties().to_vec(),
+            no_review: false,
         })
     }
 
@@ -1037,10 +1081,15 @@ impl ResearchCreate {
         if !topic.is_empty() {
             push_value(&mut out, &quote(topic));
         }
+        if let Some(kind) = self.type_value() {
+            push_value(&mut out, "--type");
+            push_value(&mut out, kind);
+        }
         for spec in CREATE_OPTIONS {
             match spec.kind {
                 Kind::Switch => {
-                    if self.is_on(spec.flag) {
+                    let hidden = spec.flag == "--use-local" && !self.sends_project_files();
+                    if self.is_on(spec.flag) && !hidden {
                         out.push(' ');
                         out.push_str(spec.flag);
                     }
@@ -1065,7 +1114,25 @@ impl ResearchCreate {
                 }
             }
         }
+        for (flag, values) in [
+            ("--alternative", self.sent_alternatives()),
+            ("--property", self.sent_properties()),
+        ] {
+            for value in values {
+                push_value(&mut out, flag);
+                push_value(&mut out, &quote(value));
+            }
+        }
         out
+    }
+
+    /// The `--type` value, or `None` for a report, which is what a command
+    /// without the flag makes.
+    fn type_value(&self) -> Option<&'static str> {
+        match self.kind {
+            ResearchKind::Report => None,
+            ResearchKind::Compare | ResearchKind::Track => Some(self.kind.as_str()),
+        }
     }
 
     /// The values of a [`Kind::Lines`] option: one per line, or several in one
@@ -1168,6 +1235,13 @@ impl ResearchCreate {
     }
 }
 
+/// How many of `names` are past `limit`, counted as a run counts them, or
+/// `None` when they fit.
+fn excess(names: &[String], limit: usize) -> Option<usize> {
+    let count = distinct_names(names).len();
+    count.checked_sub(limit).filter(|over| *over > 0)
+}
+
 /// How a switch's "on" answer is stored, so one map holds every option.
 const ON: &str = "1";
 
@@ -1253,8 +1327,16 @@ pub struct ResearchRow {
     pub deck: Option<std::path::PathBuf>,
     /// The collection the item belongs to (gap G6).
     pub collection: Option<String>,
-    /// The item's tags (gap G6).
+    /// The item's tags (gap G6), as the file has them. [`shown_tag`] is what a
+    /// reader sees.
     pub tags: Vec<String>,
+    /// The item's type. An item that states none is a Report, one made with
+    /// `--mode competitive` too.
+    pub kind: ResearchKind,
+    /// What changed in a tracker's newest edition, such as
+    /// `+4, 2 changed, -1`. `None` for another type, and for a tracker without a
+    /// newsletter or with one whose counts cannot be read.
+    pub counts: Option<String>,
 }
 
 /// What the List dialog's row menu asks of an item (R-32).
@@ -1301,13 +1383,17 @@ impl ResearchRow {
 /// opened after an item was added, updated or removed elsewhere shows what is
 /// on disk now.
 ///
+/// For each item that is one listing of its folder and the start of its report. A
+/// tracker takes one more listing, a check that each edition is finished, and the
+/// start of its newest newsletter.
+///
 /// # Arguments
 ///
 /// * `research_root` - the focused session's `research/` directory.
 ///
 /// # Returns
 ///
-/// The rows, newest first; an empty list when the directory does not exist or
+/// The rows, newest first and then by name; an empty list when the directory does not exist or
 /// cannot be read, so the dialog says there is nothing rather than failing.
 #[must_use]
 pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
@@ -1332,7 +1418,9 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
         };
         // One unreadable item (no report yet, a hand edit that will not parse,
         // permissions) is listed as such, never hides the others.
-        let item = report_path(&dir)
+        let files = entry_names(&dir);
+        let item = pick_research_file_name(&files)
+            .map(|report| dir.join(report))
             .ok_or("no report")
             .and_then(|report| read_frontmatter_block(&report).ok_or("report cannot be read"))
             .and_then(|text| {
@@ -1340,12 +1428,18 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 ResearchItem::from_frontmatter(&frontmatter)
                     .map_err(|_| "frontmatter does not parse")
             });
-        let deck = newest_deck(&dir);
+        let deck = newest_deck(&dir, &files);
+        let report_kind = item.as_ref().ok().map(|item| item.kind);
+        let kind = kind_of_item(report_kind, || files).unwrap_or_default();
+        let counts = match kind {
+            ResearchKind::Track => last_counts(research_root, &name),
+            ResearchKind::Report | ResearchKind::Compare => None,
+        };
         let row = match item {
             Ok(item) => ResearchRow {
                 name: name.to_string(),
-                title: item.title,
-                topic: item.topic,
+                title: plain_line(&item.title, MAX_ROW_TEXT),
+                topic: plain_line(&item.topic, MAX_ROW_TEXT),
                 status: item.status.as_str().to_string(),
                 created_at: item.created_at.to_rfc3339(),
                 modified_at: item.modified_at.to_rfc3339(),
@@ -1353,6 +1447,8 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 deck,
                 collection: item.collection,
                 tags: item.tags,
+                kind,
+                counts,
             },
             Err(reason) => ResearchRow {
                 name: name.to_string(),
@@ -1365,22 +1461,68 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 deck,
                 collection: None,
                 tags: Vec::new(),
+                kind,
+                counts,
             },
         };
         rows.push(row);
     }
     // Newest first, as `/research list` sorts. Every timestamp is rendered by
     // the same RFC 3339 writer, so comparing them as text is comparing them in
-    // time.
-    rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    // time. The folder is read in the order of the disk, so ties go by name.
+    rows.sort_by(|a, b| {
+        let newest = b.modified_at.cmp(&a.modified_at);
+        newest.then_with(|| a.name.cmp(&b.name))
+    });
     rows
 }
 
-/// The newest `DECK-*.md` file in an item's folder, by name: deck names carry
-/// their date (`DECK-YYYY-MM-DD.md`), so the greatest name is the newest.
+/// The most of a title or topic that a row keeps, in characters. It is drawn on one
+/// line; the rest is there for the search.
+const MAX_ROW_TEXT: usize = 1000;
+
+/// A tag as the List shows it: one plain line, as its title and topic are. The
+/// filter compares the tag itself.
+#[must_use]
+pub fn shown_tag(tag: &str) -> String {
+    plain_line(tag, MAX_ROW_TEXT)
+}
+
+/// The name of a type, as the List and the cards show it.
+#[must_use]
+pub const fn kind_name(kind: ResearchKind) -> &'static str {
+    match kind {
+        ResearchKind::Report => "Report",
+        ResearchKind::Compare => "Comparison",
+        ResearchKind::Track => "Tracker",
+    }
+}
+
+/// What changed in the newest edition of the tracker `name`, such as
+/// `+4, 2 changed, -1`. A part that is zero is left out.
+///
+/// # Returns
+///
+/// `None` when it has no newsletter yet, or one whose counts cannot be read.
+fn last_counts(research_root: &std::path::Path, name: &ResearchName) -> Option<String> {
+    let counts = newest_update(research_root, name).and_then(|path| read_update_counts(&path))?;
+    if counts.news() == 0 {
+        return Some("No changes".to_string());
+    }
+    let (added, changed, removed) = (counts.added, counts.changed, counts.removed);
+    let parts = [
+        (added > 0).then(|| format!("+{added}")),
+        (changed > 0).then(|| format!("{changed} changed")),
+        (removed > 0).then(|| format!("-{removed}")),
+    ];
+    Some(parts.into_iter().flatten().collect::<Vec<_>>().join(", "))
+}
+
 /// What the research viewer shows about the open report (R-40).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResearchViewMeta {
+    /// The item's type, which decides the viewer's tabs.
+    pub kind: ResearchKind,
     /// The item's status, as `/research list` names it.
     pub status: String,
     /// How many sources the item cites.
@@ -1422,20 +1564,21 @@ pub fn research_view_meta(report: &std::path::Path) -> Option<ResearchViewMeta> 
         .and_then(|count| count.trim().parse().ok())
         .unwrap_or(0);
     Some(ResearchViewMeta {
+        kind: item.kind,
         status: item.status.as_str().to_string(),
         sources,
         updated: item.modified_at.format("%Y-%m-%d %H:%M UTC").to_string(),
         topic: item.topic,
         invocation: item.invocation,
-        deck: report.parent().and_then(newest_deck),
+        deck: (report.parent()).and_then(|dir| newest_deck(dir, &entry_names(dir))),
     })
 }
 
-fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+/// The newest `DECK-*.md` among `files`, the names in the item's folder `dir`: deck
+/// names carry their date (`DECK-YYYY-MM-DD.md`), so the greatest is the newest.
+fn newest_deck(dir: &std::path::Path, files: &[String]) -> Option<std::path::PathBuf> {
+    files
+        .iter()
         .filter(|name| {
             name.starts_with("DECK-")
                 && std::path::Path::new(name)
@@ -1446,6 +1589,14 @@ fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
         .map(|name| dir.join(name))
 }
 
+/// The names of what is in the folder `dir`, or none when it cannot be read.
+pub(super) fn entry_names(dir: &std::path::Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
 /// A column the List can be sorted by (R-35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResearchSort {
@@ -1453,6 +1604,8 @@ pub enum ResearchSort {
     Name,
     /// By title.
     Title,
+    /// By the name of the type.
+    Type,
     /// By status word.
     Status,
     /// By the last-write instant (the default, newest first).
@@ -1490,6 +1643,7 @@ pub fn search_and_sort(
         let order = match sort {
             ResearchSort::Name => a.name.cmp(&b.name),
             ResearchSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            ResearchSort::Type => kind_name(a.kind).cmp(kind_name(b.kind)),
             ResearchSort::Status => a.status.cmp(&b.status),
             ResearchSort::Updated => a.modified_at.cmp(&b.modified_at),
         };
@@ -1501,7 +1655,9 @@ pub fn search_and_sort(
 ///
 /// A run whose item is already listed has its row's status replaced by
 /// [`STATUS_RUNNING`]; a run whose item has no report yet gets a row of its
-/// own, first, titled with its topic. The scan reads the disk and the runs are
+/// own, first, titled with its topic and with the run's type. A listed item keeps
+/// its type: a report that a run turns into a tracker is one until its newsletter
+/// is written. The scan reads the disk and the runs are
 /// app-core's trackers, so the two are merged when the dialog draws rather than
 /// when the scan lands: a run that starts or ends while the dialog is open shows
 /// at once.
@@ -1509,7 +1665,7 @@ pub fn search_and_sort(
 /// # Arguments
 ///
 /// * `rows` - the scanned rows.
-/// * `live` - each running run's item name and topic.
+/// * `live` - each running run's item name, topic and type.
 ///
 /// # Returns
 ///
@@ -1517,20 +1673,20 @@ pub fn search_and_sort(
 #[must_use]
 pub fn with_live_runs<'a>(
     rows: &[ResearchRow],
-    live: impl IntoIterator<Item = (&'a str, &'a str)>,
+    live: impl IntoIterator<Item = (&'a str, &'a str, ResearchKind)>,
 ) -> Vec<ResearchRow> {
     let mut merged = rows.to_vec();
     let mut added = Vec::new();
     // A new run's row is stamped as written now, so newest-first puts it at
     // the top where a run that just started belongs.
     let now = chrono::Utc::now().to_rfc3339();
-    for (name, topic) in live {
+    for (name, topic, kind) in live {
         match merged.iter_mut().find(|row| row.name == name) {
             Some(row) => row.status = STATUS_RUNNING.to_string(),
             None => added.push(ResearchRow {
                 name: name.to_string(),
-                title: topic.to_string(),
-                topic: topic.to_string(),
+                title: plain_line(topic, MAX_ROW_TEXT),
+                topic: plain_line(topic, MAX_ROW_TEXT),
                 status: STATUS_RUNNING.to_string(),
                 created_at: String::new(),
                 modified_at: now.clone(),
@@ -1538,6 +1694,8 @@ pub fn with_live_runs<'a>(
                 deck: None,
                 collection: None,
                 tags: Vec::new(),
+                kind,
+                counts: None,
             }),
         }
     }
@@ -1560,7 +1718,7 @@ const FRONTMATTER_READ_LIMIT: u64 = 64 * 1024;
 ///
 /// The text read, or `None` when the file cannot be opened or its first
 /// lines are not text.
-fn read_frontmatter_block(path: &std::path::Path) -> Option<String> {
+pub(super) fn read_frontmatter_block(path: &std::path::Path) -> Option<String> {
     use std::io::{BufRead, Read};
     let file = std::fs::File::open(path).ok()?;
     let mut reader = std::io::BufReader::new(file.take(FRONTMATTER_READ_LIMIT));
@@ -1607,11 +1765,7 @@ pub struct ResearchListScan {
 /// # Arguments
 ///
 /// * `dir` - the item's directory.
-fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let names: Vec<String> = std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-        .collect();
-    pick_research_file_name(&names).map(|name| dir.join(name))
+#[must_use]
+pub fn report_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    pick_research_file_name(&entry_names(dir)).map(|name| dir.join(name))
 }

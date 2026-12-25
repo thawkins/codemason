@@ -103,8 +103,11 @@ impl AgeSpan {
         if trimmed.is_empty() {
             return Err(AgeSpanError::Empty);
         }
-        let (digits, suffix) = trimmed.split_at(trimmed.len() - 1);
-        let unit = match suffix.chars().next() {
+        // By character, not by byte: the last one can be wider than a byte.
+        let mut chars = trimmed.chars();
+        let last = chars.next_back();
+        let digits = chars.as_str();
+        let unit = match last {
             Some('d' | 'D') => AgeUnit::Days,
             Some('m' | 'M') => AgeUnit::Months,
             Some('y' | 'Y') => AgeUnit::Years,
@@ -114,8 +117,7 @@ impl AgeSpan {
                     value: trimmed.to_string(),
                 });
             }
-            // `split_at` cannot land past the end of a non-empty string, and
-            // `trimmed` is non-empty, so the suffix always has one char.
+            // `trimmed` is not empty, so it always has a last character.
             None => return Err(AgeSpanError::Empty),
         };
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -227,6 +229,37 @@ impl TryFrom<String> for AgeSpan {
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         Self::parse(&value)
+    }
+}
+
+/// A span counted back from one instant: the start of the run it limits.
+///
+/// Every pass of a run shares one window, so the run has one cut-off date
+/// however long it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgeWindow {
+    /// The `--age` span.
+    pub span: AgeSpan,
+    /// The instant the span is counted back from: the run's start.
+    pub now: DateTime<Utc>,
+}
+
+impl AgeWindow {
+    /// The oldest admitted publication date, as `YYYY-MM-DD`.
+    #[must_use]
+    pub fn cutoff_date(&self) -> String {
+        self.span.oldest_allowed_date(self.now)
+    }
+
+    /// The sentence a report states its time span with.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!(
+            "Sources published from {} to {} (`--age {}`).",
+            self.cutoff_date(),
+            self.now.format("%Y-%m-%d"),
+            self.span
+        )
     }
 }
 

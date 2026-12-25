@@ -8,7 +8,8 @@
 //! `error_container` for a caution service) and a red cross while it is off,
 //! so it keeps one width in both states.
 //! [`chip_dense`] draws the same chip at the M3 density of
-//! [`DENSE_HEIGHT`], for rows as tight as the status bar.
+//! [`DENSE_HEIGHT`], for rows as tight as the status bar, and
+//! [`focusable_chip_dense`] one that the keyboard reaches, for a dialog.
 //!
 //! Dependencies: `egui`, and this crate's palette and icons.
 
@@ -98,6 +99,90 @@ pub fn chip(
         None,
         None,
     )
+}
+
+/// Draw an assist chip that fits `max_width`, cutting its label with an
+/// ellipsis when the label would make it wider. The accessible name stays the
+/// whole label.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `label` - the chip's text, also its accessible name.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response.
+pub fn chip_capped(ui: &mut egui::Ui, palette: &Palette, label: &str, max_width: f32) -> Response {
+    draw(
+        ui,
+        palette,
+        ChipKind::Assist,
+        None,
+        label,
+        HEIGHT,
+        PADDING,
+        Sense::click(),
+        Some(max_width),
+        None,
+    )
+}
+
+/// Draw a filter chip that fits `max_width`, cutting its label with an ellipsis
+/// when the label would make it wider. The accessible name stays the whole label,
+/// and the pointer shows it when it is cut.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `selected` - whether the filter is on.
+/// * `label` - the chip's text, also its accessible name.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response; the caller flips the filter on a click.
+pub fn filter_chip_capped(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    selected: bool,
+    label: &str,
+    max_width: f32,
+) -> Response {
+    let kind = ChipKind::Filter { selected };
+    let icon_room = geometry(kind, None, HEIGHT, PADDING);
+    let icon_room = icon_room.leading + icon_room.icon_width - PADDING;
+    let cut = capped_width(ui, label, f32::INFINITY) + icon_room > max_width;
+    let response = draw(
+        ui,
+        palette,
+        kind,
+        None,
+        label,
+        HEIGHT,
+        PADDING,
+        Sense::click(),
+        Some(max_width),
+        None,
+    );
+    if cut {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
+}
+
+/// The width [`chip_capped`] gives `label`, in points, for a row that has to
+/// know whether the chip still fits.
+#[must_use]
+pub(crate) fn capped_width(ui: &egui::Ui, label: &str, max_width: f32) -> f32 {
+    // Measuring only: no pixel is painted, so no colour is needed.
+    let colour = egui::Color32::TRANSPARENT;
+    let text = text_galley(ui, label, label_large(ui.ctx()), colour);
+    (PADDING + text.size().x + PADDING).min(max_width)
 }
 
 /// Draw a dense chip: [`chip`] at [`DENSE_HEIGHT`] with tighter padding.
@@ -225,6 +310,49 @@ pub fn chip_dense_capped(
         Some(max_width),
         None,
     )
+}
+
+/// Draw a dense chip that takes the keyboard focus, for a dialog: [`chip_dense`]
+/// does not, because it is made for the rows beside the prompt. A label that would
+/// make it wider than `max_width` is cut with an ellipsis, and the pointer then
+/// shows the whole.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `kind` - assist, filter or status, with its state.
+/// * `label` - the chip's text, also its accessible name.
+/// * `max_width` - the widest the chip may be, in points.
+///
+/// # Returns
+///
+/// The chip's response; a filter chip's caller flips its state on a click.
+pub fn focusable_chip_dense(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: ChipKind,
+    label: &str,
+    max_width: f32,
+) -> Response {
+    let cut = chip_dense_width(ui, kind, None, label) > max_width;
+    let response = draw(
+        ui,
+        palette,
+        kind,
+        None,
+        label,
+        DENSE_HEIGHT,
+        DENSE_PADDING,
+        Sense::click(),
+        Some(max_width),
+        None,
+    );
+    if cut {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 /// The parts a chip's width is made of, beside its label.

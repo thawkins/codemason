@@ -1,7 +1,8 @@
-//! The research viewer's Sources and Ask tabs (gap G4).
+//! The research viewer's tabs, and its Sources and Ask tabs (gap G4).
 //!
-//! The viewer ([`super::research_view`]) draws three primary tabs over its
-//! body: **Report** (the report itself), **Sources** and **Ask**.
+//! The viewer ([`super::research_view`]) draws primary tabs over its body:
+//! **Report** (the report itself), **Sources**, **Ask** and **Table**. A comparison
+//! has **Comparison** before them, and a tracker **Updates** ([`viewer_tabs`]).
 //!
 //! - **Sources** lists the item's captured web sources by the `[#N]` the
 //!   report cites them with, its title and host, and whether the report cites
@@ -23,8 +24,10 @@
 //! `egui`, and this crate's Material components.
 
 use codemason_app_core::app::research_ask::{AskTurn, ResearchAskState, WebSourceMeta};
+use codemason_app_core::app::research_documents::Edition;
+use codemason_app_core::app::research_menu::ResearchKind;
 
-use crate::material::button::{ButtonKind, button};
+use crate::material::button::{ButtonKind, button, focusable_small_button};
 use crate::material::card::{BubbleRole, chat_bubble};
 use crate::material::chip::{ChipKind, chip_dense};
 use crate::material::feedback::{error_banner, linear_progress};
@@ -33,17 +36,58 @@ use crate::material::text_field::outlined_text_area;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
-/// The tabs, left to right.
-pub const TAB_LABELS: [&str; 4] = ["Report", "Sources", "Ask", "Table"];
+/// A tab of the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewerTab {
+    /// The ranking and the grid of a comparison.
+    Comparison,
+    /// The newsletters of a tracker.
+    Updates,
+    /// The report itself.
+    #[default]
+    Report,
+    /// The item's captured sources.
+    Sources,
+    /// The item's questions.
+    Ask,
+    /// The item's extraction table (gap G7).
+    Table,
+}
 
-/// The index of the Sources tab.
-pub const SOURCES_TAB: usize = 1;
+impl ViewerTab {
+    /// The tab's label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Comparison => "Comparison",
+            Self::Updates => "Updates",
+            Self::Report => "Report",
+            Self::Sources => "Sources",
+            Self::Ask => "Ask",
+            Self::Table => "Table",
+        }
+    }
+}
 
-/// The index of the Ask tab.
-pub const ASK_TAB: usize = 2;
+/// The tabs of an item of type `kind`, left to right. The first one opens first.
+#[must_use]
+pub const fn viewer_tabs(kind: ResearchKind) -> &'static [ViewerTab] {
+    use ViewerTab::{Ask, Comparison, Report, Sources, Table, Updates};
+    match kind {
+        ResearchKind::Report => &[Report, Sources, Ask, Table],
+        ResearchKind::Compare => &[Comparison, Report, Sources, Ask, Table],
+        ResearchKind::Track => &[Updates, Report, Sources, Ask, Table],
+    }
+}
 
-/// The Table tab's index (gap G7).
-pub const TABLE_TAB: usize = 3;
+/// The labels of [`viewer_tabs`].
+#[must_use]
+pub fn tab_labels(kind: ResearchKind) -> Vec<&'static str> {
+    viewer_tabs(kind).iter().map(|tab| tab.label()).collect()
+}
+
+/// The button of another tab that leads to the Report tab.
+pub const SHOW_REPORT: &str = "Show the report";
 
 /// The composer's label.
 pub const ASK_FIELD_LABEL: &str = "Ask about this report";
@@ -82,6 +126,18 @@ pub enum TabAction {
     SuggestColumns,
     /// Write the table as a CSV under the item's `export/` folder (gap G7).
     ExportCsv,
+    /// Open the newsletter of this edition.
+    OpenEdition(Edition),
+    /// Open what this link of a document leads to.
+    OpenLink(String),
+    /// Go to the Report tab.
+    ShowReport,
+}
+
+/// Draw the button that leads to the Report tab.
+pub(super) fn show_report_button(ui: &mut egui::Ui, palette: &Palette) -> Option<TabAction> {
+    let pressed = focusable_small_button(ui, palette, SHOW_REPORT, None).clicked();
+    pressed.then_some(TabAction::ShowReport)
 }
 
 /// The host of `url`, or the URL itself when it has none.

@@ -102,6 +102,86 @@ fn reorder_breaks_cycles_without_dropping_findings() {
     );
 }
 
+/// The sections around the findings follow a new order too.
+#[test]
+fn parse_analysis_response_renumbers_every_section() {
+    let text = "## Executive Summary\n\nFinding 1 rests on Finding 2.\n\n## Findings\n\n\
+                1. The child builds on Finding 2.\n2. The root.\n\n\
+                ## Top 10 Implications\n\n1. Act on Finding 2.\n\n\
+                ## In-Project Cross-References\n\n* `src/lib.rs` - backs Finding 1\n\n\
+                ## Open Questions\n\n* Is Finding 1 right?\n";
+    let result = parse_analysis_response(text);
+    assert_eq!(
+        result.findings,
+        ["The root.", "The child builds on Finding 1."]
+    );
+    assert_eq!(result.summary, "Finding 2 rests on Finding 1.");
+    assert_eq!(result.top_implications, ["Act on Finding 1."]);
+    assert_eq!(result.cross_references[0].relevance, "backs Finding 2");
+    assert_eq!(result.open_questions, ["Is Finding 2 right?"]);
+}
+
+/// What orders the findings reads the same references as what rewrites them.
+#[test]
+fn reorder_reads_a_count_as_no_dependency_and_every_reference_as_one() {
+    let ordered = |first: &str| {
+        let findings = [first, "Two.", "Three."].map(String::from);
+        reorder_findings_by_dependency(&findings)
+    };
+    for count in [
+        "Finding 3 suppliers took a year.",
+        "It took a year: finding 3 suppliers was hard.",
+        "Finding 3.5 million homes is hard.",
+    ] {
+        assert_eq!(ordered(count), [count, "Two.", "Three."]);
+    }
+    assert_eq!(
+        ordered("Finding 3 directly contradicts this."),
+        ["Two.", "Three.", "Finding 2 directly contradicts this."]
+    );
+    assert_eq!(
+        ordered("It builds on Findings 2 and 3."),
+        ["Two.", "Three.", "It builds on Findings 1 and 2."]
+    );
+}
+
+/// The other sections, and what an audit says, follow the cap.
+#[test]
+fn cap_findings_renumbers_every_section() {
+    let mut analysis = AnalysisResult {
+        summary: "Finding 1 leads, unlike Finding 3.".into(),
+        findings: vec!["1. One.".into(), "2. Two.".into(), "3. Three.".into()],
+        top_implications: vec!["Act on Finding 3 (loans).".into()],
+        cross_references: vec![CrossReference {
+            path: "src/lib.rs".into(),
+            relevance: "backs Finding 2 (Finding 3)".into(),
+        }],
+        open_questions: vec!["Is Finding 2 right?".into()],
+    };
+    let numbers = cap_findings(&mut analysis, 2, &[]);
+    assert_eq!(analysis.findings, ["1. One.", "2. Two."]);
+    assert_eq!(
+        analysis.summary,
+        "Finding 1 leads, unlike an omitted finding."
+    );
+    assert_eq!(analysis.top_implications, ["Act on loans."]);
+    assert_eq!(analysis.cross_references[0].relevance, "backs Finding 2");
+    assert_eq!(analysis.open_questions, ["Is Finding 2 right?"]);
+
+    let mut issues = [
+        "Finding 2 does not cite any source".to_string(),
+        "Finding 3 does not cite any source".to_string(),
+    ];
+    numbers.apply_to_texts(&mut issues);
+    assert_eq!(
+        issues,
+        [
+            "Finding 2 does not cite any source",
+            "An omitted finding does not cite any source"
+        ]
+    );
+}
+
 #[test]
 fn reorder_is_noop_for_empty_or_single_finding() {
     assert_eq!(

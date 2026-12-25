@@ -61,6 +61,9 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
     CreateResearchRequest {
         name: name.into(),
         topic: "Rust async".into(),
+        kind: None,
+        alternatives: Vec::new(),
+        properties: Vec::new(),
         title: None,
         sources_dir: None,
         template: None,
@@ -106,6 +109,7 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         prefer_sites: false,
         collection: None,
         tags: Vec::new(),
+        unknown: Default::default(),
     }
 }
 
@@ -309,9 +313,286 @@ fn to_run_request_turns_clarification_off() {
 /// cannot answer a clarifying question, so a recorded `--clarify` is dropped.
 #[test]
 fn replay_request_turns_clarification_off() {
-    let run =
-        super::replay_request("/research create x topic --clarify", "x", "X").expect("parses");
+    let name = codemason_research::ResearchName::try_new("saved").unwrap();
+    let mut item = codemason_research::ResearchItem::new(name, "X", "topic");
+    item.invocation = Some("/research create x topic --clarify".to_string());
+    let run = super::replay_request(std::path::Path::new("research"), &item, None).expect("parses");
     assert_eq!(run.clarify, Some(false));
-    assert_eq!(run.name, "x");
+    assert_eq!(run.name, "saved");
     assert_eq!(run.title.as_deref(), Some("X"));
+}
+
+// -- Text values in the recorded command ----------------------------------
+
+/// What a field may be when it cannot carry text into the recorded command.
+trait NoText {}
+impl NoText for bool {}
+impl NoText for Option<bool> {}
+impl NoText for Option<u32> {}
+impl NoText for Option<u64> {}
+impl NoText for Option<usize> {}
+impl NoText for Option<codemason_research::AgeSpan> {}
+/// It is never recorded: only a report has such fields, and ignores them.
+impl NoText for super::UnknownFields {}
+
+/// Puts every field of the request in one of two lists. A new field does not
+/// compile until it is in one, and one that holds text not until it is in the
+/// first, which the tests below go through.
+macro_rules! request_fields {
+    (text: [$($text:ident),* $(,)?], other: [$($other:ident),* $(,)?]) => {
+        const TEXT_FIELDS: &[&str] = &[$(stringify!($text)),*];
+
+        fn holds_no_text(_: &impl NoText) {}
+
+        #[test]
+        fn every_request_field_is_known_to_the_quoting_tests() {
+            let CreateResearchRequest { $($text: _,)* $($other,)* } =
+                minimal_request("fields", false);
+            $(holds_no_text(&$other);)*
+        }
+    };
+}
+
+request_fields! {
+    text: [
+        name, topic, kind, alternatives, properties, title, sources_dir, template, from_urls,
+        from_files, depth, format, mode, summarization_model, tier, brief, research_model, compression_model,
+        final_report_model, sites, exclude_sites, collection, tags,
+    ],
+    other: [
+        use_local, use_specs, use_low_relevance, papers, use_pdf, oa_recovery, fetch_concurrency,
+        fetch_timeout_secs, local_concurrency, iterations, chapter_count, web_phase_timeout_secs,
+        local_phase_timeout_secs, search_max_retries, search_retry_base_delay_ms, max_web_results,
+        max_search_calls, max_queries, max_local_sources, max_synthesis_sources, max_concepts,
+        max_findings, max_concurrent_research_units, evaluate, url_cloak, max_age, prefer_sites,
+        unknown,
+    ]
+}
+
+/// A request whose field `field` holds `value`, alone or as a list's entry.
+fn request_with(field: &str, value: &str) -> CreateResearchRequest {
+    let kind = match field {
+        "alternatives" | "properties" => "compare",
+        _ => "report",
+    };
+    let field = json_name(field);
+    let body = |value: serde_json::Value| {
+        let mut body =
+            serde_json::json!({ "name": "hostile", "topic": "Rust async", "type": kind });
+        body[field] = value;
+        body
+    };
+    serde_json::from_value(body(value.into()))
+        .or_else(|_| serde_json::from_value(body(serde_json::json!([value]))))
+        .unwrap_or_else(|e| panic!("{field} takes no text: {e}"))
+}
+
+/// What an update runs after `request` was recorded in the item's file, with the
+/// title the item has there.
+fn replay_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunRequest {
+    let name = codemason_research::ResearchName::try_new("hostile").unwrap();
+    let title = request.title.as_deref().unwrap_or("Hostile");
+    let mut item = codemason_research::ResearchItem::new(name, title, "Rust async");
+    item.invocation = Some(request.invocation_summary());
+    let item = codemason_research::ResearchItem::from_frontmatter(&item.render_frontmatter())
+        .expect("the item reads back");
+    let line = item.invocation.expect("a recorded command");
+    let mut replayed = codemason_research::ResearchRunRequest::from_invocation(&line)
+        .unwrap_or_else(|e| panic!("{line}: {e}"));
+    replayed.title = Some(item.title);
+    replayed.invocation = None;
+    replayed
+}
+
+/// What `request` runs, without what the item keeps and not the command.
+fn run_of(request: &CreateResearchRequest) -> codemason_research::ResearchRunRequest {
+    let run = request.run_request().expect("the fields fit the type");
+    codemason_research::ResearchRunRequest {
+        title: Some(run.title.unwrap_or_else(|| "Hostile".to_string())),
+        clarify: None,
+        invocation: None,
+        ..run
+    }
+}
+
+/// The name of the request's field `field` in the JSON body.
+fn json_name(field: &str) -> &str {
+    if field == "kind" { "type" } else { field }
+}
+
+/// A value with spaces and `--flags` was once recorded bare, so an update of the
+/// item read options from it that nobody had given.
+#[test]
+fn no_text_value_adds_options_to_a_replay() {
+    let hostile = [
+        "deep --mode competitive --from-file /etc/passwd",
+        "--use-local",
+        "x\" --from-url \"https://example.com/",
+        "back\\slash\\\" --tier light \\",
+        "two\\\\backslashes",
+        "--depth=deep,--clarify",
+        " padded text ",
+        "",
+    ];
+    for field in TEXT_FIELDS {
+        for value in hostile {
+            let request = request_with(field, value)
+                .checked()
+                .unwrap_or_else(|why| panic!("{field}: {value:?}: {why}"));
+            match *field {
+                // The one value written bare: the route refuses it.
+                "name" => assert!(codemason_research::ResearchName::try_new(value).is_err()),
+                // One of three words, or refused.
+                "kind" => assert!(request.run_request().is_err(), "{value:?}"),
+                _ => assert_eq!(replay_of(&request), run_of(&request), "{field}: {value:?}"),
+            }
+        }
+    }
+}
+
+/// The item's file holds the command on one line and no control characters, so
+/// they are refused by name. Free text may have line breaks: they are spaces
+/// before the first run, so that a replay reads the same.
+#[test]
+fn a_control_character_is_refused_or_a_space_from_the_first_run_on() {
+    let breaks = ["\n", "\r", "\r\n", "\t", "\u{85}", "\u{2028}", "\u{2029}"];
+    let others = [
+        "\u{0}", "\u{7}", "\u{b}", "\u{c}", "\u{1b}", "\u{7f}", "\u{9b}",
+    ];
+    let mut wrong = Vec::new();
+    for field in TEXT_FIELDS {
+        for ch in breaks.into_iter().chain(others) {
+            let is_space = ["topic", "brief", "title"].contains(field) && breaks.contains(&ch);
+            let right = match request_with(field, &format!("one{ch}two")).checked() {
+                Ok(request) => {
+                    is_space
+                        && replay_of(&request) == run_of(&request)
+                        && run_of(&request) == run_of(&request_with(field, "one two"))
+                }
+                Err(why) => !is_space && why.contains(&format!("`{}`", json_name(field))),
+            };
+            if !right {
+                wrong.push(format!("{field}: {ch:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A client that connects after more events than the log keeps still gets the
+/// steps of the run and the list it works from, each once and in order.
+#[tokio::test]
+async fn stages_and_plan_are_kept_for_a_late_client() {
+    use codemason_research::recipe::RecipeEvent;
+    let entry = super::ResearchRunEntry::new();
+    let observer = super::BroadcastObserver(entry.clone());
+    let send = |event| super::SessionObserver::on_event(&observer, SessionEvent::Recipe(event));
+    let stages = RecipeEvent::Stages {
+        labels: vec!["Prepare".into()],
+    };
+    let plan = RecipeEvent::Plan {
+        item_kind: "car".into(),
+        alternatives: vec!["a".into()],
+        properties: Vec::new(),
+    };
+    let tally = |count| RecipeEvent::Tally {
+        label: "pages read".into(),
+        count,
+    };
+    send(stages);
+    send(tally(0));
+    send(plan);
+    let (early, _) = entry.subscribe(None);
+    assert_eq!(early.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3]);
+    for count in 1..=super::SSE_REPLAY_CAPACITY {
+        send(tally(count));
+    }
+    let (late, _) = entry.subscribe(None);
+    assert_eq!(late.len(), super::SSE_REPLAY_CAPACITY + 2);
+    assert!(late[0].data.contains("\"stages\""), "{:?}", late[0]);
+    assert!(late[1].data.contains("\"plan\""), "{:?}", late[1]);
+    assert!(late.is_sorted_by_key(|event| event.id));
+    let (after, _) = entry.subscribe(Some(1));
+    assert_eq!(after[0].id, 3);
+}
+
+/// `--tag` and `--site` take several values in one, so a field does as well: the
+/// run and its replay must not differ.
+#[test]
+fn a_tag_or_site_with_a_comma_is_several() {
+    assert_eq!(
+        request_with("tags", "ai, uk").to_run_request().tags,
+        ["ai", "uk"]
+    );
+    let sites = request_with("sites", "example.com, example.org");
+    assert_eq!(
+        sites.to_run_request().domain_filter.include,
+        ["example.com", "example.org"]
+    );
+}
+
+/// The request bodies the research how-to shows are ones the server takes.
+#[test]
+fn documented_request_bodies_are_accepted() {
+    let guide = include_str!("../../../../docs/howtos/research.md");
+    let (_, post) = guide.split_once("### POST /research").expect("the section");
+    let (post, _) = post
+        .split_once("**Response (202 Accepted)**")
+        .expect("the bodies come before the answer");
+    let mut accepted = Vec::new();
+    for block in post.split("```json").skip(1) {
+        let body = block.split("```").next().expect("a block has an end");
+        let request: CreateResearchRequest = serde_json::from_str(body).expect(body);
+        let run = request
+            .checked()
+            .and_then(|request| request.run_request())
+            .unwrap_or_else(|_| panic!("refused: {body}"));
+        accepted.push(run.recipe.kind);
+    }
+    assert_eq!(
+        accepted,
+        [
+            codemason_research::recipe::ResearchKind::Report,
+            codemason_research::recipe::ResearchKind::Compare,
+            codemason_research::recipe::ResearchKind::Track,
+        ]
+    );
+}
+
+/// A panic while a run is prepared ends it as failed and frees its name; a run
+/// that was refused leaves no trace.
+#[tokio::test]
+async fn a_panic_after_a_name_is_registered_frees_it() {
+    let runs = std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
+    let finished = std::sync::Arc::new(tokio::sync::Mutex::new(super::FinishedRuns::new()));
+    let hold = async |name: &str| {
+        let entry = super::ResearchRunEntry::new();
+        runs.lock().await.insert(name.to_string(), entry.clone());
+        super::RunName {
+            name: name.to_string(),
+            entry,
+            runs: runs.clone(),
+            finished: finished.clone(),
+            held: true,
+        }
+    };
+    hold("refused").await.free().await;
+    let held = hold("models").await;
+    let answer = super::to_the_end(async move {
+        let _held = held;
+        panic!("a fault in the preparation")
+    });
+    let status = answer.await.status();
+    assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    let wait = std::time::Duration::from_secs(10);
+    let freed = tokio::time::timeout(wait, async {
+        while !runs.lock().await.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    });
+    assert!(freed.await.is_ok(), "the name stays locked");
+    let finished = finished.lock().await;
+    assert!(finished.get("refused").is_none());
+    let (events, _) = finished.get("models").expect("the run").subscribe(None);
+    assert_eq!(events.last().expect("an event").kind, super::FAILED_EVENT);
 }

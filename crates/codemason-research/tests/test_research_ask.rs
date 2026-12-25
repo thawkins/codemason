@@ -259,3 +259,114 @@ fn test_research_ask_passages_use_the_report_numbers() {
         "{by_url:?}"
     );
 }
+
+/// A saved report has its URLs made into links, and a local file before the
+/// web page moves its number away from that of `web-01.md`.
+#[test]
+fn test_web_sources_take_the_numbers_of_a_report_with_linked_urls() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let name = ResearchName::try_new("numbered").expect("name");
+    let item = dir.path().join("numbered");
+    std::fs::create_dir_all(item.join("sources")).expect("dirs");
+    std::fs::write(
+        item.join("sources/web-01.md"),
+        "- URL: https://a.com/x\n- Title: X\n",
+    )
+    .expect("source");
+    let report = "## Topic\n\nabout the ## References Index\n\n## References Index\n\n\
+        | # | Type | Media | Language | Path/URL | Title |\n\
+        |---|------|-------|----------|----------|-------|\n\
+        | 1 | local | - | - | notes.md | Notes |\n\
+        | 2 | web | page | - | [https://a.com/x](https://a.com/x) | X |\n";
+    std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    let sources =
+        codemason_research::cluster::load_cited_web_sources(dir.path(), &name).expect("sources");
+    assert_eq!(sources[0].index, 2);
+}
+
+/// Write `web-NN.md` for each URL and a report with the `rows` of its index,
+/// and give the number each file then has, in the order of the files.
+fn numbers_with(urls: &[&str], rows: &str) -> Vec<usize> {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let name = ResearchName::try_new("numbered").expect("name");
+    let sources = dir.path().join("numbered/sources");
+    std::fs::create_dir_all(&sources).expect("dirs");
+    for (at, url) in urls.iter().enumerate() {
+        let file = sources.join(format!("web-{:02}.md", at + 1));
+        std::fs::write(file, format!("- URL: {url}\n- Title: T\n")).expect("source");
+    }
+    let report = format!(
+        "## Topic\n\nx\n\n## References Index\n\n\
+         | # | Type | Media | Language | Path/URL | Title |\n\
+         |---|------|-------|----------|----------|-------|\n{rows}"
+    );
+    std::fs::write(dir.path().join("numbered/RESEARCH-2026-12-01.md"), report).expect("report");
+    let mut metas =
+        codemason_research::cluster::load_cited_web_sources(dir.path(), &name).expect("sources");
+    metas.sort_by(|a, b| a.file.cmp(&b.file));
+    metas.iter().map(|meta| meta.index).collect()
+}
+
+#[test]
+fn test_no_two_web_sources_share_a_number() {
+    let linked = |n: usize, url: &str| format!("| {n} | web | page | - | [{url}]({url}) | T |\n");
+    let (a, b, x, y) = (
+        "https://a.com/",
+        "https://b.com/",
+        "https://x.com/",
+        "https://y.com/",
+    );
+    let local = |n: usize| format!("| {n} | local | - | - | notes{n}.md | Notes |\n");
+    // (what, the files' URLs in order, the rows of the index, their numbers)
+    let rows: Vec<(&str, Vec<&str>, String, Vec<usize>)> = vec![
+        (
+            "files outside the index that overlap its numbers",
+            vec![x, b, y, a],
+            linked(1, a) + &linked(2, b),
+            vec![3, 2, 4, 1],
+        ),
+        (
+            "a local file has the highest number",
+            vec![a, x],
+            linked(1, a) + &local(2) + &local(3),
+            vec![1, 4],
+        ),
+        (
+            "only local files are listed",
+            vec![x, y],
+            local(1),
+            vec![2, 3],
+        ),
+        ("one page saved twice", vec![a, a], linked(1, a), vec![1, 2]),
+        (
+            "one page saved and listed twice",
+            vec![a, a],
+            linked(1, a) + &linked(2, a),
+            vec![1, 2],
+        ),
+        (
+            // As `linkify_urls` leaves addresses it cannot take whole.
+            "addresses with odd characters",
+            vec![x, "https://a.com/p|q", "https://a.com/caf\u{e9}"],
+            "| 1 | web | page | - | [https://a.com/p](https://a.com/p)\\|q | T |\n\
+             | 2 | web | page | - | [https://a.com/caf](https://a.com/caf)\u{e9} | T |\n"
+                .to_string(),
+            vec![3, 1, 2],
+        ),
+        ("no numbers", vec![x, y], String::new(), vec![1, 2]),
+        (
+            "the row for no sources",
+            vec![x, y],
+            "| 1 | other | - | - | - | No sources captured |\n".to_string(),
+            vec![1, 2],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (what, urls, index, expected) in rows {
+        let got = numbers_with(&urls, &index);
+        if got != expected {
+            failures.push(format!("{what}: {got:?}, not {expected:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

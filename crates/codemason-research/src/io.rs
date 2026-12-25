@@ -15,6 +15,8 @@
 //! |   |-- RESEARCH-<ISO date>.md     (frontmatter + body, 8 sections)
 //! |   |-- CORPA-<ISO date>.md        (QA companion)
 //! |   |-- RESEARCH.md                (only when the dated name is not unique)
+//! |   |-- REPORT-<ISO date>.md       (copy of the report a tracker replaced on
+//! |   |                               its own day; never the current report)
 //! |   \-- sources/
 //! |       |-- web-NN.md
 //! |       |-- local-NN.md
@@ -33,7 +35,9 @@
 
 use crate::research_name::ResearchName;
 use crate::source::Source;
+use crate::support::{SiteType, type_of};
 use chrono::{DateTime, Utc};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -99,7 +103,7 @@ pub fn is_dated_corpa_file_name(name: &str) -> bool {
 }
 
 /// Whether `s` is exactly an ISO `YYYY-MM-DD` date component.
-fn is_iso_date_component(s: &str) -> bool {
+pub(crate) fn is_iso_date_component(s: &str) -> bool {
     s.len() == 10
         && s.as_bytes().iter().enumerate().all(|(i, b)| {
             if i == 4 || i == 7 {
@@ -108,6 +112,27 @@ fn is_iso_date_component(s: &str) -> bool {
                 b.is_ascii_digit()
             }
         })
+}
+
+/// The real path of the file `path`, which must be in the folder that `path`
+/// names: a symlink that leads out of it is refused. It blocks.
+///
+/// Read what this returns rather than `path`, so that the file which is read is
+/// the one that was checked.
+///
+/// # Errors
+/// When there is no such file, or it is not in the folder.
+pub fn file_in_its_folder(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let folder = path.parent().unwrap_or(path).canonicalize()?;
+    if real.is_file() && real.parent() == Some(folder.as_path()) {
+        return Ok(real);
+    }
+    let why = "it is not a file of the item's folder";
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        why,
+    ))
 }
 
 /// The undated report file name used before the dated scheme, still accepted
@@ -536,7 +561,8 @@ impl ResearchIo {
     ///   be parsed from the page's embedded metadata, and `-` otherwise.
     ///   Non-web sources have no publication date and always show `-`.
     /// - **Media** shows the classified media type for web sources (`page`,
-    ///   `pdf`, or `youtube`), and `-` for non-web sources.
+    ///   `pdf`, `youtube`, `text`, `word` or `slides`), and `-` for non-web
+    ///   sources.
     /// - **Language** shows the human language detected from each web source's
     ///   extracted text (e.g. `English`, `French`), and `-` for non-web
     ///   sources or when detection was inconclusive.
@@ -551,17 +577,36 @@ impl ResearchIo {
         captured_at: DateTime<Utc>,
         cloak_urls: bool,
     ) -> String {
+        Self::references_index_table(sources, captured_at, cloak_urls, &sanitize_inline, None)
+    }
+
+    /// [`Self::render_references_index_table`] with `text` making what a page
+    /// says of itself, its title and author, safe for a cell. With
+    /// `site_types`, a last column gives the type of each web page's site (see
+    /// [`crate::support::type_of`]).
+    pub(crate) fn references_index_table(
+        sources: &[Source],
+        captured_at: DateTime<Utc>,
+        cloak_urls: bool,
+        text: &dyn Fn(&str) -> String,
+        site_types: Option<&BTreeMap<String, SiteType>>,
+    ) -> String {
+        let (head, rule, none) = if site_types.is_some() {
+            (" Site type |", "-----------|", " - |")
+        } else {
+            ("", "", "")
+        };
         if sources.is_empty() {
             return format!(
-                "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |\n\
-                            |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|\n\
-                            | 1 | other | - | - | - | No sources captured | - | - | (no gathering run) | - | - | {} |\n",
+                "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |{head}\n\
+                            |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|{rule}\n\
+                            | 1 | other | - | - | - | No sources captured | - | - | (no gathering run) | - | - | {} |{none}\n",
                 captured_at.to_rfc3339()
             );
         }
-        let mut out = String::from(
-            "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |\n\
-             |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|\n",
+        let mut out = format!(
+            "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |{head}\n\
+             |---|------|-------|----------|----------|-------|--------|-----------|-----------|-------------|--------|----------|{rule}\n",
         );
         for (idx, source) in sources.iter().enumerate() {
             let n = idx + 1;
@@ -576,9 +621,9 @@ impl ResearchIo {
             } else {
                 sanitize_inline(source.path_or_url())
             };
-            let title = sanitize_inline(source.title());
+            let title = text(source.title());
             let author = match source.author() {
-                Some(a) if !a.is_empty() => format!("[{}]", sanitize_inline(a)),
+                Some(a) if !a.is_empty() => format!("[{}]", text(a)),
                 _ => "-".to_string(),
             };
             let published = source
@@ -603,10 +648,22 @@ impl ResearchIo {
                 _ => ("-".to_string(), "-".to_string()),
             };
             let captured = source.captured_at().to_rfc3339();
+            let site_type = match (site_types, source) {
+                (None, _) => String::new(),
+                (Some(types), Source::Web { url, .. }) => {
+                    format!(
+                        " {} |",
+                        type_of(types, &crate::recipe::evidence::site_of(url)).label()
+                    )
+                }
+                (Some(_), Source::Local { .. } | Source::Spec { .. } | Source::Other { .. }) => {
+                    " - |".to_string()
+                }
+            };
             let _ = writeln!(
                 // INTENTIONAL: write to a String buffer is infallible
                 out,
-                "| {n} | {kind} | {media} | {language} | {path} | {title} | {author} | {published} | {relevance} | {search_tool} | {search_engine} | {captured} |"
+                "| {n} | {kind} | {media} | {language} | {path} | {title} | {author} | {published} | {relevance} | {search_tool} | {search_engine} | {captured} |{site_type}"
             );
         }
         out
@@ -705,6 +762,34 @@ pub fn cloak_url(value: &str) -> String {
         }
     }
     format!("`{cloaked}`")
+}
+
+/// The web address that [`cloak_url`] made `value` from; any other text as it is.
+pub(crate) fn uncloak_url(value: &str) -> String {
+    let inner = value.strip_prefix('`').and_then(|v| v.strip_suffix('`'));
+    match inner.and_then(|inner| inner.strip_prefix("hxxp")) {
+        Some(rest) => format!("http{}", rest.replace("[.]", ".").replace(r"\|", "|")),
+        None => value.to_string(),
+    }
+}
+
+/// `text` with each web address in it defanged as [`cloak_url`] does, from the
+/// scheme to the end of its word.
+pub(crate) fn cloak_addresses(text: &str) -> String {
+    let cloaked = |word: &str| {
+        let lower = word.to_ascii_lowercase();
+        let schemes = ["http://", "https://"];
+        let Some(start) = schemes.iter().filter_map(|s| lower.find(s)).min() else {
+            return word.to_string();
+        };
+        let mut address = word[start..].replace('.', "[.]");
+        // An address can hold another one.
+        while let Some(at) = address.to_ascii_lowercase().find("http") {
+            address.replace_range(at..at + 4, "hxxp");
+        }
+        format!("{}{address}", &word[..start])
+    };
+    text.split(' ').map(cloaked).collect::<Vec<_>>().join(" ")
 }
 
 /// Case-insensitively strip `scheme` from the front of `url`, returning the

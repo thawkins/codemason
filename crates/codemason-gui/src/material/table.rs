@@ -16,8 +16,9 @@
 //! the caller scrolls it sideways.
 //!
 //! [`table_header`] draws the heading row, [`table_rows`] the rows in a
-//! vertical scroll area that lays out only those in view, and [`table_row`]
-//! one row (for a caller that scrolls the rows itself).
+//! vertical scroll area that lays out only those in view and one on either side,
+//! and [`table_row`] one row (for a caller that scrolls the rows itself).
+//! [`follow_focus`] scrolls to a row's control when the keyboard moves to it.
 //!
 //! Dependencies: `egui`, and this crate's palette, icons and metrics.
 
@@ -311,8 +312,26 @@ pub fn rows_laid_out() -> usize {
     ROWS_LAID_OUT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Scroll to `control`, which is in the cell drawn by `ui`, when the keyboard
+/// moves to it: egui does not do that itself. With the rows of [`table_rows`], Tab
+/// and Shift+Tab then go through all of them.
+///
+/// # Arguments
+///
+/// * `ui` - the cell's ui.
+/// * `control` - the control's response.
+pub fn follow_focus(ui: &egui::Ui, control: &Response) {
+    if control.gained_focus() {
+        // The whole height of the row, and at once: the next press of Tab must find
+        // the next row laid out.
+        let rect = Rect::from_x_y_ranges(control.rect.x_range(), ui.max_rect().y_range());
+        ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+    }
+}
+
 /// Draw `count` rows in a vertical scroll area at most `max_height` points
-/// tall, laying out only the rows in view.
+/// tall, laying out only the rows in view and one above and below them, which the
+/// keyboard can go to ([`follow_focus`]).
 ///
 /// # Arguments
 ///
@@ -335,11 +354,23 @@ pub fn table_rows(
         egui::ScrollArea::vertical()
             .id_salt(id_salt)
             .max_height(max_height)
-            .show_rows(ui, ROW_HEIGHT, count, |ui, range| {
-                for index in range {
-                    ROWS_LAID_OUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    row(ui, index);
-                }
+            .show_viewport(ui, |ui, viewport| {
+                ui.set_height(ROW_HEIGHT * count as f32);
+                // `show_rows` lays none out above the view, so Shift+Tab would stop.
+                let end = ((viewport.max.y / ROW_HEIGHT).ceil() as usize + 1).min(count);
+                let in_view = (viewport.height() / ROW_HEIGHT).ceil() as usize + 1;
+                let start = (viewport.min.y / ROW_HEIGHT).floor() as usize;
+                let start = start.min(end.saturating_sub(in_view)).saturating_sub(1);
+                let mut rect = ui.max_rect();
+                rect.min.y = ROW_HEIGHT.mul_add(start as f32, rect.min.y);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    // A row keeps its ids, and so the focus, while the rows scroll.
+                    ui.skip_ahead_auto_ids(start);
+                    for index in start..end {
+                        ROWS_LAID_OUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        ui.push_id(index, |ui| row(ui, index));
+                    }
+                });
             });
     });
 }

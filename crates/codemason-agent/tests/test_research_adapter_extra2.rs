@@ -465,3 +465,102 @@ async fn decomposer_receives_env_only_provider_key() {
         "the decomposer must use the env-first resolver, not storage alone"
     );
 }
+
+// -- The recipe model ---------------------------------------------------------
+
+/// Provider whose client answers `["ok"]` and records each request's
+/// `max_tokens`.
+struct TokenLimitProvider {
+    limits: Arc<Mutex<Vec<Option<u32>>>>,
+}
+
+#[async_trait]
+impl Provider for TokenLimitProvider {
+    fn id(&self) -> &'static str {
+        "anthropic"
+    }
+    fn name(&self) -> &'static str {
+        "Token limit"
+    }
+    fn default_models(&self) -> Vec<ModelInfo> {
+        Vec::new()
+    }
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, Value>,
+    ) -> anyhow::Result<Box<dyn codemason_agent::llm::LlmClient>> {
+        Ok(Box::new(TokenLimitClient {
+            limits: self.limits.clone(),
+        }))
+    }
+}
+
+struct TokenLimitClient {
+    limits: Arc<Mutex<Vec<Option<u32>>>>,
+}
+
+#[async_trait]
+impl codemason_agent::llm::LlmClient for TokenLimitClient {
+    async fn chat(
+        &self,
+        request: codemason_agent::llm::ChatRequest,
+    ) -> anyhow::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = codemason_agent::llm::StreamEvent> + Send>>,
+    > {
+        self.limits.lock().unwrap().push(request.max_tokens);
+        Ok(Box::pin(futures::stream::iter([
+            codemason_agent::llm::StreamEvent::TextDelta {
+                text: r#"["ok"]"#.to_string(),
+            },
+        ])))
+    }
+}
+
+/// A session built with a model gives its recipes that model, with room for a
+/// page of items; one built without a model says so.
+#[tokio::test]
+async fn test_research_session_recipe_model_allows_long_replies() {
+    let limits = Arc::new(Mutex::new(Vec::new()));
+    let mut providers = ProviderRegistry::new();
+    providers.register(Box::new(TokenLimitProvider {
+        limits: limits.clone(),
+    }));
+    let storage = Arc::new(codemason_agent::storage::Storage::open_in_memory().expect("storage"));
+    storage
+        .set_provider_auth("anthropic", "test-key")
+        .expect("set key");
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let session = build_research_session(
+        &registry_of(Vec::new()),
+        ResearchManager::new("research"),
+        "test-session".into(),
+        tmp.path().to_path_buf(),
+        Arc::new(EventBus::new(16)),
+        Some(storage),
+        None,
+        Some(Arc::new(providers)),
+        Some(ModelRef {
+            provider_id: "anthropic".to_string(),
+            model_id: "claude-test".to_string(),
+        }),
+        None,
+        codemason_research::DEFAULT_MAX_QUERIES,
+    );
+    let model = session
+        .recipe_model(Arc::new(codemason_research::NoopObserver))
+        .expect("the selected model");
+    let reply: Vec<String> = model.ask_json("testing", "s", "p").await.expect("reply");
+    assert_eq!(reply, ["ok"]);
+    assert_eq!(*limits.lock().unwrap(), [Some(8_192)]);
+
+    let without = session_for(registry_of(Vec::new()), tmp.path().to_path_buf());
+    assert!(matches!(
+        without.recipe_model(Arc::new(codemason_research::NoopObserver)),
+        Err(codemason_research::RecipeError::NoModel)
+    ));
+}
