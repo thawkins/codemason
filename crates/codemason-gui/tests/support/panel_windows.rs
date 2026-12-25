@@ -42,6 +42,9 @@ pub const CTRL: Modifiers = Modifiers {
     ..Modifiers::NONE
 };
 
+/// The seconds from one frame of the harness to the next.
+const STEP: f64 = 0.25;
+
 /// A running window over a project folder of its own.
 pub struct Rig {
     runtime: tokio::runtime::Runtime,
@@ -123,7 +126,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
         );
     let windows = FakeWindows::install(&harness.ctx);
     harness.run_steps(5);
-    windows.draw_waiting(&harness.ctx);
+    windows.draw_waiting(&harness.ctx, STEP);
     Rig {
         runtime,
         harness,
@@ -157,7 +160,7 @@ impl Rig {
     pub fn steps(&mut self, count: usize) {
         for _ in 0..count {
             self.harness.step();
-            self.windows.draw_waiting(&self.harness.ctx);
+            self.windows.draw_waiting(&self.harness.ctx, STEP);
             for (pane, _) in PANES {
                 let is_open = self.windows.open().contains(&viewport_id(pane));
                 let is_drawn_in_dock = self.find_tab(pane).is_some();
@@ -172,7 +175,7 @@ impl Rig {
         let shell = self.harness.state().shell();
         for _ in 0..4 {
             self.windows
-                .step_without_main(&self.harness.ctx, 0.25, |ctx| shell.borrow_mut().logic(ctx));
+                .step_without_main(&self.harness.ctx, STEP, |ctx| shell.borrow_mut().logic(ctx));
         }
     }
 

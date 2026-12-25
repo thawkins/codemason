@@ -23,7 +23,14 @@ thread_local! {
 
 /// The shell with its panel windows: what eframe runs.
 #[derive(Debug)]
-pub struct SharedShell(Rc<RefCell<Shell>>);
+pub struct SharedShell {
+    shell: Rc<RefCell<Shell>>,
+    /// How many events eframe keeps for the next frame of the main window, because
+    /// the desktop does not draw it.
+    kept: usize,
+    /// Those that eframe has given to a panel window instead.
+    misled: Vec<egui::Event>,
+}
 
 impl SharedShell {
     /// Share `shell` with the panel windows of this thread.
@@ -39,7 +46,11 @@ impl SharedShell {
     pub fn new(shell: Shell) -> Self {
         let shell = Rc::new(RefCell::new(shell));
         SHOWN.set(Rc::downgrade(&shell));
-        Self(shell)
+        Self {
+            shell,
+            kept: 0,
+            misled: Vec::new(),
+        }
     }
 
     /// The shell itself, for tests between two frames.
@@ -50,7 +61,7 @@ impl SharedShell {
     #[doc(hidden)]
     #[must_use]
     pub fn shell(&self) -> &RefCell<Shell> {
-        &self.0
+        &self.shell
     }
 
     /// Run one whole frame of the main window, as [`Shell::update`], and open the
@@ -61,13 +72,13 @@ impl SharedShell {
     /// * `ui` - the root ui of the main window.
     #[doc(hidden)]
     pub fn update(&self, ui: &mut egui::Ui) {
-        with(&self.0, |shell| shell.update(ui));
+        with(&self.shell, |shell| shell.update(ui));
         self.open_windows(ui.ctx());
     }
 
     /// Tell egui which panel windows there are. It closes the others.
     fn open_windows(&self, ctx: &egui::Context) {
-        let windows = with(&self.0, Shell::panel_windows).unwrap_or_default();
+        let windows = with(&self.shell, Shell::panel_windows).unwrap_or_default();
         // The shell is free again: a backend with only one window calls back now.
         for (pane, builder) in windows {
             ctx.show_viewport_deferred(viewport_id(pane), builder, move |ui, _| {
@@ -98,22 +109,31 @@ fn draw_window(ui: &mut egui::Ui, pane: PaneId) {
 
 impl eframe::App for SharedShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        with(&self.0, |shell| eframe::App::logic(shell, ctx, frame));
+        with(&self.shell, |shell| eframe::App::logic(shell, ctx, frame));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        with(&self.0, |shell| eframe::App::ui(shell, ui, frame));
+        self.kept = 0;
+        with(&self.shell, |shell| eframe::App::ui(shell, ui, frame));
         self.open_windows(ui.ctx());
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        // The native menu is the main window's.
         if raw_input.viewport_id == egui::ViewportId::ROOT {
-            with(&self.0, |shell| shell.raw_input_hook(ctx, raw_input));
+            raw_input.events.splice(0..0, self.misled.drain(..));
+            // The native menu is the main window's.
+            with(&self.shell, |shell| shell.raw_input_hook(ctx, raw_input));
+            self.kept = raw_input.events.len();
+        } else {
+            // eframe has one place for the events that no frame has seen, and puts
+            // them before those of the window that is drawn next, whichever it is.
+            // What was typed in the main window must not act in another one.
+            let kept = std::mem::take(&mut self.kept).min(raw_input.events.len());
+            self.misled.extend(raw_input.events.drain(..kept));
         }
     }
 
     fn on_exit(&mut self) {
-        with(&self.0, eframe::App::on_exit);
+        with(&self.shell, eframe::App::on_exit);
     }
 }

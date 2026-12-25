@@ -30,7 +30,12 @@ pub struct FakeWindows {
     /// Never locked while a window's ui runs, which may ask for another
     /// window.
     windows: Arc<Mutex<Windows>>,
+    waits: Waits,
 }
+
+/// In how many seconds a window has asked to be drawn. egui knows only that it has
+/// asked. Apart from the windows, because egui tells it while it is locked.
+type Waits = Arc<Mutex<OrderedViewportIdMap<f64>>>;
 
 /// The windows, and what was sent to them.
 #[derive(Default)]
@@ -63,6 +68,8 @@ struct Window {
     events: Vec<Event>,
     /// What was drawn last; `None` until it is drawn for the first time.
     drawn: Option<Drawn>,
+    /// How often it was drawn.
+    frames: usize,
 }
 
 /// What a window's last frame gave.
@@ -85,20 +92,27 @@ impl Window {
             position: None,
             events: Vec::new(),
             drawn: None,
+            frames: 0,
         }
     }
 }
 
 /// Records the commands of every pass, and forgets the windows that egui
 /// dropped because they were not shown any more.
-struct OutputRecorder(Arc<Mutex<Windows>>);
+struct OutputRecorder(Arc<Mutex<Windows>>, Waits);
 
 impl egui::plugin::Plugin for OutputRecorder {
     fn debug_name(&self) -> &'static str {
         "codemason_fake_windows"
     }
 
-    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if ctx.viewport_id() == ViewportId::ROOT {
+            // The harness draws the main window without a request.
+            let delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+            let mut waits = self.1.lock();
+            waits.insert(ViewportId::ROOT, delay.as_secs_f64());
+        }
         let mut windows = self.0.lock();
         // A window's own commands come with its pass, those sent to it from
         // the main window with the main window's pass.
@@ -135,18 +149,45 @@ impl FakeWindows {
             ctx.with_plugin::<OutputRecorder, _>(|_| ()).is_none(),
             "FakeWindows is already installed on this context"
         );
-        ctx.add_plugin(OutputRecorder(windows.clone()));
+        let waits = Waits::default();
+        ctx.add_plugin(OutputRecorder(windows.clone(), waits.clone()));
+        let asked = waits.clone();
+        ctx.set_request_repaint_callback(move |request| {
+            let delay = request.delay.as_secs_f64();
+            let mut asked = asked.lock();
+            let wait = asked.entry(request.viewport_id).or_insert(delay);
+            *wait = wait.min(delay);
+        });
         ctx.set_embed_viewports(false);
         let renderer = windows.clone();
         egui::Context::set_immediate_viewport_renderer(move |ctx, viewport| {
             draw(&renderer, ctx, viewport);
         });
-        Self { windows }
+        Self { windows, waits }
     }
 
-    /// Draw the deferred windows that wait for a frame: those that have just
-    /// opened, have input or have asked for it. eframe draws no others.
-    pub fn draw_waiting(&self, ctx: &egui::Context) {
+    /// Whether window `id` has asked for a frame by now, which it gets.
+    fn take_due(&self, id: ViewportId) -> bool {
+        let mut waits = self.waits.lock();
+        let is_due = waits.get(&id).is_some_and(|wait| *wait <= 1e-6);
+        if is_due {
+            waits.remove(&id);
+        }
+        is_due
+    }
+
+    /// Draw the deferred windows that wait for a frame `seconds` after the last
+    /// call: those that have just opened, have input or have asked for it by then.
+    /// eframe draws no others.
+    pub fn draw_waiting(&self, ctx: &egui::Context, seconds: f64) {
+        for wait in self.waits.lock().values_mut() {
+            *wait -= seconds;
+        }
+        self.draw_due(ctx);
+    }
+
+    /// Draw the windows that wait for a frame now.
+    fn draw_due(&self, ctx: &egui::Context) {
         let deferred = self.windows.lock().deferred.clone();
         for (id, window) in deferred {
             let is_waiting = {
@@ -154,8 +195,9 @@ impl FakeWindows {
                 let has_input = windows.open.get(&id).is_none_or(|window| {
                     !window.events.is_empty() || !window.info.events.is_empty()
                 });
-                windows.deferred.contains_key(&id)
-                    && (has_input || ctx.has_requested_repaint_for(&id))
+                let is_open = windows.deferred.contains_key(&id);
+                let is_due = self.take_due(id);
+                is_open && (has_input || is_due)
             };
             if !is_waiting {
                 continue;
@@ -184,14 +226,17 @@ impl FakeWindows {
             let mut windows = self.windows.lock();
             windows.time = Some(windows.time.unwrap_or(main.0) + seconds);
         }
-        if ctx.has_requested_repaint_for(&ViewportId::ROOT) {
+        for wait in self.waits.lock().values_mut() {
+            *wait -= seconds;
+        }
+        if self.take_due(ViewportId::ROOT) {
             let output = ctx.run_logic(&main.1, logic);
             let mut windows = self.windows.lock();
             for (id, commands) in output.viewport_commands {
                 windows.commands.entry(id).or_default().extend(commands);
             }
         }
-        self.draw_waiting(ctx);
+        self.draw_due(ctx);
     }
 
     /// The windows that the last frame of the main window drew.
@@ -312,6 +357,12 @@ impl FakeWindows {
         })
     }
 
+    /// How often window `id` was drawn since it was opened.
+    #[track_caller]
+    pub fn frames(&self, id: ViewportId) -> usize {
+        self.with(id, |window| window.frames)
+    }
+
     /// Press the close button of window `id`: its next input has
     /// [`egui::ViewportEvent::Close`].
     #[track_caller]
@@ -382,6 +433,7 @@ fn keep(windows: &mut Windows, id: ViewportId, mut output: egui::FullOutput) {
     let update = update.expect("the harness enables AccessKit");
     let window = windows.open.get_mut(&id);
     let window = window.expect("egui keeps a viewport that is being drawn");
+    window.frames += 1;
     match &mut window.drawn {
         Some(drawn) => {
             drawn.tree.update(update);

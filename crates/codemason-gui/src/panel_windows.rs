@@ -33,10 +33,6 @@ const LEAST: Vec2 = Vec2::new(320.0, 240.0);
 /// attention instead. Not every desktop lets a program give a window the focus.
 const FOCUS_WAIT: f64 = 0.3;
 
-/// How long a closed window has to go away by itself. It does with the next frame
-/// of the main window, which may not be drawn.
-const CLOSE_WAIT: Duration = Duration::from_millis(150);
-
 /// How far a window opens from the corner of the main one, in points.
 const BESIDE: Vec2 = Vec2::new(40.0, 40.0);
 
@@ -50,9 +46,11 @@ pub struct TearOff {
 }
 
 /// One open window.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PanelWindow {
     pane: PaneId,
+    /// The title it has on the desktop; `None` until it is open.
+    title: Option<String>,
     /// Where it opens on the screen; `None` leaves that to the desktop. Never
     /// changed, because the window would move there again.
     position: Option<Pos2>,
@@ -105,7 +103,11 @@ impl PanelWindows {
                 .map(|(main, pointer)| main.min + pointer.to_vec2());
             at_pointer.or_else(|| main.outer_rect.map(|main| main.min + BESIDE))
         });
-        self.windows.push(PanelWindow { pane, position });
+        self.windows.push(PanelWindow {
+            pane,
+            title: None,
+            position,
+        });
     }
 
     /// Bring the window of `pane` to the front, if it has one.
@@ -160,9 +162,8 @@ impl PanelWindows {
     /// egui's time, which all windows share. Each has it from its last frame, so
     /// that of the main window stands still while it is not drawn.
     fn now(&self, ctx: &egui::Context) -> f64 {
-        let windows = self.windows.iter().map(|window| viewport_id(window.pane));
         std::iter::once(ViewportId::ROOT)
-            .chain(windows)
+            .chain(self.open_ids())
             .map(|window| ctx.input_for(window, |i| i.time))
             .fold(0.0, f64::max)
     }
@@ -212,25 +213,71 @@ impl PanelWindows {
     /// * `ctx` - the context that all windows share.
     #[must_use]
     pub fn has_focus(&self, ctx: &egui::Context) -> bool {
-        let mut windows = self.windows.iter();
-        windows.any(|window| is_focused(ctx, viewport_id(window.pane)))
+        self.open_ids().any(|window| is_focused(ctx, window))
     }
 
-    /// Forget the window of `pane`, if it has one. It closes with the next frame of
-    /// the main window. Until then it is drawn once more, to get out of sight.
+    /// Forget the window of `pane`. It closes with the next frame of the main window.
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - the pane.
+    pub fn remove(&mut self, pane: PaneId) {
+        self.windows.retain(|window| window.pane != pane);
+        let id = viewport_id(pane);
+        self.raised.retain(|raised| raised.window != id);
+    }
+
+    /// Note that the main window's frame opens the window of `pane`, or keeps it
+    /// open, with this title.
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - the pane.
+    /// * `title` - the title of the window.
+    pub fn note_open(&mut self, pane: PaneId, title: &str) {
+        if let Some(window) = self.windows.iter_mut().find(|window| window.pane == pane) {
+            window.title = Some(title.to_string());
+        }
+    }
+
+    /// Change the title of an open window from its own pass, because the main
+    /// window, which does it otherwise, is not drawn.
     ///
     /// # Arguments
     ///
     /// * `ctx` - the context that all windows share.
     /// * `pane` - the pane.
-    pub fn close(&mut self, ctx: &egui::Context, pane: PaneId) {
-        if !self.contains(pane) {
-            return;
+    /// * `title` - the title of the window.
+    pub fn retitle(&mut self, ctx: &egui::Context, pane: PaneId, title: &str) {
+        let mut windows = self.windows.iter_mut();
+        if let Some(window) = windows.find(|window| window.pane == pane)
+            && window.title.as_deref().is_some_and(|last| last != title)
+        {
+            window.title = Some(title.to_string());
+            let command = ViewportCommand::Title(title.to_string());
+            ctx.send_viewport_cmd_to(viewport_id(pane), command);
         }
-        self.windows.retain(|window| window.pane != pane);
-        let id = viewport_id(pane);
-        self.raised.retain(|raised| raised.window != id);
-        ctx.request_repaint_after_for(CLOSE_WAIT, id);
+    }
+
+    /// The ids of the windows that are open by now. egui knows nothing of the
+    /// others, and would open one without a pane for an id that it is asked about.
+    ///
+    /// # Returns
+    ///
+    /// The ids, in the order in which their windows were opened.
+    pub fn open_ids(&self) -> impl Iterator<Item = ViewportId> {
+        let open = self.windows.iter().filter(|window| window.title.is_some());
+        open.map(|window| viewport_id(window.pane))
+    }
+
+    /// Whether a window waits for the main one to open it.
+    ///
+    /// # Returns
+    ///
+    /// `true` until that is drawn.
+    #[must_use]
+    pub fn has_waiting(&self) -> bool {
+        self.windows.iter().any(|window| window.title.is_none())
     }
 
     /// The panes that have a window.

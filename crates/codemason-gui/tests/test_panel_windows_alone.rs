@@ -9,11 +9,14 @@ mod support;
 
 use codemason_app_core::app::LogLevel;
 use codemason_gui::dock::PaneId;
-use codemason_gui::panel_windows::{WAITING, viewport_id};
+use codemason_gui::panel_windows::{TearOff, WAITING, viewport_id};
 use codemason_gui::panels::diff::MARK_REVIEWED;
 use codemason_gui::panels::workflow_editor::STEPS_LABEL;
+use codemason_gui::{SharedShell, Shell};
 use craft_window::policy::{CaptionFamily, Captions, Frame};
-use egui::{Event, Key, Modifiers, PointerButton, ViewportCommand, ViewportId, pos2};
+use egui::{
+    Event, Key, Modifiers, PointerButton, RawInput, ViewportCommand, ViewportId, ViewportInfo, pos2,
+};
 use rig::{CTRL, Rig, rig, rig_over};
 
 /// What a window sends to call for a person when it does not get the focus.
@@ -32,6 +35,34 @@ fn rig_without_main(pane: PaneId) -> Rig {
 fn log_line(rig: &mut Rig, text: &str) {
     rig.act(|app| app.push_log(LogLevel::Info, text.to_string(), None));
     rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+}
+
+/// Nobody does anything, so the window of `pane` is not drawn either.
+#[track_caller]
+fn assert_sleeps(rig: &mut Rig, pane: PaneId) {
+    let id = viewport_id(pane);
+    // The cursor of a text field that has the keyboard may blink.
+    let ctx = rig.harness.ctx.clone();
+    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    // While something runs in the background, the App looks for it by itself.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while rig.app().has_pending_work() {
+        assert!(std::time::Instant::now() < deadline, "work never ends");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.wait_without_main();
+    }
+    for _ in 0..3 {
+        rig.wait_without_main();
+    }
+    let before = rig.windows.frames(id);
+    for _ in 0..3 {
+        rig.wait_without_main();
+    }
+    assert_eq!(
+        rig.windows.frames(id),
+        before,
+        "{pane:?} is drawn on and on"
+    );
 }
 
 #[test]
@@ -53,6 +84,7 @@ fn a_window_takes_clicks() {
     rig.windows.click(viewport_id(PaneId::Diff), MARK_REVIEWED);
     rig.wait_without_main();
     assert_eq!(rig.app().diff_pane.reviewed.len(), 1);
+    assert_sleeps(&mut rig, PaneId::Diff);
 }
 
 #[test]
@@ -90,6 +122,8 @@ fn a_window_can_be_moved() {
         commands.contains(&ViewportCommand::StartDrag),
         "{commands:?}"
     );
+    // The desktop has taken the release of the button.
+    assert_sleeps(&mut rig, PaneId::Log);
 }
 
 #[test]
@@ -116,9 +150,12 @@ fn a_closed_window_gets_out_of_sight_and_its_tab_comes_back() {
         rig.windows.commands(id);
         rig.windows.ask_to_close(id);
         rig.wait_without_main();
+        rig.wait_without_main();
         let commands = rig.windows.commands(id);
         let minimized = ViewportCommand::Minimized(true);
-        assert!(commands.contains(&minimized), "{pane:?}: {commands:?}");
+        let count = commands.iter().filter(|it| **it == minimized).count();
+        assert_eq!(count, 1, "{pane:?}: {commands:?}");
+        assert_sleeps(&mut rig, pane);
 
         rig.steps(2);
         assert_eq!(rig.windows.open(), [], "{pane:?}");
@@ -171,4 +208,112 @@ fn a_shortcut_to_a_tab_of_the_main_window_calls_for_it() {
     rig.windows.push(viewport_id(PaneId::Log), shortcut);
     rig.wait_without_main();
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+    assert_sleeps(&mut rig, PaneId::Log);
+}
+
+#[test]
+fn a_session_opened_in_a_window_calls_for_the_main_one() {
+    let mut rig = rig_without_main(PaneId::Log);
+    rig.windows.commands(ViewportId::ROOT);
+    rig.act(|app| {
+        app.session.session_id = Some("one".to_string());
+        app.switch_to_session("one").expect("it is open");
+    });
+    assert!(rig.app().is_transcript_wanted());
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_without_main();
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+}
+
+#[test]
+fn a_workflow_calls_for_its_window() {
+    let mut rig = rig();
+    rig.tear_off(PaneId::Workflow);
+    rig.tear_off(PaneId::Log);
+    rig.wait_without_main();
+    let workflow = viewport_id(PaneId::Workflow);
+    rig.windows.set_focused(workflow, false);
+    rig.wait_without_main();
+    rig.windows.commands(workflow);
+    // It comes up by itself.
+    rig.app_mut().workflow_pane.raise = true;
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_without_main();
+    let commands = rig.windows.commands(workflow);
+    assert!(commands.contains(&ATTENTION), "{commands:?}");
+}
+
+#[test]
+fn a_new_window_waits_for_the_main_one_and_calls_for_it() {
+    let mut rig = rig_without_main(PaneId::Log);
+    rig.windows.commands(ViewportId::ROOT);
+    let tear = TearOff {
+        pane: PaneId::Tasks,
+        pointer: None,
+    };
+    let ctx = rig.harness.ctx.clone();
+    rig.harness
+        .state()
+        .shell()
+        .borrow_mut()
+        .tear_off(&ctx, tear);
+    ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_without_main();
+    assert_eq!(rig.windows.open(), [viewport_id(PaneId::Log)]);
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+    rig.steps(3);
+    assert!(rig.windows.open().contains(&viewport_id(PaneId::Tasks)));
+}
+
+#[test]
+fn a_window_changes_its_title() {
+    let mut rig = rig_without_main(PaneId::Context);
+    let id = viewport_id(PaneId::Context);
+    rig.windows.commands(id);
+    let before = codemason_gui::panels::context::tab_title(&rig.app());
+    rig.app_mut().session.last_input_tokens = 50_000;
+    let after = codemason_gui::panels::context::tab_title(&rig.app());
+    assert_ne!(before, after);
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_without_main();
+    let commands = rig.windows.commands(id);
+    let titles = commands
+        .iter()
+        .filter(|it| matches!(it, ViewportCommand::Title(_)));
+    assert_eq!(titles.collect::<Vec<_>>(), [&ViewportCommand::Title(after)]);
+}
+
+#[test]
+fn input_of_the_main_window_does_not_reach_another_one() {
+    let rig = rig_without_main(PaneId::Log);
+    let ctx = rig.harness.ctx.clone();
+    let mut shared = SharedShell::new(Shell::new(support::make_app()));
+    let input = |viewport_id, keys: &[Key]| RawInput {
+        viewport_id,
+        viewports: std::iter::once((viewport_id, ViewportInfo::default())).collect(),
+        events: keys
+            .iter()
+            .map(|key| rig::press(Modifiers::NONE, *key))
+            .collect(),
+        ..RawInput::default()
+    };
+    let keys = |input: &RawInput| -> Vec<Key> {
+        let keys = input.events.iter().filter_map(|event| match event {
+            Event::Key { key, .. } => Some(*key),
+            _ => None,
+        });
+        keys.collect()
+    };
+    // No frame of the main window sees A, so eframe puts it before B.
+    let mut main = input(ViewportId::ROOT, &[Key::A]);
+    eframe::App::raw_input_hook(&mut shared, &ctx, &mut main);
+    let mut log = input(viewport_id(PaneId::Log), &[Key::A, Key::B]);
+    eframe::App::raw_input_hook(&mut shared, &ctx, &mut log);
+    assert_eq!(keys(&log), [Key::B]);
+    let mut log = input(viewport_id(PaneId::Log), &[Key::C]);
+    eframe::App::raw_input_hook(&mut shared, &ctx, &mut log);
+    assert_eq!(keys(&log), [Key::C]);
+    let mut main = input(ViewportId::ROOT, &[Key::D]);
+    eframe::App::raw_input_hook(&mut shared, &ctx, &mut main);
+    assert_eq!(keys(&main), [Key::A, Key::D]);
 }

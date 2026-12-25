@@ -2,8 +2,9 @@
 //! and how its window is drawn.
 //!
 //! Each window draws by itself, with the same App (`super::shared`), also while the
-//! main one is not drawn. What it cannot do alone it leaves to the main window:
-//! [`Shell::follow_panel_windows`] does that part, which runs even then.
+//! main one is not drawn. What it cannot do alone waits for the main window
+//! ([`Shell::follow_panel_windows`]), and calls for it if that is not drawn
+//! ([`Shell::go_on_without_main`]).
 //! What a panel shows is drawn by [`panel_body`] wherever it is.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the App, [`crate::panel_windows`]
@@ -24,7 +25,7 @@ use crate::dock_tabs;
 use crate::keys::{Focus, take_keyboard_input};
 use crate::metrics::text_size;
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::{TearOff, WAITING, forget_old_focus, viewport_id};
+use crate::panel_windows::{TearOff, WAITING, forget_old_focus};
 use crate::panels::workflow_tab::{keyboard, workflow_tab_ui};
 use crate::panels::{
     autofix, context, diff, log, memory, prompt, sessions, tasks, workflow_editor,
@@ -32,6 +33,14 @@ use crate::panels::{
 use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
 use crate::title_bar;
+
+/// A window that a person has closed, until the main window is drawn.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ClosedWindow {
+    pane: PaneId,
+    /// Whether it was minimized meanwhile.
+    is_minimized: bool,
+}
 
 impl Shell {
     /// Show a pane in a window of its own, or raise the window it has. Its tab
@@ -125,7 +134,7 @@ impl Shell {
         if !self.windows.contains(pane) {
             return;
         }
-        self.windows.close(ctx, pane);
+        self.windows.remove(pane);
         if pane == PaneId::Workflow {
             self.workflow_call = None;
             // It was typed in the window that is closed now.
@@ -227,28 +236,68 @@ impl Shell {
             }
             let title = tab_title(&mut self.app, pane, false);
             if let Some(builder) = self.windows.builder(pane, &title, &self.frame) {
+                self.windows.note_open(pane, &title);
                 windows.push((pane, builder));
             }
         }
         windows
     }
 
-    /// Do what was asked for in the windows since the last call, and let them show
-    /// what has changed. It runs also while the main window is not drawn.
+    /// Let the windows show what has changed.
+    pub(super) fn wake_panel_windows(&self, ctx: &egui::Context) {
+        for window in self.windows.open_ids() {
+            // Without a delay egui draws it twice.
+            ctx.request_repaint_after_for(Duration::from_nanos(1), window);
+        }
+    }
+
+    /// Do what was asked for in the windows since the last frame of the main one.
     pub(super) fn follow_panel_windows(&mut self, ctx: &egui::Context) {
-        for pane in std::mem::take(&mut self.closed_windows).into_iter().rev() {
-            if pane == PaneId::Diff && !self.app.diff_pane.shown {
-                self.windows.close(ctx, pane);
+        for closed in std::mem::take(&mut self.closed_windows).into_iter().rev() {
+            if closed.pane == PaneId::Diff && !self.app.diff_pane.shown {
+                self.windows.remove(closed.pane);
             } else {
-                self.bring_back(ctx, pane);
+                self.bring_back(ctx, closed.pane);
             }
         }
         for action in std::mem::take(&mut self.window_actions) {
             self.run_action(ctx, &action);
         }
-        for pane in self.windows.panes() {
-            // Without a delay egui draws it twice.
-            ctx.request_repaint_after_for(Duration::from_nanos(1), viewport_id(pane));
+    }
+
+    /// Do what can be done in the window of `pane` while the main one is not drawn,
+    /// and call for that once if something needs it.
+    fn go_on_without_main(&mut self, ctx: &egui::Context, pane: PaneId, title: &str) {
+        self.windows.retitle(ctx, pane, title);
+        let mut closed = self.closed_windows.iter_mut();
+        if let Some(closed) = closed.find(|it| it.pane == pane && !it.is_minimized) {
+            // Only a frame of the main window closes it. Wayland cannot hide a
+            // window, but it can minimize one.
+            closed.is_minimized = true;
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
+        for action in std::mem::take(&mut self.window_actions) {
+            let is_done = self.sources.as_ref().is_some_and(|sources| {
+                let run = self.app.run_action(&action);
+                sources.runtime.block_on(run)
+            });
+            if is_done {
+                ctx.request_repaint_of(ViewportId::ROOT);
+            } else if action == "view.workflow" && self.windows.contains(PaneId::Workflow) {
+                self.go_to_tab(ctx, PaneId::Workflow);
+            } else {
+                self.window_actions.push(action);
+            }
+        }
+        if self.windows.contains(PaneId::Workflow) {
+            self.follow_workflow_request(ctx);
+        }
+        let is_wanted = !self.window_actions.is_empty()
+            || self.windows.has_waiting()
+            || self.app.is_transcript_wanted();
+        if is_wanted && !self.has_called_main && self.windows.has_focus(ctx) {
+            self.has_called_main = true;
+            self.windows.raise_main(ctx);
         }
     }
 
@@ -270,29 +319,37 @@ impl Shell {
         let ctx = ui.ctx().clone();
         let palette = Palette::from_tokens(&crate::theme::active_tokens(&self.app, &ctx));
         if !self.windows.contains(pane) {
-            // Only a frame of the main window closes it, and there is none now.
-            // Wayland cannot hide a window, but it can minimize one.
-            let surface = rgb(palette.m3.surface_container_low);
-            ui.painter().rect_filled(ui.max_rect(), 0.0, surface);
-            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            // The main window has removed it, and closes it when its frame ends.
             return;
         }
         let is_first = ctx.cumulative_pass_nr() == 0;
         let title = tab_title(&mut self.app, pane, false);
         self.panel_window_ui(ui, pane, &title, &palette);
         self.run_dialog_keys(&ctx);
+        let is_asked = ctx.input(|i| i.viewport().close_requested());
+        let is_gone = pane == PaneId::Diff && !self.app.diff_pane.shown;
+        let was_closed = self.closed_windows.iter().any(|it| it.pane == pane);
+        let is_closed = is_asked || (is_gone && !was_closed);
+        if is_closed {
+            self.closed_windows.retain(|it| it.pane != pane);
+            self.closed_windows.push(ClosedWindow {
+                pane,
+                is_minimized: false,
+            });
+        }
+        let has_actions = !self.window_actions.is_empty();
+        if self.awaits_frame {
+            self.go_on_without_main(&ctx, pane, &title);
+        }
         self.raise_wanted_panels(&ctx);
         self.follow_dialogs(&ctx);
         clipboard::forward_copies(&ctx);
         self.windows.follow_raised(&ctx);
-        let is_closed = ctx.input(|i| i.viewport().close_requested())
-            || (pane == PaneId::Diff && !self.app.diff_pane.shown);
-        if is_closed && !self.closed_windows.contains(&pane) {
-            self.closed_windows.push(pane);
-        }
         // The main window and the others show the same App, and the work that was
-        // started here is finished in `Shell::logic`.
-        if is_first || is_closed || ctx.input(has_acted) || !self.window_actions.is_empty() {
+        // started here is finished in `Shell::logic`. An action that already waits
+        // for the main window must not wake it again and again.
+        let is_new_action = has_actions && !self.awaits_frame;
+        if is_first || is_closed || is_new_action || ctx.input(has_acted) {
             ctx.request_repaint_of(ViewportId::ROOT);
         } else if self.app.has_pending_work() {
             let due = self.app.housekeeping_due_at();
@@ -427,11 +484,16 @@ impl Shell {
     }
 }
 
-/// Whether a person has done more in this frame than move the pointer.
+/// Whether a person has done something in this frame. Moving the pointer counts
+/// while a button is held. The button alone does not: a desktop that moves the window
+/// takes the release, and egui thinks that it is still held.
 fn has_acted(input: &egui::InputState) -> bool {
-    let is_move = |event: &Event| matches!(event, Event::PointerMoved(_) | Event::MouseMoved(_));
+    let is_drag = input.pointer.any_down();
     // The raw events, as the keys were taken from the others.
-    input.pointer.any_down() || !input.raw.events.iter().all(is_move)
+    input.raw.events.iter().any(|event| match event {
+        Event::PointerMoved(_) | Event::MouseMoved(_) => is_drag,
+        _ => true,
+    })
 }
 
 /// Whether an event is something that a person typed or pasted.
