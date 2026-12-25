@@ -288,6 +288,8 @@
 
 ### Fixed
 
+- Research: a report changed twice at almost the same moment is read as it is now. The
+  app could keep using the copy it read between the two changes.
 - The Log panel's entries were written to its log file again each time the panel was
   opened. Each entry is now written once.
 - `Esc` while a tab or a whole group of tabs is dragged only cancels the drag. It could

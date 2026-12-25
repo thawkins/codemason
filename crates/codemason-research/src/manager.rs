@@ -258,6 +258,13 @@ fn extract_one_line_summary(body: &str) -> String {
     String::new()
 }
 
+/// How old a report's mtime must be before its parsed item is cached.
+///
+/// Mtimes move in clock ticks (about 15 ms on Windows, 2 s on FAT), so a second
+/// write soon after the first can keep the same mtime and an entry cached in
+/// between would hide it.
+const MTIME_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// High-level async API for the `research/` directory.
 ///
 /// Cheap to clone; all state lives in the on-disk root.
@@ -1726,9 +1733,10 @@ impl ResearchManager {
     /// Read a research item from disk, using the mtime-keyed cache to skip
     /// redundant file reads and YAML parsing when the file hasn't changed
     /// (PERF-MGR-02). Falls back to a direct read on any cache miss or
-    /// mtime mismatch.
+    /// mtime mismatch. A file written within [`MTIME_SETTLE`] is not cached.
     async fn read_item_cached(&self, path: &Path) -> Result<ResearchItem> {
         // Check cache: if we have a fresh entry with matching mtime, return it.
+        let mtime_read_at = SystemTime::now();
         let mtime = tokio::fs::metadata(path)
             .await
             .ok()
@@ -1742,8 +1750,12 @@ impl ResearchManager {
         }
         // Cache miss: read and parse from disk.
         let item = Self::read_item_from_path(path).await?;
-        // Store in cache if we have the mtime.
+        // Store in cache if a later write is sure to change the mtime. A clock
+        // that is behind the file's gives no age, so nothing is stored.
         if let Some(mtime) = mtime
+            && mtime_read_at
+                .duration_since(mtime)
+                .is_ok_and(|age| age > MTIME_SETTLE)
             && let Ok(mut cache) = self.item_cache.lock()
         {
             cache.insert(path.to_path_buf(), (mtime, item.clone()));

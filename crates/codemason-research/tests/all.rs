@@ -123,6 +123,8 @@ mod test_gap_fill_limits;
 mod test_hit_author_propagation;
 #[path = "test_hyperresearch_manual.rs"]
 mod test_hyperresearch_manual;
+#[path = "test_item_cache_freshness.rs"]
+mod test_item_cache_freshness;
 mod test_llm_completion;
 #[path = "test_max_queries.rs"]
 mod test_max_queries;
