@@ -475,6 +475,72 @@ async fn the_end_of_a_github_login_leaves_another_dialog_open() {
     }
 }
 
+/// The same for the check of a GitLab token, which Esc does not stop either.
+/// Its error is not lost: the status line and the log have it.
+#[tokio::test]
+async fn the_end_of_a_gitlab_setup_leaves_another_dialog_open() {
+    let others = [
+        ProviderSetupStep::OfferCodexImport {
+            path: "typed.json".to_string(),
+            error: None,
+        },
+        ProviderSetupStep::gitlab_setup(
+            "https://typed.example".to_string(),
+            "typed".to_string(),
+            None,
+        ),
+    ];
+    for other in others {
+        for success in [true, false] {
+            let (mut app, _a, _b) = app_in_a().await;
+            app.provider_setup = Some(other.clone());
+            app.handle_event(Event::GitLabSetupComplete {
+                success,
+                error: (!success).then(|| "token rejected".to_string()),
+            })
+            .await;
+            assert_eq!(
+                format!("{:?}", app.provider_setup),
+                format!("{:?}", Some(&other))
+            );
+            if !success {
+                assert!(app.status.contains("token rejected"), "{}", app.status);
+                assert_eq!(logged(&app, "token rejected"), 1);
+            }
+        }
+    }
+}
+
+/// Its own dialog closes, or shows the form with the error.
+#[tokio::test]
+async fn the_end_of_a_gitlab_setup_ends_its_own_dialog() {
+    for success in [true, false] {
+        let (mut app, _a, _b) = app_in_a().await;
+        app.provider_setup = Some(ProviderSetupStep::GitLabValidating {
+            instance_url: "https://gitlab.example".to_string(),
+            token: "typed".to_string(),
+        });
+        app.handle_event(Event::GitLabSetupComplete {
+            success,
+            error: (!success).then(|| "token rejected".to_string()),
+        })
+        .await;
+        if success {
+            assert!(app.provider_setup.is_none());
+            continue;
+        }
+        let Some(ProviderSetupStep::GitLabSetup {
+            url, token, error, ..
+        }) = &app.provider_setup
+        else {
+            panic!("the form is shown again");
+        };
+        assert_eq!(url.text(), "https://gitlab.example");
+        assert_eq!(token.text(), "typed");
+        assert_eq!(error.as_deref(), Some("token rejected"));
+    }
+}
+
 /// Jobs that write a log line of their own do not log a failure twice.
 #[tokio::test]
 async fn a_failure_for_a_closed_session_is_logged_once() {

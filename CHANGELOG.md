@@ -323,7 +323,7 @@
   draft in the prompt, and what you typed went into the draft.
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
-  dialog with what you typed in it.
+  dialog with what you typed in it. The same goes for the check of a GitLab token.
 - Research: **Open folder** on a finished card, in the report viewer and in the list
   opens the file manager. On Linux it started the web browser instead, which could
   look like nothing happened. A folder that cannot be opened is named in the status

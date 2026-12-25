@@ -1386,28 +1386,35 @@ impl App {
     }
 
     /// Handle [`Event::GitLabSetupComplete`] after the main dispatch.
+    ///
+    /// Esc leaves the check's dialog but does not stop the check, so another
+    /// setup dialog can be open by now. That one stays as it is.
     fn on_gitlab_setup_complete(&mut self, success: bool, error: &Option<String>) {
+        let checked = match &self.provider_setup {
+            Some(ProviderSetupStep::GitLabValidating {
+                instance_url,
+                token,
+            }) => Some((instance_url.clone(), token.clone())),
+            None => Some((String::new(), String::new())),
+            Some(_) => None,
+        };
         if success {
-            self.provider_setup = None;
+            if checked.is_some() {
+                self.provider_setup = None;
+            }
             self.push_log_no_agent(LogLevel::Info, "GitLab configured successfully".to_string());
+            return;
+        }
+        let error = error
+            .clone()
+            .unwrap_or_else(|| "Validation failed.".to_string());
+        if let Some((url, token)) = checked {
+            // Back to the form, with the error.
+            self.provider_setup = Some(ProviderSetupStep::gitlab_setup(url, token, Some(error)));
         } else {
-            // Revert to form with error
-            let (url, tok) = if let Some(ProviderSetupStep::GitLabValidating {
-                ref instance_url,
-                ref token,
-            }) = self.provider_setup
-            {
-                (instance_url.clone(), token.clone())
-            } else {
-                (String::new(), String::new())
-            };
-            self.provider_setup = Some(ProviderSetupStep::gitlab_setup(
-                url,
-                tok,
-                error
-                    .clone()
-                    .or_else(|| Some("Validation failed.".to_string())),
-            ));
+            let line = format!("GitLab setup failed: {error}");
+            self.push_log_no_agent(LogLevel::Warn, line.clone());
+            self.status = line;
         }
     }
 
