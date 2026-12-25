@@ -219,6 +219,8 @@ impl super::App {
 
         let t0 = Instant::now();
         self.resume_startup_session(startup);
+        // A resumed session is selected only now, after the services started.
+        self.startup_session = self.session.session_id.clone();
         // Record the startup session set so the next launch can restore it.
         self.persist_open_sessions();
         // Backfill the context-window cache for models selected before the
@@ -301,6 +303,9 @@ impl super::App {
     ///
     /// Must be called inside a tokio runtime.
     pub fn start_background_services(&mut self) {
+        // The startup reports arrive later, when another session may be
+        // selected.
+        self.startup_session = self.session.session_id.clone();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let processor = Arc::clone(&self.session_processor);
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -354,8 +359,8 @@ impl super::App {
 
     /// Apply the background code-index startup result if it has arrived:
     /// install the index and its watcher, keep the fallback thread, report
-    /// the outcome in the transcript and record its duration in the startup
-    /// timings. Called from housekeeping; does nothing once applied.
+    /// the outcome in the session that was selected at launch and record its
+    /// duration in the startup timings. Called from housekeeping; does nothing once applied.
     pub fn poll_code_index_startup(&mut self) {
         let Some(rx) = self.code_index_startup_rx.as_mut() else {
             return;
@@ -420,7 +425,7 @@ impl super::App {
         }
         self.code_index_fallback_thread = fallback_thread;
         if !message.is_empty() {
-            self.append_assistant_text(&message);
+            self.report_startup(&message);
         }
         if let Some(ref mut timings) = self.startup_timings {
             timings.record("Code index (background)", elapsed);

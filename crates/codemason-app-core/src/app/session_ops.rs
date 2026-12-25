@@ -31,8 +31,8 @@ use crate::app::state::{
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, FixedTurnOutcome,
     LlmRequestStat, LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion,
     PlanDecision, PluginStoreBrowser, PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome,
-    QueuedInput, SelectionPane, SettledQuestion, StorePane, atomic_config_update, image_mime_type,
-    is_image_path, percent_decode_path, save_clipboard_image_to_temp,
+    QueuedInput, SelectionPane, SettledQuestion, StorePane, StoreProbeReport, atomic_config_update,
+    image_mime_type, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -235,6 +235,7 @@ fn run_plugin_store_install(
 ) -> PluginStoreInstallResult {
     match add(dirs, workdir, source, false) {
         Ok(outcome) => PluginStoreInstallResult {
+            origin_session: None,
             kind,
             id: outcome.parsed.descriptor.id.clone(),
             notice: format!("installed {}", outcome.parsed.descriptor.id),
@@ -242,6 +243,7 @@ fn run_plugin_store_install(
             succeeded: true,
         },
         Err(err) => PluginStoreInstallResult {
+            origin_session: None,
             kind,
             id: id.to_string(),
             notice: format!("install failed: {err}"),
@@ -276,6 +278,7 @@ fn run_connector_catalogue_install(
         Err(err) => {
             let detail = format!("could not fetch the connector catalogue: {err}");
             return ConnectorCatalogueInstallResult {
+                origin_session: None,
                 id: id.to_string(),
                 notice: format!("install failed: {detail}"),
                 report: format!("[err] {detail}"),
@@ -287,12 +290,14 @@ fn run_connector_catalogue_install(
         dirs, workdir, id, false, &catalogue, server_url,
     ) {
         Ok(outcome) => ConnectorCatalogueInstallResult {
+            origin_session: None,
             id: outcome.descriptor.id.as_str().to_string(),
             notice: format!("installed {id}"),
             report: codemason_connectors::browse_install_report(id, &outcome),
             succeeded: true,
         },
         Err(err) => ConnectorCatalogueInstallResult {
+            origin_session: None,
             id: id.to_string(),
             notice: format!("install failed: {err}"),
             report: format!("[err] {err}"),
@@ -2899,21 +2904,26 @@ impl App {
         };
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.plugin_store_install_result);
+        let origin_session = self.session.session_id.clone();
 
         let worker_id = id.clone();
         let worker_dirs = dirs.clone();
         let worker_workdir = workdir.clone();
         let worker_source = source.clone();
+        let worker_origin = origin_session.clone();
         let spawn = std::thread::Builder::new()
             .name("plugin-store-install".to_owned())
             .spawn(move || {
-                let result = run_plugin_store_install(
-                    &worker_dirs,
-                    &worker_workdir,
-                    kind,
-                    &worker_id,
-                    &worker_source,
-                );
+                let result = PluginStoreInstallResult {
+                    origin_session: worker_origin,
+                    ..run_plugin_store_install(
+                        &worker_dirs,
+                        &worker_workdir,
+                        kind,
+                        &worker_id,
+                        &worker_source,
+                    )
+                };
                 Self::deposit_plugin_store_install_result(&slot, result);
             });
 
@@ -2925,7 +2935,10 @@ impl App {
             }
             Err(err) => {
                 tracing::warn!(error = %err, "plugin-store install worker spawn failed; running inline");
-                let result = run_plugin_store_install(&dirs, &workdir, kind, &id, &source);
+                let result = PluginStoreInstallResult {
+                    origin_session,
+                    ..run_plugin_store_install(&dirs, &workdir, kind, &id, &source)
+                };
                 if result.succeeded {
                     self.refresh_plugin_store_installed();
                     self.refresh_plugin_command_surface();
@@ -2935,16 +2948,16 @@ impl App {
         }
     }
 
-    /// Store one install outcome in the shared delivery slot, recovering a
+    /// Add one install outcome to the shared delivery queue, recovering a
     /// poisoned lock (FR-025).
     fn deposit_plugin_store_install_result(
-        slot: &std::sync::Mutex<Option<PluginStoreInstallResult>>,
+        slot: &std::sync::Mutex<Vec<PluginStoreInstallResult>>,
         result: PluginStoreInstallResult,
     ) {
-        *recover_poisoned(slot.lock(), "plugin_store_install_result") = Some(result);
+        recover_poisoned(slot.lock(), "plugin_store_install_result").push(result);
     }
 
-    /// Drain a completed off-loop install and apply it (spec `pluginstores`
+    /// Drain the completed off-loop installs and apply them (spec `pluginstores`
     /// T-009; FR-006, FR-011, FR-014, FR-025).
     ///
     /// Called each housekeeping frame. A result whose store no longer matches the
@@ -2953,36 +2966,32 @@ impl App {
     /// never touches a different store's panel. On success the installed set is
     /// re-derived so the newly installed row re-colours (FR-011). No path panics.
     pub fn poll_plugin_store_install_result(&mut self) {
-        let result = {
-            let mut guard = recover_poisoned(
-                self.plugin_store_install_result.lock(),
-                "plugin_store_install_result",
-            );
-            guard.take()
-        };
-        let Some(result) = result else {
-            return;
-        };
-        if result.succeeded {
+        let results = std::mem::take(&mut *recover_poisoned(
+            self.plugin_store_install_result.lock(),
+            "plugin_store_install_result",
+        ));
+        if results.iter().any(|result| result.succeeded) {
             self.refresh_plugin_store_installed();
             // The plugin is on disk and enabled now: adopt what it contributes
             // (its `commands/*.md` and `skills/` directories) so the `/` menu
             // offers them without a restart (spec `plugins` FR-031).
             self.refresh_plugin_command_surface();
         }
-        self.apply_plugin_store_install_result(result);
+        for result in results {
+            self.apply_plugin_store_install_result(result);
+        }
     }
 
     /// Apply one install result: record the panel-footer notice when the panel
-    /// still belongs to the same store, and append the report to the message
-    /// window (FR-006, FR-011, FR-025).
+    /// still belongs to the same store, and report to the session the install
+    /// was started in (FR-006, FR-011, FR-025).
     fn apply_plugin_store_install_result(&mut self, result: PluginStoreInstallResult) {
         if let Some(browser) = self.plugin_store.as_mut()
             && browser.kind == result.kind
         {
             browser.last_install = Some(result.notice);
         }
-        self.append_assistant_text(&result.report);
+        self.report_to_origin(result.origin_session.as_deref(), &result.report);
     }
 
     /// Start the off-loop `/plugins stores --check` availability probe (spec
@@ -3002,6 +3011,7 @@ impl App {
         let (_dirs, plugins) = store_and_config(&self.cwd_path);
         let stores = plugins.stores_or_default();
         let slot = Arc::clone(&self.plugin_store_probe_result);
+        let origin_session = self.session.session_id.clone();
         let fetcher = Arc::clone(&self.plugin_store_fetcher);
         // Run the probe on a plain OS thread, never `spawn_blocking`.
         // `fetch_index` builds a `reqwest::blocking::Client`, which spins up and
@@ -3026,28 +3036,31 @@ impl App {
                     "From: /plugins stores\n\n[err] store probe failed unexpectedly".to_string()
                 }
             };
-            *recover_poisoned(slot.lock(), "plugin_store_probe_result") = Some(report);
+            recover_poisoned(slot.lock(), "plugin_store_probe_result").push(StoreProbeReport {
+                origin_session,
+                report,
+            });
         });
     }
 
-    /// Drain a completed off-loop `/plugins stores --check` probe and append its
-    /// report to the message window (spec `pluginstores` FR-031 `--check`).
+    /// Drain the completed off-loop `/plugins stores --check` probes and report
+    /// each to the session that asked (spec `pluginstores` FR-031 `--check`).
     ///
     /// Called each housekeeping frame, mirroring
     /// [`App::poll_websearch_test_result`]. No path panics (FR-025).
     pub fn poll_plugin_store_probe_result(&mut self) {
-        let report = {
-            let mut guard = recover_poisoned(
-                self.plugin_store_probe_result.lock(),
-                "plugin_store_probe_result",
-            );
-            guard.take()
-        };
-        let Some(report) = report else {
-            return;
-        };
-        self.append_assistant_text(&report);
-        self.status = "plugins: store check complete".to_string();
+        let reports = std::mem::take(&mut *recover_poisoned(
+            self.plugin_store_probe_result.lock(),
+            "plugin_store_probe_result",
+        ));
+        for StoreProbeReport {
+            origin_session,
+            report,
+        } in reports
+        {
+            self.report_to_origin(origin_session.as_deref(), &report);
+            self.status = "plugins: store check complete".to_string();
+        }
     }
 
     /// Close the plugin-store browse panel and drop its state (FR-012).
@@ -3552,23 +3565,28 @@ impl App {
         let (dirs, config) = codemason_connectors::store_and_config(&self.cwd_path);
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.connector_catalogue_install_result);
+        let origin_session = self.session.session_id.clone();
 
         let worker_id = id.clone();
         let worker_dirs = dirs.clone();
         let worker_workdir = workdir.clone();
         let worker_config = config.clone();
         let worker_url = server_url.clone();
+        let worker_origin = origin_session.clone();
         let spawn = std::thread::Builder::new()
             .name("connector-catalogue-install".to_owned())
             .spawn(move || {
-                let result = run_connector_catalogue_install(
-                    &worker_dirs,
-                    &worker_workdir,
-                    &worker_config,
-                    &worker_id,
-                    worker_url.as_deref(),
-                );
-                *recover_poisoned(slot.lock(), "connector_catalogue_install_result") = Some(result);
+                let result = ConnectorCatalogueInstallResult {
+                    origin_session: worker_origin,
+                    ..run_connector_catalogue_install(
+                        &worker_dirs,
+                        &worker_workdir,
+                        &worker_config,
+                        &worker_id,
+                        worker_url.as_deref(),
+                    )
+                };
+                recover_poisoned(slot.lock(), "connector_catalogue_install_result").push(result);
             });
 
         match spawn {
@@ -3579,13 +3597,16 @@ impl App {
             }
             Err(err) => {
                 tracing::warn!(error = %err, "connector-catalogue install worker spawn failed; running inline");
-                let result = run_connector_catalogue_install(
-                    &dirs,
-                    &workdir,
-                    &config,
-                    &id,
-                    server_url.as_deref(),
-                );
+                let result = ConnectorCatalogueInstallResult {
+                    origin_session,
+                    ..run_connector_catalogue_install(
+                        &dirs,
+                        &workdir,
+                        &config,
+                        &id,
+                        server_url.as_deref(),
+                    )
+                };
                 if result.succeeded {
                     self.refresh_connector_catalogue_installed();
                 }
@@ -3594,26 +3615,22 @@ impl App {
         }
     }
 
-    /// Drain a completed off-loop install and apply it.
+    /// Drain the completed off-loop installs and apply them.
     pub fn poll_connector_catalogue_install_result(&mut self) {
-        let result = {
-            let mut guard = recover_poisoned(
-                self.connector_catalogue_install_result.lock(),
-                "connector_catalogue_install_result",
-            );
-            guard.take()
-        };
-        let Some(result) = result else {
-            return;
-        };
-        if result.succeeded {
+        let results = std::mem::take(&mut *recover_poisoned(
+            self.connector_catalogue_install_result.lock(),
+            "connector_catalogue_install_result",
+        ));
+        if results.iter().any(|result| result.succeeded) {
             self.refresh_connector_catalogue_installed();
         }
-        self.apply_connector_catalogue_install_result(result);
+        for result in results {
+            self.apply_connector_catalogue_install_result(result);
+        }
     }
 
-    /// Apply one install result: record the panel-footer notice, and append the
-    /// report to the message window.
+    /// Apply one install result: record the panel-footer notice, and report to
+    /// the session the install was started in.
     fn apply_connector_catalogue_install_result(
         &mut self,
         result: ConnectorCatalogueInstallResult,
@@ -3621,7 +3638,7 @@ impl App {
         if let Some(browser) = self.connector_store.as_mut() {
             browser.last_install = Some(result.notice);
         }
-        self.append_assistant_text(&result.report);
+        self.report_to_origin(result.origin_session.as_deref(), &result.report);
     }
 
     /// Handle `Esc` while the connector-catalogue panel is open.
@@ -5285,6 +5302,7 @@ impl App {
             return Err("a reindex is already running".into());
         }
         self.code_index_graph_spawned = true;
+        self.code_index_origin_session = self.session.session_id.clone();
         let results = self.code_index_bg_result.clone();
         let spawn_result = std::thread::Builder::new()
             .name("codeindex-graph-build-request".into())
@@ -5359,6 +5377,7 @@ impl App {
             return Err("a graph build is already running".into());
         }
         self.code_index_reindex_spawned = true;
+        self.code_index_origin_session = self.session.session_id.clone();
         let results = self.code_index_bg_result.clone();
         let spawn_result = std::thread::Builder::new()
             .name("codeindex-manual-reindex".into())
@@ -5392,7 +5411,7 @@ impl App {
     }
 
     /// Drain the completion result from an off-thread codeindex graph build
-    /// or full reindex and surface it in the message window. Mirrors
+    /// or full reindex and report it to the session that started it. Mirrors
     /// `poll_compaction_result`; the success payload carries the message and the
     /// status-bar text as a tuple.
     pub fn poll_codeindex_bg_result(&mut self) {
@@ -5408,9 +5427,10 @@ impl App {
         };
         self.code_index_graph_spawned = false;
         self.code_index_reindex_spawned = false;
+        let origin = self.code_index_origin_session.take();
         match outcome {
             Ok((message, status)) => {
-                self.append_assistant_text(&message);
+                self.report_to_origin(origin.as_deref(), &message);
                 self.status = status;
                 self.arm_status_expiry();
                 self.push_log_no_agent(
@@ -5419,7 +5439,7 @@ impl App {
                 );
             }
             Err(msg) => {
-                self.append_assistant_text(&format!("[err] {msg}"));
+                self.report_to_origin(origin.as_deref(), &format!("[err] {msg}"));
                 self.status = "[warn] codeindex: background task failed".to_string();
                 self.push_log_no_agent(LogLevel::Error, msg);
             }
@@ -5482,10 +5502,8 @@ impl App {
             std::mem::take(&mut *guard)
         };
         for report in reports {
-            self.with_origin_session(report.origin_session.as_deref(), |app| {
-                app.append_assistant_text(&report.report);
-                app.status = report.status.to_string();
-            });
+            self.report_to_origin(report.origin_session.as_deref(), &report.report);
+            self.status = report.status.to_string();
         }
     }
 

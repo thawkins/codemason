@@ -30,6 +30,7 @@ fn test_poll_govcreate_result_streams_then_renders_terminal_report() {
     app.govcreate_progress_text = Some("Govcreate 'demo-arch'...".to_owned());
     app.govcreate_progress_slug = Some("Govcreate 'demo-arch'...".to_owned());
     app.govcreate_running = true;
+    app.govcreate_origin_session = app.session.session_id.clone();
 
     let report = codemason_tools_extended::archdoc::GovCreateRunReport {
         completed: vec![
@@ -103,6 +104,7 @@ fn test_poll_govcreate_result_streams_then_renders_terminal_report() {
 fn test_poll_govcreate_result_renders_stage_failure_report() {
     let mut app = with_session(make_app());
     app.govcreate_running = true;
+    app.govcreate_origin_session = app.session.session_id.clone();
 
     let report = codemason_tools_extended::archdoc::GovCreateRunReport {
         completed: vec![codemason_tools_extended::archdoc::CompletedStage {

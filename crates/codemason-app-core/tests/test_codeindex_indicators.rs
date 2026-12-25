@@ -179,6 +179,7 @@ fn transcript_lines(app: &App) -> String {
 fn test_poll_codeindex_bg_result_drains_completion() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
+    app.code_index_origin_session = app.session.session_id.clone();
     app.code_index_graph_spawned = true;
     app.status = "[wait] codeindex: building graph…".to_string();
 
@@ -211,6 +212,7 @@ fn test_poll_codeindex_bg_result_drains_completion() {
 fn test_poll_codeindex_bg_result_reports_error() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());
+    app.code_index_origin_session = app.session.session_id.clone();
     app.code_index_reindex_spawned = true;
     {
         let mut guard = app.code_index_bg_result.lock().unwrap();

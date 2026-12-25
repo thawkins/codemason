@@ -347,6 +347,7 @@ async fn test_bench_status_reports_case_progress() {
 #[test]
 fn test_bench_run_progress_events_show_case_id_and_status() {
     let mut app = configured_app();
+    app.bench_origin_session = app.session.session_id.clone();
     let progress = BenchProgressHandle::default();
     progress.push_event(BenchRunEvent::SuiteStarted {
         suite_id: "humaneval".to_string(),
@@ -373,6 +374,7 @@ fn test_bench_run_progress_events_show_case_id_and_status() {
 #[test]
 fn test_bench_run_drains_final_progress_events_before_completion() {
     let mut app = configured_app();
+    app.bench_origin_session = app.session.session_id.clone();
     let progress = BenchProgressHandle::default();
     progress.push_event(BenchRunEvent::CaseFinished {
         suite_id: "mbpp".to_string(),

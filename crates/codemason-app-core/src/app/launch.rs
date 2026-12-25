@@ -79,6 +79,7 @@ impl App {
         let launch = SubagentLaunch {
             id,
             origin,
+            origin_session: self.session.session_id.clone(),
             agent: agent.to_string(),
         };
         self.subagent_launches.push(launch.clone());
@@ -121,6 +122,7 @@ impl App {
     fn apply_subagent_launch_outcome(&mut self, result: SubagentLaunchOutcome) {
         let label = result.launch.origin.label();
         let agent = result.launch.agent.clone();
+        let origin = result.launch.origin_session;
         match result.outcome {
             Ok(task_id) => {
                 self.status = format!("spawn: detached task {} running", short_id(&task_id));
@@ -128,7 +130,7 @@ impl App {
                     LogLevel::Info,
                     format!("spawn: detached background task launched ({task_id})"),
                 );
-                self.append_assistant_text(&format!(
+                let text = format!(
                     "From: {label}\n## Detached sub-agent launched\n\n\
                      Task **{task_id}** is running in the background.\n\n\
                      It is detached: nothing will wait for it, it will not appear \
@@ -136,14 +138,16 @@ impl App {
                      this chat. Track it in the Sessions pane or stop it with \
                      `/cancel {}`.\n",
                     short_id(&task_id)
-                ));
+                );
+                self.report_to_origin(origin.as_deref(), &text);
             }
             Err(msg) => {
                 self.status = format!("[warn] spawn failed: {msg}");
                 self.push_log_no_agent(LogLevel::Warn, format!("spawn failed: {msg}"));
-                self.append_assistant_text(&format!(
+                let text = format!(
                     "From: {label}\n## [err] Could not launch detached sub-agent\n\n{msg}\n"
-                ));
+                );
+                self.report_to_origin(origin.as_deref(), &text);
                 tracing::warn!(agent = %agent, "sub-agent launch failed");
             }
         }

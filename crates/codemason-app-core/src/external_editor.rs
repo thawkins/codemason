@@ -115,8 +115,10 @@ impl App {
 
     /// End an external edit: unlock the prompt and, on success, replace the
     /// prompt of the session the edit started in with the edited text
-    /// (cursor at the end), whether it is focused or in the background; on
-    /// failure, keep the prompt and report the error in the status line.
+    /// (cursor at the end), whether it is focused or in the background. When
+    /// that session was closed meanwhile, no prompt is replaced: the text is
+    /// reported to the closed session. On failure, keep the prompt and report
+    /// the error in the status line.
     ///
     /// # Arguments
     ///
@@ -126,20 +128,28 @@ impl App {
         let owner = self.external_editor_owner.take();
         match result {
             Ok(text) => {
-                let background = owner
+                if owner == self.session.session_id {
+                    self.session.input = text;
+                    self.set_cursor_char_index_clamped(usize::MAX);
+                    self.refresh_input_menus();
+                } else if let Some(view) = owner
                     .as_deref()
-                    .filter(|id| self.session.session_id.as_deref() != Some(*id))
-                    .and_then(|id| self.background.position(id));
-                match background.and_then(|at| self.background.view_mut(at)) {
-                    Some(view) => {
-                        view.input_cursor = text.chars().count();
-                        view.input = text;
-                    }
-                    None => {
-                        self.session.input = text;
-                        self.set_cursor_char_index_clamped(usize::MAX);
-                        self.refresh_input_menus();
-                    }
+                    .and_then(|id| self.background.position(id))
+                    .and_then(|at| self.background.view_mut(at))
+                {
+                    view.input_cursor = text.chars().count();
+                    view.input = text;
+                } else {
+                    self.report_to_origin(
+                        owner.as_deref(),
+                        &format!(
+                            "From: /editor\n\nThis session was closed while its prompt was \
+                             in the external editor. The edited prompt:\n\n{text}"
+                        ),
+                    );
+                    self.status =
+                        "[warn] editor: the session was closed; the text is in the log".to_string();
+                    return;
                 }
                 self.status = "editor: prompt updated".to_string();
             }

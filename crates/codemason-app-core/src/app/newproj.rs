@@ -244,15 +244,11 @@ impl App {
     /// panel pattern). When the worker deposits its outcome, the panel is
     /// collapsed into the final FR-011 summary message and the status line
     /// reports the terminal state.
+    ///
+    /// Both go to the session that started the scaffold (MULTISESSION); the
+    /// panel is not shown while that session is closed.
     pub fn poll_newproj_result(&mut self) {
-        // Progress and the summary belong to the session that started the
-        // scaffold (MULTISESSION).
         let origin = self.newproj_origin_session.clone();
-        self.with_origin_session(origin.as_deref(), Self::poll_newproj_result_in_origin);
-    }
-
-    /// [`Self::poll_newproj_result`] with the scaffold's own session focused.
-    fn poll_newproj_result_in_origin(&mut self) {
         // Take the final outcome first: the worker deposits it only after
         // pushing its last progress line ("scaffold complete"), so the drain
         // below then sees every line. Draining first raced the worker: a
@@ -282,8 +278,10 @@ impl App {
             }
             self.newproj_progress_text = Some(text);
         }
-        if self.newproj_progress_text.is_some() {
-            self.refresh_newproj_progress_message();
+        if self.newproj_progress_text.is_some()
+            && let Some(origin) = origin.as_deref()
+        {
+            self.with_open_session(origin, Self::refresh_newproj_progress_message);
         }
 
         // Apply the final outcome once the worker has deposited it.
@@ -299,16 +297,12 @@ impl App {
             Ok((summary, stack_note)) => {
                 let mut text = format!("From: /new\n\n{summary}");
                 text.push_str(&stack_note);
-                // Start a fresh message: the progress panel message must
-                // not absorb the summary as a trailing text part.
-                self.session.force_new_message = true;
-                self.append_assistant_text(&text);
+                self.report_to_origin(origin.as_deref(), &text);
                 self.status = "new: scaffolded".to_string();
                 self.push_log_no_agent(LogLevel::Info, "new: scaffold complete".to_owned());
             }
             Err(err) => {
-                self.session.force_new_message = true;
-                self.append_assistant_text(&format!("From: /new\n\n[err] **{err}**"));
+                self.report_to_origin(origin.as_deref(), &format!("From: /new\n\n[err] **{err}**"));
                 self.status = "new: emission failed".to_string();
                 self.push_log_no_agent(LogLevel::Warn, "new: scaffold failed".to_owned());
             }

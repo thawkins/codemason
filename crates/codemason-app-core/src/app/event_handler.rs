@@ -215,6 +215,11 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_report_block(text);
             }
+            // Its session was closed while the report was being made.
+            Event::ReportBlock {
+                ref session_id,
+                ref text,
+            } => self.report_to_session(session_id, text),
             // Not guarded: which session a run belongs to is kept also while
             // that session is closed.
             Event::WorkflowRunUpdated {
@@ -468,7 +473,7 @@ impl App {
             // outcome for a background session or one the reader moved away from
             // (spec `prreview` FR-014), and a trigger that fired. Other notices
             // (turn progress, compaction) are stale by the time the session is
-            // opened, so they are dropped.
+            // opened, so they go to the log only.
             Event::AgentNotice {
                 ref session_id,
                 ref message,
@@ -479,12 +484,20 @@ impl App {
                     tracing::warn!(%session_id, error = %e, "could not keep a notice");
                 }
             }
+            Event::AgentNotice {
+                ref session_id,
+                ref message,
+            } => self.log_closed_session_notice(session_id, message),
             Event::AgentError {
                 ref session_id,
                 ref error,
             } if self.is_current_session(session_id) => {
                 self.on_agent_error(error).await;
             }
+            Event::AgentError {
+                ref session_id,
+                ref error,
+            } => self.report_closed_session_error(session_id, error),
             Event::TokenUsage {
                 ref session_id,
                 input_tokens,
@@ -1334,12 +1347,17 @@ impl App {
     /// Handle [`Event::GithubDeviceFlowComplete`] after the main dispatch.
     fn on_github_device_flow_complete(&mut self, success: bool, error: &Option<String>) {
         self.provider_setup = None;
+        let origin = self
+            .github_login
+            .take()
+            .and_then(|login| login.origin_session);
         if success {
             self.push_log_no_agent(
                 LogLevel::Info,
                 "GitHub authentication successful".to_string(),
             );
-            self.append_assistant_text(
+            self.report_to_origin(
+                    origin.as_deref(),
                     "From: /github login\n[ok] GitHub authentication successful! Token saved to ~/.codemason/github_token.",
                 );
             self.status = "GitHub authenticated".to_string();
@@ -1348,7 +1366,10 @@ impl App {
                 .clone()
                 .unwrap_or_else(|| "GitHub login failed.".to_string());
             self.push_log_no_agent(LogLevel::Warn, format!("GitHub login failed: {msg}"));
-            self.append_assistant_text(&format!("From: /github login\n[err] {msg}"));
+            self.report_to_origin(
+                origin.as_deref(),
+                &format!("From: /github login\n[err] {msg}"),
+            );
             self.status = "GitHub login failed".to_string();
         }
     }

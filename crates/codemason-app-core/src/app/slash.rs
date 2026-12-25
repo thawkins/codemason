@@ -331,15 +331,11 @@ impl App {
     /// Drain streamed `/spec govcreate` progress lines into the in-place
     /// message and render the terminal report once the worker deposits it
     /// (T-013, FR-015).
+    ///
+    /// Both go to the session that started the run (MULTISESSION); the
+    /// progress is not shown while that session is closed.
     pub fn poll_govcreate_result(&mut self) {
-        // Progress and the report belong to the session that started the run
-        // (MULTISESSION).
         let origin = self.govcreate_origin_session.clone();
-        self.with_origin_session(origin.as_deref(), Self::poll_govcreate_result_in_origin);
-    }
-
-    /// [`Self::poll_govcreate_result`] with the run's own session focused.
-    fn poll_govcreate_result_in_origin(&mut self) {
         // Stream any fresh worker progress lines into the panel. A poisoned
         // lock means the worker panicked mid-report - recover with
         // `into_inner` so the panel still drains and the stall is visible.
@@ -360,8 +356,10 @@ impl App {
             }
             self.govcreate_progress_text = Some(text);
         }
-        if self.govcreate_progress_text.is_some() {
-            self.refresh_govcreate_progress_message();
+        if self.govcreate_progress_text.is_some()
+            && let Some(origin) = origin.as_deref()
+        {
+            self.with_open_session(origin, Self::refresh_govcreate_progress_message);
         }
 
         let report = {
@@ -377,8 +375,10 @@ impl App {
         self.govcreate_running = false;
         self.govcreate_origin_session = None;
         let rendered = report.render();
-        self.session.force_new_message = true;
-        self.append_assistant_text(&format!("From: /spec govcreate\n\n{rendered}"));
+        self.report_to_origin(
+            origin.as_deref(),
+            &format!("From: /spec govcreate\n\n{rendered}"),
+        );
         if report.succeeded() {
             self.status = "spec govcreate: complete".to_string();
             self.push_log_no_agent(LogLevel::Info, "govcreate: run completed".to_owned());
@@ -7697,6 +7697,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = "github: help".to_string();
             }
             "login" => {
+                if let Some(refusal) = self.github_login_refusal() {
+                    self.append_assistant_text(&refusal);
+                    self.status = "GitHub login is already running".to_string();
+                    return std::ops::ControlFlow::Break(());
+                }
                 // Start the device flow synchronously so we can show the
                 // same OAuth pending dialog that Copilot uses.
                 let handle = match tokio::runtime::Handle::try_current() {
@@ -7738,6 +7743,17 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     None,
                 );
 
+                self.github_login = Some(super::GithubLogin {
+                    origin_session: self.session.session_id.clone(),
+                    user_code: user_code.clone(),
+                    verification_uri: verification_uri.clone(),
+                    // The task reports a timeout at `expires_in`, one poll
+                    // later at most; the extra time lets that report come first.
+                    expires_at: std::time::Instant::now()
+                        + std::time::Duration::from_secs(flow.expires_in)
+                        + interval
+                        + std::time::Duration::from_secs(60),
+                });
                 self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
                     flow: DeviceFlowKind::GitHub,
                     user_code,

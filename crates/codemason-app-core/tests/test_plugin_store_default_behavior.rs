@@ -120,7 +120,7 @@ fn drain_install(app: &mut App) {
         if app
             .plugin_store_install_result
             .lock()
-            .map(|guard| guard.is_some())
+            .map(|guard| !guard.is_empty())
             .unwrap_or(false)
         {
             delivered = true;
@@ -236,7 +236,7 @@ async fn the_compiled_default_endpoint_populates_all_and_filtered_for_both_store
         );
         // Reading never installs anything (FR-022, NFR-003).
         assert!(
-            app.plugin_store_install_result.lock().unwrap().is_none(),
+            app.plugin_store_install_result.lock().unwrap().is_empty(),
             "{}: populating the panel installs nothing",
             kind.token()
         );

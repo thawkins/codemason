@@ -550,6 +550,79 @@ async fn test_codeindex_toggle_registers_where_the_tools_look() {
     app.stop_project_services();
 }
 
+/// The code index and MCP reports go to the session that was selected when
+/// the services started, not to the one selected when they arrive; closed
+/// meanwhile, that session shows them when it is opened again.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_reports_go_to_the_session_selected_at_launch() {
+    use codemason_agent::mcp::McpClient;
+
+    let _env = scratch_env("startup-reports");
+    for closed in [false, true] {
+        let mut app = offline_app();
+        app.open_startup_session(&StartupSession::New);
+        let a = app.session.session_id.clone().expect("session A");
+        app.start_background_services();
+        app.open_new_session().expect("session B");
+        let b = app.session.session_id.clone().expect("session B");
+        if closed {
+            app.switch_to_session(&a).expect("select A");
+            app.close_focused_session().expect("close A");
+        }
+
+        app.await_code_index_startup().await;
+        let mut client = McpClient::new();
+        client.register_connected_for_tests("alpha", Vec::new());
+        app.session_processor
+            .mcp_client
+            .set(Arc::new(tokio::sync::RwLock::new(client)))
+            .map_err(|_| ())
+            .expect("mcp client set once");
+        app.report_mcp_startup().await;
+
+        let text = |app: &App| -> String {
+            app.session
+                .messages
+                .iter()
+                .map(codemason_agent::message::Message::text_content)
+                .collect()
+        };
+        assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
+        assert_eq!(text(&app), "", "closed: {closed}: nothing in B");
+        app.switch_to_session(&a).expect("select A");
+        let in_a = text(&app);
+        assert!(in_a.contains("Code index: enabled"), "{closed}: {in_a}");
+        assert!(in_a.contains("| alpha | stdio |"), "{closed}: {in_a}");
+        app.stop_project_services();
+        drop(app.code_index_watch_session.take());
+    }
+}
+
+/// A resumed session is selected only after the services started; the reports
+/// are still its own.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn test_startup_reports_go_to_a_resumed_session() {
+    let _env = scratch_env("startup-reports-resume");
+    let mut app = offline_app();
+    let stored = app
+        .session_processor
+        .session_manager
+        .create_session(std::env::current_dir().expect("cwd"))
+        .expect("stored session")
+        .id;
+    app.run_startup(
+        &StartupSession::Resume(stored.clone()),
+        Vec::new(),
+        codemason_agent::StartupTimings::new(),
+    )
+    .await;
+    assert_eq!(app.startup_session.as_deref(), Some(stored.as_str()));
+    app.stop_project_services();
+    drop(app.code_index_watch_session.take());
+}
+
 /// The startup index belongs to the launch *project*, not to the directory the
 /// process was started in.
 ///

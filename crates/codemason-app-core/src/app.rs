@@ -158,6 +158,7 @@ where
     slash::mcp_display_servers(previous, configured, working_dir, live)
 }
 
+mod late_results;
 mod launch;
 pub mod mcp_bridge;
 mod spawn;
@@ -195,6 +196,17 @@ pub fn seed_spawn_outcome_for_tests(app: &mut App, outcome: Result<String, Strin
         "subagent_launch_results",
     );
     queue.push(SubagentLaunchOutcome { launch, outcome });
+}
+
+/// Test hook: run `f` with the open session `id` as the selected one, as the
+/// delivery of a late result does (`tests/test_late_results.rs`).
+#[doc(hidden)]
+pub fn with_open_session_for_tests<R>(
+    app: &mut App,
+    id: &str,
+    f: impl FnOnce(&mut App) -> R,
+) -> Option<R> {
+    app.with_open_session(id, f)
 }
 
 /// Test hook: how many launches are currently registered as in flight (D3).
