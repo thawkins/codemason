@@ -236,6 +236,14 @@ const ACTIONS: &[ActionSpec] = &[
         key: None,
         leader_key: None,
     },
+    keyless("window.workflow", "Move Workflow to Own Window", None),
+    keyless("window.diff", "Move Diff to Own Window", None),
+    keyless("window.context", "Move Context to Own Window", None),
+    keyless("window.autofix", "Move Auto-fix to Own Window", None),
+    keyless("window.log", "Move Log to Own Window", None),
+    keyless("window.tasks", "Move Tasks to Own Window", None),
+    keyless("window.memory", "Move Memory to Own Window", None),
+    keyless("window.bring_back", "Bring All Tabs Back", None),
     keyless("help.shortcuts", "Show Keyboard Shortcuts", None),
 ];
 

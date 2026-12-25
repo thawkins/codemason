@@ -631,6 +631,47 @@ pub fn title_strip_ui(
     frame: &Frame,
 ) -> Option<RibbonAction> {
     let mut chosen = None;
+    strip_ui(ui, palette, title, frame, |ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            for item in QUICK_ACCESS.iter().rev() {
+                let response = icon_button(
+                    ui,
+                    palette,
+                    IconButtonKind::Standard,
+                    item.icon,
+                    item.label,
+                    None,
+                );
+                if response.clicked() {
+                    chosen = Some(item.action);
+                }
+            }
+        });
+    });
+    chosen
+}
+
+/// The strip of a panel window: title, caption buttons, empty part that moves it.
+///
+/// # Arguments
+///
+/// * `ui` - the strip's ui.
+/// * `palette` - the colours.
+/// * `title` - the title of the window.
+/// * `frame` - who draws the window frame ([`crate::title_bar`]).
+pub fn window_strip_ui(ui: &mut egui::Ui, palette: &Palette, title: &str, frame: &Frame) {
+    strip_ui(ui, palette, title, frame, |_| ());
+}
+
+/// A title strip with `controls`, laid out from the right, beside the caption
+/// buttons.
+fn strip_ui(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    title: &str,
+    frame: &Frame,
+    controls: impl FnOnce(&mut egui::Ui),
+) {
     let strip = Rect::from_min_size(
         ui.available_rect_before_wrap().min,
         Vec2::new(ui.available_width(), TITLE_STRIP_HEIGHT),
@@ -661,21 +702,7 @@ pub fn title_strip_ui(
             if !right.is_empty() {
                 ui.add_space(space::LG);
             }
-            ui.add_enabled_ui(enabled, |ui| {
-                for item in QUICK_ACCESS.iter().rev() {
-                    let response = icon_button(
-                        ui,
-                        palette,
-                        IconButtonKind::Standard,
-                        item.icon,
-                        item.label,
-                        None,
-                    );
-                    if response.clicked() {
-                        chosen = Some(item.action);
-                    }
-                }
-            });
+            controls(ui);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(
                     egui::Label::new(
@@ -688,7 +715,6 @@ pub fn title_strip_ui(
             });
         });
     });
-    chosen
 }
 
 /// Draw the ribbon: the tab strip, and unless collapsed, the open tab's

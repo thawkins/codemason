@@ -2795,14 +2795,15 @@ one, cancelling a running agent.
 
 The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
-float a pane; the layout persists. The panels below are those panes and the
+float a pane; the layout persists. Seven of them can have a window of their own
+(6.1d). The panels below are those panes and the
 modal dialogs:
 
 | Panel | Purpose |
 |-------|---------|
 | Transcript (`Alt+1`) | A tab beside Workflow (19H.7), above the prompt; it cannot be closed or moved. While it is covered and an agent waits for an answer in it, its title says `(answer needed)`. Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
 | Log | Step-numbered tool calls with pretty-printed JSON |
-| Context (`Alt+C`) | A pinned tab in the sessions sidebar's tab group (not closable, floatable or movable; `App::show_context_panel` tracks whether it is in front, and `Alt+C` or a click on the tab brings it there without hiding other panes; it is shown while the sidebar is, or while `Alt+C` has it in front, so hiding the sidebar still collapses the left column). What the next request sends to the model: a header with the share of the window used and `used / window`, one stacked bar with a segment per partition, the tokens sent on the last turn, one row per non-overlapping partition (history with its message count, system prompt, skills, memory, instruction files, built-in tools, MCP tools, tool metadata) with its colour, token estimate and share of the window, the free space and the bytes streamed to and from the model. The history partition is the stored history the agent loads (not the
+| Context (`Alt+C`) | A pinned tab in the sessions sidebar's tab group (not closable, floatable or movable within the main window, but it can have a window of its own, 6.1d; `App::show_context_panel` tracks whether it is in front, and `Alt+C` or a click on the tab brings it there without hiding other panes; it is shown while the sidebar is, or while `Alt+C` has it in front, so hiding the sidebar still collapses the left column). What the next request sends to the model: a header with the share of the window used and `used / window`, one stacked bar with a segment per partition, the tokens sent on the last turn, one row per non-overlapping partition (history with its message count, system prompt, skills, memory, instruction files, built-in tools, MCP tools, tool metadata) with its colour, token estimate and share of the window, the free space and the bytes streamed to and from the model. The history partition is the stored history the agent loads (not the
 frontend's in-memory transcript, which keeps what a compaction replaced), costed
 as the request carries it: tool results as their text cut to the agent's
 tool-result budget (`session::history::tool_result_bytes_for_llm`), and
@@ -3490,6 +3491,60 @@ thread from a recorded review holds them the way any other unresolved review
 thread does (FR-032, FR-033). Every review announces its outcome in the session
 that started it: a notice naming the finding count and review URL, or the
 reason it failed (FR-014).
+
+### 6.1d Tabs in windows of their own
+
+`Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
+(`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per
+tab. `Sessions`, `Transcript`, `Prompt` and `Queue` cannot. The window shows what the
+tab would show, so it follows the session selected in the main window, and its title is
+the tab's title.
+
+**Opening** (`Shell::tear_off`):
+
+- Drag the tab and let go outside the main window. While the pointer is outside, a
+  label says `Let go to open in its own window`. `Esc` cancels the drag and does nothing
+  else; a dialog that opens ends it. X11 and Windows do not report a release outside, so
+  there the window opens when the pointer leaves the main one.
+- `Move to own window` in the tab's right-click menu. For the fixed tabs of the left
+  column, except `Sessions`, it is the only entry (`dock_tabs`).
+- `Move <tab> to Own Window` in the command palette (`window.workflow`, `window.diff`,
+  `window.context`, `window.autofix`, `window.log`, `window.tasks`, `window.memory`; no
+  default keys). `Diff` needs an open diff.
+
+The window opens where the tab was let go, or beside the main window. On Wayland the
+desktop chooses the place.
+
+**Bringing back** (`Shell::bring_back`): closing the window puts the tab back where it
+was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them. Closing
+the diff closes its window. The windows are not opened again after a restart:
+`gui-layout.json` holds their tabs in the main window. Hiding the sessions sidebar leaves
+the windows open; closing the main window ends the app and closes them.
+
+**Keys:** the shortcut of a tab that has a window (`Alt+2`, `Alt+L` and so on) raises the
+window every time. When the desktop does not give it the focus within 0.3 seconds, the
+window asks for attention instead, as `winit` cannot focus a window on Wayland. A workflow
+that comes up by itself takes no focus: its window only asks for attention. What is
+typed in a panel window never reaches the prompt and answers no question. The shortcuts
+work there, except while a permission request, a rollback offer or a context, session or
+tab menu is open in the main window, or while a compaction or the external editor locks
+the prompt (`dialogs::is_in_front`). `Esc` stops no turn there, but `Ctrl+X` without a
+selection stops a running one, as in the main window.
+
+**Dialogs** open in the main window, which is raised. Meanwhile the panel windows are
+dimmed, take no input and say `Waiting for an answer in the main window`
+(`dialogs::blocks_panel_windows`). Permission requests, rollback offers and context menus
+do not dim them.
+
+**Drawing:** each window is an egui immediate viewport, drawn in the main window's pass
+with the same `App` (`shell/panel_windows.rs`; `PanelWindows` holds the list). The pane
+is out of the dock layout meanwhile. The `App` is told which panels have a window
+(`App::note_panels_in_windows`), so that they stay up to date.
+
+**Limits:** with the main window maximized on a single screen there is no place outside
+to let go. A fixed tab cannot be dragged out while the sidebar floats. The top edge of a
+tab strip drags the whole group, and the group of the left column stays. The menu and
+the palette work in all three cases.
 
 ### 6.2 Slash Commands
 
@@ -8299,7 +8354,8 @@ on macOS; `view.transcript` and `view.workflow` in the action catalog), as a
 click on the tab does. Going to a tab also gives it the keyboard: the prompt, or
 the first control of the side in front. A press on the prompt gives the prompt
 the keyboard and leaves the workflow in front. The Workflow tab cannot be closed.
-It can be moved to another place or window; `Alt+2` brings it to the front there.
+It can be moved to another place or to a window of its own (6.1d); `Alt+2` brings it
+to the front there.
 A layout from an older version gets the tab beside the transcript once.
 
 Opening or selecting a session goes to the transcript as `Alt+1` does: from the

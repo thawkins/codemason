@@ -36,6 +36,7 @@ use super::keyboard_owner;
 use crate::material::step_card::{SIZE, StepCard, exit_port, exit_port_size, step_card};
 use crate::metrics::radius;
 use crate::palette::{Palette, rgb};
+use crate::panel_windows::frame_nr;
 
 mod routes;
 
@@ -854,11 +855,11 @@ fn is_abandoned(ui: &egui::Ui) -> bool {
     matches!(end, Some(End::Escape | End::Lost))
 }
 
-/// The drag of a card or an exit that some canvas had when it was last drawn,
-/// for [`take_escape`].
+/// The drag of a card or an exit that some canvas had when it was last drawn, or
+/// of a tab of the dock, for [`take_escape`].
 #[derive(Debug, Clone, Copy)]
 struct UnderWay {
-    /// The egui id of the card or the port.
+    /// The egui id of the card, the port or the tab.
     widget: Id,
     /// The frame it was drawn in.
     frame: u64,
@@ -867,20 +868,21 @@ struct UnderWay {
 }
 
 impl UnderWay {
-    /// The egui memory slot of the record. There is one pointer, so there is one
-    /// drag, whichever canvas it is on.
-    fn slot() -> Id {
-        Id::unique("codemason_workflow_canvas_drag")
+    /// The egui memory slot of the record. There is one pointer, so a window has
+    /// one drag, whichever canvas it is on. Each window has a slot of its own.
+    fn slot(ctx: &egui::Context) -> Id {
+        Id::unique(("codemason_workflow_canvas_drag", ctx.viewport_id()))
     }
 
     /// Record that `widget` is dragged in this frame.
     fn record(ctx: &egui::Context, widget: Id) {
         let drag = Self {
             widget,
-            frame: ctx.cumulative_frame_nr(),
+            frame: frame_nr(ctx),
             focused: ctx.memory(|m| m.focused()),
         };
-        ctx.data_mut(|d| d.insert_temp(Self::slot(), drag));
+        let slot = Self::slot(ctx);
+        ctx.data_mut(|d| d.insert_temp(slot, drag));
     }
 }
 
@@ -892,32 +894,50 @@ struct HeldEscape {
 }
 
 impl HeldEscape {
-    /// The egui memory slot of the record.
-    fn slot() -> Id {
-        Id::unique("codemason_workflow_canvas_held_escape")
+    /// The egui memory slot of the record. Each window has its own keyboard focus.
+    fn slot(ctx: &egui::Context) -> Id {
+        Id::unique(("codemason_workflow_canvas_held_escape", ctx.viewport_id()))
     }
 }
 
-/// Take the Escape that ends a drag on a canvas out of the frame's input, and
-/// its repeats until the key is released.
+/// Record that `widget` is dragged in this frame, so that Escape only ends the
+/// drag ([`take_escape`]).
+///
+/// # Arguments
+///
+/// * `ctx` - the context of the window with the widget.
+/// * `widget` - the egui id of what is dragged.
+pub(crate) fn note_drag(ctx: &egui::Context, widget: Id) {
+    UnderWay::record(ctx, widget);
+}
+
+/// Take the Escape that ends a drag on a canvas, or of a tab, out of the frame's
+/// input, and its repeats until the key is released.
 ///
 /// It would also reach the App, which stops a running turn or closes something.
 /// egui takes the focus from everything on Escape; it goes back to what had it,
 /// as the key was not meant for that either. Call it before anything else reads
-/// the keys.
+/// the keys, with the context of the window that shows the canvas.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
-pub(crate) fn take_escape(ctx: &egui::Context) {
-    if let Some(drag) = take_escape_of_drag(ctx) {
+///
+/// # Returns
+///
+/// Whether Escape has ended a drag in this frame.
+pub(crate) fn take_escape(ctx: &egui::Context) -> bool {
+    let drag = take_escape_of_drag(ctx);
+    if let Some(drag) = drag {
         give_focus_back(ctx, drag.focused);
         let held = HeldEscape {
             focused: drag.focused,
         };
-        ctx.data_mut(|d| d.insert_temp(HeldEscape::slot(), held));
+        let slot = HeldEscape::slot(ctx);
+        ctx.data_mut(|d| d.insert_temp(slot, held));
     }
     take_repeats(ctx);
+    drag.is_some()
 }
 
 /// Give the focus that egui took on Escape back to `focused`.
@@ -929,11 +949,12 @@ fn give_focus_back(ctx: &egui::Context, focused: Option<Id>) {
 
 /// Take the Escape that ends a drag in this frame. Returns the drag.
 fn take_escape_of_drag(ctx: &egui::Context) -> Option<UnderWay> {
-    let drag = ctx.data(|d| d.get_temp::<UnderWay>(UnderWay::slot()))?;
+    let slot = UnderWay::slot(ctx);
+    let drag = ctx.data(|d| d.get_temp::<UnderWay>(slot))?;
     // A record of an earlier frame is of a drag that has ended, or of a pane that
     // was closed. egui has already ended a drag that ends in this frame.
     let is_held = ctx.is_being_dragged(drag.widget) || ctx.drag_stopped_id() == Some(drag.widget);
-    if drag.frame + 1 < ctx.cumulative_frame_nr() || !is_held {
+    if drag.frame + 1 < frame_nr(ctx) || !is_held {
         return None;
     }
     let is_taken = ctx.input_mut(|input| {
@@ -952,7 +973,7 @@ fn take_escape_of_drag(ctx: &egui::Context) -> Option<UnderWay> {
 /// Take the repeats of an Escape that ended a drag: the drag has ended when they
 /// arrive, but the person still holds the key for it.
 fn take_repeats(ctx: &egui::Context) {
-    let slot = HeldEscape::slot();
+    let slot = HeldEscape::slot(ctx);
     let Some(held) = ctx.data(|d| d.get_temp::<HeldEscape>(slot)) else {
         return;
     };
