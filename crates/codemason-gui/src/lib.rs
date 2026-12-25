@@ -79,7 +79,7 @@ use codemason_app_core::app::{App, StartupSession};
 use codemason_app_core::log_channel::TuiLogReceiver;
 
 pub use main_thread::{GuiLaunch, GuiLauncher, MainThreadHost, main_thread_channel};
-pub use shell::Shell;
+pub use shell::{SharedShell, Shell};
 
 /// Why the GUI could not be started.
 #[derive(Debug, thiserror::Error)]

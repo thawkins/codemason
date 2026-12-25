@@ -35,7 +35,7 @@ pub fn spawn_shutdown_signal_task(ctx: egui::Context) -> (Arc<AtomicBool>, JoinH
             return;
         }
         set.store(true, Ordering::Relaxed);
-        ctx.request_repaint();
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
     });
     (flag, task)
 }

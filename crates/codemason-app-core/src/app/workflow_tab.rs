@@ -43,6 +43,30 @@ impl App {
         self.transcript_request.take()
     }
 
+    /// Whether a person waits for the transcript: there is a request that gives the
+    /// keyboard to the prompt, and nobody has taken it.
+    ///
+    /// # Returns
+    ///
+    /// `true` until [`Self::take_transcript_request`].
+    #[must_use]
+    pub fn is_transcript_wanted(&self) -> bool {
+        self.transcript_request
+            .is_some_and(|request| request.gets_keyboard)
+    }
+
+    /// Whether a person waits for the Workflow tab: they have asked for it, and
+    /// nobody has taken the request.
+    ///
+    /// # Returns
+    ///
+    /// `true` until [`Self::take_workflow_tab_request`].
+    #[must_use]
+    pub fn is_workflow_tab_wanted(&self) -> bool {
+        let (editor, pane) = (&self.workflow_editor, &self.workflow_pane);
+        (editor.raise && editor.asked_for) || (pane.raise && pane.asked_for)
+    }
+
     /// Take the request to bring the Workflow tab to the front, if there is one,
     /// and choose the side that it is about.
     ///

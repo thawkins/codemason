@@ -598,7 +598,7 @@ fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
     // Longer than a window has to get the focus.
     rig.steps(10);
     assert_eq!(
-        dialogs::active(rig.app()),
+        dialogs::active(&rig.app()),
         Some(ActiveDialog::WorkflowQuestion)
     );
     assert!(rig.windows.has_label(id, WAITING));
@@ -629,7 +629,8 @@ fn ask_after_work(work: fn(&mut App), is_wanted: fn(&Question) -> bool) {
     assert!(rig.app().workflow_question().is_none());
     rig.step_until("it asks", |app| app.workflow_question().is_some());
     rig.steps(10);
-    let question = rig.app().workflow_question().expect("a question").question;
+    let app = rig.app();
+    let question = app.workflow_question().expect("a question").question;
     assert!(is_wanted(question), "{question:?}");
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1, "{question:?}");
     let commands = rig.windows.commands(id);
@@ -756,11 +757,14 @@ fn the_questions_of_a_workflow_in_a_window_have_the_keyboard() {
     rig.step_until("it asks", |app| app.workflow_question().is_some());
     rig.press_with(CTRL, Key::End);
     rig.type_text("er");
-    let question = rig.app().workflow_question().expect("a question").question;
-    let Question::Start { inputs, .. } = question else {
-        panic!("{question:?}");
-    };
-    assert_eq!(inputs.get("goal").map(String::as_str), Some("calmer"));
+    {
+        let app = rig.app();
+        let question = app.workflow_question().expect("a question").question;
+        let Question::Start { inputs, .. } = question else {
+            panic!("{question:?}");
+        };
+        assert_eq!(inputs.get("goal").map(String::as_str), Some("calmer"));
+    }
     rig.press_with(Modifiers::NONE, Key::Escape);
     assert!(rig.app().workflow_question().is_none());
 

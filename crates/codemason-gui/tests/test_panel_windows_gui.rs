@@ -51,7 +51,7 @@ fn other_panes_cannot_be_torn_off() {
         let can = PANES.iter().any(|(it, _)| *it == pane);
         assert_eq!(pane.can_tear_off(), can, "{pane:?}");
     }
-    let before = rig.harness.state().layout().clone();
+    let before = rig.shell().layout().clone();
     for pane in [
         PaneId::Messages,
         PaneId::Prompt,
@@ -60,7 +60,7 @@ fn other_panes_cannot_be_torn_off() {
     ] {
         rig.tear_off(pane);
         assert_eq!(rig.windows.open(), [], "{pane:?}");
-        assert_eq!(rig.harness.state().layout(), &before, "{pane:?}");
+        assert_eq!(rig.shell().layout(), &before, "{pane:?}");
     }
     // That this is not because nothing can.
     rig.tear_off(PaneId::Log);

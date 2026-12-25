@@ -163,9 +163,10 @@ differs is where the person sees the result. The rule is per subcommand:
 ## How it is built
 
 - **Windows:** `codemason-gui` keeps a list of open windows: what each shows, its view
-  state (transcript scroll and caches, prompt state, key routing) and its frame. All of
-  them are drawn in the main window's pass (egui immediate viewports), because the
-  `App` cannot be shared between threads.
+  state (transcript scroll and caches, prompt state, key routing) and its frame. Each
+  draws by itself (an egui deferred viewport) and borrows the one shell, on the same
+  thread. They were drawn in the main window's pass at first, but GNOME does not draw a
+  minimized main window, and they stood still with it.
 - **The session of a window:** app-core gets one public way to run something "as" an
   open session. It is the existing swap of a background session, extended to keep the
   menus and status line per window. Drawing and typing use only the swap. The commands,

@@ -52,6 +52,7 @@
 //! presses the dialogs' buttons sent ([`dialogs::take_keys`]).
 
 mod panel_windows;
+mod shared;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,7 +89,8 @@ use crate::platform::menu::{self, MenuAction};
 use crate::platform::window::WindowGeometry;
 use crate::ribbon::{RibbonAction, RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
-use panel_windows::{panel_body, tab_title};
+use panel_windows::{ClosedWindow, panel_body, tab_title};
+pub use shared::SharedShell;
 
 /// Most log records moved into the app per frame, so a burst cannot stall
 /// a frame (the terminal frontend uses the same limit).
@@ -143,8 +145,17 @@ pub struct Shell {
     /// next: [`workflow_tab::keyboard`] acts on the window that is being drawn.
     workflow_call: Option<fn(&egui::Context, &mut App)>,
     /// The actions without a key press that were asked for in a panel window.
-    /// They run once all windows are drawn.
+    /// They run in the next frame of the main one.
     window_actions: Vec<String>,
+    /// The panel windows that were closed, until the same time.
+    closed_windows: Vec<ClosedWindow>,
+    /// The panes whose windows go away in this frame of the main window.
+    removed_windows: Vec<PaneId>,
+    /// Whether [`Self::logic`] has run since the last frame of the main window. In
+    /// the pass of a panel window that means that the desktop does not draw it.
+    awaits_frame: bool,
+    /// Whether the panel windows have called for the main one since then.
+    has_called_main: bool,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
     /// Puts the floating pane window that is being dragged back where it was.
@@ -239,6 +250,10 @@ impl Shell {
             came_back: None,
             workflow_call: None,
             window_actions: Vec::new(),
+            closed_windows: Vec::new(),
+            removed_windows: Vec::new(),
+            awaits_frame: false,
+            has_called_main: false,
             blocked_windows: false,
             window_drag: None,
             close_keys: Vec::new(),
@@ -638,7 +653,7 @@ impl Shell {
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
-            self.show_panel_windows(ui.ctx(), &palette);
+            self.windows.follow_raised(ui.ctx());
             self.show_tab_menu(ui.ctx(), &palette);
         });
         workflow_tab::keyboard::hold(ui, &self.app);
@@ -930,24 +945,7 @@ impl Shell {
                 }
             }
         }
-        if let Some(request) = self.app.take_workflow_tab_request() {
-            if request.gets_keyboard || !self.windows.contains(PaneId::Workflow) {
-                self.bring_to_front(ctx, PaneId::Workflow);
-            } else if self.app.workflow_question().is_some() {
-                // Work that a person has started ends with it, perhaps after they
-                // went to another program. It is asked in the main window.
-                self.windows.raise_main(ctx);
-            } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
-                // It came up by itself: the person may be typing elsewhere.
-                self.windows.call_for(ctx, PaneId::Workflow);
-            }
-            if request.gets_keyboard {
-                if !self.windows.contains(PaneId::Workflow) {
-                    self.raise_main_from_window(ctx);
-                }
-                self.in_workflow_window(ctx, workflow_tab::keyboard::request);
-            }
-        }
+        self.follow_workflow_request(ctx);
         // Jump to the end, and the research chip.
         if crate::panels::messages::is_scroll_requested(ctx) {
             self.bring_to_front(ctx, PaneId::Messages);
@@ -978,6 +976,28 @@ impl Shell {
         }
         self.front_key_panes(ctx);
         self.sync_pinned_tabs(ctx);
+    }
+
+    /// Bring the workflow to the front if something has asked for it.
+    fn follow_workflow_request(&mut self, ctx: &egui::Context) {
+        if let Some(request) = self.app.take_workflow_tab_request() {
+            if request.gets_keyboard || !self.windows.contains(PaneId::Workflow) {
+                self.bring_to_front(ctx, PaneId::Workflow);
+            } else if self.app.workflow_question().is_some() {
+                // Work that a person has started ends with it, perhaps after they
+                // went to another program. It is asked in the main window.
+                self.windows.raise_main(ctx);
+            } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
+                // It came up by itself: the person may be typing elsewhere.
+                self.windows.call_for(ctx, PaneId::Workflow);
+            }
+            if request.gets_keyboard {
+                if !self.windows.contains(PaneId::Workflow) {
+                    self.raise_main_from_window(ctx);
+                }
+                self.in_workflow_window(ctx, workflow_tab::keyboard::request);
+            }
+        }
     }
 
     /// Bring `pane` to the front of its tab group, and its window, if it was
@@ -1643,6 +1663,8 @@ impl Shell {
         self.housekeeping(ctx);
         self.poll_timers(ctx);
         self.external_edit.poll(ctx, &mut self.app);
+        self.awaits_frame = true;
+        self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {
             geometry.track(ctx);
@@ -1712,6 +1734,9 @@ impl Shell {
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
         crate::label_selection::install(ui.ctx());
+        self.awaits_frame = false;
+        self.has_called_main = false;
+        self.follow_panel_windows(ui.ctx());
         // Before anything puts input of an earlier frame back. Keys act only
         // inside a frame, so a dialog that came up between two was opened by an
         // event, and nobody has seen it. One that a key opened keeps the keys
@@ -1801,13 +1826,7 @@ impl Shell {
         }
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
-        // Whatever has opened the dialog, it is answered in the main window.
-        let blocks_windows = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
-        if blocks_windows && !self.blocked_windows {
-            self.raise_main_from_window(ui.ctx());
-            self.windows.raise_main_instead(ui.ctx());
-        }
-        self.blocked_windows = blocks_windows;
+        self.follow_dialogs(ui.ctx());
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.

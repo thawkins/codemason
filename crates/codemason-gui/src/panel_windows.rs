@@ -2,8 +2,8 @@
 //!
 //! [`PanelWindows`] is the list of them, with what each needs to open: its id,
 //! its size and the place where it opens. The shell draws them
-//! (`crate::shell`), each in the main window's pass, and keeps the pane out of
-//! the dock meanwhile.
+//! (`crate::shell`), each in frames of its own, and keeps the pane out of the
+//! dock meanwhile.
 //!
 //! Dependencies: `egui` (viewports), `craft-window` (who draws the frame),
 //! [`crate::dock`] for the panes and [`crate::main_thread`] for the
@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use craft_window::policy::Frame;
-use egui::{Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use egui::{Id, Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 
 use crate::dock::PaneId;
 use crate::main_thread::window_viewport;
@@ -46,9 +46,11 @@ pub struct TearOff {
 }
 
 /// One open window.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct PanelWindow {
     pane: PaneId,
+    /// The title it has on the desktop; `None` until it is open.
+    title: Option<String>,
     /// Where it opens on the screen; `None` leaves that to the desktop. Never
     /// changed, because the window would move there again.
     position: Option<Pos2>,
@@ -101,7 +103,11 @@ impl PanelWindows {
                 .map(|(main, pointer)| main.min + pointer.to_vec2());
             at_pointer.or_else(|| main.outer_rect.map(|main| main.min + BESIDE))
         });
-        self.windows.push(PanelWindow { pane, position });
+        self.windows.push(PanelWindow {
+            pane,
+            title: None,
+            position,
+        });
     }
 
     /// Bring the window of `pane` to the front, if it has one.
@@ -111,7 +117,7 @@ impl PanelWindows {
     /// * `ctx` - the context that all windows share.
     /// * `pane` - the pane.
     pub fn raise(&mut self, ctx: &egui::Context, pane: PaneId) {
-        if self.contains(pane) {
+        if self.is_open(pane) {
             self.raise_window(ctx, viewport_id(pane));
         }
     }
@@ -126,10 +132,10 @@ impl PanelWindows {
     pub fn call_for(&mut self, ctx: &egui::Context, pane: PaneId) {
         let window = viewport_id(pane);
         // One that may still get the focus asks by itself.
-        if !self.contains(pane) || self.raised.iter().any(|raised| raised.window == window) {
+        if !self.is_open(pane) || self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
-        let check_at = ctx.input_for(ViewportId::ROOT, |i| i.time);
+        let check_at = self.now(ctx);
         self.raised.push(Raised { window, check_at });
         ctx.request_repaint_of(ViewportId::ROOT);
     }
@@ -147,11 +153,19 @@ impl PanelWindows {
     fn raise_window(&mut self, ctx: &egui::Context, window: ViewportId) {
         ctx.send_viewport_cmd_to(window, ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
-        let check_at = ctx.input_for(ViewportId::ROOT, |i| i.time) + FOCUS_WAIT;
+        let check_at = self.now(ctx) + FOCUS_WAIT;
         self.raised.retain(|raised| raised.window != window);
         self.raised.push(Raised { window, check_at });
-        // All windows are drawn with the main one.
         ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// egui's time, which all windows share. Each has it from its last frame, so
+    /// that of the main window stands still while it is not drawn.
+    fn now(&self, ctx: &egui::Context) -> f64 {
+        std::iter::once(ViewportId::ROOT)
+            .chain(self.open_ids())
+            .map(|window| ctx.input_for(window, |i| i.time))
+            .fold(0.0, f64::max)
     }
 
     /// Bring the main window to the front instead of the panel windows that may
@@ -170,13 +184,13 @@ impl PanelWindows {
     }
 
     /// Let the raised windows that did not get the focus ask for attention, once
-    /// each. Call it in every frame.
+    /// each. Call it in every frame of every window.
     ///
     /// # Arguments
     ///
-    /// * `ctx` - the context of the main window.
+    /// * `ctx` - the context, in the pass of the window.
     pub fn follow_raised(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
+        let now = self.now(ctx);
         self.raised.retain(|raised| {
             let left = raised.check_at - now;
             if left > 0.0 {
@@ -199,11 +213,10 @@ impl PanelWindows {
     /// * `ctx` - the context that all windows share.
     #[must_use]
     pub fn has_focus(&self, ctx: &egui::Context) -> bool {
-        let mut windows = self.windows.iter();
-        windows.any(|window| is_focused(ctx, viewport_id(window.pane)))
+        self.open_ids().any(|window| is_focused(ctx, window))
     }
 
-    /// Forget the window of `pane`. It closes when it is not drawn any more.
+    /// Forget the window of `pane`. It closes with the next frame of the main window.
     ///
     /// # Arguments
     ///
@@ -212,6 +225,66 @@ impl PanelWindows {
         self.windows.retain(|window| window.pane != pane);
         let id = viewport_id(pane);
         self.raised.retain(|raised| raised.window != id);
+    }
+
+    /// Note that the main window's frame opens the window of `pane`, or keeps it
+    /// open, with this title.
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - the pane.
+    /// * `title` - the title of the window.
+    pub fn note_open(&mut self, pane: PaneId, title: &str) {
+        if let Some(window) = self.windows.iter_mut().find(|window| window.pane == pane) {
+            window.title = Some(title.to_string());
+        }
+    }
+
+    /// Change the title of an open window on the desktop. egui does it only when
+    /// the title is not the one of the last frame of the main window, and between
+    /// two of them it can change and change back.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    /// * `pane` - the pane.
+    /// * `title` - the title of the window.
+    pub fn retitle(&mut self, ctx: &egui::Context, pane: PaneId, title: &str) {
+        let mut windows = self.windows.iter_mut();
+        if let Some(window) = windows.find(|window| window.pane == pane)
+            && window.title.as_deref().is_some_and(|last| last != title)
+        {
+            window.title = Some(title.to_string());
+            let command = ViewportCommand::Title(title.to_string());
+            ctx.send_viewport_cmd_to(viewport_id(pane), command);
+        }
+    }
+
+    /// Whether the window of `pane` is open by now.
+    fn is_open(&self, pane: PaneId) -> bool {
+        let id = viewport_id(pane);
+        self.open_ids().any(|open| open == id)
+    }
+
+    /// The ids of the windows that are open by now. egui knows nothing of the
+    /// others, and would open one without a pane for an id that it is asked about.
+    ///
+    /// # Returns
+    ///
+    /// The ids, in the order in which their windows were opened.
+    pub fn open_ids(&self) -> impl Iterator<Item = ViewportId> {
+        let open = self.windows.iter().filter(|window| window.title.is_some());
+        open.map(|window| viewport_id(window.pane))
+    }
+
+    /// Whether a window waits for the main one to open it.
+    ///
+    /// # Returns
+    ///
+    /// `true` until that is drawn.
+    #[must_use]
+    pub fn has_waiting(&self) -> bool {
+        self.windows.iter().any(|window| window.title.is_none())
     }
 
     /// The panes that have a window.
@@ -274,9 +347,33 @@ fn is_focused(ctx: &egui::Context, window: ViewportId) -> bool {
     ctx.input_for(window, |i| i.viewport().focused == Some(true))
 }
 
-/// Take the keyboard focus from the window being drawn if it has just opened.
-/// egui forgets a closed window except for its focus, which would come back with
-/// the next window of the same pane. Call it before anything reads the focus.
+/// What the counts of a panel window start from. egui counts the frames of a window
+/// from 0 again when it is closed and opened, and what was recorded in the old one
+/// would then look new.
+#[derive(Debug, Clone, Copy, Default)]
+struct Counts {
+    /// Added to egui's count of the frames, and of the passes.
+    base: (u64, u64),
+    /// The sums in the last frame.
+    last: (u64, u64),
+}
+
+impl Counts {
+    /// The egui memory slot of the counts of the window being drawn.
+    fn slot(ctx: &egui::Context) -> Id {
+        Id::unique(("codemason_panel_window_counts", ctx.viewport_id()))
+    }
+
+    /// The counts of the window being drawn. The main window never starts again.
+    fn of(ctx: &egui::Context) -> Self {
+        let slot = Self::slot(ctx);
+        ctx.data(|d| d.get_temp(slot)).unwrap_or_default()
+    }
+}
+
+/// Forget what a closed window of the same pane has left, if the window being drawn
+/// has just opened: its keyboard focus, which egui would give to this one, and its
+/// records ([`frame_nr`]). Call it in every pass before anything reads them.
 ///
 /// # Arguments
 ///
@@ -287,13 +384,21 @@ pub fn forget_old_focus(ctx: &egui::Context) {
     if is_new && let Some(focused) = ctx.memory(|m| m.focused()) {
         ctx.memory_mut(|m| m.surrender_focus(focused));
     }
+    let mut counts = Counts::of(ctx);
+    if is_new {
+        // A record of the frame before is still good, so leave one out.
+        counts.base = (counts.last.0 + 2, counts.last.1 + 2);
+    }
+    counts.last = (
+        counts.base.0 + ctx.cumulative_frame_nr(),
+        counts.base.1 + ctx.cumulative_pass_nr(),
+    );
+    let slot = Counts::slot(ctx);
+    ctx.data_mut(|d| d.insert_temp(slot, counts));
 }
 
-/// The number of the frame, for a record that is only good for a few frames.
-///
-/// All windows are drawn in the frames of the main one, so its count is good for
-/// each of them. A window's own count begins at 0 again when the window is
-/// closed and opened, and an old record would then look like a new one.
+/// The number of the frame of the window being drawn, for a record that is only good
+/// for a few frames of that window.
 ///
 /// # Arguments
 ///
@@ -301,9 +406,11 @@ pub fn forget_old_focus(ctx: &egui::Context) {
 ///
 /// # Returns
 ///
-/// The count, which only grows.
-pub(crate) fn frame_nr(ctx: &egui::Context) -> u64 {
-    ctx.cumulative_frame_nr_for(ViewportId::ROOT)
+/// The count, which only grows, also when the window is closed and opened.
+#[doc(hidden)]
+#[must_use]
+pub fn frame_nr(ctx: &egui::Context) -> u64 {
+    Counts::of(ctx).base.0 + ctx.cumulative_frame_nr()
 }
 
 /// [`frame_nr`] for passes. A frame can have several.
@@ -314,7 +421,7 @@ pub(crate) fn frame_nr(ctx: &egui::Context) -> u64 {
 ///
 /// # Returns
 ///
-/// The count, which only grows.
+/// The count, which only grows, also when the window is closed and opened.
 pub(crate) fn pass_nr(ctx: &egui::Context) -> u64 {
-    ctx.cumulative_pass_nr_for(ViewportId::ROOT)
+    Counts::of(ctx).base.1 + ctx.cumulative_pass_nr()
 }

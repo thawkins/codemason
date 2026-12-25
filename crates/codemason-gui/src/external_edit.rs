@@ -57,7 +57,7 @@ impl ExternalEdit {
             let result = edit_in_external_editor(&text, &editor, &scratch);
             // INTENTIONAL: the window may have closed; nothing waits for the result then.
             let _ = tx.send(result);
-            repaint.request_repaint();
+            repaint.request_repaint_of(egui::ViewportId::ROOT);
         });
         self.job = Some(rx);
         ctx.request_repaint_after(POLL_INTERVAL);

@@ -31,7 +31,7 @@ use tokio::task::JoinHandle;
 /// # Arguments
 ///
 /// * `bus_rx` - a receiver subscribed to the agent event bus.
-/// * `ctx` - the egui context to wake with `request_repaint` after each event.
+/// * `ctx` - the egui context whose main window is woken after each event.
 /// * `queue` - the sending half of the queue the [`crate::Shell`] drains.
 /// * `lag` - the App's broadcast-lag counter; each lag adds the number of
 ///   skipped events.
@@ -53,12 +53,13 @@ pub fn spawn_event_bridge(
                     if queue.send(event).is_err() {
                         break;
                     }
-                    ctx.request_repaint();
+                    // Without the id it is the window that is drawn just now.
+                    ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
                 Err(RecvError::Lagged(n)) => {
                     tracing::warn!("{n} broadcast events skipped in GUI bridge task");
                     lag.fetch_add(n, Ordering::Relaxed);
-                    ctx.request_repaint();
+                    ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
                 Err(RecvError::Closed) => break,
             }

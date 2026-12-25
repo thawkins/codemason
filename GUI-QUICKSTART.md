@@ -1602,6 +1602,9 @@ What is different in such a window:
   permission request does not dim them, and no key you press there answers it.
 - Hiding the sessions sidebar does not close the windows. Closing the main window
   closes them all.
+- You can minimize the main window and go on working in the others. A window that you
+  close meanwhile is only minimized, and goes away when you open the main window again.
+  If something needs the main window, such as a dialog, it asks for attention.
 
 If a tab cannot be dragged out, use its menu or the command palette:
 
