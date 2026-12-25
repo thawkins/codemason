@@ -14,7 +14,7 @@
 //!
 //! The question and the list's footer lie at the same place, so what was meant for
 //! one could press the other. After such a change the pointer's clicks count only
-//! once the buttons have been in view for a while ([`Settling`]); until then they
+//! once the buttons have been in view for a while (`Settling`); until then they
 //! are dimmed. A held key presses once ([`prepare`]).
 //!
 //! Dependencies: `codemason-app-core`, `chrono` (ages), `egui` and this crate's
