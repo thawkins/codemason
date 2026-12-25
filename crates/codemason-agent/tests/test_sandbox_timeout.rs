@@ -194,16 +194,36 @@ async fn the_watchdog_leaves_no_trace_in_the_output() {
     let scratch = crate::test_temp_dir().expect("scratch");
     for shell in shells() {
         let sandbox = HostShell::new(shell, String::new(), scratch.path());
-        let output = sandbox.bash("echo out", 60).await.expect("a result");
-        let text = output.content;
-        assert!(text.trim_end().ends_with("\n\nout"), "{shell:?}: {text}");
-        let output = sandbox.bash("echo err >&2", 60).await.expect("a result");
-        let text = output.content;
-        assert!(
-            text.trim_end().ends_with("[stderr]\nerr"),
-            "{shell:?}: {text}"
-        );
+        for command in ["echo out", "echo err >&2"] {
+            let output = sandbox.bash(command, 60).await.expect("a result");
+            let (text, wanted) = (output.content, without_watchdog(shell, command));
+            assert!(text.trim_end().ends_with(&wanted), "{shell:?}: {text}");
+        }
     }
+}
+
+/// The end of the result of `command` when nothing watches it. It holds what the
+/// login profile of this computer prints, which is no fault of the watchdog: on
+/// Ubuntu that calls `run-parts` with an option that BusyBox does not know.
+fn without_watchdog(shell: &[&str], command: &str) -> String {
+    let output = std::process::Command::new(shell[0])
+        .args(&shell[1..])
+        .args(["-c", &format!("sh -lc '{command}'")])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the command");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut end = String::from("\n\n");
+    end.push_str(stdout.trim_end());
+    if !stderr.is_empty() {
+        if !stdout.is_empty() {
+            end.push_str("\n\n");
+        }
+        end.push_str("[stderr]\n");
+        end.push_str(stderr.trim_end());
+    }
+    end
 }
 
 /// What the timeout promises: all of the command is killed, and only that
