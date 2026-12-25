@@ -37,3 +37,30 @@ async fn test_bridge_lagged_events_increment_lag_counter() {
     assert_eq!(lag.load(Ordering::Relaxed), 5);
     task.abort();
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_event_wakes_the_main_window_while_another_one_is_drawn() {
+    let bus = EventBus::new(4);
+    let ctx = egui::Context::default();
+    let (queue_tx, mut queue_rx) = tokio::sync::mpsc::unbounded_channel();
+    let lag = Arc::new(AtomicU64::new(0));
+    let task = spawn_event_bridge(bus.subscribe(), ctx.clone(), queue_tx, lag);
+    bus.publish(notice(0));
+
+    // The first frames of a window ask for more by themselves.
+    for _ in 0..3 {
+        ctx.run_ui(egui::RawInput::default(), |_| ())
+            .drop_without_applying_deltas();
+    }
+    let other = egui::ViewportId::from_hash_of("other");
+    ctx.begin_pass(egui::RawInput {
+        viewport_id: other,
+        viewports: std::iter::once((other, egui::ViewportInfo::default())).collect(),
+        ..egui::RawInput::default()
+    });
+    assert!(!ctx.has_requested_repaint_for(&egui::ViewportId::ROOT));
+    queue_rx.recv().await.expect("the event");
+    assert!(ctx.has_requested_repaint_for(&egui::ViewportId::ROOT));
+    ctx.end_pass().drop_without_applying_deltas();
+    task.abort();
+}

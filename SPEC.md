@@ -3536,10 +3536,23 @@ dimmed, take no input and say `Waiting for an answer in the main window`
 (`dialogs::blocks_panel_windows`). Permission requests, rollback offers and context menus
 do not dim them.
 
-**Drawing:** each window is an egui immediate viewport, drawn in the main window's pass
-with the same `App` (`shell/panel_windows.rs`; `PanelWindows` holds the list). The pane
-is out of the dock layout meanwhile. The `App` is told which panels have a window
+**Drawing:** each window is an egui deferred viewport, which draws by itself with the same
+`App` (`shell/panel_windows.rs`; `PanelWindows` holds the list). Its callback reaches the
+shell through `SharedShell` (`shell/shared.rs`), which is what eframe runs. The pane is
+out of the dock layout meanwhile. The `App` is told which panels have a window
 (`App::note_panels_in_windows`), so that they stay up to date.
+
+**While the main window is not drawn:** a desktop can stop drawing it, as GNOME does while
+it is minimized or covered. `Shell::logic` still runs then and wakes the panel windows.
+They show what is new, take input, change their titles and run the App's own shortcuts
+(`Shell::go_on_without_main`). The rest waits for a frame of the main window
+(`Shell::follow_panel_windows`):
+
+- A panel window that is closed is minimized, because Wayland cannot hide a window. When
+  the main window is drawn again, it goes away and its tab is back.
+- The main window is called for when something needs it: a dialog, a session opened from
+  a panel window, a tab in the main window, or a new panel window. A program cannot
+  restore it on Wayland, so there it asks for attention.
 
 **Limits:** with the main window maximized on a single screen there is no place outside
 to let go. A fixed tab cannot be dragged out while the sidebar floats. The top edge of a

@@ -392,7 +392,7 @@ fn drag(rig: &mut Rig, pane: PaneId, to: Pos2) {
 }
 
 fn layout(rig: &Rig) -> Layout<PaneId> {
-    rig.harness.state().layout().clone()
+    rig.shell().layout().clone()
 }
 
 fn has_drag_label(rig: &Rig) -> bool {
@@ -449,8 +449,7 @@ fn the_new_window_gets_the_first_click_and_key() {
     drag(&mut rig, PaneId::Diff, pos2(2.0, 40.0));
     frame(&mut rig, [Event::PointerGone]);
     rig.click_in(PaneId::Diff, MARK_REVIEWED);
-    let pane = &rig.app().diff_pane;
-    assert_eq!(pane.reviewed.len(), 1);
+    assert_eq!(rig.app().diff_pane.reviewed.len(), 1);
     rig.close_window(PaneId::Diff);
 
     drag(&mut rig, PaneId::Log, pos2(2.0, 40.0));

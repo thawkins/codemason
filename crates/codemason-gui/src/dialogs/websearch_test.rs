@@ -187,7 +187,7 @@ pub fn open(ctx: &egui::Context, runtime: Option<&Handle>) {
         }
         // The dialog is drawn again on this frame, with the cards in place of
         // the spinner.
-        wake.request_repaint();
+        wake.request_repaint_of(egui::ViewportId::ROOT);
     });
 }
 
