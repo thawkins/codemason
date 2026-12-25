@@ -7656,7 +7656,10 @@ each tool call into it with `<runtime> exec`:
   shows a question in codemason, so it is answered there on every kind.
 - **System prompt.** With a `docker`, `podman` or `kubernetes` backend the prompt names
   the sandbox's workspace as the working directory, says that it starts empty, and omits
-  the host's file tree and git status. `AGENTS.md` and the README are kept.
+  the host's file tree and git status. `AGENTS.md` and the README are kept. A turn,
+  `/prompt` and the Context panel all resolve the session's backend with
+  `scheduled::backend::session_config`. When it is not usable, `/prompt` shows the error
+  the turn would fail with, and the panel estimates its sizes from the general config.
 - **Fail without fallback (FR-031).** A provisioning failure (missing runtime,
   missing or unpullable image) fails the turn with a `Provision` error and never
   runs the tool on the host.

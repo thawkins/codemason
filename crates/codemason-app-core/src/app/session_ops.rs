@@ -306,6 +306,25 @@ fn run_connector_catalogue_install(
     }
 }
 
+/// `config` as the turns of session `session_id` use it, for a size estimate.
+///
+/// A session whose backend is not usable any more sends no prompt at all; its
+/// sizes are then estimated from `config` as it is.
+fn estimate_config(
+    config: codemason_agent::Config,
+    storage: &codemason_agent::storage::Storage,
+    session_id: Option<&str>,
+) -> Arc<codemason_agent::Config> {
+    let config = Arc::new(config);
+    let Some(id) = session_id else {
+        return config;
+    };
+    codemason_agent::scheduled::backend::session_config(&config, storage, id).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "session backend not usable; context sizes use the general one");
+        config
+    })
+}
+
 /// Disk/SQLite-backed context partitions computed off the UI thread
 /// (T-013/FR-015).
 ///
@@ -780,7 +799,11 @@ impl App {
     /// length is converted to tokens via [`bytes_to_tokens`].
     pub fn system_prompt_token_count(&self) -> u64 {
         let working_dir = self.cwd_path.clone();
-        let config = self.current_config();
+        let config = estimate_config(
+            self.current_config(),
+            &self.storage,
+            self.session.session_id.as_deref(),
+        );
         let memory_config = config.memory.clone();
         let skills = self
             .session_processor
@@ -853,7 +876,11 @@ impl App {
     /// `compute_disk_context_partitions`.
     pub fn context_partition_snapshot(&self) -> ContextPartitionSnapshot {
         let working_dir = self.cwd_path.clone();
-        let config = self.current_config();
+        let config = estimate_config(
+            self.current_config(),
+            &self.storage,
+            self.session.session_id.as_deref(),
+        );
         // Pre-compute the UI-thread-safe partitions (registry caches only)
         // before handing the disk/SQLite-bound work to the shared helper.
         let live = self.live_context_partitions();
@@ -900,6 +927,7 @@ impl App {
         let live = self.live_context_partitions();
         let result_slot = Arc::clone(&self.session.context_snapshot_result);
         let config_dir = self.cwd_path.clone();
+        let session_id = self.session.session_id.clone();
 
         tokio::task::spawn_blocking(move || {
             let config = match codemason_agent::Config::load_for(&config_dir) {
@@ -913,6 +941,7 @@ impl App {
                     codemason_agent::Config::default()
                 }
             };
+            let config = estimate_config(config, &storage, session_id.as_deref());
             let disk = compute_disk_context_partitions(
                 &working_dir,
                 &agent,

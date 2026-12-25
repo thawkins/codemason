@@ -491,6 +491,8 @@ mod test_project_menu;
 mod test_project_services;
 #[path = "test_prompt_readonly.rs"]
 mod test_prompt_readonly;
+#[path = "test_prompt_session_backend.rs"]
+mod test_prompt_session_backend;
 #[path = "test_prompt_size_cap.rs"]
 mod test_prompt_size_cap;
 #[path = "test_prompt_subagent_render.rs"]

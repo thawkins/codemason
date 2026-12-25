@@ -341,6 +341,10 @@
 - The system prompt of such a session names the sandbox's folder and says that it starts
   empty. It named the project folder on your computer, its files and its git status, so
   the agent looked for files that were not there.
+- `/prompt` and the Context panel show the prompt of the session's own backend. For a
+  session with a backend of its own they described the general setting, such as your
+  project folder while the tools ran in a sandbox. When that backend is no longer
+  usable, `/prompt` says so.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an
