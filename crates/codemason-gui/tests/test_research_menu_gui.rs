@@ -2431,6 +2431,95 @@ fn test_research_plan_dialog_held_enter_answers_one_plan() {
     );
 }
 
+/// Put `draft` into the prompt, focused, of an App that could send it.
+fn write_draft(harness: &mut Harness<'static, Shell>, draft: &str) {
+    use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
+    let app = harness.state_mut().app_mut();
+    app.configured_provider = Some(ConfiguredProvider {
+        id: "test".to_string(),
+        name: "test".to_string(),
+        source: ProviderSource::Database,
+    });
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    app.session.input = draft.to_string();
+    app.session.input_cursor = draft.chars().count();
+    harness
+        .ctx
+        .memory_mut(|m| m.request_focus(codemason_gui::panels::prompt::prompt_id()));
+    harness.run_steps(2);
+}
+
+/// The draft is in the prompt and no message was sent.
+fn assert_draft(harness: &Harness<'static, Shell>, draft: &str, when: &str) {
+    let session = &harness.state().app().session;
+    assert_eq!(session.input, draft, "{when}");
+    let sent = session
+        .messages
+        .iter()
+        .filter(|message| message.role == codemason_agent::message::Role::User);
+    assert_eq!(sent.count(), 0, "{when}");
+}
+
+/// The keys are the plan dialog's while it is open: what is typed does not
+/// change the draft behind it, and the Enter that presses a button does not
+/// send the draft, however long it is held.
+#[test]
+fn test_research_plan_dialog_leaves_the_draft() {
+    use codemason_gui::dialogs::research_plan::{CANCEL_RUN, START_RESEARCH};
+    use codemason_research::PlanDecision;
+    for (label, decision) in [
+        (
+            START_RESEARCH,
+            PlanDecision::Approve(vec!["tokio".to_string()]),
+        ),
+        (CANCEL_RUN, PlanDecision::Cancel),
+    ] {
+        let scratch = Scratch::new("plan-review-draft");
+        let (runtime, mut harness) = rig(scratch.dir.dir());
+        write_draft(&mut harness, "my draft");
+        let [first, _second] = two_waiting_plans(&runtime, &mut harness);
+        settle_plan(&mut harness);
+        harness.event(egui::Event::Text("x".to_string()));
+        harness.run_steps(2);
+        assert_draft(&harness, "my draft", "typed behind the dialog");
+        harness.key_press(egui::Key::Backspace);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        assert_draft(&harness, "my draft", "Enter on nothing");
+        assert_eq!(plan_on_screen(&harness), Some("tokio"));
+
+        harness.get_by_label(label).focus();
+        harness.run_steps(1);
+        harness.event(egui::Event::Text("y".to_string()));
+        harness.run_steps(1);
+        assert_draft(&harness, "my draft", "typed on a button");
+        harness.key_down(egui::Key::Enter);
+        harness.run_steps(1);
+        assert_eq!(runtime.block_on(first).expect("run"), decision);
+        assert_draft(&harness, "my draft", "Enter on the button");
+        assert_eq!(plan_on_screen(&harness), Some("smol"));
+
+        // The last plan is answered with an Enter that is held.
+        harness.key_up(egui::Key::Enter);
+        settle_plan(&mut harness);
+        harness.get_by_label(label).focus();
+        harness.run_steps(1);
+        for _ in 0..6 {
+            harness.key_down(egui::Key::Enter);
+            harness.run_steps(1);
+        }
+        assert_eq!(plan_on_screen(&harness), None);
+        assert_draft(&harness, "my draft", "a held Enter");
+        harness.key_up(egui::Key::Enter);
+        harness.run_steps(2);
+
+        // The prompt has the keyboard again.
+        harness.event(egui::Event::Text("!".to_string()));
+        harness.run_steps(2);
+        assert_draft(&harness, "my draft!", "typed after the dialog");
+    }
+}
+
 /// A second plan is shown when the first is decided, without what was being
 /// typed for the first.
 #[test]

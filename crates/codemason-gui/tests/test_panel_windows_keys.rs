@@ -8,16 +8,19 @@ mod support;
 
 use std::sync::Arc;
 
+use codemason_app_core::app::research_plan::PendingPlan;
 use codemason_app_core::app::workflow_editor::Question;
 use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, RollbackOfferState};
 use codemason_app_core::diff_view::DiffLayout;
 use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
+use codemason_gui::dialogs::research_plan::START_RESEARCH;
 use codemason_gui::dialogs::{self, ActiveDialog, blocks_panel_windows};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, viewport_id};
 use codemason_gui::panels::diff::MARK_REVIEWED;
 use codemason_gui::panels::memory::EDIT;
+use codemason_gui::panels::prompt::prompt_id;
 use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, RUN, STEPS_LABEL, settings};
 use codemason_gui::shell::PROMPT_LABEL;
 use craft_ui::docking::PanelState;
@@ -604,6 +607,51 @@ fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
     let commands = rig.windows.commands(id);
     assert!(!calls_for_a_person(&commands), "{commands:?}");
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+}
+
+/// The plan of a research run is answered in the main window, whatever panel is in
+/// a window of its own, and the keyboard is the prompt's again after that.
+#[test]
+fn a_research_plan_is_answered_while_a_panel_has_a_window() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        if pane == PaneId::Workflow {
+            rig.open_flow();
+        }
+        rig.tear_off(pane);
+        let id = viewport_id(pane);
+        rig.windows.set_focused(id, false);
+        rig.steps(10);
+        rig.harness.ctx.memory_mut(|m| m.request_focus(prompt_id()));
+        rig.steps(2);
+        rig.type_text("abc");
+        rig.windows.set_focused(id, true);
+        rig.steps(2);
+        rig.times_raised(ViewportId::ROOT);
+        rig.act(|app| {
+            app.research_plan = Some(Box::new(PendingPlan {
+                project: "/project".to_string(),
+                name: "runtimes".to_string(),
+                topic: "rust async runtimes".to_string(),
+                queries: "tokio".to_string(),
+            }));
+        });
+        rig.steps(10);
+        assert_eq!(rig.times_raised(ViewportId::ROOT), 1, "{pane:?}");
+        assert!(rig.windows.has_label(id, WAITING), "{pane:?}");
+        assert!(!is_prompt_focused(&rig), "{pane:?}");
+        rig.windows.set_focused(id, false);
+        rig.steps(1);
+
+        rig.harness.get_by_label(START_RESEARCH).focus();
+        rig.steps(1);
+        rig.harness.key_press(Key::Enter);
+        rig.steps(3);
+        assert!(rig.app().research_plan.is_none(), "{pane:?}: answered");
+        assert_eq!(rig.app().session.input, "abc", "{pane:?}: not sent");
+        assert!(!rig.windows.has_label(id, WAITING), "{pane:?}");
+        assert!(is_prompt_focused(&rig), "{pane:?}");
+    }
 }
 
 /// Changes the description of the open workflow.

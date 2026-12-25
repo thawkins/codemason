@@ -23,6 +23,7 @@ use crate::material::dialog::{dialog_actions, dialog_body, dialog_frame, dialog_
 use crate::material::editable::editable_lines;
 use crate::metrics::space;
 use crate::palette::palette_for;
+use crate::panels::prompt::prompt_id;
 
 /// The dialog's headline, and its accessible name.
 pub const PLAN_TITLE: &str = "Review the research plan";
@@ -54,6 +55,44 @@ struct Shown {
     since: f64,
 }
 
+/// Where the plan on screen is kept.
+fn shown_id() -> egui::Id {
+    egui::Id::unique("codemason_research_plan_shown")
+}
+
+/// Whether the dialog is on screen, so that the keys are its own.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the dialog's state.
+///
+/// # Returns
+///
+/// `true` from the frame that first draws it until the last plan is answered
+/// and the key that did it is released.
+#[must_use]
+pub fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<Shown>(shown_id()))
+        .is_some()
+}
+
+/// Forget the plan on screen and give the keyboard back to the prompt, unless
+/// the Workflow tab had it before and takes it back itself.
+///
+/// Not while the key that pressed a button is held: it repeats, and Enter would
+/// send the draft.
+fn close(ctx: &egui::Context) {
+    let is_held = ctx.input(|i| i.key_down(egui::Key::Enter) || i.key_down(egui::Key::Space));
+    if is_held || !is_open(ctx) {
+        return;
+    }
+    ctx.data_mut(|data| data.remove::<Shown>(shown_id()));
+    if !crate::panels::workflow_tab::keyboard::waits_for_keyboard(ctx) {
+        ctx.memory_mut(|m| m.request_focus(prompt_id()));
+    }
+    ctx.request_repaint();
+}
+
 /// Draw the dialog while a plan waits for review.
 ///
 /// # Arguments
@@ -65,18 +104,19 @@ struct Shown {
 ///
 /// `true` while the dialog is shown.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
-    let shown_id = egui::Id::unique("codemason_research_plan_shown");
     let Some(mut plan) = app.research_plan.clone() else {
-        ctx.data_mut(|data| data.remove::<Shown>(shown_id));
+        close(ctx);
         return false;
     };
     let key = (plan.project.clone(), plan.name.clone());
     let time = ctx.input(|i| i.time);
-    let since = match ctx.data(|data| data.get_temp::<Shown>(shown_id)) {
+    let since = match ctx.data(|data| data.get_temp::<Shown>(shown_id())) {
         Some(shown) if shown.key == key => shown.since,
         _ => {
             let key = key.clone();
-            ctx.data_mut(|data| data.insert_temp(shown_id, Shown { key, since: time }));
+            ctx.data_mut(|data| data.insert_temp(shown_id(), Shown { key, since: time }));
+            // What is typed now is not for the draft behind the dialog.
+            ctx.memory_mut(|m| m.surrender_focus(prompt_id()));
             time
         }
     };
@@ -138,6 +178,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         ctx.request_repaint_after(Duration::from_secs_f64(since + GRACE_SECS - time));
     } else if let Some(approve) = decision {
         app.research_plan_from_dialog(approve);
+        if app.research_plan.is_none() {
+            close(ctx);
+        }
     }
     true
 }

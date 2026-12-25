@@ -319,6 +319,8 @@
 - Research: when two runs wait for the review of their plan, the second plan is shown after
   the first is decided. It replaced the first one on screen, with your edits. A plan takes
   no click or key for half a second after it appears, so a double click answers one plan.
+  The keys are the dialog's while it is open: `Enter` on one of its buttons also sent the
+  draft in the prompt, and what you typed went into the draft.
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it.
