@@ -117,7 +117,7 @@ impl PanelWindows {
     /// * `ctx` - the context that all windows share.
     /// * `pane` - the pane.
     pub fn raise(&mut self, ctx: &egui::Context, pane: PaneId) {
-        if self.contains(pane) {
+        if self.is_open(pane) {
             self.raise_window(ctx, viewport_id(pane));
         }
     }
@@ -132,7 +132,7 @@ impl PanelWindows {
     pub fn call_for(&mut self, ctx: &egui::Context, pane: PaneId) {
         let window = viewport_id(pane);
         // One that may still get the focus asks by itself.
-        if !self.contains(pane) || self.raised.iter().any(|raised| raised.window == window) {
+        if !self.is_open(pane) || self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
         let check_at = self.now(ctx);
@@ -240,8 +240,9 @@ impl PanelWindows {
         }
     }
 
-    /// Change the title of an open window from its own pass, because the main
-    /// window, which does it otherwise, is not drawn.
+    /// Change the title of an open window on the desktop. egui does it only when
+    /// the title is not the one of the last frame of the main window, and between
+    /// two of them it can change and change back.
     ///
     /// # Arguments
     ///
@@ -257,6 +258,12 @@ impl PanelWindows {
             let command = ViewportCommand::Title(title.to_string());
             ctx.send_viewport_cmd_to(viewport_id(pane), command);
         }
+    }
+
+    /// Whether the window of `pane` is open by now.
+    fn is_open(&self, pane: PaneId) -> bool {
+        let id = viewport_id(pane);
+        self.open_ids().any(|open| open == id)
     }
 
     /// The ids of the windows that are open by now. egui knows nothing of the

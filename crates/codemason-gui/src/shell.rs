@@ -149,6 +149,8 @@ pub struct Shell {
     window_actions: Vec<String>,
     /// The panel windows that were closed, until the same time.
     closed_windows: Vec<ClosedWindow>,
+    /// The panes whose windows go away in this frame of the main window.
+    removed_windows: Vec<PaneId>,
     /// Whether [`Self::logic`] has run since the last frame of the main window. In
     /// the pass of a panel window that means that the desktop does not draw it.
     awaits_frame: bool,
@@ -249,6 +251,7 @@ impl Shell {
             workflow_call: None,
             window_actions: Vec::new(),
             closed_windows: Vec::new(),
+            removed_windows: Vec::new(),
             awaits_frame: false,
             has_called_main: false,
             blocked_windows: false,

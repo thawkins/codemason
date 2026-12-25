@@ -78,7 +78,7 @@ impl SharedShell {
 
     /// Tell egui which panel windows there are. It closes the others.
     fn open_windows(&self, ctx: &egui::Context) {
-        let windows = with(&self.shell, Shell::panel_windows).unwrap_or_default();
+        let windows = with(&self.shell, |shell| shell.panel_windows(ctx)).unwrap_or_default();
         // The shell is free again: a backend with only one window calls back now.
         for (pane, builder) in windows {
             ctx.show_viewport_deferred(viewport_id(pane), builder, move |ui, _| {

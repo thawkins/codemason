@@ -227,15 +227,23 @@ impl Shell {
     }
 
     /// The windows that are to be open, for the main window's frame.
-    pub(super) fn panel_windows(&mut self) -> Vec<(PaneId, ViewportBuilder)> {
+    pub(super) fn panel_windows(&mut self, ctx: &egui::Context) -> Vec<(PaneId, ViewportBuilder)> {
         let mut windows = Vec::new();
+        let removed = std::mem::take(&mut self.removed_windows);
         for pane in self.windows.panes() {
             // It was moved in this frame, and the dock has drawn it already.
             if self.layout.contains(&pane) {
                 continue;
             }
+            if removed.contains(&pane) {
+                // It was closed and opened again. Without a frame between them it
+                // would still be the window that was minimized.
+                ctx.request_repaint();
+                continue;
+            }
             let title = tab_title(&mut self.app, pane, false);
             if let Some(builder) = self.windows.builder(pane, &title, &self.frame) {
+                self.windows.retitle(ctx, pane, &title);
                 self.windows.note_open(pane, &title);
                 windows.push((pane, builder));
             }
@@ -254,6 +262,7 @@ impl Shell {
     /// Do what was asked for in the windows since the last frame of the main one.
     pub(super) fn follow_panel_windows(&mut self, ctx: &egui::Context) {
         for closed in std::mem::take(&mut self.closed_windows).into_iter().rev() {
+            self.removed_windows.push(closed.pane);
             if closed.pane == PaneId::Diff && !self.app.diff_pane.shown {
                 self.windows.remove(closed.pane);
             } else {
@@ -294,7 +303,8 @@ impl Shell {
         }
         let is_wanted = !self.window_actions.is_empty()
             || self.windows.has_waiting()
-            || self.app.is_transcript_wanted();
+            || self.app.is_transcript_wanted()
+            || self.app.is_workflow_tab_wanted();
         if is_wanted && !self.has_called_main && self.windows.has_focus(ctx) {
             self.has_called_main = true;
             self.windows.raise_main(ctx);

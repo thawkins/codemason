@@ -12,7 +12,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::diff_view::file_diff;
 use codemason_app_core::workflow_editor::Document;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
-use codemason_gui::keys::default_keymap;
+use codemason_gui::keys::load_keymap;
 use codemason_gui::panel_windows::{TearOff, viewport_id};
 use codemason_gui::{SharedShell, Shell};
 use craft_keymap::Platform;
@@ -84,7 +84,7 @@ pub fn rig_with(layout: &Layout<PaneId>) -> Rig {
     rig_over(dir, Frame::Native)
 }
 
-/// A window over the project and the layout in `dir`.
+/// A window over the project, the layout and the keys (`keys.json`) in `dir`.
 pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let config = support::scratch_global_config("{}");
@@ -112,9 +112,11 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
     };
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
+    let (keymap, problems) = load_keymap(Platform::Linux, &dir.path().join("keys.json"));
+    assert_eq!(problems, [] as [String; 0]);
     let shell = Shell::new(app)
         .with_layout_file(layout_file(dir.path()))
-        .with_keymap(default_keymap(Platform::Linux))
+        .with_keymap(keymap)
         .with_title_bar(frame)
         .with_sources(events, logs, runtime.handle().clone());
     let mut harness = Harness::builder()

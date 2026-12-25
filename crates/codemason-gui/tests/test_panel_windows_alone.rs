@@ -267,7 +267,16 @@ fn a_new_window_waits_for_the_main_one_and_calls_for_it() {
 
 #[test]
 fn a_window_changes_its_title() {
-    let mut rig = rig_without_main(PaneId::Context);
+    let mut rig = rig();
+    rig.act(|app| {
+        // Without a model the size of the context window is this one.
+        app.session.selected_model = None;
+        app.session.agent_info.model = None;
+        app.session.selected_model_ctx_window = Some(200_000);
+        app.session.last_input_tokens = 0;
+    });
+    rig.tear_off(PaneId::Context);
+    rig.wait_without_main();
     let id = viewport_id(PaneId::Context);
     rig.windows.commands(id);
     let before = codemason_gui::panels::context::tab_title(&rig.app());
@@ -281,6 +290,13 @@ fn a_window_changes_its_title() {
         .iter()
         .filter(|it| matches!(it, ViewportCommand::Title(_)));
     assert_eq!(titles.collect::<Vec<_>>(), [&ViewportCommand::Title(after)]);
+
+    // egui does not see that it changes back.
+    rig.app_mut().session.last_input_tokens = 0;
+    rig.steps(2);
+    let commands = rig.windows.commands(id);
+    let title = ViewportCommand::Title(before);
+    assert!(commands.contains(&title), "{commands:?}");
 }
 
 #[test]
@@ -316,4 +332,41 @@ fn input_of_the_main_window_does_not_reach_another_one() {
     let mut main = input(ViewportId::ROOT, &[Key::D]);
     eframe::App::raw_input_hook(&mut shared, &ctx, &mut main);
     assert_eq!(keys(&main), [Key::A, Key::D]);
+}
+
+#[test]
+fn a_docked_workflow_calls_for_the_main_window() {
+    let mut rig = rig_without_main(PaneId::Log);
+    rig.windows.commands(ViewportId::ROOT);
+    rig.act(|app| {
+        app.workflow_pane.raise = true;
+        app.workflow_pane.asked_for = true;
+    });
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_without_main();
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+}
+
+#[test]
+fn a_window_that_is_closed_and_opened_again_is_a_new_one() {
+    let dir = crate::scratch_tempdir("panel-windows-");
+    std::fs::write(
+        dir.path().join("keys.json"),
+        r#"{ "window.log": "Ctrl+F9" }"#,
+    )
+    .expect("write");
+    let mut rig = rig_over(dir, Frame::Native);
+    rig.tear_off(PaneId::Log);
+    rig.tear_off(PaneId::Diff);
+    let (log, diff) = (viewport_id(PaneId::Log), viewport_id(PaneId::Diff));
+    rig.wait_without_main();
+    rig.windows.ask_to_close(log);
+    rig.wait_without_main();
+    rig.windows.push(diff, rig::press(CTRL, Key::F9));
+    rig.wait_without_main();
+    // The desktop still has the one that was minimized, and egui would keep it.
+    rig.harness.step();
+    assert_eq!(rig.windows.open(), [diff]);
+    rig.steps(3);
+    assert!(rig.windows.open().contains(&log));
 }
