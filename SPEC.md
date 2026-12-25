@@ -7619,6 +7619,8 @@ each tool call into it with `<runtime> exec`:
   `/prompt` and the Context panel all resolve the session's backend with
   `scheduled::backend::session_config`. When it is not usable, `/prompt` shows the error
   the turn would fail with, and the panel estimates its sizes from the general config.
+  Before a session exists the panel uses the backend of the project
+  (`new_session_config`), which the first message gives the session.
 - **Fail without fallback (FR-031).** A provisioning failure (missing runtime,
   missing or unpullable image) fails the turn with a `Provision` error and never
   runs the tool on the host.
