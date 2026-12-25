@@ -820,8 +820,8 @@ address.
   deleted on one loses its files after the set days, even if the other still has it.
 - **A second codemason:** Stop and Delete refuse a sandbox that a running turn uses,
   but do not see turns in another running codemason.
-- **Failed login or missing permission:** when the cluster refuses the login or a request,
-  its cleanup pauses for 6 hours, or until its entry changes or codemason restarts. Restart
+- **Failed login or missing permission:** when the cluster refuses the login or the list
+  of sandboxes, its cleanup pauses for 6 hours, or until its entry changes or codemason restarts. Restart
   codemason after you have corrected the Role. A login without an answer pauses it
   only from the second time in a row.
 - **Several entries for one cluster and namespace** are cleaned up with the login of
