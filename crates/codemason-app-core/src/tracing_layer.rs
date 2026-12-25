@@ -14,16 +14,24 @@ use tracing_subscriber::registry::LookupSpan;
 
 pub use crate::log_channel::{TuiLogReceiver, TuiLogRecord, TuiLogSender, tui_log_channel};
 
-/// The part of the HTTP client that opens connections.
-const CONNECTOR_TARGET: &str = "hyper_util::client::legacy::connect";
+/// Parts of other crates that are logged from `info` up only, because below that they
+/// log what must stay out of a log: the address of a proxy, or what runs in a sandbox.
+const GUARDED_TARGETS: [&str; 4] = [
+    // Each address that is connected to.
+    "hyper_util::client::legacy::connect",
+    "reqwest::connect",
+    // The address of each request. That of a sandbox command holds the whole script.
+    "kube_client::client",
+    // What a sandbox command reads and writes.
+    "tungstenite::protocol",
+];
 
 /// The filter for every log of the app, from the value of `--log-level`: a level,
 /// `all` for everything, or directives of [`EnvFilter`].
 ///
-/// The HTTP client's connector is logged from `info` up only, whatever
-/// `log_level` says. Below that it logs each address it connects to, which can be
-/// that of a proxy, and it does so in tasks of its own, where a caller cannot stop
-/// it. This is a layer beside the [`EnvFilter`] because a more exact directive in
+/// `GUARDED_TARGETS` are logged from `info` up only, whatever `log_level` says.
+/// Some of them log in tasks of their own, where a caller cannot stop them. This is a
+/// layer beside the [`EnvFilter`] because a more exact directive in
 /// `log_level` would win over one added there.
 ///
 /// # Errors
@@ -39,10 +47,11 @@ where
     } else {
         log_level
     };
-    let connector = filter_fn(|metadata| {
-        *metadata.level() <= Level::INFO || !metadata.target().starts_with(CONNECTOR_TARGET)
+    let guard = filter_fn(|metadata| {
+        let is_guarded = |target: &&str| metadata.target().starts_with(target);
+        *metadata.level() <= Level::INFO || !GUARDED_TARGETS.iter().any(is_guarded)
     });
-    Ok(EnvFilter::try_new(directives)?.and_then(connector))
+    Ok(EnvFilter::try_new(directives)?.and_then(guard))
 }
 
 /// A [`tracing_subscriber::Layer`] that sends log records to the log panel.
