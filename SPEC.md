@@ -2021,6 +2021,11 @@ and summary output-token values).
 | `summary_tokens` | usize | `1500` | Maximum tokens requested for the compaction summary output (FR-011) |
 | `tool_output_max_chars` | usize | `2000` | Truncation limit for each tool output serialised into the summarisation prompt |
 
+When the automatic compaction before a prompt fails, the prompt goes back into
+the input of its session with its attachments, in front of what was typed
+meanwhile (`App::give_waiting_prompt_back`). It is not sent again by itself, and
+the messages queued behind it wait as they do after a turn that was stopped.
+
 An explicit `threshold` is the trigger point and is honoured exactly. When
 `threshold` is null the derived buffer-based threshold is raised to at least
 70 % of the model's context window, so automatic pre-send compaction never fires
@@ -2847,8 +2852,9 @@ popup afterwards, so parked work never changes what the user is looking at.
 A parked session's queued slash command waits in its queue until the
 session is focused, because slash commands act on the focused view and
 project. A plain message queued behind a compaction is sent while the session
-is parked; its Context panel snapshot is adopted and its run-cost banner ends
-there too (`App::poll_background_sessions`).
+is parked, and its run-cost banner ends there too
+(`App::poll_background_sessions`). Its Context panel snapshot is not kept up to
+date, but refreshed when the session is focused.
 
 What a command started reports to the session it was started in, whichever one
 is focused when it ends (`app/late_results.rs`): `/new`, `/spec govcreate`,

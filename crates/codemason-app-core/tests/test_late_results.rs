@@ -1297,6 +1297,147 @@ async fn autopilot_and_the_queue_start_one_turn() {
     one_turn(&app.session);
 }
 
+/// How the automatic compaction before a prompt ends without a history.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum CompactionEnd {
+    Failed,
+    /// An error event of the session arrives first, the failure after it.
+    ErrorEvent,
+}
+
+/// A prompt with a picture waits for an automatic compaction in A, with
+/// `behind` queued after it. `draft` is typed meanwhile and the compaction ends.
+async fn fail_the_compaction(
+    selected: bool,
+    draft: &str,
+    behind: &str,
+    end: CompactionEnd,
+) -> (Box<App>, String) {
+    let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+    if selected {
+        app.switch_to_session(&a).expect("select A");
+    }
+    app::with_open_session_for_tests(&mut app, &a, |app| {
+        let view = &mut app.session;
+        view.auto_compact_in_progress = true;
+        view.compact_in_progress = true;
+        view.pending_send_after_compact =
+            Some(("the prompt".to_string(), vec!["first.png".into()]));
+        view.input_queue
+            .push_back(queued(behind, MessageOrigin::User));
+        view.input = draft.to_string();
+        view.input_cursor = 1.min(draft.len());
+        if !draft.is_empty() {
+            view.pending_attachments = vec!["second.png".into()];
+        }
+    });
+    if end == CompactionEnd::ErrorEvent {
+        app.handle_event(Event::AgentError {
+            session_id: a.clone(),
+            error: "no answer".to_string(),
+        })
+        .await;
+    }
+    let view = view_of(&app, &a);
+    *view.compact_result.lock().expect("slot") = Some(Err("no answer".to_string()));
+    app.poll_compaction_result();
+    app.resume_queue_after_focus().await;
+    app.resume_queue_after_compaction().await;
+    app.poll_background_sessions().await;
+    (app, a)
+}
+
+/// The open session `id`, selected or parked.
+fn view_of<'a>(app: &'a App, id: &str) -> &'a SessionView {
+    if app.session.session_id.as_deref() == Some(id) {
+        &app.session
+    } else {
+        parked(app, id)
+    }
+}
+
+/// The prompt that waited for a compaction is not lost when that fails, and
+/// what was queued after it does not go out before it.
+#[tokio::test]
+async fn a_failed_compaction_gives_the_waiting_prompt_back() {
+    let cases = [
+        ("", "the prompt", vec!["first.png"]),
+        (
+            "typed since",
+            "the prompt\n\ntyped since",
+            vec!["first.png", "second.png"],
+        ),
+    ];
+    for end in [CompactionEnd::Failed, CompactionEnd::ErrorEvent] {
+        for selected in [true, false] {
+            for (draft, input, pictures) in &cases {
+                let case = format!("{end:?}, selected {selected}, draft {draft:?}");
+                let (mut app, a) = fail_the_compaction(selected, draft, "go on", end).await;
+                let view = view_of(&app, &a);
+                assert_eq!(view.input, *input, "{case}");
+                assert_eq!(view.input_cursor, input.chars().count(), "{case}");
+                let kept: Vec<_> = pictures.iter().map(std::path::PathBuf::from).collect();
+                assert_eq!(view.pending_attachments, kept, "{case}");
+                assert!(view.pending_send_after_compact.is_none(), "{case}");
+                assert_eq!(view.input_queue.len(), 1, "{case}: the queue waits");
+                assert_eq!(last_prompt(view), None, "{case}: nothing was sent");
+                assert!(view.cancel_flag.is_none(), "{case}: no turn runs");
+                let said = "your prompt is back in the input";
+                if selected {
+                    assert!(app.status.contains(said), "{case}: {}", app.status);
+                } else {
+                    let shown = transcript(view);
+                    assert_eq!(shown.matches(said).count(), 1, "{case}: {shown}");
+                    assert!(view.unread, "{case}");
+                    assert_eq!(app.session.input, "", "{case}: not in B");
+                }
+
+                // Sending it goes on with the queue after it.
+                app.switch_to_session(&a).expect("select A");
+                app.handle_event(Event::MessageEnd {
+                    session_id: a.clone(),
+                    message_id: "m".to_string(),
+                    reason: codemason_agent::event::FinishReason::Stop,
+                })
+                .await;
+                assert_eq!(
+                    last_prompt(&app.session).as_deref(),
+                    Some("go on"),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// What was typed before the person looked through the history is kept too: it
+/// is nowhere else.
+#[tokio::test]
+async fn a_prompt_given_back_keeps_the_draft_behind_the_history() {
+    let (mut app, _a, _b) = app_in_a().await;
+    app.session.compact_in_progress = true;
+    app.session.auto_compact_in_progress = true;
+    app.session.pending_send_after_compact = Some(("the prompt".to_string(), Vec::new()));
+    app.session.history_index = Some(0);
+    app.session.history_draft = "typed since".to_string();
+    app.session.input = "recalled".to_string();
+    *app.session.compact_result.lock().expect("slot") = Some(Err("no answer".to_string()));
+    app.poll_compaction_result();
+    assert_eq!(app.session.input, "the prompt\n\ntyped since\n\nrecalled");
+    assert_eq!(app.session.history_index, None);
+}
+
+/// Selecting the session does not run a command that is queued after the
+/// prompt either.
+#[tokio::test]
+async fn a_failed_compaction_keeps_a_queued_command_waiting() {
+    let (mut app, a) = fail_the_compaction(false, "", "/status", CompactionEnd::Failed).await;
+    app.switch_to_session(&a).expect("select A");
+    app.resume_queue_after_focus().await;
+    app.resume_queue_after_compaction().await;
+    assert_eq!(app.session.input_queue.len(), 1);
+}
+
 /// As before, a command waits until its session is selected.
 #[tokio::test]
 async fn a_parked_command_waits_after_compaction() {

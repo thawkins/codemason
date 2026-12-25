@@ -31,7 +31,8 @@ use crate::app::session_ops::recover_poisoned;
 impl App {
     /// Poll the pending compaction result and, if ready, apply the compacted
     /// history to the in-memory session (or surface the failure), then dispatch
-    /// any user message queued behind an auto-compaction-before-send.
+    /// any user message queued behind an auto-compaction-before-send. When the
+    /// compaction failed, that message goes back into the input instead.
     pub fn poll_compaction_result(&mut self) {
         let outcome = {
             let mut guard = recover_poisoned(self.session.compact_result.lock(), "compact_result");
@@ -40,7 +41,10 @@ impl App {
         let Some(outcome) = outcome else {
             return;
         };
-        self.session.compact_in_progress = false;
+        // Already cleared when an error event ended the wait for this result;
+        // that event has dealt with the queue.
+        let waited_for = std::mem::take(&mut self.session.compact_in_progress);
+        let mut given_back = None;
         let was_auto_compaction = self.session.auto_compact_in_progress;
         match outcome {
             Ok(new_messages) => {
@@ -61,13 +65,22 @@ impl App {
                 if was_auto_compaction {
                     self.session.auto_compact_in_progress = false;
                     self.session.auto_compact_failed = true;
-                    self.session.pending_send_after_compact = None;
                     self.push_log_no_agent(
                         LogLevel::Warn,
                         "Auto-compaction failed; send blocked for this turn".to_string(),
                     );
                 }
-                self.status = format!("[warn] compact failed: {err}");
+                given_back = self.give_waiting_prompt_back();
+                match given_back {
+                    Some(note) => {
+                        self.refuse_in_session(format!("[warn] compact failed, {note}: {err}"));
+                    }
+                    None if waited_for => {
+                        self.status = format!("[warn] compact failed: {err}");
+                    }
+                    // The error event has said so, and where the prompt is.
+                    None => {}
+                }
                 self.push_log_no_agent(LogLevel::Error, format!("compaction error: {err}"));
             }
         }
@@ -87,9 +100,48 @@ impl App {
         // `MessageEnd`, so no turn boundary comes back for the entry behind it.
         // Raise the drain marker unless a turn was just dispatched above, and
         // the next housekeeping pass runs the queue (`resume_queue_after_compaction`).
-        if !dispatched && !self.session.input_queue.is_empty() {
+        // Not when the prompt went back into the input: the entries were
+        // written after it and must not go out without it.
+        if waited_for && !dispatched && given_back.is_none() && !self.session.input_queue.is_empty()
+        {
             self.session.queue_awaits_drain = true;
         }
+    }
+
+    /// Put the prompt that waited for a failed automatic compaction back into
+    /// the input of its session, with its attachments, in front of what was
+    /// typed meanwhile. It is not sent again: that could start the same
+    /// compaction over and over.
+    ///
+    /// The queue then waits as after a turn that the person stopped: until the
+    /// next turn ends, or `Next` in the queue menu.
+    ///
+    /// # Returns
+    ///
+    /// What to say about it, or `None` when no prompt was waiting.
+    pub(super) fn give_waiting_prompt_back(&mut self) -> Option<&'static str> {
+        let (text, mut attachments) = self.session.pending_send_after_compact.take()?;
+        let mut parts = vec![text];
+        // While the history is looked through, what was typed is kept aside.
+        if self.session.history_index.take().is_some() {
+            parts.push(std::mem::take(&mut self.session.history_draft));
+        }
+        parts.push(std::mem::take(&mut self.session.input));
+        parts.retain(|part| !part.trim().is_empty());
+        self.session.input = parts.join("\n\n");
+        self.session.input_cursor = self.input_len_chars();
+        self.session.kb_select_anchor = None;
+        self.slash_menu = None;
+        self.file_menu = None;
+        attachments.append(&mut self.session.pending_attachments);
+        self.session.pending_attachments = attachments;
+        self.session.queue_awaits_drain = false;
+        self.session.queue_awaits_focus = false;
+        Some(if self.session.input_queue.is_empty() {
+            "your prompt is back in the input"
+        } else {
+            "your prompt is back in the input and the queue waits for it"
+        })
     }
 
     pub(crate) fn start_provider_compaction_for_session(

@@ -309,6 +309,9 @@
   the first.
 - A message queued behind a compaction is sent when the compaction ends, also in a session
   that is not selected. It waited until you selected the session.
+- When the automatic compaction before a prompt fails, the prompt goes back into the input
+  with its attachments, in front of what you typed meanwhile, and messages queued after it
+  wait. The prompt was lost, and the queue went on without it.
 - Autopilot and a queued message no longer start two turns at once after a compaction.
 - Research: when two runs wait for the review of their plan, the second plan is shown after
   the first is decided. It replaced the first one on screen, with your edits. A plan takes

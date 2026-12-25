@@ -2303,10 +2303,11 @@ impl App {
         self.session.is_processing = false;
         self.session.cancel_flag = None;
         self.session.agent_halted = false;
+        let mut given_back = None;
         if self.session.auto_compact_in_progress {
             self.session.auto_compact_in_progress = false;
             self.session.auto_compact_failed = true;
-            self.session.pending_send_after_compact = None;
+            given_back = self.give_waiting_prompt_back();
             self.push_log_no_agent(
                 LogLevel::Warn,
                 "Auto-compaction failed; send blocked for this turn".to_string(),
@@ -2326,6 +2327,11 @@ impl App {
         {
             self.session.pending_reverse_create_folder = None;
             self.report_reverse_without_answer(&spec_name);
+        }
+        // What is queued behind a prompt that was not sent waits for it.
+        if let Some(note) = given_back {
+            self.refuse_in_session(format!("[warn] compact failed, {note}: {summary}"));
+            return;
         }
         // FR-007/FR-018: an errored turn must not strand the queue.
         // Every processing/compaction guard the drain checks has just
