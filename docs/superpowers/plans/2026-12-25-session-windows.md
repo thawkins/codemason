@@ -180,6 +180,7 @@ Decisions:
 - **Menus per project** (`ProjectMenus`, by project root): the skill registry, user commands, plugin commands, agents and the file list. They are filled when the window opens, exchanged on entry, and filled again after `/reload`, a plugin change or `/browse_refresh`.
 - **Services:** `execute_slash_command` and `!` commands switch the project's services when the entered session has another project, and switch back at their end, also after an early return.
 - When the selection changes while a session is entered, the project services end up as those of the session that is selected afterwards, and no index is parked under another project's folder (`switch_project_services` parks what is loaded under `cwd_path`, which an entered session has replaced). The same for `with_open_session`, whose closure must not change the selection until then.
+- Entering a session inside another one becomes normal: `mark_parked_unread` and `refuse_in_session` (`late_results.rs`) must ask whether the session is on screen (selected, or with a window), not `in_background_swap`, which is also set when the selected session is entered from a parked one.
 - Events and polls of a session with a window go through `enter_session`, so that their status is shown in its window. Others go on with `enter_background`.
 - An open window counts as selected for the queue: `in_background_swap` stays `false`, and `resume_queue_after_focus` runs for each window.
 - `poll_timers` and `next_timer_due` cover the status line, the banner and the question countdown of every window.
