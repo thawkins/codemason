@@ -28,6 +28,7 @@ pub mod files;
 pub mod render;
 mod research;
 pub mod run;
+mod same;
 pub mod score;
 pub mod understand;
 
@@ -46,6 +47,7 @@ pub use files::{comparison_path, load_comparison, newest_comparison, newest_comp
 pub use render::{render_cloaked_report, render_report, verdict_reasons};
 pub use research::CELLS_FILLED;
 pub use run::COMPARE_STAGES;
+pub use same::merge_same;
 pub use score::{
     BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Reason, Verdict, cell_support,
     is_tie, option_support, rank, rank_text, score_cells, standing, summary_line, write_verdict,
