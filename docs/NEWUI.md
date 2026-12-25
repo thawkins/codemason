@@ -347,3 +347,9 @@ Total: about 12 to 16 working days. Phases 1 and 2 can run in parallel; 4 and
   button, `material::text_field::outlined_dense_field` for the theme
   editor's hex fields, and `material::feedback::circular_progress_sized`
   for the busy spinner.
+- `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory` can each
+  have a window of their own (`SPEC.md`, 6.1d). It has the title strip or the
+  desktop's frame, as the main window has. The menu of a fixed tab is a
+  `material::menu::menu_frame`, and the label beside a tab that is dragged out is
+  `material::feedback::drag_tooltip`. The entry in the menu of `Workflow` and
+  `Diff` is a plain button, because craft-ui draws that menu.

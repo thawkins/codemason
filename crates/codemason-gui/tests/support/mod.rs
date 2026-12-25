@@ -18,6 +18,9 @@ use codemason_agent::{
 };
 use codemason_app_core::app::App;
 
+#[allow(dead_code)]
+pub mod windows;
+
 /// Build an [`App`] backed by an in-memory database.
 ///
 /// Creates a full `SessionProcessor`, provider/tool registries, and permission

@@ -1,0 +1,609 @@
+//! Each window has its own keyboard and mouse input.
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use codemason_agent::message::Message;
+use codemason_app_core::app::App;
+use codemason_app_core::log_channel::tui_log_channel;
+use codemason_app_core::theme_tokens::ThemeCatalog;
+use codemason_gui::Shell;
+use codemason_gui::dialogs::context_menu;
+use codemason_gui::dock_tabs;
+use codemason_gui::keys::default_keymap;
+use codemason_gui::label_selection;
+use codemason_gui::palette::Palette;
+use codemason_gui::panel_windows::forget_old_focus;
+use codemason_gui::panels::keyboard_owner;
+use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::panels::workflow_tab::{keyboard, workflow_tab_ui};
+use egui::{ViewportBuilder, ViewportId};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use support::windows::FakeWindows;
+
+/// The id of the one window the tests open.
+fn other_window() -> ViewportId {
+    ViewportId::from_hash_of("test_other_window")
+}
+
+/// Draw `contents` in the other window.
+fn show_other_window(ctx: &egui::Context, mut contents: impl FnMut(&mut egui::Ui)) {
+    let builder = ViewportBuilder::default()
+        .with_title("Other")
+        .with_inner_size([400.0, 300.0]);
+    ctx.show_viewport_immediate(other_window(), builder, |ui, _class| contents(ui));
+}
+
+#[test]
+fn windows_are_drawn_apart() {
+    /// Whether the window is shown, and what happened in it.
+    struct State {
+        is_shown: bool,
+        clicks: usize,
+        close_requests: usize,
+        is_focused: bool,
+    }
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, state: &mut State| {
+            ui.label("In the main window");
+            if !state.is_shown {
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            let clicks_before = state.clicks;
+            show_other_window(&ctx, |ui| {
+                if ui.button("In the window").clicked() {
+                    state.clicks += 1;
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                ui.label(format!("{} clicks", state.clicks));
+                ui.input(|i| {
+                    state.close_requests += usize::from(i.viewport().close_requested());
+                    state.is_focused = i.focused;
+                });
+            });
+            if state.clicks > clicks_before {
+                ctx.send_viewport_cmd_to(other_window(), egui::ViewportCommand::Focus);
+            }
+        },
+        State {
+            is_shown: false,
+            clicks: 0,
+            close_requests: 0,
+            is_focused: false,
+        },
+    );
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.run();
+    assert_eq!(windows.open(), [] as [ViewportId; 0]);
+
+    harness.state_mut().is_shown = true;
+    harness.run();
+    let id = other_window();
+    assert_eq!(windows.open(), [id]);
+    assert_eq!(windows.title(id), "Other");
+    assert!(windows.has_label(id, "In the window"));
+    assert!(!windows.has_label(id, "In the main window"));
+    assert!(harness.query_by_label("In the window").is_none());
+    assert!(harness.query_by_label("In the main window").is_some());
+
+    // The commands of both windows reach the window they were sent to.
+    windows.commands(id);
+    windows.click(id, "In the window");
+    harness.run();
+    assert_eq!(harness.state().clicks, 1);
+    assert!(windows.has_label(id, "1 clicks"));
+    let commands = windows.commands(id);
+    assert!(commands.contains(&egui::ViewportCommand::Minimized(true)));
+    assert!(commands.contains(&egui::ViewportCommand::Focus));
+    assert_eq!(windows.commands(id), [] as [egui::ViewportCommand; 0]);
+    harness
+        .ctx
+        .send_viewport_cmd_to(ViewportId::ROOT, egui::ViewportCommand::Focus);
+    harness.run();
+    assert!(
+        windows
+            .commands(ViewportId::ROOT)
+            .contains(&egui::ViewportCommand::Focus)
+    );
+
+    assert!(harness.state().is_focused);
+    windows.set_focused(id, false);
+    windows.ask_to_close(id);
+    harness.run_steps(3);
+    assert!(!harness.state().is_focused);
+    assert_eq!(harness.state().close_requests, 1);
+
+    harness.state_mut().is_shown = false;
+    harness.run();
+    assert_eq!(windows.open(), [] as [ViewportId; 0]);
+}
+
+#[test]
+fn a_control_in_one_window_does_not_hide_the_others_record() {
+    /// Whether the other window is shown, and what each window was told when
+    /// its frame began.
+    #[derive(Default)]
+    struct State {
+        is_shown: bool,
+        main_holds: bool,
+        other_holds: bool,
+    }
+    /// Draw a control that has the focus and acts from the keyboard.
+    fn focused_control(ui: &mut egui::Ui) {
+        let button = ui.button("Control");
+        button.request_focus();
+        keyboard_owner::register(ui.ctx(), button.id);
+    }
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, state: &mut State| {
+            state.main_holds = keyboard_owner::holds_keyboard(ui.ctx());
+            focused_control(ui);
+            if state.is_shown {
+                show_other_window(ui.ctx(), |ui| {
+                    state.other_holds = keyboard_owner::holds_keyboard(ui.ctx());
+                    // Another id than in the main window.
+                    ui.push_id("other", focused_control);
+                });
+            }
+        },
+        State::default(),
+    );
+    let _windows = FakeWindows::install(&harness.ctx);
+    // The frames are counted per window, so the counts differ from now on.
+    harness.run_steps(20);
+    assert!(harness.state().main_holds);
+
+    harness.state_mut().is_shown = true;
+    for _ in 0..3 {
+        harness.step();
+        assert!(harness.state().main_holds);
+    }
+    assert!(harness.state().other_holds);
+}
+
+/// Where the main window has its tab strip or its transcript.
+const AREA: egui::Rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 30.0));
+
+/// A point of [`AREA`].
+const INSIDE: egui::Pos2 = egui::pos2(50.0, 15.0);
+
+/// The events of a click with `button` at [`INSIDE`].
+fn click_inside(button: egui::PointerButton) -> Vec<egui::Event> {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: INSIDE,
+        button,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![egui::Event::PointerMoved(INSIDE), press(true), press(false)]
+}
+
+/// The right-clicks that a label at [`AREA`] got in each window.
+#[derive(Default)]
+struct RightClicks {
+    main: usize,
+    other: usize,
+}
+
+/// Two windows with a label at [`AREA`]; `record` runs in every frame of the
+/// main window.
+fn two_labels(record: fn(&egui::Ui)) -> (Harness<'static, RightClicks>, FakeWindows) {
+    fn is_right_clicked(ui: &mut egui::Ui) -> bool {
+        let label = egui::Label::new("Label").sense(egui::Sense::click());
+        ui.put(AREA, label).secondary_clicked()
+    }
+    let mut harness = Harness::builder().build_ui_state(
+        move |ui, clicks: &mut RightClicks| {
+            record(ui);
+            clicks.main += usize::from(is_right_clicked(ui));
+            show_other_window(ui.ctx(), |ui| {
+                clicks.other += usize::from(is_right_clicked(ui));
+            });
+        },
+        RightClicks::default(),
+    );
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.run();
+    (harness, windows)
+}
+
+/// Right-click in the other window, which must reach its label.
+fn right_click_other(harness: &mut Harness<'_, RightClicks>, windows: &FakeWindows) {
+    for event in click_inside(egui::PointerButton::Secondary) {
+        windows.push(other_window(), event);
+    }
+    harness.run();
+    assert_eq!(harness.state().other, 1, "the other window gets its click");
+    assert_eq!(harness.state().main, 0);
+}
+
+/// Right-click in the main window.
+fn right_click_main(harness: &mut Harness<'_, RightClicks>) {
+    for event in click_inside(egui::PointerButton::Secondary) {
+        harness.event(event);
+    }
+    harness.run();
+}
+
+#[test]
+fn a_right_click_in_another_window_is_not_taken() {
+    // The tab strip of the main window.
+    let (mut harness, windows) = two_labels(|ui| {
+        dock_tabs::install(ui.ctx());
+        dock_tabs::set_strip(ui.ctx(), ui.layer_id(), AREA);
+    });
+    right_click_other(&mut harness, &windows);
+    right_click_main(&mut harness);
+    assert_eq!(harness.state().main, 0, "the strip has no menu");
+
+    // The transcript of the main window.
+    let (mut harness, windows) = two_labels(|ui| {
+        context_menu::install(ui.ctx());
+        context_menu::set_transcript_area(ui.ctx(), ui.layer_id(), AREA);
+    });
+    right_click_other(&mut harness, &windows);
+    assert!(!context_menu::take_transcript_right_click(&harness.ctx));
+    right_click_main(&mut harness);
+    assert_eq!(harness.state().main, 0, "the transcript opens its own menu");
+    assert!(context_menu::take_transcript_right_click(&harness.ctx));
+}
+
+#[test]
+fn a_press_in_another_window_keeps_the_transcripts_text() {
+    let mut harness = Harness::builder().build_ui(|ui| {
+        context_menu::install(ui.ctx());
+        ui.label("Transcript");
+        show_other_window(ui.ctx(), |ui| {
+            ui.label("Other");
+        });
+    });
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.run();
+    let text = harness.get_by_label("Transcript").rect();
+    for event in drag(text.left_center(), text.right_center()) {
+        harness.event(event);
+    }
+    harness.run();
+    let selected = context_menu::selected_transcript_text(&harness.ctx);
+    assert_eq!(selected.as_deref(), Some("Transcript"));
+
+    for event in click_inside(egui::PointerButton::Primary) {
+        windows.push(other_window(), event);
+    }
+    harness.step();
+    let selected = context_menu::selected_transcript_text(&harness.ctx);
+    assert_eq!(selected.as_deref(), Some("Transcript"));
+}
+
+/// The events of a drag with the primary button.
+fn drag(from: egui::Pos2, to: egui::Pos2) -> [egui::Event; 4] {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    [
+        egui::Event::PointerMoved(from),
+        button(from, true),
+        egui::Event::PointerMoved(to),
+        button(to, false),
+    ]
+}
+
+/// What the other window says while it has a selection itself.
+const HAS_SELECTION: &str = "This window has a selection";
+
+/// Show the other window with a label in its top left corner.
+fn show_other_text(ctx: &egui::Context) {
+    show_other_window(ctx, |ui| {
+        let is_selected = label_selection::has_selection(ui.ctx());
+        ui.label("Text of the other window");
+        if is_selected {
+            ui.label(HAS_SELECTION);
+        }
+    });
+}
+
+/// Select a part of the label of [`show_other_text`].
+fn select_in_other_window<S>(harness: &mut Harness<'_, S>, windows: &FakeWindows) {
+    for event in drag(egui::pos2(2.0, 8.0), egui::pos2(60.0, 8.0)) {
+        windows.push(other_window(), event);
+        harness.step();
+    }
+    harness.run();
+    assert!(windows.has_label(other_window(), HAS_SELECTION));
+}
+
+/// A main window with a text field, and whether the other window is shown.
+struct Field {
+    text: String,
+    is_shown: bool,
+}
+
+/// Select a part of the text field in the main window.
+fn select_in_field(harness: &mut Harness<'_, Field>) {
+    let field = harness.get_by_role(egui::accesskit::Role::TextInput).rect();
+    let from = field.left_center() + egui::vec2(6.0, 0.0);
+    for event in drag(from, from + egui::vec2(60.0, 0.0)) {
+        harness.event(event);
+    }
+    harness.run();
+}
+
+/// A main window with a text field, and the other window with a text that is
+/// selected.
+fn field_and_other_selection() -> (Harness<'static, Field>, FakeWindows) {
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, state: &mut Field| {
+            context_menu::install(ui.ctx());
+            let name = ui.label("Draft").id;
+            ui.text_edit_singleline(&mut state.text).labelled_by(name);
+            if state.is_shown {
+                show_other_text(ui.ctx());
+            }
+        },
+        Field {
+            text: "a draft in the prompt".to_string(),
+            is_shown: true,
+        },
+    );
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.run();
+    select_in_other_window(&mut harness, &windows);
+    (harness, windows)
+}
+
+#[test]
+fn a_selection_in_another_window_does_not_make_the_draft_transcript_text() {
+    let (mut harness, _windows) = field_and_other_selection();
+    select_in_field(&mut harness);
+    assert_eq!(context_menu::selected_transcript_text(&harness.ctx), None);
+}
+
+#[test]
+fn a_selection_in_a_closed_window_does_not_make_the_draft_transcript_text() {
+    let (mut harness, windows) = field_and_other_selection();
+    harness.state_mut().is_shown = false;
+    harness.run();
+    assert_eq!(windows.open(), [] as [ViewportId; 0]);
+    select_in_field(&mut harness);
+    assert_eq!(context_menu::selected_transcript_text(&harness.ctx), None);
+}
+
+/// The whole main window with a message and a running turn, beside the other
+/// window.
+struct ShellRig {
+    harness: Harness<'static, Shell>,
+    windows: FakeWindows,
+    /// Set when the turn is asked to stop.
+    cancel: Arc<AtomicBool>,
+    /// The shell runs the App's async code on it.
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl ShellRig {
+    fn new() -> Self {
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let app = {
+            let _enter = runtime.enter();
+            let mut app = support::make_app();
+            app.session.session_id = Some("session".to_string());
+            app.session.messages = vec![Message::user_text("session", "In the transcript")];
+            app.session.is_processing = true;
+            app.session.cancel_flag = Some(Arc::clone(&cancel));
+            app
+        };
+        let (_events, events) = tokio::sync::mpsc::unbounded_channel();
+        let (_logs, logs) = tui_log_channel(16);
+        let shell = Shell::new(app)
+            .with_keymap(default_keymap(craft_keymap::Platform::Linux))
+            .with_sources(events, logs, runtime.handle().clone());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1200.0, 900.0))
+            .build_ui_state(
+                |ui, shell: &mut Shell| {
+                    shell.update(ui);
+                    show_other_text(ui.ctx());
+                },
+                shell,
+            );
+        let windows = FakeWindows::install(&harness.ctx);
+        harness.run();
+        Self {
+            harness,
+            windows,
+            cancel,
+            _runtime: runtime,
+        }
+    }
+
+    /// Press Ctrl+C or Ctrl+X in the main window, as egui-winit reports it.
+    fn ctrl(&mut self, event: egui::Event) {
+        let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        let events = &mut self.harness.input_mut().events;
+        events.extend([egui::Event::ModifiersChanged(ctrl), event]);
+        self.harness.run();
+        let events = &mut self.harness.input_mut().events;
+        events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        self.harness.run();
+    }
+
+    /// Whether Ctrl+X, then Ctrl+C reached the App.
+    fn cut_and_copy_reach_app(&mut self) -> (bool, bool) {
+        self.ctrl(egui::Event::Cut);
+        let has_cancelled = self.cancel.load(Ordering::Relaxed);
+        self.ctrl(egui::Event::Copy);
+        (has_cancelled, self.harness.state().app().quit_armed)
+    }
+}
+
+#[test]
+fn a_selection_in_another_window_leaves_ctrl_c_and_ctrl_x_to_the_app() {
+    let mut rig = ShellRig::new();
+    select_in_other_window(&mut rig.harness, &rig.windows);
+    assert_eq!(rig.cut_and_copy_reach_app(), (true, true));
+}
+
+#[test]
+fn a_selection_in_each_window_counts_for_its_own() {
+    let mut rig = ShellRig::new();
+    let text = rig.harness.get_by_label("In the transcript").rect();
+    let inset = egui::vec2(1.0, 0.0);
+    for event in drag(text.left_center() + inset, text.right_center() - inset) {
+        rig.harness.event(event);
+    }
+    rig.harness.run();
+    select_in_other_window(&mut rig.harness, &rig.windows);
+    let selected = context_menu::selected_transcript_text(&rig.harness.ctx);
+    assert_eq!(selected.as_deref(), Some("In the transcript"));
+    assert_eq!(rig.cut_and_copy_reach_app(), (false, false));
+
+    // The one of the main window ends; that of the other window stays.
+    rig.harness.get_by_label(PROMPT_LABEL).click();
+    rig.harness.run();
+    assert!(rig.windows.has_label(other_window(), HAS_SELECTION));
+    assert_eq!(rig.cut_and_copy_reach_app(), (true, true));
+}
+
+/// The Workflow tab in the main window and in the other one, which is drawn first.
+struct TwoTabs {
+    app: App,
+    palette: Palette,
+    /// Whether the other window is open.
+    is_open: bool,
+    /// Whether the main window shows the tab, and not what covers it.
+    is_in_main: bool,
+    /// What the main window does in its next frame.
+    call: Option<fn(&egui::Context, &mut App)>,
+    /// What the other window does in its next frame.
+    other_call: Option<fn(&egui::Context, &mut App)>,
+    /// What had the focus at the end of the frame of each window.
+    main_focus: Option<egui::Id>,
+    other_focus: Option<egui::Id>,
+}
+
+/// [`TwoTabs`] with the tab in both windows.
+fn two_tabs() -> (Harness<'static, TwoTabs>, FakeWindows) {
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, state: &mut TwoTabs| {
+            let ctx = ui.ctx().clone();
+            if let Some(call) = state.call.take() {
+                call(&ctx, &mut state.app);
+            }
+            if state.is_open {
+                let mut call = state.other_call.take();
+                show_other_window(&ctx, |ui| {
+                    forget_old_focus(ui.ctx());
+                    if let Some(call) = call.take() {
+                        call(ui.ctx(), &mut state.app);
+                    }
+                    workflow_tab_ui(ui, &mut state.app, &state.palette);
+                    keyboard::hold(ui, &state.app);
+                    state.other_focus = ui.memory(|m| m.focused());
+                });
+            }
+            if state.is_in_main {
+                workflow_tab_ui(ui, &mut state.app, &state.palette);
+            }
+            keyboard::hold(ui, &state.app);
+            state.main_focus = ui.memory(|m| m.focused());
+        },
+        TwoTabs {
+            app: support::make_app(),
+            palette: Palette::from_tokens(
+                &ThemeCatalog::builtin()
+                    .get("document-light")
+                    .expect("built-in"),
+            ),
+            is_open: false,
+            is_in_main: true,
+            call: None,
+            other_call: None,
+            main_focus: None,
+            other_focus: None,
+        },
+    );
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.state_mut().is_open = true;
+    harness.run_steps(5);
+    assert_eq!(windows.open(), [other_window()]);
+    (harness, windows)
+}
+
+/// What has the focus in the main window, and in the other one.
+fn focus(harness: &Harness<'_, TwoTabs>) -> (Option<egui::Id>, Option<egui::Id>) {
+    let state = harness.state();
+    (state.main_focus, state.other_focus)
+}
+
+#[test]
+fn the_keyboard_of_the_workflow_belongs_to_one_window() {
+    let (mut harness, _windows) = two_tabs();
+    assert_eq!(focus(&harness), (None, None));
+
+    // The tab of the window that asks gets the keyboard, and keeps it.
+    harness.state_mut().call = Some(keyboard::request);
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
+    let tab = focus(&harness).0;
+    assert!(tab.is_some());
+
+    // What is held back in the one window is not held back in the other.
+    harness.state_mut().is_in_main = false;
+    harness.state_mut().call = Some(|ctx, app| keyboard::give_up_unless_typing(ctx, app, true));
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
+    let held = focus(&harness).0;
+    assert!(held.is_some() && held != tab, "{held:?}");
+}
+
+#[test]
+fn taking_and_giving_up_the_keyboard_act_on_one_window() {
+    let (mut harness, _windows) = two_tabs();
+    harness.state_mut().other_call = Some(keyboard::take);
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).0, None, "frame {frame}");
+    }
+    let tab = focus(&harness).1;
+    assert!(tab.is_some());
+
+    harness.state_mut().call = Some(keyboard::take);
+    harness.run_steps(8);
+    assert_eq!(focus(&harness), (tab, tab));
+
+    // There is no prompt here, so nothing has the focus of the main window.
+    harness.state_mut().call = Some(keyboard::give_up);
+    harness.run_steps(8);
+    assert_eq!(focus(&harness), (None, tab));
+}
+
+#[test]
+fn a_window_that_opens_again_does_not_have_the_keyboard_it_had() {
+    let (mut harness, windows) = two_tabs();
+    harness.run_steps(20);
+    harness.state_mut().other_call = Some(keyboard::take);
+    harness.run_steps(8);
+    assert!(focus(&harness).1.is_some());
+
+    harness.state_mut().is_open = false;
+    harness.run_steps(5);
+    assert_eq!(windows.open(), [] as [ViewportId; 0]);
+    harness.state_mut().is_open = true;
+    for frame in 0..8 {
+        harness.step();
+        assert_eq!(focus(&harness).1, None, "frame {frame}");
+    }
+}

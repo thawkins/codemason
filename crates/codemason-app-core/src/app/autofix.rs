@@ -1602,8 +1602,8 @@ impl App {
     /// thread reads them ([`crate::autofix_panel::read_panel`]) and leaves the
     /// result in [`App::autofix_panel_read`]; this pass moves a finished read
     /// into [`App::autofix_panel`] and starts the next one once every
-    /// [`AUTOFIX_PANEL_REFRESH`] while the panel is shown, and every
-    /// [`AUTOFIX_STATUS_REFRESH`] while it is hidden. Called from the
+    /// [`AUTOFIX_PANEL_REFRESH`] while the panel is shown or has a window of its
+    /// own, and every [`AUTOFIX_STATUS_REFRESH`] while it is hidden. Called from the
     /// housekeeping pass, one read at a time.
     ///
     /// It runs whether or not the panel is shown: the status bar reads the
@@ -1612,7 +1612,7 @@ impl App {
     /// has no wake-up to report.
     pub fn refresh_autofix_panel(&mut self) {
         self.apply_autofix_panel_read();
-        let interval = if self.show_autofix_panel {
+        let interval = if self.autofix_panel_open() {
             AUTOFIX_PANEL_REFRESH
         } else {
             AUTOFIX_STATUS_REFRESH
