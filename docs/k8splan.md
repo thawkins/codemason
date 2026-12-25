@@ -572,6 +572,9 @@ This task is repeated at the end of pull requests 3 and 4, for what each one add
 
 ---
 
+> **On hold since 2026-12-25:** pull requests 3 and 4 (Tasks 11 to 14) wait for hardware to
+> test on. Tasks 1 to 10 are done.
+
 ## Pull request 3: LXC
 
 ### Task 11: The shared machine backend

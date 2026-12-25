@@ -2,6 +2,8 @@
 
 Date: 2026-12-24
 Status: approved by the user on 2026-12-24. Plan: [k8splan.md](k8splan.md).
+Kubernetes is built. LXC and Proxmox have been on hold since 2026-12-25, until there
+is hardware to test them on.
 
 Sections 1-13 describe what all three backends share, and Kubernetes. Sections 15
 and 16 say what differs for LXC and for Proxmox.
