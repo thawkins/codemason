@@ -155,9 +155,9 @@ never written to a project-local `.codemason/codemason.json`: a project file may
 not set `execution_backend` or `backends`, since repository content could
 otherwise point a stored credential at its own server or downgrade the sandbox.
 To give one project its own backend, set it in that project's properties in the
-sessions sidebar, which are stored in your own database. The per-turn config cache is then invalidated, so
+sessions sidebar or with `/project backend <kind|id>`, which are stored in your own database. The per-turn config cache is then invalidated, so
 the change takes effect on the **next** turn. After a switch the status bar shows
-`Backend:<kind>` in cyan.
+`Backend:<kind>` in cyan, or the entry's id for a session with its own backend.
 
 The value written is the **kind label** when that alone selects the chosen entry:
 it resolves to the first `backends` entry of the kind. For any other entry it is
@@ -165,11 +165,11 @@ the entry's **id** (`"sandbox"`, or `{"id": "docker"}` when the id is itself a
 kind label). An entry that no value can select, because it has no `id` of its
 own, is refused.
 
-A session of a project with its own backend stores only the kind
-(`sessions.execution_backend`), so a switch there cannot choose between entries
-of one kind. It uses the entry the global `execution_backend` selects when that
-is of the same kind, else the first entry of the kind. The reply warns when that
-is not the entry you picked.
+A session of a project with its own backend stores the backend itself
+(`sessions.execution_backend`), by the entry's id, so it can use any entry whatever the global one is. If that entry is
+later removed from `backends`, the session's turns fail with a message naming it:
+they do not move to the global backend, which may be the host. Restore the entry
+or choose another with `/backend`.
 
 A descriptor-free switch such as `/backend docker` writes the bare label. To carry an image, workspace, URL, or
 key, declare a full descriptor in the `backends` array (or as an inline
@@ -295,11 +295,11 @@ The override covers the session of the run. For everything below it:
 - In a container the agent of the run cannot start sub-agents itself, since the backend
   refuses that tool (3.5). They can be started on its session from outside, by the app
   or the HTTP API.
-- A backend other than `local` is stored with that session, and every sub-agent,
-  teammate, forked skill or workflow below it inherits it, also one that outlives the
-  run. If the stored backend is no sandbox any more, their turns fail instead of
-  running on the host. Sub-agents of a `local` job use the general `execution_backend`
-  setting (or the backend set for its project).
+- The backend is stored with that session, and every sub-agent, teammate, forked skill
+  or workflow below it inherits it, also one that outlives the run. If a stored sandbox
+  is no sandbox any more, their turns fail instead of running on the host. Below a
+  `local` job they run on the host, whatever `execution_backend` or the project names.
+  Once that session is deleted, nothing can be started below it.
 - A turn of an external ACP agent is relayed to a program on the host before any
   backend is looked at. A run with such an agent and a backend other than `local`
   therefore ends as an error before it starts, and such a sub-agent is refused.

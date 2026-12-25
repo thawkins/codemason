@@ -80,6 +80,7 @@ async fn cancel_agent_sets_the_flag_for_a_live_background_task() {
     // `spawn_background` has not been polled yet when we return: its cancel flag
     // is still registered and `cancel_agent` takes the success branch.
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "p");
     let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
@@ -94,6 +95,7 @@ async fn cancel_agent_sets_the_flag_for_a_live_background_task() {
 #[tokio::test]
 async fn cancel_all_sets_flags_for_running_background_tasks() {
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "p");
     let dir = crate::test_temp_dir().expect("tempdir");
     let _entry = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)
@@ -108,6 +110,7 @@ async fn cancel_all_sets_flags_for_running_background_tasks() {
 #[tokio::test]
 async fn spawn_detached_marks_the_entry_and_arms_the_pending_flag() {
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "p");
     let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_detached("p", "explore", "fire and forget", None, dir.path(), None)

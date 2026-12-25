@@ -16,7 +16,7 @@
 //!   with blank cells, because a blank cell would be the silent wrong answer
 //!   FR-002 exists to forbid.
 //! - **Nothing is blank.** Every label is a fixed ASCII string
-//!   ([`ToolEnvelope::as_str`] and its siblings, or `yes`/`no`), which is what
+//!   ([`ToolEnvelope::as_str`](super::ToolEnvelope::as_str) and its siblings, or `yes`/`no`), which is what
 //!   NFR-005 requires of the printed table.
 //!
 //! The renderer is pure: it takes provider ids and reads the `const` table. No

@@ -913,19 +913,25 @@ async fn a_sub_agent_works_in_the_backend_of_the_job() {
 }
 
 #[tokio::test]
-async fn a_sub_agent_of_a_local_job_follows_the_general_setting() {
-    // On the host by default, and in the sandbox when that is the setting.
-    for (setting, on_host) in [("local", true), ("studio", false)] {
-        let config = STUDIO.replacen('{', &format!(r#"{{ "execution_backend": "{setting}","#), 1);
-        let (f, _dir, marker) = confined("local", &config);
+async fn a_sub_agent_of_a_local_job_works_on_the_host_too() {
+    // Whatever the general setting is, and also when the job names an entry.
+    for (setting, backend) in [("local", "local"), ("studio", "local"), ("studio", "here")] {
+        let config = STUDIO
+            .replacen('{', &format!(r#"{{ "execution_backend": "{setting}","#), 1)
+            .replacen('[', r#"[ { "id": "here", "kind": "local" },"#, 1);
+        let (f, _dir, marker) = confined(backend, &config);
         let run = f.engine.run_to_end("confined", f.path()).await;
         let run = run.expect("run").run;
         assert_eq!(run.outcome, Some(RunOutcome::Success), "{:?}", run.detail);
         std::fs::remove_file(&marker).expect("the run itself works on the host");
 
-        sub_agent(&f, &run, "general").await;
+        let task = sub_agent(&f, &run, "general").await;
 
-        assert_eq!(marker.exists(), on_host, "{setting}");
+        assert_eq!(task.status, TaskStatus::Completed, "{:?}", task.error);
+        assert!(marker.exists(), "{setting}, {backend}");
+        // The session of the sub-agent hands the backend on to its own children.
+        let stored = f.storage.session_backend(&task.child_session_id);
+        assert_eq!(stored.expect("read").as_deref(), Some("job:local"));
     }
 }
 
@@ -950,6 +956,36 @@ async fn a_sub_agent_fails_when_the_backend_of_the_job_is_gone() {
         assert!(error.contains("`studio`"), "{error}");
         assert!(!marker.exists(), "a tool of the sub-agent ran on the host");
     }
+}
+
+#[tokio::test]
+async fn a_sub_agent_of_a_deleted_session_is_refused() {
+    // The backend of the job was stored with the session that is gone.
+    let (f, _dir, marker) = confined("studio", STUDIO);
+    let run = f.engine.run_to_end("confined", f.path()).await;
+    let session = run.expect("run").run.session_id.expect("session");
+    f.storage.delete_session(&session).expect("delete");
+
+    let spawned = f
+        .manager
+        .spawn_background(&session, "general", "help", None, f.path(), None)
+        .await;
+    if let Ok(task) = &spawned {
+        // Let it end, so that the marker shows what it did.
+        for _ in 0..1000 {
+            let now = f.manager.get_task(&task.id).await.expect("task").status;
+            if matches!(now, TaskStatus::Completed | TaskStatus::Failed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    assert!(!marker.exists(), "a tool of the sub-agent ran on the host");
+    let error = spawned.expect_err("refused").to_string();
+    assert!(error.contains(&session), "{error}");
+    let left = f.storage.list_child_sessions(&session).expect("children");
+    assert!(left.is_empty(), "the refused child is not kept");
 }
 
 #[tokio::test]
@@ -1001,7 +1037,7 @@ async fn a_local_job_may_use_an_acp_agent_in_a_project_with_a_backend() {
     let run = run.expect("run").run;
     let id = run.session_id.as_deref().expect("session");
     let stored = f.storage.session_backend(id).expect("read");
-    assert_eq!(stored.as_deref(), Some("docker"), "from the project");
+    assert_eq!(stored.as_deref(), Some("job:local"), "not of the project");
     let task = sub_agent(&f, &run, "acp-agent").await;
 
     // Both get as far as starting the program, which does not exist.

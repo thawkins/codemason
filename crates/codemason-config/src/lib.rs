@@ -52,7 +52,7 @@ pub use config::{
     McpTransport, MemoryConfig, ModelConfig, PieGapConfig, PriceEntry, ProviderConfig,
     ResearchConfig, ResearchEvaluateConfig, ResearchLimitsConfig, ResearchModelsConfig,
     ResearchSupervisorConfig, ReviewModelRef, SddConfig, StreamConfig, VcsAutofixConfig, VcsConfig,
-    VcsGitHubConfig, VcsReviewConfig, default_acp_turn_timeout_secs, job_backend,
+    VcsGitHubConfig, VcsReviewConfig, default_acp_turn_timeout_secs, job_backend, job_sandbox,
     persist_review_enabled, persist_review_model, persist_review_settings,
 };
 pub use connectors::{

@@ -233,7 +233,9 @@ fn catalogue_catalog_records_resolved_endpoints() {
 
 #[test]
 fn endpoint_display_and_try_from_match_parse() {
-    let endpoint = CatalogueEndpoint::try_from(DEFAULT_CLAUDE_CATALOGUE_URL).expect("valid");
+    let endpoint = DEFAULT_CLAUDE_CATALOGUE_URL
+        .parse::<CatalogueEndpoint>()
+        .expect("valid");
     assert_eq!(endpoint.to_string(), DEFAULT_CLAUDE_CATALOGUE_URL);
     assert_eq!(endpoint.as_str(), DEFAULT_CLAUDE_CATALOGUE_URL);
 }

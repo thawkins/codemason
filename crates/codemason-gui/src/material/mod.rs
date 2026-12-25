@@ -22,8 +22,8 @@
 //! - [`sheet`]: the navigation drawer, its items, and side sheets;
 //! - [`chip`]: assist and filter chips;
 //! - [`badge`]: small state-label pills;
-//! - [`step_card`]: one workflow step as a card on the live-view graph, and
-//!   as a row of its step list;
+//! - [`step_card`]: one workflow step as a card on a graph, with its exits,
+//!   and as a row of a step list;
 //! - [`stepper`]: a horizontal rail of steps, one node each, labelled beneath;
 //! - [`strip`]: a header's named facts, one strip per line, and the single
 //!   lines and paragraphs a pane states under them;

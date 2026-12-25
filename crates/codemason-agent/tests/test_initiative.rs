@@ -676,11 +676,6 @@ fn test_storage_initiative_round_trip() {
         .expect("exists");
     assert_eq!(row.progress, 50);
     assert!(row.milestones()[0].done);
-
-    // Delete.
-    assert!(storage.delete_initiative("g1", WD).expect("delete"));
-    assert!(storage.get_initiative("g1", WD).expect("get").is_none());
-    assert!(!storage.delete_initiative("g1", WD).expect("delete again"));
 }
 
 // -- System-prompt section -------------------------------------------

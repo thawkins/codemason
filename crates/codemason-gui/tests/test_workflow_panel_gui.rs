@@ -15,18 +15,21 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::{RunView, WorkflowPaneAction};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::workflow_cancel::{self, CONFIRM_CANCEL_RUN, KEEP_RUN};
-use codemason_gui::dock::PaneId;
+use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card;
 use codemason_gui::panels::workflow::{
-    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, LIST_STALE, NO_RUNS,
-    NOTE_LABEL, OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
+    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, LIST_STALE, NOTE_LABEL,
+    OPEN_SESSION, REJECT, RESUME, RUN_LABEL, SHOW_APPROVAL, STALE, STEPS_LABEL, follow_pointer,
+    workflow_ui,
 };
+use codemason_gui::panels::workflow_tab::NO_ACTIVE_WORKFLOW;
 use codemason_storage::{
     DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
     WorkflowStepStatus,
 };
 use craft_keymap::Platform;
+use craft_ui::docking::{Action, Layout, Placement, Zone};
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -154,6 +157,24 @@ fn rig() -> Rig {
 
 /// [`rig`], with this heartbeat for the owner of both runs.
 fn rig_with(heartbeat: i64) -> Rig {
+    rig_in(heartbeat, &default_layout())
+}
+
+/// [`rig`], with the Workflow tab moved to the right of the transcript, where a
+/// divider follows it.
+fn rig_beside() -> Rig {
+    let mut layout = default_layout();
+    let beside = Action::Move {
+        panel: PaneId::Workflow,
+        anchor: PaneId::Messages,
+        placement: Placement::Split(Zone::Right),
+    };
+    layout.apply(beside).expect("move");
+    rig_in(ALIVE, &layout)
+}
+
+/// [`rig_with`] this layout of the window.
+fn rig_in(heartbeat: i64, layout: &Layout<PaneId>) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let dir = crate::scratch_tempdir("workflow-pane-");
     let app = {
@@ -171,7 +192,10 @@ fn rig_with(heartbeat: i64) -> Rig {
     };
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
+    let layout_file = dir.path().join("gui-layout.json");
+    save_dock(&layout_file, layout, &HiddenPanes::new()).expect("save layout");
     let shell = Shell::new(app)
+        .with_layout_file(layout_file)
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone());
     let harness = Harness::builder()
@@ -238,6 +262,27 @@ impl Rig {
         self.harness.get_by_label(label).scroll_to_me();
         self.harness.run_steps(20);
         self.harness.get_by_label(label).click();
+        self.harness.run_steps(3);
+    }
+
+    /// Presses and releases the pointer at `at`, in a frame each.
+    fn click_at(&mut self, at: egui::Pos2) {
+        self.harness.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            self.harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        self.harness.step();
+    }
+
+    /// Shows `run-a` with `build` selected, which waits for nobody.
+    fn select_build(&mut self) {
+        let pane = &mut self.harness.state_mut().app_mut().workflow_pane;
+        pane.select_step(Some("build".to_string()));
         self.harness.run_steps(3);
     }
 
@@ -438,7 +483,7 @@ fn on_a_divider(rig: &Rig) -> bool {
 fn enter_on_the_divider_after_the_pane_does_not_send_the_draft() {
     // From the last button, and from the note field of a decided approval.
     for decided in [false, true] {
-        let mut rig = rig();
+        let mut rig = rig_beside();
         rig.type_draft();
         if decided {
             rig.tab_to(Role::MultilineTextInput, NOTE_LABEL);
@@ -456,7 +501,7 @@ fn enter_on_the_divider_after_the_pane_does_not_send_the_draft() {
 
 #[test]
 fn a_divider_keeps_its_arrows_and_leaves_typing_to_the_prompt() {
-    let mut rig = rig();
+    let mut rig = rig_beside();
     rig.type_draft();
     rig.tab_to(Role::Button, REJECT);
     rig.press(Key::Tab);
@@ -587,6 +632,190 @@ fn a_decision_is_about_the_question_on_screen() {
 }
 
 #[test]
+fn show_goes_through_all_waiting_steps() {
+    let mut rig = rig();
+    rig.select_build();
+    for step in ["accept", "ship", "accept"] {
+        rig.click(SHOW_APPROVAL);
+        assert_eq!(rig.selected(), Some(step));
+    }
+    assert_eq!(rig.stored_exit("run-a", "accept"), None);
+    assert_eq!(rig.stored_exit("run-a", "ship"), None);
+}
+
+/// The window after a click on the left end of [`SHOW_APPROVAL`] that has brought
+/// [`REJECT`] of `accept` to the pointer, and where that is. Two frames are as far
+/// apart as two slow clicks.
+fn reject_under_pointer() -> (Rig, egui::Pos2) {
+    let mut rig = rig();
+    // The pane has room for the whole question, but not for the list as well.
+    rig.harness.set_size(egui::vec2(400.0, 720.0));
+    rig.click(SHOW_APPROVAL);
+    rig.harness.run_steps(10);
+    // The status bar can still grow meanwhile, which moves the lower edge.
+    for _ in 0..5 {
+        let target = rig.harness.get_by_label(REJECT).rect().center();
+        rig.select_build();
+        rig.harness.run_steps(10);
+        let show = |rig: &Rig| {
+            let show = rig
+                .harness
+                .get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+            show.rect().left_center() + egui::vec2(8.0, 0.0)
+        };
+        // Scroll the button to where Reject was, with the pointer beside the list.
+        let beside = egui::pos2(20.0, 380.0);
+        rig.harness.event(egui::Event::PointerMoved(beside));
+        rig.harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, target.y - show(&rig).y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        rig.harness.run_steps(20);
+        let at = show(&rig);
+        rig.click_at(at);
+        rig.harness.run_steps(10);
+        let reject = rig.harness.query_by_label(REJECT).map(|it| it.rect());
+        if reject.is_some_and(|it| it.shrink(4.0).contains(at)) {
+            assert_eq!(rig.selected(), Some("accept"));
+            return (rig, at);
+        }
+        rig.click(SHOW_APPROVAL);
+        rig.harness.run_steps(10);
+    }
+    panic!("Reject never comes under the pointer");
+}
+
+#[test]
+fn a_slow_second_click_on_show_decides_nothing() {
+    let (mut rig, at) = reject_under_pointer();
+    // A hand is never quite still, and drifts more than a click may move.
+    let drift = at + egui::vec2(12.0, 2.0);
+    let reject = rig.harness.get_by_label(REJECT).rect();
+    assert!(reject.contains(drift), "{reject}");
+    for place in [at, at + egui::vec2(3.0, 1.0), drift, at] {
+        rig.click_at(place);
+        rig.harness.run_steps(5);
+        assert!(!rig.app().workflow_action_running(), "at {place}");
+        assert_eq!(rig.stored_exit("run-a", "accept"), None, "at {place}");
+    }
+
+    // The pointer has been elsewhere.
+    rig.harness
+        .event(egui::Event::PointerMoved(at - egui::vec2(0.0, 60.0)));
+    rig.harness.step();
+    rig.click_at(at);
+    rig.finish_action();
+    let exit = rig.stored_exit("run-a", "accept");
+    assert_eq!(exit.as_deref(), Some("rejected"));
+}
+
+#[test]
+fn a_pointer_that_left_while_the_run_was_hidden_decides() {
+    let (mut rig, at) = reject_under_pointer();
+    let alt = |rig: &mut Rig, key| {
+        rig.harness.key_press_modifiers(egui::Modifiers::ALT, key);
+        rig.harness.run_steps(10);
+    };
+    alt(&mut rig, Key::Num1);
+    assert!(rig.harness.query_by_label(REJECT).is_none());
+    for place in [egui::Pos2::ZERO, at] {
+        rig.harness.event(egui::Event::PointerMoved(place));
+        rig.harness.step();
+    }
+    alt(&mut rig, Key::Num2);
+    let reject = rig.harness.get_by_label(REJECT).rect();
+    assert!(reject.contains(at), "{reject}");
+    rig.click_at(at);
+    rig.finish_action();
+    let exit = rig.stored_exit("run-a", "accept");
+    assert_eq!(exit.as_deref(), Some("rejected"));
+}
+
+#[test]
+fn a_key_decides_with_the_pointer_where_show_was() {
+    let (mut rig, _) = reject_under_pointer();
+    rig.harness.get_by_label(REJECT).focus();
+    rig.harness.run_steps(3);
+    assert!(rig.harness.get_by_label(REJECT).is_focused());
+    rig.press(Key::Enter);
+    rig.finish_action();
+    let exit = rig.stored_exit("run-a", "accept");
+    assert_eq!(exit.as_deref(), Some("rejected"));
+}
+
+#[test]
+fn a_tap_elsewhere_decides_at_once() {
+    let (mut rig, at) = reject_under_pointer();
+    let reject = rig.harness.get_by_label(REJECT).rect();
+    // Show began 8 points to the left of where it was pressed.
+    let elsewhere = egui::pos2(reject.left() + 6.0, at.y);
+    assert!(elsewhere.x < at.x - 8.0, "{elsewhere}");
+    // Move and press arrive in one frame.
+    let button = |pressed| egui::Event::PointerButton {
+        pos: elsewhere,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let events = &mut rig.harness.input_mut().events;
+    events.extend([
+        egui::Event::PointerMoved(elsewhere),
+        button(true),
+        button(false),
+    ]);
+    rig.harness.step();
+    rig.finish_action();
+    let exit = rig.stored_exit("run-a", "accept");
+    assert_eq!(exit.as_deref(), Some("rejected"));
+}
+
+#[test]
+fn show_by_keyboard_decides_nothing() {
+    let mut rig = rig();
+    rig.type_draft();
+    rig.select_build();
+    rig.tab_to(Role::Button, SHOW_APPROVAL);
+    for (key, step) in [
+        (Key::Enter, "accept"),
+        (Key::Enter, "ship"),
+        (Key::Space, "accept"),
+    ] {
+        rig.press(key);
+        // The details have scrolled into view.
+        rig.harness.run_steps(20);
+        assert_eq!(rig.selected(), Some(step));
+        let show = rig
+            .harness
+            .get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        assert!(show.is_focused(), "after {key:?}");
+    }
+    assert!(!rig.app().workflow_action_running());
+    assert_eq!(rig.stored_exit("run-a", "accept"), None);
+    assert_eq!(rig.stored_exit("run-a", "ship"), None);
+    let session = &rig.app().session;
+    assert_eq!(session.input, DRAFT);
+    assert!(session.messages.is_empty(), "{:?}", session.messages);
+}
+
+#[test]
+fn show_keeps_the_note_of_its_step_only() {
+    let mut rig = rig();
+    rig.approve_elsewhere("ship");
+    rig.harness.state_mut().app_mut().workflow_pane.note = "for accept".to_string();
+    rig.click(SHOW_APPROVAL);
+    assert_eq!(rig.selected(), Some("accept"));
+    assert_eq!(rig.app().workflow_pane.note, "for accept");
+
+    rig.select_build();
+    rig.harness.state_mut().app_mut().workflow_pane.note = "for build".to_string();
+    rig.click(SHOW_APPROVAL);
+    assert_eq!(rig.app().workflow_pane.note, "");
+}
+
+#[test]
 fn cancel_asks_first() {
     let mut rig = rig();
     rig.click(CANCEL_RUN);
@@ -657,16 +886,19 @@ fn cancel_question_closes_when_another_run_is_shown() {
 #[test]
 fn open_session_focuses_the_step_session() {
     let mut rig = rig();
-    rig.harness
-        .get_by_role_and_label(Role::ListBoxOption, "build, agent, done")
-        .click();
-    rig.harness.run_steps(3);
+    rig.tab_to(Role::ListBox, STEPS_LABEL);
+    rig.press(Key::Home);
     assert_eq!(rig.selected(), Some("build"));
     rig.click(OPEN_SESSION);
     let app = rig.app();
     assert_eq!(app.workflow_pane.action_error, None);
     assert_eq!(app.session.session_id.as_deref(), Some("run-a-build"));
-    assert!(rig.app().workflow_pane.shown, "the pane stays");
+    let layout = rig.harness.state().layout();
+    assert_eq!(
+        layout.panel_state(&PaneId::Messages),
+        craft_ui::docking::PanelState::Front,
+        "what the step did can be seen"
+    );
 }
 
 #[test]
@@ -687,7 +919,8 @@ fn another_run_is_chosen_in_the_picker() {
 #[test]
 fn opening_the_pane_again_brings_it_to_the_front() {
     let mut rig = rig();
-    rig.harness.state_mut().app_mut().diff_pane.shown = true;
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::ALT, Key::Num1);
     rig.harness.run_steps(3);
     let front = |rig: &Rig| rig.harness.state().layout().panel_state(&PaneId::Workflow);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Open, "covered");
@@ -704,29 +937,21 @@ fn a_pane_shown_again_does_not_take_the_keyboard() {
     let mut rig = rig();
     rig.type_draft();
     rig.tab_to(Role::Button, APPROVE);
-    // Another pane covers it, and its button goes away meanwhile.
-    rig.harness.state_mut().app_mut().diff_pane.shown = true;
+    // The transcript covers it, and its button goes away meanwhile.
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::ALT, Key::Num1);
     rig.harness.run_steps(3);
     let front = |rig: &Rig| rig.harness.state().layout().panel_state(&PaneId::Workflow);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Open, "covered");
-    rig.approve_elsewhere("accept");
+    let prompt = Some(codemason_gui::panels::prompt::prompt_id());
     let focused = |rig: &Rig| rig.harness.ctx.memory(|m| m.focused());
-    assert_eq!(focused(&rig), None);
+    assert_eq!(focused(&rig), prompt);
 
     rig.harness.state_mut().app_mut().workflow_pane.raise = true;
+    rig.approve_elsewhere("accept");
     rig.harness.run_steps(3);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Front);
-    assert_eq!(focused(&rig), None, "nobody gave it the keyboard");
-}
-
-#[test]
-fn closing_the_pane_clears_its_flag() {
-    let mut app = support::make_app();
-    app.workflow_pane.shown = true;
-    assert!(codemason_gui::dock::pane_wanted(&app, PaneId::Workflow));
-    assert!(codemason_gui::dock::close_in_app(&mut app, PaneId::Workflow).is_none());
-    assert!(!app.workflow_pane.shown);
-    assert!(!codemason_gui::dock::pane_wanted(&app, PaneId::Workflow));
+    assert_eq!(focused(&rig), prompt, "nobody gave it the keyboard");
 }
 
 // ------------------------------------------------------------ the pane alone
@@ -816,16 +1041,34 @@ fn show(app: &mut App, run: RunView, step: &str) {
 
 /// The pane alone, `size` large, over an app that `setup` prepared.
 fn pane(size: egui::Vec2, setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
+    pane_at(0.25, size, setup)
+}
+
+/// [`pane`], in which a frame takes `frame_time` seconds. With the time of
+/// [`pane`], two clicks are never a double click.
+fn pane_at(
+    frame_time: f32,
+    size: egui::Vec2,
+    setup: impl FnOnce(&mut App),
+) -> Harness<'static, App> {
     let mut app = support::make_app();
     app.workflow_pane.shown = true;
     setup(&mut app);
     let palette = palette();
     let mut harness = Harness::builder()
+        .with_step_dt(frame_time)
         .with_size(size)
         .with_context_setup(|ctx| {
             codemason_gui::fonts::install(ctx, craft_ui::fonts::SystemFonts::Off);
         })
-        .build_ui_state(move |ui, app: &mut App| workflow_ui(ui, app, &palette), app);
+        .build_ui_state(
+            move |ui, app: &mut App| {
+                // As the shell does.
+                follow_pointer(ui.ctx());
+                workflow_ui(ui, app, &palette);
+            },
+            app,
+        );
     harness.run_steps(3);
     harness
 }
@@ -947,6 +1190,8 @@ fn buttons_are_disabled_while_an_action_runs() {
         let button = harness.get_by_role_and_label(Role::Button, action);
         assert!(button.accesskit_node().is_disabled(), "{action}");
     }
+    let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+    assert!(!show.accesskit_node().is_disabled(), "it only selects");
 }
 
 #[test]
@@ -959,7 +1204,15 @@ fn narrow_pane_keeps_actions_reachable() {
         show(app, run, "accept");
     });
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-    for action in [FIT, CANCEL_RUN, RESUME, APPROVE, REJECT, OPEN_SESSION] {
+    for action in [
+        FIT,
+        CANCEL_RUN,
+        RESUME,
+        SHOW_APPROVAL,
+        APPROVE,
+        REJECT,
+        OPEN_SESSION,
+    ] {
         harness
             .get_by_role_and_label(Role::Button, action)
             .scroll_to_me();
@@ -1027,7 +1280,7 @@ fn earlier_attempts_open_and_close() {
 #[test]
 fn empty_and_error_states() {
     let harness = pane(WIDE, |_| {});
-    harness.get_by_label(NO_RUNS);
+    harness.get_by_label(NO_ACTIVE_WORKFLOW);
 
     let harness = pane(WIDE, |app| {
         let steps = vec![attempt("build", 1, WorkflowStepStatus::Running, None)];
@@ -1072,6 +1325,239 @@ fn waiting_approvals_are_announced_above_the_list() {
         show(app, waiting_view(DisplayStatus::Waiting, true), "build");
     });
     harness.get_by_label("1 approval waits for you");
+}
+
+/// A pane so low that the decision starts below its edge.
+const LOW: egui::Vec2 = egui::vec2(900.0, 420.0);
+
+/// Presses [`SHOW_APPROVAL`] with the pointer, scrolled into view.
+fn press_show(harness: &mut Harness<'_, App>) {
+    let show = |harness: &Harness<'_, App>| {
+        let button = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        button.rect().center()
+    };
+    harness
+        .get_by_role_and_label(Role::Button, SHOW_APPROVAL)
+        .scroll_to_me();
+    harness.run_steps(30);
+    let at = show(harness);
+    click_at(harness, at);
+    harness.run_steps(30);
+}
+
+/// Presses and releases the pointer at `at`, in a frame each.
+fn click_at(harness: &mut Harness<'_, App>, at: egui::Pos2) {
+    harness.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+}
+
+/// Where the text or button `label` is.
+fn place(harness: &Harness<'_, App>, label: &str) -> egui::Rect {
+    harness.get_by_label(label).rect()
+}
+
+#[test]
+fn show_goes_to_the_waiting_step() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+    });
+    press_show(&mut harness);
+    let selected = harness.state().workflow_pane.selected_step();
+    assert_eq!(selected, Some("accept"));
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let question = place(&harness, "Is accept fine?");
+    assert!(window.contains_rect(question), "{question}");
+}
+
+#[test]
+fn show_brings_the_decision_into_view() {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    // From another step, and with the step selected already.
+    for selected in ["build", "accept"] {
+        let mut harness = pane(LOW, |app| {
+            show(app, waiting_view(DisplayStatus::Waiting, true), selected);
+        });
+        if selected == "accept" {
+            let approve = place(&harness, APPROVE);
+            assert!(!window.contains_rect(approve), "in view at first");
+        }
+        press_show(&mut harness);
+        let approve = place(&harness, APPROVE);
+        assert!(window.contains_rect(approve), "{selected}: {approve}");
+
+        // Someone scrolls away; a refresh leaves that alone.
+        harness.event(egui::Event::PointerMoved(window.center()));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(60);
+        let away = place(&harness, APPROVE);
+        assert!(!window.contains_rect(away), "{selected}: {away}");
+        let run = waiting_view(DisplayStatus::Waiting, true);
+        harness.state_mut().workflow_pane.run = Some(run);
+        harness.run_steps(30);
+        assert_eq!(place(&harness, APPROVE), away, "{selected}");
+    }
+}
+
+#[test]
+fn show_scrolls_to_no_step_that_is_selected_later() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+    });
+    let at = harness
+        .get_by_role_and_label(Role::Button, SHOW_APPROVAL)
+        .rect()
+        .center();
+    assert!(at.y < LOW.y, "{at}");
+    let is_unmoved = |harness: &Harness<'_, App>, when: &str| {
+        let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        assert_eq!(show.rect().center(), at, "it scrolls {when}");
+    };
+    click_at(&mut harness, at);
+    // Another step is selected before the details are drawn, then this one.
+    for step in ["build", "accept"] {
+        let pane = &mut harness.state_mut().workflow_pane;
+        pane.select_step(Some(step.to_string()));
+        harness.run_steps(30);
+        is_unmoved(&harness, step);
+    }
+
+    // Another run is shown before the details are drawn.
+    click_at(&mut harness, at);
+    let mut other = waiting_view(DisplayStatus::Waiting, true);
+    other.report.run.id = "other".to_string();
+    show(harness.state_mut(), other, "accept");
+    harness.run_steps(30);
+    is_unmoved(&harness, "in another run");
+}
+
+#[test]
+fn show_scrolls_also_when_the_pass_of_the_press_is_discarded() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+    });
+    harness.ctx.on_end_pass(
+        "discard",
+        std::sync::Arc::new(|ui: &mut egui::Ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("a test");
+            }
+        }),
+    );
+    press_show(&mut harness);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let approve = place(&harness, APPROVE);
+    assert!(window.contains_rect(approve), "{approve}");
+}
+
+#[test]
+fn show_starts_a_long_question_at_its_top() {
+    let size = egui::vec2(900.0, 300.0);
+    let mut harness = pane(size, |app| {
+        let mut run = waiting_view(DisplayStatus::Waiting, true);
+        run.report.waiting[0].message = "Is this line fine?\n".repeat(40);
+        show(app, run, "build");
+    });
+    press_show(&mut harness);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let heading = place(&harness, "Question");
+    assert!(window.contains_rect(heading), "{heading}");
+    let name = place(&harness, "accept");
+    assert!(window.contains_rect(name), "{name}");
+    let approve = place(&harness, APPROVE);
+    assert!(!window.contains_rect(approve), "all of it fits: {approve}");
+}
+
+#[test]
+fn a_double_click_on_show_decides_nothing() {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let _enter = runtime.enter();
+    // So narrow that Show is at the left edge, as Approve is, and so high that
+    // Show is at the lower edge, where the scroll brings Approve.
+    let (mut harness, at) = (340..700)
+        .step_by(20)
+        .find_map(|height| {
+            let mut harness = pane_at(1.0 / 60.0, egui::vec2(280.0, height as f32), |app| {
+                show(app, waiting_view(DisplayStatus::Waiting, true), "build");
+            });
+            harness.ctx.all_styles_mut(|style| {
+                style.scroll_animation = egui::style::ScrollAnimation::none();
+            });
+            let show = harness.get_by_role_and_label(Role::Button, SHOW_APPROVAL);
+            // Near its edge, so that the pointer soon leaves it.
+            let at = show.rect().center_top() + egui::vec2(0.0, 2.0);
+            click_at(&mut harness, at);
+            harness.run_steps(3);
+            let approve = harness.query_by_label(APPROVE)?.rect();
+            approve.shrink(1.0).contains(at).then_some((harness, at))
+        })
+        .expect("a height at which Approve comes under the pointer");
+    assert!(!harness.state().workflow_action_running());
+
+    // The second and the third click of the same gesture. The pointer leaves the
+    // place of Show in between, so that only the count of the clicks is against them.
+    for click in ["second", "third"] {
+        harness.event(egui::Event::PointerMoved(at - egui::vec2(0.0, 4.0)));
+        harness.step();
+        click_at(&mut harness, at);
+        assert!(
+            !harness.state().workflow_action_running(),
+            "the {click} click decides"
+        );
+    }
+
+    // A click of its own decides.
+    harness.run_steps(60);
+    harness.event(egui::Event::PointerMoved(egui::Pos2::ZERO));
+    harness.step();
+    click_at(&mut harness, at);
+    assert!(harness.state().workflow_action_running());
+}
+
+#[test]
+fn show_is_there_for_a_run_of_another_folder() {
+    let mut harness = pane(LOW, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, false), "build");
+    });
+    harness.get_by_label("1 approval waits for a decision");
+    press_show(&mut harness);
+    let selected = harness.state().workflow_pane.selected_step();
+    assert_eq!(selected, Some("accept"));
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+    let question = place(&harness, "Is accept fine?");
+    assert!(window.contains_rect(question), "{question}");
+}
+
+#[test]
+fn show_is_gone_when_nothing_waits() {
+    let shown = |status, exit| {
+        let harness = pane(WIDE, |app| {
+            let steps = vec![attempt("accept", 1, status, exit)];
+            let source = branching().to_string();
+            show(
+                app,
+                view(&source, DisplayStatus::Running, steps, true),
+                "accept",
+            );
+        });
+        let button = harness.query_by_role_and_label(Role::Button, SHOW_APPROVAL);
+        button.is_some()
+    };
+    assert!(shown(WorkflowStepStatus::Waiting, None));
+    assert!(!shown(WorkflowStepStatus::Finished, Some("approved")));
 }
 
 #[test]
@@ -1388,8 +1874,8 @@ fn whole_graph(source: &Value, columns: usize) -> Harness<'static, App> {
 }
 
 /// Checks the drawing of `source`: each link is there and crosses no card, its
-/// label is on it, and near its start when others share its line, no label covers a card or another label, and
-/// only links with a common end share a line.
+/// label is on it, and near its start when others share its line, no label
+/// covers a card or another label, and only links with a common end share a line.
 fn assert_readable(source: &Value, columns: usize) {
     let harness = whole_graph(source, columns);
     let mut expected: Vec<(String, String)> = source["links"]

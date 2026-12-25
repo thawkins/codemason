@@ -401,9 +401,7 @@ fn resolve_in_dirs(command: &str, dirs: &[std::path::PathBuf]) -> Option<std::pa
     }
 
     let candidate_names: Vec<String> = if cfg!(windows) {
-        let ext = Path::new(command)
-            .extension()
-            .map_or_else(|| true, |e| e.is_empty());
+        let ext = Path::new(command).extension().is_none_or(|e| e.is_empty());
         if ext {
             let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT".into());
             pathext

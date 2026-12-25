@@ -19,7 +19,6 @@ use crate::input_event::{Key, KeyInput, Modifiers};
 use crate::input_field::InputField;
 
 use codemason_agent::project::{MAX_DESCRIPTION_CHARS, parse_model_ref};
-use codemason_config::ExecutionBackendKind;
 
 use crate::app::App;
 
@@ -171,6 +170,11 @@ pub fn open(app: &mut App, project_id: &str) -> Result<(), String> {
 /// The backend choices for the project at `dir` (its own configuration
 /// decides the global kind and what can run) and the index of `stored`
 /// (`Global` when unset).
+///
+/// The entries of a kind are listed when there are several to choose from, or
+/// when one is stored. A stored entry that is not configured any more is kept
+/// as a disabled choice: saving the dialog must not move the project to the
+/// global backend, which may be the host.
 fn backend_choices(app: &App, dir: &std::path::Path, stored: Option<&str>) -> (Vec<Choice>, usize) {
     let global = app
         .session_processor
@@ -181,26 +185,44 @@ fn backend_choices(app: &App, dir: &std::path::Path, stored: Option<&str>) -> (V
         value: None,
         enabled: true,
     }];
-    choices.extend(
-        app.project_backend_choices(dir)
-            .into_iter()
-            .map(|(kind, why)| Choice {
-                label: match &why {
-                    Some(why) => format!("{} ({why})", kind.as_str()),
-                    None => kind.as_str().to_string(),
-                },
-                value: Some(kind.as_str().to_string()),
-                enabled: why.is_none(),
-            }),
-    );
-    let chosen = stored
-        .and_then(ExecutionBackendKind::from_label)
-        .and_then(|kind| {
-            choices
-                .iter()
-                .position(|c| c.value.as_deref() == Some(kind.as_str()))
-        })
-        .unwrap_or(0);
+    let is_stored = |value: &str| stored.is_some_and(|s| s.eq_ignore_ascii_case(value));
+    let available = app.project_backend_choices(dir);
+    for choice in &available {
+        let kind = choice.kind.as_str();
+        let is_kind = choice.value == kind;
+        // The kind itself is one of them.
+        let several = available.iter().filter(|c| c.kind == choice.kind).count() > 2;
+        if !is_kind && !several && !is_stored(&choice.value) {
+            continue;
+        }
+        let name = if is_kind {
+            kind.to_string()
+        } else {
+            format!("{kind}: {}", choice.value)
+        };
+        choices.push(Choice {
+            label: match &choice.unavailable {
+                Some(why) => format!("{name} ({why})"),
+                None => name,
+            },
+            value: Some(choice.value.clone()),
+            enabled: choice.unavailable.is_none(),
+        });
+    }
+    let Some(stored) = stored else {
+        return (choices, 0);
+    };
+    let chosen = choices
+        .iter()
+        .position(|c| c.value.as_deref().is_some_and(is_stored))
+        .unwrap_or_else(|| {
+            choices.push(Choice {
+                label: format!("{stored} (not in `backends`)"),
+                value: Some(stored.to_string()),
+                enabled: false,
+            });
+            choices.len() - 1
+        });
     (choices, chosen)
 }
 
@@ -262,10 +284,7 @@ fn save(app: &mut App) {
     };
     let manager = app.project_manager();
     let id = dialog.project_id.as_str();
-    let backend = dialog.backends[dialog.backend]
-        .value
-        .as_deref()
-        .and_then(ExecutionBackendKind::from_label);
+    let backend = dialog.backends[dialog.backend].value.as_deref();
     let model = dialog.models[dialog.model].value.clone();
     let result = (|| -> Result<(), String> {
         let model = model

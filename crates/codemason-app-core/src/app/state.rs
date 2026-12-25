@@ -1422,7 +1422,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "workflow",
-        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run|edit|new <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
     },
 ];
 /// A single entry in the slash-command autocomplete menu.
@@ -4245,6 +4245,17 @@ pub struct App {
     /// The workflow pane, kept current by [`App::refresh_workflow_pane`].
     /// Boxed, because futures that hold an `App` by value are large already.
     pub workflow_pane: Box<crate::workflow_pane::WorkflowPane>,
+    /// The workflow editor, kept current by the housekeeping pass. Boxed for
+    /// the same reason.
+    pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
+    /// Which of the two the Workflow tab shows.
+    pub workflow_side: crate::workflow_pane::WorkflowSide,
+    /// The approvals that runs followed here wait for: the session of the run
+    /// and the id of the step.
+    pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
+    /// Set when a person has opened or selected a session since the last
+    /// [`App::take_transcript_request`].
+    pub(crate) transcript_request: Option<super::workflow_tab::TranscriptRequest>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring
@@ -4523,6 +4534,9 @@ pub struct App {
     /// Initialised to `Cancel` and reset to it every time the dialog opens so
     /// a stray `Enter` cannot quit.
     pub quit_confirm_selected: usize,
+    /// How many times the quit confirmation was opened
+    /// ([`App::quit_confirm_number`]).
+    pub(crate) quit_confirm_openings: u64,
     /// The clock the permission answer guard reads, when a test froze it
     /// (`App::advance_permission_clock_for_tests`); `None` reads the real clock.
     pub(crate) permission_clock: Option<std::time::Instant>,

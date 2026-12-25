@@ -688,6 +688,8 @@ fn refresh_storage_if_dirty(app: &mut App) {
     };
     match app.storage.session_backends() {
         Ok(backends) => {
+            // `backends` is a user-global setting, so one config names the
+            // entries of every session.
             app.sidebar.backends = backends
                 .into_iter()
                 .filter_map(|(id, stored)| Some((id, config.stored_backend_kind(&stored)?)))

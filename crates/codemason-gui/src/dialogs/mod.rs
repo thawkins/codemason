@@ -38,6 +38,7 @@
 //! (`Modal`) and `craft-ui` (`ComboBox`).
 
 pub mod about;
+mod answer_guard;
 pub mod banner;
 pub mod cleanup;
 pub mod cleanup_progress;
@@ -87,6 +88,7 @@ pub mod websearch;
 pub mod websearch_test;
 pub mod which_key;
 pub mod workflow_cancel;
+pub mod workflow_editor;
 pub mod wrap_it;
 
 use codemason_app_core::app::{App, ProviderSetupStep};
@@ -96,6 +98,8 @@ use egui::Id;
 
 use crate::material::text_field;
 use crate::panels::prompt::prompt_id;
+
+pub(crate) use answer_guard::is_multiple_click;
 
 /// The dialog the App's key handling serves now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +160,8 @@ pub enum ActiveDialog {
     ForceCleanup,
     /// The post-loop rollback offer (`session.pending_rollback`).
     Rollback,
+    /// The question of the workflow editor (`App::workflow_question`).
+    WorkflowQuestion,
     /// The tool-output overlay (`App::output_view`).
     OutputView,
     /// The research markdown viewer (`App::research_view`), which
@@ -304,6 +310,10 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
     if app.session.pending_rollback.is_some() {
         return Some(ActiveDialog::Rollback);
     }
+    // The shell gives it the keys (`workflow_editor::is_in_front`).
+    if app.workflow_question().is_some() {
+        return Some(ActiveDialog::WorkflowQuestion);
+    }
     // The prompt draws the slash and file completion menus.
     if app.slash_menu.is_some() || app.file_menu.is_some() {
         return None;
@@ -405,6 +415,23 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || workflow_cancel::is_open(ctx)
 }
 
+/// Whether a dialog of any kind is in front of the panes: one of app-core's
+/// ([`active`]), a lock of the prompt, or an overlay of the window
+/// ([`overlay_open`]).
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the keys are not for the panes.
+#[must_use]
+pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
+    active(app).is_some() || app.is_input_locked() || overlay_open(ctx)
+}
+
 /// Draw the active dialog ([`active`]), if any.
 ///
 /// # Arguments
@@ -430,6 +457,12 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         // clear text when the same flow is opened again.
         provider::reset_reveal(ctx);
     }
+    if dialog != Some(ActiveDialog::WorkflowQuestion) {
+        workflow_editor::reset(ctx);
+    }
+    if dialog != Some(ActiveDialog::QuitConfirm) {
+        confirm::reset_quit(ctx);
+    }
     if dialog != Some(ActiveDialog::OutputView) {
         output_view::reset(ctx);
     }
@@ -441,10 +474,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         m.focused()
             .is_none_or(|id| id == model_picker::filter_field_id())
     });
-    if dialog.is_none() && was_open && unfocused {
+    if dialog.is_none()
+        && was_open
+        && unfocused
+        && !crate::panels::workflow_tab::keyboard::waits_for_keyboard(ctx)
+    {
         // A closed dialog gives the keyboard back to the prompt, where the
         // TUI's keyboard always is. (The prompt lost it when the modal took
-        // the input and the prompt stopped being editable.)
+        // the input and the prompt stopped being editable.) The Workflow
+        // tab takes it back itself, if it had it before.
         ctx.memory_mut(|m| m.request_focus(prompt_id()));
     }
     ctx.data_mut(|d| d.insert_temp(open_id(), dialog.is_some()));
@@ -453,8 +491,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     progress::show(ctx, app);
     // The run-cost banner is not a modal; it sits above everything.
     banner::show(ctx, app);
-    research_alert::show(ctx, app);
-    research_plan::show(ctx, app);
+    // These wait: they would cover the question, or take a click meant for it.
+    if dialog != Some(ActiveDialog::WorkflowQuestion) {
+        research_alert::show(ctx, app);
+        research_plan::show(ctx, app);
+    }
     match dialog {
         Some(ActiveDialog::ConfigSavePicker) => pickers::show_config_saves(ctx, app),
         Some(ActiveDialog::Palette) => palette::show(ctx, app),
@@ -481,6 +522,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         Some(ActiveDialog::CompactPrune) => confirm::show_compact_prune(ctx, app),
         Some(ActiveDialog::ForceCleanup) => confirm::show_force_cleanup(ctx, app),
         Some(ActiveDialog::Rollback) => confirm::show_rollback(ctx, app),
+        Some(ActiveDialog::WorkflowQuestion) => {
+            let palette = crate::palette::palette_for(app, ctx);
+            workflow_editor::show(ctx, app, &palette);
+            true
+        }
         Some(ActiveDialog::OutputView) => output_view::show(ctx, app),
         Some(ActiveDialog::ResearchView) => research_view::show(ctx, app),
         Some(ActiveDialog::Properties) => properties::show(ctx, app),
@@ -577,6 +623,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup
             | ActiveDialog::Rollback
+            | ActiveDialog::WorkflowQuestion
             | ActiveDialog::SessionMenu
             | ActiveDialog::RowAction
             | ActiveDialog::MemoryDelete
@@ -874,6 +921,7 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
             | ActiveDialog::CompactPrune
             | ActiveDialog::ForceCleanup
             | ActiveDialog::Rollback
+            | ActiveDialog::WorkflowQuestion
             | ActiveDialog::SessionMenu
             | ActiveDialog::RowAction
             | ActiveDialog::ContextMenu

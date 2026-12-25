@@ -82,10 +82,11 @@ the first `backends` entry of its kind. For any other entry it is the entry's id
 (`"sandbox"`, or `{"id": "docker"}` when the id is itself a kind label). An entry
 that no value can select, because it has no `id` of its own, is refused.
 
-A session of a project with its own backend stores only the kind, so a switch
-there cannot choose between entries of one kind. It uses the entry the global
-`execution_backend` selects when that is of the same kind, else the first entry
-of the kind. The reply warns when that is not the entry you picked.
+A session of a project with its own backend stores the backend itself, by the
+entry's id, so it can use any entry whatever the global one is. If that entry is
+later removed from `backends`, the session's turns fail with a message naming it:
+they do not move to the global backend, which may be the host. Restore the entry
+or choose another with `/backend`.
 
 If `execution_backend` holds a value that is neither a kind nor the id of a
 `backends` entry, tools run on the host and the panel shows a warning above the

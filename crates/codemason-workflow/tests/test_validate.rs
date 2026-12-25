@@ -67,7 +67,7 @@ fn unknown_link_target() {
 #[test]
 fn unknown_link_source() {
     let i = run(&cmd("build"), &link("ghost", "done", "build"));
-    assert!(has(&i, None, Severity::Error, "ghost"));
+    assert!(has(&i, Some("build"), Severity::Error, "ghost"));
 }
 
 #[test]
@@ -372,4 +372,81 @@ fn template_reads_the_check_that_repeats_it() {
         has(&i, Some("build"), Severity::Error, "step `rv`"),
         "{i:?}"
     );
+}
+
+#[test]
+fn version_other_than_1_is_an_error() {
+    let text = r#"{"version":1,"name":"w","steps":{"a":{"type":"command","run":"x"}}}"#;
+    let mut workflow = Workflow::parse(text).expect("test workflow parses");
+    workflow.version = 2;
+    let i = validate(&workflow);
+    assert_eq!(i.len(), 1, "{i:?}");
+    assert_eq!(i[0].step, None);
+    assert_eq!(i[0].severity, Severity::Error);
+    assert_eq!(i[0].message, "unsupported workflow version 2 (expected 1)");
+}
+
+#[test]
+fn link_from_unknown_step_is_reported_on_its_target() {
+    for (to, step) in [("a", Some("a")), ("nowhere", None)] {
+        let i = run(&cmd("a"), &link("ghost", "done", to));
+        let found: Vec<_> = i
+            .iter()
+            .filter(|x| x.message.starts_with("link from unknown step"))
+            .collect();
+        assert_eq!(found.len(), 1, "{i:?}");
+        assert_eq!(found[0].step.as_deref(), step, "{i:?}");
+    }
+}
+
+#[test]
+fn link_faults_never_name_a_step_that_does_not_exist() {
+    // Twice, so that the link is a duplicate as well.
+    for (to, step, faults) in [("a", Some("a"), 3), ("nowhere", None, 5)] {
+        let twice = format!("{0},{0}", link("ghost", "done", to));
+        let i = run(&cmd("a"), &twice);
+        assert_eq!(i.len(), faults, "{i:?}");
+        assert!(i.iter().all(|x| x.step.as_deref() == step), "{i:?}");
+    }
+}
+
+#[test]
+fn empty_text_is_a_warning() {
+    // One step each, so no other warning can appear. `\\n\\t` is JSON escaping.
+    for text in ["", "  \\n\\t "] {
+        for (step, message) in [
+            (
+                format!(r#"{{"type":"agent","role":"r","prompt":"{text}"}}"#),
+                "prompt is empty",
+            ),
+            (
+                format!(r#"{{"type":"command","run":"{text}"}}"#),
+                "run is empty",
+            ),
+            (
+                format!(r#"{{"type":"check","role":"r","prompt":"{text}"}}"#),
+                "prompt is empty",
+            ),
+            (
+                format!(r#"{{"type":"check","run":"{text}"}}"#),
+                "run is empty",
+            ),
+            (
+                format!(r#"{{"type":"approval","message":"{text}"}}"#),
+                "message is empty",
+            ),
+        ] {
+            let i = run(&format!(r#""s":{step}"#), "");
+            let expected = Issue {
+                step: Some("s".into()),
+                severity: Severity::Warning,
+                message: message.into(),
+            };
+            assert_eq!(i, [expected], "{step}");
+        }
+    }
+    // A role check without a prompt is already an error.
+    let i = run(r#""s":{"type":"check","role":"r"}"#, "");
+    assert_eq!(i.len(), 1, "{i:?}");
+    assert_eq!(i[0].severity, Severity::Error, "{i:?}");
 }

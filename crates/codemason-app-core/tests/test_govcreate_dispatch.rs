@@ -42,7 +42,7 @@ fn split_row_cells(row: &str) -> Vec<String> {
             '\\' => escaped = true,
             '|' => {
                 cells.push(current.trim().to_string());
-                current = String::new();
+                current.clear();
             }
             _ => current.push(ch),
         }

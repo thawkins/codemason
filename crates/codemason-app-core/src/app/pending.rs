@@ -143,6 +143,7 @@ impl App {
             || self.autofix_panel_reading()
             // A run that an action continued is followed only once adopted.
             || self.workflow_action_running()
+            || self.workflow_editor_pending()
             // Nobody sees the read of a hidden workflow pane.
             || (self.workflow_pane.shown && self.workflow_pane.is_reading());
         let sessions = std::iter::once(&self.session)

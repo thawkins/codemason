@@ -476,4 +476,14 @@ fn a_stored_backend_is_a_kind_or_the_backend_of_a_job() {
     }
     assert_eq!(codemason_config::job_backend("job:studio"), Some("studio"));
     assert_eq!(codemason_config::job_backend("docker"), None);
+    assert_eq!(codemason_config::job_backend("job:local"), Some("local"));
+    // The sandbox of a job stays one when its entry is edited or removed.
+    for (stored, sandbox) in [
+        ("job:studio", Some("studio")),
+        ("job:gone", Some("gone")),
+        ("job:local", None),
+        ("docker", None),
+    ] {
+        assert_eq!(codemason_config::job_sandbox(stored), sandbox, "{stored}");
+    }
 }

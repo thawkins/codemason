@@ -7723,16 +7723,6 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    /// Deletes an initiative. Returns `true` when a row was removed.
-    pub fn delete_initiative(&self, id: &str, project: &str) -> Result<bool> {
-        let conn = lock_conn!(self)?;
-        let changed = conn.execute(
-            "DELETE FROM initiatives WHERE id = ?1 AND project = ?2",
-            params![id, project],
-        )?;
-        Ok(changed > 0)
-    }
-
     // -- Cron Events CRUD (spec agentchron T-006) ---------------------
 
     /// Store a new trigger rule owned by `session_id` (FR-002), with its

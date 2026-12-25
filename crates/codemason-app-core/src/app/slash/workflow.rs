@@ -44,6 +44,9 @@ const HELP: &str = "## /workflow - multi-agent workflows\n\n\
      | `/workflow show <name>` | Show the steps, agents, commands and approvals |\n\
      | `/workflow validate <name>` | Show errors and warnings |\n\
      | `/workflow run <name> [key=value ...]` | Start a run |\n\
+     | `/workflow edit [name]` | Change a workflow in the workflow editor, or choose one there |\n\
+     | `/workflow new <name>` | Make a workflow in the workflow editor. Nothing is written until \
+     you save it |\n\
      | `/workflow runs` | List recent runs |\n\
      | `/workflow status [run]` | Show a run, by default the latest one of this folder |\n\
      | `/workflow view [run]` | Watch a run in the workflow pane, by default the latest one of \
@@ -54,7 +57,7 @@ const HELP: &str = "## /workflow - multi-agent workflows\n\n\
      | `/workflow resume <run>` | Continue an interrupted run |\n\
      | `/workflow help` | Show this help |\n\n\
      The start of a run's id is enough. The step is needed only when several wait.\n\n\
-     `cancel` and `view` work at once, even while an agent answers. The other commands wait for \
+     `cancel`, `view`, `edit` and `new` work at once, even while an agent answers. The other commands wait for \
      the end of the turn.";
 
 fn usage(form: &str) -> Reply {
@@ -80,6 +83,8 @@ impl App {
             "show" => self.workflow_show(rest),
             "validate" => self.workflow_validate(rest),
             "run" => self.workflow_run(rest).await,
+            "edit" => Ok(self.workflow_edit(rest)),
+            "new" => Ok(self.workflow_new(rest)),
             "runs" => self.workflow_runs_list().await,
             "status" => self.workflow_status(rest).await,
             "view" => self.workflow_view(rest).await,
@@ -162,8 +167,35 @@ impl App {
             "Started run `{run}`. Its progress is shown here. See `{COMMAND} status {run}`, or \
              stop it with `{COMMAND} cancel {run}`."
         ));
+        let id = handle.run_id.clone();
         self.follow_workflow_run(service, handle).await;
+        self.open_workflow_pane(Some(id));
+        self.workflow_pane.asked_for = true;
         Ok((text, "workflow: started"))
+    }
+
+    /// Open the workflow editor, which itself says what is wrong with a file.
+    fn workflow_edit(&mut self, name: &str) -> Reply {
+        let text = if name.is_empty() {
+            self.open_workflow_editor();
+            "See the Workflow tab.".to_string()
+        } else {
+            self.edit_workflow(name.to_string());
+            format!("See {} in the Workflow tab.", render::code(name))
+        };
+        (text, "workflow: edit")
+    }
+
+    fn workflow_new(&mut self, name: &str) -> Reply {
+        if name.is_empty() {
+            return usage("new <name>");
+        }
+        self.new_workflow(name.to_string());
+        let text = format!(
+            "See {} in the Workflow tab. Nothing is written until you save it.",
+            render::code(name)
+        );
+        (text, "workflow: new")
     }
 
     async fn workflow_runs_list(&self) -> Result<Reply, WorkflowError> {
@@ -177,20 +209,22 @@ impl App {
         Ok((render::status(&report, COMMAND), "workflow: status"))
     }
 
-    /// Open the workflow pane. Without a run the pane itself finds the newest
+    /// Show a run in the Workflow tab. Without a run the tab itself finds the newest
     /// one of this folder, and says so when there is none.
     async fn workflow_view(&mut self, run: &str) -> Result<Reply, WorkflowError> {
         if run.is_empty() {
             self.open_workflow_pane(None);
-            let text = "The workflow pane shows the latest run of this folder.";
+            self.workflow_pane.asked_for = true;
+            let text = "The Workflow tab shows the latest run of this folder.";
             return Ok((text.to_string(), "workflow: view"));
         }
         let id = self.workflow_service().status(Some(run)).await?.run.id;
         let text = format!(
-            "The workflow pane shows run `{}`.",
+            "The Workflow tab shows run `{}`.",
             render::short_run_id(&id)
         );
         self.open_workflow_pane(Some(id));
+        self.workflow_pane.asked_for = true;
         Ok((text, "workflow: view"))
     }
 
@@ -415,6 +449,8 @@ impl App {
     /// Drop what routes the prompts of the run in `run_session` to a session.
     pub(in crate::app) fn forget_workflow_run(&mut self, run_session: &str) {
         self.workflow_runs.remove(run_session);
+        self.workflow_approvals
+            .retain(|(run, _)| run != run_session);
         self.forget_workflow_steps(run_session);
         self.withdraw_ended_workflow_prompts();
     }
@@ -481,6 +517,14 @@ impl App {
         self.workflow_pane.read_again = true;
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
+        if let Some(step) = step {
+            let approval = (run_session.to_string(), step.to_string());
+            if status == DisplayStatus::Waiting.as_str() {
+                self.workflow_approvals.insert(approval);
+            } else {
+                self.workflow_approvals.remove(&approval);
+            }
+        }
         match (step, step_session) {
             // Only the report of a lost run has a message.
             (None, _) if status == RUNNING && message.is_some() => {
@@ -508,6 +552,7 @@ impl App {
                 // An interrupted run can go on.
                 if status != DisplayStatus::Interrupted.as_str() {
                     self.workflow_pane.note_run_end(run_session);
+                    self.workflow_editor.note_run_end(run_session);
                 }
                 self.forget_workflow_run(run_session);
             }

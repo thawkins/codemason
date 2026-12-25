@@ -8,7 +8,8 @@ mod support_material;
 use codemason_app_core::theme_tokens::ThemeCatalog;
 use codemason_gui::icons::Icon;
 use codemason_gui::material::step_card::{
-    ROW_HEIGHT, SIZE, StepCard, StepTone, step_card, step_row, tone_colours,
+    ROW_HEIGHT, SIZE, StepCard, StepTone, exit_port, exit_port_size, step_card, step_row,
+    tone_colours,
 };
 use codemason_gui::palette::Palette;
 use codemason_gui::theme::{AA_CONTRAST, contrast_ratio};
@@ -220,5 +221,30 @@ fn test_material_step_card_good_is_the_theme_success_colour() {
         let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
         let (fill, _) = tone_colours(&palette, StepTone::Good);
         assert_eq!(fill, palette.success_container, "{name}");
+    }
+}
+
+#[test]
+fn test_material_step_card_exit_port_shows_its_name() {
+    let catalog = ThemeCatalog::builtin();
+    for theme in ["document-light", "document-dark"] {
+        let palette = Palette::from_tokens(&catalog.get(theme).expect("listed theme"));
+        for exit in ["done", "contradicted"] {
+            let mut harness = support_material::builder().build_ui(move |ui| {
+                let size = exit_port_size(ui, exit);
+                let rect = egui::Rect::from_min_size(place().min, size);
+                let response = exit_port(ui, &palette, rect, exit);
+                assert!(response.sense.senses_drag());
+            });
+            let name = format!("{exit}, exit");
+            let port = harness.get_by_label(&name).rect();
+            let texts = texts(&harness.output().shapes);
+            let (_, text, ..) = texts.iter().find(|t| t.0 == exit).expect("its name");
+            assert!(port.contains_rect(*text), "{exit}: {port} {text}");
+            // It does nothing by keyboard, so it is no Tab stop.
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(2);
+            assert_eq!(harness.ctx.memory(|m| m.focused()), None);
+        }
     }
 }

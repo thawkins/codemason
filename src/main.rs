@@ -693,6 +693,7 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     // This is intentionally placed *after* the `dry_run` early-return so a
     // readiness check does not open (or create) the activity-log database.
     spawn_activity_log_open(&db_path, &session_processor, retention);
+    spawn_snapshot_expiry(retention);
 
     // R-23: the command dispatch below moves `storage` into the TUI (and into
     // several handlers), so keep a handle for the graceful-shutdown WAL
@@ -1702,6 +1703,32 @@ fn spawn_message_retention(config: &Config, storage: &Arc<Storage>) {
             }
         });
     }
+}
+
+/// Remove `/undo` workspace snapshots older than
+/// `storage.retention.snapshot_days` in the background.
+///
+/// Runs whether or not message retention is on; see
+/// [`codemason_config::retention::RetentionConfig::snapshot_days`].
+fn spawn_snapshot_expiry(retention: codemason_config::retention::RetentionConfig) {
+    let Some(window) = retention.snapshot_window() else {
+        return;
+    };
+    let days = retention.snapshot_days;
+    tokio::spawn(async move {
+        match codemason_agent::session::turn_snapshot::expire_older_than(window).await {
+            Ok(report) if report.turns == 0 && report.stores == 0 => {
+                tracing::debug!(days, "Undo snapshots: nothing older than the window");
+            }
+            Ok(report) => tracing::info!(
+                turns = report.turns,
+                stores = report.stores,
+                days,
+                "Expired undo snapshots past the retention window"
+            ),
+            Err(e) => tracing::warn!(error = %e, days, "Undo snapshot expiry failed"),
+        }
+    });
 }
 
 /// Warm the session message FTS index on a separate connection, off-thread.

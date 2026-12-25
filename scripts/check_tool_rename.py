@@ -639,6 +639,27 @@ EXEMPTIONS: tuple[Exemption, ...] = (
         "TESTABLE_VERBS entry -- the English verb a requirement is validated on",
     ),
     Exemption(
+        "crates/codemason-app-core/src/app.rs",
+        ("edit",),
+        '["cancel", "view", "edit", "new"]',
+        1,
+        "the /workflow edit subcommand, which opens the workflow editor",
+    ),
+    Exemption(
+        "crates/codemason-app-core/src/app/slash/workflow.rs",
+        ("edit",),
+        '`cancel`, `view`, `edit` and `new` work at once, even while an agent answers. The other commands wait for \\',
+        1,
+        "help text that names the /workflow edit subcommand",
+    ),
+    Exemption(
+        "crates/codemason-app-core/src/app/slash/workflow.rs",
+        ("edit",),
+        '"edit" => Ok(self.workflow_edit(rest)),',
+        1,
+        "the /workflow edit subcommand, which opens the workflow editor",
+    ),
+    Exemption(
         "crates/codemason-app-core/src/message_text.rs",
         ("edit",),
         'pluralize(count, "edit", "edits")',

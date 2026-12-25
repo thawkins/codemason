@@ -1141,6 +1141,15 @@ fn test_autofix_panel_card_menu_open_session_focuses_the_session() {
     // The card's click opens the request's page; its session - where the
     // fixing happens - was reachable only from the sessions sidebar.
     let mut rig = rig();
+    // The workflow covers the transcript.
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::ALT, egui::Key::Num2);
+    rig.harness.run_steps(3);
+    let front = |rig: &Rig, pane| {
+        let layout = rig.harness.state().layout();
+        layout.panel_state(&pane) == craft_ui::docking::PanelState::Front
+    };
+    assert!(front(&rig, codemason_gui::dock::PaneId::Workflow));
     let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
     right_click(&mut rig, card.center());
     rig.harness
@@ -1151,6 +1160,7 @@ fn test_autofix_panel_card_menu_open_session_focuses_the_session() {
     assert_eq!(app.session.session_id.as_deref(), Some("s-a1"));
     let log = app.sidebar.launch_log.clone().expect("the launch log");
     assert!(log.is_empty(), "opening the session opens no page: {log:?}");
+    assert!(front(&rig, codemason_gui::dock::PaneId::Messages));
 }
 
 #[test]

@@ -28,6 +28,7 @@ use std::time::Duration;
 use codemason_agent::session::processor::SessionProcessor;
 
 use super::App;
+use super::workflow_editor::Next;
 
 /// How long after [`arm_force_exit`] the process is ended if teardown still
 /// runs (a wedged tty, a blocked write, an MCP server that will not stop).
@@ -118,9 +119,37 @@ impl App {
     /// quits, [`App::quit_confirm_cancel`] dismisses the dialog and leaves the
     /// app running, and [`App::quit_confirmation_counts`] supplies the number
     /// of sessions the dialog names.
+    ///
+    /// Unsaved changes in the workflow editor are asked about first, and a save
+    /// that is running is waited for. The confirmation then opens later, or not
+    /// at all when the person cancels or the save fails.
     pub fn request_quit(&mut self) {
+        if self.quit_confirm_open {
+            self.open_quit_confirmation();
+        } else {
+            self.ask_to_leave_workflow(Next::Quit);
+        }
+    }
+
+    /// Open the quit confirmation with `Cancel` selected.
+    pub(super) fn open_quit_confirmation(&mut self) {
+        if !self.quit_confirm_open {
+            self.quit_confirm_openings += 1;
+        }
         self.quit_confirm_open = true;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+    }
+
+    /// Which quit confirmation this is. It differs each time one opens, so that
+    /// a frontend can tell a new one from the one that it has drawn, also when
+    /// that was closed and this one opened within one frame.
+    ///
+    /// # Returns
+    ///
+    /// The number of the confirmation that is open, or was open last.
+    #[must_use]
+    pub const fn quit_confirm_number(&self) -> u64 {
+        self.quit_confirm_openings
     }
 
     /// Stop the app from the quit confirmation (`Quit`), whatever the
@@ -131,13 +160,20 @@ impl App {
     pub fn quit_confirm_accept(&mut self) {
         self.quit_confirm_open = false;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+        if self.workflow_editor.must_ask_to_quit() {
+            // A save, a start or an edit has come since the last question.
+            self.request_quit();
+            return;
+        }
         self.quit();
     }
 
-    /// Dismiss the quit confirmation without quitting (`Cancel`, or `Esc`).
+    /// Dismiss the quit confirmation without quitting (`Cancel`, or `Esc`). A
+    /// question about a workflow run that it took the place of is asked again.
     pub fn quit_confirm_cancel(&mut self) {
         self.quit_confirm_open = false;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
+        self.workflow_editor.ask_again_after_quit();
     }
 
     /// Flip the quit confirmation's selection between `Quit` and `Cancel`.

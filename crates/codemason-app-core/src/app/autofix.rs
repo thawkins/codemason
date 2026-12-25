@@ -1494,9 +1494,9 @@ impl App {
     /// focused session focused.
     fn open_in_background(&mut self, session_id: &str) -> Result<(), String> {
         let focused = self.session.session_id.clone();
-        self.switch_to_session(session_id)?;
+        self.focus_session(session_id)?;
         match focused {
-            Some(id) => self.switch_to_session(&id),
+            Some(id) => self.focus_session(&id),
             None => Ok(()),
         }
     }

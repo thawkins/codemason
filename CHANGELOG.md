@@ -31,13 +31,29 @@
   Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
-- Workflow pane: watch a workflow run as a graph while it happens. Open it with
+- Workflow editor: make and change a workflow in the app, by mouse or by keyboard only.
+  `/workflow new <name>`, `/workflow edit [name]` or `Edit Workflow` in the command
+  palette open the `Edit` side of the Workflow tab, with a graph, a step list, settings,
+  the problems found, and undo and redo. A save changes only the edited part of the file.
+  If the file has changed on disk, the editor shows the difference and asks. `Run` lists
+  the inputs, steps and warnings and starts nothing until you press `Start`. Closing,
+  opening another workflow and quitting ask first when there are unsaved changes. An empty
+  prompt, command or message is now a warning, also in `validate` and `run`. See
+  SPEC.md section 19H.8 and the Workflows section of QUICKSTART.md.
+- Transcript and Workflow are two tabs above the prompt. `Alt+1` and `Alt+2`
+  (`Cmd+1` and `Cmd+2` on macOS) go to one and give it the keyboard. The live view
+  of a run is now in the Workflow tab, and starting a run shows it. The tab can be
+  moved but not closed, and a saved layout gets it beside the transcript once.
+  Opening or selecting a session goes to the transcript.
+- Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
   output and earlier attempts, opens a step's session, and has buttons to
   approve, reject, resume and cancel; cancel asks first. It also follows a run
   started with `cdmn workflow` in a shell. A run of another folder can only be
-  viewed. Every step can also be reached by keyboard from the step list.
+  viewed. Every step can also be reached by keyboard from the step list. `Show`
+  beside "1 approval waits for you" goes to the step that waits and never
+  decides.
 - Plugin tools work in chat sessions. The JavaScript of enabled plugins used to
   run only inside `/plugins` commands, so the agent never saw the tools. Each
   open project now runs its plugins in a host of its own, in the app,
@@ -61,6 +77,10 @@
   of a failed or skipped run.
 - Tests for the Swarm dialog: `Enter` in the field starts the swarm, a prompt of
   spaces is refused, and reopening the dialog starts from an empty field.
+- A how-to manual for initiatives, the long-term goals the agent keeps between
+  sessions: `docs/howtos/initiatives.md` covers setting one up, tracking it and
+  closing it. The tool reference now shows that a checkpoint names a milestone by
+  its id (`ms-1`), not by its title.
 
 ### Changed
 
@@ -144,6 +164,11 @@
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an
   `http://` proxy. It also leaves out the commands that run on a Kubernetes cluster.
+- `/undo` snapshots no longer pile up on disk. Startup now removes the ones older
+  than `storage.retention.snapshot_days` (default 14, `0` keeps them forever)
+  and the snapshot stores of projects and worktrees not used since. This runs
+  whether or not `storage.retention.enabled` is set. Undoing a turn whose
+  snapshot has expired still removes its messages but changes no file.
 - The tools of your MCP servers are available without the app too: in `cdmn serve`,
   `cdmn automation run` and `cdmn run`. They were never offered there.
 - An automation that starts together with the app or server waits up to 30 seconds
@@ -162,6 +187,14 @@
   sandbox is gone from the config, it fails. An external ACP agent, which always works
   on this computer, is refused as such a sub-agent. `/backend` does not switch such a
   session.
+- A sub-agent, teammate, forked skill or workflow is no longer started for a session
+  that was deleted meanwhile. The backend stored with that session was lost, so its
+  commands could run on this computer instead of in the sandbox.
+- A sub-agent of an automation that runs on this computer, also one without `backend`,
+  works on this computer too. It used the general `execution_backend` setting or the
+  backend of its project, so with a remote one its work was sent to that server. With a
+  container there, such a sub-agent now leaves the container; to keep everything in a
+  sandbox, name it as the `backend` of the automation.
 - An automation whose `backend` was a typo or the id of a `backends` entry ran
   its tools on the host instead of in a sandbox. An id now selects that entry. A
   value that matches nothing fails the run before any tool runs, and the run
@@ -169,8 +202,13 @@
 - `/backend` can switch between two `backends` entries of the same kind. Picking
   the second one used to select the first, or report that it was already active,
   and the panel marked both as active. The entry's id is now saved when the kind
-  alone would select another entry. A session of a project with its own backend
-  still stores only the kind; the reply now warns when that uses another entry.
+  alone would select another entry.
+- A project, and a session of a project with its own backend, can use one of
+  several `backends` entries of the same kind. They stored only the kind, so they
+  always got the first entry or the global one. Choose an entry in the project's
+  Properties, with `/project backend <id>` or with `/backend` in the session.
+  Stored kinds keep working. When a stored entry is removed from the config the
+  session's turns fail with a message instead of running on the global backend.
 - `execution_backend` accepts the id of a `backends` entry, as the docs said.
   Such a config used to run tools on the host instead of in that sandbox, with
   no warning. A value that matches nothing still runs them on the host, but now
@@ -188,6 +226,10 @@
   the work had ended. It now returns to `ready`.
 - `Enter` on a focused divider between two panes sent the prompt's draft. It now
   does nothing; the arrow keys still move the divider.
+- The ring around a select with the keyboard cut its label in half.
+- At a zoom such as 150 % the outline of a text field or select ran through its label
+  as a faint line.
+- A click on the research chip whose session is gone now says so in the status line.
 - A sub-agent whose caller was stopped or crashed, such as the agent of a
   cancelled workflow step, stayed listed as running until the app was closed. It
   is now listed as cancelled or failed.
@@ -310,6 +352,8 @@
 - Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
+- Removed the unused `Storage::delete_initiative`. Nothing in the app called
+  it; a finished initiative is closed, which keeps its history.
 
 ### Security
 

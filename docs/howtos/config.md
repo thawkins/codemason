@@ -1845,7 +1845,7 @@ Each automation definition:
 | `agent` | `Option<String>` | `None` | Agent to run (falls back to `defaultAgent`). The config of the job's folder counts, if it has one. |
 | `prompt` | `String` | `""` | Prompt template; `{{payload}}` is replaced with the trigger payload. |
 | `trigger` | `AutomationTriggerKind` | required | `{ "kind": "webhook" }` or `{ "kind": "schedule", "schedule": "every 2m" }`. |
-| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Sub-agents of a job in a sandbox work there too; those of a `local` job use `execution_backend`. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
+| `backend` | `Option<String>` | `None` (`local`) | Execution backend of the job's agent (FR-033): a kind or the id of a `backends` entry, as for `execution_backend`. Without it the agent works on the host, also when `execution_backend` names a sandbox. Its sub-agents work where the job works. A run whose value matches nothing ends as an error, and so does one with an external ACP agent and a backend other than `local`. |
 | `directory` | `Option<PathBuf>` | `None` | Folder the job runs in: an absolute path, or `~/...` for one in your home folder. Default: the folder the app or server was started in for a scheduled run; the focused project, the shell's folder or the server's project for a run started by hand or by a webhook. |
 | `dispatch` | `Vec<DispatchTarget>` | `[]` | Third-party notifications on run completion. |
 | `enabled` | `bool` | `true` | `false` switches this job off. |
@@ -1993,6 +1993,7 @@ so an untouched `codemason.json` round-trips byte-identically.
 | `retention.activity_days` | `u32` | `30` | Days an activity-log run is kept after its last event (`/alog list`). Expired at startup while `enabled` is `true`. Must be `>= 1`; a zero-day window is skipped with a warning rather than expiring every run. |
 | `retention.autofix_days` | `u32` | `30` | Days an Auto-fix event row is kept. The commit a binding is currently on is never expired, whatever its age. |
 | `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age, so a quiet binding does not lose its short history. |
+| `retention.snapshot_days` | `u32` | `14` | Days a [`/undo`](slashcommands/undo.md) workspace snapshot is kept. Applied at every startup whatever `enabled` says. `0` keeps snapshots forever. |
 
 **Auto-fix bookkeeping is pruned whatever `enabled` says.** Auto-fix records one
 row per item it acted on per commit (`autofix_events`) plus a row per request it
@@ -2000,6 +2001,11 @@ has ever bound (`session_request_history`); neither is a transcript, so both are
 expired on the same startup pass. Requests a binding still references, and the
 commit a binding is on now, are never removed - dropping those would make the
 watcher re-wake the session about work it already has.
+
+**`/undo` snapshots expire whatever `enabled` says.** Each one is a recovery
+copy of a work tree, and they add up to gigabytes. Once a turn's snapshot has
+expired, `/undo` still removes the turn's messages but changes no file. Your
+own files are never touched by the expiry.
 
 **Sessions are kept.** The prune deletes from `messages_fts`,
 `message_fts_keys` and `messages` in one transaction and never touches

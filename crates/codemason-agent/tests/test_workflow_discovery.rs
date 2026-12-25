@@ -118,6 +118,10 @@ fn found_from_a_subfolder() {
 fn user_file_is_used_when_project_has_none() {
     let _lock = crate::global_env_lock();
     let (project, xdg, _g) = setup();
+    // An empty project folder ends the upward search, which would otherwise
+    // reach the checkout's own `.codemason` above `target/temp`.
+    std::fs::create_dir_all(project.path().join(".codemason").join("workflows"))
+        .expect("create dir");
     write(
         &user_dir(xdg.path()),
         "solo.json",

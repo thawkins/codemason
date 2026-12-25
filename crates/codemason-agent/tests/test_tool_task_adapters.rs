@@ -375,6 +375,7 @@ async fn suspend_and_resume_unknown_task_rejected() {
 #[tokio::test]
 async fn spawn_sync_without_a_provider_fails_fast() {
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "p");
     let dir = crate::test_temp_dir().expect("tempdir");
     // The in-memory processor has an empty provider registry, so the sub-agent
     // turn cannot build a client and the synchronous spawn returns an error.
@@ -388,6 +389,7 @@ async fn spawn_sync_without_a_provider_fails_fast() {
 #[tokio::test]
 async fn spawn_background_without_a_provider_records_a_failure() {
     let mgr = manager(4);
+    crate::store_session(mgr.processor(), "p");
     let dir = crate::test_temp_dir().expect("tempdir");
     let entry = mgr
         .spawn_background("p", "explore", "do it", None, dir.path(), None)

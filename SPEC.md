@@ -1160,6 +1160,14 @@ and removes the turn's messages; `/redo` reverses it
   (`git add --all` + `git write-tree`) kept alive by the ref
   `refs/codemason/<session>/<user message id>`. The project's `.gitignore` is
   honoured.
+- **Expiry.** At startup, in the background, `turn_snapshot::expire_older_than`
+  drops every snapshot older than `storage.retention.snapshot_days` (default
+  14, `0` keeps them forever), whether or not `retention.enabled` is set, in
+  every project's store. The age is the modification time of the snapshot's ref
+  file, so expiry runs `git gc` with `gc.packRefs=false`. A store with no
+  snapshot left that has not been used within the window is removed, which also
+  covers deleted projects and worktrees. A failure in one store is logged at
+  `warn!` and the others continue.
 - **When.** Once per turn, for a top-level run on the `local` backend whose
   working directory is inside a git work tree. A sub-agent's own session is not
   recorded; its file changes fall inside the parent turn's snapshot. A snapshot
@@ -1824,13 +1832,18 @@ provider entry (`thinking`, `env`, `models`) still merges.
   // (`autofix_events`, `session_request_history`) on every start, whether or
   // not message retention is enabled: it is machine-written dedup, never a
   // transcript.
+  //
+  // `snapshot_days` removes `/undo` workspace snapshots older than this on
+  // every start, also whether or not retention is enabled (section 3.10).
+  // 0 keeps them forever.
   "storage": {
     "retention": {
       "enabled": false,
       "message_days": 14,
       "activity_days": 30,
       "autofix_days": 30,
-      "autofix_commits": 50
+      "autofix_commits": 50,
+      "snapshot_days": 14
     }
   },
   // Tool-name alias resolution (spec `uniformtools` FR-015). `aliases: true`
@@ -2129,6 +2142,7 @@ age-based expiry. The `storage` section makes that opt-in explicit:
 | `retention.message_days` | `u32` | `14` | Window, in days, a message survives. Must be `>= 1`. |
 | `retention.autofix_days` | `u32` | `30` | Window, in days, an `autofix_events` row survives. The current binding's own commit is never expired, whatever its age. |
 | `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age. |
+| `retention.snapshot_days` | `u32` | `14` | Window, in days, a `/undo` workspace snapshot survives. Applied at every startup whatever `enabled` says; `0` keeps snapshots forever (section 3.10). |
 
 Rules:
 
@@ -2544,6 +2558,7 @@ key press that runs it, if any). The actions and their default keys
 `Cmd+Shift+G`), `attach.image` (`Alt+V` | `Cmd+Shift+V`), `session.new`
 (`Ctrl+N` | `Cmd+N`), `teammate.next` (`Alt+Down` | `Cmd+Alt+Down`),
 `teammate.prev` (`Alt+Up` | `Cmd+Alt+Up`), `app.quit` (`Ctrl+D` | `Cmd+Q`),
+`view.transcript` (`Alt+1` | `Cmd+1`), `view.workflow` (`Alt+2` | `Cmd+2`),
 `palette.show` (`Ctrl+P` | `Cmd+P`), `model.cycle_recent` (`F2`),
 `picker.model`, `picker.agent`, `picker.session`, `session.undo`,
 `session.redo`, `prompt.editor` and `help.shortcuts` (no default chord; all
@@ -2782,14 +2797,14 @@ one, cancelling a running agent.
 
 ### 6.1 GUI Layout
 
-The GUI is a set of dockable panes (Messages, Prompt, Sessions, Log,
+The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
 float a pane; the layout persists. The panels below are those panes and the
 modal dialogs:
 
 | Panel | Purpose |
 |-------|---------|
-| Messages | Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
+| Transcript (`Alt+1`) | A tab beside Workflow (19H.7), above the prompt; it cannot be closed or moved. While it is covered and an agent waits for an answer in it, its title says `(answer needed)`. Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
 | Log | Step-numbered tool calls with pretty-printed JSON |
 | Context (`Alt+C`) | A pinned tab in the sessions sidebar's tab group (not closable, floatable or movable; `App::show_context_panel` tracks whether it is in front, and `Alt+C` or a click on the tab brings it there without hiding other panes; it is shown while the sidebar is, or while `Alt+C` has it in front, so hiding the sidebar still collapses the left column). What the next request sends to the model: a header with the share of the window used and `used / window`, one stacked bar with a segment per partition, the tokens sent on the last turn, one row per non-overlapping partition (history with its message count, system prompt, skills, memory, instruction files, built-in tools, MCP tools, tool metadata) with its colour, token estimate and share of the window, the free space and the bytes streamed to and from the model. The history partition is the stored history the agent loads (not the
 frontend's in-memory transcript, which keeps what a compaction replaced), costed
@@ -2972,7 +2987,7 @@ saves all three and `Esc` discards.
 | Field | Stored | Unset |
 |-------|--------|-------|
 | Description | `projects.description` (schema 13), up to 80 characters; shown dim after the name on the heading, `codemason (AI coding agent)`, and shortened first when the sidebar is narrow | No parentheses |
-| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker`, `remote` or `kubernetes`. `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key, `kubernetes` without a usable entry | The global `execution_backend` |
+| Backend | `projects.execution_backend` (schema 13): `local`, `podman`, `docker`, `remote`, `kubernetes` or the id of a `backends` entry (listed as `podman: sandbox` when a kind has several). `podman`/`docker` are greyed out without the runtime on `PATH`, `remote` without a configured URL and key, `kubernetes` without a usable entry. A stored entry that is not configured any more stays chosen, greyed out, so saving another field keeps it | The global `execution_backend` |
 | Model | `projects.provider_id` / `model_id`: any model of a configured provider | The global model (`selected_model`) |
 
 **Bound dialog fields.** The Properties description, the **New session** name and
@@ -3019,15 +3034,16 @@ when it is created (a sub-agent session copies its parent's, a fork its
 source's), so changing the project's backend affects new sessions only.
 Each turn resolves the session's backend once
 (`SessionProcessor::session_config_for`): an automation's override
-(FR-033) wins, then the stored kind with the configured descriptor for it
-(`Config::with_backend_kind`) or the stored backend of a job (19F.3), then the
-global one. Remote routing and
+(FR-033) wins, then the stored kind or `backends` entry
+(`Config::with_backend`) or the stored backend of a job (19F.3), then the
+global one. If the stored value cannot be read, or its entry is not in
+`backends` any more, the turn fails: the global backend may be the host. Remote routing and
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
-project's own configuration. `/backend <kind>` on such a session switches that session
-only (one below a sandboxed job cannot be switched, 19F.3) and leaves the global backend as it is. Only the kind is stored, so such a
-session cannot choose between `backends` entries of one kind; the reply warns
-when the entry it will use is not the one picked. The same settings are
+project's own configuration. `/backend <kind|id>` on such a session switches that session
+only (one below a sandboxed job cannot be switched, 19F.3) and leaves the global
+backend as it is. It stores the id of the entry
+picked, so a later global switch does not move the session. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
 each with an optional `--project <id>`.
 
@@ -3531,7 +3547,7 @@ reason it failed (FR-014).
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/automation [list]\|runs <id>\|run <id>\|help` | List and run the scheduled jobs of the user config (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
-| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|help` | Saved multi-agent workflows: start, watch, approve, cancel and resume runs. `/workflow cancel` and `/workflow view` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
+| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
@@ -7050,7 +7066,8 @@ Active initiatives are injected into the system prompt on every turn under
 `## Active Initiatives`, listing id, progress, and the next pending milestones
 so the agent stays aware of long-term goals across turns and sessions.
 
-Registered under the `storage:write` permission category.
+Registered under the `storage:write` permission category. User guide:
+[`docs/howtos/initiatives.md`](docs/howtos/initiatives.md).
 
 ### 19B.2 Skill Management Tool (`Skill`)
 
@@ -7796,16 +7813,19 @@ its agent may still work.
 
 The override covers the session of the run. The rest follows from these rules:
 
-- **Sub-agents.** A backend other than `local` is also stored with the session of the
-  run (`sessions.execution_backend`), as `job:` and the job's `backend`. Every session
-  below it (sub-agent, teammate, forked skill, workflow) inherits the value when it is
-  created and keeps it after the run has ended. It resolves to the entry the job uses.
-  If it cannot be read or is no sandbox any more, the turn fails; it does not fall back
-  to the general setting (`SessionProcessor::session_config_for`). `/backend` does not
-  change it, and a fork of such a session keeps it.
-- **A `local` job** stores nothing, so its sub-agents use the general
-  `execution_backend` (or the backend of its project). Storing `local` would take them
-  out of a sandbox that the setting names.
+- **Sub-agents** work where the job works. The backend is also stored with the session
+  of the run (`sessions.execution_backend`), as `job:` and the job's `backend`. Every
+  session below it (sub-agent, teammate, forked skill, workflow) inherits the value when
+  it is created and keeps it after the run has ended, and so does a fork. The general
+  `execution_backend` and the backend of the project do not apply to these sessions
+  (`SessionProcessor::session_config_for`). A session whose parent was deleted has
+  nothing to inherit from, so `SessionManager::create_child_session` refuses it.
+- **Below a sandboxed job** the value resolves to the entry the job uses. If it cannot
+  be read or is no sandbox any more, the turn fails; it does not fall back to the
+  general setting. `/backend` does not change it.
+- **Below a `local` job**, one without `backend` included, the value is `job:local`
+  (also when the job names an entry of that kind), so these sessions work on the host
+  even when `execution_backend` names a sandbox. `/backend` can move one to a sandbox.
 - **External ACP agents** (19E) work on the host: their turn is relayed before the
   backend is looked at. If the job's agent is one, by its id or by `options.acp`
   (`acp_agent_for`), and the backend is not `local`, the run ends as `error` before a
@@ -7931,9 +7951,10 @@ links between them, checks, limited retries and human approval. It is run from
 the app (`/workflow`) or from a shell (`cdmn workflow`) with no window needed.
 Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
 `docs/plans/VISUALWORKFLOW.md`. Built so far: the file, the runner and the
-commands (phase 1), and a live view of a run in the app (phase 2, 19H.7; design:
-`docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`). The visual
-editor is a later phase.
+commands (phase 1), a live view of a run in the app (phase 2, 19H.7; design:
+`docs/superpowers/specs/2026-12-22-workflow-live-view-design.md`), and an editor in
+the app (first part of phase 3, 19H.8; design:
+`docs/superpowers/specs/2026-12-23-workflow-editor-design.md`).
 
 ### 19H.1 Files and format
 
@@ -7984,7 +8005,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
   (4 steps at once).
 - `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
   an agent and 120 for a command.
-- `layout` (optional): `[x, y]` by step id, where the live view draws a step.
+- `layout` (optional): `[x, y]` by step id, where the editor and the live view draw a step.
   Steps without one are arranged. The runner ignores it.
 - Unknown fields are errors, so a typo cannot change behaviour. A file with a
   byte-order mark loads. A step id written twice is an error.
@@ -8038,7 +8059,8 @@ id (lowercase letters, digits, `-`, `_`); a cycle; duplicate links; no steps;
 `repeat.from` not before the check; `max_attempts` outside 2 to 10; a link from
 inside a loop to a step outside it other than from its check; overlapping loops.
 A warning is shown when two steps can run in parallel and both can change files,
-because all steps share one working folder.
+because all steps share one working folder, and when a prompt, command or message
+is empty.
 
 ### 19H.4 Commands
 
@@ -8054,7 +8076,9 @@ because all steps share one working folder.
 | `reject <run> [step] [note]` | Rejects |
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
-| `view [run]` | Shows a run in the Workflow pane (19H.7), by default the latest one of this folder. In the app only |
+| `view [run]` | Shows a run in the Workflow tab (19H.7), by default the latest one of this folder. In the app only |
+| `edit [name]` | Opens a workflow in the editor (19H.8), or without a name the editor itself. In the app only |
+| `new <name>` | Opens a new workflow in the editor. Nothing is written until it is saved. In the app only |
 
 A run can be named by a unique prefix of its id. Put `--` before a note that
 starts with `-`.
@@ -8082,12 +8106,17 @@ Closing the application interrupts its runs.
   still apply to them. Starting a workflow is the consent, which is why `run`
   lists the agents and commands first. Read the file before running it.
 - **Command steps** are judged as a `Bash` call of the default agent. In the app
-  they ask the person like any command. On the command line nothing ever asks:
-  a command fails its step at once, naming the command, unless a permission rule
-  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
-  deny rules of the default agent (`agent.<name>.permission`) still hold. A
-  program on the safe list also skips the general deny rules. An approval by a
-  hook or the security analyzer does not count.
+  they ask the person like any command, so programs on the built-in safe list
+  (`docs/howtos/bash.md`, layer 1) run without a question. That list also has
+  `cp`, `mv`, `mkdir` and `touch`, which change files. A command joined with
+  `&&`, `||`, `;`, `|`, `&` or a newline is judged part by part, and every part
+  must be on the list. A part with `>`, `<`, a backtick or `$(` never counts as
+  safe. On the command line nothing ever asks: a command fails its step at once,
+  naming the command, unless a permission rule or `--yes` allows it. `--yes` and
+  YOLO skip the general deny rules, but the deny rules of the default agent
+  (`agent.<name>.permission`) still hold. A program on the safe list also skips
+  the general deny rules. An approval by a hook or the security analyzer does
+  not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
   input or output is not a terminal, which an agent's shell never has. There is
@@ -8125,9 +8154,35 @@ limit on Windows: programs that Git for Windows started through `exec` (such as
 
 ### 19H.7 Live view
 
-The Workflow pane shows one run while it happens. It never changes a workflow
-file and starts no run. `/workflow view [run]` or `Show Workflow Run` in the
-command palette opens it; starting a run does not.
+The live view is the `Run` side of the Workflow tab, which stands beside the
+Transcript tab above the prompt (`PaneId::Workflow` and `PaneId::Messages`). It
+shows one run while it happens. It never changes a workflow file and starts no
+run. `/workflow view [run]`, `Show Workflow Run` in the command palette and
+starting a run bring it to the front.
+
+`Alt+1` goes to the transcript and `Alt+2` to the workflow (`Cmd+1` and `Cmd+2`
+on macOS; `view.transcript` and `view.workflow` in the action catalog), as a
+click on the tab does. Going to a tab also gives it the keyboard: the prompt, or
+the first control of the side in front. A press on the prompt gives the prompt
+the keyboard and leaves the workflow in front. The Workflow tab cannot be closed.
+It can be moved to another place or window; `Alt+2` brings it to the front there.
+A layout from an older version gets the tab beside the transcript once.
+
+Opening or selecting a session goes to the transcript as `Alt+1` does: from the
+sessions sidebar, `Open session` on a step or an Auto-fix card, the research chip,
+a new session or a fork, `/session` and the shortcuts, also when that session is
+shown already (`App::take_transcript_request`). A new session on a branch of its own is
+made in the background: the transcript comes to the front when it is ready, without
+taking the keyboard. Who moves through the sessions in
+the sidebar by keyboard keeps it there. If the session cannot be opened, the
+workflow stays in front. Sending a prompt and other commands leave it there too, and
+so does a session that the app opens by itself.
+
+The transcript is in front at start, unless the saved layout has the workflow in
+front. The title of a tab says when something in it waits: `Workflow (approval
+waiting)`, unless the run that waits is on screen, and `Transcript (answer
+needed)`. Without a run in progress, and until a
+person opens one, the side says `No active workflow`; the run picker stays usable.
 
 From top to bottom:
 
@@ -8139,7 +8194,10 @@ From top to bottom:
   only colour), and the links with their exits. A repeat link is dashed. It can
   be panned and zoomed. New states do not move the view.
 - **Step list:** the same steps. It is one Tab stop; the arrow keys, Home and
-  End move the selection.
+  End move the selection. While approvals wait, a line above it says how many, and
+  its `Show` button selects the next of them and scrolls to its question and
+  buttons, but never decides. After a click on `Show`, a click decides only once the
+  pointer has left the place where the button was.
 - **Details of the selected step:** `Open session`, question, reason, output
   (the first 32 KB; the step's session has the rest) and earlier attempts, each
   with its own session. A waiting approval has an optional note, `Approve` and
@@ -8157,9 +8215,109 @@ has been asked again since. A decision on an interrupted run is stored, and the
 run goes on only after `Resume`. Only a click or key press of a person decides;
 no tool can.
 
-The pane follows the events of runs in this process. While it is visible it also
+The view follows the events of runs in this process. While it is visible it also
 reads the stored run every 3 seconds, which is how it follows a run that
 `cdmn workflow` advances in another process.
+
+### 19H.8 Editor
+
+The editor is the `Edit` side of the Workflow tab. It makes and changes a workflow
+file without writing JSON. `/workflow edit [name]`, `/workflow new <name>` and `Edit
+Workflow` in the command palette bring it to the front, also while the model is
+answering. The switch `Edit` | `Run` changes the side.
+
+The completion of `/workflow` does not offer `edit`, because `edit` is the retired name
+of a tool and no completion may offer one (`uniformtools` FR-033). The command works,
+and the help and the parameter hint name it.
+
+**Opening.** Without an open file the side says `No active workflow`, lists the
+workflows found from the focused session's folder, and has a field for the name of a
+new one. One workflow is open at a time: while one is, `/workflow edit` without a name
+and `Edit Workflow` show that one and no list. `Close` or `/workflow edit <name>` leads
+to another. `Close` closes the file, not the tab.
+
+A new workflow is saved in the nearest `.codemason/workflows` at or above the focused
+session's folder; without one, that folder is made in the session's folder. `new` refuses
+a name whose file exists already there. It does not look in the user config folder, so
+the new file can hide a user file of the same name (19H.1).
+
+**Layout.** From top to bottom: the name, the switch and `Close`; the count of problems
+and `Unsaved changes`; `Undo edit`, `Redo edit`, `Arrange`, `Fit`, `Save` and `Run`; then
+the buttons that add a step, the step list, the graph and the settings. In a pane of
+776 points or more (760 inside its margins) these last ones are side by side, in a
+narrower one they are stacked. When `Save` or `Run` is not available, the reason is
+written below them.
+
+**Editing**
+
+- `Add agent`, `Add command`, `Add check` and `Add approval` add a step with a free id.
+  An agent step or a check takes the first role; without one, the role `worker` with the
+  agent `general` is added in the same change.
+- The settings show the selected step or link, or with nothing selected the
+  description, inputs, roles and limits of the workflow.
+- A link is made by dragging an exit of the selected step to a card, or with `When`,
+  `Go to` and `Add link` in the settings.
+- Renaming a step, role or input also renames its references. A new name is used on
+  Enter or on leaving the field. Deleting a step deletes its links and position; a
+  `repeat.from` or a template that names it stays and is shown as a problem.
+- A file without `layout` is arranged automatically. The first move of a card stores the
+  position of every step, and `Arrange` removes the stored positions.
+- Undo and redo restore the exact text, up to 200 steps back and also past a save.
+  Typing in one field is one step.
+
+An edit replaces only its own part of the text (`codemason-workflow/src/edit.rs`), so
+key order, spacing, line endings and a byte-order mark stay. The new text must parse to
+exactly the intended workflow, or the edit is refused.
+
+| Key | Where | Does |
+| --- | --- | --- |
+| `Ctrl+Z` | Editor | Undo |
+| `Ctrl+Shift+Z`, `Ctrl+Y` | Editor | Redo |
+| `Ctrl+S` | Editor | Save |
+| `Delete`, `Backspace` | Step list, card | Delete the selected step or link |
+| `Alt` + arrow | Step list, card | Move the card by 20 points |
+| Arrows, `Home`, `End` | Step list | Select a step |
+| Arrows | Card | Go to the nearest card in that direction |
+
+On macOS `Cmd` takes the place of `Ctrl`. The keys work while the editor has the
+keyboard, and no key typed there reaches the prompt. Every action can be done without a
+mouse.
+
+**Problems.** The checks of `run` are made after every change. A problem is shown on its
+step, in full in the settings, and in the count. A workflow with errors can be saved, but
+not run; a warning blocks neither. A field that cannot be stored yet, such as a timeout
+that is not a number, blocks both. If the `name` in the file is not the file name, which
+is an error, the settings of the workflow have the button `Use the file name`, which
+corrects it.
+
+**Saving.** The file is replaced in one operation and keeps its permissions. A read-only
+file is refused, and so is a link that leads nowhere or out of its workflows folder. In
+a project a file that is any link is refused when `.codemason` or `workflows` is a link
+too. If the file is no longer the one that was opened or last saved, nothing is written
+and a dialog shows the difference (`-` in the file, `+` in the editor) with `Load from
+disk`, `Overwrite` and `Cancel`; for a deleted file there is nothing to load. Closing,
+opening another workflow and quitting ask first when there are unsaved changes: `Save`,
+`Discard` or `Cancel`.
+
+**Running.** `Run` needs a saved workflow without errors, and the focused session's
+folder must find this same file under this name. A dialog, `Start this workflow?`, asks
+for the inputs, lists every step with its agent, or its full command or message, and then
+the warnings. It does not show the prompts of agents. Hidden characters are written out
+there, so that a command cannot look like another one. Only `Start` starts the run; Enter
+in an input field does not. What starts is exactly the text on screen: if the file has
+changed on disk, the question above is asked instead. The run is then shown on the `Run`
+side.
+
+**Limits**
+
+- Unsaved changes are lost without a question when the app cannot ask: a crash, Ctrl+C
+  in the terminal it was started from, a stop signal, or the system logging out.
+- A file that is not valid workflow JSON cannot be edited; the error and the path are
+  shown.
+- A workflow file cannot be renamed, copied or deleted here, and a run that has started
+  cannot be edited.
+- There is no dry run, and no agent can draft a workflow or use the editor. Both are
+  planned as the second part of phase 3.
 
 ---
 
