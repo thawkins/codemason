@@ -8,9 +8,11 @@
 //! the first session, and that reply is rendered in that frame: the dearest
 //! frame of a stream, as the app renders it at most every 33 ms.
 //!
-//! App-core has no public way to draw a parked session yet, so each window has
-//! an `App` of its own, and the cost of swapping a session in is not measured.
-//! The figures hold the transcripts only, not the prompts.
+//! The figures are for the transcripts only, not for a whole frame of the app.
+//! They leave out the session swap (app-core time), the rest of each window
+//! (prompt, ribbon and other chrome), the event handling around the append, and
+//! tessellation. Each window also has an `App` of its own, as app-core has no
+//! public way to draw a parked session yet.
 
 #![allow(missing_docs)]
 

@@ -91,6 +91,8 @@ Measured 2026-12-25, release build, 11th Gen Intel Core i7-1165G7 @ 2.80GHz, med
 | 4, one streaming | 1.05 ms |
 | 4, nothing changing | 0.75 ms |
 
+The figures are for the transcripts only, not for a whole frame of the app. They leave out the session swap (app-core time, which the 16 ms constraint counts), the rest of each window (prompt, ribbon and other chrome), the event handling around the append, and tessellation. Each window also has an `App` of its own, as app-core has no public way to draw a parked session yet.
+
 ### Task 3: A late result goes to the session it was started for
 
 **Files:** Create `app/late_results.rs`, `crates/codemason-app-core/tests/test_late_results.rs`; modify the files in the table.

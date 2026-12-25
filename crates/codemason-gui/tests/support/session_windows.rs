@@ -95,6 +95,18 @@ impl SessionWindows {
         &self.windows[index].view
     }
 
+    /// Whether window `index` drew the last message of its session in its
+    /// last frame, so that it shows the end of the transcript.
+    pub fn shows_end(&self, index: usize) -> bool {
+        let window = &self.windows[index];
+        let messages = &window.app.session.messages;
+        let first = window
+            .view
+            .first_visible_id()
+            .and_then(|id| messages.iter().position(|message| message.id == id));
+        first.is_some_and(|first| first + window.view.layout_count() == messages.len())
+    }
+
     /// Append 40 characters to the last reply of window `index`, the way a
     /// streamed text delta does.
     pub fn stream(&mut self, index: usize) {
