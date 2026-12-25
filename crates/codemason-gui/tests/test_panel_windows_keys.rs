@@ -643,6 +643,17 @@ fn the_question_before_a_run_raises_the_main_window() {
     });
 }
 
+/// The work is done before the next frame, which still has the focus of the
+/// window from the last one.
+#[test]
+fn a_question_that_is_there_at_once_raises_the_main_window_once() {
+    let run = |app: &mut App| {
+        app.run_edited_workflow();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    };
+    ask_after_work(run, |question| matches!(question, Question::Start { .. }));
+}
+
 #[test]
 fn a_question_behind_a_permission_request_raises_the_main_window() {
     let run = |app: &mut App| {

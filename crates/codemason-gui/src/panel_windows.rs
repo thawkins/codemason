@@ -149,11 +149,17 @@ impl PanelWindows {
         self.raise_window(ctx, ViewportId::ROOT);
     }
 
-    /// Bring `window` to the front, and look later whether that has worked.
+    /// Bring `window` to the front, and look later whether that has worked. Once
+    /// in a frame: a question is found both as a request for the workflow and as a
+    /// dialog.
     fn raise_window(&mut self, ctx: &egui::Context, window: ViewportId) {
+        let check_at = self.now(ctx) + FOCUS_WAIT;
+        let mut raised = self.raised.iter();
+        if raised.any(|raised| raised.window == window && raised.check_at >= check_at) {
+            return;
+        }
         ctx.send_viewport_cmd_to(window, ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
-        let check_at = self.now(ctx) + FOCUS_WAIT;
         self.raised.retain(|raised| raised.window != window);
         self.raised.push(Raised { window, check_at });
         ctx.request_repaint_of(ViewportId::ROOT);
