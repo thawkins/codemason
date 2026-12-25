@@ -355,6 +355,13 @@ impl WorkflowEditor {
         }
     }
 
+    /// Whether the task has ended and waits to be adopted.
+    pub(super) fn work_is_done(&self) -> bool {
+        self.work
+            .as_ref()
+            .is_some_and(|work| work.task.is_finished())
+    }
+
     /// Say why something did not happen, which also ends what was to follow. It
     /// does not bring the editor to the front: only a question does.
     ///

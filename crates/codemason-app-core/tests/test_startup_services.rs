@@ -590,6 +590,14 @@ async fn test_startup_reports_go_to_the_session_selected_at_launch() {
         };
         assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
         assert_eq!(text(&app), "", "closed: {closed}: nothing in B");
+        if !closed {
+            let parked = app
+                .background
+                .iter()
+                .find(|view| view.session_id.as_deref() == Some(a.as_str()))
+                .expect("A is parked");
+            assert!(parked.unread, "A is marked unread");
+        }
         app.switch_to_session(&a).expect("select A");
         let in_a = text(&app);
         assert!(in_a.contains("Code index: enabled"), "{closed}: {in_a}");

@@ -175,6 +175,14 @@ mod workflow_pane;
 mod workflow_tab;
 pub use self::workflow_tab::{TranscriptRequest, WorkflowTabRequest};
 
+/// Test hook: whether the workflow editor's task has ended and waits for the
+/// housekeeping pass to adopt what it did, so a GUI test can wait for the work
+/// without a frame (`tests/test_panel_windows_keys.rs` of `codemason-gui`).
+#[doc(hidden)]
+pub fn workflow_work_is_done_for_tests(app: &App) -> bool {
+    app.workflow_editor.work_is_done()
+}
+
 /// Test hook: drive one pass of the shared sub-agent launch poll
 /// (`tests/test_slash_commands.rs`, `tests/test_misc_modules_deep.rs`) without
 /// widening the production surface.

@@ -7,10 +7,13 @@ mod rig;
 mod support;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use codemason_app_core::app::research_plan::PendingPlan;
 use codemason_app_core::app::workflow_editor::Question;
-use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, RollbackOfferState};
+use codemason_app_core::app::{
+    App, PERMISSION_ANSWER_DELAY, RollbackOfferState, workflow_work_is_done_for_tests,
+};
 use codemason_app_core::diff_view::DiffLayout;
 use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
@@ -697,7 +700,12 @@ fn the_question_before_a_run_raises_the_main_window() {
 fn a_question_that_is_there_at_once_raises_the_main_window_once() {
     let run = |app: &mut App| {
         app.run_edited_workflow();
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // The next frame adopts the work only when its housekeeping is due.
+        while !workflow_work_is_done_for_tests(app) || Instant::now() < app.housekeeping_due_at() {
+            assert!(Instant::now() < deadline, "the work does not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     };
     ask_after_work(run, |question| matches!(question, Question::Start { .. }));
 }

@@ -234,10 +234,11 @@ impl App {
             self.append_assistant_text(text);
             return;
         };
-        if self
-            .with_open_session(&id, |app| app.append_assistant_text(text))
-            .is_none()
-        {
+        let is_open = self.with_open_session(&id, |app| {
+            app.append_assistant_text(text);
+            app.mark_parked_unread();
+        });
+        if is_open.is_none() {
             self.report_to_session(&id, text);
         }
     }

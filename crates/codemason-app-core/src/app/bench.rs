@@ -67,19 +67,24 @@ impl App {
                 .active_bench_started_at
                 .map(|started| (chrono::Utc::now() - started).num_seconds().max(0))
                 .unwrap_or(0);
+            let minutes = crate::BENCH_STALE_SECS / 60;
             self.clear_active_bench();
             self.status = "bench: timed out".to_string();
             self.report_outcome(
                 origin.as_deref(),
                 LogLevel::Warn,
                 format!(
-                    "Benchmark run exceeded the {} minute watchdog and was detached (elapsed {}s)",
-                    crate::BENCH_STALE_SECS / 60,
-                    elapsed
+                    "Benchmark run exceeded the {minutes} minute watchdog and was detached \
+                     (elapsed {elapsed}s)"
                 ),
-                "[warn] **Benchmark watchdog**\n\nThe benchmark run did not finish within the \
-                 watchdog window and was detached. It may still be wedged in the background; \
-                 check process state before retrying.",
+                // The log of a closed session has only this text, so it says
+                // the times too.
+                &format!(
+                    "[warn] **Benchmark watchdog**\n\nThe benchmark run did not finish within \
+                     the watchdog window ({minutes} minutes) and was detached (elapsed \
+                     {elapsed}s). It may still be wedged in the background; check process state \
+                     before retrying."
+                ),
             );
             return;
         }

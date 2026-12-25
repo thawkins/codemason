@@ -190,6 +190,35 @@ async fn bench_reports_to_its_session() {
     .await;
 }
 
+/// The one log line of a run that was detached says after how long, also when
+/// its session is closed.
+#[tokio::test]
+async fn a_detached_bench_run_is_logged_with_its_times() {
+    for closed in [false, true] {
+        let (mut app, a, _b) = app_in_a().await;
+        app.active_bench_task_id = Some("wedged".to_string());
+        app.active_bench_started_at = Some(chrono::Utc::now() - chrono::Duration::hours(2));
+        app.bench_origin_session = Some(a);
+        if closed {
+            app.close_focused_session().expect("close A");
+        }
+        let before = app.log_entries.len();
+        app.poll_pending_bench();
+        let lines: Vec<&str> = app
+            .log_entries
+            .iter()
+            .skip(before)
+            .map(|entry| entry.message.as_str())
+            .collect();
+        assert_eq!(lines.len(), 1, "closed: {closed}: {lines:?}");
+        assert!(
+            lines[0].contains("30 minute"),
+            "closed: {closed}: {lines:?}"
+        );
+        assert!(lines[0].contains("720"), "closed: {closed}: {lines:?}");
+    }
+}
+
 #[tokio::test]
 async fn websearch_reports_to_its_session() {
     lands_in_its_session(
@@ -1426,7 +1455,9 @@ async fn sleeps(app: &mut App) {
     let processor = std::sync::Arc::clone(&app.session_processor);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        app.jobs_last_poll = Instant::now() - app::HOUSEKEEPING_INTERVAL;
+        app.jobs_last_poll = Instant::now()
+            .checked_sub(app::HOUSEKEEPING_INTERVAL)
+            .expect("uptime");
         app.housekeeping(&processor).await;
         app.history_dirty = false;
         if !app.has_pending_work() {
