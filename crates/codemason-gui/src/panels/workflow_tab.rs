@@ -12,7 +12,8 @@
 //! Dependencies: `egui`, `codemason-app-core` for what is shown, and
 //! [`crate::material`].
 
-pub(crate) mod keyboard;
+#[doc(hidden)]
+pub mod keyboard;
 
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::WorkflowSide;

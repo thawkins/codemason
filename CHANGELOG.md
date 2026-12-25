@@ -156,6 +156,15 @@
   of a run is now in the Workflow tab, and starting a run shows it. The tab can be
   moved but not closed, and a saved layout gets it beside the transcript once.
   Opening or selecting a session goes to the transcript.
+- Tabs in windows of their own: `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`,
+  `Tasks` and `Memory` can each be moved out of the main window, for example to
+  another monitor. Drag the tab out and let go, or use `Move to own window` in its
+  right-click menu, or `Move <tab> to Own Window` in the command palette. Closing the
+  window puts the tab back, and `Bring All Tabs Back` in the palette does so for all.
+  A tab's shortcut brings its window to the front; on Wayland the desktop may only mark
+  it as wanting attention. Dialogs appear in the main window, and nothing typed in
+  another window goes into the prompt. The windows are not opened again after a restart.
+  See SPEC.md section 6.1d and "Tabs in windows of their own" in GUI-QUICKSTART.md.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
@@ -195,6 +204,12 @@
 
 ### Changed
 
+- A `Workflow` or `Diff` tab that is let go outside the window opens in a window of its
+  own. It used to float inside the main window; hold `Ctrl` (`Cmd` on macOS) while you
+  let go inside to float it.
+- A tab dropped on the top or bottom edge of the panes makes a row in the middle column
+  only, as the preview shows while you drag. The row used to go over the whole window,
+  the sessions sidebar included.
 - Research: the depth now sets the searches, pages and web time of a report. Older
   items keep their recorded command, with two differences when they are updated: a
   recorded `--depth shallow` does a smaller run, and a recorded `--depth deep` without
@@ -285,6 +300,10 @@
   such as "Framework Desktop" and "Framework's AMD Ryzen AI MAX+ 495 Desktop".
 - Research: an item rewritten twice within one tick of the file clock, as happens on
   Windows, is read again. The first version could be kept in memory.
+- The Log panel's entries were written to its log file again each time the panel was
+  opened. Each entry is now written once.
+- `Esc` while a tab or a whole group of tabs is dragged only cancels the drag. It could
+  also stop the running turn.
 - Research: items saved at the same moment are listed by name, in `/research list` and in
   the app. Their order was that of the disk before.
 - Research: a newsletter says "it has already ended", "been withdrawn" or "been replaced" of

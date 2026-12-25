@@ -355,6 +355,13 @@ impl PromptInput {
         self.deferred.clear();
     }
 
+    /// Drop the word that is being composed, because its next events go elsewhere.
+    pub(crate) fn stop_composing(&mut self, ctx: &egui::Context, app: &mut App) {
+        if self.composer.is_composing() {
+            self.drop_preedit(ctx, app);
+        }
+    }
+
     /// Prepare this frame's input for the prompt and tell the router where
     /// the keyboard is (see the module docs, "Before routing").
     ///
@@ -602,7 +609,7 @@ impl PromptInput {
 }
 
 /// Whether the focused text field has a non-empty selection.
-fn focused_has_selection(ctx: &egui::Context) -> bool {
+pub(crate) fn focused_has_selection(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused())
         .and_then(|id| egui::TextEdit::load_state(ctx, id))
         .and_then(|state| state.cursor.char_range())

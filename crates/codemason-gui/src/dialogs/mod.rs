@@ -414,8 +414,8 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
 }
 
 /// Whether a dialog of any kind is in front of the panes: one of app-core's
-/// ([`active`]), a lock of the prompt, or an overlay of the window
-/// ([`overlay_open`]).
+/// ([`active`]), a lock of the prompt, an overlay of the window
+/// ([`overlay_open`]), or the menu of a fixed tab ([`crate::dock_tabs`]).
 ///
 /// # Arguments
 ///
@@ -427,7 +427,91 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
 /// `true` while the keys are not for the panes.
 #[must_use]
 pub fn is_in_front(ctx: &egui::Context, app: &App) -> bool {
-    active(app).is_some() || app.is_input_locked() || overlay_open(ctx)
+    active(app).is_some()
+        || app.is_input_locked()
+        || overlay_open(ctx)
+        || crate::dock_tabs::open_menu(ctx).is_some()
+}
+
+/// Whether a dialog or a menu that takes every key is open, for which the menu of
+/// a fixed tab gives way. A lock with nothing to answer, such as a compaction,
+/// is not one.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the keys are for such a dialog.
+pub(crate) fn replaces_tab_menu(ctx: &egui::Context, app: &App) -> bool {
+    active(app).is_some() || app.queue_menu_open || app.queue_show_open || overlay_open(ctx)
+}
+
+/// Whether what is in front of the main window also stops the panel windows
+/// ([`crate::panel_windows`]). A question about one session does not: the panels
+/// are not about it, and none of their keys answers it.
+///
+/// The menu and the list of the input queue stop them too. The queue pane draws
+/// those, so [`active`] does not name them, but they take every key.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the panel windows can only be looked at.
+#[must_use]
+pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
+    if overlay_open(ctx) {
+        return true;
+    }
+    match active(app) {
+        None if app.queue_menu_open || app.queue_show_open => true,
+        None
+        | Some(ActiveDialog::ContextMenu)
+        | Some(ActiveDialog::Permission)
+        | Some(ActiveDialog::Rollback)
+        | Some(ActiveDialog::SessionMenu) => false,
+        Some(
+            ActiveDialog::ConfigSavePicker
+            | ActiveDialog::Palette
+            | ActiveDialog::ThemeEditor
+            | ActiveDialog::ThemePicker
+            | ActiveDialog::HistoryPicker
+            | ActiveDialog::RouterSave
+            | ActiveDialog::PluginStore
+            | ActiveDialog::ConnectorStore
+            | ActiveDialog::BackendPanel
+            | ActiveDialog::Shortcuts
+            | ActiveDialog::Provider
+            | ActiveDialog::ModelPicker
+            | ActiveDialog::Router
+            | ActiveDialog::McpDiscover
+            | ActiveDialog::PluginsList
+            | ActiveDialog::LoopSetup
+            | ActiveDialog::Notice
+            | ActiveDialog::QuitConfirm
+            | ActiveDialog::DbPrune
+            | ActiveDialog::CompactPrune
+            | ActiveDialog::ForceCleanup
+            | ActiveDialog::WorkflowQuestion
+            | ActiveDialog::OutputView
+            | ActiveDialog::ResearchView
+            | ActiveDialog::Properties
+            | ActiveDialog::NewSession
+            | ActiveDialog::Rename
+            | ActiveDialog::RowAction
+            | ActiveDialog::MemoryDelete
+            | ActiveDialog::MemoryClear
+            | ActiveDialog::QueueClear
+            | ActiveDialog::MergeItConfirm
+            | ActiveDialog::MemoryView,
+        ) => true,
+    }
 }
 
 /// Draw the active dialog ([`active`]), if any.
