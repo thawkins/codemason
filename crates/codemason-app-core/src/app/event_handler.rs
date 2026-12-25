@@ -1348,7 +1348,17 @@ impl App {
 
     /// Handle [`Event::GithubDeviceFlowComplete`] after the main dispatch.
     fn on_github_device_flow_complete(&mut self, success: bool, error: &Option<String>) {
-        self.provider_setup = None;
+        // Esc closes the login's dialog but not the login, so the person can
+        // have opened another setup dialog since.
+        if matches!(
+            self.provider_setup,
+            Some(ProviderSetupStep::DeviceFlowPending {
+                flow: DeviceFlowKind::GitHub,
+                ..
+            })
+        ) {
+            self.provider_setup = None;
+        }
         let origin = self
             .github_login
             .take()

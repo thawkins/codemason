@@ -433,6 +433,41 @@ async fn a_second_github_login_is_refused_while_another_dialog_is_open() {
     );
 }
 
+/// Esc closes the login's dialog and the person may open another one. The end
+/// of the login leaves that one, with what was typed in it, alone.
+#[tokio::test]
+async fn the_end_of_a_github_login_leaves_another_dialog_open() {
+    let others = [
+        ProviderSetupStep::OfferCodexImport {
+            path: "typed.json".to_string(),
+            error: None,
+        },
+        ProviderSetupStep::DeviceFlowPending {
+            flow: DeviceFlowKind::Copilot,
+            user_code: "WXYZ-9876".to_string(),
+            verification_uri: "https://example.invalid/copilot".to_string(),
+            error: None,
+        },
+    ];
+    for other in others {
+        for success in [true, false] {
+            let (mut app, a, _b) = app_in_a().await;
+            app.github_login = Some(github_login(&a));
+            app.provider_setup = Some(other.clone());
+            app.handle_event(Event::GithubDeviceFlowComplete {
+                success,
+                error: None,
+            })
+            .await;
+            assert_eq!(
+                format!("{:?}", app.provider_setup),
+                format!("{:?}", Some(&other))
+            );
+            assert!(app.github_login.is_none(), "the login is over");
+        }
+    }
+}
+
 /// Jobs that write a log line of their own do not log a failure twice.
 #[tokio::test]
 async fn a_failure_for_a_closed_session_is_logged_once() {
