@@ -1,0 +1,221 @@
+//! The keys of a frame: which of them go to the App and when, and what the
+//! dialogs' buttons send.
+//!
+//! Dependencies: `egui`, `codemason-app-core` for the App's key handling,
+//! [`crate::keys`] for the router and [`crate::dialogs`].
+
+use codemason_app_core::input_event::Key;
+
+use super::Shell;
+use crate::dialogs;
+use crate::keys::Focus;
+
+impl Shell {
+    /// Forget the input that earlier frames held back, for a dialog that it was
+    /// not meant for. Nothing is held back under a dialog, so all of it was sent
+    /// before the dialog was on the screen: it must not answer it, nor go
+    /// anywhere else later.
+    pub(super) fn drop_waiting_input(&mut self, ctx: &egui::Context) {
+        self.waiting_for_tab.clear();
+        self.prompt.drop_deferred();
+        crate::panels::workflow_editor::drop_waiting_input(ctx);
+    }
+
+    /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,
+    /// `Alt+2`), that key alone, or what follows it, when the tab that the person
+    /// went to has the keyboard. What is left waits for the next frame.
+    pub(super) fn split_at_tab_key(&mut self, ctx: &egui::Context) {
+        let mut kept = std::mem::take(&mut self.waiting_for_tab);
+        if !kept.is_empty()
+            && (self.prompt.has_deferred()
+                || crate::panels::workflow_editor::has_waiting_input(ctx))
+        {
+            // What came before the key is not done yet, nor is perhaps the key.
+            kept.extend(ctx.input_mut(crate::keys::take_keyboard_input));
+            self.waiting_for_tab = kept;
+            ctx.request_repaint();
+            return;
+        }
+        // egui moves the focus for a Tab when a frame begins.
+        let moves = kept.iter().rev().find_map(|event| match event {
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.shift_only() => Some(egui::FocusDirection::Previous),
+            egui::Event::Key {
+                key: egui::Key::Tab,
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.is_none() => Some(egui::FocusDirection::Next),
+            _ => None,
+        });
+        if let Some(direction) = moves {
+            ctx.memory_mut(|m| m.move_focus(direction));
+        }
+        ctx.input_mut(|input| drop(input.events.splice(0..0, kept)));
+        // The keys go nowhere under a dialog.
+        if dialogs::is_in_front(ctx, &self.app) {
+            return;
+        }
+        let focus = if ctx.text_edit_focused() {
+            Focus::Widget {
+                has_selection: false,
+            }
+        } else {
+            Focus::Elsewhere
+        };
+        self.waiting_for_tab = ctx.input_mut(|input| {
+            self.keys
+                .split_after(input, focus, &["view.transcript", "view.workflow"])
+        });
+        if !self.waiting_for_tab.is_empty() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Route this frame's key presses to `App::handle_key`.
+    ///
+    /// Runs before any widget reads input, so a press that runs a keymap
+    /// command is gone before the prompt sees it. While the prompt has the
+    /// keyboard (`focus`), text it types stays with it (see
+    /// [`KeyRouter::route`]). Without attached sources there is no runtime
+    /// to drive the async handler, so the presses are left to the widgets.
+    pub(super) fn route_keys(&mut self, ctx: &egui::Context, focus: Focus) {
+        if self.sources.is_none() {
+            return;
+        }
+        // A pane that has the keyboard to itself: no key may change the draft,
+        // which the person does not look at.
+        let keeps_draft = matches!(focus, Focus::Widget { .. })
+            && crate::panels::keyboard_owner::holds_all_keys(ctx);
+        // Esc stops a running turn only when typed into the focused prompt.
+        // egui drops the focus on Esc before the prompt is prepared, so an
+        // Esc typed there arrives with the prompt focused last frame.
+        let esc_stops_turn = matches!(focus, Focus::Prompt { .. })
+            || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
+        for action in self.send_keys(ctx, focus, keeps_draft, esc_stops_turn) {
+            self.run_action(ctx, &action);
+        }
+        // An action a palette row handed to the frontend.
+        while let Some(action) = self.app.take_frontend_action() {
+            self.run_action(ctx, &action);
+        }
+    }
+
+    /// Route the key presses of the window being drawn to `App::handle_key`.
+    /// Without attached sources they are left to the widgets.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the frame's context, in the pass of that window.
+    /// * `focus` - where its keyboard is.
+    /// * `keeps_draft` - whether no key may change the prompt.
+    /// * `esc_stops_turn` - whether Esc stops a running turn.
+    ///
+    /// # Returns
+    ///
+    /// The actions without a terminal key press that are to run now.
+    pub(super) fn send_keys(
+        &mut self,
+        ctx: &egui::Context,
+        focus: Focus,
+        keeps_draft: bool,
+        esc_stops_turn: bool,
+    ) -> Vec<String> {
+        let Some(sources) = self.sources.as_ref() else {
+            return Vec::new();
+        };
+        self.keys
+            .set_label_selection(crate::label_selection::has_selection(ctx));
+        let keys = ctx.input_mut(|input| self.keys.route(input, focus));
+        // egui chose where Tab or an arrow moves its focus when the frame
+        // began, before the router took the press for the App; with the
+        // press gone, its focus move is cancelled too (Tab that accepts a
+        // completion stays in the prompt, a key the focused sidebar takes
+        // moves no widget focus).
+        let moves_focus = ctx.input(|input| input.events.iter().any(is_focus_move));
+        if !moves_focus {
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
+        self.app.esc_stops_turn = esc_stops_turn;
+        for key in keys {
+            if ctx.viewport_id() != egui::ViewportId::ROOT {
+                // The dialogs are in the main window, and get their keys there.
+                if dialogs::is_in_front(ctx, &self.app) {
+                    break;
+                }
+                // So is the menu of the prompt, which Esc would close.
+                let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
+                if has_menu && key.key == Key::Esc {
+                    continue;
+                }
+            }
+            if dialogs::confirm::is_unseen_quit_move(ctx, &self.app, key) {
+                continue;
+            }
+            if !(keeps_draft && self.app.key_edits_prompt(key)) {
+                sources.runtime.block_on(self.app.handle_key(key));
+            }
+        }
+        // A modal dialog (or a locked prompt) keeps the keyboard: a keyless
+        // action such as the palette must not open over it. Keyed actions
+        // went through `App::handle_key`, which applies the same guards.
+        let mut actions = self.keys.take_actions();
+        if dialogs::active(&self.app).is_some() || self.app.is_input_locked() {
+            actions.clear();
+        }
+        actions.retain(|action| !(keeps_draft && self.app.action_edits_prompt(action)));
+        actions
+    }
+
+    /// Run the key presses the dialogs' buttons sent this frame through
+    /// `App::handle_key`, as typed keys, and repaint to show the result.
+    /// Without attached sources there is no runtime, so they are dropped.
+    pub(super) fn run_dialog_keys(&mut self, ctx: &egui::Context) {
+        let keys = dialogs::take_keys(ctx);
+        let requests = dialogs::take_requests(ctx);
+        let Some(sources) = self.sources.as_ref() else {
+            return;
+        };
+        if keys.is_empty() && requests.is_empty() {
+            return;
+        }
+        // A dialog sends Esc to close itself, never to stop the turn.
+        self.app.esc_stops_turn = false;
+        for key in keys {
+            sources.runtime.block_on(self.app.handle_key(key));
+        }
+        // A request names an App method, so it runs with the data it was given
+        // rather than as command text.
+        for request in requests {
+            match request {
+                dialogs::DialogRequest::UninstallConnector(id) => {
+                    sources
+                        .runtime
+                        .block_on(self.app.connector_catalogue_uninstall(&id));
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// Whether `event` is a press egui moves its keyboard focus on: Tab,
+/// Shift+Tab or an arrow key.
+fn is_focus_move(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key {
+            key: egui::Key::Tab
+                | egui::Key::ArrowUp
+                | egui::Key::ArrowDown
+                | egui::Key::ArrowLeft
+                | egui::Key::ArrowRight,
+            pressed: true,
+            ..
+        }
+    )
+}
