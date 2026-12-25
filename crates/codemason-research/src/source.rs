@@ -109,8 +109,8 @@ pub enum Source {
         /// Page-type classification reported by the fetcher.
         #[serde(default)]
         page_type: Option<String>,
-        /// Classified media type of the source. One of `"page"`, `"pdf"`, or
-        /// `"youtube"`. Defaults to `"page"` for sources that predate this field.
+        /// Classified media type of the source. One of `"page"`, `"pdf"`,
+        /// `"youtube"`, `"text"`, `"word"` or `"slides"`. Defaults to `"page"` for sources that predate this field.
         #[serde(default = "default_media_type")]
         media_type: String,
         /// Human language detected from the page's extracted text at fetch
@@ -223,7 +223,7 @@ impl Source {
     /// Media-type classifier used in the References Index table.
     ///
     /// Only [`Source::Web`] carries a meaningful media type (`"page"`, `"pdf"`,
-    /// or `"youtube"`). Local, spec, and other sources do not have a media
+    /// `"youtube"`, `"text"`, `"word"` or `"slides"`). Local, spec, and other sources do not have a media
     /// classifier and return `"-"`.
     #[must_use]
     pub fn media_type(&self) -> &str {
@@ -402,6 +402,20 @@ impl Source {
             source = r.source,
             url = r.url
         ))
+    }
+
+    /// Replace the relevance note of a local, spec or web source. Other sources
+    /// have none and stay as they are.
+    ///
+    /// # Arguments
+    /// * `note` - why the source is used.
+    pub(crate) fn set_relevance(&mut self, note: &str) {
+        match self {
+            Self::Local { relevance, .. }
+            | Self::Spec { relevance, .. }
+            | Self::Web { relevance, .. } => *relevance = note.to_string(),
+            Self::Other { .. } => {}
+        }
     }
 
     /// Numeric relevance rank used by the `max_synthesis_sources` cap

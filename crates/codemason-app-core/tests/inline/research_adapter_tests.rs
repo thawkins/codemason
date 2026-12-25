@@ -47,3 +47,31 @@ fn test_build_research_session_wires_available_tools() {
         "default registry should provide glob/grep/read/list tools: {debug}"
     );
 }
+
+/// The card is built from the notices, so a change of a stage arrives whole.
+#[test]
+fn test_recipe_events_publish_the_whole_event() {
+    use codemason_research::{RecipeEvent, SessionEvent, SessionObserver, StageState};
+    let bus = Arc::new(EventBus::new(16));
+    let mut notices = bus.subscribe();
+    let observer = TuiResearchObserver {
+        app_event_bus: bus,
+        session_id: "s".into(),
+        name: "n".into(),
+        topic: "t".into(),
+    };
+    let change = RecipeEvent::stage(1, StageState::Running, "");
+    observer.on_event(SessionEvent::Recipe(change.clone()));
+    let Ok(codemason_types::event::Event::AgentNotice {
+        session_id,
+        message,
+    }) = notices.try_recv()
+    else {
+        panic!("a notice was published");
+    };
+    assert_eq!(session_id, "s");
+    let decoded = crate::research_progress::decode_progress_event(&message).expect("it decodes");
+    assert_eq!((decoded.name.as_str(), decoded.recipe), ("n", Some(change)));
+    observer.on_event(SessionEvent::WebQuerySearched { query: "q".into() });
+    assert!(notices.try_recv().is_ok(), "other events still are");
+}

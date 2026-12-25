@@ -34,6 +34,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::recipe::ResearchKind;
 use crate::research_name::ResearchName;
 use crate::source::Source;
 use crate::status::ResearchStatus;
@@ -65,6 +66,10 @@ pub struct ResearchItem {
     pub topic: String,
     /// Lifecycle status - see [`ResearchStatus`].
     pub status: ResearchStatus,
+    /// The research type, written as `type:`; a report writes no line, and an
+    /// item without one is a report.
+    #[serde(default)]
+    pub kind: ResearchKind,
     /// UTC timestamp at which the item was created.
     pub created_at: DateTime<Utc>,
     /// UTC timestamp of the most recent edit; bumped by every mutating method.
@@ -127,6 +132,7 @@ impl ResearchItem {
             title: title.into(),
             topic: topic.into(),
             status: ResearchStatus::Draft,
+            kind: ResearchKind::Report,
             created_at: now,
             modified_at: now,
             sources: Vec::new(),
@@ -225,12 +231,14 @@ impl ResearchItem {
             "title: \"{}\"\n",
             strip_control_chars(&self.title)
                 .replace(['\n', '\r'], " ")
+                .replace('\\', "\\\\")
                 .replace('\"', "\\\"")
         ));
         out.push_str(&format!(
             "topic: \"{}\"\n",
             strip_control_chars(&self.topic)
                 .replace(['\n', '\r'], " ")
+                .replace('\\', "\\\\")
                 .replace('\"', "\\\"")
         ));
         if let Some(model) = &self.model {
@@ -238,10 +246,17 @@ impl ResearchItem {
                 "Model: \"{}\"\n",
                 strip_control_chars(model)
                     .replace(['\n', '\r'], " ")
+                    .replace('\\', "\\\\")
                     .replace('\"', "\\\"")
             ));
         }
         out.push_str(&format!("status: {}\n", self.status));
+        match self.kind {
+            ResearchKind::Report => {}
+            ResearchKind::Compare | ResearchKind::Track => {
+                out.push_str(&format!("type: {}\n", self.kind.as_str()));
+            }
+        }
         out.push_str(&format!("created: {}\n", self.created_at.to_rfc3339()));
         out.push_str(&format!("modified: {}\n", self.modified_at.to_rfc3339()));
         out.push_str(&format!("sources: {}\n", sources_count(&self.sources)));
@@ -254,6 +269,7 @@ impl ResearchItem {
                     "  - \"{}\"\n",
                     strip_control_chars(q)
                         .replace(['\n', '\r'], " ")
+                        .replace('\\', "\\\\")
                         .replace('\"', "\\\"")
                 ));
             }
@@ -279,6 +295,9 @@ impl ResearchItem {
                 "invocation: \"{}\"\n",
                 strip_control_chars(inv)
                     .replace(['\n', '\r'], " ")
+                    // Backslashes first: the reader unescapes both, and a
+                    // line holding `\\` would otherwise lose one.
+                    .replace('\\', "\\\\")
                     .replace('"', "\\\"")
             ));
         }
@@ -393,6 +412,18 @@ impl ResearchItem {
             })
             .transpose()?
             .unwrap_or_default();
+        // An unreadable type must not hide the item from the list.
+        let kind = fields.remove("type").map_or(ResearchKind::Report, |v| {
+            let value = unquote_yaml_scalar(&v);
+            ResearchKind::parse(&value).unwrap_or_else(|| {
+                tracing::warn!(
+                    item = %name,
+                    value = %value,
+                    "research: unknown item type; reading it as a report"
+                );
+                ResearchKind::Report
+            })
+        });
         let created_at = match fields.remove("created") {
             Some(v) => DateTime::parse_from_rfc3339(&v)
                 .map_err(|e| ResearchItemError::InvalidTimestamp {
@@ -438,6 +469,7 @@ impl ResearchItem {
             title: unquote_yaml_scalar(&title),
             topic: unquote_yaml_scalar(&topic),
             status,
+            kind,
             created_at,
             modified_at,
             sources: Vec::new(),

@@ -65,10 +65,13 @@ pub mod provider;
 pub mod rename;
 pub mod research_alert;
 pub mod research_collections;
+pub mod research_comparison_tab;
 pub mod research_create;
 pub mod research_list;
 pub mod research_plan;
+pub mod research_review;
 pub mod research_table_tab;
+pub mod research_updates_tab;
 pub mod research_view;
 pub mod research_view_tabs;
 pub mod review_it;
@@ -367,7 +370,7 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the Research Create and Research List dialogs, the Cron dialog, the
+/// dialogs, the Research Create, Review and List dialogs, the Cron dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
 /// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation, the
 /// Web search settings or the question before a workflow run is cancelled.
@@ -393,6 +396,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || spec_create::is_open(ctx)
         || spec_implement::is_open(ctx)
         || research_create::is_open(ctx)
+        || research_review::is_open(ctx)
         || research_list::is_open(ctx)
         || cron::is_open(ctx)
         || diff_view::is_open(ctx)
@@ -573,6 +577,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if dialog != Some(ActiveDialog::WorkflowQuestion) {
         research_alert::show(ctx, app);
         research_plan::show(ctx, app);
+        research_review::show(ctx, app);
     }
     match dialog {
         Some(ActiveDialog::ConfigSavePicker) => pickers::show_config_saves(ctx, app),
@@ -664,6 +669,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),
+        Some(ActiveDialog::ResearchView) => research_view::prepare(ctx),
         Some(ActiveDialog::ConnectorStore) => {
             stores::prepare_connector_store(ctx, app);
             // The catalogue's search field is painted over an App-owned query,
@@ -690,7 +696,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::McpDiscover
             | ActiveDialog::PluginsList
             | ActiveDialog::OutputView
-            | ActiveDialog::ResearchView
             | ActiveDialog::Shortcuts
             | ActiveDialog::Permission
             | ActiveDialog::Notice
@@ -1269,6 +1274,17 @@ fn modal_response<R>(
     (modal, closed)
 }
 
+/// The headline of a [`material_modal_framed`] dialog.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Headline<'a> {
+    /// The title alone.
+    Plain,
+    /// The title in the middle, and a close button of this name.
+    Close(&'a str),
+    /// The title at the left edge, and a close button of this name.
+    CloseLeft(&'a str),
+}
+
 /// A Material dialog laid out as a fixed headline and footer around a body
 /// that takes the room between them (R-43).
 ///
@@ -1287,7 +1303,7 @@ fn modal_response<R>(
 /// * `id` - the dialog's id, unique in the window.
 /// * `title` - the headline and the dialog's accessible name.
 /// * `width` - the dialog's width, in points, kept inside the window.
-/// * `close_label` - the headline's close button's name; `None` draws none.
+/// * `headline` - whether the headline has a close button, and where its title is.
 /// * `state` - what the body and the footer both edit.
 /// * `body` - draws the body.
 /// * `footer` - draws the footer, under the body.
@@ -1303,12 +1319,14 @@ pub(crate) fn material_modal_framed<S, R>(
     id: &str,
     title: &str,
     width: f32,
-    close_label: Option<&str>,
+    headline: Headline<'_>,
     state: &mut S,
     body: impl FnOnce(&mut egui::Ui, &mut S) -> R,
     footer: impl FnOnce(&mut egui::Ui, &mut S),
 ) -> (egui::ModalResponse<R>, bool) {
-    use crate::material::dialog::{dialog_frame, dialog_headline, dialog_headline_close};
+    use crate::material::dialog::{
+        dialog_frame, dialog_headline, dialog_headline_close, dialog_headline_close_left,
+    };
     let footer_id = Id::unique(id).with("footer_height");
     let mut closed = false;
     let modal = egui::Modal::new(Id::unique(id))
@@ -1320,11 +1338,14 @@ pub(crate) fn material_modal_framed<S, R>(
             ui.set_max_height(max_height);
             ui.visuals_mut().panel_fill = crate::palette::rgb(palette.m3.surface_container_high);
             let shown = ui.scope(|ui| {
-                match close_label {
-                    Some(label) => {
+                match headline {
+                    Headline::Plain => dialog_headline(ui, palette, title),
+                    Headline::Close(label) => {
                         closed = dialog_headline_close(ui, palette, title, label);
                     }
-                    None => dialog_headline(ui, palette, title),
+                    Headline::CloseLeft(label) => {
+                        closed = dialog_headline_close_left(ui, palette, title, label);
+                    }
                 }
                 let footer_height = ctx.data(|d| d.get_temp::<f32>(footer_id).unwrap_or(0.0));
                 // No floor: a floor would push the footer's actions out of a

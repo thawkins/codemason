@@ -7,7 +7,7 @@ same-domain crawling with a content cache. Outputs carry envelope signals
 
 | Tool | Description |
 |------|-------------|
-| `mf_fetch` | Rich URL/PDF extraction with envelope signals. |
+| `mf_fetch` | Text of web pages, PDF, Word and PowerPoint files, Markdown and plain text, with envelope signals. |
 | `mf_search` | Keyless multi-engine web search. |
 | `mf_crawl` | Best-first same-domain crawl. |
 | `mf_cache_clear` | Clear the content cache. |
@@ -26,6 +26,12 @@ single backend.
 
 Set `respect_robots: true` on `mf_fetch` / `mf_crawl` when unsure whether a
 site allows crawling; do not hammer the same domain with repeated calls.
+`/research` runs always keep to `robots.txt` and `agents.txt`, whatever this is
+set to.
+
+`mf_fetch` does not run the scripts of a page: one that is built by JavaScript has the
+`page_type` `js_shell`. A `/research` run opens such a page in an installed browser; see
+"Pages built by JavaScript" in `docs/howtos/research.md`.
 
 ---
 

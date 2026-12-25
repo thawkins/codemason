@@ -13,7 +13,7 @@
 //!
 //! Dependencies: `egui`, and this crate's palette, icons and metrics.
 
-use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin};
+use egui::{Align, CornerRadius, Frame, InnerResponse, Layout, Margin};
 
 use super::elevation_shadow;
 use super::icon_button::{IconButtonKind, icon_button};
@@ -79,6 +79,32 @@ pub fn dialog_headline_close(
     text: &str,
     close_label: &str,
 ) -> bool {
+    headline_close(ui, palette, text, close_label, Align::Center)
+}
+
+/// [`dialog_headline_close`] with the title at the left edge, over a body that
+/// starts there, as [`dialog_headline`] has it.
+///
+/// # Returns
+///
+/// `true` when the close button was clicked.
+pub fn dialog_headline_close_left(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    text: &str,
+    close_label: &str,
+) -> bool {
+    headline_close(ui, palette, text, close_label, Align::Min)
+}
+
+/// Draw the headline with its close button, the title at `align` of its room.
+fn headline_close(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    text: &str,
+    close_label: &str,
+    align: Align,
+) -> bool {
     let closed = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::SM;
@@ -89,15 +115,20 @@ pub fn dialog_headline_close(
             // out of the dialog.
             let title_width =
                 (ui.available_width() - super::icon_button::SIZE - space::SM).max(0.0);
-            ui.add_sized(
-                egui::vec2(title_width, super::icon_button::SIZE),
-                egui::Label::new(
-                    egui::RichText::new(text)
-                        .size(HEADLINE_SIZE)
-                        .color(rgb(palette.m3.on_surface)),
-                )
-                .truncate(),
-            );
+            let size = egui::vec2(title_width, super::icon_button::SIZE);
+            let title = egui::RichText::new(text)
+                .size(HEADLINE_SIZE)
+                .color(rgb(palette.m3.on_surface));
+            let title = egui::Label::new(title).truncate();
+            if align == Align::Min {
+                let layout = Layout::left_to_right(Align::Center);
+                ui.allocate_ui_with_layout(size, layout, |ui| {
+                    ui.set_min_size(size);
+                    ui.add(title);
+                });
+            } else {
+                ui.add_sized(size, title);
+            }
             icon_button(
                 ui,
                 palette,

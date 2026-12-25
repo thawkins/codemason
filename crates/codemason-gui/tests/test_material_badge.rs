@@ -86,3 +86,23 @@ fn test_material_badge_at_paints_a_badge_of_the_size_it_reports() {
         .any(|text| text == "Installed");
     assert!(galley, "the badge's label is painted");
 }
+
+/// How far `colour` is towards green: its green over the higher of the others.
+fn greener(colour: egui::Color32) -> i32 {
+    i32::from(colour.g()) - i32::from(colour.r().max(colour.b()))
+}
+
+/// "Complete" in the pink of a light theme's tertiary role looked like an error.
+#[test]
+fn test_a_success_badge_is_green_in_the_light_and_the_dark_theme() {
+    let catalog = ThemeCatalog::builtin();
+    for name in ["document-light", "document-dark"] {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("built-in"));
+        let (success, _) = badge_colours(&palette, BadgeTone::Success);
+        assert!(greener(success) > 0, "{name}: {success:?}");
+        for tone in TONES.into_iter().filter(|tone| *tone != BadgeTone::Success) {
+            let (other, _) = badge_colours(&palette, tone);
+            assert_ne!(success, other, "{name}: {tone:?}");
+        }
+    }
+}

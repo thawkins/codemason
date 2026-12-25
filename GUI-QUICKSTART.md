@@ -698,7 +698,7 @@ Use the **`/research`** slash command to gather information from the web and
 cross-reference it with local files.
 
 ```text
-/research Rust async runtime design patterns
+/research create async-patterns "Rust async runtime design patterns"
 ```
 
 codemason will:
@@ -711,12 +711,14 @@ codemason will:
 ### Common forms
 
 ```text
-/research <topic>                # general research
-/research compare tokio vs async-std
-/research best practices for headless browser testing
+/research create headless-testing "best practices for headless browser testing"
 /research create rust-patterns "Rust design patterns" --use-local
 /research create rust-patterns --from-url https://example.com/article
 /research create rust-patterns --from-file ./path/to/document.pdf
+/research create small-suvs "compare the top 5 small SUVs in the UK" --type compare
+/research create ai-models "AI model releases" --type track --age 30d
+/research update rust-patterns --type track
+/research export ai-models --update
 /research list
 /research open rust-patterns
 /research search "async runtime"
@@ -726,39 +728,73 @@ codemason will:
 MODIFIED) in a preformatted block so the columns are not distorted by
 markdown rendering; `/research search` prints a bullet list of matches.
 
-**Research > Create** opens on the topic and suggests a name from it; Depth,
-Tier, Mode and Format are on the first screen and every other option is under
-**Advanced**. **Ctrl+Enter** or **Start research** starts the run.
+There are three types. A **report** says what is known about a topic. A
+**comparison** (`--type compare`) finds alternatives, compares them on quoted values
+and ranks them. A **tracker** (`--type track`) follows a topic: each update writes a
+newsletter with what is new, changed, removed or not confirmed. The last two need a
+selected model.
 
-While a run works, its card shows a progress line and the status bar shows
-`Research: <phase> - N running` (click it to go to the card). A finished card
-offers **Open report**, **Build deck** and **Open folder**; a failed card states
-the error with **Retry** and **Copy error**. **Research > List** searches and
-sorts items, shows archived ones behind **Show archived**, and has a menu per
-row (View deck, Open folder, Copy path, Update, Archive/Unarchive, Delete). The
+**Research > Create** is one short screen: choose Report, Comparison or
+Tracker, type the topic, and pick the depth. The line under the depth says what
+the run can cost. **Published** limits how old pages may be. **Ctrl+Enter** or
+**Start research** starts the run.
+
+While a run works, its card shows the step it is in ("Step 4 of 7: researching 5
+alternatives"), a row per alternative, what was read so far and what it does now
+or waits for. The status bar shows `Research: 4 of 7`, or `Research: waiting for
+your check` (click it to go to the card or the list). A finished card says what
+was found and offers what fits its type: **Open report**, **Open comparison** or
+**Open newsletter**, **Build deck** for a report, **Schedule** for a tracker, and
+**Open folder**. A failed card states the error with **Retry** and **Copy
+error**. **Research > List** searches and
+sorts items, names the type of each, keeps the types you choose with **Reports**,
+**Comparisons** and **Trackers**, shows archived ones behind **Show archived**, and has a
+menu per row (View deck, Open folder, Copy path, Update, Track changes, Archive/Unarchive,
+Delete). A tracker shows what its last edition found, such as `+4, 2 changed, -1`.
+When nothing is left, **Clear filters** gives the items back.
+**Track changes** turns a finished report into a tracker, after telling you what that
+means. The
 report viewer shows the item's status and sources, the same actions, an
-outline of headings, and **Ctrl+F** to find text.
+outline of headings, and **Ctrl+F** to find text. For a comparison it opens on
+**Comparison**: the ranking, stars to try another importance (never saved), and a
+grid in which you choose a value to see its quotes and pages. For a tracker it opens
+on **Updates**: every newsletter, newest first. **Export** writes the document that is
+open.
 
 A running research card has a **Stop** button in its header; the ribbon's
 Research tab has **Stop** too, for the newest run. `/research cancel <name>`
-does the same. A stopped run's card reads **Cancelled**. If it had finished
+does the same. A stopped run's card reads **Stopped**. If a report had finished
 gathering, `/research continue <name>` picks it up without fetching again.
 
 The `create` form supports a number of optional flags:
 
 - `--from-url <URL>` — fetch the URL and use its content as the research subject.
-- `--from-file <PATH>` — extract text from a local document (PDF, DOCX, XLSX,
-  PPTX, ODT, ODS, ODP, TXT, MD) and use it as the subject.
+- `--from-file <PATH>` — extract text from a local document (PDF, TXT or MD) and
+  use it as the subject.
 - `--use-local` — include local files and prior specs in the analysis.
 - `--use-specs` — cross-reference existing `specs/`.
 - `--use-low-relevance` — keep low-relevance web sources instead of filtering
   them out.
-- `--depth shallow|standard|deep` — control how broadly codemason searches.
+- `--depth shallow|standard|deep` — how much to search and read, for all three types.
+- `--age <SPAN>` — read only pages published in the last `30d`, `6m` or `2y`. Pages
+  without a date are left out.
+- `--alternative <NAME>` and `--property <TEXT>` (repeatable) — what a comparison
+  compares, and on what. For a tracker `--property` names a detail to record.
 - `--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter`
   — choose the output artifact. `newsletter` emits only the reader-facing
   sections (topic, executive summary, top 10 implications, open questions,
   concepts, findings, findings relationship diagram) and drops the audit-trail
   blocks, so the document reads as a newsletter rather than a report.
+
+`--from-url`, `--from-file`, `--use-local`, `--use-specs` and `--format` are for
+reports only.
+
+PDF, Markdown, Word (`.docx`) and PowerPoint (`.pptx`) files on the web are read
+without an option. A page built by JavaScript is read in an installed Chrome, Chromium
+or Edge; without one, and on Windows, it is skipped. A run keeps to the `robots.txt`
+and `agents.txt` of a site, and skips a site when one of them exists but cannot be
+read. **Source support** in a document says how well independent sites back a finding,
+value or item.
 
 Reports are saved under `research/<name>/RESEARCH-<YYYY-MM-DD>.md`. The primary
 report uses the item's creation date, so it is stable from creation onwards;
@@ -785,15 +821,32 @@ fetch failure are still listed - the card is the summary, the log is the
 detail. `/research deck` draws the same card over its fixed stage list, so one
 run is one shape whichever command started it.
 
-The **Create research** dialog (ribbon **Research > Create**) offers every
-`/research create` option, and its four closed-set options - Depth, Tier, Mode
-and Format - are dropdowns over exactly the values the command accepts, so a
-pick cannot be a typo. Each opens on the value the run uses when you leave it
-alone (`standard`, `full`, `tiered`, `report`), which means a field you do not
-touch writes nothing and the run's configured default applies, exactly as if you
-had typed no flag. Format follows Mode: a competitive mode produces a
-`comparison-table` unless a format is named, so that is what the Format menu
-opens on, and picking `report` there is written rather than discarded.
+The **Create research** dialog (ribbon **Research > Create**) sends the same
+command you could type. Its **Options** depend on the type: the alternatives and
+properties of a comparison, the details a tracker records, or this project's
+files for a report, and always the item's name, which follows the topic until
+you type your own. When the words of the topic look like another type, a line
+under it offers to switch; nothing switches by itself. Every other option of
+`/research create`, such as `--site`, `--tag` or `--review-plan`, is typed in
+the prompt, and what `codemason.json` sets applies either way.
+
+Before a comparison or a new tracker reads its pages, the window shows the list it
+will work from, **Check the comparison** or **Check what to track**:
+
+- Remove an alternative with its **x**; one that a site named moves to **Also
+  seen**, where a press takes it back. **Add alternative** adds your own, one name
+  per Enter, up to 12; a comma is part of the name.
+- For each property, say whether higher or lower is better or the run should judge,
+  and set its importance with the stars (click, or the arrow keys or 1 to 5). One
+  you removed is offered under **Removed** and comes back as it was.
+- For a tracker, change what one entry is and which details to record, up to 5.
+
+The run goes on by itself after 5 minutes. The first change, also a letter typed in
+an add field, stops that clock, and the run then waits for **Continue** or **Stop
+run**. Esc, the **x** at the top or a click outside only hides the screen: the run's
+card says **Waiting for your check**, and its **Review list** button opens the list again. The
+screen does not come up while you are writing a message; the card offers it
+meanwhile. `--no-review` skips the check.
 
 > Note: web research uses keyless search by default; a `TAVILY_API_KEY` or
 > `LANGSEARCH_API_KEY` can be configured in `codemason.json` for higher-quality

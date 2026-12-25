@@ -7,7 +7,7 @@
 //! unit testing (Milestone F-004 adds small template helpers on top of
 //! these builders).
 
-use crate::document::CrossReference;
+use crate::document::{CrossReference, page_text};
 use crate::source::{LocalSourceKind, Source};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -80,7 +80,7 @@ pub(super) fn default_summary(sources: &[Source], topic: &str) -> String {
     let web_titles: Vec<String> = web
         .iter()
         .filter_map(|s| match s {
-            Source::Web { title, url, .. } if !title.is_empty() => Some(title.clone()),
+            Source::Web { title, url, .. } if !title.is_empty() => Some(page_text(title, false)),
             Source::Web { url, .. } => Some(url.clone()),
             _ => None,
         })
@@ -132,6 +132,37 @@ fn finding_template(
     )
 }
 
+/// The first 15 words of what [`default_findings`] says about a web page. They are
+/// taken from the text of the page as it is, and escaped after that, so that no
+/// escape is cut in two.
+fn web_headline(title: &str, url: &str, excerpt: &str) -> String {
+    let title = if title.is_empty() { url } else { title };
+    let link = format!("<{url}>");
+    let states = if excerpt.is_empty() {
+        "was captured, but no body text was returned by the fetch"
+    } else {
+        "states:"
+    };
+    let ours = |text: &'static str| text.split(' ').map(str::to_string);
+    let theirs = |text: &str| -> Vec<String> {
+        let words = text.split_whitespace().map(|word| page_text(word, false));
+        words.filter(|word| !word.is_empty()).collect()
+    };
+    let mut excerpt = theirs(excerpt);
+    if let Some(first) = excerpt.first_mut() {
+        first.insert(0, '"');
+    }
+    let words = ours("The web source")
+        .chain(theirs(title))
+        .chain(["from".to_string(), link])
+        .chain(ours(states))
+        .chain(excerpt);
+    let headline = words.take(15).collect::<Vec<_>>().join(" ");
+    let end = headline.trim_end_matches(['.', ',', ';', ':', '!', '?', '"', '\'']);
+    // One of these can be escaped, too.
+    end.trim_end_matches('\\').to_string()
+}
+
 /// Build per-source findings (one per web/local/spec source) when no LLM
 /// analysis engine is available.
 pub(super) fn default_findings(sources: &[Source], topic: &str) -> Vec<String> {
@@ -157,12 +188,13 @@ pub(super) fn default_findings(sources: &[Source], topic: &str) -> Vec<String> {
             title, url, body, ..
         } = src
         {
+            // The words of the page or file, not its Markdown or HTML.
             let label = if title.is_empty() {
-                url.as_str()
+                url.clone()
             } else {
-                title.as_str()
+                page_text(title, false)
             };
-            let excerpt = body_excerpt(body, 200);
+            let excerpt = page_text(&body_excerpt(body, 200), false);
             let observation = if excerpt.is_empty() {
                 format!(
                     "The web source **{label}** from <{url}> was captured, but no body text was returned by the fetch. [#{n}]",
@@ -181,7 +213,7 @@ pub(super) fn default_findings(sources: &[Source], topic: &str) -> Vec<String> {
             } else {
                 "No direct dependencies.".to_string()
             };
-            let headline = crate::document::make_headline_from_observation(&observation);
+            let headline = web_headline(title, url, &body_excerpt(body, 200));
             let analysis = format!(
                 "This evidence relates directly to the topic '{topic}', providing public context that can be compared against project-local material. \
                  The web source **{label}** from <{url}> contributes an external perspective that may confirm, contradict, or extend what the local codebase reveals. \

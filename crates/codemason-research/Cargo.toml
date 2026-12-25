@@ -42,6 +42,8 @@ pulldown-cmark = "0.13"
 zip = { workspace = true }
 
 [dev-dependencies]
+# The paused clock, for the tests of pages that wait for their site.
+tokio = { workspace = true, features = ["test-util"] }
 ctor = { workspace = true }
 tempfile = "3"
 criterion = { workspace = true }

@@ -72,6 +72,8 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 use url::Url;
 
+use super::content_usage::refuses_ai_use;
+
 // ---------------------------------------------------------------------------
 // Constants (FR-028)
 // ---------------------------------------------------------------------------
@@ -123,8 +125,22 @@ pub enum RobotsError {
 struct PathRule {
     /// `true` for `Allow`, `false` for `Disallow`.
     allow: bool,
-    /// The path pattern (e.g. `/private/`, `/admin/*`).
+    /// The path pattern (e.g. `/private/`, `/admin/*`), as [`normalise_pattern`]
+    /// gives it.
     pattern: String,
+}
+
+/// What `rules` say about `path`: the longest rule that matches wins, and
+/// `Allow` wins between two of the same length (RFC 9309 S. 2.2.2). `None` when
+/// no rule matches.
+///
+/// `path` is in the form of [`normalise_path`].
+fn decide<'a>(rules: impl Iterator<Item = &'a PathRule>, path: &str) -> Option<bool> {
+    rules
+        .filter(|rule| matches_normalised(&rule.pattern, path))
+        .map(|rule| (rule.pattern.len(), rule.allow))
+        .max()
+        .map(|(_, allow)| allow)
 }
 
 /// A group of rules targeting a specific user-agent (or `*` for all).
@@ -139,6 +155,10 @@ struct RuleGroup {
     user_agents: Vec<String>,
     /// Path rules in the order they appear in the file.
     rules: Vec<PathRule>,
+    /// `Crawl-delay` in seconds: the longest, when there are several.
+    crawl_delay: Option<f64>,
+    /// `Content-Usage` lines: a rule that allows is one without `ai-use=n`.
+    usage: Vec<PathRule>,
 }
 
 /// The parsed, in-memory representation of a `robots.txt` file.
@@ -153,9 +173,6 @@ struct RuleGroup {
 pub struct RobotsRules {
     /// Rule groups in file order.
     groups: Vec<RuleGroup>,
-    /// Crawl-delay hints per user-agent (seconds), if specified.
-    /// Key is the lowercased user-agent or `*`.
-    crawl_delays: HashMap<String, f64>,
     /// `true` when the source `robots.txt` was empty or whitespace-only.
     /// Empty files mean "allow all" per RFC 9309.
     is_empty: bool,
@@ -167,13 +184,12 @@ impl RobotsRules {
     ///
     /// # Algorithm (RFC 9309 S. 2.2.2)
     ///
-    /// 1. Find the most specific group matching `user_agent`. Specificity:
-    ///    an exact (case-insensitive) match beats `*`. If no exact match
-    ///    exists, the `*` group is used. If neither exists, allow.
-    /// 2. Within the matching group, evaluate all `Allow` and `Disallow`
-    ///    rules. The most specific (longest) matching pattern wins. If an
-    ///    `Allow` and `Disallow` pattern have the same length, `Allow` wins.
-    /// 3. If no rule matches, the path is allowed.
+    /// 1. Join the groups that name `user_agent`, in any letter case. When none
+    ///    does, join the `*` groups. If there are none either, allow.
+    /// 2. Within them, evaluate all `Allow` and `Disallow` rules. The most
+    ///    specific (longest) matching pattern wins. If an `Allow` and
+    ///    `Disallow` pattern have the same length, `Allow` wins.
+    /// 3. If no rule matches, the path is allowed. `/robots.txt` always is.
     ///
     /// # Arguments
     ///
@@ -199,60 +215,52 @@ impl RobotsRules {
     #[must_use]
     pub fn is_allowed(&self, user_agent: &str, path: &str) -> bool {
         // Empty rules -> allow all (RFC 9309: no robots.txt = allow).
-        if self.is_empty {
+        if self.is_empty || path == "/robots.txt" {
             return true;
         }
+        let groups = self.groups_for(user_agent);
+        let rules = groups.iter().flat_map(|group| &group.rules);
+        decide(rules, &normalise_path(path)).unwrap_or(true)
+    }
 
-        let ua_lower = user_agent.to_ascii_lowercase();
-        let group = self.find_group(&ua_lower);
+    /// Whether `Content-Usage` says `ai-use=n` for `path` (IETF AIPREF drafts).
+    ///
+    /// The groups and the longest match count as in [`Self::is_allowed`]. Of two
+    /// lines for the same path, the stricter one counts.
+    pub(crate) fn refuses_ai_use(&self, user_agent: &str, path: &str) -> bool {
+        let groups = self.groups_for(user_agent);
+        let path = normalise_path(path);
+        let lines = groups.iter().flat_map(|group| &group.usage);
+        lines
+            .filter(|line| matches_normalised(&line.pattern, &path))
+            .map(|line| (line.pattern.len(), !line.allow))
+            .max()
+            .is_some_and(|(_, refused)| refused)
+    }
 
-        let Some(group) = group else {
-            // No matching group -> allow.
-            return true;
-        };
+    /// The `Crawl-delay` in seconds of the groups that hold for `user_agent`.
+    /// Unlike [`Self::crawl_delay`], a group that names it and has none means
+    /// that there is none.
+    pub(crate) fn own_delay(&self, user_agent: &str) -> Option<f64> {
+        longest_delay(&self.groups_for(user_agent))
+    }
 
-        // Evaluate rules: find the most specific matching rule.
-        // Specificity = pattern length (longer = more specific).
-        // Ties broken by Allow winning over Disallow (RFC 9309 S. 2.2.2).
-        let mut best_match: Option<(&PathRule, usize)> = None;
-
-        for rule in &group.rules {
-            if path_matches(&rule.pattern, path) {
-                let specificity = rule.pattern.len();
-                match &best_match {
-                    None => best_match = Some((rule, specificity)),
-                    Some((_, best_len)) => {
-                        if specificity > *best_len || (specificity == *best_len && rule.allow) {
-                            best_match = Some((rule, specificity));
-                        }
-                    }
-                }
-            }
-        }
-
-        match best_match {
-            Some((rule, _)) => rule.allow,
-            None => true, // No rule matched -> allow.
+    /// The groups that hold for `user_agent`: those that name it, or else the
+    /// `*` groups.
+    fn groups_for(&self, user_agent: &str) -> Vec<&RuleGroup> {
+        let named = self.groups_where(|agent| agent_matches(agent, user_agent));
+        if named.is_empty() {
+            self.groups_where(|agent| agent == "*")
+        } else {
+            named
         }
     }
 
-    /// Find the most specific rule group matching `user_agent` (lowercased).
-    ///
-    /// Returns the first exact-match group, or the first `*` group, or `None`.
-    fn find_group(&self, ua_lower: &str) -> Option<&RuleGroup> {
-        // First pass: exact or product-token match (case-insensitive).
-        let mut wildcard_group: Option<&RuleGroup> = None;
-        for group in &self.groups {
-            for agent in &group.user_agents {
-                if agent_matches(agent, ua_lower) {
-                    return Some(group);
-                }
-                if agent == "*" && wildcard_group.is_none() {
-                    wildcard_group = Some(group);
-                }
-            }
-        }
-        wildcard_group
+    fn groups_where(&self, is_agent: impl Fn(&str) -> bool) -> Vec<&RuleGroup> {
+        let groups = self.groups.iter();
+        groups
+            .filter(|group| group.user_agents.iter().any(|agent| is_agent(agent)))
+            .collect()
     }
 
     /// Return the crawl-delay (in seconds) for `user_agent`, if specified.
@@ -270,11 +278,8 @@ impl RobotsRules {
     /// ```
     #[must_use]
     pub fn crawl_delay(&self, user_agent: &str) -> Option<f64> {
-        let ua_lower = user_agent.to_ascii_lowercase();
-        if let Some(&delay) = self.crawl_delays.get(&ua_lower) {
-            return Some(delay);
-        }
-        self.crawl_delays.get("*").copied()
+        longest_delay(&self.groups_for(user_agent))
+            .or_else(|| longest_delay(&self.groups_where(|agent| agent == "*")))
     }
 
     /// Returns `true` if the parsed `robots.txt` was empty or whitespace-only.
@@ -292,17 +297,178 @@ impl RobotsRules {
     }
 }
 
-/// Whether a `robots.txt` user-agent token (`agent`) matches a full
-/// user-agent string (`ua_lower`): exact, or the UA's product token followed
-/// by `/version` (RFC 9309 product-token matching).
-fn agent_matches(agent: &str, ua_lower: &str) -> bool {
-    if agent.is_empty() || agent == "*" {
-        return false;
+/// The rules of an agents.txt file for one agent. Without any, it closes no page.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AgentsRules {
+    rules: Vec<PathRule>,
+}
+
+impl AgentsRules {
+    /// Whether the file leaves `path` open, as [`RobotsRules::is_allowed`].
+    pub(crate) fn is_allowed(&self, path: &str) -> bool {
+        decide(self.rules.iter(), &normalise_path(path)).unwrap_or(true)
     }
-    ua_lower == agent
-        || ua_lower
-            .strip_prefix(agent)
-            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Parse an agents.txt file in the form of either Internet-Draft.
+///
+/// - `draft-car-agents-txt-wellknown`: `Disallow: /admin/*`, for the whole site
+///   or in an `Agent:` block. Indented lines belong to the block before them.
+/// - `draft-srijal-agents-policy`: `/admin DISALLOW`, for the whole site.
+///
+/// Every other line is ignored, so a file that is something else has no rules.
+///
+/// # Arguments
+/// * `raw` - the file's text.
+/// * `agent` - the product token whose rules are wanted. The rules of the whole
+///   site and of `*` hold when no block names it with rules of its own.
+pub(crate) fn parse_agents_txt(raw: &str, agent: &str) -> AgentsRules {
+    /// What the next rule is part of.
+    #[derive(PartialEq)]
+    enum Block {
+        Site,
+        /// Its agents, and whether a line of the block followed them.
+        Agents {
+            named: bool,
+            any: bool,
+            started: bool,
+            indented: bool,
+        },
+        /// A block that is not about pages, such as `Capability:`.
+        Other,
+    }
+    let mut block = Block::Site;
+    // A group of our own can hold no more than an empty `Disallow`, which closes
+    // nothing. The rules for everyone do not hold then either.
+    let mut has_own = false;
+    let mut own: Vec<PathRule> = Vec::new();
+    let mut site: Vec<PathRule> = Vec::new();
+
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    for line in raw.split(['\r', '\n']) {
+        let line = line.split('#').next().unwrap_or_default();
+        let indented = line.starts_with([' ', '\t']);
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !indented && matches!(block, Block::Agents { indented: true, .. } | Block::Other) {
+            block = Block::Site;
+        }
+        let (allow, pattern) = if line.starts_with('/') {
+            let mut words = line.split_whitespace();
+            let (Some(path), Some(action)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let allow = action.eq_ignore_ascii_case("allow");
+            if !allow && !action.eq_ignore_ascii_case("disallow") {
+                continue;
+            }
+            block = Block::Site;
+            (allow, path)
+        } else {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim().to_ascii_lowercase().as_str() {
+                "agent" | "user-agent" => {
+                    let is_named = agent_matches(value, agent);
+                    let (named, any) = match block {
+                        Block::Agents {
+                            named,
+                            any,
+                            started: false,
+                            ..
+                        } => (named, any),
+                        Block::Agents { .. } | Block::Site | Block::Other => (false, false),
+                    };
+                    block = Block::Agents {
+                        named: named || is_named,
+                        any: any || value == "*",
+                        started: false,
+                        indented: false,
+                    };
+                    continue;
+                }
+                "allow" => (true, value),
+                "disallow" => (false, value),
+                _ => {
+                    match &mut block {
+                        Block::Agents {
+                            started,
+                            indented: inner,
+                            ..
+                        } => {
+                            *started = true;
+                            *inner |= indented;
+                        }
+                        Block::Site if !indented => block = Block::Other,
+                        Block::Site | Block::Other => {}
+                    }
+                    continue;
+                }
+            }
+        };
+        if pattern.len() > MAX_ROBOTS_PATTERN_LEN || (allow && pattern.is_empty()) {
+            continue;
+        }
+        let rule = (!pattern.is_empty()).then(|| PathRule {
+            allow,
+            pattern: normalise_pattern(pattern),
+        });
+        match &mut block {
+            Block::Site => site.extend(rule),
+            Block::Agents {
+                named,
+                any,
+                started,
+                indented: inner,
+            } => {
+                *started = true;
+                *inner |= indented;
+                if *named {
+                    has_own = true;
+                    own.extend(rule);
+                } else if *any {
+                    site.extend(rule);
+                }
+            }
+            Block::Other => {}
+        }
+    }
+    AgentsRules {
+        rules: if has_own { own } else { site },
+    }
+}
+
+/// The longest `Crawl-delay` of `groups`, in seconds.
+fn longest_delay(groups: &[&RuleGroup]) -> Option<f64> {
+    let delays = groups.iter().filter_map(|group| group.crawl_delay);
+    delays.reduce(f64::max)
+}
+
+/// The seconds of a `Crawl-delay` line. A value that is no length of time is
+/// ignored.
+fn parse_delay(value: &str) -> Option<f64> {
+    let delay = value.parse::<f64>().ok()?;
+    (delay.is_finite() && delay >= 0.0).then_some(delay)
+}
+
+/// Whether an agent line of a rule file (`agent`) names the user agent `ua`.
+///
+/// Of both only the product token counts, so `codemason crawler` and
+/// `codemason/2.0` name `codemason`, and `codemasonry` does not.
+fn agent_matches(agent: &str, ua: &str) -> bool {
+    let token = product_token(agent);
+    !token.is_empty() && token.eq_ignore_ascii_case(product_token(ua))
+}
+
+/// The product token that `text` starts with: letters, `_` and `-` (RFC 9309
+/// S. 2.2.1).
+fn product_token(text: &str) -> &str {
+    let end = text.find(|c: char| !(c.is_ascii_alphabetic() || matches!(c, '_' | '-')));
+    &text[..end.unwrap_or(text.len())]
 }
 
 // ---------------------------------------------------------------------------
@@ -347,9 +513,10 @@ fn agent_matches(agent: &str, ua_lower: &str) -> bool {
 #[must_use]
 pub fn parse_robots_txt(raw: &str) -> RobotsRules {
     let mut groups: Vec<RuleGroup> = Vec::new();
-    let mut crawl_delays: HashMap<String, f64> = HashMap::new();
     let mut current_agents: Vec<String> = Vec::new();
     let mut current_rules: Vec<PathRule> = Vec::new();
+    let mut current_delay: Option<f64> = None;
+    let mut current_usage: Vec<PathRule> = Vec::new();
     // Whether we've seen any directive (Allow/Disallow/Crawl-delay) for the
     // current group. Used to detect when a new User-agent line starts a new
     // group vs. shares rules with the previous consecutive User-agent lines.
@@ -357,26 +524,29 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
     let mut have_directives = false;
 
     // Flush the current group into `groups`.
+    // Rules with no User-agent line before them are for `*`.
     let flush = |agents: &mut Vec<String>,
                  rules: &mut Vec<PathRule>,
-                 started: &mut bool,
+                 delay: &mut Option<f64>,
+                 usage: &mut Vec<PathRule>,
                  groups: &mut Vec<RuleGroup>| {
-        if !agents.is_empty() {
-            groups.push(RuleGroup {
-                user_agents: std::mem::take(agents),
-                rules: std::mem::take(rules),
-            });
-        } else if !rules.is_empty() {
-            // Rules with no preceding User-agent line -> attach to `*`.
-            groups.push(RuleGroup {
-                user_agents: vec!["*".to_string()],
-                rules: std::mem::take(rules),
-            });
+        if agents.is_empty() {
+            if rules.is_empty() && delay.is_none() && usage.is_empty() {
+                return;
+            }
+            agents.push("*".to_string());
         }
-        *started = false;
+        groups.push(RuleGroup {
+            user_agents: std::mem::take(agents),
+            rules: std::mem::take(rules),
+            crawl_delay: delay.take(),
+            usage: std::mem::take(usage),
+        });
     };
 
-    for line in raw.lines() {
+    // A line ends with CR, LF or both (RFC 9309 S. 2.2).
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    for line in raw.split(['\r', '\n']) {
         // Strip comments.
         let line = match line.find('#') {
             Some(idx) => &line[..idx],
@@ -407,9 +577,11 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
                     flush(
                         &mut current_agents,
                         &mut current_rules,
-                        &mut current_group_started,
+                        &mut current_delay,
+                        &mut current_usage,
                         &mut groups,
                     );
+                    current_group_started = false;
                 }
                 current_agents.push(value.to_ascii_lowercase());
                 have_directives = true;
@@ -427,7 +599,7 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
                 } else if value.len() <= MAX_ROBOTS_PATTERN_LEN {
                     current_rules.push(PathRule {
                         allow: false,
-                        pattern: value.to_string(),
+                        pattern: normalise_pattern(value),
                     });
                 }
                 current_group_started = true;
@@ -437,26 +609,37 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
                 if value.len() <= MAX_ROBOTS_PATTERN_LEN {
                     current_rules.push(PathRule {
                         allow: true,
-                        pattern: value.to_string(),
+                        pattern: normalise_pattern(value),
                     });
                 }
                 current_group_started = true;
                 have_directives = true;
             }
             "crawl-delay" => {
-                if let Ok(delay) = value.parse::<f64>() {
-                    // Crawl-delay applies to the most recently declared
-                    // user-agent(s). If none, apply to `*`.
-                    if current_agents.is_empty() {
-                        crawl_delays.insert("*".to_string(), delay);
-                    } else {
-                        for agent in &current_agents {
-                            crawl_delays.insert(agent.clone(), delay);
-                        }
-                    }
+                // It holds for the user-agent(s) declared last. If none, for `*`.
+                if let Some(delay) = parse_delay(value) {
+                    current_delay = Some(current_delay.map_or(delay, |known| known.max(delay)));
                     current_group_started = true;
                 }
                 have_directives = true;
+            }
+            "content-usage" => {
+                // A path, when there is one, ends at the first space.
+                let (path, preferences) = if value.starts_with('/') {
+                    value.split_once([' ', '\t']).unwrap_or((value, ""))
+                } else {
+                    ("/", value)
+                };
+                if path.len() <= MAX_ROBOTS_PATTERN_LEN
+                    && let Some(refused) = refuses_ai_use(preferences.trim())
+                {
+                    current_usage.push(PathRule {
+                        allow: !refused,
+                        pattern: normalise_pattern(path),
+                    });
+                    current_group_started = true;
+                    have_directives = true;
+                }
             }
             // Unrecognised directives (Sitemap, Host, etc.) are ignored.
             _ => {}
@@ -467,17 +650,14 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
     flush(
         &mut current_agents,
         &mut current_rules,
-        &mut current_group_started,
+        &mut current_delay,
+        &mut current_usage,
         &mut groups,
     );
 
     let is_empty = !have_directives && groups.is_empty();
 
-    RobotsRules {
-        groups,
-        crawl_delays,
-        is_empty,
-    }
+    RobotsRules { groups, is_empty }
 }
 
 // ---------------------------------------------------------------------------
@@ -506,7 +686,62 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
 /// ```
 #[must_use]
 pub fn path_matches(pattern: &str, path: &str) -> bool {
-    if pattern.is_empty() || pattern.len() > MAX_ROBOTS_PATTERN_LEN {
+    if pattern.len() > MAX_ROBOTS_PATTERN_LEN {
+        return false;
+    }
+    matches_normalised(&normalise_pattern(pattern), &normalise_path(path))
+}
+
+/// `path` in the one form that rules are compared in (RFC 9309 S. 2.2.2): what
+/// must be percent-encoded is, with upper-case digits, and unreserved
+/// characters are not.
+fn normalise_path(path: &str) -> String {
+    normalise(path, false)
+}
+
+/// [`normalise_path`] for the pattern of a rule, in which `*` and a `$` at the
+/// end keep their meaning.
+fn normalise_pattern(pattern: &str) -> String {
+    normalise(pattern, true)
+}
+
+fn normalise(text: &str, is_pattern: bool) -> String {
+    let bytes = text.as_bytes();
+    let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
+    let mut out = String::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let encoded = (byte == b'%')
+            .then(|| hex(at + 1).zip(hex(at + 2)))
+            .flatten()
+            .map(|(high, low)| (high * 16 + low) as u8);
+        let last = at + 1 == bytes.len();
+        at += if encoded.is_some() { 3 } else { 1 };
+        let plain = match (encoded, byte) {
+            (Some(byte), _) => is_unreserved(byte),
+            (None, b'*') => is_pattern,
+            (None, b'$') => is_pattern && last,
+            (None, byte) => is_unreserved(byte) || b"/?:@!&'()+,;=[]%".contains(&byte),
+        };
+        let byte = encoded.unwrap_or(byte);
+        if plain {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Whether `byte` means the same with and without percent-encoding (RFC 3986
+/// S. 2.3).
+const fn is_unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
+}
+
+/// [`path_matches`] for a pattern and a path in the form they are compared in.
+fn matches_normalised(pattern: &str, path: &str) -> bool {
+    if pattern.is_empty() {
         return false;
     }
 
@@ -719,18 +954,13 @@ pub fn extract_scheme(url: &str) -> Option<String> {
 }
 
 /// Build the path (and optional query) string used for robots matching.
-fn build_path(url: &Url) -> String {
+pub(crate) fn build_path(url: &Url) -> String {
     let path = url.path();
     let query = url.query();
     match query {
-        Some(q) if !q.is_empty() => format!("{path}?{q}"),
-        _ => {
-            if path.is_empty() {
-                "/".to_string()
-            } else {
-                path.to_string()
-            }
-        }
+        Some(q) => format!("{path}?{q}"),
+        None if path.is_empty() => "/".to_string(),
+        None => path.to_string(),
     }
 }
 
@@ -785,21 +1015,7 @@ pub fn extract_path(url: &str) -> Result<String, RobotsError> {
         return Err(RobotsError::NoHost);
     }
 
-    let path = parsed.path();
-    let query = parsed.query();
-
-    let full_path = match query {
-        Some(q) if !q.is_empty() => format!("{path}?{q}"),
-        _ => {
-            if path.is_empty() {
-                "/".to_string()
-            } else {
-                path.to_string()
-            }
-        }
-    };
-
-    Ok(full_path)
+    Ok(build_path(&parsed))
 }
 
 // ---------------------------------------------------------------------------

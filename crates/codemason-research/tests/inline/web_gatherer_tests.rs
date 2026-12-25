@@ -1652,8 +1652,7 @@ async fn fetch_url_as_source_classifies_pdf_and_youtube_media_types() {
     let g = WebGatherer::new(
         Arc::new(FakeSearch::default()),
         Arc::new(TypedFetch { pages }),
-    )
-    .with_allow_pdf_web_sources(true);
+    );
 
     let (pdf_source, _) = g
         .fetch_url_as_source("https://example.com/paper.pdf")
@@ -1795,11 +1794,7 @@ async fn gather_counts_pdf_and_youtube_sources() {
         },
     );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
-    let result = g
-        .with_allow_pdf_web_sources(true)
-        .gather_with_observer("topic", 5, None)
-        .await
-        .unwrap();
+    let result = g.gather_with_observer("topic", 5, None).await.unwrap();
     assert_eq!(result.pdf_count, 1);
     assert_eq!(result.youtube_count, 1);
     assert_eq!(result.sources.len(), 2);
@@ -2254,8 +2249,8 @@ async fn searches_with_vaulted(
 }
 
 /// R-17: a vaulted source only stands in for a search when this run would
-/// have accepted it: PDFs need `--use-pdf`, scholarly sources need
-/// `--papers`, and `--age` needs publication dates the vault does not keep.
+/// have accepted it: scholarly sources need `--papers`, and `--age` needs
+/// publication dates the vault does not keep.
 #[tokio::test]
 async fn gather_applies_run_filters_to_vault_sources() {
     let page = "https://vaulted.example/page";
@@ -2264,9 +2259,10 @@ async fn gather_applies_run_filters_to_vault_sources() {
         0,
         "control: an eligible vaulted page skips the search"
     );
-    assert!(
-        searches_with_vaulted("https://vaulted.example/paper.pdf", "langsearch", |g| g).await > 0,
-        "a vaulted PDF without --use-pdf"
+    assert_eq!(
+        searches_with_vaulted("https://vaulted.example/paper.pdf", "langsearch", |g| g).await,
+        0,
+        "a vaulted PDF skips the search as a page does"
     );
     assert!(
         searches_with_vaulted(page, "openalex", |g| g.with_disable_scholarly(true)).await > 0,
@@ -2644,6 +2640,63 @@ async fn gather_stores_summarized_source_in_vault_with_url_and_timestamp() {
         stored[0].fetch_timestamp > chrono::DateTime::UNIX_EPOCH,
         "vault should store a post-epoch fetch timestamp"
     );
+}
+
+/// The vault's copy and the source have the same time to the nanosecond, also
+/// after the source is written to `sources/`. A report that becomes a tracker
+/// finds the full text of its pages by it.
+#[tokio::test]
+async fn test_a_capture_has_one_time_in_the_vault_and_in_the_source() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let url = "https://web.example";
+    for seed in [false, true] {
+        let tag = if seed { "seed" } else { "gathered" };
+        let vault = SourceVault::open_with_root(tmp.path(), tag).unwrap();
+        let hits = vec![WebSearchHit {
+            url: url.into(),
+            title: "Web page".into(),
+            snippet: "rust async runtime".into(),
+            matched_query: String::new(),
+            search_tool: "mf_search".into(),
+            search_engine: "test".into(),
+            author: None,
+        }];
+        let page = WebFetchedPage {
+            published_at: None,
+            url: url.into(),
+            title: "Web page".into(),
+            body: Arc::from(body256("fresh web content with many details")),
+            content_type: None,
+            page_type: None,
+            language: None,
+            author: None,
+        };
+        let search = Arc::new(FakeSearch {
+            hits,
+            calls: Mutex::new(Vec::new()),
+        });
+        let fetch = Arc::new(FakeFetch {
+            pages: std::collections::HashMap::from([(url.to_string(), page)]),
+            fail_urls: Vec::new(),
+            calls: Mutex::new(Vec::new()),
+            ..Default::default()
+        });
+        let g = WebGatherer::new(search, fetch)
+            .with_vault(Arc::new(vault.clone()))
+            .with_summarizer(Arc::new(FakeSummarizer));
+        let source = if seed {
+            g.fetch_url_as_source(url).await.unwrap().0
+        } else {
+            g.gather("rust async runtime", 5).await.unwrap().remove(0)
+        };
+        let kept = vault.find_by_url(url).unwrap().expect("kept");
+        let saved = crate::document::render_supporting_file(&source, false).unwrap();
+        let at = saved
+            .lines()
+            .find_map(|line| line.strip_prefix("- Captured (UTC): "));
+        let at: chrono::DateTime<chrono::Utc> = at.unwrap().parse().unwrap();
+        assert_eq!(at, kept.fetch_timestamp, "{tag}");
+    }
 }
 
 /// Fake OA client that mimics Unpaywall/Europe PMC responses for a
@@ -3061,14 +3114,14 @@ async fn width_sweep_emits_summary_event() {
 
 /// T-006: the per-engine summary table balances exactly -
 /// considered == captured + excluded + capped + cancelled - and credits
-/// every engine in a consensus CSV. Covers a PDF exclusion, a pre-filter
+/// every engine in a consensus CSV. Covers a page that is too short, a pre-filter
 /// exclusion, and scholarly/encyclopedia snippet-only captures.
 #[tokio::test]
 async fn width_sweep_summary_per_engine_accounting_balances() {
     let hits = vec![
         WebSearchHit {
             url: "https://example.com/paper.pdf".into(),
-            title: "PDF paper".into(),
+            title: "Short PDF paper".into(),
             snippet: "topic Rust async runtime".into(),
             matched_query: String::new(),
             search_tool: "mf_search".into(),
@@ -3128,6 +3181,19 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
             author: None,
         },
     );
+    pages.insert(
+        "https://example.com/paper.pdf".into(),
+        WebFetchedPage {
+            published_at: None,
+            url: "https://example.com/paper.pdf".into(),
+            title: "Rust async runtime paper".into(),
+            body: Arc::from("Rust async runtime: a cover page."),
+            content_type: Some("application/pdf".into()),
+            page_type: None,
+            language: None,
+            author: None,
+        },
+    );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
 
     let obs = CollectEvents::default();
@@ -3136,7 +3202,7 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
         .await
         .unwrap();
 
-    // PDF excluded, pre-filter excluded, openalex + wikipedia synthesized,
+    // PDF too short, pre-filter excluded, openalex + wikipedia synthesized,
     // shared page fetched: 5 considered = 2 captured + 2 excluded + 0 + 0.
     assert_eq!(result.considered_count, 5);
     assert_eq!(result.sources.len(), 3);
@@ -3173,14 +3239,14 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
         .iter()
         .map(|s| (s.engine.as_str(), (s.considered, s.captured, s.excluded)))
         .collect();
-    // langsearch: PDF excluded + unrelated excluded + shared page
+    // langsearch: PDF too short + unrelated excluded + shared page
     // (captured - the shared URL is a normal page credited to both
     // engines in the consensus CSV).
     assert_eq!(by_engine.get("langsearch"), Some(&(3, 1, 2)));
     // tavily: consensus CSV credit for the shared captured page.
     assert_eq!(by_engine.get("tavily"), Some(&(1, 1, 0)));
     assert_eq!(by_engine.get("openalex"), Some(&(1, 1, 0)));
-    // Reason breakdown: one PDF-disabled and one low-relevance exclusion,
+    // Reason breakdown: one too-short and one low-relevance exclusion,
     // both credited to langsearch, each also tallied globally.
     let langsearch = per_engine
         .iter()
@@ -3189,7 +3255,7 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
     assert_eq!(
         langsearch
             .excluded_by_reason
-            .get(&ExclusionReason::PdfDisabled)
+            .get(&ExclusionReason::ContentTooShort)
             .copied(),
         Some(1)
     );
@@ -3202,7 +3268,7 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
     );
     assert_eq!(
         excluded_by_reason
-            .get(&ExclusionReason::PdfDisabled)
+            .get(&ExclusionReason::ContentTooShort)
             .copied(),
         Some(1)
     );

@@ -30,12 +30,14 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 
+use codemason_tools_extended::masterfetch::fetch_slots::{FetchSlot, FetchSlots, OutOfTime};
 use codemason_tools_extended::masterfetch::language::detect_language_best_effort;
 use codemason_tools_extended::masterfetch::search::{
     ACADEMIC_ENGINES, ENGINE_WIKIPEDIA, is_academic_engine,
@@ -59,6 +61,8 @@ const VAULT_FRESHNESS_DAYS: i64 = 7;
 
 mod classify;
 mod decomposer;
+mod page_memo;
+mod refused_pages;
 mod relevance;
 mod title;
 
@@ -67,6 +71,8 @@ pub use decomposer::{
     DEFAULT_MAX_QUERIES, FixedQueries, HeuristicQueryDecomposer, LlmQueryDecomposer,
     QueryDecomposer,
 };
+pub use page_memo::PageMemo;
+pub use refused_pages::{RefusalKind, RefusedPage, RefusedPages};
 pub use relevance::PreparedQuery;
 use title::clean_web_source_title;
 
@@ -157,8 +163,8 @@ const UNCAPTED_FETCH_BUDGET: usize = usize::MAX;
 /// `(per_query_search_allowance, fetch_budget)`.
 ///
 /// Uncapped runs (the default - tiered/supervisor) ask each search for
-/// engine-max results and fetch every retained candidate. Capped (competitive)
-/// runs restrict each sub-query to `cap` hits and scale the fetch budget by the
+/// engine-max results and fetch every retained candidate. Capped runs
+/// (competitive, shallow reports and follow-up passes) restrict each sub-query to `cap` hits and scale the fetch budget by the
 /// sub-query count, so the cap bounds per-query volume rather than the whole
 /// sweep. Keeping both allowances in one place stops them from drifting apart.
 fn volume_policy(volume_cap: Option<usize>, sub_query_count: usize) -> (usize, usize) {
@@ -476,6 +482,12 @@ pub struct GatherResult {
     /// Number of candidate web sources that were fetched but excluded because
     /// their relevance score was too low.
     pub excluded_count: usize,
+    /// Number of fetched pages left out by `--age`, undated ones included.
+    /// Also counted in `excluded_count`.
+    pub outside_window: usize,
+    /// The addresses of those pages, so that a run of several passes can count
+    /// each once.
+    pub outside_urls: Vec<String>,
     /// Number of unique candidate URLs that passed the title/snippet pre-filter
     /// and were considered for fetching during the width sweep.
     pub considered_count: usize,
@@ -494,6 +506,8 @@ impl GatherResult {
             pdf_count: 0,
             youtube_count: 0,
             excluded_count: 0,
+            outside_window: 0,
+            outside_urls: Vec::new(),
             considered_count: 0,
             engines: Vec::new(),
         }
@@ -534,8 +548,6 @@ pub struct EngineSweepStat {
 pub enum ExclusionReason {
     /// Scholarly engine (e.g. OpenAlex) filtered out when papers are disabled.
     ScholarlyEngine,
-    /// PDF web source skipped because `--use-pdf` is off.
-    PdfDisabled,
     /// Pre-fetch title/snippet or post-fetch relevance below the threshold.
     LowRelevance,
     /// Extracted content shorter than the minimum usable length.
@@ -551,9 +563,8 @@ pub enum ExclusionReason {
 
 impl ExclusionReason {
     /// Every reason, in the column order used by the progress table.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::ScholarlyEngine,
-        Self::PdfDisabled,
         Self::LowRelevance,
         Self::ContentTooShort,
         Self::TooOld,
@@ -566,7 +577,6 @@ impl ExclusionReason {
     pub const fn short_label(self) -> &'static str {
         match self {
             Self::ScholarlyEngine => "papers",
-            Self::PdfDisabled => "pdf",
             Self::LowRelevance => "relev",
             Self::ContentTooShort => "short",
             Self::TooOld => "age",
@@ -599,11 +609,17 @@ pub enum FetchFailureKind {
     /// Content was retrieved but extraction failed (readability, empty PDF,
     /// missing transcript, or a body below the minimum length).
     Extraction,
+    /// The site's robots.txt or agents.txt does not allow the page, so it was
+    /// not requested. No failure to try again.
+    SiteRules,
+    /// The site's robots.txt or agents.txt could not be read, so no page of the
+    /// site is requested. No failure to try again either.
+    SiteRulesUnreadable,
 }
 
 impl FetchFailureKind {
     /// Every kind, in the column order used by the progress table.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Timeout,
         Self::Network,
         Self::SecurityBlocked,
@@ -611,6 +627,8 @@ impl FetchFailureKind {
         Self::AuthWall,
         Self::JsShell,
         Self::Extraction,
+        Self::SiteRules,
+        Self::SiteRulesUnreadable,
     ];
 
     /// Short fixed-width column label for the progress table header.
@@ -624,6 +642,8 @@ impl FetchFailureKind {
             Self::AuthWall => "wall",
             Self::JsShell => "js",
             Self::Extraction => "extr",
+            Self::SiteRules => "rule",
+            Self::SiteRulesUnreadable => "norule",
         }
     }
 }
@@ -951,12 +971,19 @@ pub trait WebSearchTool: Send + Sync {
     }
 }
 
-/// Fetch one page body, capped at [`MAX_SOURCE_BODY_BYTES`], and count its
-/// bytes toward the run's total (R-51).
-async fn fetch_counted(fetch: &dyn WebFetchTool, url: &str) -> anyhow::Result<WebFetchedPage> {
-    let page = fetch.fetch_with_limit(url, MAX_SOURCE_BODY_BYTES).await?;
-    crate::run_counters::record_fetch(page.body.len());
-    Ok(page)
+/// One page that a run wants to read.
+#[derive(Debug, Clone)]
+pub struct PageRequest<'a> {
+    /// The page's address.
+    pub url: &'a str,
+    /// The most bytes of the body to return.
+    pub max_bytes: usize,
+    /// The user named the page with `--from-url`, so `Content-Usage: ai-use=n`
+    /// does not close it. Every other rule of the site does.
+    pub user_named: bool,
+    /// The page's place among those fetched at once: given back while the page
+    /// waits for its site's `Crawl-delay`.
+    pub slot: FetchSlot,
 }
 
 /// Trait abstracting the existing `webfetch` tool.
@@ -976,6 +1003,32 @@ pub trait WebFetchTool: Send + Sync {
     /// (Milestone B-002).
     async fn fetch_with_limit(&self, url: &str, max_bytes: usize)
     -> anyhow::Result<WebFetchedPage>;
+
+    /// Fetch a page for a run, keeping to the rules of its site.
+    ///
+    /// The gatherer reads every page through this method. An implementation that
+    /// requests pages from the web must check robots.txt and agents.txt before
+    /// each request, and give a [`FetchFailure`] of the kind
+    /// [`FetchFailureKind::SiteRules`] for a page they close, or
+    /// [`FetchFailureKind::SiteRulesUnreadable`] when it cannot read them. The default
+    /// implementation, for tools that hold their pages themselves, only calls
+    /// [`Self::fetch_with_limit`].
+    async fn fetch_page(&self, request: PageRequest<'_>) -> anyhow::Result<WebFetchedPage> {
+        self.fetch_with_limit(request.url, request.max_bytes).await
+    }
+
+    /// A run starts: forget what [`Self::run_notes`] has of the last one.
+    fn start_run(&self) {}
+
+    /// The run is over, was cancelled or failed: end what was started for it,
+    /// such as a browser. It may block for a moment.
+    fn end_run(&self) {}
+
+    /// What a reader of the report must know of how the run's pages were read,
+    /// one or two sentences each.
+    fn run_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Errors emitted by [`WebGatherer`].
@@ -1032,7 +1085,7 @@ pub enum GatherEvent {
         /// (FR-015).
         oa_recovery: Option<Box<crate::open_access::RecoveredOpenAccess>>,
         /// Classified content type of the captured page (`"page"`, `"pdf"`,
-        /// or `"youtube"`) so the UI can aggregate captures by file type
+        /// `"youtube"`, `"text"`, `"word"` or `"slides"`) so the UI can aggregate captures by file type
         /// without re-classifying the URL.
         media_type: String,
     },
@@ -1043,7 +1096,7 @@ pub enum GatherEvent {
     },
     /// A single page fetch failed after the search produced a candidate URL.
     /// Reserved for genuine network/transport errors and timeouts; policy
-    /// exclusions (low relevance, too-short body, disabled PDFs) are
+    /// exclusions (low relevance, too-short body) are
     /// reported as [`GatherEvent::SourceExcluded`] instead so the UI can
     /// distinguish "the network failed" from "the page was filtered out".
     FetchFailed {
@@ -1052,9 +1105,19 @@ pub enum GatherEvent {
         /// Error message from the fetch tool.
         error: String,
     },
+    /// A page was not requested because of the rules of its site. This is no
+    /// failure, and nothing else was tried to get the page.
+    PageRefused {
+        /// The page's address.
+        url: String,
+        /// Whether the rules say no or could not be read.
+        kind: RefusalKind,
+        /// The rule file, and what it is about it.
+        reason: String,
+    },
     /// A candidate was deliberately excluded by a gather policy rather than
     /// failing on the network: pre-fetch relevance filter, post-fetch
-    /// relevance filter, minimum-content threshold, or PDF sources disabled.
+    /// relevance filter, or minimum-content threshold.
     /// Surfaced separately so fetch-failure counters stay meaningful.
     SourceExcluded {
         /// URL of the excluded candidate.
@@ -1214,11 +1277,6 @@ pub struct WebGatherer {
     /// filtered out during gathering so only general web search results are
     /// captured. Defaults to `false`.
     disable_scholarly: bool,
-    /// When `true`, PDF documents returned by web search or supplied via
-    /// `--from-url` are captured as web sources. Defaults to `false`; most
-    /// PDFs require additional extraction time and are often paywalled or
-    /// large, so they are skipped unless explicitly enabled.
-    allow_pdf_web_sources: bool,
     /// Maximum number of retry attempts for a failed sub-query search
     /// (Milestone H-002). Retries use exponential backoff with a base delay of
     /// `Self::search_retry_base_delay_ms`. Defaults to
@@ -1274,6 +1332,17 @@ pub struct WebGatherer {
     /// memoised by normalized query text so identical sub-queries across
     /// parallel researchers issue only one provider call.
     query_cache: Option<Arc<SharedQueryCache>>,
+    /// Optional shared page memo: a page it holds is not fetched again.
+    page_memo: Option<Arc<PageMemo>>,
+    /// The pages read without a memo, for a site that refuses a second read.
+    /// Shared by all clones.
+    read_pages: Arc<PageMemo>,
+    /// The pages of `--from-url`, by [`crate::source::canonical_url`].
+    named_pages: Arc<HashSet<String>>,
+    /// The pages that sites did not allow. Shared by all clones.
+    refused_pages: RefusedPages,
+    /// The notes of the run that this one resumes. Shared by all clones.
+    resumed_notes: Arc<Mutex<Vec<String>>>,
     /// Optional run-scoped per-provider search-request counter. When
     /// configured, each logical search call is recorded and an end-of-pass
     /// [`GatherEvent::ProviderCallsSummary`] is emitted.
@@ -1289,11 +1358,7 @@ pub struct WebGatherer {
     /// publication date is within the span. An undated page is rejected too,
     /// because the caller asked for recent material only. `None` (the
     /// default) does not filter on publication age.
-    max_age: Option<crate::source_age::AgeSpan>,
-    /// The instant `max_age` is measured from. Fixed once per gather pass (see
-    /// [`WebGatherer::with_max_age`]) so the date hint appended to every
-    /// decomposed query and the post-fetch rejection test share one cut-off.
-    age_reference: DateTime<Utc>,
+    age_window: Option<crate::source_age::AgeWindow>,
     /// `--site` / `--exclude-site` / `--prefer-sites`: the run's site filter.
     /// The default (empty) filter admits every hit.
     domain_filter: crate::domain_filter::DomainFilter,
@@ -1307,9 +1372,8 @@ impl std::fmt::Debug for WebGatherer {
             .field("fetch_timeout_ms", &self.fetch_timeout.as_millis())
             .field("keep_low_relevance", &self.keep_low_relevance)
             .field("disable_scholarly", &self.disable_scholarly)
-            .field("max_age", &self.max_age)
+            .field("age_window", &self.age_window)
             .field("domain_filter", &self.domain_filter)
-            .field("allow_pdf_web_sources", &self.allow_pdf_web_sources)
             .field("search_max_retries", &self.search_max_retries)
             .field("has_gather_log", &self.gather_log.is_some())
             .field("has_vault", &self.vault.is_some())
@@ -1336,7 +1400,6 @@ impl WebGatherer {
             fetch_timeout: DEFAULT_FETCH_TIMEOUT,
             keep_low_relevance: false,
             disable_scholarly: false,
-            allow_pdf_web_sources: false,
             search_max_retries: DEFAULT_SEARCH_MAX_RETRIES,
             search_retry_base_delay_ms: DEFAULT_SEARCH_RETRY_BASE_DELAY_MS,
             gather_log: None,
@@ -1351,10 +1414,14 @@ impl WebGatherer {
             page_summary_timeout: PAGE_SUMMARY_TIMEOUT,
             search_budget: None,
             query_cache: None,
+            page_memo: None,
+            named_pages: Arc::default(),
+            refused_pages: RefusedPages::default(),
+            resumed_notes: Arc::default(),
+            read_pages: Arc::default(),
             provider_stats: None,
             volume_cap: None,
-            max_age: None,
-            age_reference: Utc::now(),
+            age_window: None,
             domain_filter: crate::domain_filter::DomainFilter::default(),
         }
     }
@@ -1455,6 +1522,23 @@ impl WebGatherer {
     pub fn with_gather_log(mut self, log: GatherLog) -> Self {
         self.gather_log = Some(Arc::new(Mutex::new(log)));
         self
+    }
+
+    /// Append the event `event` to the run's log, when there is one. A failure is
+    /// a warning, as for a page.
+    pub(crate) fn log_event(&self, event: &str, payload: &serde_json::Value) {
+        let Some(log) = &self.gather_log else {
+            return;
+        };
+        let record = serde_json::json!({
+            "timestamp": Utc::now().to_rfc3339(),
+            "event": event,
+            "payload": payload,
+        });
+        let log = log.lock().unwrap_or_else(|p| p.into_inner());
+        if let Err(e) = log.log_event(&record) {
+            tracing::warn!(error = %e, event, "research: run log write failed");
+        }
     }
 
     /// Append one per-URL outcome record to the gather log, when configured.
@@ -1578,15 +1662,31 @@ impl WebGatherer {
     /// at all is rejected too. `None` (the default) does not filter on
     /// publication age.
     ///
-    /// The window is measured from the instant this method is called, and that
-    /// instant is kept for the whole gather pass: the same cut-off also dates
-    /// the hint appended to every decomposed search query (see
+    /// The window is measured from the instant this method is called. A
+    /// session, which makes several gatherers for one run, passes its one
+    /// window to [`Self::with_age_window`] instead.
+    #[must_use]
+    pub fn with_max_age(self, span: Option<crate::source_age::AgeSpan>) -> Self {
+        self.with_age_window(span.map(|span| crate::source_age::AgeWindow {
+            span,
+            now: Utc::now(),
+        }))
+    }
+
+    /// Filter on publication age as [`Self::with_max_age`] does, counting the
+    /// span back from `window.now`. The same cut-off dates the hint appended
+    /// to every decomposed search query (see
     /// [`crate::search_query_age_hint`]).
     #[must_use]
-    pub fn with_max_age(mut self, span: Option<crate::source_age::AgeSpan>) -> Self {
-        self.max_age = span;
-        self.age_reference = Utc::now();
+    pub fn with_age_window(mut self, window: Option<crate::source_age::AgeWindow>) -> Self {
+        self.age_window = window;
         self
+    }
+
+    /// The `--age` window this gatherer filters on, if any.
+    #[must_use]
+    pub const fn age_window(&self) -> Option<crate::source_age::AgeWindow> {
+        self.age_window
     }
 
     /// Apply a site filter to every search hit (`--site`, `--exclude-site`,
@@ -1600,20 +1700,6 @@ impl WebGatherer {
     #[must_use]
     pub fn with_domain_filter(mut self, filter: crate::domain_filter::DomainFilter) -> Self {
         self.domain_filter = filter;
-        self
-    }
-
-    /// Allow PDF documents from the web to be captured as sources.
-    ///
-    /// When `false` (the default), any search hit whose URL or declared
-    /// `Content-Type` indicates a PDF is rejected before the expensive fetch
-    /// and extraction pass, and any `--from-url` seed that resolves to a PDF
-    /// is reported as a fetch failure. When `true`, PDFs are treated like
-    /// normal pages and are fetched/extracted by the underlying `webfetch`
-    /// tool.
-    #[must_use]
-    pub fn with_allow_pdf_web_sources(mut self, allow: bool) -> Self {
-        self.allow_pdf_web_sources = allow;
         self
     }
 
@@ -1669,6 +1755,14 @@ impl WebGatherer {
         self
     }
 
+    /// Attach a shared page memo, so that a page found by several passes of a
+    /// run is fetched once.
+    #[must_use]
+    pub fn with_page_memo(mut self, memo: Arc<PageMemo>) -> Self {
+        self.page_memo = Some(memo);
+        self
+    }
+
     /// Attach a run-scoped per-provider search-request counter. Each logical
     /// search call is recorded and an end-of-pass
     /// [`GatherEvent::ProviderCallsSummary`] is emitted.
@@ -1697,6 +1791,132 @@ impl WebGatherer {
         self.provider_stats.clone()
     }
 
+    /// Name the pages of `--from-url`: `Content-Usage: ai-use=n` does not close
+    /// them, however the run comes to read them.
+    #[must_use]
+    pub fn with_named_pages(mut self, urls: &[String]) -> Self {
+        let urls = urls.iter().map(|url| crate::source::canonical_url(url));
+        self.named_pages = Arc::new(urls.collect());
+        self
+    }
+
+    /// Start a run with this gatherer and its clones: forget the pages that the
+    /// last one read or was refused.
+    pub(crate) fn start_run(&self) {
+        self.refused_pages.reset(Vec::new());
+        self.read_pages.clear();
+        lock_unpoisoned(&self.resumed_notes).clear();
+        self.fetch.start_run();
+    }
+
+    /// End what the fetch tool started for the run.
+    pub(crate) fn end_run(&self) {
+        self.fetch.end_run();
+    }
+
+    /// Add the notes of a run that this one resumes.
+    pub(crate) fn resume_notes(&self, notes: Vec<String>) {
+        *lock_unpoisoned(&self.resumed_notes) = notes;
+    }
+
+    /// Sentences on how the run's pages were read, for its notes, each once.
+    #[must_use]
+    pub fn run_notes(&self) -> Vec<String> {
+        let mut notes = lock_unpoisoned(&self.resumed_notes).clone();
+        for note in self.fetch.run_notes() {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        notes
+    }
+
+    /// The pages that this gatherer and its clones did not read because their
+    /// sites do not allow it.
+    #[must_use]
+    pub fn refused_pages(&self) -> RefusedPages {
+        self.refused_pages.clone()
+    }
+
+    fn is_named(&self, url: &str) -> bool {
+        self.named_pages
+            .contains(&crate::source::canonical_url(url))
+    }
+
+    /// Fetch one page body, capped at [`MAX_SOURCE_BODY_BYTES`], and count its
+    /// bytes toward the run's total (R-51). A page that the memo holds is not
+    /// fetched or counted again.
+    ///
+    /// The page has a place of `slot` when this returns. The time limit of one
+    /// fetch does not count what the page waits for.
+    async fn fetch_counted(&self, url: &str, slot: &FetchSlot) -> anyhow::Result<WebFetchedPage> {
+        let started = AtomicBool::new(false);
+        let fetched = async {
+            started.store(true, Ordering::Relaxed);
+            slot.enter().await;
+            let request = PageRequest {
+                url,
+                max_bytes: MAX_SOURCE_BODY_BYTES,
+                user_named: self.is_named(url),
+                slot: slot.clone(),
+            };
+            let page = slot.bounded(self.fetch_timeout, self.fetch.fetch_page(request));
+            let page = page.await.map_err(|OutOfTime| {
+                FetchFailure::new(
+                    FetchFailureKind::Timeout,
+                    format!("fetch timed out after {}s", self.fetch_timeout.as_secs()),
+                )
+            })??;
+            crate::run_counters::record_fetch(page.body.len());
+            Ok(page)
+        };
+        let Some(memo) = self.page_memo.as_deref() else {
+            let page = fetched.await;
+            return match page {
+                Ok(page) => {
+                    self.read_pages.keep(url, &page);
+                    self.refused_pages.remove(url);
+                    Ok(page)
+                }
+                // A site with a long `Crawl-delay` lets one page be read. Met
+                // again, that page was read and is not a refused one.
+                Err(error) if RefusalKind::of(&error).is_some() => {
+                    self.read_pages.get(url).ok_or(error)
+                }
+                Err(error) => Err(error),
+            };
+        };
+        let mut page = std::pin::pin!(memo.get_or_fetch(url, fetched));
+        let page = match futures::poll!(page.as_mut()) {
+            std::task::Poll::Ready(page) => page,
+            std::task::Poll::Pending => {
+                // Another caller fetches this page, and may need the place for it.
+                if !started.load(Ordering::Relaxed) {
+                    slot.leave();
+                }
+                page.await
+            }
+        };
+        slot.enter().await;
+        page
+    }
+
+    /// Note that `error` closed the page at `url`, when it was its site that did.
+    ///
+    /// # Returns
+    /// Why, for a page that its site does not allow; `None` for any other error.
+    fn note_refused(&self, url: &str, error: &anyhow::Error) -> Option<(RefusalKind, String)> {
+        let kind = RefusalKind::of(error)?;
+        let reason = error.to_string();
+        self.refused_pages.add(RefusedPage {
+            url: url.to_string(),
+            kind,
+            reason: reason.clone(),
+            named: self.is_named(url),
+        });
+        Some((kind, reason))
+    }
+
     /// Fetch a single URL and return it as a [`Source::Web`] plus the raw
     /// [`WebFetchedPage`].
     ///
@@ -1709,20 +1929,26 @@ impl WebGatherer {
     ///
     /// # Errors
     ///
-    /// Returns the underlying fetch error when the page cannot be retrieved.
+    /// Returns the underlying fetch error when the page cannot be retrieved. For
+    /// a page that the rules of its site close, that is a [`FetchFailure`] of the
+    /// kind [`FetchFailureKind::SiteRules`] or
+    /// [`FetchFailureKind::SiteRulesUnreadable`].
     pub async fn fetch_url_as_source(&self, url: &str) -> anyhow::Result<(Source, WebFetchedPage)> {
-        if !self.allow_pdf_web_sources && classify_web_source(url, None) == WebSourceKind::Pdf {
-            return Err(anyhow::anyhow!(
-                "PDF web source excluded; use --use-pdf to enable"
-            ));
-        }
-        let page =
-            tokio::time::timeout(self.fetch_timeout, fetch_counted(self.fetch.as_ref(), url))
-                .await
-                .map_err(|_| {
-                    anyhow::anyhow!("fetch timed out after {}s", self.fetch_timeout.as_secs())
-                })?
-                .map_err(|e| anyhow::anyhow!("failed to fetch seed URL {url}: {e}"))?;
+        self.fetch_url_in(url, &FetchSlot::alone()).await
+    }
+
+    /// [`Self::fetch_url_as_source`] for one of several pages that share the
+    /// places of `slot`.
+    pub(crate) async fn fetch_url_in(
+        &self,
+        url: &str,
+        slot: &FetchSlot,
+    ) -> anyhow::Result<(Source, WebFetchedPage)> {
+        let page = match self.fetch_counted(url, slot).await {
+            Ok(page) => page,
+            Err(e) if self.note_refused(url, &e).is_some() => return Err(e),
+            Err(e) => return Err(anyhow::anyhow!("failed to fetch seed URL {url}: {e}")),
+        };
         let body = fence_source_body(&page.body);
         let title = clean_web_source_title(&page.title, url);
         let media_type = classify_web_source(url, page.content_type.as_deref())
@@ -1856,18 +2082,16 @@ impl WebGatherer {
         // `--age` needs each source's publication date, which the vault does
         // not keep: nothing in it can be shown to satisfy the window, so the
         // run searches instead.
-        if self.max_age.is_some() {
+        if self.age_window.is_some() {
             return Ok(None);
         }
         // A source captured long ago may be out of date; only recent captures
         // stand in for a fresh search (R-17). An earlier run may have allowed
-        // what this one excludes, so this run's PDF and scholarly filters
-        // apply before the hits are counted.
+        // what this one excludes, so this run's scholarly filter applies
+        // before the hits are counted.
         let cutoff = Utc::now() - chrono::Duration::days(VAULT_FRESHNESS_DAYS);
         hits.retain(|hit| {
             hit.fetch_timestamp >= cutoff
-                && (self.allow_pdf_web_sources
-                    || classify_web_source(&hit.url, None) != WebSourceKind::Pdf)
                 && !(self.disable_scholarly
                     && is_sole_engine_class(&hit.search_engine, EngineClass::Academic))
         });
@@ -1913,12 +2137,11 @@ impl WebGatherer {
             };
             let relevance = format!("Vaulted - reused from {}", hit.run_tag);
             let body_preview = body_preview_of(&body);
-            let kind = classify_web_source(&hit.url, None);
-            match kind {
-                WebSourceKind::Pdf => pdf_count += 1,
-                WebSourceKind::YouTube => youtube_count += 1,
-                WebSourceKind::Page => {}
-            }
+            // As it was classified when it was read: the address alone does not
+            // tell what a file is.
+            let media_type = hit.media_type;
+            pdf_count += usize::from(media_type == WebSourceKind::Pdf.as_str());
+            youtube_count += usize::from(media_type == WebSourceKind::YouTube.as_str());
             let source = Source::Web {
                 url: hit.url.clone(),
                 title: hit.title,
@@ -1931,7 +2154,7 @@ impl WebGatherer {
                 search_engine: hit.search_engine,
                 content_type: None,
                 page_type: None,
-                media_type: kind.as_str().to_string(),
+                media_type,
                 language: None,
                 author: None,
                 oa_recovery: None,
@@ -1973,6 +2196,8 @@ impl WebGatherer {
             pdf_count,
             youtube_count,
             excluded_count: 0,
+            outside_window: 0,
+            outside_urls: Vec::new(),
             considered_count,
             engines,
         }))
@@ -2194,9 +2419,7 @@ impl WebGatherer {
                     exclude: Arc::clone(&exclude_engines),
                     // `--age`: the exact window start, as an ISO date, handed to
                     // the search tool as a structured bound. `None` without a span.
-                    published_after: self
-                        .max_age
-                        .map(|span| span.oldest_allowed_date(self.age_reference)),
+                    published_after: self.age_window.map(|window| window.cutoff_date()),
                     per_query_allowance,
                     max_retries,
                     base_delay_ms,
@@ -2346,13 +2569,12 @@ impl WebGatherer {
         // original search-ranking order afterwards so `web-NN.md` supporting
         // file names track hit position rather than completion timing.
         //
-        // Concurrency bound: only `fetch_concurrency` fetch futures are polled
-        // at any moment; `buffer_unordered` does not start a new fetch until
-        // an in-flight one resolves. The fetch loop is deadline-bounded: see
-        // the drain below.
-        let fetch_concurrency = self.fetch_concurrency.max(1);
-        let fetch_tool = self.fetch.clone();
-        let fetch_timeout = self.fetch_timeout;
+        // Concurrency bound: every candidate is polled, and each needs one of
+        // `fetch_concurrency` places from the start of its fetch to the end of
+        // its capture. A page that waits for its site's `Crawl-delay` gives its
+        // place back meanwhile. The fetch loop is deadline-bounded: see the drain
+        // below.
+        let places = FetchSlots::new(self.fetch_concurrency);
         // Renumber retained hits densely so the supporting-file names have no
         // gaps, while preserving the original search-ranking order.
         // Collect the set of contributing engines before consuming hits_by_url.
@@ -2371,8 +2593,8 @@ impl WebGatherer {
         // each page and `fetch_concurrency` bounds parallelism, so a separate
         // fetch cap would only discard candidates the search already paid for
         // (observed: 42 retained / 35 capped / 7 captured on a 7-query
-        // sweep). Capped (competitive) runs scale the per-query allowance by
-        // the sub-query count so the cap bounds per-query volume, not the
+        // sweep). Capped runs (competitive, shallow reports and follow-up
+        // passes) scale the per-query allowance by the sub-query count so the cap bounds per-query volume, not the
         // whole sweep. `fetch_budget` is resolved once alongside the search
         // allowance above.
         let candidate_total = hits_by_url.len();
@@ -2393,25 +2615,16 @@ impl WebGatherer {
                 .take(fetch_budget)
                 .enumerate()
                 .map(|(index, (query, hit))| {
-                    let fetch_tool = fetch_tool.clone();
+                    let slot = places.slot();
                     let tally_cell = &tally_cell;
                     let prepared_cell = &prepared_cell;
                     async move {
-                        let candidate =
-                            fetch_candidate(fetch_tool.clone(), fetch_timeout, index, query, hit)
-                                .await;
-                        self.settle_candidate(
-                            candidate,
-                            observer,
-                            prepared_cell,
-                            tally_cell,
-                            &fetch_tool,
-                            fetch_timeout,
-                        )
-                        .await
+                        let candidate = self.fetch_candidate(index, query, hit, &slot).await;
+                        self.settle_candidate(candidate, observer, prepared_cell, tally_cell, &slot)
+                            .await
                     }
                 });
-        let mut stream = futures::stream::iter(fetch_futures).buffer_unordered(fetch_concurrency);
+        let mut stream = futures::stream::iter(fetch_futures).buffer_unordered(candidate_total);
         // The phase deadline is a hard limit on the fetch stage too: each wait
         // is bounded by it, so once it passes no further fetch is started and
         // dropping the stream drops the fetches still in flight. The pages
@@ -2451,6 +2664,89 @@ impl WebGatherer {
         ))
     }
 
+    /// Report a page that was not fetched to the observer: as refused when its
+    /// site does not allow it, and as failed otherwise.
+    ///
+    /// # Returns
+    /// Whether the site does not allow it.
+    fn report_failed_fetch(
+        &self,
+        url: &str,
+        error: &anyhow::Error,
+        observer: Option<&dyn GatherObserver>,
+    ) -> bool {
+        let refused = self.note_refused(url, error);
+        let is_refused = refused.is_some();
+        if let Some(obs) = observer {
+            let url = url.to_string();
+            obs.on_event(match refused {
+                Some((kind, reason)) => GatherEvent::PageRefused { url, kind, reason },
+                None => GatherEvent::FetchFailed {
+                    url,
+                    error: error.to_string(),
+                },
+            });
+        }
+        is_refused
+    }
+
+    /// Fetch one candidate (or synthesize its page from the hit for scholarly and
+    /// encyclopedia hits), and detect the page language alongside the other
+    /// in-flight fetches. The candidate has its place in `slot` when this returns.
+    async fn fetch_candidate(
+        &self,
+        index: usize,
+        query: Arc<str>,
+        hit: WebSearchHit,
+        slot: &FetchSlot,
+    ) -> FetchedCandidate {
+        // Scholarly and encyclopedia hits are captured as
+        // self-contained sources from the snippet - the underlying
+        // page is either a paywalled redirect (DOI/landing page)
+        // or a large article whose readability extraction is
+        // unreliable, so a URL fetch would drop or degrade the
+        // result. Synthesize a page directly from the hit instead.
+        let special_page_type: Option<&str> = if is_scholarly_hit(&hit) {
+            Some("scholarly")
+        } else if is_encyclopedia_hit(&hit) {
+            Some("encyclopedia")
+        } else {
+            None
+        };
+        let result = if let Some(page_type) = special_page_type {
+            slot.enter().await;
+            Ok(synthesize_hit_page(&hit, page_type))
+        } else {
+            self.fetch_counted(&hit.url, slot).await
+        };
+        // Best-effort language detection is CPU-bound lingua work:
+        // compute it here, concurrent with the other in-flight
+        // fetches, instead of serially in the dispatch loop where
+        // it stalls the whole event stream behind every page.
+        let language_fallback = match &result {
+            Ok(page) => {
+                // PERF-077: clone the body `Arc`, not the page
+                // bytes, so language detection adds no page-sized
+                // allocation and the page keeps its own copy.
+                let body = page.body.clone();
+                tokio::task::spawn_blocking(move || {
+                    detectable_body(&body).and_then(detect_language_best_effort)
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            Err(_) => None,
+        };
+        FetchedCandidate {
+            index,
+            query,
+            hit,
+            result,
+            language_fallback,
+        }
+    }
+
     /// Turn one fetched candidate into its gather entry: capture the page
     /// (relevance, open-access recovery, summary, vault store) or record why
     /// it failed. Runs inside the candidate's own fan-out future.
@@ -2460,7 +2756,7 @@ impl WebGatherer {
     /// * `observer` - receives the capture or failure event.
     /// * `prepared_queries` - per-query relevance cache shared by the sweep.
     /// * `tally` - the sweep's counters.
-    /// * `fetch_tool` / `fetch_timeout` - used by open-access recovery.
+    /// * `slot` - the candidate's place, for open-access recovery.
     ///
     /// # Returns
     /// The candidate's index and its source, when one was captured.
@@ -2471,8 +2767,7 @@ impl WebGatherer {
         observer: Option<&dyn GatherObserver>,
         prepared_queries: &std::sync::Mutex<std::collections::HashMap<Arc<str>, PreparedQuery>>,
         tally: &std::sync::Mutex<SweepTally>,
-        fetch_tool: &Arc<dyn WebFetchTool>,
-        fetch_timeout: Duration,
+        slot: &FetchSlot,
     ) -> (usize, Option<Source>) {
         let FetchedCandidate {
             index,
@@ -2482,7 +2777,7 @@ impl WebGatherer {
             language_fallback,
         } = candidate;
         match result {
-            Ok(Ok(page)) => {
+            Ok(page) => {
                 let source = self
                     .capture_page(
                         index,
@@ -2493,24 +2788,19 @@ impl WebGatherer {
                         observer,
                         prepared_queries,
                         tally,
-                        fetch_tool,
-                        fetch_timeout,
+                        slot,
                     )
                     .await;
                 (index, source)
             }
-            Ok(Err(e)) => {
-                if let Some(obs) = observer {
-                    obs.on_event(GatherEvent::FetchFailed {
-                        url: hit.url.clone(),
-                        error: e.to_string(),
-                    });
-                }
+            Err(e) => {
+                let refused = self.report_failed_fetch(&hit.url, &e, observer);
                 tracing::warn!(
                     query = %query,
                     url = %hit.url,
                     error = %e,
-                    "research: webfetch failed; skipping"
+                    refused,
+                    "research: page not fetched; skipping"
                 );
                 lock_unpoisoned(tally).fetch_failed(&hit.search_engine, classify_fetch_failure(&e));
                 self.log_rejected(
@@ -2520,31 +2810,6 @@ impl WebGatherer {
                     &hit.search_tool,
                     &hit.search_engine,
                     &e.to_string(),
-                    None,
-                );
-                (index, None)
-            }
-            Err(_) => {
-                let error = format!("fetch timed out after {}s", fetch_timeout.as_secs());
-                if let Some(obs) = observer {
-                    obs.on_event(GatherEvent::FetchFailed {
-                        url: hit.url.clone(),
-                        error: error.clone(),
-                    });
-                }
-                tracing::warn!(
-                    query = %query,
-                    url = %hit.url,
-                    "research: webfetch timed out; skipping"
-                );
-                lock_unpoisoned(tally).fetch_failed(&hit.search_engine, FetchFailureKind::Timeout);
-                self.log_rejected(
-                    &hit.url,
-                    &query,
-                    &hit.title,
-                    &hit.search_tool,
-                    &hit.search_engine,
-                    &error,
                     None,
                 );
                 (index, None)
@@ -2579,6 +2844,7 @@ impl WebGatherer {
             excluded_by_reason,
             failed_by_kind,
             held: _,
+            outside_urls,
         } = tally;
         // Restore search-ranking order so `web-NN.md` numbers track hit
         // position rather than fetch-completion timing.
@@ -2595,7 +2861,10 @@ impl WebGatherer {
                     match classify_web_source(url, content_type.as_deref()) {
                         WebSourceKind::Pdf => pdf_count += 1,
                         WebSourceKind::YouTube => youtube_count += 1,
-                        WebSourceKind::Page => {}
+                        WebSourceKind::Page
+                        | WebSourceKind::Text
+                        | WebSourceKind::Word
+                        | WebSourceKind::Slides => {}
                     }
                 }
                 src
@@ -2634,6 +2903,10 @@ impl WebGatherer {
         let cancelled_count =
             considered_count.saturating_sub(sources.len() + excluded_count + capped_count);
         let per_engine_stats: Vec<EngineSweepStat> = per_engine.into_values().collect();
+        let outside_window = excluded_by_reason
+            .get(&ExclusionReason::TooOld)
+            .copied()
+            .unwrap_or(0);
         if let Some(log) = &self.gather_log
             && let Err(e) =
                 log.lock()
@@ -2682,6 +2955,8 @@ impl WebGatherer {
             pdf_count,
             youtube_count,
             excluded_count,
+            outside_window,
+            outside_urls,
             considered_count,
             engines,
         }
@@ -2816,10 +3091,10 @@ impl WebGatherer {
         // wholesale, yielding an empty report. The rewrite happens *before* the
         // `QueriesDecomposed` event so the progress panel and `RESEARCH.md`
         // report the queries that are actually sent to the search backend.
-        let queries: Vec<String> = match self.max_age {
-            Some(span) => queries
+        let queries: Vec<String> = match self.age_window {
+            Some(window) => queries
                 .iter()
-                .map(|q| crate::search_query_age_hint(q, span, self.age_reference))
+                .map(|q| crate::search_query_age_hint(q, window.span, window.now))
                 .collect(),
             None => queries,
         };
@@ -2854,8 +3129,8 @@ impl WebGatherer {
     }
 
     /// Screen one deduplicated search hit before any fetch: count it as
-    /// considered, then drop scholarly hits (without `--papers`), PDF hits
-    /// (without `--use-pdf`) and low-relevance hits. Scholarly and
+    /// considered, then drop scholarly hits (without `--papers`) and
+    /// low-relevance hits. Scholarly and
     /// encyclopedia hits bypass the lexical pre-filter.
     ///
     /// Returns the hit, labelled with its matched query, when it is kept.
@@ -2930,33 +3205,6 @@ impl WebGatherer {
                 reason,
                 None,
             );
-            return None;
-        }
-        // Filter out PDF web sources unless explicitly enabled.
-        if !self.allow_pdf_web_sources && classify_web_source(&hit.url, None) == WebSourceKind::Pdf
-        {
-            tally.exclude(&hit.search_engine, ExclusionReason::PdfDisabled);
-            let reason = "PDF web source excluded; use --use-pdf to enable";
-            tracing::info!(
-                query = %query,
-                url = %hit.url,
-                "research: skipping PDF web source (use --use-pdf to enable)"
-            );
-            self.log_rejected(
-                &hit.url,
-                &query,
-                &hit.title,
-                &hit.search_tool,
-                &hit.search_engine,
-                reason,
-                None,
-            );
-            if let Some(obs) = observer {
-                obs.on_event(GatherEvent::SourceExcluded {
-                    url: hit.url.clone(),
-                    reason: reason.to_string(),
-                });
-            }
             return None;
         }
         // Scholarly hits (e.g. OpenAlex) are already ranked by
@@ -3094,6 +3342,9 @@ impl WebGatherer {
             pdf_count: 0,
             youtube_count: 0,
             excluded_count,
+            // No hits, so no page was read.
+            outside_window: 0,
+            outside_urls: Vec::new(),
             considered_count,
             engines: Vec::new(),
         }
@@ -3113,20 +3364,21 @@ impl WebGatherer {
         observer: Option<&dyn GatherObserver>,
         prepared_queries: &std::sync::Mutex<std::collections::HashMap<Arc<str>, PreparedQuery>>,
         tally: &std::sync::Mutex<SweepTally>,
-        fetch_tool: &Arc<dyn WebFetchTool>,
-        fetch_timeout: Duration,
+        slot: &FetchSlot,
     ) -> Option<Source> {
         let scholarly = page.page_type.as_deref() == Some("scholarly");
         let encyclopedia = page.page_type.as_deref() == Some("encyclopedia");
         let mut title = clean_web_source_title(&page.title, &hit.title);
         let body_path = web_body_path(index);
         let body = fence_source_body(&page.body);
-        // Classify the media type once per page; three render
+        // Classify the media type once per page read; three render
         // sites below (SourceCaptured event, vault store, final
         // Source::Web) previously re-classified independently.
-        let media_type = classify_web_source(&page.url, page.content_type.as_deref())
-            .as_str()
-            .to_string();
+        let media_type_of = |page: &WebFetchedPage| {
+            let kind = classify_web_source(&page.url, page.content_type.as_deref());
+            kind.as_str().to_string()
+        };
+        let mut media_type = media_type_of(&page);
         // Use the fetcher's language when available; otherwise run
         // an aggressive best-guess detector on the body so that
         // stored `Source::Web.language` is rarely `None`.
@@ -3182,12 +3434,13 @@ impl WebGatherer {
         // abstract, not a full page.
         let mut page = page;
         let oa_recovery = self
-            .recover_open_access_copy(&mut page, scholarly, fetch_tool, fetch_timeout)
+            .recover_open_access_copy(&mut page, scholarly, slot, observer)
             .await;
         if oa_recovery.is_some() {
             // Recompute the source title from the recovered page
             // so the References Index reflects the OA copy.
             title = clean_web_source_title(&page.title, &hit.title);
+            media_type = media_type_of(&page);
         }
 
         // `--age`: drop pages published outside the requested span.
@@ -3195,10 +3448,14 @@ impl WebGatherer {
         // been fetched, so this runs post-fetch. An undated page is
         // rejected as well: the caller asked for recent sources, and
         // an undated page cannot be shown to satisfy that.
-        if let Some(span) = self.max_age
-            && let Some(reason) = span.rejection_reason(page.published_at, self.age_reference)
+        if let Some(window) = self.age_window
+            && let Some(reason) = window.span.rejection_reason(page.published_at, window.now)
         {
-            lock_unpoisoned(tally).exclude(&hit.search_engine, ExclusionReason::TooOld);
+            {
+                let mut tally = lock_unpoisoned(tally);
+                tally.exclude(&hit.search_engine, ExclusionReason::TooOld);
+                tally.outside_urls.push(page.url.clone());
+            }
             tracing::info!(
                 query = %query,
                 url = %page.url,
@@ -3219,7 +3476,7 @@ impl WebGatherer {
                 &hit.search_engine,
                 &reason,
                 Some(&serde_json::json!({
-                    "max_age": span.to_string(),
+                    "max_age": window.span.to_string(),
                     "published_at": page
                         .published_at
                         .map(|dt| dt.to_rfc3339()),
@@ -3362,8 +3619,8 @@ impl WebGatherer {
         &self,
         page: &mut WebFetchedPage,
         scholarly: bool,
-        fetch_tool: &Arc<dyn WebFetchTool>,
-        fetch_timeout: Duration,
+        slot: &FetchSlot,
+        observer: Option<&dyn GatherObserver>,
     ) -> Option<Box<RecoveredOpenAccess>> {
         let mut oa_recovery: Option<Box<RecoveredOpenAccess>> = None;
         if self.open_access_recovery {
@@ -3396,13 +3653,8 @@ impl WebGatherer {
                             source = %recovered_source,
                             "research: recovering open-access full text"
                         );
-                        let recovered_result = tokio::time::timeout(
-                            fetch_timeout,
-                            fetch_counted(fetch_tool.as_ref(), &recovered_url),
-                        )
-                        .await;
-                        match recovered_result {
-                            Ok(Ok(recovered_page)) => {
+                        match self.fetch_counted(&recovered_url, slot).await {
+                            Ok(recovered_page) => {
                                 page.body = recovered_page.body;
                                 page.title = recovered_page.title;
                                 page.content_type = recovered_page.content_type.clone();
@@ -3411,19 +3663,17 @@ impl WebGatherer {
                                 page.author = recovered_page.author.clone();
                                 oa_recovery = Some(Box::new(recovered));
                             }
-                            Ok(Err(e)) => {
+                            Err(e) => {
+                                // The page itself was read, so only a refusal of the
+                                // copy is reported.
+                                if RefusalKind::of(&e).is_some() {
+                                    self.report_failed_fetch(&recovered_url, &e, observer);
+                                }
                                 tracing::warn!(
                                     url = %page.url,
                                     recovered_url = %recovered_url,
                                     error = %e,
                                     "research: failed to fetch recovered OA copy; keeping original"
-                                );
-                            }
-                            Err(_) => {
-                                tracing::warn!(
-                                    url = %page.url,
-                                    recovered_url = %recovered_url,
-                                    "research: recovered OA fetch timed out; keeping original"
                                 );
                             }
                         }
@@ -3616,6 +3866,8 @@ struct SweepTally {
     // drops an enrichment in flight, the page is kept from here instead of
     // being lost after its capture was already reported.
     held: Vec<(usize, Source)>,
+    // The pages left out by `--age`.
+    outside_urls: Vec<String>,
 }
 
 impl SweepTally {
@@ -3757,7 +4009,7 @@ struct FetchedCandidate {
     index: usize,
     query: Arc<str>,
     hit: WebSearchHit,
-    result: Result<Result<WebFetchedPage, anyhow::Error>, tokio::time::error::Elapsed>,
+    result: anyhow::Result<WebFetchedPage>,
     language_fallback: Option<String>,
 }
 
@@ -3767,63 +4019,6 @@ fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Fetch one candidate (or synthesize its page from the hit for scholarly and
-/// encyclopedia hits), bounded by `fetch_timeout`, and detect the page
-/// language alongside the other in-flight fetches.
-async fn fetch_candidate(
-    fetch_tool: Arc<dyn WebFetchTool>,
-    fetch_timeout: Duration,
-    index: usize,
-    query: Arc<str>,
-    hit: WebSearchHit,
-) -> FetchedCandidate {
-    // Scholarly and encyclopedia hits are captured as
-    // self-contained sources from the snippet - the underlying
-    // page is either a paywalled redirect (DOI/landing page)
-    // or a large article whose readability extraction is
-    // unreliable, so a URL fetch would drop or degrade the
-    // result. Synthesize a page directly from the hit instead.
-    let special_page_type: Option<&str> = if is_scholarly_hit(&hit) {
-        Some("scholarly")
-    } else if is_encyclopedia_hit(&hit) {
-        Some("encyclopedia")
-    } else {
-        None
-    };
-    let result: Result<Result<WebFetchedPage, anyhow::Error>, tokio::time::error::Elapsed> =
-        if let Some(page_type) = special_page_type {
-            Ok(Ok(synthesize_hit_page(&hit, page_type)))
-        } else {
-            tokio::time::timeout(fetch_timeout, fetch_counted(fetch_tool.as_ref(), &hit.url)).await
-        };
-    // Best-effort language detection is CPU-bound lingua work:
-    // compute it here, concurrent with the other in-flight
-    // fetches, instead of serially in the dispatch loop where
-    // it stalls the whole event stream behind every page.
-    let language_fallback = match &result {
-        Ok(Ok(page)) => {
-            // PERF-077: clone the body `Arc`, not the page
-            // bytes, so language detection adds no page-sized
-            // allocation and the page keeps its own copy.
-            let body = page.body.clone();
-            tokio::task::spawn_blocking(move || {
-                detectable_body(&body).and_then(detect_language_best_effort)
-            })
-            .await
-            .ok()
-            .flatten()
-        }
-        _ => None,
-    };
-    FetchedCandidate {
-        index,
-        query,
-        hit,
-        result,
-        language_fallback,
-    }
 }
 
 /// Outcome of a single sub-query search call, including retry state

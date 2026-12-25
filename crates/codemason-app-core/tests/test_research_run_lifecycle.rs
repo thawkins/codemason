@@ -417,6 +417,21 @@ async fn test_refusal_does_not_touch_another_sessions_run() {
     );
 }
 
+/// The run that holds an item can be a scheduled one, which is in no session.
+#[tokio::test]
+async fn test_a_refusal_does_not_place_the_other_run_in_this_session() {
+    let mut app = app_with_session();
+    let root = app.cwd_path.join("research");
+    let held = codemason_research::run_claim::ItemRunClaim::try_claim(&root, "scheduled-one");
+    let _held = held.expect("claim");
+    app.execute_slash_command("/research update scheduled-one")
+        .await;
+    let ours = app.research_progress.last().expect("the refusal's card");
+    let notes = ours.notes.join("\n");
+    assert!(notes.contains("already in progress"), "{notes}");
+    assert!(!notes.contains("in this session"), "{notes}");
+}
+
 /// R-20: `/research cancel` stops the named live run through its handle, and
 /// says so when no run of that name is in progress.
 #[tokio::test]
@@ -676,4 +691,116 @@ async fn test_research_progress_held_update_is_flushed() {
     let message = progress_message(&app);
     assert!(message.contains("2 fetched"), "{message}");
     assert!(!item_tracker(&app).refresh_pending);
+}
+
+/// The first run notice that reports `name` failed.
+async fn failure_notice(
+    rx: &mut tokio::sync::broadcast::Receiver<Event>,
+    name: &str,
+) -> Option<String> {
+    let marker = format!("{name} failed:");
+    for _ in 0..100 {
+        if let Ok(Ok(Event::AgentNotice { message, .. })) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await
+            && message.contains(&marker)
+        {
+            return Some(message);
+        }
+    }
+    None
+}
+
+/// A comparison without a model must not run as a report, and `continue` on
+/// such an item points to `update`.
+#[tokio::test]
+async fn test_compare_create_needs_a_model_and_continue_points_to_update() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_with_session();
+    app.cwd_path = dir.path().to_path_buf();
+    app.session.agent_info.model = None;
+    let mut rx = app.event_bus.subscribe();
+
+    app.execute_slash_command("/research create suvs small SUVs --type compare")
+        .await;
+    let notice = failure_notice(&mut rx, "suvs").await.expect("run fails");
+    assert!(notice.contains("needs a model"), "{notice}");
+    assert!(!dir.path().join("research").join("suvs").exists());
+
+    let manager = codemason_research::ResearchManager::new(dir.path().join("research"));
+    manager.create("cars", "t", "t").await.expect("create");
+    let report = std::fs::read_dir(dir.path().join("research").join("cars"))
+        .expect("item dir")
+        .map(|e| e.expect("entry").path())
+        .find(|p| {
+            let name = p.file_name().expect("file name").to_string_lossy();
+            name.starts_with("RESEARCH-") && name.ends_with(".md")
+        })
+        .expect("report");
+    let text = std::fs::read_to_string(&report).expect("read");
+    std::fs::write(&report, text.replacen("---\n", "---\ntype: compare\n", 1)).expect("write");
+
+    app.execute_slash_command("/research continue cars").await;
+    let notice = failure_notice(&mut rx, "cars").await.expect("run fails");
+    assert!(notice.contains("/research update cars"), "{notice}");
+}
+
+/// `--type track` is settled from the item on disk, and the other types are not
+/// taken.
+#[tokio::test]
+async fn test_update_with_type_track_turns_only_a_finished_report() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_with_session();
+    app.cwd_path = dir.path().to_path_buf();
+    app.session.agent_info.model = None;
+    let mut rx = app.event_bus.subscribe();
+    let root = dir.path().join("research");
+    let manager = codemason_research::ResearchManager::new(&root);
+    let item_of = |kind: &str, status: &str| {
+        format!(
+            "---\nname: cars\ntitle: \"Cars\"\ntopic: \"New cars\"\n{kind}status: {status}\n\
+             created: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n\
+             invocation: \"/research create cars cars --tier full\"\n---\n\n# Cars\n"
+        )
+    };
+    manager
+        .create("cars", "Cars", "New cars")
+        .await
+        .expect("create");
+    for entry in std::fs::read_dir(root.join("cars")).expect("item dir") {
+        let path = entry.expect("entry").path();
+        if path.is_file() {
+            std::fs::remove_file(path).expect("remove");
+        }
+    }
+    let report = root.join("cars").join("RESEARCH-2026-12-01.md");
+
+    for (kind, status, line, expected) in [
+        ("", "draft", "--type track", "is not finished"),
+        (
+            "type: compare\n",
+            "complete",
+            "--type track",
+            "only a report",
+        ),
+        // It is taken on as a tracker, which needs a model.
+        (
+            "",
+            "complete",
+            "--type track --property price",
+            "needs a model",
+        ),
+    ] {
+        let text = item_of(kind, status);
+        std::fs::write(&report, &text).expect("write");
+        app.execute_slash_command(&format!("/research update cars {line}"))
+            .await;
+        let notice = failure_notice(&mut rx, "cars").await.expect("run fails");
+        assert!(notice.contains(expected), "{line}: {notice}");
+        assert_eq!(std::fs::read_to_string(&report).expect("read"), text);
+    }
+
+    let before = app.research_progress.len();
+    app.execute_slash_command("/research update cars --type compare")
+        .await;
+    assert_eq!(app.research_progress.len(), before, "no run was started");
 }

@@ -114,7 +114,8 @@ fn parse_update_cluster_export_import() {
     assert_eq!(
         ResearchCliCommand::parse("update thing"),
         ResearchCliCommand::Update {
-            name: "thing".to_string()
+            name: "thing".to_string(),
+            track: None
         }
     );
     assert_eq!(

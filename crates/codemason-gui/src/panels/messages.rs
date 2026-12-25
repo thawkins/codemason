@@ -91,6 +91,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::{Message, Role as MessageRole};
 use codemason_app_core::activity::{ActivityGroup, group_activity};
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::app::{
     PendingQuestion, PlanDecision, QuestionRequest, SettledPlan, SettledQuestion, SettledSpec,
     SpecImplState,
@@ -195,6 +196,10 @@ struct ResearchCardClick {
     topic: String,
     /// The command that started the run, which Retry replays.
     invocation: Option<String>,
+    /// The file that the finished run names as its result, in the run's folder.
+    open: Option<std::path::PathBuf>,
+    /// The run's folder.
+    folder: Option<std::path::PathBuf>,
     /// The button pressed.
     action: research_widget::CardAction,
 }
@@ -1166,6 +1171,7 @@ impl MessagesView {
                         app.session.session_id.as_deref().unwrap_or_default(),
                         &app.cwd_path,
                         &app.research_progress,
+                        &app.research_reviews,
                     );
                     if to_bottom {
                         // Scroll to the end of the content; once there, the
@@ -1964,6 +1970,7 @@ impl MessagesView {
         session: &str,
         root: &Path,
         research: &[ResearchProgress],
+        reviews: &[PendingReview],
     ) {
         let width = ui.available_width().max(1.0);
         if self.offsets_dirty {
@@ -2012,6 +2019,7 @@ impl MessagesView {
                 session,
                 root,
                 research,
+                reviews,
             };
             draw_message(&mut child, entry, style, &mut self.markdown, &mut actions);
             for action in actions {
@@ -2083,6 +2091,8 @@ struct BlockStyle<'a> {
     /// drawn as its card from the live tracker rather than re-parsed from the
     /// log the message holds (see [`crate::panels::research_widget`]).
     research: &'a [ResearchProgress],
+    /// The lists that wait to be checked, which the cards of their runs offer.
+    reviews: &'a [PendingReview],
 }
 
 /// Draw one message: its frame for the role, then its blocks. A pending
@@ -2168,6 +2178,7 @@ fn draw_blocks(
         session,
         root,
         research,
+        reviews,
     } = style;
     ui.spacing_mut().item_spacing.y = space::XS;
     let mut drawn = 0;
@@ -2329,13 +2340,21 @@ fn draw_blocks(
                     &progress.name == name && progress.session_id.as_deref() == Some(style.session)
                 }) {
                     Some(progress) => {
+                        let review = reviews.iter().find(|review| {
+                            &review.name == name && review.session_id == progress.session_id
+                        });
                         if let Some(action) =
-                            research_widget::run_ui(ui, palette, progress, markdown, root)
+                            research_widget::run_ui(ui, palette, progress, review, markdown, root)
                         {
+                            // The run's own, whatever the project is by now.
+                            let folder = progress.research_root.as_ref();
+                            let folder = folder.map(|root| root.join(name));
                             actions.push(BlockAction::Research(ResearchCardClick {
                                 name: name.clone(),
                                 topic: progress.topic.clone(),
                                 invocation: progress.invocation.clone(),
+                                open: folder.as_deref().and_then(|f| result_file(progress, f)),
+                                folder,
                                 action,
                             }));
                         }
@@ -2363,24 +2382,71 @@ fn draw_blocks(
     }
 }
 
+/// The file that a finished run names as its result, or else the newest report,
+/// in the item's `folder`.
+fn result_file(
+    progress: &codemason_app_core::research_progress::ResearchProgress,
+    folder: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let named = progress
+        .recipe
+        .as_ref()
+        .and_then(|recipe| recipe.open.as_ref());
+    match named {
+        Some(file) => Some(folder.join(file)),
+        None => codemason_app_core::app::research_menu::report_path(folder),
+    }
+}
+
+/// Whether `action` starts something in the window's project. There the name of a
+/// run of another project is a different item or none, so its card refuses these.
+const fn acts_in_project(action: &research_widget::CardAction) -> bool {
+    use research_widget::CardAction;
+    match action {
+        CardAction::BuildDeck | CardAction::Retry | CardAction::Continue | CardAction::Schedule => {
+            true
+        }
+        CardAction::Stop
+        | CardAction::ReviewList
+        | CardAction::OpenReport
+        | CardAction::OpenComparison
+        | CardAction::OpenNewsletter
+        | CardAction::OpenFolder
+        | CardAction::CopyError(_) => false,
+    }
+}
+
 /// Carry out a button pressed on a research run's card (R-20, R-31).
 ///
 /// Every action goes through app-core's own entry points - the ones the
 /// Research menu and the typed commands use - so a card button and its typed
 /// command do the same thing.
 fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardClick) {
+    use crate::dialogs::research_view_tabs::ViewerTab;
     use research_widget::CardAction;
     let ResearchCardClick {
         name,
         topic,
         invocation,
+        open,
+        folder,
         action,
     } = click;
+    let here = app.cwd_path.join("research").join(&name);
+    if acts_in_project(&action)
+        && (folder.as_ref()).is_some_and(|folder| app.research_refuse_elsewhere(&name, folder))
+    {
+        return;
+    }
     match action {
         CardAction::Stop => {
             app.request_research_cancel(&name);
         }
-        CardAction::OpenReport => app.research_open_from_menu(&name),
+        CardAction::ReviewList => crate::dialogs::research_review::open(ctx, &name),
+        CardAction::OpenReport => open_result(ctx, app, &name, open, ViewerTab::Report),
+        CardAction::OpenComparison => open_result(ctx, app, &name, open, ViewerTab::Comparison),
+        CardAction::OpenNewsletter => open_result(ctx, app, &name, open, ViewerTab::Updates),
+        CardAction::Schedule => crate::dialogs::research_list::open_schedule(ctx, app, &name),
         CardAction::BuildDeck => {
             app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
         }
@@ -2391,7 +2457,7 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         }
         CardAction::Continue => app.research_continue_from_menu(&name, None),
         CardAction::OpenFolder => {
-            let folder = app.cwd_path.join("research").join(&name);
+            let folder = folder.unwrap_or(here);
             ctx.open_url(egui::OpenUrl::new_tab(format!(
                 "file://{}",
                 folder.display()
@@ -2399,6 +2465,22 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
         }
         CardAction::CopyError(reason) => ctx.copy_text(reason),
     }
+}
+
+/// Open the result of a run in the viewer, on `tab`: the file at `path`, or the
+/// newest report of item `name`.
+fn open_result(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+    path: Option<std::path::PathBuf>,
+    tab: crate::dialogs::research_view_tabs::ViewerTab,
+) {
+    match &path {
+        Some(path) => app.research_open_deck_from_menu(name, path),
+        None => app.research_open_from_menu(name),
+    }
+    crate::dialogs::research_view::open_on(ctx, app, name, path, tab);
 }
 
 /// Whether `block` is thinking, which `ThinkingDisplay::Hidden` leaves out:

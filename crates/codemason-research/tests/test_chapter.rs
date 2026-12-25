@@ -46,3 +46,17 @@ fn chapter_plan_collects_titles_and_queries() {
     assert_eq!(plan.titles().len(), 2);
     assert_eq!(plan.queries_by_chapter().len(), 2);
 }
+
+#[test]
+fn a_point_inside_a_name_splits_no_segment() {
+    let plan = partition_topic("GOV.UK heat pump grants; version 2.5 rules. Costs", 3);
+    let titles: Vec<&str> = plan.chapters.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Chapter 1: GOV.UK heat pump grants",
+            "Chapter 2: version 2.5 rules",
+            "Chapter 3: Costs"
+        ]
+    );
+}

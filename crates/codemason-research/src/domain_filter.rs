@@ -232,7 +232,8 @@ fn strip_www(host: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
-fn host_matches(host: &str, site: &str) -> bool {
+/// Whether `host` is `site` or a name under it, in whole labels.
+pub(crate) fn host_matches(host: &str, site: &str) -> bool {
     host == site
         || host
             .strip_suffix(site)

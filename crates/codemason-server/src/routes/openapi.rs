@@ -92,12 +92,20 @@ const QUERY_PARAMS: &[(&str, &str, &[QueryParam])] = &[
     (
         "GET",
         "/research/{name}/export",
-        &[QueryParam {
-            name: "format",
-            schema_type: "string",
-            ts_type: "string",
-            description: "`pdf` (default), `docx`, `html`, `bib` or `ris`.",
-        }],
+        &[
+            QueryParam {
+                name: "format",
+                schema_type: "string",
+                ts_type: "string",
+                description: "`pdf` (default), `docx`, `html`, `bib` or `ris`.",
+            },
+            QueryParam {
+                name: "update",
+                schema_type: "boolean",
+                ts_type: "boolean",
+                description: "Export a tracker's newest newsletter instead of the report.",
+            },
+        ],
     ),
     (
         "GET",
@@ -479,11 +487,11 @@ pub const ROUTES: &[Operation] = &[
     Operation {
         path: "/research/{name}",
         method: "PUT",
-        summary: "Update a research item",
+        summary: "Update a research item, or turn a report into a tracker",
         tag: "research",
         auth: true,
-        body_schema: Some("ResearchCreateRequest"),
-        body_optional: false,
+        body_schema: Some("ResearchUpdateRequest"),
+        body_optional: true,
         response_schema: Some("Research"),
         sse: false,
     },
@@ -1183,13 +1191,44 @@ fn schemas() -> Value {
         },
         "ResearchCreateRequest": {
             "type": "object",
-            "description": "Research creation/update payload; optional fields omitted.",
+            "description": "Research creation payload; the fields for a report only are omitted.",
+            "properties": {
+                "name": { "type": "string" },
+                "topic": { "type": "string" },
+                "type": { "type": "string", "enum": ["report", "compare", "track"], "default": "report" },
+                "alternatives": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "For `compare`: the options. Without any they are found."
+                },
+                "properties": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "For `compare` and `track`: what to compare or record."
+                },
+                "depth": { "type": "string", "enum": ["shallow", "standard", "deep"] },
+                "max_age": { "type": "string", "description": "Such as `30d`, `6m` or `2y`." }
+            },
+            "required": ["name", "topic"],
             "additionalProperties": true
+        },
+        "ResearchUpdateRequest": {
+            "type": "object",
+            "description": "Optional: `track` turns a finished report into a tracker. The item's own type is a plain update, and without `type` other fields are ignored.",
+            "properties": {
+                "type": { "type": "string", "enum": ["report", "compare", "track"] },
+                "properties": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What the new tracker records. Needs `type`; refused for an item that is a tracker already."
+                }
+            }
         },
         "Research": {
             "type": "object",
             "properties": {
                 "name": { "type": "string" },
+                "type": { "type": "string", "enum": ["report", "compare", "track"] },
                 "status": { "type": "string" }
             }
         },

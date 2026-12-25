@@ -3942,12 +3942,24 @@ pub struct App {
     /// The research viewer's Table tab state (gap G7), boxed for the same
     /// reason as `research_ask`.
     pub research_extract: Box<crate::app::research_extract::ResearchExtractState>,
+    /// What the research viewer's Comparison and Updates tabs show. Boxed for the
+    /// same reason as `research_ask`.
+    pub research_documents: Box<crate::app::research_documents::ResearchDocuments>,
+    /// Whether the file that was last asked to open in the research viewer is still
+    /// to come or has come: `false` once it could not be opened. Each request has a
+    /// flag of its own, so that what was asked for with one is dropped with it.
+    pub research_opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The plan a `--review-plan` run is waiting on, as the plan dialog
     /// edits it (gap G5). Boxed to keep `App` futures under clippy's
     /// large-future limit.
     pub research_plan: Option<Box<crate::app::research_plan::PendingPlan>>,
     /// The decision channels of the runs waiting for plan review.
     pub research_plan_gates: crate::app::research_plan::PlanGates,
+    /// The comparisons and trackers waiting for the user to check their list,
+    /// oldest first, those of every open session.
+    pub research_reviews: Vec<crate::app::research_review::PendingReview>,
+    /// Where the waiting runs of [`Self::research_reviews`] take their answer.
+    pub(crate) research_review_desk: std::sync::Arc<crate::app::research_review::ReviewDesk>,
     /// Snapshot of the status value recorded in [`App::status_set_at`].
     ///
     /// The expiry only fires when the current status still matches this
@@ -4591,22 +4603,27 @@ pub struct App {
     pub output_view: Option<OutputViewState>,
     /// Active `/research open` markdown viewer overlay state.
     pub research_view: Option<ResearchViewState>,
-    /// The Research menu's List dialog: the rows its last scan read, `None`
-    /// while a scan is running (and before one has been asked for).
+    /// The Research menu's List dialog: the rows its last scan read and the
+    /// `research/` folder they are from, `None` while a scan is running and while
+    /// the dialog is closed.
     ///
     /// [`App::open_research_list`] clears this and reads the project's items on
     /// the blocking pool, so the frame that opens the dialog does not wait for
     /// the whole collection to be opened; [`App::poll_research_list`] puts the
     /// rows back, and the dialog draws them.
-    pub research_list_rows: Option<Vec<crate::app::research_menu::ResearchRow>>,
+    pub research_list_rows: Option<crate::app::research_menu::ResearchListScan>,
     /// Where [`App::open_research_list`]'s scan deposits the rows it read, for
     /// [`App::poll_research_list`] to apply.
     pub research_list_scan:
         Arc<std::sync::Mutex<Option<crate::app::research_menu::ResearchListScan>>>,
-    /// How many of this project's runs were live at the last housekeeping
-    /// pass: when the count drops, a run has finished and the List's rows are
-    /// read again so its row shows the status it wrote to disk.
-    pub research_list_live: usize,
+    /// The items of this project's runs that were live at the last housekeeping
+    /// pass, those without a card included: when one is gone, a run has finished
+    /// and the List's rows are read again so its row shows the status it wrote to
+    /// disk.
+    pub research_list_live: std::collections::BTreeSet<String>,
+    /// This project's items that something in the process held at the last
+    /// housekeeping pass, for [`App::research_claimed`].
+    pub research_list_claimed: Vec<String>,
     /// Active benchmark task ID.
     pub active_bench_task_id: Option<String>,
     /// Human-readable summary for the active benchmark task.
@@ -4846,6 +4863,18 @@ pub struct ResearchViewFind {
 }
 
 impl ResearchViewState {
+    /// The `research` folder that has the open item, which can be the one of
+    /// another project than the window's.
+    ///
+    /// # Returns
+    ///
+    /// `None` when the open document is not in the folder of its item.
+    #[must_use]
+    pub fn research_root(&self) -> Option<&std::path::Path> {
+        let named = self.base_dir.file_name()? == self.name.as_str();
+        self.base_dir.parent().filter(|_| named)
+    }
+
     /// Scroll the view by `delta` lines. Positive deltas move toward older
     /// content (increase offset), negative deltas move toward newer content.
     pub fn scroll_by(&mut self, delta: i16) {

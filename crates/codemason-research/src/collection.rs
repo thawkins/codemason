@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::ResearchName;
+use crate::recipe::ResearchKind;
 use crate::run_request::ResearchRunRequest;
 
 /// The folder under the research root that holds the collections.
@@ -206,8 +207,17 @@ pub fn is_url(source: &str) -> bool {
 /// # Arguments
 ///
 /// * `collection` - the run's collection.
-/// * `req` - the request; its explicit settings win over the defaults.
+/// * `req` - the request; its explicit settings win over the defaults. Its
+///   `recipe` must already be set: a comparison or tracker takes only the depth.
 pub fn apply_to_request(collection: &Collection, req: &mut ResearchRunRequest) {
+    req.collection = Some(collection.name.clone());
+    match req.recipe.kind {
+        ResearchKind::Report => {}
+        ResearchKind::Compare | ResearchKind::Track => {
+            apply_search_settings(collection, req);
+            return;
+        }
+    }
     let instructions = collection.instructions.trim();
     if !instructions.is_empty() {
         req.brief = Some(match req.brief.as_deref().map(str::trim) {
@@ -239,7 +249,34 @@ pub fn apply_to_request(collection: &Collection, req: &mut ResearchRunRequest) {
             slot.clone_from(default);
         }
     }
-    req.collection = Some(collection.name.clone());
+}
+
+/// The part of `collection` a comparison or tracker takes: the depth. What
+/// only a report takes is noted in the request, not applied.
+fn apply_search_settings(collection: &Collection, req: &mut ResearchRunRequest) {
+    let defaults = &collection.defaults;
+    if req.depth.is_none() {
+        req.depth.clone_from(&defaults.depth);
+    }
+    let pinned = || {
+        collection
+            .pinned_sources
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+    };
+    req.ignored_settings = [
+        ("--brief", !collection.instructions.trim().is_empty()),
+        ("--from-url", pinned().any(is_url)),
+        ("--from-file", pinned().any(|s| !is_url(s))),
+        ("--tier", defaults.tier.is_some()),
+        ("--mode", defaults.mode.is_some()),
+        ("--format", defaults.format.is_some()),
+    ]
+    .into_iter()
+    .filter(|(_, present)| *present)
+    .map(|(flag, _)| flag.to_string())
+    .collect();
 }
 
 /// Point a replayed run (an update) at the item's *current* collection.

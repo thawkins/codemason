@@ -27,6 +27,10 @@ fn doc_with_template(template_body: Option<&str>) -> ResearchDocument {
          **Implication:** templates augment, they do not replace."
         .to_string();
     ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: codemason_research::SupportInputs::default(),
         item,
         summary: "Template-merge summary.".to_string(),
         findings: vec![finding],

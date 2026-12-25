@@ -153,3 +153,14 @@ fn criterion_cell_maps_offsets_after_dotted_capital_i() {
     let cell = criterion_cell(&prepared, "pricing");
     assert_eq!(cell, "Pricing ok.");
 }
+
+#[test]
+fn a_point_inside_a_name_does_not_cut_a_cell() {
+    let entities = vec![entity("Acme")];
+    let criteria = vec!["pricing".to_string()];
+    let summary = "It is old. The GOV.UK list has pricing from 7.5 pounds. It is new.";
+    let profiles = vec![CompetitiveProfile::new(&entities[0], summary)];
+    let body = build_comparison_table_body(&entities, &criteria, &profiles);
+    let cell = "| The GOV.UK list has pricing from 7.5 pounds. |";
+    assert!(body.contains(cell), "{body}");
+}

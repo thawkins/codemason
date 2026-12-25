@@ -58,7 +58,7 @@ impl KeywordVerifier {
     /// Filters out common stop words and tokens shorter than 4 characters
     /// so the overlap check is a better proxy for genuine source support
     /// (FUNC-ANL-07).
-    fn words(text: &str) -> Vec<String> {
+    pub(crate) fn words(text: &str) -> Vec<String> {
         let mut words: Vec<String> = text
             .to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
@@ -77,7 +77,7 @@ impl KeywordVerifier {
     /// Tokenization is hoisted to the caller ([`KeywordVerifier::verify`])
     /// so each source body and finding is split once per verification pass
     /// instead of once per (finding x citation) pair.
-    fn supported_by(finding_words: &[String], source_words: &HashSet<String>) -> bool {
+    pub(crate) fn supported_by(finding_words: &[String], source_words: &HashSet<String>) -> bool {
         let overlap = finding_words
             .iter()
             .filter(|w| source_words.contains(*w))

@@ -209,6 +209,43 @@ const VENDOR_DOCS_DOMAINS: &[&str] = &[
 /// Domain prefixes that indicate a documentation site (FR-030).
 const DOCS_SITE_PREFIXES: &[&str] = &["docs.", "developer.", "developers.", "documentation."];
 
+/// Marks in the HTML of pages that ask whether the reader is a person. The first
+/// ones are in the markup of such pages only, not of pages that load the same
+/// service for something else.
+const BOT_CHECK_SIGNALS: &[&str] = &[
+    "_cf_chl_opt",
+    "cf-challenge",
+    "captcha-delivery.com",
+    "_incapsula_resource",
+    "px-captcha",
+    "awswafcaptcha",
+    "awswafintegration",
+    "<title>just a moment...",
+    "checking your browser",
+    "checking if the site connection is secure",
+    "verify you are human",
+    "verify you are a human",
+    "verifying you are human",
+    "are you a robot",
+    "unusual traffic from your",
+];
+
+/// Whether a page asks if the reader is a person, in place of its content.
+///
+/// # Arguments
+/// * `html` - the page's HTML.
+/// * `extracted_text_length` - the length of its text. An article can be about
+///   such checks.
+#[must_use]
+pub fn is_bot_check(html: &str, extracted_text_length: usize) -> bool {
+    let html = html.to_ascii_lowercase();
+    extracted_text_length < BOT_CHECK_MAX_TEXT_CHARS
+        && BOT_CHECK_SIGNALS.iter().any(|signal| html.contains(signal))
+}
+
+/// Maximum extracted text length for a bot check.
+const BOT_CHECK_MAX_TEXT_CHARS: usize = 1_000;
+
 // ---------------------------------------------------------------------------
 // Page-type detection (FR-029)
 // ---------------------------------------------------------------------------

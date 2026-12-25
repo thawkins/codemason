@@ -31,6 +31,26 @@ async fn create_then_list_returns_item() {
     assert_eq!(list[0].name, sample_name());
 }
 
+/// Items of the same time are listed by name, not in the order of the disk.
+#[tokio::test]
+async fn list_orders_items_of_the_same_time_by_name() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let names: Vec<String> = ('a'..='p').map(|letter| format!("item-{letter}")).collect();
+    for name in names.iter().rev() {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let time = "2025-02-14T09:00:00Z";
+        let report = format!(
+            "---\nname: {name}\ntitle: {name}\ntopic: {name}\nstatus: complete\n\
+             created: {time}\nmodified: {time}\n---\n\n# {name}\n"
+        );
+        std::fs::write(dir.join("RESEARCH-2025-02-14.md"), report).unwrap();
+    }
+    let list = ResearchManager::new(tmp.path()).list(true).await.unwrap();
+    let listed: Vec<&str> = list.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(listed, names);
+}
+
 #[tokio::test]
 async fn create_rejects_duplicate_with_fr016_error() {
     let tmp = target_temp::test_temp_dir().unwrap();
@@ -295,6 +315,10 @@ async fn g001_cache_contains_one_line_summary() {
         author: None,
     });
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: crate::SupportInputs::default(),
         item,
         summary: "Tokio is the dominant async runtime for Rust.".into(),
         findings: vec!["Finding A".into()],
@@ -679,6 +703,10 @@ async fn write_document_persists_body_and_supports_files() {
         author: None,
     });
     let doc = ResearchDocument {
+        refused_pages: Vec::new(),
+        web_notes: Vec::new(),
+        time_span: None,
+        support: crate::SupportInputs::default(),
         item,
         summary: "Found one good link".into(),
         findings: vec!["Finding A".into()],

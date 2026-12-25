@@ -62,16 +62,13 @@ pub async fn extract_transcript_from_watch_page(html: &str) -> Result<(String, S
     if !is_youtube_caption_url(&caption_url) {
         bail!("refusing YouTube caption URL that is not an https YouTube host: {caption_url}");
     }
-    let client =
-        http::shared_client().context("failed to build HTTP client for YouTube captions")?;
     // ANTIPAT 4.1: cap the caption body; a timedtext response is small.
     let captions_xml = http::read_body_capped(
-        client
-            .get(&caption_url)
-            .header("Accept-Language", "en-US,en")
-            .send()
-            .await
-            .with_context(|| format!("failed to fetch YouTube captions from {caption_url}"))?,
+        http::send_page(&caption_url, |request| {
+            request.header("Accept-Language", "en-US,en")
+        })
+        .await
+        .with_context(|| format!("failed to fetch YouTube captions from {caption_url}"))?,
         http::MAX_SMALL_BODY_BYTES,
     )
     .await

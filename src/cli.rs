@@ -184,13 +184,14 @@ pub enum ResearchCommands {
         from_files: Vec<String>,
         /// Research mode: tiered|supervisor|competitive (competitive implies
         /// --format comparison-table unless an explicit --format is supplied)
-        #[arg(long, value_name = "MODE")]
+        /// (see --type compare)
+        #[arg(long, value_name = "MODE", hide_short_help = true)]
         mode: Option<String>,
         /// Maximum parallel researcher agents in supervisor/competitive modes
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_concurrent_research_units: Option<usize>,
         /// Number of gathering iterations
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         iterations: Option<u32>,
         /// Research depth: shallow|standard|deep
         #[arg(long)]
@@ -200,7 +201,7 @@ pub enum ResearchCommands {
         tier: Option<String>,
         /// Chapters a dissertation-tier run partitions its topic into
         /// (default 5, max 12)
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         chapter_count: Option<usize>,
         /// Output format: report|executive-summary|comparison-table|source-bibliography|imrad|newsletter
         /// (defaulted to comparison-table when --mode competitive is set)
@@ -210,7 +211,7 @@ pub enum ResearchCommands {
         #[arg(long, hide_short_help = true)]
         sources_dir: Option<String>,
         /// Optional template name (FR-020)
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         template: Option<String>,
         /// Override the maximum number of candidate pages fetched in
         /// parallel during the web-gathering phase (default 10). The old
@@ -236,9 +237,8 @@ pub enum ResearchCommands {
         /// opts back in for academic topics.
         #[arg(long)]
         papers: bool,
-        /// Allow PDF documents from web search or --from-urls to be captured
-        /// as sources. By default PDF web sources are skipped.
-        #[arg(long, hide_short_help = true)]
+        /// Does nothing: PDFs are always read. Accepted for older commands.
+        #[arg(long, hide = true)]
         use_pdf: bool,
         /// Force open-access recovery on for this run. Overrides
         /// `research.open_access_recovery` in codemason.json.
@@ -327,8 +327,8 @@ pub enum ResearchCommands {
         /// Model for writing the final report.
         #[arg(long, value_name = "MODEL", hide_short_help = true)]
         final_report_model: Option<String>,
-        /// Maximum web sources kept for the whole run (0 = derived from
-        /// --depth).
+        /// Pages a search with --mode competitive, and pages for a follow-up
+        /// pass of other reports (0 = derived from --depth).
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_web_results: Option<usize>,
         /// Maximum local files kept as sources.
@@ -366,6 +366,18 @@ pub enum ResearchCommands {
         /// Favour the `--site` sites instead of keeping only them.
         #[arg(long, hide_short_help = true)]
         prefer_sites: bool,
+        /// Research type: report|compare|track (default report)
+        #[arg(long = "type", value_name = "TYPE")]
+        research_type: Option<String>,
+        /// An option to compare (repeatable; needs --type compare)
+        #[arg(long = "alternative", value_name = "NAME")]
+        alternatives: Vec<String>,
+        /// What to compare or watch (repeatable; needs --type compare or track)
+        #[arg(long = "property", value_name = "TEXT")]
+        properties: Vec<String>,
+        /// Do not pause to review the plan (--type compare or track)
+        #[arg(long)]
+        no_review: bool,
     },
     /// List research items
     List {
@@ -437,24 +449,39 @@ pub enum ResearchCommands {
         message: Vec<String>,
     },
     /// Replay the invocation recorded in a research item's frontmatter and
-    /// overwrite its RESEARCH.md (and associated files) with a fresh run
+    /// overwrite its RESEARCH.md (and associated files) with a fresh run.
+    /// `--type track` turns a finished report into a tracker
     Update {
         /// Research name
         name: String,
+        /// Turn a finished report into a tracker: only `track` can be given
+        #[arg(long = "type", value_name = "TYPE")]
+        research_type: Option<String>,
+        /// What to watch (repeatable; needs --type track)
+        #[arg(long = "property", value_name = "TEXT")]
+        properties: Vec<String>,
+        /// Do not pause to review what to watch (needs --type track)
+        #[arg(long)]
+        no_review: bool,
         /// Stream every session event as a `codemason-research: {json}` line on
         /// stdout, for a pipe. Without it, a readable line for each phase goes
         /// to stderr and stdout keeps only the run's summary.
         #[arg(long)]
         json: bool,
     },
-    /// Export the newest report of a research item to
-    /// `research/<name>/export/` as PDF, DOCX, HTML, BibTeX or RIS.
+    /// Export the newest report of a research item, or a tracker's newest
+    /// newsletter, to `research/<name>/export/` as PDF, DOCX, HTML, BibTeX or
+    /// RIS.
     Export {
         /// Research name
         name: String,
         /// Export format: pdf, docx, html, bib or ris.
         #[arg(long, value_name = "FORMAT", default_value = "pdf")]
         format: String,
+        /// Export the newest newsletter of a tracker (`--type track`) instead
+        /// of the report.
+        #[arg(long)]
+        update: bool,
     },
     /// Extract top 10 concepts from the web-source documents under a research
     /// item and write them to `CONCEPTS.md`.
@@ -777,6 +804,10 @@ fn research_cli_command(
             sites,
             exclude_sites,
             prefer_sites,
+            research_type,
+            alternatives,
+            properties,
+            no_review,
             json: _,
         } => {
             let topic = topic.join(" ");
@@ -851,6 +882,10 @@ fn research_cli_command(
                         .flat_map(|s| codemason_research::domain_filter::split_site_list(s)),
                     prefer_sites,
                 ),
+                research_type,
+                alternatives,
+                properties,
+                no_review,
             }
         }
         ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
@@ -873,16 +908,42 @@ fn research_cli_command(
                 Some(message.join(" "))
             },
         },
-        ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
+        ResearchCommands::Update {
+            name,
+            research_type,
+            properties,
+            no_review,
+            json: _,
+        } => {
+            let from = codemason_research::TrackFrom {
+                properties,
+                no_review,
+            };
+            match codemason_research::cli::track_from(research_type.as_deref(), from) {
+                Ok(track) => ResearchCliCommand::Update { name, track },
+                Err(message) => {
+                    cliprintln_err!("codemason-research: {message}");
+                    return Err(CliExit::usage().into());
+                }
+            }
+        }
         ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
-        ResearchCommands::Export { name, format } => {
+        ResearchCommands::Export {
+            name,
+            format,
+            update,
+        } => {
             let Some(format) = codemason_research::ExportFormat::parse(&format) else {
                 cliprintln_err!(
                     "codemason-research: invalid --format `{format}`: expected pdf, docx, html, bib or ris"
                 );
                 return Err(CliExit::usage().into());
             };
-            ResearchCliCommand::Export { name, format }
+            ResearchCliCommand::Export {
+                name,
+                format,
+                update,
+            }
         }
         ResearchCommands::Deck {
             name,
@@ -1033,6 +1094,8 @@ fn create_run_request(
     command: codemason_research::cli::ResearchCliCommand,
     invocation: Option<String>,
 ) -> Option<codemason_research::ResearchRunRequest> {
+    // A refused combination gives no request rather than a report run.
+    let recipe = command.recipe_options().ok()?;
     let codemason_research::cli::ResearchCliCommand::Create {
         name,
         topic,
@@ -1080,6 +1143,10 @@ fn create_run_request(
         max_concepts,
         max_findings,
         domain_filter,
+        research_type: _,
+        alternatives: _,
+        properties: _,
+        no_review: _,
     } = command
     else {
         return None;
@@ -1147,6 +1214,9 @@ fn create_run_request(
         domain_filter,
         // The verbatim command line, for frontmatter replay.
         invocation,
+        recipe,
+        ignored_settings: Vec::new(),
+        dropped_options: Vec::new(),
     };
     Some(req)
 }
@@ -1372,8 +1442,13 @@ pub async fn handle_research_command_with_model(
             manager.unarchive(&name).await?;
             cliprintln!("codemason-research: unarchived research/{name}");
         }
-        ResearchCliCommand::Export { name, format } => {
-            let path = codemason_research::export_item(&manager, &name, format).await?;
+        ResearchCliCommand::Export {
+            name,
+            format,
+            update,
+        } => {
+            let which = codemason_research::ExportWhich::newest(update);
+            let path = codemason_research::export_item(&manager, &name, format, which).await?;
             cliprintln!(
                 "codemason-research: exported research/{name} to {}",
                 path.display()
@@ -1421,6 +1496,10 @@ pub async fn handle_research_command_with_model(
                 return Err(CliExit::usage().into());
             }
             let invocation = Some(record_cli_invocation(argv));
+            if let Err(refusal) = command.recipe_options() {
+                cliprintln_err!("codemason-research: {refusal}");
+                return Err(CliExit::usage().into());
+            }
             let Some(req) = create_run_request(command, invocation) else {
                 return Err(CliExit::usage().into());
             };
@@ -1483,6 +1562,7 @@ pub async fn handle_research_command_with_model(
                     summary.push_str(&codemason_research::provider_calls_suffix(
                         &outcome.provider_tool_calls,
                     ));
+                    summary.push_str(&outcome.recipe_suffix());
                     cliprintln!("{summary}");
                 }
                 Err(codemason_research::ResearchError::NeedsClarification { question }) => {
@@ -1530,6 +1610,7 @@ pub async fn handle_research_command_with_model(
                             summary.push_str(&codemason_research::provider_calls_suffix(
                                 &outcome.provider_tool_calls,
                             ));
+                            summary.push_str(&outcome.recipe_suffix());
                             cliprintln!("{summary}");
                         }
                         Err(e) => {
@@ -1620,10 +1701,10 @@ pub async fn handle_research_command_with_model(
                 }
             }
         }
-        ResearchCliCommand::Update { name } => {
+        ResearchCliCommand::Update { name, track } => {
             // Replay the invocation recorded in the item's frontmatter and
             // overwrite RESEARCH.md (and the associated supporting files) with
-            // a fresh run.
+            // a fresh run, or turn a report into a tracker.
             let item = match manager.show(&name).await {
                 Ok(item) => item,
                 Err(e) => {
@@ -1631,30 +1712,19 @@ pub async fn handle_research_command_with_model(
                     return Err(CliExit::failure().into());
                 }
             };
-            let Some(recorded) = item.invocation.clone() else {
-                cliprintln_err!(
-                    "codemason-research: research/{name} has no invocation recorded in its \
-                     frontmatter; only runs created with an invocation-aware front-end \
-                     can be replayed"
-                );
-                return Err(CliExit::failure().into());
-            };
-            let mut req = match codemason_research::ResearchRunRequest::from_invocation(&recorded) {
+            let mut req = match codemason_research::ResearchRunRequest::for_update(
+                manager.root(),
+                &item,
+                track.as_ref(),
+            ) {
                 Ok(req) => req,
                 Err(e) => {
-                    cliprintln_err!("codemason-research: cannot replay research/{name}: {e}");
+                    cliprintln_err!("codemason-research: {e}");
                     return Err(CliExit::failure().into());
                 }
             };
-            // The item name comes from the frontmatter, which is authoritative.
-            req.name = name.clone();
-            req.title = Some(item.title.clone());
-            codemason_research::collection::apply_current(
-                manager.root(),
-                item.collection.as_deref(),
-                &mut req,
-            );
-            cliprintln_err!("codemason-research: updating research/{name} - replaying: {recorded}");
+            let command = req.invocation.as_deref().unwrap_or_default();
+            cliprintln_err!("codemason-research: updating research/{name} - replaying: {command}");
             let config_arc = Some(Arc::clone(&startup_config));
             let config = codemason_research::build_session_config(&req, config_arc.as_deref());
             let tool_registry = Arc::new(codemason_agent::tool::create_default_registry());
@@ -1685,10 +1755,11 @@ pub async fn handle_research_command_with_model(
             match result {
                 Ok(outcome) => {
                     cliprintln!(
-                        "codemason-research: updated research/{} ({} sources{})",
+                        "codemason-research: updated research/{} ({} sources{}){}",
                         outcome.research_name,
                         outcome.sources.len(),
-                        codemason_research::provider_calls_suffix(&outcome.provider_tool_calls)
+                        codemason_research::provider_calls_suffix(&outcome.provider_tool_calls),
+                        outcome.recipe_suffix()
                     );
                 }
                 Err(codemason_research::ResearchError::NeedsClarification { question }) => {
@@ -1715,12 +1786,13 @@ pub async fn handle_research_command_with_model(
                     match result {
                         Ok(outcome) => {
                             cliprintln!(
-                                "codemason-research: updated research/{} ({} sources{})",
+                                "codemason-research: updated research/{} ({} sources{}){}",
                                 outcome.research_name,
                                 outcome.sources.len(),
                                 codemason_research::provider_calls_suffix(
                                     &outcome.provider_tool_calls
-                                )
+                                ),
+                                outcome.recipe_suffix()
                             );
                         }
                         Err(e) => {

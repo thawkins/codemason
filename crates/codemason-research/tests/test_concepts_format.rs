@@ -199,3 +199,18 @@ async fn test_write_concepts_md_end_to_end_numbered_and_sourced() {
         "{content}"
     );
 }
+
+/// The title of a page is text, not Markdown.
+#[test]
+fn test_format_concepts_md_with_sources_escapes_page_titles() {
+    let raw = "# Concepts\n\n## 1. Search\n\n**Definition:** Finding things (web-01).\n";
+    let sources = [meta(
+        1,
+        "https://example.com/one",
+        "<img src=x> [a](b)",
+        "*J*",
+        "",
+    )];
+    let out = format_concepts_md_with_sources(raw, &sources);
+    assert!(out.contains(r"\<img src=x\> \[a\](b) [\*J\*]"), "{out}");
+}

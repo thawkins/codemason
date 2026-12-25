@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
+use crate::masterfetch::extractor::separate_blocks;
 use crate::masterfetch::http::DEFAULT_TIMEOUT_SECS;
 use crate::masterfetch::security::validate_url;
 
@@ -27,7 +28,7 @@ const USER_AGENT: &str = "codemason/0.1 (https://github.com/thawkins/codemason)"
 /// main content to plain text.
 fn extract_article_text(html: &str, url: &str) -> Option<(String, String)> {
     let parsed_url = url::Url::parse(url).ok()?;
-    let mut input = std::io::Cursor::new(html.as_bytes());
+    let mut input = std::io::Cursor::new(separate_blocks(html));
     let readable = readability::extract(
         &mut input,
         &parsed_url,
@@ -132,16 +133,13 @@ impl Tool for WebFetchTool {
         // M-014: reuse the shared reqwest client singleton (reusing the
         // connection pool + TLS session cache) instead of building a fresh
         // client per call. The per-request timeout is applied via `RequestBuilder`.
-        let client =
-            crate::masterfetch::http::shared_client().context("Failed to build HTTP client")?;
-
-        let response = client
-            .get(url)
-            .timeout(std::time::Duration::from_secs(timeout_secs))
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .send()
-            .await
-            .with_context(|| format!("Failed to fetch URL: {url}"))?;
+        let response = crate::masterfetch::http::send_page(url, |request| {
+            request
+                .timeout(std::time::Duration::from_secs(timeout_secs))
+                .header(reqwest::header::USER_AGENT, USER_AGENT)
+        })
+        .await
+        .with_context(|| format!("Failed to fetch URL: {url}"))?;
 
         let status = response.status().as_u16();
         let content_type = response
@@ -196,6 +194,9 @@ impl Tool for WebFetchTool {
             }
         }
         let body = String::from_utf8_lossy(&body_bytes).into_owned();
+        if let Some(visit) = crate::masterfetch::site_rules::SiteVisit::current() {
+            visit.keep_html(status, &content_type, &body);
+        }
         // Note: the body is deliberately NOT truncated to `max_length` here.
         // The M-015 streaming cap (`max_length` + 256 KiB headroom) bounds the
         // download, and giving readability/html2text the full headroom avoids

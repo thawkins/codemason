@@ -54,6 +54,7 @@ pub struct FindingEdge {
     pub strength: EdgeStrength,
 }
 
+use crate::recipe::markdown::{Mark, marks};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -245,7 +246,14 @@ fn extract_headline_for_diagram(finding: &str, finding_number: usize) -> String 
         )
     });
 
-    escape_mermaid_label(&headline)
+    // A label is no Markdown. Mermaid can show HTML in one, so that the angle
+    // brackets of a page become round ones.
+    let headline = marks(&headline).map(|mark| match mark {
+        Mark::Escaped('<') => '(',
+        Mark::Escaped('>') => ')',
+        Mark::Plain(ch) | Mark::Escaped(ch) => ch,
+    });
+    escape_mermaid_label(&headline.collect::<String>())
 }
 
 /// Return just the body of the **Cross-reference / Dependencies:** paragraph.
@@ -253,15 +261,17 @@ fn extract_headline_for_diagram(finding: &str, finding_number: usize) -> String 
 /// If the paragraph cannot be located, an empty string is returned so no
 /// edges are extracted for this finding.
 fn extract_dependency_paragraph(finding: &str) -> String {
-    const LABEL: &str = "**Cross-reference / Dependencies:**";
-    finding
-        .find(LABEL)
-        .map(|start| {
-            let after = &finding[start + LABEL.len()..];
-            let end = find_label_boundary(after);
-            after[..end].trim().to_string()
-        })
+    dependency_range(finding)
+        .map(|range| finding[range].trim().to_string())
         .unwrap_or_default()
+}
+
+/// Where the body of the **Cross-reference / Dependencies:** paragraph of
+/// `finding` is, or `None` when it has none.
+pub(crate) fn dependency_range(finding: &str) -> Option<std::ops::Range<usize>> {
+    const LABEL: &str = "**Cross-reference / Dependencies:**";
+    let start = finding.find(LABEL)? + LABEL.len();
+    Some(start..start + find_label_boundary(&finding[start..]))
 }
 
 /// Escape characters that would break a Mermaid quoted node label.
@@ -316,20 +326,22 @@ fn classify_edge_strength(paragraph: &str, match_start: usize) -> EdgeStrength {
 }
 
 /// Extract the clause surrounding `match_start`, delimited by sentence
-/// boundaries (`.`, `!`, `?`) or paragraph ends.
+/// boundaries (`.`, `!`, `?` before whitespace or the end) or paragraph ends.
 fn clause_around(paragraph: &str, match_start: usize) -> &str {
     let bytes = paragraph.as_bytes();
     if match_start >= bytes.len() {
         return paragraph;
     }
-    let start = bytes[..match_start]
-        .iter()
-        .rposition(|&b| matches!(b, b'.' | b'!' | b'?' | b'\n' | b'\r'))
-        .map_or(0, |pos| pos + 1);
-    let end = bytes[match_start..]
-        .iter()
-        .position(|&b| matches!(b, b'.' | b'!' | b'?' | b'\n' | b'\r'))
-        .map_or(paragraph.len(), |pos| match_start + pos);
+    let is_end = |at: &usize| match bytes[*at] {
+        // Not the point of a number or a name, such as 3.5 or GOV.UK.
+        b'.' | b'!' | b'?' => bytes.get(*at + 1).is_none_or(u8::is_ascii_whitespace),
+        b'\n' | b'\r' => true,
+        _ => false,
+    };
+    let start = (0..match_start).rev().find(is_end).map_or(0, |pos| pos + 1);
+    let end = (match_start..bytes.len())
+        .find(is_end)
+        .unwrap_or(paragraph.len());
     &paragraph[start..end]
 }
 

@@ -7,7 +7,7 @@ mod support_material;
 use codemason_gui::icons::Icon;
 use codemason_gui::material::chip::{
     ChipKind, DENSE_HEIGHT, HEIGHT, chip, chip_dense, chip_dense_capped, chip_dense_tinted,
-    chip_dense_width,
+    chip_dense_width, filter_chip_capped,
 };
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -181,4 +181,40 @@ fn test_material_chip_dense_tinted_keeps_the_dense_height_and_its_label() {
     });
     let rect = harness.get_by_label("deferred").rect();
     assert!((rect.height() - DENSE_HEIGHT).abs() < 0.5);
+}
+
+/// A filter chip is as wide as its label until it meets its cap. One that is cut keeps
+/// its whole name, and shows it to the pointer.
+#[test]
+fn test_material_chip_capped_filter_chip_shows_its_whole_label_on_hover() {
+    let palette = support_material::palette();
+    let long = "a label that is much longer than the chip may be wide";
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(800.0, 200.0))
+        .build_ui(move |ui| {
+            chip(
+                ui,
+                &palette,
+                ChipKind::Filter { selected: true },
+                None,
+                "plain",
+            );
+            filter_chip_capped(ui, &palette, true, "short", 160.0);
+            filter_chip_capped(ui, &palette, false, long, 160.0);
+        });
+    let chips = |harness: &egui_kittest::Harness<'_>, label: &str| {
+        harness.query_all_by_label(label).count()
+    };
+    let plain = harness.get_by_label("plain").rect();
+    let short = harness.get_by_label("short").rect();
+    assert!(short.width() < 160.0 && (short.height() - plain.height()).abs() < 0.1);
+    let cut = harness.get_by_label(long).rect();
+    // The cut is after a whole letter.
+    assert!((140.0..=160.0).contains(&cut.width()), "{cut:?}");
+    for (label, shown) in [("short", 1), (long, 2)] {
+        harness.get_by_label(label).hover();
+        harness.run();
+        harness.run_steps(60);
+        assert_eq!(chips(&harness, label), shown, "{label}");
+    }
 }

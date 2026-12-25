@@ -53,19 +53,25 @@ pub(crate) fn web_ref_re() -> &'static Regex {
     WEB_REF_RE.get_or_init(|| Regex::new(r"\bweb-(\d+)\b").expect("valid web-ref regex"))
 }
 
-/// The numeric prefix pattern used to strip leading counters from concept
-/// headings (`## N. label` / `### N. label`).
+/// `heading` without its leading counter, for concept headings
+/// (`## N. label` / `### N. label`).
 ///
-/// Matches a leading run of digits followed by a delimiter (`.`, `)`, `:`,
-/// `-`, en dash, em dash) and trailing whitespace, so `3. Topic`,
-/// `12) Topic`, and `7 - Topic` all strip to `Topic`. Shared with
-/// `cluster`'s heading renumbering so the parse pattern stays identical
-/// across the crate.
-pub(crate) fn num_prefix_re() -> &'static Regex {
+/// The counter is a leading run of digits followed by a delimiter (`.`, `)`,
+/// `:`, `-`, en dash, em dash) and any whitespace, so `3. Topic`, `12) Topic`,
+/// and `7 - Topic` all give `Topic`. A decimal number is a part of the heading:
+/// `3.5 million homes` stays as it is. Shared by both heading renumberings in
+/// `cluster` so they stay identical.
+pub(crate) fn without_number_prefix(heading: &str) -> &str {
     static NUM_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
-    NUM_PREFIX_RE.get_or_init(|| {
+    let prefix = NUM_PREFIX_RE.get_or_init(|| {
         // INVARIANT: compile-time-constant regex; the call cannot fail at runtime.
         Regex::new(r"^\d+\s*[.):\-\u{2013}\u{2014}]\s*").expect("valid num-prefix regex")
+    });
+    prefix.find(heading).map_or(heading, |number| {
+        let label = &heading[number.end()..];
+        let is_decimal =
+            number.as_str().ends_with('.') && label.starts_with(|c: char| c.is_ascii_digit());
+        if is_decimal { heading } else { label }
     })
 }
 

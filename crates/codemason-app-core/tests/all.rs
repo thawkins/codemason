@@ -537,6 +537,8 @@ mod test_research_collection_app;
 mod test_research_deck;
 #[path = "test_research_deck_progress_message.rs"]
 mod test_research_deck_progress_message;
+#[path = "test_research_documents.rs"]
+mod test_research_documents;
 #[path = "test_research_extract_app.rs"]
 mod test_research_extract_app;
 #[path = "test_research_index.rs"]
@@ -551,6 +553,12 @@ mod test_research_progress_config;
 mod test_research_progress_extra;
 #[path = "test_research_progress_sanitize.rs"]
 mod test_research_progress_sanitize;
+#[path = "test_research_recipe_progress.rs"]
+mod test_research_recipe_progress;
+#[path = "test_research_review_app.rs"]
+mod test_research_review_app;
+#[path = "test_research_review_edit.rs"]
+mod test_research_review_edit;
 #[path = "test_research_run_lifecycle.rs"]
 mod test_research_run_lifecycle;
 #[path = "test_research_schedule.rs"]
