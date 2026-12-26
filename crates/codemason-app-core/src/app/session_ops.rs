@@ -834,24 +834,16 @@ impl App {
     /// Return the context-window capacity (tokens) of the model that will
     /// serve the next request.
     ///
-    /// FR-010/FR-011: resolves the active model the same way as
-    /// `App::active_provider_id` (selected model, then agent model, then
-    /// the first registry default) and queries the provider registry's
-    /// static catalog for its context window. Falls back to the cached
-    /// context window recorded during model selection for dynamically
-    /// discovered models that the registry does not list. Returns `None`
-    /// when the provider does not advertise a limit - the panel shows
+    /// FR-010/FR-011: a picked model answers for itself, from the provider
+    /// registry's static catalog or, when the registry does not list it, from
+    /// the window recorded when it was picked
+    /// (`App::selected_model_context_window`). The agent's own model counts
+    /// only while nothing is picked: its window says nothing about another
+    /// model. Returns `None` when no window is known - the panel shows
     /// "unknown" percentages rather than guessing (FR-011).
     pub fn active_context_window_tokens(&self) -> Option<usize> {
-        if let Some(model_str) = self.session.selected_model.as_deref()
-            && let Some((provider_id, model_id)) = model_str.split_once('/')
-            && let Some(window) = self
-                .provider_registry
-                .resolve_model(provider_id, model_id)
-                .map(|m| m.context_window)
-                .filter(|w| *w > 0)
-        {
-            return Some(window);
+        if self.session.selected_model.is_some() {
+            return self.selected_model_context_window();
         }
         if let Some(model) = &self.session.agent_info.model
             && let Some(window) = self
@@ -1074,9 +1066,8 @@ impl App {
             return self.context_partition_snapshot();
         };
         snapshot.last_input_tokens = self.session.last_input_tokens;
-        if let Some(window) = self.active_context_window_tokens() {
-            snapshot.context_window_tokens = Some(window);
-        }
+        // Also when it is unknown: the cached one can be of the model before.
+        snapshot.context_window_tokens = self.active_context_window_tokens();
         snapshot
     }
 

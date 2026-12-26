@@ -416,6 +416,61 @@ fn context_effective_snapshot_overlays_the_live_usage_onto_the_cache() {
     );
 }
 
+/// A session whose agent has a model that the registry lists, while the person
+/// picked one that it does not list, as discovered models are.
+///
+/// # Returns
+///
+/// The App, and the window of the agent's model.
+fn app_with_an_unlisted_pick() -> (App, usize) {
+    let mut app = app_with_session("s1");
+    let (agent_model, window) = app
+        .provider_registry
+        .list()
+        .iter()
+        .flat_map(|provider| provider.models.iter())
+        .find(|model| model.context_window > 0)
+        .map(|model| {
+            let model_ref = codemason_agent::agent::ModelRef {
+                provider_id: model.provider_id.clone(),
+                model_id: model.id.clone(),
+            };
+            (model_ref, model.context_window)
+        })
+        .expect("the registry lists a model with a window");
+    app.session.agent_info.model = Some(agent_model);
+    app.session.selected_model = Some("ollama/not-in-the-registry".to_string());
+    (app, window)
+}
+
+#[test]
+fn context_window_of_an_unlisted_pick_is_its_own_not_the_agents() {
+    let (mut app, agent_window) = app_with_an_unlisted_pick();
+    app.session.selected_model_ctx_window = Some(agent_window + 1);
+    assert_eq!(app.active_context_window_tokens(), Some(agent_window + 1));
+}
+
+#[test]
+fn context_window_of_an_unlisted_pick_without_a_size_is_unknown() {
+    let (mut app, _) = app_with_an_unlisted_pick();
+    app.session.selected_model_ctx_window = None;
+    assert_eq!(app.active_context_window_tokens(), None);
+}
+
+#[test]
+fn context_effective_snapshot_drops_the_window_of_the_previous_model() {
+    let (mut app, _) = app_with_an_unlisted_pick();
+    app.session.selected_model_ctx_window = None;
+    let mut before = snapshot(0);
+    before.context_window_tokens = Some(200_000);
+    app.session.context_snapshot_cache = Some(before);
+    assert_eq!(
+        app.context_effective_snapshot().context_window_tokens,
+        None,
+        "the cached window is the one of the model picked before"
+    );
+}
+
 // ===========================================================================
 // Input editing: paste, cursor byte mapping
 // ===========================================================================
