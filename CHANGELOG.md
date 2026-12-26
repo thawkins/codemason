@@ -235,6 +235,14 @@
 - HTTP: `POST /auto/{id}` and `POST /automation/{id}/run` answer `200` instead of `202`
   when a run has started. The OpenAPI document now names the four fields they send:
   `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.
+- The project menu has **Delete project** instead of **Delete all sessions**. It asks
+  first, and a second time when the project has active sessions, which are deleted with
+  it, as are its archived sessions. The project's folder stays on disk. It is refused
+  while one of the sessions is running, and for the only project in the list.
+- README.md is a short presentation of codemason with new screenshots of the current
+  window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
+  pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
+  be made again after a change of the window.
 - A `Workflow` or `Diff` tab that is let go outside the window opens in a window of its
   own. It used to float inside the main window; hold `Ctrl` (`Cmd` on macOS) while you
   let go inside to float it.
@@ -325,6 +333,17 @@
 
 - Research: `/research search` finds an edit that was made in the same instant in which
   the index was written.
+- A double click no longer answers a question it has just brought up. The second click
+  could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
+  It applies to deleting a session, agent, memory, scheduled run or research, clearing the
+  memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
+  discarding a memory edit.
+- The empty Sandboxes dialog says when a session gets a sandbox, and no longer says that
+  there are none when those of another installation are only hidden.
+- The Context panel, its tab and the status bar show the window of the model you picked.
+  For a model that is not in the built-in list, such as a discovered one, they could show
+  the window of the agent's default model or of the model picked before. When the size is
+  not known, the panel now says `unknown`.
 - What a command reports goes to the session it was started in, also when you selected
   another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
   `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents
@@ -365,7 +384,10 @@
 - `/prompt` and the Context panel show the prompt of the session's own backend. For a
   session with a backend of its own they described the general setting, such as your
   project folder while the tools ran in a sandbox. When that backend is no longer
-  usable, `/prompt` says so.
+  usable, `/prompt` says so. While no session is open, such as after one could not be
+  created or loaded, the panel uses the backend of the project.
+- The window no longer draws two frames at once when background work falls due while it is
+  being drawn. It wakes a millisecond later instead.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an

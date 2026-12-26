@@ -1511,12 +1511,26 @@ pub enum RowAction {
         worktree: Option<DeleteWorktree>,
     },
     /// Permanently delete several sessions and their sub-agent sessions
-    /// (the sidebar's project and selection menus).
+    /// (the sidebar's selection menu).
     DeleteSessions {
         /// The sessions the answer deletes.
         session_ids: Vec<String>,
-        /// Where they come from (a project name, `the selection`).
+        /// Where they come from (`the selection`).
         label: String,
+    },
+    /// Delete a project and every session in it; its folder stays on disk
+    /// (the project menu).
+    DeleteProject {
+        /// The project the answer deletes.
+        project_id: String,
+        /// Its name, for the questions.
+        name: String,
+        /// How many sessions the sidebar lists for it.
+        active: usize,
+        /// How many more go with it: archived ones and runs of scheduled jobs.
+        inactive: usize,
+        /// Whether this is the second question, about the active sessions.
+        asks_sessions: bool,
     },
     /// Remove every message of a session and leave the session itself in
     /// place, unused (the sidebar's `Reset`).
@@ -1621,6 +1635,15 @@ impl RowAction {
             Self::DeleteSessions { session_ids, .. } => {
                 format!(" Delete {} sessions? ", session_ids.len())
             }
+            Self::DeleteProject {
+                active,
+                asks_sessions: true,
+                ..
+            } => {
+                let sessions = if *active == 1 { "session" } else { "sessions" };
+                format!(" Delete its {active} active {sessions} too? ")
+            }
+            Self::DeleteProject { .. } => " Delete project? ".to_string(),
             Self::ResetSession { .. } => " Reset session? ".to_string(),
             Self::Agent {
                 verb,
@@ -1645,7 +1668,9 @@ impl RowAction {
     #[must_use]
     pub fn confirm_label(&self) -> &'static str {
         match self {
-            Self::DeleteSession { .. } | Self::DeleteSessions { .. } => "Delete",
+            Self::DeleteSession { .. }
+            | Self::DeleteSessions { .. }
+            | Self::DeleteProject { .. } => "Delete",
             Self::ResetSession { .. } => "Reset",
             Self::Agent { verb, target, .. } => crate::agent_rows::confirm_label(*verb, target),
             Self::RemoveAutofix { .. } => "Remove",
@@ -1683,6 +1708,27 @@ impl RowAction {
                 session_ids.len(),
                 short_suffix(label, 30)
             ),
+            Self::DeleteProject {
+                name,
+                asks_sessions: true,
+                ..
+            } => format!(
+                "{} and all its sessions are deleted; cannot be undone. Its folder is kept",
+                short_suffix(name, 40)
+            ),
+            Self::DeleteProject { name, inactive, .. } => {
+                let name = short_suffix(name, 40);
+                let with = match inactive {
+                    0 => String::new(),
+                    1 => {
+                        " with 1 archived or background session, which cannot be undone".to_string()
+                    }
+                    n => {
+                        format!(" with {n} archived or background sessions, which cannot be undone")
+                    }
+                };
+                format!("{name} is removed from the list{with}. Its folder is kept")
+            }
             Self::ResetSession {
                 title, messages, ..
             } => {

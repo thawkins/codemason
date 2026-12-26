@@ -1448,6 +1448,35 @@ pub(crate) fn material_actions(
     buttons: &[(&str, KeyInput)],
     confirm_enabled: bool,
 ) {
+    actions(ui, palette, buttons, confirm_enabled, true);
+}
+
+/// [`material_actions`] for a question whose answer cannot be taken back: the
+/// second click of a double click is no answer, since the first one was for what
+/// was there before the question.
+///
+/// # Arguments
+///
+/// * `ui` - the dialog's ui.
+/// * `palette` - the colours.
+/// * `buttons` - the buttons, confirming first, with their keys.
+pub(crate) fn question_actions(
+    ui: &mut egui::Ui,
+    palette: &crate::palette::Palette,
+    buttons: &[(&str, KeyInput)],
+) {
+    let takes_clicks = !is_multiple_click(ui.ctx());
+    actions(ui, palette, buttons, true, takes_clicks);
+}
+
+/// Draw the row of [`material_actions`], whose clicks count if `takes_clicks`.
+fn actions(
+    ui: &mut egui::Ui,
+    palette: &crate::palette::Palette,
+    buttons: &[(&str, KeyInput)],
+    confirm_enabled: bool,
+    takes_clicks: bool,
+) {
     use crate::material::button::{ButtonKind, button};
     crate::material::dialog::dialog_actions(ui, |ui| {
         for (i, (label, key)) in buttons.iter().enumerate() {
@@ -1461,7 +1490,7 @@ pub(crate) fn material_actions(
                 .add_enabled_ui(enabled, |ui| button(ui, palette, kind, None, label))
                 .inner
                 .clicked();
-            if pressed {
+            if pressed && takes_clicks {
                 send_key(ui.ctx(), *key);
             }
         }

@@ -35,14 +35,17 @@
 //! Enter does, so the row still moves the choice to the button pressed
 //! (Right) before it sends Enter, and a hint names the selected option.
 //!
+//! The second click of a double click answers none of the questions here that
+//! destroy something: the first one was for what was there before.
+//!
 //! Dependencies: `codemason-app-core` and `egui`.
 
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, RowAction};
 use codemason_app_core::input_event::{Key, KeyInput};
 
 use super::{
-    action_row, answer_guard, material_actions, material_hint, material_modal,
-    material_modal_closable, plain,
+    action_row, answer_guard, is_multiple_click, material_actions, material_hint, material_modal,
+    material_modal_closable, plain, question_actions,
 };
 use crate::material::button::ButtonKind;
 use crate::material::dialog::dialog_body;
@@ -172,12 +175,7 @@ pub fn show_rollback(ctx: &egui::Context, app: &mut App) -> bool {
                     }
                 });
             ui.add_space(space::LG);
-            material_actions(
-                ui,
-                &palette,
-                &[(ROLL_BACK, ENTER), (KEEP_CHANGES, ESC)],
-                true,
-            );
+            question_actions(ui, &palette, &[(ROLL_BACK, ENTER), (KEEP_CHANGES, ESC)]);
             ui.add_space(space::LG);
             material_hint(
                 ui,
@@ -220,7 +218,7 @@ pub fn show_force_cleanup(ctx: &egui::Context, app: &mut App) -> bool {
                 }
             }
             ui.add_space(space::LG);
-            material_actions(ui, &palette, &[(CONFIRM, ENTER), (CANCEL, ESC)], true);
+            question_actions(ui, &palette, &[(CONFIRM, ENTER), (CANCEL, ESC)]);
             ui.add_space(space::LG);
             material_hint(ui, &palette, "Enter confirm  Esc cancel");
         },
@@ -555,7 +553,8 @@ pub fn row_action_title(app: &App) -> Option<String> {
 /// * `confirm` - the confirming button's label.
 /// * `yes_selected` - whether the App's cursor is on the confirming option.
 fn yes_no_actions(ui: &mut egui::Ui, palette: &Palette, confirm: &str, yes_selected: bool) {
-    two_option_actions(ui, palette, (confirm, CANCEL), yes_selected, true);
+    let takes_clicks = !is_multiple_click(ui.ctx());
+    two_option_actions(ui, palette, (confirm, CANCEL), yes_selected, takes_clicks);
 }
 
 /// [`yes_no_actions`] with the cancelling button's label chosen by the caller:
@@ -783,7 +782,7 @@ pub fn show_memory_delete(ctx: &egui::Context, app: &mut App) -> bool {
             dialog_body(ui, &palette, &format!("Memory ID: {}", pending.id));
             material_hint(ui, &palette, &format!("Preview: {}", pending.preview));
             ui.add_space(space::LG);
-            material_actions(ui, &palette, &[(CONFIRM, ENTER), (CANCEL, ESC)], true);
+            question_actions(ui, &palette, &[(CONFIRM, ENTER), (CANCEL, ESC)]);
             ui.add_space(space::LG);
             material_hint(ui, &palette, "Enter confirm  Esc cancel");
         },
@@ -805,6 +804,10 @@ pub const DELETE_WORKTREE: &str = "Delete its worktree and branch too";
 /// it opens, the session goes and its checkout and branch stay on disk; ticked,
 /// the checkout and branch go too. The choice is a checkbox rather than a third
 /// button, so the two-option cursor and what Enter means do not change.
+///
+/// A project delete can ask a second question in the same place, so a click
+/// counts only when all of it was made with that question on the screen
+/// (`answer_guard`).
 ///
 /// # Arguments
 ///
@@ -833,6 +836,17 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
     // the action is matched on in app-core when the answer is taken, never here.
     let worktree = app.row_action_worktree().cloned();
     let worktree_ticked = app.row_action_confirm_worktree();
+    let question = match &action {
+        RowAction::DeleteProject {
+            active,
+            asks_sessions: true,
+            ..
+        } => 1 + *active as u64,
+        _ => 0,
+    };
+    let slot = egui::Id::unique("codemason_row_action_question");
+    let guard = answer_guard::draw(ctx, slot, question);
+    let takes_clicks = question == 0 || guard.takes_clicks;
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
         ctx,
@@ -856,12 +870,13 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
                     &supporting,
                 )
                 .clicked()
+                    && !is_multiple_click(ui.ctx())
                 {
                     app.row_action_confirm_toggle_worktree();
                 }
             }
             ui.add_space(space::LG);
-            yes_no_actions(ui, &palette, confirm, yes);
+            two_option_actions(ui, &palette, (confirm, CANCEL), yes, takes_clicks);
             ui.add_space(space::LG);
             material_hint(
                 ui,

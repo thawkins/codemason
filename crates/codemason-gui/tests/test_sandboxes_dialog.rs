@@ -32,9 +32,9 @@ use codemason_config::{BackendConfig, Config};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::lists::{SANDBOXES, SWITCH, backend_title};
 use codemason_gui::dialogs::sandboxes::{
-    BACKEND_LABEL, CANCEL, CLOSE, DELETE, DELETE_ASK, LOADING, MESSAGES, NO_SANDBOXES, REFRESH,
-    SANDBOXES_TITLE, SELECT_UNUSED, SHOW_ALL, SHOW_LESS, STOP, others_label, permissions_text,
-    prepare, question_title, select_label, show,
+    BACKEND_LABEL, CANCEL, CLOSE, DELETE, DELETE_ASK, EMPTY_HINT, LOADING, MESSAGES, NO_SANDBOXES,
+    NONE_OF_OURS, REFRESH, SANDBOXES_TITLE, SELECT_UNUSED, SHOW_ALL, SHOW_LESS, STOP, others_label,
+    permissions_text, prepare, question_title, select_label, show,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::window::MIN_SIZE;
@@ -229,6 +229,24 @@ fn each_state_is_drawn() {
         assert!(has(&harness, text), "{text}");
     }
     assert!(!has(&harness, NO_SANDBOXES) && !has(&harness, LOADING));
+}
+
+/// The list is empty until a session needs a sandbox, and a hidden row is there.
+#[test]
+fn an_empty_list_says_why() {
+    let harness = drawn(NORMAL, panel(Vec::new()));
+    assert!(has(&harness, NO_SANDBOXES) && has(&harness, EMPTY_HINT));
+
+    let hidden = panel(vec![row(OTHER, SandboxUse::OtherInstallation)]);
+    for size in [NORMAL, egui::Vec2::from(MIN_SIZE)] {
+        let mut harness = drawn(size, hidden.clone());
+        assert!(!has(&harness, NO_SANDBOXES), "there is one");
+        assert!(has(&harness, NONE_OF_OURS) && has(&harness, EMPTY_HINT));
+        harness.get_by_label(&others_label(1)).click();
+        harness.run();
+        assert!(has(&harness, OTHER));
+        assert!(!has(&harness, NONE_OF_OURS) && !has(&harness, EMPTY_HINT));
+    }
 }
 
 #[test]

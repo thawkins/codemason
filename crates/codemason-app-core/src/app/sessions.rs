@@ -2364,7 +2364,7 @@ impl App {
     }
 
     /// Opens one delete confirmation for every session in `ids` (the
-    /// project and selection menus); `label` names where they come from.
+    /// selection menu); `label` names where they come from.
     /// A running session, or one with a running sub-agent, is refused
     /// before asking.
     ///
@@ -2436,7 +2436,7 @@ impl App {
     /// # Errors
     ///
     /// Returns the reason the tree is busy.
-    fn check_tree_idle(&self, id: &str, tree: &[String]) -> Result<(), String> {
+    pub(super) fn check_tree_idle(&self, id: &str, tree: &[String]) -> Result<(), String> {
         self.check_tree_idle_with(id, tree, &self.runs_started_elsewhere(tree))
     }
 

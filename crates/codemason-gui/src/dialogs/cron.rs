@@ -1110,7 +1110,8 @@ fn confirm_ui(
     let entered = ui.input(|i| i.key_pressed(egui::Key::Enter));
     dialog_actions(ui, |ui| {
         // Right to left: the confirming answer keeps the right edge.
-        let accept_clicked = button(ui, palette, ButtonKind::Filled, None, accept_label).clicked();
+        let accept_clicked = button(ui, palette, ButtonKind::Filled, None, accept_label).clicked()
+            && !crate::dialogs::is_multiple_click(ui.ctx());
         if accept_clicked || entered {
             *request = Some(accept);
         }

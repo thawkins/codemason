@@ -29,9 +29,9 @@ cp target/release/cdmn ~/.local/bin/
 cdmn --version    # or: cdmn -V
 ```
 
-Build requirements, the incremental-build setting and expected build cost are in
-[README.md - From source](README.md#from-source); [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) records the
-measured numbers.
+Incremental compilation is off for the whole workspace (`.cargo/config.toml`), because
+the `sccache` wrapper cannot cache its output, so expect full rebuilds;
+[`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) records what they cost in time and disk space.
 
 ---
 
@@ -1466,8 +1466,8 @@ worktree also gets a `Terminal` entry that opens a terminal there, with a
 startup bash comment naming the branch (or the project root and branch for an
 isolated worktree). Right-click a
 project heading for the project menu (New session, Open in, Rename project,
-Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete all
-sessions); with several sessions selected (`v` or `Ctrl`+click), the menu
+Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete
+project, which keeps the project's folder); with several sessions selected (`v` or `Ctrl`+click), the menu
 on one of them acts on all of them.
 
 ### Auto-fix for pull and merge requests
@@ -2675,6 +2675,8 @@ is sent to the model for review and error resolution.
 `cd` and `export` carry over to the next command in the session, whether you or
 the model runs it. `cd ..` is refused; the `bash_reset` tool returns to the
 working directory.
+
+The command always runs on your own computer, even when the session uses a sandbox.
 
 This also works in headless `cdmn run` mode:
 

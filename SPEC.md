@@ -3018,7 +3018,7 @@ the project's menu. Greyed items cannot run now and do nothing.
 | Select all | `S` | Selects every session listed under the heading |
 | Collapse all / Expand all | `C` / `E` | Collapses or expands every section |
 | Archive all (N) | `A` | Archives the N sessions listed under the heading (pinned and sectioned ones are not listed there); a running one is skipped and reported |
-| Delete all sessions (N) | `D` | One Yes/No question (default No) for all N, then deletes them as `Delete` does |
+| Delete project | `D` | Asks first (default Cancel), naming how many archived sessions and runs of scheduled jobs go with it. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Then every session of the project is deleted as `Delete` does and the project leaves the list (`App::request_delete_project`, `ProjectManager::remove`). Its folder and its sessions' worktrees stay on disk, and it is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions is running, and for the only project |
 
 **Project Properties.** A modal dialog (`crates/codemason-app-core/src/project_properties.rs`)
 with three settings; a setting left unset follows the global configuration.
@@ -7594,6 +7594,8 @@ each tool call into it with `<runtime> exec`:
   `/prompt` and the Context panel all resolve the session's backend with
   `scheduled::backend::session_config`. When it is not usable, `/prompt` shows the error
   the turn would fail with, and the panel estimates its sizes from the general config.
+  Before a session exists the panel uses the backend of the project
+  (`new_session_config`), which the first message gives the session.
 - **Fail without fallback (FR-031).** A provisioning failure (missing runtime,
   missing or unpullable image) fails the turn with a `Provision` error and never
   runs the tool on the host.

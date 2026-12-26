@@ -27,6 +27,9 @@ pub mod frame;
 #[path = "screenshots.rs"]
 pub mod screenshots;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_readme.rs"]
+mod test_screenshots_readme;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_research_card.rs"]
 mod test_screenshots_research_card;
 #[cfg(feature = "screenshots")]
@@ -370,6 +373,8 @@ pub fn scratch_tempdir(prefix: &str) -> tempfile::TempDir {
 
 #[path = "test_about_gui.rs"]
 mod test_about_gui;
+#[path = "test_confirm_double_click_gui.rs"]
+mod test_confirm_double_click_gui;
 #[path = "test_connector_catalogue_mouse_gui.rs"]
 mod test_connector_catalogue_mouse_gui;
 #[path = "test_connector_catalogue_panel_gui.rs"]

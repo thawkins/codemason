@@ -796,3 +796,79 @@ fn test_row_action_dialog_without_a_worktree_offers_no_such_choice() {
         "no checkout, no choice"
     );
 }
+
+/// The first question of a project delete, for a project with one session;
+/// another project is there to move to.
+fn open_project_delete(app: &mut App) -> String {
+    let project = app.storage.ensure_project("/nonexistent/gone").expect("p");
+    app.storage
+        .create_session("gone-1", "/nonexistent/gone")
+        .expect("session");
+    app.storage
+        .ensure_project("/nonexistent/other")
+        .expect("other");
+    app.open_row_action(RowAction::DeleteProject {
+        project_id: project.id.clone(),
+        name: "gone".to_string(),
+        active: 1,
+        inactive: 0,
+        asks_sessions: false,
+    });
+    project.id
+}
+
+/// The dialog's Delete button: the sidebar's rows, left of it, have one too.
+fn dialog_delete<'a>(harness: &'a Harness<'static, Shell>) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_role_and_label(Role::Button, "Delete")
+        .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("a Delete button")
+}
+
+#[test]
+fn test_double_click_on_delete_answers_only_the_first_project_question() {
+    let (runtime, mut harness, project) = rig(open_project_delete);
+    let _enter = runtime.enter();
+    harness.run();
+    let pos = dialog_delete(&harness).rect().center();
+    // Two clicks 0.1 s apart, with a frame between them that draws the second
+    // question: the harness's own 0.25 s frames are too slow for a double click.
+    for at in [50.0, 50.1] {
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.input_mut().time = Some(at);
+        harness.step();
+        harness.input_mut().time = Some(at + 0.05);
+        harness.step();
+    }
+    harness.run_steps(STEPS);
+
+    let app = harness.state().app();
+    assert_eq!(
+        row_action_title(app).as_deref(),
+        Some("Delete its 1 active session too?"),
+        "the second question still waits for its own answer"
+    );
+    assert!(app.storage.get_session("gone-1").expect("get").is_some());
+
+    // A click of its own answers it.
+    app.storage
+        .get_project(&project)
+        .expect("get")
+        .expect("row");
+    harness.input_mut().time = Some(100.0);
+    harness.step();
+    dialog_delete(&harness).click();
+    harness.run_steps(STEPS);
+    let app = harness.state().app();
+    assert!(app.storage.get_session("gone-1").expect("get").is_none());
+    assert!(!app.row_action_confirm_open());
+    let listed = app.storage.list_projects().expect("projects");
+    assert!(!listed.iter().any(|p| p.id == project), "{}", app.status);
+}
