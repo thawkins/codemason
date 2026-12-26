@@ -28,6 +28,9 @@ pub(super) struct FileAnswer {
     paths: Vec<PathBuf>,
     /// Whether the log says that it waits for its session to be shown.
     is_announced: bool,
+    /// Whether its folder was found to be outside every permitted root. That reads
+    /// the disk, and an answer that waits is looked at in every pass.
+    is_outside: bool,
 }
 
 impl Shell {
@@ -50,6 +53,7 @@ impl Shell {
                         asker: request.asker,
                         paths,
                         is_announced: false,
+                        is_outside: false,
                     });
                 }
                 ctx.request_repaint();
@@ -72,6 +76,7 @@ impl Shell {
                 asker: self.app.session_origin(),
                 paths: vec![path],
                 is_announced: false,
+                is_outside: false,
             });
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
@@ -82,12 +87,17 @@ impl Shell {
     /// # Returns
     ///
     /// The answer, if its session cannot take it yet.
-    fn apply_file_answer(&mut self, ctx: &egui::Context, answer: FileAnswer) -> Option<FileAnswer> {
+    fn apply_file_answer(
+        &mut self,
+        ctx: &egui::Context,
+        mut answer: FileAnswer,
+    ) -> Option<FileAnswer> {
         let FileAnswer {
             intent,
             asker,
             paths,
             is_announced: _,
+            is_outside,
         } = &answer;
         let folder = paths.first()?;
         match intent {
@@ -106,7 +116,8 @@ impl Shell {
                 // needs no trust: run it at once. Only a folder outside every
                 // permitted root is asked about, so trusting it adds a root that is
                 // not already covered.
-                if !self.app.session_path_permitted(folder) {
+                if *is_outside || !self.app.session_path_permitted(folder) {
+                    answer.is_outside = true;
                     return self.ask_to_trust(ctx, answer);
                 }
                 let act = |app: &mut _| files::run_trusted(app, *intent, folder);
