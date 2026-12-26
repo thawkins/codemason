@@ -177,6 +177,21 @@
   another window goes into the prompt. The windows are not opened again after a restart.
   They go on while the main window is minimized.
   See SPEC.md section 6.1d and "Tabs in windows of their own" in GUI-QUICKSTART.md.
+- Sessions in windows of their own: put several sessions side by side, on several
+  monitors, and work in each. Select a session and drag its `Transcript` tab out, or use
+  `Move to own window` in the tab's right-click menu, or `Move Transcript to Own Window`
+  in the command palette. The window has the transcript, the queue, a full prompt and a
+  short status line. The main window goes on with the other sessions, and for this one it
+  offers `Show window` and `Bring it back`. Closing the window keeps the session, its
+  draft, attachments and queue. The windows are not opened again after a restart. See
+  SPEC.md section 6.1e and "Sessions in windows of their own" in GUI-QUICKSTART.md.
+- A session in a window of its own asks its questions there, such as a permission
+  request, and only that window waits. Its title then ends with `(answer needed)`, which
+  the task bar shows too. A dialog, such as the model picker, opens in the window where
+  you asked for it; the other windows are dimmed and name that window.
+- Drop files and folders from your file manager on the main window or on the window of a
+  session. An image is attached to the next message, and anything else is mentioned with
+  `@`.
 - Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
@@ -216,6 +231,8 @@
 
 ### Changed
 
+- `/editor` locks only the prompt of its session, so you can write in another one
+  meanwhile. One editor can be open at a time; a second `/editor` says so.
 - The project menu has **Delete project** instead of **Delete all sessions**. It asks
   first, and a second time when the project has active sessions, which are deleted with
   it, as are its archived sessions. The project's folder stays on disk. It is refused
@@ -312,6 +329,17 @@
 
 ### Fixed
 
+- What you choose in a file dialog goes to the session that asked for it, also when you
+  select another one before you choose. It went to the one that was selected then. If the
+  session was closed, nothing is attached and the log names the files.
+- A permission request that waited in a session you were not looking at is no longer
+  answered by a key that you happen to press when it appears. The half second in which it
+  takes no answer now starts when you first see it, not when it arrived.
+- A dialog that is about a session, such as the model picker or the question whether to
+  clear the memory, closes when another session is selected under it. It would have
+  changed that one.
+- When you close a session while its prompt is in the external editor, the file with the
+  text is kept and the log names it.
 - `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
   run in. An agent's shell could approve a waiting step by borrowing your terminal or by
   making one of its own. A terminal opened from codemason is usually refused too: decide

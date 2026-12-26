@@ -3563,7 +3563,8 @@ The window opens where the tab was let go, or beside the main window. On Wayland
 desktop chooses the place.
 
 **Bringing back** (`Shell::bring_back`): closing the window puts the tab back where it
-was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them. Closing
+was, in front. `Bring All Tabs Back` (`window.bring_back`) closes all of them, and the
+windows of sessions (6.1e). Closing
 the diff closes its window. The windows are not opened again after a restart:
 `gui-layout.json` holds their tabs in the main window. Hiding the sessions sidebar leaves
 the windows open; closing the main window ends the app and closes them.
@@ -3578,8 +3579,9 @@ tab menu is open in the main window, or while a compaction or the external edito
 the prompt (`dialogs::is_in_front`). `Esc` stops no turn there, but `Ctrl+X` without a
 selection stops a running one, as in the main window.
 
-**Dialogs** open in the main window, which is raised. Meanwhile the panel windows are
-dimmed, take no input and say `Waiting for an answer in the main window`
+**Dialogs** open in the main window, which is raised, or in the window of the session where
+they were asked for (6.1e). Meanwhile the panel windows are dimmed, take no input and say
+where the answer is wanted, such as `Waiting for an answer in the main window`
 (`dialogs::blocks_panel_windows`). Permission requests, rollback offers and context menus
 do not dim them.
 
@@ -3650,8 +3652,9 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   `tear_off_transcript` and `bring_session_back`. While the selected session has a window,
   the main transcript says `This session is open in its own window`, with `Show window`
   and `Bring it back`, and what is typed there changes no draft. Closing the window keeps
-  draft, attachments and queue. egui state of the prompt and the transcript is kept per
-  window (`window_slot`).
+  draft, attachments and queue, and does not change the selection. The window closes when
+  its session is closed, archived or deleted. egui state of the prompt and the transcript
+  is kept per window (`window_slot`).
 
 - **Questions and dialogs** (`shell/dialog_home.rs`, `app/dialog_opener.rs`,
   `app/app_dialog.rs`). A permission request, a rollback offer, a force-cleanup and the list
@@ -3691,6 +3694,17 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   draft of its session, wherever that is by then; a file that was chosen or dropped for the
   session meanwhile is attached after it. If the session was closed, the prompt file stays and the
   log names its path.
+- **Dropped files** (`files::take_dropped`). Files and folders that are dropped on the main
+  window or on a session's window are attached to its session as the prompt's `+` menu does.
+  Nothing happens under a dialog or an open menu, or in the main window while its session
+  has a window.
+- **Drawing.** An idle app draws none of the windows, except for the blinking cursor of the
+  one with the keyboard and, while the session list is shown, the look for pull requests
+  every 20 seconds. Each frame of the main window wakes all of them, and each draws its own
+  transcript from its own cache, so that a streaming session renders only its own reply
+  again. `benches/bench_session_windows.rs` measures it.
+- **Not included.** The windows are not opened again after a restart; the sessions are. A
+  window cannot be dragged back into the main one, and the terminal frontend has none.
 
 ### 6.2 Slash Commands
 

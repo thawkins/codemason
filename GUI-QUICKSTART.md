@@ -416,7 +416,10 @@ Add unit tests for the bash permission command-name extraction logic
   Add `#20-45` (or `#20`) after the path to send only those lines:
   `@src/main.rs#20-45`.
 - Type **`/editor`** (or press `Ctrl+G` then `e`) to write the prompt in
-  `$VISUAL` or `$EDITOR`; save and quit the editor to put the text back.
+  `$VISUAL` or `$EDITOR`; save and quit the editor to put the text back. Only the
+  prompt of that session is locked meanwhile, and one editor can be open at a time.
+  If you close the session before the editor, the text is not lost: the log names the
+  file that has it.
 - Type **`/`** to open the slash-command menu. **`Tab`** completes the highlighted
   command; `Up`/`Down` move the highlight and `Esc` closes the menu.
 - Attach images: see "Attaching files" below.
@@ -429,6 +432,12 @@ Add unit tests for the bash permission command-name extraction logic
   the dialog changes nothing.
 - **Clipboard** — paste an image from the clipboard into the prompt, or press
   **`Alt+V`** (Linux/Windows), to stage it as an attachment.
+- **Drop files** from your file manager anywhere on the main window or on the window
+  of a session. An image is attached, and any other file or folder is mentioned with
+  `@`. It goes to the session which that window shows. Nothing happens while a dialog
+  or a menu of the app is open there, in a window that shows only a tab such as
+  `Log`, or in the main window while its session is in a window of its own. Only files
+  and folders can be dropped, not text or a picture from a web page.
 
 The ribbon's **File** tab has **Open** (register a project folder, as
 `/project add <path>`) and **New** (start a session in a new folder, as
@@ -1552,15 +1561,15 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
 Every panel is a dockable pane: Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Queue and Diff. The Transcript and Prompt panes are
 the window's canvas: they cannot be closed or moved, but other panes can be
-split beside them. Workflow is a tab beside the transcript; it can be moved, but
-not closed. Its `Edit` side makes and changes workflows, its `Run` side shows a run;
+split beside them, and a session can have a window of its own. Workflow is a tab
+beside the transcript; it can be moved, but not closed. Its `Edit` side makes and changes workflows, its `Run` side shows a run;
 see "Workflows" in [QUICKSTART.md](QUICKSTART.md).
 
 - **Drag a tab** to move a pane: next to another pane or into another pane's tab
   group. Hold `Ctrl` | `Cmd` while you let go to float it over the other panes.
   The tabs beside **Sessions** in the left column keep their place.
 - **Drag a tab out of the window** to give it a window of its own (see "Tabs in
-  windows of their own" below).
+  windows of their own" and "Sessions in windows of their own" below).
 - Close **Diff** from its tab or with its `Close diff` button. The tabs beside
   **Sessions** cannot be closed: their shortcuts (`Alt+L` | `Cmd+Shift+L` for Log, and
   so on) bring them to the front, and give the front back to **Sessions** when
@@ -1607,9 +1616,11 @@ What is different in such a window:
   work, except while a question (such as a permission request) or a right-click menu is
   open in the main window, while the conversation is being compacted, or while your prompt
   is open in an external editor.
-- Dialogs open in the main window, which comes to the front. Until you have answered,
-  the other windows are dimmed and say `Waiting for an answer in the main window`. A
-  permission request does not dim them, and no key you press there answers it.
+- Dialogs open in the main window, which comes to the front, or in the window of the
+  session where you asked for them. Until you have answered, the other windows are
+  dimmed and say where the answer is wanted, such as
+  `Waiting for an answer in the main window`. A permission request does not dim them,
+  and no key you press there answers it.
 - Hiding the sessions sidebar does not close the windows. Closing the main window
   closes them all.
 - You can minimize the main window and go on working in the others. A window that you
@@ -1622,6 +1633,63 @@ If a tab cannot be dragged out, use its menu or the command palette:
 - While the sessions sidebar floats, the tabs beside it cannot be dragged out.
 - The top edge of the left column's tabs belongs to the whole group, which stays where
   it is. Drag a tab by its name.
+
+### Sessions in windows of their own
+
+A session can have a window of its own, with its transcript, its queue, a full prompt
+and a short status line. You can open one for each of several sessions, put them on
+other monitors, and work in each as in the main window. Select the session first. Then
+there are three ways:
+
+- **Drag the `Transcript` tab** out of the codemason window and let go when
+  `Let go to open in its own window` appears. On Windows and on Linux with X11 the
+  window opens as soon as the pointer leaves the main one. `Esc` cancels the drag.
+- **Right-click the `Transcript` tab** and choose `Move to own window`.
+- **Command palette** (`Ctrl+P` | `Cmd+P`): `Move Transcript to Own Window`.
+
+A session has one window at most. Asking again brings that window to the front; on
+Wayland the desktop may only mark it as wanting attention.
+
+**The main window** keeps its `Transcript` tab. Select another session to work on that
+one there. For a session that has a window it says
+`This session is open in its own window`, with two buttons: `Show window` and
+`Bring it back`. It has no prompt for that session, and what you type goes nowhere.
+
+**Close the window**, or press `Bring it back`, to have the session in the main window
+again. It stays open, a running turn goes on, and your draft, attachments and queued
+prompts are kept. Closing does not select the session: choose it in the session list.
+`Bring All Tabs Back` in the palette closes these windows too. If you close, archive or
+delete the session, its window closes.
+
+**The title** is `codemason - <session name>`. When the session waits for you, such as
+for a permission or an answer, it is `codemason - <session name> (answer needed)`. The
+task bar shows that also while the window is minimized.
+
+What to expect in such a window:
+
+- **Prompt:** attachments, `@` files, `/` and `!` commands, the queue, the history,
+  `/editor` and `Esc` work for the session of that window. A queued command runs at its
+  turn, also when another session is selected.
+- **Questions** of a session, such as permission requests and plans, appear in its
+  window and stop only that window.
+- **Dialogs**, such as the model picker, open in the window where you asked for them and
+  are for its session. One can be open at a time. Until you close it, the other windows
+  are dimmed and say `Waiting for an answer in "<title of that window>"`; click there to
+  go to it.
+- **Some commands go to the main window**, because only that one has the session list and
+  the panels. `/session new`, `switch` and `fork` show the other session there, and
+  `/session delete` asks there first. `/log`, `/memory`, `/task`, `/workflow run`,
+  `new`, `edit` and `view`, and the shortcuts of the panels, select your session there
+  and show the panel or the workflow. Your window keeps its session.
+- **Settings of the whole app**, such as `/theme` or `/yolo`, apply to all windows.
+- You can minimize the main window and go on. When a command needs it, it comes to the
+  front or asks for attention. A window that you close meanwhile is only minimized, and
+  goes away when you open the main window again. Closing the main window closes all
+  windows.
+
+Not included: the windows are not opened again after a restart, although the sessions
+are. A window cannot be dragged back into the main one. `Sessions`, `Prompt` and `Queue`
+have no window of their own.
 
 ## Window and layout reset
 
