@@ -1,0 +1,144 @@
+# Session map
+
+Status: approved 2026-12-26, from a mockup. One finding made after the approval is
+marked **New** below. The person added Auto-fix waiting and events on the same day; that
+part is not approved yet.
+
+## Intent
+
+One window shows every active session, what each is doing, how sessions, projects and
+pull requests belong together, and what waits for a person, with a way to go there.
+
+**Done when** a person with several projects sees at a glance which session needs them,
+presses its button, and is in front of the question, in whichever window shows it.
+
+## Not included
+
+- The terminal frontend.
+- Answering a question, resuming Auto-fix or merging from the map: it only goes there.
+- Moving cards by hand.
+- Dependencies that are only written in a pull request's description.
+- Work done by another CodeMason process: its sessions are listed, but as idle, because
+  only the process that runs a session knows its state.
+
+## Approaches
+
+| Question | Choice | Not chosen |
+| --- | --- | --- |
+| Where it lives | A `Session map` tab beside `Workflow`, which tears off with the existing panel windows | A window of its own kind: a second way to do the same thing |
+| How it is drawn | Our own cards and lines in an egui `Scene`, as the workflow canvas does | The workflow canvas itself: it knows steps of one size in one graph, not projects with nested agents. A graph crate: a new dependency |
+| How lines find their target | The target branch of a pull request, read from the forge and stored | Asking the forge from the map: slow, and against its rate limits |
+| When the jump is built | Last, on the finished session windows | A version for the main window first: it would be written twice |
+
+## What it shows
+
+```text
++- codemason - Session map ------------------------------------------------+
+| [v Working 4] [v Needs you 3] [v Waiting for Auto-fix 1] [v Open PR 5]   |
+| [ Idle 14 ]                                                              |
+|                     (Go to next waiting (3) >)  Fit  ||  [Update every v]|
+| +- codemason  github.com/acme/codemason -----+ +- parcel-tracker ------+ |
+| | [Session map window  ] -opened-> (#358 ..) | |                       | |
+| |   |- [explore    running]             |    | |                       | |
+| |   '- [reviewer   waits for ...]   waits for| |                       | |
+| | [Store the PR base   ] -opened-> (#355 ..) | |                       | |
+| +--------------------------------------------+ +-----------------------+ |
+| Events: now    #43 Retry-After  conflict with its base -> woke Client .. |
+| legend                 Sessions updated 1 s ago - PRs checked 2 min ago  |
++--------------------------------------------------------------------------+
+```
+
+- **Projects** are boxes, in the order of the sessions sidebar. A project without a
+  shown session has no box. A session without a project is under `No project`.
+- **Sessions** are cards: title, branch, state. States: `working`, `needs you:
+  permission` / `question` / `plan`, `waits for Auto-fix on #N`, `finished, unread`, `failed`, `idle`. A working or
+  waiting card says since when.
+- **Agents** are small cards below their session: running, paused and waiting ones,
+  teammates (`waits for <names>` when blocked), and the 3 newest finished ones. A leader
+  that is collapsed in the sidebar is open here, so that nothing that waits is hidden.
+- **Pull requests** are cards at the right: number, title, one detail, state. Only open
+  ones. A request that several sessions share is drawn once, below the first of them,
+  with a line from each.
+- **Request states**, the first that applies: `Auto-fix paused`, `conflict with its
+  base`, `checks failed`, `checks running`, `ready to merge`, `open`. The last three need
+  what Auto-fix reads; a request it does not watch is `open`. When the stored state
+  cannot be read, the card says `state unavailable`, never that all is well.
+- **Lines:** `opened` (session to request), session to agent, `forked from` (dashed),
+  `waits for` (request to request).
+
+**Waits for.** Request A waits for B when both are open, in the same repository of the
+same host, and A targets the branch B comes from. A target that is the project's default
+branch never counts. When the target is another branch without a known request, the
+detail line says `into <branch>`.
+
+**New: forks.** CodeMason does not record which session a fork was copied from. The map
+needs that stored. Forks made before this change show no line.
+
+**Waits for Auto-fix.** A session that does nothing itself while Auto-fix watches its open
+request: it is woken when checks fail, a conflict appears or a review comment arrives. It
+has a state, an icon and a chip of its own, and is not counted as needing the person.
+
+**Active.** Shown by default: working, needs you, waiting for Auto-fix, or with an open
+request; `failed` is
+always shown. `Idle` adds the other sessions that are not archived. Each chip turns its
+group on and off; a session is shown while one of its groups is on.
+
+## Updates and motion
+
+- `Update every`: 1, 2, 5, 10 or 30 seconds, 2 at first, remembered. It sets how often the
+  map reads the state of the sessions. Requests keep the schedule of the forge refresh.
+- Pause stops both the reading and all motion. The footer then says `Paused`.
+- Dots run along the lines of work in progress; icons turn; cards that wait pulse. Cards
+  slide to a new place in 0.2 s. 30 frames a second at most, and none while nothing moves,
+  the map is not visible, or the app's animations are off.
+- The view is fitted when the map is first shown and with `Fit`, never by an update. A
+  person can pan and zoom.
+- Drawing reads no files and no database; only an update does.
+
+## Events
+
+Every Auto-fix event is shown when it happens, not with the next update: checks failed,
+conflict, new review comment, ready to merge, Auto-fix paused, merged or closed, and a
+failed Auto-merge.
+
+- **On the map:** for 5 seconds a pulse runs from the request to its session, both cards
+  are outlined, and a label says what happened and what it did: `session woken`, `queued`
+  (the session is busy), `not delivered` (its queue is full), or nothing more for a notice.
+- **In the `Events` strip** below the map: time, request, what happened, and what it did.
+  Newest first, three lines high, scrollable, the last 50 since the app was started.
+  Pressing a line goes to the session, by the same rule as the buttons.
+- A session that a chip hides still has its events in the strip. An event that is dropped
+  because Auto-fix was turned off or the session has another request now is not shown.
+- While paused, events are added to the strip, without motion. Without animations the
+  label and outlines are shown still.
+- "When it happens" is when CodeMason learns of it: Auto-fix asks the forge on its own
+  schedule (`vcs.autofix.poll_secs`).
+
+## Going to a session
+
+**What waits:** a permission request, a question, a plan to approve, or a paused Auto-fix.
+Each has a button: `Answer`, or `Open session` on a request. `Go to next waiting (N)` goes
+through them, the longest wait first, and is not there when nothing waits. Pressing a
+session or agent card goes there too; pressing a request opens it in the browser.
+
+1. The session has a window of its own: that window comes to the front with the keyboard.
+   The main window keeps its place and its selected session.
+2. Otherwise the main window comes to the front, selects the session and shows its
+   transcript.
+3. For an agent the same holds for the session in which its question can be answered.
+4. If the desktop refuses to bring a window forward, that window asks for attention.
+
+The map stays open. `Open session` does not resume Auto-fix.
+
+## Constraints
+
+- Material components first (`codemason_gui::material`); state is never shown by colour
+  alone; every card and button has an accessible name and can be reached with the keyboard.
+- 100 sessions with 100 requests: layout and drawing under 8 ms a frame, release build.
+- Session windows (`docs/superpowers/plans/2026-12-25-session-windows.md`) must be in
+  `main` before the jump is built. Its window list and `has_session_window` are used as
+  they are.
+
+## Left to the builder
+
+Exact spacing, line routing, and how many boxes stand side by side.
