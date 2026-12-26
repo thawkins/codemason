@@ -13,7 +13,7 @@ use codemason_app_core::diff_view::file_diff;
 use codemason_app_core::workflow_editor::Document;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::load_keymap;
-use codemason_gui::panel_windows::{TearOff, viewport_id};
+use codemason_gui::panel_windows::{TearOff, WindowKey, viewport_id};
 use codemason_gui::{SharedShell, Shell};
 use craft_keymap::Platform;
 use craft_ui::docking::{Action, Layout, Location, PanelState, Placement, Zone};
@@ -158,6 +158,25 @@ impl Rig {
         act(self.harness.state().shell().borrow_mut().app_mut());
     }
 
+    /// Runs `command` as if it was typed in the prompt of the selected session.
+    pub fn command(&mut self, command: &str) {
+        let mut shell = self.harness.state().shell().borrow_mut();
+        let run = shell.app_mut().execute_slash_command(command);
+        self.runtime.block_on(run);
+        drop(shell);
+        self.steps(5);
+    }
+
+    /// Does what a tab, a menu or a command asks the shell for.
+    pub fn ask_shell(&mut self, ask: impl FnOnce(&mut Shell, &egui::Context)) {
+        let ctx = self.harness.ctx.clone();
+        {
+            let _enter = self.runtime.enter();
+            ask(&mut self.harness.state().shell().borrow_mut(), &ctx);
+        }
+        self.steps(5);
+    }
+
     /// Draws some frames. A pane is never in the dock and in a window at once.
     pub fn steps(&mut self, count: usize) {
         for _ in 0..count {
@@ -236,38 +255,35 @@ impl Rig {
     }
 
     pub fn tear_off(&mut self, pane: PaneId) {
-        let ctx = self.harness.ctx.clone();
-        let tear = TearOff {
-            pane,
-            pointer: None,
-        };
-        {
-            let _enter = self.runtime.enter();
-            let mut shell = self.harness.state().shell().borrow_mut();
-            shell.tear_off(&ctx, tear);
-        }
+        let pointer = None;
+        self.ask_shell(|shell, ctx| shell.tear_off(ctx, TearOff { pane, pointer }));
+    }
+
+    /// Gives the session `id` a window, and returns the window.
+    pub fn tear_off_session(&mut self, id: &str) -> WindowKey {
+        self.ask_shell(|shell, ctx| shell.tear_off_session(ctx, id, None));
+        WindowKey::Session(id.to_string())
+    }
+
+    pub fn close_window(&mut self, window: impl Into<WindowKey>) {
+        self.windows.ask_to_close(viewport_id(window));
         self.steps(5);
     }
 
-    pub fn close_window(&mut self, pane: PaneId) {
-        self.windows.ask_to_close(viewport_id(pane));
-        self.steps(5);
-    }
-
-    pub fn click_in(&mut self, pane: PaneId, label: &str) {
-        self.windows.click(viewport_id(pane), label);
+    pub fn click_in(&mut self, window: impl Into<WindowKey>, label: &str) {
+        self.windows.click(viewport_id(window), label);
         self.steps(3);
     }
 
-    pub fn type_in(&mut self, pane: PaneId, text: &str) {
+    pub fn type_in(&mut self, window: impl Into<WindowKey>, text: &str) {
         self.windows
-            .push(viewport_id(pane), Event::Text(text.into()));
+            .push(viewport_id(window), Event::Text(text.into()));
         self.steps(3);
     }
 
-    /// Presses `key` in the window of `pane`, with the text it types.
-    pub fn press_in(&mut self, pane: PaneId, modifiers: Modifiers, key: Key) {
-        let id = viewport_id(pane);
+    /// Presses `key` in a window, with the text it types.
+    pub fn press_in(&mut self, window: impl Into<WindowKey>, modifiers: Modifiers, key: Key) {
+        let id = viewport_id(window);
         self.windows.push(id, press(modifiers, key));
         let name = key.symbol_or_name();
         if modifiers.is_none() && name.len() == 1 {

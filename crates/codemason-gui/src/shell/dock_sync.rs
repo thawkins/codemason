@@ -27,7 +27,7 @@ impl Shell {
             .filter(|pane| self.layout.contains(pane))
             .collect();
         match dock::sync_visibility(&mut self.layout, &mut self.hidden, |pane| {
-            !windows.contains(pane) && (dock::pane_wanted(app, pane) || came_back == Some(pane))
+            !windows.has_pane(pane) && (dock::pane_wanted(app, pane) || came_back == Some(pane))
         }) {
             Ok(true) => {
                 self.layout_dirty = true;
@@ -61,7 +61,7 @@ impl Shell {
     pub(super) fn sync_dock(&mut self, ctx: &egui::Context) {
         self.raise_wanted_panels(ctx);
         if !self.app.diff_pane.shown {
-            self.windows.remove(PaneId::Diff);
+            self.windows.remove(&PaneId::Diff.into());
         }
         self.sync_panes(ctx);
         // Before the request for the workflow: a run that starts in a session
@@ -76,7 +76,7 @@ impl Shell {
                 } else {
                     let workflow = self.layout.panel_state(&PaneId::Workflow);
                     let is_covered =
-                        workflow != PanelState::Front && !self.windows.contains(PaneId::Workflow);
+                        workflow != PanelState::Front && !self.windows.has_pane(PaneId::Workflow);
                     workflow_tab::keyboard::give_up_unless_typing(ctx, &mut self.app, is_covered);
                 }
             }
@@ -92,16 +92,16 @@ impl Shell {
         }
         let windows = &self.windows;
         self.app.note_workflow_tab_front(
-            is_front(PaneId::Workflow) || windows.contains(PaneId::Workflow),
+            is_front(PaneId::Workflow) || windows.has_pane(PaneId::Workflow),
         );
         self.app.note_panels_in_windows(PanelsInWindows {
-            context: windows.contains(PaneId::Context),
-            autofix: windows.contains(PaneId::Autofix),
-            log: windows.contains(PaneId::Log),
+            context: windows.has_pane(PaneId::Context),
+            autofix: windows.has_pane(PaneId::Autofix),
+            log: windows.has_pane(PaneId::Log),
         });
         // A layout loaded with the sidebar hidden kept the fixed tabs where
         // they were; pin them as soon as the sidebar is back.
-        let is_away = |pane| windows.contains(pane);
+        let is_away = |pane| windows.has_pane(pane);
         match dock::pin_left_tabs_except(&mut self.layout, &mut self.hidden, is_away) {
             Ok(true) => {
                 self.layout_dirty = true;
@@ -117,7 +117,7 @@ impl Shell {
     /// Bring the workflow to the front if something has asked for it.
     pub(super) fn follow_workflow_request(&mut self, ctx: &egui::Context) {
         if let Some(request) = self.app.take_workflow_tab_request() {
-            if request.gets_keyboard || !self.windows.contains(PaneId::Workflow) {
+            if request.gets_keyboard || !self.windows.has_pane(PaneId::Workflow) {
                 self.bring_to_front(ctx, PaneId::Workflow);
             } else if self.app.workflow_question().is_some() {
                 // Work that a person has started ends with it, perhaps after they
@@ -125,10 +125,10 @@ impl Shell {
                 self.windows.raise_main(ctx);
             } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
                 // It came up by itself: the person may be typing elsewhere.
-                self.windows.call_for(ctx, PaneId::Workflow);
+                self.windows.call_for(ctx, &PaneId::Workflow.into());
             }
             if request.gets_keyboard {
-                if !self.windows.contains(PaneId::Workflow) {
+                if !self.windows.has_pane(PaneId::Workflow) {
                     self.raise_main_from_window(ctx);
                 }
                 self.in_workflow_window(ctx, workflow_tab::keyboard::request);
@@ -157,7 +157,7 @@ impl Shell {
     /// what is typed goes to the prompt or to the workflow.
     pub(super) fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
         self.bring_to_front(ctx, tab);
-        if !self.windows.contains(tab) {
+        if !self.windows.has_pane(tab) {
             self.raise_main_from_window(ctx);
         }
         if tab == PaneId::Workflow {

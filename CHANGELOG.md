@@ -361,6 +361,15 @@
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it. The same goes for the check of a GitLab token.
+- A queued `/session switch` no longer puts the draft of one session into another.
+- `/session new --branch` gives the new session the model and agent of the session you
+  asked in, also when you select another one while the worktree is made. When it fails,
+  that session says so. Both went by the session that was selected at the end.
+- An answer that you began to type in a question, such as a password, is forgotten when
+  the question is over or its session is closed. It stayed in memory.
+- The `@` menu reads a folder when you open it, and not again at every key.
+- `/reload skills` also refreshes the skills in the `/` menu, and a broken agent file is
+  reported once when you select a session in another folder, not twice.
 - In a session whose tools run in a sandbox (Docker, Podman or Kubernetes), the agent can
   ask you a question again: `AskUserQuestion` was refused there. Every other tool without
   a sandbox version is still refused.

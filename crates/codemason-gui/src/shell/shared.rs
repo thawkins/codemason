@@ -12,8 +12,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use super::Shell;
-use crate::dock::PaneId;
-use crate::panel_windows::viewport_id;
+use crate::panel_windows::{WindowKey, viewport_id};
 
 thread_local! {
     /// The shell that the panel windows of this thread show. Their callbacks must
@@ -80,9 +79,9 @@ impl SharedShell {
     fn open_windows(&self, ctx: &egui::Context) {
         let windows = with(&self.shell, |shell| shell.panel_windows(ctx)).unwrap_or_default();
         // The shell is free again: a backend with only one window calls back now.
-        for (pane, builder) in windows {
-            ctx.show_viewport_deferred(viewport_id(pane), builder, move |ui, _| {
-                draw_window(ui, pane);
+        for (key, builder) in windows {
+            ctx.show_viewport_deferred(viewport_id(&key), builder, move |ui, _| {
+                draw_window(ui, &key);
             });
         }
     }
@@ -99,11 +98,11 @@ fn with<R>(shell: &RefCell<Shell>, f: impl FnOnce(&mut Shell) -> R) -> Option<R>
     }
 }
 
-/// Draw the window of `pane`, called by egui.
-fn draw_window(ui: &mut egui::Ui, pane: PaneId) {
+/// Draw the window of `key`, called by egui.
+fn draw_window(ui: &mut egui::Ui, key: &WindowKey) {
     // None while the program ends.
     if let Some(shell) = SHOWN.with_borrow(Weak::upgrade) {
-        with(&shell, |shell| shell.draw_panel_window(ui, pane));
+        with(&shell, |shell| shell.draw_window(ui, key));
     }
 }
 

@@ -7,8 +7,22 @@
 use codemason_app_core::input_event::Key;
 
 use super::Shell;
-use crate::dialogs;
+use crate::dialogs::{self, ActiveDialog};
 use crate::keys::Focus;
+
+/// The window whose keys are sent to the App.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeysFrom {
+    /// The main one, with the prompt of the selected session.
+    Main,
+    /// The main one, while a pane has the keyboard to itself or the prompt is in
+    /// another window: no key may change the prompt.
+    MainWithoutPrompt,
+    /// The window of a panel, which has no prompt.
+    PanelWindow,
+    /// The window of a session, which is entered.
+    SessionWindow,
+}
 
 impl Shell {
     /// Forget the input that earlier frames held back, for a dialog that it was
@@ -87,22 +101,40 @@ impl Shell {
         if self.sources.is_none() {
             return;
         }
-        // A pane that has the keyboard to itself: no key may change the draft,
-        // which the person does not look at.
-        let keeps_draft = matches!(focus, Focus::Widget { .. })
-            && crate::panels::keyboard_owner::holds_all_keys(ctx);
-        // Esc stops a running turn only when typed into the focused prompt.
-        // egui drops the focus on Esc before the prompt is prepared, so an
-        // Esc typed there arrives with the prompt focused last frame.
-        let esc_stops_turn = matches!(focus, Focus::Prompt { .. })
-            || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
-        for action in self.send_keys(ctx, focus, keeps_draft, esc_stops_turn) {
+        // No key may change a draft that the person does not look at: when a pane
+        // has the keyboard to itself, and when the prompt is in another window. A
+        // dialog and the session list still get all keys. The focus does not tell
+        // who does: it is `Modal` during a compaction too, which has no dialog, so
+        // that the keys would go on to the prompt. The menu and the list of the
+        // queue take the keys, but `active` does not name them.
+        let has_prompt = !crate::panels::prompt::is_in_own_window(ctx, &self.app);
+        let is_taken = dialogs::active(&self.app).is_some()
+            || self.app.queue_menu_open
+            || self.app.queue_show_open
+            || (self.app.sidebar.focused && self.app.sidebar.visible);
+        let keeps_draft =
+            !is_taken && (!has_prompt || crate::panels::keyboard_owner::holds_all_keys(ctx));
+        let from = if keeps_draft {
+            KeysFrom::MainWithoutPrompt
+        } else {
+            KeysFrom::Main
+        };
+        let esc_stops_turn = has_prompt && self.esc_stops_turn(ctx, focus);
+        for action in self.send_keys(ctx, focus, from, esc_stops_turn) {
             self.run_action(ctx, &action);
         }
         // An action a palette row handed to the frontend.
         while let Some(action) = self.app.take_frontend_action() {
             self.run_action(ctx, &action);
         }
+    }
+
+    /// Whether Esc stops a running turn: only when it was typed into the prompt of
+    /// the window being drawn. egui drops the focus on Esc before the prompt is
+    /// prepared, so an Esc typed there arrives with the prompt focused last frame.
+    pub(super) fn esc_stops_turn(&self, ctx: &egui::Context, focus: Focus) -> bool {
+        let prompt = crate::panels::prompt::prompt_id(ctx);
+        matches!(focus, Focus::Prompt { .. }) || ctx.memory(|m| m.had_focus_last_frame(prompt))
     }
 
     /// Route the key presses of the window being drawn to `App::handle_key`.
@@ -112,7 +144,7 @@ impl Shell {
     ///
     /// * `ctx` - the frame's context, in the pass of that window.
     /// * `focus` - where its keyboard is.
-    /// * `keeps_draft` - whether no key may change the prompt.
+    /// * `from` - what that window is. Only one with a prompt lets a key change it.
     /// * `esc_stops_turn` - whether Esc stops a running turn.
     ///
     /// # Returns
@@ -122,7 +154,7 @@ impl Shell {
         &mut self,
         ctx: &egui::Context,
         focus: Focus,
-        keeps_draft: bool,
+        from: KeysFrom,
         esc_stops_turn: bool,
     ) -> Vec<String> {
         let Some(sources) = self.sources.as_ref() else {
@@ -141,16 +173,33 @@ impl Shell {
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         }
         self.app.esc_stops_turn = esc_stops_turn;
+        let keeps_draft = matches!(from, KeysFrom::MainWithoutPrompt | KeysFrom::PanelWindow);
         for key in keys {
-            if ctx.viewport_id() != egui::ViewportId::ROOT {
-                // The dialogs are in the main window, and get their keys there.
-                if dialogs::is_in_front(ctx, &self.app) {
-                    break;
+            match from {
+                KeysFrom::Main | KeysFrom::MainWithoutPrompt => {}
+                KeysFrom::PanelWindow => {
+                    // The dialogs are in the main window, and get their keys there.
+                    if dialogs::is_in_front(ctx, &self.app) {
+                        break;
+                    }
+                    // So is the menu of the prompt, which Esc would close.
+                    let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
+                    if has_menu && key.key == Key::Esc {
+                        continue;
+                    }
                 }
-                // So is the menu of the prompt, which Esc would close.
-                let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
-                if has_menu && key.key == Key::Esc {
-                    continue;
+                // A question that is not drawn here must not be answered here, not
+                // even one about this session.
+                KeysFrom::SessionWindow => {
+                    let has_unseen = match dialogs::active(&self.app) {
+                        None | Some(ActiveDialog::ContextMenu | ActiveDialog::QueueClear) => {
+                            dialogs::overlay_open(ctx)
+                        }
+                        Some(_) => true,
+                    };
+                    if has_unseen {
+                        break;
+                    }
                 }
             }
             if dialogs::confirm::is_unseen_quit_move(ctx, &self.app, key) {
