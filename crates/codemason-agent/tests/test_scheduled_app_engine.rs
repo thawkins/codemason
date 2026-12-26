@@ -746,8 +746,11 @@ async fn a_job_in_a_session_worktree_follows_the_project_that_owns_it() {
     let project = world.storage.ensure_project("/work/app").expect("project");
     let set = world.storage.set_project_backend(&project.id, Some("box"));
     set.expect("set the backend of the project");
+    // The form `create_session_worktree` records: on Windows it has the
+    // `\\?\` prefix, unlike the folder of a job.
+    let worktree = world.a.path().canonicalize().expect("canonical");
     let checkout = SessionCheckout {
-        worktree: Some(stored(world.a.path())),
+        worktree: Some(worktree.display().to_string()),
         ..SessionCheckout::default()
     };
     world
