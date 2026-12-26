@@ -14,8 +14,8 @@
 
 | Pull request | Tasks | Condition |
 | --- | --- | --- |
-| A: the map | 1 to 6 | None. Merge `main` before Task 5, which touches files that the session windows work also changes |
-| B: the jump | 7 and 8 | Tasks 5 to 10 of `2026-12-25-session-windows.md` are in `main`. Until then: stop after Task 6 |
+| A: the map | 1 to 7 | None. Merge `main` before Task 6, which touches files that the session windows work also changes |
+| B: the jump | 8 and 9 | Tasks 5 to 10 of `2026-12-25-session-windows.md` are in `main`. Until then: stop after Task 7 |
 
 ## Global Constraints
 
@@ -31,10 +31,10 @@
 ## Review Focus
 
 1. **A pull request from a fork whose branch is called `main`**: requests into `main` must not appear to wait for it. Tested in Task 2.
-2. **Two requests that target each other's branch, or a session forked from a deleted one**: no endless loop, no line to nothing. Tested in Tasks 2 and 3.
+2. **Two requests that target each other's branch, or a session forked from a deleted one**: no endless loop, no line to nothing. Tested in Tasks 2 and 4.
 3. **A forge or storage read that fails**: the card says `state unavailable`, not `ready to merge`. Tested in Task 2.
 4. **A teammate that waits below a leader collapsed in the sidebar, or under an active sidebar filter**: it is on the map and counted. Tested in Task 2.
-5. **An update while a person is panning, zoomed in or has a menu open**: the view stays where it is. Tested in Task 4.
+5. **An update while a person is panning, zoomed in or has a menu open**: the view stays where it is. Tested in Task 5.
 
 ---
 
@@ -123,14 +123,16 @@ Decisions:
 - `WaitsForAutofix`: the session is `Idle` or `Unread` and one of its requests is in `watched_requests`. Work and questions win over it, a paused Auto-fix is not it.
 - `needs_you` equals `waiting.len()`. `idle` counts sessions in none of the other groups, `failed` left out.
 - `loop_run` comes from `SessionProcessor::active_loops` and `active_loop_specs`. Both are tokio locks and `snapshot` is not async: use `try_read`, and when a lock is taken keep the value of the last snapshot, so that the card does not flicker.
-- `spec_run` comes from the view's `spec_impl_state`, which is in memory: no file of the spec is read. `Paused` when `agent_halted` or the session is `Failed`. `Stopped` and `Finished` come from Task 2b, because the live state is gone by then.
+- `spec_run` comes from the view's `spec_impl_state`, which is in memory: no file of the spec is read. `Paused` when `agent_halted` or the session is `Failed`. `Stopped` and `Finished` come from Task 3, because the live state is gone by then.
+- `App::session_map: SessionMapState` starts here with what the snapshot has to remember: the `work_since` clock and the last loops. Tasks 3 and 5 add their own fields to it.
+- A session is in the group `Needs you` when it, one of its agents, its spec run or one of its requests waits. `counts` are of all sessions, whatever the filters.
 - `SpecEnded` is the state of a session that does nothing and whose spec run has stopped or finished; work and questions win over it.
 - A session with a spec run and a question of its own waits once, as `Waiting::Session`.
 - `MapRequest::detail`: `into <branch>` for a non-default target without a known request, else the open review threads (`no threads open`, `1 thread open`, `N threads open`) when known, else `Auto-fix on`, else empty.
 - `Ready` uses the same rule as the Auto-fix card in `autofix_panel.rs`: share its function, do not write a second one.
 
 - [ ] **Step 1:** Tests, expected to FAIL:
-  - `each_state_of_a_session` (one session per `Work`), `each_state_of_a_request` in the order of the spec.
+  - `each_state_of_a_session` (one session per `Work`, except `SpecEnded`), `each_state_of_a_request` in the order of the spec.
   - `a_request_waits_for_the_one_it_targets`; `a_target_that_is_the_default_branch_never_waits` (another request comes from a branch `main`); `other_repositories_do_not_count`; `requests_that_target_each_other_end` (both lines, no loop).
   - `a_shared_request_is_there_once` (two sessions list its key).
   - `a_collapsed_or_filtered_teammate_still_waits`; `three_finished_agents_at_most`.
@@ -138,11 +140,11 @@ Decisions:
   - `filters_choose_sessions`, `failed_is_always_shown`, `archived_sessions_are_left_out`.
   - `a_watched_idle_session_waits_for_autofix`; `a_watched_session_that_works_is_working`; `a_paused_watch_is_not_waiting_for_autofix`.
   - `a_loop_shows_its_goal_and_budgets` (the default step budget included), `a_loop_without_limits_has_no_progress`, `a_finished_loop_is_gone`, `a_taken_lock_keeps_the_last_loop`, `a_loop_that_asks_needs_you`.
-  - `a_spec_run_shows_each_task` (also `--parallel`), `a_halted_spec_run_waits`, `a_finished_spec_run_waits`, `a_spec_run_with_a_question_waits_once`.
+  - `a_spec_run_shows_each_task` (also `--parallel`), `a_halted_spec_run_waits`, `a_spec_run_with_a_question_waits_once`.
   - `the_longest_wait_is_first`, `a_fork_of_a_deleted_session_has_no_source`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(test_session_map::) + test(sidebar)'`. Expected: PASS. Commit `feat: a snapshot of all sessions and their requests`.
 
-### Task 2b: Events
+### Task 3: Events
 
 **Files:** Create `crates/codemason-app-core/src/session_map/events.rs`, `tests/test_session_map_events.rs`; modify `src/app/autofix.rs`, `src/app/event_handler.rs`, `src/app/state.rs`, `src/app/init.rs`, `tests/all.rs`.
 
@@ -163,10 +165,10 @@ Decisions: recorded in `handle_autofix_trigger`, after its two checks for stale 
 
 Spec runs: `advance_spec_impl` clears the run in six places, and four of them (invalid id, unreadable spec, no task at the rank, failed write) leave no `SettledSpec`. All six go through one new `App::end_spec_impl(&SpecImplState, SpecOutcome)`, which clears the live state and pushes the event; the messages in the transcript and the settled cards stay as they are. It also keeps the `MapSpec`, stopped or finished, in `SessionMapState::ended_specs`, by session id, removed by `switch_to_session`, by the next turn and by a new run. Each advance pushes `T-006 done (6 of 14)`, one event for a parallel group.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_stays_until_the_session_is_opened` (stopped and finished; also removed by a turn), `the_newest_is_first_and_fifty_are_kept`.
+- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_waits` (`SpecEnded` in the snapshot, one `Waiting::SpecRun`), `an_ended_spec_run_stays_until_the_session_is_opened` (stopped and finished; also removed by a turn), `the_newest_is_first_and_fifty_are_kept`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(session_map) + test(autofix) + test(spec)'`. Expected: PASS. Commit `feat: record Auto-fix events for the session map`.
 
-### Task 3: The layout
+### Task 4: The layout
 
 **Files:** Create `crates/codemason-gui/src/panels/session_map.rs` (module root, empty pane), `src/panels/session_map/layout.rs`, `tests/test_session_map_layout.rs`; modify `src/panels.rs`, `tests/all.rs`.
 
@@ -191,7 +193,7 @@ Decisions: session card 250 x 74, loop and spec cards 400 x 74 directly below th
 - [ ] **Step 1:** Tests, expected to FAIL: `no_two_cards_overlap` and `every_card_is_inside_its_box` (over 40 generated snapshots with a fixed seed), `lines_of_other_cards_cross_no_card`, `a_fork_without_its_source_has_no_line`, `a_working_session_has_live_lines`, `the_same_snapshot_gives_the_same_layout`, `an_empty_snapshot_has_no_size`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(test_session_map_layout::)'`. Expected: PASS. Commit `feat(gui): lay out the session map`.
 
-### Task 4: Drawing, motion and controls
+### Task 5: Drawing, motion and controls
 
 **Files:** Create `src/material/map_card.rs`, `src/panels/session_map/draw.rs`, `tests/test_session_map_gui.rs`; modify `src/material/mod.rs`, `src/panels/session_map.rs`, `src/icons.rs` and the bundled icon font (a pause glyph), `docs/NEWUI.md` (component list).
 
@@ -214,7 +216,7 @@ Decisions:
 - `map_card` reads `title, state` as its accessible name, and `<action> <title>` for its button. `action` is `None` in this pull request.
 - Motion uses `motion_time` (0 turns all of it off) and `request_repaint_after(33 ms)` for the viewport that draws, only while something moves. Otherwise the next wake is the next update.
 - Pressing a request opens its `url` with `App::open_url`. Session cards take no press yet.
-- Events: the pane keeps the highest `nr` it has seen. A new one is drawn at once for 5 s (pulse from request to session, outlines, label), without waiting for the update; its arrival already wakes the window that receives the event, and the pane asks the viewport of its own window for a frame. The strip is three lines high and scrolls. Lines take no press yet (Task 8).
+- Events: the pane keeps the highest `nr` it has seen. A new one is drawn at once for 5 s (pulse from request to session, outlines, label), without waiting for the update; its arrival already wakes the window that receives the event, and the pane asks the viewport of its own window for a frame. The strip is three lines high and scrolls. Lines take no press yet (Task 9).
 - Loops and spec runs share `material::run_card(ui, palette, rect, &RunCard { title, detail, progress, facts, tone, action })` in `src/material/run_card.rs`, on the existing `paint_linear_progress`. Token counts are shortened by the app's own formatter. Its accessible name reads all its lines.
 - When no project is shown: `panels::empty_state` with `No active sessions` and, when there are idle ones, `Show idle sessions`.
 
@@ -222,7 +224,7 @@ Decisions:
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(session_map) + test(material)'`. Expected: PASS.
 - [ ] **Step 4:** Draw 100 sessions with 100 requests in a release test marked `#[ignore]`, and write the time below. **Over 8 ms: stop and show the user.** Commit `feat(gui): draw the session map`.
 
-### Task 5: The tab and its window
+### Task 6: The tab and its window
 
 **Files:** Modify `src/dock.rs`, `src/panel_windows.rs`, `src/shell/panel_windows.rs`, `src/shell/dock_view.rs`, `src/shell/actions.rs`, `src/shell/input.rs`, `crates/codemason-app-core/src/shortcuts.rs`; tests `tests/test_dock.rs`, `tests/support/panel_windows.rs`, `tests/test_panel_windows_gui.rs`, `tests/test_tab_tear_off.rs`.
 
@@ -231,7 +233,7 @@ Decisions:
 - [ ] **Step 3:** Implement `PaneId::SessionMap`: label `Session map`, permissions and `can_tear_off` as `Workflow`, `pane_wanted` always true, first window size `LARGE`. `place_workflow_tab` becomes `place_chat_tab(pane, after)`, used for both; the layout file gets `session_map_tab`. Actions without a default key: `view.session_map` (`Show Session Map`) and `window.session_map` (`Move Session Map to Own Window`). The tab title gets `(N waiting)` from `Counts::needs_you`.
 - [ ] **Step 4:** Run `timeout 1500 cargo nextest run -p codemason-gui --no-fail-fast`. Expected: PASS. Commit `feat(gui): the session map is a tab with a window of its own`.
 
-### Task 6: Documents and the whole check
+### Task 7: Documents and the whole check
 
 - [ ] **Step 1:** Update `SPEC.md`, `QUICKSTART.md`, `GUI-QUICKSTART.md` and `CHANGELOG.md`.
 - [ ] **Step 2:** Run the app (skill `run`) with several sessions, take a screenshot of the torn-off window and show it to the user beside the mockup.
@@ -241,7 +243,7 @@ Decisions:
 
 ## Pull request B
 
-### Task 7: Go to a session, wherever it is shown
+### Task 8: Go to a session, wherever it is shown
 
 **Files:** Create `crates/codemason-gui/src/shell/reveal.rs`, `tests/test_session_map_jump.rs`; modify `src/shell.rs`, `src/shell/dock_sync.rs`, `crates/codemason-app-core/src/session_map.rs`.
 
@@ -262,12 +264,12 @@ Decisions: with a window, `reveal_session` only raises it and does not call `swi
 - [ ] **Step 1:** Tests over the whole `Shell` with `FakeWindows`, expected to FAIL: `a_session_with_a_window_is_raised_there` (the main window is not raised, and its selected session is the same), `a_session_without_a_window_opens_in_the_main_one`, `an_agents_question_opens_where_it_is_answered` (once in a window, once in the main one), `a_window_that_gets_no_focus_asks_for_attention` (that one, not the main one), `a_deleted_session_is_reported`, `it_works_from_a_torn_off_map_with_the_main_window_minimized`, `the_map_stays_open`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(session_map) + test(session_windows) + test(panel_windows)'`. Expected: PASS. Commit `feat(gui): go to a session in the window that shows it`.
 
-### Task 8: The buttons
+### Task 9: The buttons
 
-**Files:** Modify `src/panels/session_map.rs`, `src/panels/session_map/draw.rs`; test `tests/test_session_map_jump.rs`; documents as in Task 6.
+**Files:** Modify `src/panels/session_map.rs`, `src/panels/session_map/draw.rs`; test `tests/test_session_map_jump.rs`; documents as in Task 7.
 
 - `Answer` on what waits, `Open session` on a request with Auto-fix paused and on a paused, stopped or finished spec run, `Go to next waiting (N)` in the toolbar, and the press on session cards, agent cards and event lines, all through `request_reveal(answering_session(id))`.
 - `Go to next waiting` remembers the last one it went to and goes on after it, back to the first at the end. An agent that has no session yet takes no press.
 
 - [ ] **Step 1:** Tests, expected to FAIL: `answer_goes_to_the_session` (permission, question, plan, teammate), `open_session_does_not_resume_autofix`, `open_session_does_not_resume_a_spec_run`, `going_to_an_ended_spec_run_clears_it`, `next_goes_through_all_and_starts_again`, `next_is_gone_when_nothing_waits`, `an_answered_question_loses_its_button_with_the_next_update`, `a_card_is_pressed_with_enter`, `an_event_line_goes_to_its_session`.
-- [ ] **Step 2:** Implement. **Step 3:** Repeat Task 6, Steps 1 to 3. Commit `feat(gui): jump from the session map to what waits`.
+- [ ] **Step 2:** Implement. **Step 3:** Repeat Task 7, Steps 1 to 3. Commit `feat(gui): jump from the session map to what waits`.

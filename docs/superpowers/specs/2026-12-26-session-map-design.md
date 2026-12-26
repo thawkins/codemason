@@ -1,8 +1,6 @@
 # Session map
 
-Status: approved 2026-12-26, from a mockup. One finding made after the approval is
-marked **New** below. The person added Auto-fix waiting, events, `/loop` and
-`/spec impl` on the same day; those parts are not approved yet.
+Status: approved 2026-12-26, from a mockup.
 
 ## Intent
 
@@ -72,7 +70,7 @@ same host, and A targets the branch B comes from. A target that is the project's
 branch never counts. When the target is another branch without a known request, the
 detail line says `into <branch>`.
 
-**New: forks.** CodeMason does not record which session a fork was copied from. The map
+**Forks.** CodeMason does not record which session a fork was copied from. The map
 needs that stored. Forks made before this change show no line.
 
 **Loops.** A session that runs a `/loop` says `working in a loop` and has a loop card below
