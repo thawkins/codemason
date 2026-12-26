@@ -4,8 +4,9 @@
 //! below it, and one column of requests at its right. A line between
 //! neighbours is straight. A session's line to another of its requests
 //! branches off in the gap between the two columns, unless a run card is in the
-//! way. Every other line runs where no card can be: in a gutter at the side of its box, in the gap above a session's block, below the
-//! cards of a box, between two columns of boxes or below all boxes.
+//! way. Every other line runs where no card can be: in a gutter at the side of
+//! its box, in the gap above a session's block, below the cards of a box,
+//! between two columns of boxes or below all boxes.
 //!
 //! Dependencies: `codemason_app_core::session_map` for the snapshot, and egui's
 //! geometry types. Nothing here draws or reads anything.

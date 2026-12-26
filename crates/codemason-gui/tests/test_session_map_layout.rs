@@ -324,6 +324,24 @@ fn every_link_of_the_snapshot_has_one_line() {
     });
 }
 
+/// Whether `x` is in the gap between the sessions and the requests of the box of
+/// session `from`.
+fn is_between_the_columns(layout: &MapLayout, from: &CardId, x: f32) -> bool {
+    let session = rect(layout, from);
+    let lane = layout
+        .lanes
+        .iter()
+        .find(|lane| lane.rect.contains_rect(session))
+        .expect("the box of the session");
+    let requests = layout
+        .cards
+        .iter()
+        .filter(|(id, card)| matches!(id, CardId::Request(_)) && lane.rect.contains_rect(*card))
+        .map(|(_, card)| card.left())
+        .fold(f32::INFINITY, f32::min);
+    session.right() < x && x < requests && requests.is_finite()
+}
+
 #[test]
 fn lines_outside_the_trees_have_tracks_of_their_own() {
     for_generated(|_, layout| {
@@ -344,7 +362,8 @@ fn lines_outside_the_trees_have_tracks_of_their_own() {
                 }
             }
         }
-        for runs in upright.values() {
+        for (x, runs) in &upright {
+            let x = f32::from_bits(*x);
             for (i, a) in runs.iter().enumerate() {
                 for b in &runs[i + 1..] {
                     let (&(one, top, bottom), &(two, other_top, other_bottom)) = (a, b);
@@ -352,8 +371,9 @@ fn lines_outside_the_trees_have_tracks_of_their_own() {
                     let (first, second) = (&layout.lines[one], &layout.lines[two]);
                     let trunk = first.kind == LineKind::Opened
                         && second.kind == LineKind::Opened
-                        && first.from == second.from;
-                    assert!(one == two || apart || trunk, "{a:?} {b:?}");
+                        && first.from == second.from
+                        && is_between_the_columns(layout, &first.from, x);
+                    assert!(one == two || apart || trunk, "{a:?} {b:?} at {x}");
                 }
             }
         }
