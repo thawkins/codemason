@@ -9,12 +9,15 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use codemason_app_core::app::research_review::PendingReview;
+use codemason_app_core::app::research_review_edit::{Property, RecipePlan, ResearchKind};
 use codemason_app_core::app::{
     App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, ModelLoadingState,
     ModelPickerEntry, PERMISSION_ANSWER_DELAY, PendingForceCleanup, PendingQuestion,
     PlanApprovalState, ProviderSetupStep, ProviderSource, QuestionRequest, QueuedInput,
     RollbackOfferState,
 };
+use codemason_app_core::research_progress::ResearchProgress;
 use codemason_app_core::sessions_sidebar_state;
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::about::{self, ABOUT_TITLE};
@@ -25,6 +28,9 @@ use codemason_gui::dialogs::model_picker::{FILTER_LABEL, MODEL_PICKER_TITLE};
 use codemason_gui::dialogs::palette::PALETTE_TITLE;
 use codemason_gui::dialogs::permission::{ALLOW_ONCE, PERMISSION_TITLE};
 use codemason_gui::dialogs::progress::LOADING_LABEL;
+use codemason_gui::dialogs::research_review::{
+    ADD_DETAIL, CONTINUE_RUN, HIDE, NEW_DETAIL, TRACK_TITLE,
+};
 use codemason_gui::dialogs::research_view::{FIND_LABEL, RESEARCH_VIEW_TITLE};
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::dialogs::swarm::{self, SWARM_TITLE};
@@ -33,6 +39,7 @@ use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, WindowKey, viewport_id};
 use codemason_gui::panels::plan_widget::REJECT;
 use codemason_gui::panels::question_widget::{DISMISS, SELECT_OPTION};
+use codemason_gui::panels::research_widget::REVIEW_LIST_LABEL;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
@@ -1001,6 +1008,105 @@ fn a_bound_dialog_closes_when_the_selection_changes_under_it() {
         places(&rig, &windows, MODEL_PICKER_TITLE),
         [false, true, false]
     );
+}
+
+// --------------------------------------------------------- the review of a research
+
+/// Lets the research `name` of the session `id` wait for its list to be checked.
+fn review(rig: &mut Rig, id: &str, name: &str) {
+    let plan = RecipePlan {
+        kind: ResearchKind::Track,
+        ranked_by: String::new(),
+        alternatives: Vec::new(),
+        also_seen: Vec::new(),
+        item_kind: format!("kind of {name}"),
+        properties: vec![Property::named("Version")],
+    };
+    let waiting = PendingReview {
+        name: name.to_string(),
+        topic: format!("topic of {name}"),
+        plan,
+        deadline: None,
+        session_id: Some(id.to_string()),
+    };
+    rig.act(|app| app.research_reviews.push(waiting));
+    // More than the screen waits for after a key.
+    rig.steps(12);
+}
+
+#[test]
+fn a_research_review_opens_in_the_window_of_its_session() {
+    let (mut rig, [a, _, c], windows) = rig_with_windows();
+    review(&mut rig, &a, "one");
+    assert_eq!(places(&rig, &windows, TRACK_TITLE), [false, true, false]);
+    // It stops no other window.
+    assert_eq!(places(&rig, &windows, WAITING), [false; 3]);
+    rig.type_text("in c");
+    assert_eq!(draft(&rig, &c), "in c");
+    // Also when its session is the selected one.
+    select(&mut rig, &a);
+    rig.steps(12);
+    assert_eq!(places(&rig, &windows, TRACK_TITLE), [false, true, false]);
+    // It goes to the main window with its session.
+    rig.close_window(&windows[0]);
+    rig.steps(12);
+    assert!(main_has(&rig, TRACK_TITLE));
+}
+
+#[test]
+fn the_card_of_a_run_opens_its_review_in_the_window() {
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    rig.act(|app| {
+        app.with_entered_session(&a, |app| {
+            let run = ResearchProgress::new("one", "topic of one");
+            app.begin_research_progress(run.with_kind(ResearchKind::Track));
+        });
+    });
+    review(&mut rig, &a, "one");
+    rig.click_in(&windows[0], HIDE);
+    rig.steps(12);
+    assert_eq!(places(&rig, &windows, TRACK_TITLE), [false; 3]);
+    rig.click_in(&windows[0], REVIEW_LIST_LABEL);
+    assert_eq!(places(&rig, &windows, TRACK_TITLE), [false, true, false]);
+}
+
+/// Each keeps what is typed and not added, also while the other one is worked on.
+#[test]
+fn two_research_reviews_keep_their_own_state() {
+    let (mut rig, [a, b, _], windows) = rig_with_windows();
+    review(&mut rig, &a, "one");
+    review(&mut rig, &b, "two");
+    assert_eq!(places(&rig, &windows, TRACK_TITLE), [false, true, true]);
+    for (window, text) in windows.iter().zip(["for one", "for two"]) {
+        rig.click_in(window, ADD_DETAIL);
+        rig.steps(2);
+        rig.type_in(window, text);
+    }
+    let typed = [&windows[0], &windows[1]].map(|it| {
+        rig.windows
+            .value(viewport_id(it), Role::TextInput, NEW_DETAIL)
+    });
+    assert_eq!(
+        typed.each_ref().map(Option::as_deref),
+        [Some("for one"), Some("for two")]
+    );
+    rig.click_in(&windows[1], CONTINUE_RUN);
+    rig.steps(12);
+    let left: Vec<String> = (rig.app().research_reviews.iter())
+        .map(|it| it.name.clone())
+        .collect();
+    assert_eq!(left, ["one"]);
+    let id = viewport_id(&windows[0]);
+    let typed = rig.windows.value(id, Role::TextInput, NEW_DETAIL);
+    assert_eq!(typed.as_deref(), Some("for one"));
+    // And in the main window, when the other one closes.
+    select(&mut rig, &a);
+    rig.close_window(&windows[0]);
+    rig.steps(12);
+    let field = rig
+        .harness
+        .get_by_role_and_label(Role::TextInput, NEW_DETAIL);
+    assert_eq!(field.value().as_deref(), Some("for one"));
 }
 
 // ------------------------------------------------------- the questions nobody has seen

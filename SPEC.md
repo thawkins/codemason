@@ -3639,8 +3639,9 @@ window for a person yet. Design:
   window (`window_slot`).
 
 - **Questions and dialogs** (`shell/dialog_home.rs`, `app/dialog_opener.rs`,
-  `app/app_dialog.rs`). A permission request, a rollback offer and a force-cleanup are asked
-  in the window of their session and block only that. A dialog that exists once in the app opens in the
+  `app/app_dialog.rs`). A permission request, a rollback offer, a force-cleanup and the list
+  of a research to be checked (`dialogs/research_review.rs`) are shown in the window of
+  their session and block only that. A dialog that exists once in the app opens in the
   window where it was asked for, its home, and its choice is for the session there. Every
   other window is dimmed, takes no key, and says
   `Waiting for an answer in "<title of the home>"`; a click raises the home. A dialog that

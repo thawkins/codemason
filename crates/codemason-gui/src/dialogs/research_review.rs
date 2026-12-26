@@ -15,6 +15,10 @@
 //! before the change is written, and the review is looked up again by name
 //! after, because its time can run out in that moment.
 //!
+//! **Where.** In the window that shows the session of the run, as each question of a
+//! session; it stops no other window. What is typed and not added is kept when the
+//! session moves to another window.
+//!
 //! **When it opens.** By itself, for the oldest review of the session in front,
 //! once the message being written is empty, no other dialog is open and nothing
 //! was pressed for [`QUIET_SECS`]. So it neither takes the keyboard from
@@ -72,6 +76,7 @@ use crate::material::text_field::{self, outlined_text_field_limited, outlined_te
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 use crate::panels::prompt::prompt_id;
+use crate::window_slot::window_slot;
 
 /// Title of the screen for a comparison, also its accessible name.
 pub const COMPARE_TITLE: &str = "Check the comparison";
@@ -224,13 +229,11 @@ struct Closing {
     until: f64,
 }
 
-/// The screen's state between frames.
+/// What is kept for the reviews of all sessions, whichever window shows them.
 #[derive(Debug, Default)]
-struct Screen {
-    shown: Option<Shown>,
-    closing: Option<Closing>,
-    /// The review to open next, whatever else is going on in the window.
-    asked: Option<String>,
+struct Kept {
+    /// The reviews to open next, whatever else is going on in their window.
+    asked: Vec<String>,
     /// The reviews that were hidden, which do not open by themselves.
     hidden: Vec<String>,
     /// By the name of the review.
@@ -239,6 +242,15 @@ struct Screen {
     numbers: HashMap<String, u64>,
     /// The number given last.
     last_number: u64,
+}
+
+/// The screen's state between frames, in one window.
+#[derive(Debug, Default)]
+struct Screen {
+    shown: Option<Shown>,
+    closing: Option<Closing>,
+    /// While the screen is worked on; else it is in egui memory.
+    kept: Kept,
     /// The frame time of the last key or button press.
     pressed: f64,
     /// Whether the last frame drew the screen.
@@ -247,31 +259,48 @@ struct Screen {
 
 type SharedScreen = Arc<Mutex<Screen>>;
 
-/// The screen's state in egui memory.
+/// The state of the screen of the window being drawn, in egui memory.
 fn screen(ctx: &egui::Context) -> SharedScreen {
-    let id = Id::unique("codemason_research_review");
+    let id = window_slot(ctx, Id::unique("codemason_research_review"));
     ctx.data_mut(|d| d.get_temp_mut_or_default::<SharedScreen>(id).clone())
 }
 
-/// Open the review of `name` in the next frame, if it still waits.
+/// What is kept for the reviews, in egui memory.
+fn kept(ctx: &egui::Context) -> Arc<Mutex<Kept>> {
+    let id = Id::unique("codemason_research_reviews");
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Kept>>>(id).clone())
+}
+
+/// Open the review of `name` in the next frame of the window that shows its session,
+/// if it still waits.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the window's context.
 /// * `name` - the research item.
 pub fn open(ctx: &egui::Context, name: &str) {
-    let shared = screen(ctx);
-    let mut screen = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    screen.asked = Some(name.to_string());
+    let kept = kept(ctx);
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    kept.asked.push(name.to_string());
     ctx.request_repaint();
 }
 
-/// Whether the screen is up.
+/// Whether the screen is up in the window being drawn.
 #[must_use]
 pub fn is_open(ctx: &egui::Context) -> bool {
     let shared = screen(ctx);
     let screen = shared.lock().unwrap_or_else(PoisonError::into_inner);
     screen.drawn
+}
+
+/// The research item whose review is up in the window being drawn, also for the moment
+/// after it has ended.
+pub(super) fn shown(ctx: &egui::Context) -> Option<String> {
+    let shared = screen(ctx);
+    let screen = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let closing = screen.closing.as_ref().map(|it| &it.review);
+    let review = screen.shown.as_ref().map(|it| &it.review).or(closing);
+    review.filter(|_| screen.drawn).map(|it| it.name.clone())
 }
 
 /// The time `review` has left: a countdown, or that it waits.
@@ -317,34 +346,48 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 pub fn show_at(ctx: &egui::Context, app: &mut App, now: Instant) -> bool {
     let shared = screen(ctx);
     let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let screen = &mut *guard;
     let time = ctx.input(|i| i.time);
+    let has_overlay = super::has_app_overlay(ctx);
+    let kept = kept(ctx);
+    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.kept = std::mem::take(&mut *kept);
+    let drawn = frame(ctx, app, &mut guard, time, now, has_overlay);
+    *kept = std::mem::take(&mut guard.kept);
+    drawn
+}
+
+/// Draw a frame of `screen` at the frame time `time`. `has_overlay` is whether another
+/// overlay is open.
+fn frame(
+    ctx: &egui::Context,
+    app: &mut App,
+    screen: &mut Screen,
+    time: f64,
+    now: Instant,
+    has_overlay: bool,
+) -> bool {
     if ctx.input(|i| i.raw.events.iter().any(is_press)) {
         screen.pressed = time;
     }
     let was_drawn = std::mem::take(&mut screen.drawn);
-    screen.keep_only(&app.research_reviews);
+    screen.kept.keep_only(&app.research_reviews);
     screen.follow(app, time, now);
-    let blocked =
-        app.research_plan.is_some() || super::active(app).is_some() || super::locks_prompt(app);
+    // A session with a window of its own is asked there.
+    let blocked = app.is_shown_in_own_window()
+        || app.research_plan.is_some()
+        || super::active(app).is_some()
+        || super::locks_prompt(app);
     if blocked {
         // It comes back when what is in front has gone.
         if let Some(shown) = screen.shown.take() {
-            screen.asked = Some(shown.review.name);
+            screen.kept.asked.push(shown.review.name);
         }
         screen.closing = None;
         return false;
     }
-    // `drawn` is false here, so this is about the other overlays.
-    if screen.shown.is_none() && screen.closing.is_none() {
-        drop(guard);
-        let other = super::overlay_open(ctx);
-        guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
-        if !other {
-            guard.choose(ctx, app, time);
-        }
+    if !has_overlay && screen.shown.is_none() && screen.closing.is_none() {
+        screen.choose(ctx, app, time);
     }
-    let screen = &mut *guard;
     let palette = palette_for(app, ctx);
     if let Some(closing) = &screen.closing {
         screen.drawn = time < closing.until;
@@ -390,18 +433,18 @@ fn is_press(event: &egui::Event) -> bool {
     )
 }
 
-impl Screen {
+impl Kept {
     /// Forget what is kept for reviews that have ended.
     fn keep_only(&mut self, reviews: &[PendingReview]) {
         let waits = |name: &String| reviews.iter().any(|review| review.name == *name);
         self.hidden.retain(waits);
         self.drafts.retain(|name, _| waits(name));
         self.numbers.retain(|name, _| waits(name));
-        if !self.asked.as_ref().is_some_and(waits) {
-            self.asked = None;
-        }
+        self.asked.retain(waits);
     }
+}
 
+impl Screen {
     /// Bring the review on screen in line with the App: drop it when another
     /// session is in front, and close it when it has ended.
     fn follow(&mut self, app: &App, time: f64, now: Instant) {
@@ -458,15 +501,19 @@ impl Screen {
 
     /// Pick the review to show, if it is time to show one.
     fn choose(&mut self, ctx: &egui::Context, app: &App, time: f64) {
+        let kept = &mut self.kept;
         let mut own = app
             .research_reviews
             .iter()
             .filter(|review| review.session_id == app.session.session_id);
-        let review = if let Some(name) = self.asked.take() {
-            self.hidden.retain(|hidden| *hidden != name);
-            own.find(|review| review.name == name)
+        // The others are for the windows of their sessions.
+        let asked = own.clone().find(|review| kept.asked.contains(&review.name));
+        let review = if let Some(review) = asked {
+            kept.asked.retain(|name| *name != review.name);
+            kept.hidden.retain(|name| *name != review.name);
+            asked
         } else {
-            let next = own.find(|review| !self.hidden.contains(&review.name));
+            let next = own.find(|review| !kept.hidden.contains(&review.name));
             // The prompt repaints the window when its text changes.
             if next.is_none() || !app.session.input.is_empty() {
                 return;
@@ -479,8 +526,8 @@ impl Screen {
             next
         };
         self.shown = review.map(|review| {
-            let last = &mut self.last_number;
-            let number = *self.numbers.entry(review.name.clone()).or_insert_with(|| {
+            let last = &mut kept.last_number;
+            let number = *kept.numbers.entry(review.name.clone()).or_insert_with(|| {
                 *last += 1;
                 *last
             });
@@ -541,7 +588,7 @@ fn draw_review(
         .count();
     let mut frame = Frame {
         plan: review.plan.clone(),
-        drafts: screen.drafts.remove(&name).unwrap_or_default(),
+        drafts: screen.kept.drafts.remove(&name).unwrap_or_default(),
         busy: false,
         gone: false,
         stop: false,
@@ -600,7 +647,7 @@ fn draw_review(
     } else {
         if hide {
             screen.shown = None;
-            screen.hidden.push(name.clone());
+            screen.kept.hidden.push(name.clone());
         }
         return keep(screen, name, frame.drafts);
     };
@@ -620,7 +667,7 @@ fn draw_review(
 
 /// Keep `drafts` for the next frame that shows `name`.
 fn keep(screen: &mut Screen, name: String, drafts: Drafts) {
-    screen.drafts.insert(name, drafts);
+    screen.kept.drafts.insert(name, drafts);
 }
 
 /// How long the countdown to `deadline` shows the same text.

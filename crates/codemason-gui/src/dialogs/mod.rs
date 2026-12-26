@@ -355,7 +355,8 @@ pub fn locks_prompt(app: &App) -> bool {
 }
 
 /// Whether an overlay dialog of the GUI's own is in front of the window being drawn:
-/// an `Overlay` or the review of a research list.
+/// one that stops every window (`Overlay`), or the review of a research list, which
+/// is in the window of its session.
 ///
 /// Both the key router and the native-menu gate read this, so a new overlay cannot be
 /// added to one and missed by the other (the Template dialog was missing from both,
@@ -370,12 +371,12 @@ pub fn locks_prompt(app: &App) -> bool {
 /// `true` while any of those overlays is open.
 #[must_use]
 pub fn overlay_open(ctx: &egui::Context) -> bool {
-    has_app_overlay(ctx)
+    has_app_overlay(ctx) || research_review::is_open(ctx)
 }
 
 /// Whether an overlay is open that stops every window but the one that shows it.
 pub(crate) fn has_app_overlay(ctx: &egui::Context) -> bool {
-    Overlay::open(ctx).next().is_some() || research_review::is_open(ctx)
+    Overlay::open(ctx).next().is_some()
 }
 
 /// Whether a dialog of any kind is in front of the panes: one of app-core's
@@ -463,8 +464,8 @@ pub(crate) struct Front {
     /// Which permission is asked for, or what a notice says, as one follows another.
     subject: Option<String>,
     overlays: Vec<Overlay>,
-    /// Whether a research list is to be checked.
-    review: bool,
+    /// Which research list is to be checked.
+    review: Option<String>,
 }
 
 impl Front {
@@ -484,9 +485,9 @@ impl Front {
             dialog,
             subject,
             overlays: Overlay::open(ctx).collect(),
-            review: research_review::is_open(ctx),
+            review: research_review::shown(ctx),
         };
-        let is_empty = dialog.is_none() && front.overlays.is_empty() && !front.review;
+        let is_empty = dialog.is_none() && front.overlays.is_empty() && front.review.is_none();
         (!is_empty).then_some(front)
     }
 
@@ -579,6 +580,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if is_main && dialog != Some(ActiveDialog::WorkflowQuestion) {
         research_alert::show(ctx, app);
         research_plan::show(ctx, app);
+    }
+    // This one is about one session, so it is in the window of that.
+    if dialog != Some(ActiveDialog::WorkflowQuestion) {
         research_review::show(ctx, app);
     }
     match dialog {
