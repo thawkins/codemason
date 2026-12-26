@@ -11,6 +11,9 @@
 //! schedule or by hand, and either belongs to the asking owner or has a recent
 //! heartbeat. A webhook run holds nothing back.
 //!
+//! A job created in the app has one session, so for [`JobSource::App`] a run
+//! is live in every folder, and also while it is suspended.
+//!
 //! Timestamps are RFC 3339 (UTC) strings as written by
 //! [`DateTime::to_rfc3339`], which order as text the way the times order.
 //! Depends on `rusqlite`, `chrono` and the connections of [`Storage`].
@@ -24,6 +27,9 @@ use super::Storage;
 
 /// Detail of a run that was skipped because another one was live.
 const SKIPPED_DETAIL: &str = "the previous run is still going";
+
+/// Detail of a run that was skipped because the live one is suspended.
+const SUSPENDED_DETAIL: &str = "the previous run is suspended";
 
 /// Detail of a run whose owner stopped reporting.
 const INTERRUPTED_DETAIL: &str = "interrupted: the process running it stopped";
@@ -168,52 +174,30 @@ impl Storage {
         if !due {
             return Ok(ClaimOutcome::NotClaimed);
         }
-        let outcome = if live_run_exists(&tx, run.source, &run.job_id, &run.directory, owner)? {
-            // A one-shot is claimed again at every tick until the live run
-            // ends; one skipped row is enough to say why it waits.
-            let recorded: bool = next_due.is_none()
-                && tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM scheduled_runs \
-                     WHERE source = ?1 AND job_id = ?2 AND directory = ?3 \
-                     AND outcome = ?4 AND started_at >= ?5)",
+        let one_shot_due = next_due.is_none().then_some(expected_due.as_str());
+        let outcome = record_claimed_run(&tx, run, one_shot_due, owner)?;
+        match outcome {
+            ClaimOutcome::Started => {
+                tx.execute(
+                    "UPDATE scheduled_timers SET next_due = COALESCE(?3, next_due), \
+                     done = ?3 IS NULL, last_fired = ?4 WHERE id = ?1 AND directory = ?2",
                     params![
-                        run.source.as_str(),
                         run.job_id,
-                        run.directory,
-                        RunOutcome::Skipped.as_str(),
-                        expected_due
+                        claim.timer_directory,
+                        next_due,
+                        run.started_at.to_rfc3339()
                     ],
-                    |row| row.get(0),
                 )?;
-            if !recorded {
-                let skipped = ScheduledRun {
-                    ended_at: Some(run.started_at),
-                    outcome: Some(RunOutcome::Skipped),
-                    detail: Some(SKIPPED_DETAIL.to_string()),
-                    ..run.clone()
-                };
-                insert_run(&tx, &skipped, owner)?;
             }
-            tx.execute(
-                "UPDATE scheduled_timers SET next_due = COALESCE(?3, next_due) \
-                 WHERE id = ?1 AND directory = ?2",
-                params![run.job_id, claim.timer_directory, next_due],
-            )?;
-            ClaimOutcome::Skipped
-        } else {
-            insert_run(&tx, run, owner)?;
-            tx.execute(
-                "UPDATE scheduled_timers SET next_due = COALESCE(?3, next_due), \
-                 done = ?3 IS NULL, last_fired = ?4 WHERE id = ?1 AND directory = ?2",
-                params![
-                    run.job_id,
-                    claim.timer_directory,
-                    next_due,
-                    run.started_at.to_rfc3339()
-                ],
-            )?;
-            ClaimOutcome::Started
-        };
+            ClaimOutcome::Skipped => {
+                tx.execute(
+                    "UPDATE scheduled_timers SET next_due = COALESCE(?3, next_due) \
+                     WHERE id = ?1 AND directory = ?2",
+                    params![run.job_id, claim.timer_directory, next_due],
+                )?;
+            }
+            ClaimOutcome::NotClaimed => {}
+        }
         tx.commit()?;
         Ok(outcome)
     }
@@ -250,7 +234,8 @@ impl Storage {
     /// Records a run that no timer started, owned by `owner`.
     ///
     /// Returns `false` and records nothing for a manual run while a run of the
-    /// job is live in the same folder. A webhook run is always recorded.
+    /// job is live (see the module documentation). A webhook run is always
+    /// recorded.
     ///
     /// # Errors
     ///
@@ -261,7 +246,7 @@ impl Storage {
         let refused = match run.trigger {
             RunTrigger::Webhook | RunTrigger::Schedule => false,
             RunTrigger::Manual => {
-                live_run_exists(&tx, run.source, &run.job_id, &run.directory, owner)?
+                live_run(&tx, run.source, &run.job_id, &run.directory, owner)?.is_some()
             }
         };
         if refused {
@@ -377,7 +362,8 @@ impl Storage {
     }
 
     /// Whether a run of the job is live in `directory`, as seen by `owner`
-    /// (see the module documentation).
+    /// (see the module documentation; `directory` does not count for a job of
+    /// the app).
     ///
     /// # Errors
     ///
@@ -390,7 +376,7 @@ impl Storage {
         owner: RunOwner<'_>,
     ) -> Result<bool> {
         let conn = lock_conn_read!(self)?;
-        Ok(live_run_exists(&conn, source, job_id, directory, owner)?)
+        Ok(live_run(&conn, source, job_id, directory, owner)?.is_some())
     }
 
     /// The `limit` most recently started runs of a job, over all folders,
@@ -413,6 +399,29 @@ impl Storage {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let runs = stmt
             .query_map(params![source.as_str(), job_id, limit], run_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(runs)
+    }
+
+    /// The `limit` most recently started runs of all jobs of `source`, newest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn list_runs_of_source(
+        &self,
+        source: JobSource,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} FROM scheduled_runs WHERE source = ?1 \
+             ORDER BY started_at DESC, rowid DESC LIMIT ?2"
+        ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let runs = stmt
+            .query_map(params![source.as_str(), limit], run_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(runs)
     }
@@ -459,18 +468,75 @@ impl Storage {
     }
 }
 
-/// Whether a run of the job is live in `directory`, as seen by `owner`.
-fn live_run_exists(
+/// Records what the claim of a due time led to: the run itself, or a skipped
+/// one while another is live.
+///
+/// `one_shot_due` is the claimed due time of a one-shot, as stored. A one-shot
+/// is claimed again at every tick until the live run ends, and one skipped row
+/// since that time is enough to say why it waits.
+pub(super) fn record_claimed_run(
+    conn: &Connection,
+    run: &ScheduledRun,
+    one_shot_due: Option<&str>,
+    owner: RunOwner<'_>,
+) -> rusqlite::Result<ClaimOutcome> {
+    let Some(suspended) = live_run(conn, run.source, &run.job_id, &run.directory, owner)? else {
+        insert_run(conn, run, owner)?;
+        return Ok(ClaimOutcome::Started);
+    };
+    let recorded: bool = match one_shot_due {
+        Some(since) => conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM scheduled_runs \
+             WHERE source = ?1 AND job_id = ?2 AND directory = ?3 \
+             AND outcome = ?4 AND started_at >= ?5)",
+            params![
+                run.source.as_str(),
+                run.job_id,
+                run.directory,
+                RunOutcome::Skipped.as_str(),
+                since
+            ],
+            |row| row.get(0),
+        )?,
+        None => false,
+    };
+    if !recorded {
+        let detail = if suspended {
+            SUSPENDED_DETAIL
+        } else {
+            SKIPPED_DETAIL
+        };
+        let skipped = ScheduledRun {
+            ended_at: Some(run.started_at),
+            outcome: Some(RunOutcome::Skipped),
+            detail: Some(detail.to_string()),
+            ..run.clone()
+        };
+        insert_run(conn, &skipped, owner)?;
+    }
+    Ok(ClaimOutcome::Skipped)
+}
+
+/// The live run of the job in `directory`, as seen by `owner`: `None` if there
+/// is none, else whether all live runs are suspended.
+///
+/// A job of the app has one session, so its runs count in every folder and
+/// while suspended.
+fn live_run(
     conn: &Connection,
     source: JobSource,
     job_id: &str,
     directory: &str,
     owner: RunOwner<'_>,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<Option<bool>> {
+    let one_session = match source {
+        JobSource::App => true,
+        JobSource::Config => false,
+    };
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM scheduled_runs \
-         WHERE source = ?1 AND job_id = ?2 AND directory = ?3 AND ended_at IS NULL \
-         AND suspended = 0 AND trigger IN (?4, ?5) AND (owner = ?6 OR heartbeat_ms >= ?7))",
+        "SELECT MIN(suspended) FROM scheduled_runs \
+         WHERE source = ?1 AND job_id = ?2 AND (?8 OR (directory = ?3 AND suspended = 0)) \
+         AND ended_at IS NULL AND trigger IN (?4, ?5) AND (owner = ?6 OR heartbeat_ms >= ?7)",
         params![
             source.as_str(),
             job_id,
@@ -478,7 +544,8 @@ fn live_run_exists(
             RunTrigger::Schedule.as_str(),
             RunTrigger::Manual.as_str(),
             owner.token,
-            owner.stale_before_ms
+            owner.stale_before_ms,
+            one_session
         ],
         |row| row.get(0),
     )
@@ -513,7 +580,7 @@ fn insert_run(conn: &Connection, run: &ScheduledRun, owner: RunOwner<'_>) -> rus
 }
 
 /// Reads a stored RFC 3339 time; `None` for SQL `NULL`.
-fn time_column(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<DateTime<Utc>>> {
+pub(super) fn time_column(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<DateTime<Utc>>> {
     let stored: Option<String> = row.get(column)?;
     stored
         .map(|text| {
@@ -531,7 +598,7 @@ fn time_column(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<DateTime<
 }
 
 /// Reads a stored RFC 3339 time from a column that may not be `NULL`.
-fn required_time(row: &Row<'_>, column: &str) -> rusqlite::Result<DateTime<Utc>> {
+pub(super) fn required_time(row: &Row<'_>, column: &str) -> rusqlite::Result<DateTime<Utc>> {
     time_column(row, column)?.ok_or_else(|| {
         rusqlite::Error::InvalidColumnType(0, column.to_string(), rusqlite::types::Type::Null)
     })
@@ -550,7 +617,7 @@ fn timer_from_row(row: &Row<'_>) -> rusqlite::Result<ScheduledTimer> {
 }
 
 /// Maps a row selected as [`RUN_COLUMNS`].
-fn run_from_row(row: &Row<'_>) -> rusqlite::Result<ScheduledRun> {
+pub(super) fn run_from_row(row: &Row<'_>) -> rusqlite::Result<ScheduledRun> {
     let source: String = row.get("source")?;
     let trigger: String = row.get("trigger")?;
     let outcome: Option<String> = row.get("outcome")?;

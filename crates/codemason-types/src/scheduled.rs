@@ -1,13 +1,16 @@
-//! Scheduled-job run records: where a job comes from, what started a run, how
-//! it ended and the record kept of it.
+//! Scheduled jobs: the job created in the app ([`AppJob`]), and the records of
+//! runs: where a job comes from, what started a run, how it ended and the
+//! record kept of it.
 //!
 //! The durable store lives in `codemason-storage`
 //! (`Storage::start_scheduled_run` et al.). Timestamps are stored as RFC 3339
 //! (UTC) strings in SQLite and carried here as [`chrono::DateTime<Utc>`].
-//! Depends on `chrono` and `serde`.
+//! Depends on `chrono`, `serde` and the schedule grammar of [`crate::cron`].
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::cron::{CronSchedule, ScheduleParseError, parse_schedule};
 
 /// Where a job is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,5 +201,85 @@ impl ScheduledRun {
     #[must_use]
     pub const fn is_terminal(&self) -> bool {
         self.ended_at.is_some()
+    }
+}
+
+/// A job created in the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppJob {
+    /// The job's id, unique over all folders.
+    pub id: String,
+    /// The agent that runs it.
+    pub agent: String,
+    /// What the agent is asked to do.
+    pub prompt: String,
+    /// The folder of the project the job belongs to.
+    pub directory: String,
+    /// The schedule as typed.
+    pub schedule: String,
+    /// What the clock time of the schedule meant when the job was created; the
+    /// text read again on a later day would give another one.
+    pub start_at: Option<DateTime<Utc>>,
+    /// The session the runs live in, once there is one.
+    pub session_id: Option<String>,
+    /// Whether the schedule starts it.
+    pub enabled: bool,
+    /// Whether it carries loop state from one run to the next.
+    pub stateful: bool,
+    /// Whether each run restarts its session.
+    pub reset_session: bool,
+    /// When it is next due.
+    pub next_due: DateTime<Utc>,
+    /// Start time of the last run the schedule started.
+    pub last_fired: Option<DateTime<Utc>>,
+    /// When the job was created.
+    pub created_at: DateTime<Utc>,
+}
+
+impl AppJob {
+    /// A new job: enabled, not stateful, restarting its session, bound to
+    /// none.
+    ///
+    /// Takes the job's `id`, the `agent` and `prompt` it runs, the project
+    /// folder `directory`, the `schedule` as typed and the current time `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ScheduleParseError`] if `schedule` cannot be read.
+    pub fn new(
+        id: String,
+        agent: String,
+        prompt: String,
+        directory: String,
+        schedule: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Self, ScheduleParseError> {
+        let parsed = parse_schedule(schedule, now)?;
+        Ok(Self {
+            id,
+            agent,
+            prompt,
+            directory,
+            schedule: schedule.to_string(),
+            start_at: parsed.schedule.start_at,
+            session_id: None,
+            enabled: true,
+            stateful: false,
+            reset_session: true,
+            next_due: parsed.next_due,
+            last_fired: None,
+            created_at: now,
+        })
+    }
+
+    /// The schedule text parsed again, with [`Self::start_at`] put back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ScheduleParseError`] if the stored text cannot be read.
+    pub fn parsed_schedule(&self) -> Result<CronSchedule, ScheduleParseError> {
+        let mut schedule = parse_schedule(&self.schedule, self.created_at)?.schedule;
+        schedule.start_at = self.start_at;
+        Ok(schedule)
     }
 }

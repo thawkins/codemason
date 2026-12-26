@@ -168,7 +168,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// version-29 database takes the fast path and would never create it, and then
 /// no session could be deleted. `tests/test_deleted_sessions.rs` holds a
 /// version-29 database to the repair.
-pub const SCHEMA_VERSION: u32 = 30;
+///
+/// Version 31 adds the `scheduled_jobs` table, the jobs created in the app. A
+/// version-30 database takes the fast path and would never create it, so no job
+/// could be added. `tests/test_scheduled_app_jobs.rs` holds a version-30
+/// database to the repair.
+pub const SCHEMA_VERSION: u32 = 31;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -818,6 +823,8 @@ macro_rules! lock_conn_read {
 mod project_store;
 mod scheduled;
 pub use scheduled::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
+mod scheduled_jobs;
+pub use scheduled_jobs::AppJobClaim;
 mod workflow_runs;
 pub use workflow_runs::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunHead, WorkflowRunRow,
@@ -1221,6 +1228,24 @@ const SCHEMA_DDL: &str = "
 
              CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_finish_order
              ON workflow_steps(run_id, finish_order);
+
+             -- Scheduled jobs created in the app. `schedule` is the text as
+             -- typed and `start_at` what its clock time meant at creation.
+             CREATE TABLE IF NOT EXISTS scheduled_jobs (
+             id TEXT PRIMARY KEY,
+             agent TEXT NOT NULL,
+             prompt TEXT NOT NULL,
+             directory TEXT NOT NULL,
+             schedule TEXT NOT NULL,
+             start_at TEXT,
+             session_id TEXT,
+             enabled INTEGER NOT NULL,
+             stateful INTEGER NOT NULL,
+             reset_session INTEGER NOT NULL,
+             next_due TEXT NOT NULL,
+             last_fired TEXT,
+             created_at TEXT NOT NULL
+             );
 
              -- Scheduled jobs: when each job is next due. `directory` is empty
              -- unless the job keeps one timer per folder. Times are RFC 3339.
@@ -10241,6 +10266,9 @@ pub enum SessionKind {
     /// is not a session - so it is a session of its own, which the user can
     /// open, and it is listed with the sessions a person works in.
     Cron,
+    /// The session of a job created in the app. It has no parent session, so
+    /// it is listed with the sessions a person works in.
+    Scheduled,
     /// The session of a workflow run, parent of its step sessions. It holds no
     /// conversation, so [`Storage::list_sessions`],
     /// [`Storage::list_sessions_grouped`] and [`Storage::list_project_sessions`]
@@ -10260,6 +10288,7 @@ impl SessionKind {
             Self::Skill => "skill",
             Self::ScheduledRun => "scheduled_run",
             Self::Cron => "cron",
+            Self::Scheduled => "scheduled",
             Self::Workflow => "workflow",
         }
     }
@@ -10273,6 +10302,7 @@ impl SessionKind {
             "skill" => Self::Skill,
             "scheduled_run" => Self::ScheduledRun,
             "cron" => Self::Cron,
+            "scheduled" => Self::Scheduled,
             "workflow" => Self::Workflow,
             _ => Self::Interactive,
         }
@@ -10280,10 +10310,11 @@ impl SessionKind {
 }
 
 /// The kinds of session a top-level session list shows: the ones a person
-/// works in, and the runs a cron schedule started (which a row draws with a
-/// clock). A sub-agent, teammate, forked skill or run of a config job is filed
-/// under the session that started it, and is listed as a child row instead.
-pub(crate) const LISTED_SESSION_KINDS: &str = "kind IN ('interactive', 'cron')";
+/// works in, the runs a cron schedule started (which a row draws with a
+/// clock) and the sessions of the app's scheduled jobs. A sub-agent, teammate,
+/// forked skill or run of a config job is filed under the session that started
+/// it, and is listed as a child row instead.
+pub(crate) const LISTED_SESSION_KINDS: &str = "kind IN ('interactive', 'cron', 'scheduled')";
 
 /// Maps a request row selected as `session_id, forge, host, repo, number,
 /// title, web_url, head_branch, state` (from `session_requests` or

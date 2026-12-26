@@ -116,6 +116,8 @@ mod test_referenced_attachments;
 mod test_replace_messages;
 #[path = "test_run_cost_summaries.rs"]
 mod test_run_cost_summaries;
+#[path = "test_scheduled_app_jobs.rs"]
+mod test_scheduled_app_jobs;
 #[path = "test_scheduled_jobs.rs"]
 mod test_scheduled_jobs;
 #[path = "test_scheduled_migration.rs"]
