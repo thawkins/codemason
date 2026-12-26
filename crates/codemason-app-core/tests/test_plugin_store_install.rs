@@ -169,7 +169,7 @@ fn drain_install(app: &mut App) {
         if app
             .plugin_store_install_result
             .lock()
-            .map(|guard| guard.is_some())
+            .map(|guard| !guard.is_empty())
             .unwrap_or(false)
         {
             delivered = true;
@@ -259,6 +259,29 @@ async fn the_installed_plugin_lands_in_the_store_scan() {
     );
 }
 
+/// The report goes to the session the install was started in, also when
+/// another one is selected by the time it finished.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn an_install_reports_to_the_session_that_started_it() {
+    let temp = temp_dir("install-origin");
+    let _isolated = isolate_global(&temp);
+    let source = codex_source(&temp, "codex-weather");
+    let mut app = open_with_entries(
+        temp.clone(),
+        vec![entry("codex-weather", source.to_str().unwrap())],
+    );
+
+    handle_key(&mut app, key(KeyCode::Enter)).await;
+    app.open_new_session().expect("session B");
+    drain_install(&mut app);
+
+    assert!(app.session.messages.is_empty(), "nothing in B");
+    let a = app.background.iter().next().expect("A is parked");
+    let last = a.messages.last().expect("the report").text_content();
+    assert!(last.contains("Installed plugin `codex-weather`"), "{last}");
+}
+
 // -- Double-install guard (FR-014) -------------------------------------------
 
 #[tokio::test]
@@ -274,7 +297,7 @@ async fn a_second_enter_on_an_installed_result_is_refused_without_writing() {
 
     handle_key(&mut app, key(KeyCode::Enter)).await;
     drain_install(&mut app);
-    assert!(app.plugin_store_install_result.lock().unwrap().is_none());
+    assert!(app.plugin_store_install_result.lock().unwrap().is_empty());
 
     // Second ENTER on the now-installed row: refused, no install requested.
     handle_key(&mut app, key(KeyCode::Enter)).await;
@@ -286,7 +309,7 @@ async fn a_second_enter_on_an_installed_result_is_refused_without_writing() {
         "the re-install is refused (FR-014)"
     );
     assert!(
-        app.plugin_store_install_result.lock().unwrap().is_none(),
+        app.plugin_store_install_result.lock().unwrap().is_empty(),
         "no second install was spawned (FR-014)"
     );
 }
@@ -359,7 +382,8 @@ fn a_success_result_re_colours_and_clears_the_installing_notice() {
     // Deposit a finished success result directly, then poll it (deterministic,
     // no worker thread).
     if let Ok(mut slot) = app.plugin_store_install_result.lock() {
-        *slot = Some(PluginStoreInstallResult {
+        slot.push(PluginStoreInstallResult {
+            origin_session: Some("s1".to_string()),
             kind: StoreKind::Codex,
             id: "codex-weather".to_string(),
             notice: "installed codex-weather".to_string(),
@@ -387,7 +411,8 @@ fn a_result_for_a_closed_panel_still_reports_but_touches_nothing() {
     app.session.session_id = Some("s1".to_string());
     // No panel open.
     if let Ok(mut slot) = app.plugin_store_install_result.lock() {
-        *slot = Some(PluginStoreInstallResult {
+        slot.push(PluginStoreInstallResult {
+            origin_session: Some("s1".to_string()),
             kind: StoreKind::Codex,
             id: "codex-weather".to_string(),
             notice: "installed codex-weather".to_string(),
@@ -415,7 +440,8 @@ fn a_foreign_store_result_never_fills_another_stores_panel() {
     // A result tagged for the Claude store arrives while the Codex panel is
     // open: it must not set the Codex panel's notice.
     if let Ok(mut slot) = app.plugin_store_install_result.lock() {
-        *slot = Some(PluginStoreInstallResult {
+        slot.push(PluginStoreInstallResult {
+            origin_session: Some("s1".to_string()),
             kind: StoreKind::Claude,
             id: "claude-todo".to_string(),
             notice: "installed claude-todo".to_string(),
@@ -459,7 +485,7 @@ async fn typing_and_moving_never_spawn_an_install() {
     handle_key(&mut app, key(KeyCode::Backspace)).await;
 
     assert!(
-        app.plugin_store_install_result.lock().unwrap().is_none(),
+        app.plugin_store_install_result.lock().unwrap().is_empty(),
         "browsing, typing, and moving install nothing (FR-022)"
     );
     assert!(
@@ -489,7 +515,7 @@ async fn enter_with_no_result_highlighted_records_a_neutral_notice_and_installs_
             .as_deref(),
         Some("no result highlighted")
     );
-    assert!(app.plugin_store_install_result.lock().unwrap().is_none());
+    assert!(app.plugin_store_install_result.lock().unwrap().is_empty());
 }
 
 // -- Poll plumbing (FR-025, FR-026) ------------------------------------------

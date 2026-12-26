@@ -1019,12 +1019,16 @@ per-project state lives in `.codemason/`. Start with
   above the prompt opens with its own delete cross, just before its text, so one
   queued prompt can be dropped without opening the menu, and the `Show` row opens
   a scrollable panel of the queued entries where `Enter` moves the highlighted
-  entry one step toward the front and `Del` removes it
+  entry one step toward the front and `Del` removes it; the queue of a session that
+  is not selected goes on as well
 - **Teams & Swarms** — multi-agent coordination with named teammates, shared task lists,
   mailbox messaging, and swarm decomposition for parallel work (`/swarm <prompt>`);
   dependent subtasks receive their predecessors' results, and a finished swarm's
   results are combined into one answer
 
+- **Late results** — what a command, a check or a sub-agent reports goes to the session
+  it was started in, also when another one is selected meanwhile; a closed session
+  shows it when it is opened again
 - **Autopilot mode** — autonomous operation with configurable iteration limits and
   permission auto-approval (`/autopilot on [--max-tokens N] [--max-time N]`), or a
   one-keystroke `Alt+O` toggle that drives the same state machine with a default

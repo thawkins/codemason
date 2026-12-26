@@ -163,6 +163,7 @@ where
     slash::mcp_display_servers(previous, configured, working_dir, live)
 }
 
+mod late_results;
 mod launch;
 pub mod mcp_bridge;
 mod spawn;
@@ -178,6 +179,14 @@ pub mod workflow_editor;
 mod workflow_pane;
 mod workflow_tab;
 pub use self::workflow_tab::{TranscriptRequest, WorkflowTabRequest};
+
+/// Test hook: whether the workflow editor's task has ended and waits for the
+/// housekeeping pass to adopt what it did, so a GUI test can wait for the work
+/// without a frame (`tests/test_panel_windows_keys.rs` of `codemason-gui`).
+#[doc(hidden)]
+pub fn workflow_work_is_done_for_tests(app: &App) -> bool {
+    app.workflow_editor.work_is_done()
+}
 
 /// Test hook: drive one pass of the shared sub-agent launch poll
 /// (`tests/test_slash_commands.rs`, `tests/test_misc_modules_deep.rs`) without
@@ -200,6 +209,28 @@ pub fn seed_spawn_outcome_for_tests(app: &mut App, outcome: Result<String, Strin
         "subagent_launch_results",
     );
     queue.push(SubagentLaunchOutcome { launch, outcome });
+}
+
+/// Test hook: run `f` with the open session `id` as the selected one, as the
+/// delivery of a late result does (`tests/test_late_results.rs`).
+#[doc(hidden)]
+pub fn with_open_session_for_tests<R>(
+    app: &mut App,
+    id: &str,
+    f: impl FnOnce(&mut App) -> R,
+) -> Option<R> {
+    app.with_open_session(id, f)
+}
+
+/// Test hook: run `job` as the workers of `/new` and `/spec govcreate` do
+/// (`tests/test_late_results.rs`).
+#[doc(hidden)]
+pub fn deposit_result_for_tests<T>(
+    slot: &std::sync::Mutex<Option<T>>,
+    lost: impl FnOnce() -> T,
+    job: impl FnOnce() -> T,
+) {
+    late_results::deposit_result(slot, lost, job);
 }
 
 /// Test hook: how many launches are currently registered as in flight (D3).

@@ -304,6 +304,37 @@
 
 ### Fixed
 
+- What a command reports goes to the session it was started in, also when you selected
+  another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
+  `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents
+  and the reports at startup. A session that was closed shows the text when you open it
+  again, and also an error that ended its turn. Such texts went to the selected session or
+  were lost.
+- **Wrap it**, **Merge it** and **Check it** go on in their session when you select another
+  one while the branch or the request is checked. They did nothing then. In a closed
+  session nothing is started, and it says so when you open it again; a merge that was done
+  is reported there.
+- **Merge it** says that the request was merged, and at which commit, also when the message
+  queue is full and its report cannot be queued. It only said that the queue is full.
+- A second `/new` or `/spec govcreate` is refused while one runs. It took over the output of
+  the first.
+- A message queued behind a compaction is sent when the compaction ends, also in a session
+  that is not selected. It waited until you selected the session.
+- When the automatic compaction before a prompt fails, the prompt goes back into the input
+  with its attachments, in front of what you typed meanwhile. Messages queued after it, and
+  autopilot, wait until you send it or erase its text; `Next` in the queue menu runs one
+  before it. The prompt was lost, and the queue went on without it.
+- Another error in the session, such as one of `/update`, no longer ends the wait for a
+  compaction that still runs.
+- Autopilot and a queued message no longer start two turns at once after a compaction.
+- Research: when two runs wait for the review of their plan, the second plan is shown after
+  the first is decided. It replaced the first one on screen, with your edits. A plan takes
+  no click or key for half a second after it appears, so a double click answers one plan.
+  The keys are the dialog's while it is open: `Enter` on one of its buttons also sent the
+  draft in the prompt, and what you typed went into the draft.
+- `/github login` opens the dialog of a login that still runs again, after you closed it
+  with `Esc`. The end of a login closes only its own dialog, and no longer another setup
+  dialog with what you typed in it. The same goes for the check of a GitLab token.
 - In a session whose tools run in a sandbox (Docker, Podman or Kubernetes), the agent can
   ask you a question again: `AskUserQuestion` was refused there. Every other tool without
   a sandbox version is still refused.

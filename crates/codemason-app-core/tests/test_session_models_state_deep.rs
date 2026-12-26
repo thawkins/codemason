@@ -371,6 +371,53 @@ async fn auto_compact_respects_the_auto_flag() {
     );
 }
 
+/// The whole way of a prompt whose automatic compaction cannot start: it is
+/// back in the input once, whatever order the result and the events come in.
+#[tokio::test]
+async fn a_prompt_comes_back_once_when_its_compaction_has_no_client() {
+    let (_g, _e, _t, mut app) = isolated(r#"{ "defaultAgent": "general" }"#);
+    configure_provider(&mut app, "nosuch", "nosuch/model");
+    let id = app.session.session_id.clone().expect("a session");
+    app.session
+        .messages
+        .push(Message::user_text(&id, "earlier turn"));
+    app.session.selected_model_ctx_window = Some(1_000);
+    app.session.last_input_tokens = 10_000;
+    let mut events = app.event_bus.subscribe();
+
+    type_and_enter(&mut app, "next turn").await;
+    assert!(app.session.compact_in_progress, "{}", app.status);
+    assert_eq!(app.session.input, "", "the prompt was sent");
+    // A task that waits for the compaction reads its events, in their order.
+    let mut seen = Vec::new();
+    while !matches!(
+        seen.last(),
+        Some(codemason_agent::event::Event::MessageEnd { .. })
+    ) {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("the compaction reports its error")
+            .expect("event");
+        seen.push(event);
+    }
+    for event in seen {
+        app.handle_event(event).await;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.session.compact_in_progress {
+        assert!(std::time::Instant::now() < deadline, "a result arrives");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        app.poll_compaction_result();
+    }
+
+    assert_eq!(app.session.input, "next turn");
+    assert!(
+        app.status.contains("your prompt is back in the input"),
+        "{}",
+        app.status
+    );
+}
+
 /// An unreadable config must not become `Config::default()` (whose default
 /// `compaction.auto` is true) and start a compaction on the next send.
 #[tokio::test]

@@ -1,0 +1,267 @@
+//! The dock kept in line with the App: which panes are shown and in front, and
+//! the layout saved to its file.
+//!
+//! Dependencies: `egui`, `craft-ui` for the dock, `codemason-app-core` for the
+//! App, [`crate::dock`] for the panes and their layout, and
+//! [`crate::panel_windows`] for the panes that are in windows of their own.
+
+use std::collections::BTreeSet;
+
+use codemason_app_core::app::PanelsInWindows;
+use codemason_app_core::sessions_sidebar_state;
+use craft_ui::docking::PanelState;
+
+use super::Shell;
+use crate::dialogs;
+use crate::dock::{self, PaneId};
+use crate::panels::workflow_tab;
+
+impl Shell {
+    /// Hide or show the dock's panes to match the App's flags. A pane that has a
+    /// window of its own is not in the dock.
+    pub(super) fn sync_panes(&mut self, ctx: &egui::Context) {
+        let (app, windows, came_back) = (&self.app, &self.windows, self.came_back);
+        let sidebar_was_front = self.layout.panel_state(&PaneId::Sessions) == PanelState::Front;
+        let shown_before: BTreeSet<PaneId> = PaneId::ALL
+            .into_iter()
+            .filter(|pane| self.layout.contains(pane))
+            .collect();
+        match dock::sync_visibility(&mut self.layout, &mut self.hidden, |pane| {
+            !windows.contains(pane) && (dock::pane_wanted(app, pane) || came_back == Some(pane))
+        }) {
+            Ok(true) => {
+                self.layout_dirty = true;
+                ctx.request_repaint();
+                // A pane that has just come back fades in.
+                let now = ctx.input(|i| i.time);
+                for pane in PaneId::ALL {
+                    if self.layout.contains(&pane) && !shown_before.contains(&pane) {
+                        self.opened.insert(pane, now);
+                    }
+                }
+                // A pane toggled on in the focused sidebar's tab group (Alt+I,
+                // Alt+M) is now in front of it. The TUI shows both side by
+                // side; here the new pane stays in front and the sidebar gives
+                // up the keyboard, as a press outside it does, so keys never
+                // go to a covered pane.
+                if self.app.sidebar.focused
+                    && sidebar_was_front
+                    && self.layout.panel_state(&PaneId::Sessions) == PanelState::Open
+                {
+                    sessions_sidebar_state::unfocus(&mut self.app);
+                }
+            }
+            Ok(false) => {}
+            Err(err) => tracing::warn!(%err, "dock visibility sync failed"),
+        }
+    }
+
+    /// Bring the dock and the panel windows in line with the App: which panes
+    /// are shown, which are in front, and what was asked for since the last frame.
+    pub(super) fn sync_dock(&mut self, ctx: &egui::Context) {
+        self.raise_wanted_panels(ctx);
+        if !self.app.diff_pane.shown {
+            self.windows.remove(PaneId::Diff);
+        }
+        self.sync_panes(ctx);
+        // Before the request for the workflow: a run that starts in a session
+        // that has just been opened is shown.
+        if let Some(request) = self.app.take_transcript_request() {
+            self.bring_to_front(ctx, PaneId::Messages);
+            // A person who goes through the sessions in the sidebar stays there.
+            if !(self.app.sidebar.focused && self.app.sidebar.visible) {
+                if request.gets_keyboard {
+                    self.raise_main_from_window(ctx);
+                    workflow_tab::keyboard::give_up(ctx, &mut self.app);
+                } else {
+                    let workflow = self.layout.panel_state(&PaneId::Workflow);
+                    let is_covered =
+                        workflow != PanelState::Front && !self.windows.contains(PaneId::Workflow);
+                    workflow_tab::keyboard::give_up_unless_typing(ctx, &mut self.app, is_covered);
+                }
+            }
+        }
+        self.follow_workflow_request(ctx);
+        // Jump to the end, and the research chip.
+        if crate::panels::messages::is_scroll_requested(ctx) {
+            self.bring_to_front(ctx, PaneId::Messages);
+        }
+        let is_front = |pane| self.layout.panel_state(&pane) == PanelState::Front;
+        if !is_front(PaneId::Messages) {
+            dialogs::context_menu::clear_transcript_area(ctx);
+        }
+        let windows = &self.windows;
+        self.app.note_workflow_tab_front(
+            is_front(PaneId::Workflow) || windows.contains(PaneId::Workflow),
+        );
+        self.app.note_panels_in_windows(PanelsInWindows {
+            context: windows.contains(PaneId::Context),
+            autofix: windows.contains(PaneId::Autofix),
+            log: windows.contains(PaneId::Log),
+        });
+        // A layout loaded with the sidebar hidden kept the fixed tabs where
+        // they were; pin them as soon as the sidebar is back.
+        let is_away = |pane| windows.contains(pane);
+        match dock::pin_left_tabs_except(&mut self.layout, &mut self.hidden, is_away) {
+            Ok(true) => {
+                self.layout_dirty = true;
+                ctx.request_repaint();
+            }
+            Ok(false) => {}
+            Err(err) => tracing::debug!(%err, "fixed tabs not pinned"),
+        }
+        self.front_key_panes(ctx);
+        self.sync_pinned_tabs(ctx);
+    }
+
+    /// Bring the workflow to the front if something has asked for it.
+    pub(super) fn follow_workflow_request(&mut self, ctx: &egui::Context) {
+        if let Some(request) = self.app.take_workflow_tab_request() {
+            if request.gets_keyboard || !self.windows.contains(PaneId::Workflow) {
+                self.bring_to_front(ctx, PaneId::Workflow);
+            } else if self.app.workflow_question().is_some() {
+                // Work that a person has started ends with it, perhaps after they
+                // went to another program. It is asked in the main window.
+                self.windows.raise_main(ctx);
+            } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
+                // It came up by itself: the person may be typing elsewhere.
+                self.windows.call_for(ctx, PaneId::Workflow);
+            }
+            if request.gets_keyboard {
+                if !self.windows.contains(PaneId::Workflow) {
+                    self.raise_main_from_window(ctx);
+                }
+                self.in_workflow_window(ctx, workflow_tab::keyboard::request);
+            }
+        }
+    }
+
+    /// Bring `pane` to the front of its tab group, and its window, if it was
+    /// moved to one, before the others.
+    pub(super) fn bring_to_front(&mut self, ctx: &egui::Context, pane: PaneId) {
+        self.raise_panel(ctx, pane);
+        match dock::bring_to_front(&mut self.layout, pane) {
+            Ok(true) => {
+                self.layout_dirty = true;
+                ctx.request_repaint();
+            }
+            Ok(false) => {}
+            Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
+        }
+        if self.layout.contains(&pane) {
+            self.raised = Some(pane);
+        }
+    }
+
+    /// Go to the transcript or to the workflow: its tab comes to the front, and
+    /// what is typed goes to the prompt or to the workflow.
+    pub(super) fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
+        self.bring_to_front(ctx, tab);
+        if !self.windows.contains(tab) {
+            self.raise_main_from_window(ctx);
+        }
+        if tab == PaneId::Workflow {
+            self.in_workflow_window(ctx, workflow_tab::keyboard::take);
+        } else {
+            workflow_tab::keyboard::give_up(ctx, &mut self.app);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Keep the left column's front tab in step with the App's panel flags.
+    ///
+    /// A flag app-core changed (`Alt+C`, `Alt+L`, `Alt+I`, `Alt+M`,
+    /// `/log`, ...) brings its tab to the front, so the panel it
+    /// turned on is the one the column shows; turning a panel off hands the
+    /// front back to the sessions sidebar. The other direction - a tab the
+    /// user picked - is handled where the click is applied
+    /// (`show_dock`/`tab_click_keys`), so the panel a click turns on is the
+    /// one seen in that same frame. app-core's hide side effects (dropping a
+    /// pane's selection and context menu, the status line) run through
+    /// `App::handle_key` with the panel's own toggle chord.
+    fn sync_pinned_tabs(&mut self, ctx: &egui::Context) {
+        let wanted = dock::shown_left_tab(&self.app);
+        if wanted != self.left_tab_shown {
+            if wanted.is_some() && self.app.sidebar.focused {
+                // The sidebar would take the front back next frame
+                // (`front_key_panes`); it gives up the keyboard as when
+                // another pane covers it.
+                sessions_sidebar_state::unfocus(&mut self.app);
+            }
+            let target = wanted.unwrap_or(PaneId::Sessions);
+            if self.layout.contains(&target) {
+                match dock::bring_to_front(&mut self.layout, target) {
+                    Ok(true) => {
+                        self.layout_dirty = true;
+                        ctx.request_repaint();
+                    }
+                    Ok(false) => {}
+                    Err(err) => tracing::debug!(?target, %err, "left tab not synced"),
+                }
+            }
+        }
+        self.left_tab_shown = dock::shown_left_tab(&self.app);
+    }
+
+    /// Bring a pane app-core has just started sending the keyboard to to
+    /// the front of its tab group, and keep the sessions sidebar in front
+    /// while it has the keyboard (it shares a group with Memory; the TUI
+    /// never covers it).
+    fn front_key_panes(&mut self, ctx: &egui::Context) {
+        let takes: BTreeSet<PaneId> = PaneId::ALL
+            .into_iter()
+            .filter(|pane| dock::pane_takes_keys(&self.app, *pane))
+            .collect();
+        let mut front: Vec<PaneId> = takes
+            .iter()
+            .copied()
+            .filter(|pane| !self.key_panes.contains(pane) && *pane != PaneId::Sessions)
+            .collect();
+        // The sidebar goes last, so it wins a group it shares.
+        if takes.contains(&PaneId::Sessions) {
+            front.push(PaneId::Sessions);
+        }
+        for pane in front {
+            match dock::bring_to_front(&mut self.layout, pane) {
+                Ok(true) => {
+                    self.layout_dirty = true;
+                    ctx.request_repaint();
+                }
+                Ok(false) => {}
+                Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
+            }
+        }
+        self.key_panes = takes;
+    }
+
+    /// Save a changed layout to the layout file once no pointer button is
+    /// held, or at once when the window is asked to close.
+    pub(super) fn save_layout_when_due(&mut self, ctx: &egui::Context) {
+        if !self.layout_dirty {
+            return;
+        }
+        if self.layout_file.is_none() {
+            return;
+        }
+        let closing = ctx.input(|i| i.viewport().close_requested()) || !self.app.is_running;
+        if !closing && ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        self.save_layout();
+    }
+
+    /// Save the layout to the layout file, if there is one.
+    pub(super) fn save_layout(&mut self) {
+        let Some(path) = self.layout_file.as_ref() else {
+            return;
+        };
+        // The windows are not opened again, so their tabs are saved as docked.
+        let mut away = self.windows.panes();
+        away.retain(|pane| dock::pane_wanted(&self.app, *pane));
+        let (layout, hidden) = dock::with_panes_back(&self.layout, &self.hidden, &away);
+        if let Err(err) = dock::save_dock(path, &layout, &hidden) {
+            tracing::warn!(path = %path.display(), %err, "cannot save GUI layout");
+        }
+        self.layout_dirty = false;
+    }
+}

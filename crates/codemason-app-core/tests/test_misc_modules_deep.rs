@@ -1410,6 +1410,7 @@ fn compaction_poll_without_a_pending_result_is_a_no_op() {
 #[test]
 fn bench_poll_surfaces_the_finished_run_and_workbooks() {
     let mut app = slash_support::app_with_session();
+    app.bench_origin_session = app.session.session_id.clone();
     app.active_bench_task_id = Some("bench-task-1".to_string());
     app.active_bench_started_at = Some(Utc::now());
 
@@ -1463,6 +1464,7 @@ fn bench_poll_surfaces_a_failure() {
 #[test]
 fn bench_poll_watchdog_detaches_a_stale_run() {
     let mut app = slash_support::app_with_session();
+    app.bench_origin_session = app.session.session_id.clone();
     app.active_bench_task_id = Some("wedged".to_string());
     app.active_bench_started_at = Some(Utc::now() - chrono::Duration::hours(2));
 
@@ -1532,6 +1534,7 @@ async fn slash_bench_status_and_open_last_report_a_finished_run() {
 #[test]
 fn newproj_poll_streams_progress_then_the_final_summary() {
     let mut app = slash_support::app_with_session();
+    app.newproj_origin_session = app.session.session_id.clone();
     app.newproj_running = true;
     app.newproj_progress_slug = Some("Scaffolding 'demo'...".to_string());
 
@@ -1585,6 +1588,7 @@ fn newproj_poll_streams_progress_then_the_final_summary() {
 #[test]
 fn newproj_poll_surfaces_a_failure() {
     let mut app = slash_support::app_with_session();
+    app.newproj_origin_session = app.session.session_id.clone();
     app.newproj_running = true;
     {
         let mut slot = app.newproj_result.lock().expect("result slot");

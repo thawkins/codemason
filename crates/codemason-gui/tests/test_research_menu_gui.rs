@@ -1913,7 +1913,7 @@ fn test_research_view_ask_without_a_model_says_so() {
 /// research sends the listed queries to the run and closes it.
 #[test]
 fn test_research_plan_dialog_approves_the_queries() {
-    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_app_core::app::research_plan::{PendingPlan, PlanKey};
     use codemason_gui::dialogs::research_plan::{PLAN_TITLE, START_RESEARCH};
     use codemason_research::PlanDecision;
     let scratch = Scratch::new("plan-review");
@@ -1924,8 +1924,9 @@ fn test_research_plan_dialog_approves_the_queries() {
         app.research_plan_gates
             .lock()
             .expect("gates")
-            .insert("runtimes".to_string(), tx);
+            .insert(PlanKey::new("/project".as_ref(), "runtimes"), tx);
         app.research_plan = Some(Box::new(PendingPlan {
+            project: "/project".to_string(),
             name: "runtimes".to_string(),
             topic: "rust async runtimes".to_string(),
             queries: "tokio\nsmol".to_string(),
@@ -2320,11 +2321,267 @@ fn test_research_list_collection_editor_pins_sources() {
     );
 }
 
+/// Let a run of each of two projects wait for the review of its plan.
+fn two_waiting_plans(
+    runtime: &tokio::runtime::Runtime,
+    harness: &mut Harness<'static, Shell>,
+) -> [tokio::task::JoinHandle<codemason_research::PlanDecision>; 2] {
+    use codemason_app_core::app::research_plan::{AppPlanGate, RESEARCH_PLAN_PREFIX};
+    use codemason_research::{PlanGate, PlanProposal};
+    use codemason_types::event::Event;
+    let app = harness.state_mut().app_mut();
+    let mut events = app.event_bus.subscribe();
+    [("/p1", "tokio"), ("/p2", "smol")].map(|(project, query)| {
+        let gate = AppPlanGate {
+            gates: app.research_plan_gates.clone(),
+            event_bus: app.event_bus.clone(),
+            project: project.into(),
+        };
+        let proposal = PlanProposal {
+            name: "runtimes".to_string(),
+            topic: "rust async runtimes".to_string(),
+            queries: vec![query.to_string()],
+        };
+        let run = runtime.spawn(async move { gate.review(proposal).await });
+        runtime.block_on(async {
+            // The app publishes others too, such as what it found out about
+            // the project.
+            let plan = loop {
+                let event = events.recv().await.expect("the plan is published");
+                if matches!(&event, Event::AgentNotice { message, .. }
+                    if message.starts_with(RESEARCH_PLAN_PREFIX))
+                {
+                    break event;
+                }
+            };
+            app.handle_event(plan).await;
+        });
+        run
+    })
+}
+
+/// Draw for longer than a plan that has just appeared takes no answer.
+fn settle_plan(harness: &mut Harness<'static, Shell>) {
+    harness.run_steps(4);
+}
+
+/// The queries of the plan on screen.
+fn plan_on_screen<'a>(harness: &'a Harness<'static, Shell>) -> Option<&'a str> {
+    let plan = harness.state().app().research_plan.as_ref();
+    plan.map(|plan| plan.queries.as_str())
+}
+
+/// The second press of a double click does not answer the next plan, which
+/// nobody has read. A click after a moment does.
+#[test]
+fn test_research_plan_dialog_double_click_answers_one_plan() {
+    use codemason_gui::dialogs::research_plan::{CANCEL_RUN, START_RESEARCH};
+    use codemason_research::PlanDecision;
+    for (label, searched) in [(START_RESEARCH, true), (CANCEL_RUN, false)] {
+        let scratch = Scratch::new("plan-review-double-click");
+        let (runtime, mut harness) = rig(scratch.dir.dir());
+        let [first, second] = two_waiting_plans(&runtime, &mut harness);
+        settle_plan(&mut harness);
+        let decision = |query: &str| {
+            if searched {
+                PlanDecision::Approve(vec![query.to_string()])
+            } else {
+                PlanDecision::Cancel
+            }
+        };
+        harness.get_by_label(label).click();
+        harness.run_steps(1);
+        assert_eq!(runtime.block_on(first).expect("run"), decision("tokio"));
+        assert_eq!(plan_on_screen(&harness), Some("smol"));
+        // The dialog is drawn once with the next plan before the second press.
+        harness.run_steps(1);
+        harness.get_by_label(label).click();
+        harness.run_steps(1);
+        assert_eq!(plan_on_screen(&harness), Some("smol"), "{label}");
+        assert!(!second.is_finished(), "{label}: the next plan still waits");
+
+        settle_plan(&mut harness);
+        harness.get_by_label(label).click();
+        harness.run_steps(1);
+        assert_eq!(plan_on_screen(&harness), None, "{label}");
+        assert_eq!(runtime.block_on(second).expect("run"), decision("smol"));
+    }
+}
+
+/// Enter held on a button answers one plan, however long it is held.
+#[test]
+fn test_research_plan_dialog_held_enter_answers_one_plan() {
+    use codemason_gui::dialogs::research_plan::START_RESEARCH;
+    use codemason_research::PlanDecision;
+    let scratch = Scratch::new("plan-review-held-enter");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let [first, second] = two_waiting_plans(&runtime, &mut harness);
+    settle_plan(&mut harness);
+    harness.get_by_label(START_RESEARCH).focus();
+    harness.run_steps(1);
+    for _ in 0..12 {
+        harness.key_down(egui::Key::Enter);
+        harness.run_steps(1);
+    }
+    harness.key_up(egui::Key::Enter);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(1);
+    assert_eq!(
+        runtime.block_on(first).expect("run"),
+        PlanDecision::Approve(vec!["tokio".to_string()])
+    );
+    assert_eq!(plan_on_screen(&harness), Some("smol"));
+    assert!(!second.is_finished(), "the next plan still waits");
+
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run_steps(1);
+    assert_eq!(
+        runtime.block_on(second).expect("run"),
+        PlanDecision::Approve(vec!["smol".to_string()])
+    );
+}
+
+/// Put `draft` into the prompt, focused, of an App that could send it.
+fn write_draft(harness: &mut Harness<'static, Shell>, draft: &str) {
+    use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
+    let app = harness.state_mut().app_mut();
+    app.configured_provider = Some(ConfiguredProvider {
+        id: "test".to_string(),
+        name: "test".to_string(),
+        source: ProviderSource::Database,
+    });
+    app.session.selected_model = Some("unregistered-test-model".to_string());
+    app.session.input = draft.to_string();
+    app.session.input_cursor = draft.chars().count();
+    harness
+        .ctx
+        .memory_mut(|m| m.request_focus(codemason_gui::panels::prompt::prompt_id()));
+    harness.run_steps(2);
+}
+
+/// The draft is in the prompt and no message was sent.
+fn assert_draft(harness: &Harness<'static, Shell>, draft: &str, when: &str) {
+    let session = &harness.state().app().session;
+    assert_eq!(session.input, draft, "{when}");
+    let sent = session
+        .messages
+        .iter()
+        .filter(|message| message.role == codemason_agent::message::Role::User);
+    assert_eq!(sent.count(), 0, "{when}");
+}
+
+/// The keys are the plan dialog's while it is open: what is typed does not
+/// change the draft behind it, and the Enter that presses a button does not
+/// send the draft, however long it is held.
+#[test]
+fn test_research_plan_dialog_leaves_the_draft() {
+    use codemason_gui::dialogs::research_plan::{CANCEL_RUN, START_RESEARCH};
+    use codemason_research::PlanDecision;
+    for (label, decision) in [
+        (
+            START_RESEARCH,
+            PlanDecision::Approve(vec!["tokio".to_string()]),
+        ),
+        (CANCEL_RUN, PlanDecision::Cancel),
+    ] {
+        let scratch = Scratch::new("plan-review-draft");
+        let (runtime, mut harness) = rig(scratch.dir.dir());
+        write_draft(&mut harness, "my draft");
+        let [first, _second] = two_waiting_plans(&runtime, &mut harness);
+        settle_plan(&mut harness);
+        harness.event(egui::Event::Text("x".to_string()));
+        harness.run_steps(2);
+        assert_draft(&harness, "my draft", "typed behind the dialog");
+        harness.key_press(egui::Key::Backspace);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(2);
+        assert_draft(&harness, "my draft", "Enter on nothing");
+        assert_eq!(plan_on_screen(&harness), Some("tokio"));
+
+        harness.get_by_label(label).focus();
+        harness.run_steps(1);
+        harness.event(egui::Event::Text("y".to_string()));
+        harness.run_steps(1);
+        assert_draft(&harness, "my draft", "typed on a button");
+        harness.key_down(egui::Key::Enter);
+        harness.run_steps(1);
+        assert_eq!(runtime.block_on(first).expect("run"), decision);
+        assert_draft(&harness, "my draft", "Enter on the button");
+        assert_eq!(plan_on_screen(&harness), Some("smol"));
+
+        // The last plan is answered with an Enter that is held.
+        harness.key_up(egui::Key::Enter);
+        settle_plan(&mut harness);
+        harness.get_by_label(label).focus();
+        harness.run_steps(1);
+        for _ in 0..6 {
+            harness.key_down(egui::Key::Enter);
+            harness.run_steps(1);
+        }
+        assert_eq!(plan_on_screen(&harness), None);
+        assert_draft(&harness, "my draft", "a held Enter");
+        harness.key_up(egui::Key::Enter);
+        harness.run_steps(2);
+
+        // The prompt has the keyboard again.
+        harness.event(egui::Event::Text("!".to_string()));
+        harness.run_steps(2);
+        assert_draft(&harness, "my draft!", "typed after the dialog");
+    }
+}
+
+/// A second plan is shown when the first is decided, without what was being
+/// typed for the first.
+#[test]
+fn test_research_plan_dialog_shows_the_next_plan() {
+    use codemason_gui::dialogs::research_plan::{ADD_QUERY, PLAN_TITLE, START_RESEARCH};
+    use codemason_gui::material::editable::remove_label;
+    use codemason_research::PlanDecision;
+    let scratch = Scratch::new("plan-review-next");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let runs = two_waiting_plans(&runtime, &mut harness);
+    harness.run();
+    harness.get_by_label(ADD_QUERY).click();
+    harness.run();
+    harness.get_by_label(ADD_QUERY).type_text("half typed");
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label(&remove_label("tokio"))
+            .next()
+            .is_some()
+    );
+
+    // As `/research plan` or the end of the run does, while the field still
+    // holds the keyboard.
+    harness
+        .state_mut()
+        .app_mut()
+        .research_plan_from_dialog(false);
+    harness.run();
+    let [first, second] = runs;
+    assert_eq!(runtime.block_on(first).expect("run"), PlanDecision::Cancel);
+    assert!(harness.query_all_by_label(PLAN_TITLE).next().is_some());
+    assert!(
+        harness
+            .query_all_by_label(&remove_label("smol"))
+            .next()
+            .is_some()
+    );
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run();
+    assert_eq!(
+        runtime.block_on(second).expect("run"),
+        PlanDecision::Approve(vec!["smol".to_string()])
+    );
+    assert_eq!(harness.state().app().research_plan, None);
+}
+
 /// Gap G5: the plan dialog's queries are an editable list: a removed query
 /// is not searched and an added one is.
 #[test]
 fn test_research_plan_dialog_edits_the_query_list() {
-    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_app_core::app::research_plan::{PendingPlan, PlanKey};
     use codemason_gui::dialogs::research_plan::{ADD_QUERY, START_RESEARCH};
     use codemason_gui::material::editable::remove_label;
     use codemason_research::PlanDecision;
@@ -2336,8 +2593,9 @@ fn test_research_plan_dialog_edits_the_query_list() {
         app.research_plan_gates
             .lock()
             .expect("gates")
-            .insert("runtimes".to_string(), tx);
+            .insert(PlanKey::new("/project".as_ref(), "runtimes"), tx);
         app.research_plan = Some(Box::new(PendingPlan {
+            project: "/project".to_string(),
             name: "runtimes".to_string(),
             topic: "rust async runtimes".to_string(),
             queries: "tokio\nsmol".to_string(),
