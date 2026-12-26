@@ -54,7 +54,7 @@
 
 use codemason_app_core::app::{App, ContextAction, SelectionPane};
 use codemason_app_core::input_event::Key;
-use egui::Id;
+use egui::{Id, LayerId, Pos2, Rect, ViewportIdMap};
 
 use super::{plain, send_key};
 use crate::icons::Icon;
@@ -62,6 +62,7 @@ use crate::label_selection;
 use crate::material::menu::{menu_frame, menu_item, menu_item_selected};
 use crate::palette::palette_for;
 use crate::panels::prompt::prompt_id;
+use crate::window_slot::window_slot;
 
 /// Accessible label of the menu.
 pub const CONTEXT_MENU_LABEL: &str = "Context menu";
@@ -96,18 +97,18 @@ pub fn item_icon(action: ContextAction) -> Option<Icon> {
 }
 
 /// The egui memory slot of where the menu opens.
-fn anchor_id() -> Id {
-    Id::unique("codemason_context_menu_anchor")
+fn anchor_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_context_menu_anchor"))
 }
 
 /// The egui memory slot of the prompt editor's state when the menu opened.
-fn saved_state_id() -> Id {
-    Id::unique("codemason_context_menu_prompt_state")
+fn saved_state_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_context_menu_prompt_state"))
 }
 
 /// The egui memory slot of the item to run next frame.
-fn pending_id() -> Id {
-    Id::unique("codemason_context_menu_pending")
+fn pending_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_context_menu_pending"))
 }
 
 /// Open the context menu over `pane` at the pointer.
@@ -122,17 +123,18 @@ pub fn open(ctx: &egui::Context, app: &mut App, pane: SelectionPane, has_selecti
     let at = ctx
         .input(|i| i.pointer.interact_pos())
         .unwrap_or_else(|| ctx.content_rect().center());
-    ctx.data_mut(|d| d.insert_temp(anchor_id(), at));
+    let (anchor, saved_state) = (anchor_id(ctx), saved_state_id(ctx));
+    ctx.data_mut(|d| d.insert_temp(anchor, at));
     // The prompt loses the keyboard while the menu is open, and egui then
     // collapses its selection; keep it for the item to act on.
     let saved = matches!(pane, SelectionPane::Input)
-        .then(|| egui::TextEdit::load_state(ctx, prompt_id()))
+        .then(|| egui::TextEdit::load_state(ctx, prompt_id(ctx)))
         .flatten();
     ctx.data_mut(|d| match saved {
         Some(state) => {
-            d.insert_temp(saved_state_id(), state);
+            d.insert_temp(saved_state, state);
         }
-        None => d.remove::<egui::text_edit::TextEditState>(saved_state_id()),
+        None => d.remove::<egui::text_edit::TextEditState>(saved_state),
     });
     app.open_context_menu(0, 0, pane, has_selection);
 }
@@ -148,27 +150,30 @@ pub fn open_transcript(ctx: &egui::Context, app: &mut App, message: Option<Strin
     let at = ctx
         .input(|i| i.pointer.interact_pos())
         .unwrap_or_else(|| ctx.content_rect().center());
+    let (anchor, saved_state) = (anchor_id(ctx), saved_state_id(ctx));
     ctx.data_mut(|d| {
-        d.insert_temp(anchor_id(), at);
-        d.remove::<egui::text_edit::TextEditState>(saved_state_id());
+        d.insert_temp(anchor, at);
+        d.remove::<egui::text_edit::TextEditState>(saved_state);
     });
     // Snapshot the text now: the press that picks Copy starts a new
     // selection before its click lands.
     let text = selected_transcript_text(ctx);
     let has_selection = text.is_some();
-    ctx.data_mut(|d| d.insert_temp(copy_text_id(), text));
+    let slot = copy_text_id(ctx);
+    ctx.data_mut(|d| d.insert_temp(slot, text));
     app.open_transcript_context_menu(has_selection, message);
 }
 
 /// The egui memory slot of the transcript text Copy copies.
-fn copy_text_id() -> Id {
-    Id::unique("codemason_context_menu_copy_text")
+fn copy_text_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_context_menu_copy_text"))
 }
 
 /// Copy the transcript text snapshotted when the menu opened and close the
 /// menu.
 fn copy_transcript_selection(ctx: &egui::Context) {
-    let text = ctx.data_mut(|d| d.remove_temp::<Option<String>>(copy_text_id()));
+    let slot = copy_text_id(ctx);
+    let text = ctx.data_mut(|d| d.remove_temp::<Option<String>>(slot));
     if let Some(text) = text.flatten() {
         ctx.copy_text(text);
     }
@@ -176,17 +181,26 @@ fn copy_transcript_selection(ctx: &egui::Context) {
 }
 
 /// Keeps the transcript's text selection across the right-click that opens
-/// the menu (see the module docs).
+/// the menu (see the module docs), for each window that shows a transcript.
 ///
 /// Registered after egui's `LabelSelectionState`, so its end-of-pass hook
 /// runs after egui's and sees the selection egui reported in the same pass.
 #[derive(Debug, Default)]
 pub struct TranscriptSelection {
+    windows: ViewportIdMap<WindowTranscript>,
+}
+
+/// The transcript of one window.
+#[derive(Default)]
+struct WindowTranscript {
     /// The selected text, until a primary press starts a new selection.
     text: Option<String>,
     /// Where the transcript was drawn last frame: its layer and visible
     /// rect ([`set_transcript_area`]).
-    area: Option<(egui::LayerId, egui::Rect)>,
+    area: Option<(LayerId, Rect)>,
+    /// Which layer of the window was at a point when its last frame ended;
+    /// `None` without a transcript, or with a modal over it.
+    layer_at: Option<LayerAt>,
     /// A right-press on the transcript was taken from egui and its release
     /// has not come yet.
     holding: bool,
@@ -194,12 +208,43 @@ pub struct TranscriptSelection {
     clicked: bool,
 }
 
-impl TranscriptSelection {
+/// Finds the topmost layer at a point.
+type LayerAt = Box<dyn Fn(Pos2) -> Option<LayerId> + Send + Sync>;
+
+impl std::fmt::Debug for WindowTranscript {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowTranscript")
+            .field("text", &self.text)
+            .field("area", &self.area)
+            .field("holding", &self.holding)
+            .field("clicked", &self.clicked)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WindowTranscript {
     /// Whether a press at `pos` lands on the transcript: inside its rect and
     /// on its layer, not on a window or popup drawn over it.
-    fn over_transcript(&self, ctx: &egui::Context, pos: egui::Pos2) -> bool {
-        self.area
-            .is_some_and(|(layer, rect)| rect.contains(pos) && ctx.layer_id_at(pos) == Some(layer))
+    fn is_at(&self, pos: Pos2) -> bool {
+        self.area.is_some_and(|(layer, rect)| {
+            let layer_at = self.layer_at.as_ref();
+            rect.contains(pos) && layer_at.and_then(|layer_at| layer_at(pos)) == Some(layer)
+        })
+    }
+
+    /// Note which layers lie over the transcript.
+    ///
+    /// When the input hook asks, egui has not begun the pass, and its memory
+    /// still answers for the window that was drawn last.
+    fn note_layers(&mut self, ctx: &egui::Context) {
+        self.layer_at = self.area.and_then(|(layer, _)| {
+            ctx.memory(|m| {
+                m.is_above_modal_layer(layer).then(|| {
+                    let (areas, to_global) = (m.areas().clone(), m.to_global.clone());
+                    Box::new(move |pos| areas.layer_id_at(pos, &to_global)) as LayerAt
+                })
+            })
+        });
     }
 }
 
@@ -209,11 +254,10 @@ impl egui::plugin::Plugin for TranscriptSelection {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        // The transcript is in the main window; the plugin sees every window's
-        // input.
-        if input.viewport_id != egui::ViewportId::ROOT {
+        let id = input.viewport_id;
+        let Some(window) = self.windows.get_mut(&id) else {
             return;
-        }
+        };
         // egui's label selection reacts to a press of any button, so a
         // right-press on the transcript never reaches it.
         input.events.retain(|event| {
@@ -226,14 +270,14 @@ impl egui::plugin::Plugin for TranscriptSelection {
             else {
                 return true;
             };
-            if *pressed && self.over_transcript(ctx, *pos) {
-                self.holding = true;
+            if *pressed && window.is_at(*pos) {
+                window.holding = true;
                 return false;
             }
-            if !*pressed && self.holding {
-                self.holding = false;
-                self.clicked = true;
-                ctx.request_repaint();
+            if !*pressed && window.holding {
+                window.holding = false;
+                window.clicked = true;
+                ctx.request_repaint_of(id);
                 return false;
             }
             true
@@ -242,11 +286,10 @@ impl egui::plugin::Plugin for TranscriptSelection {
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
-        if ctx.viewport_id() != egui::ViewportId::ROOT {
-            return;
-        }
+        let window = self.windows.entry(ctx.viewport_id()).or_default();
+        window.note_layers(ctx);
         if ctx.input(|i| i.pointer.primary_pressed()) {
-            self.text = None;
+            window.text = None;
         }
         // The prompt's TextEdit reports its selection the same way; keep
         // only a report made while a label (transcript) selection exists.
@@ -260,9 +303,26 @@ impl egui::plugin::Plugin for TranscriptSelection {
             })
         });
         if let Some(text) = settled {
-            self.text = Some(text);
+            window.text = Some(text);
         }
     }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        // Forget the windows that were closed.
+        self.windows
+            .retain(|window, _| output.viewport_output.contains_key(window));
+    }
+}
+
+/// Run `f` on what [`TranscriptSelection`] knows of the window being drawn, or
+/// of the main window between frames.
+///
+/// # Returns
+///
+/// What `f` returned, or `None` before [`install`].
+fn with_window<R>(ctx: &egui::Context, f: impl FnOnce(&mut WindowTranscript) -> R) -> Option<R> {
+    let id = ctx.viewport_id();
+    ctx.with_plugin::<TranscriptSelection, _>(|s| f(s.windows.entry(id).or_default()))
 }
 
 /// Record where the transcript was drawn this frame, for the next frame's
@@ -273,8 +333,8 @@ impl egui::plugin::Plugin for TranscriptSelection {
 /// * `ctx` - the frame's context.
 /// * `layer` - the transcript's layer.
 /// * `rect` - its visible rect.
-pub fn set_transcript_area(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
-    ctx.with_plugin::<TranscriptSelection, _>(|s| s.area = Some((layer, rect)));
+pub fn set_transcript_area(ctx: &egui::Context, layer: LayerId, rect: Rect) {
+    with_window(ctx, |window| window.area = Some((layer, rect)));
 }
 
 /// Say that the transcript is not drawn, for example behind another tab. No
@@ -284,9 +344,7 @@ pub fn set_transcript_area(ctx: &egui::Context, layer: egui::LayerId, rect: egui
 ///
 /// * `ctx` - the frame's context.
 pub fn clear_transcript_area(ctx: &egui::Context) {
-    let was_drawn = ctx
-        .with_plugin::<TranscriptSelection, _>(|s| s.area.take().is_some())
-        .unwrap_or(false);
+    let was_drawn = with_window(ctx, |window| window.area.take().is_some()).unwrap_or(false);
     if was_drawn {
         ctx.with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.clear_selection());
     }
@@ -303,13 +361,12 @@ pub fn clear_transcript_area(ctx: &egui::Context) {
 ///
 /// `true` once per completed right-click.
 pub fn take_transcript_right_click(ctx: &egui::Context) -> bool {
-    ctx.with_plugin::<TranscriptSelection, _>(|s| std::mem::take(&mut s.clicked))
-        .unwrap_or(false)
+    with_window(ctx, |window| std::mem::take(&mut window.clicked)).unwrap_or(false)
 }
 
 /// The egui memory slot of the pane whose menu was open last frame.
-fn open_pane_id() -> Id {
-    Id::unique("codemason_context_menu_open_pane")
+fn open_pane_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_context_menu_open_pane"))
 }
 
 /// Clear the transcript selection once its menu has closed, by an item, Esc
@@ -324,14 +381,15 @@ fn open_pane_id() -> Id {
 /// * `app` - the App whose `context_menu` is watched.
 pub fn clear_selection_after_menu(ctx: &egui::Context, app: &App) {
     let open = app.context_menu.as_ref().map(|menu| menu.pane);
+    let slot = open_pane_id(ctx);
     let was_open = ctx.data_mut(|d| {
-        let was = d.get_temp::<SelectionPane>(open_pane_id());
+        let was = d.get_temp::<SelectionPane>(slot);
         match open {
             Some(pane) => {
-                d.insert_temp(open_pane_id(), pane);
+                d.insert_temp(slot, pane);
             }
             None => {
-                d.remove::<SelectionPane>(open_pane_id());
+                d.remove::<SelectionPane>(slot);
             }
         }
         was
@@ -365,8 +423,7 @@ pub fn install(ctx: &egui::Context) {
 /// installed.
 #[must_use]
 pub fn selected_transcript_text(ctx: &egui::Context) -> Option<String> {
-    ctx.with_plugin::<TranscriptSelection, _>(|s| s.text.clone())
-        .flatten()
+    with_window(ctx, |window| window.text.clone()).flatten()
 }
 
 /// Close the menu through app-core (Esc) and queue `action` for the next
@@ -374,7 +431,8 @@ pub fn selected_transcript_text(ctx: &egui::Context) -> Option<String> {
 fn choose(ctx: &egui::Context, action: ContextAction, enabled: bool) {
     send_key(ctx, plain(Key::Esc));
     if enabled {
-        ctx.data_mut(|d| d.insert_temp(pending_id(), action));
+        let slot = pending_id(ctx);
+        ctx.data_mut(|d| d.insert_temp(slot, action));
     }
 }
 
@@ -431,9 +489,10 @@ pub fn prepare(ctx: &egui::Context, app: &App) {
 ///
 /// * `ctx` - the frame's context, before any widget reads input.
 pub fn apply_pending(ctx: &egui::Context) {
+    let slot = pending_id(ctx);
     let Some(action) = ctx.data_mut(|d| {
-        let action = d.get_temp::<ContextAction>(pending_id());
-        d.remove::<ContextAction>(pending_id());
+        let action = d.get_temp::<ContextAction>(slot);
+        d.remove::<ContextAction>(slot);
         action
     }) else {
         return;
@@ -449,15 +508,17 @@ pub fn apply_pending(ctx: &egui::Context) {
         // Never queued: app-core runs these at once.
         ContextAction::CopyMarkdown | ContextAction::QuoteReply => return,
     };
+    let slot = saved_state_id(ctx);
     let saved = ctx.data_mut(|d| {
-        let state = d.get_temp::<egui::text_edit::TextEditState>(saved_state_id());
-        d.remove::<egui::text_edit::TextEditState>(saved_state_id());
+        let state = d.get_temp::<egui::text_edit::TextEditState>(slot);
+        d.remove::<egui::text_edit::TextEditState>(slot);
         state
     });
+    let prompt = prompt_id(ctx);
     if let Some(state) = saved {
-        state.store(ctx, prompt_id());
+        state.store(ctx, prompt);
     }
-    ctx.memory_mut(|m| m.request_focus(prompt_id()));
+    ctx.memory_mut(|m| m.request_focus(prompt));
     match event {
         Some(event) => ctx.input_mut(|input| input.events.push(event)),
         None => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
@@ -479,11 +540,12 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     };
     let palette = palette_for(app, ctx);
+    let anchor = anchor_id(ctx);
     let at = ctx
-        .data(|d| d.get_temp::<egui::Pos2>(anchor_id()))
+        .data(|d| d.get_temp::<Pos2>(anchor))
         .unwrap_or_else(|| ctx.content_rect().center());
     let mut chosen = None;
-    let area = egui::Area::new(Id::unique("codemason_context_menu"))
+    let area = egui::Area::new(window_slot(ctx, Id::unique("codemason_context_menu")))
         .order(egui::Order::Foreground)
         .fixed_pos(at)
         .show(ctx, |ui| {
@@ -528,7 +590,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             ContextAction::CopyMarkdown | ContextAction::QuoteReply if enabled => {
                 app.execute_context_action(action);
                 if action == ContextAction::QuoteReply {
-                    ctx.memory_mut(|m| m.request_focus(prompt_id()));
+                    let prompt = prompt_id(ctx);
+                    ctx.memory_mut(|m| m.request_focus(prompt));
                 }
             }
             ContextAction::Copy if enabled && pane == SelectionPane::Messages => {

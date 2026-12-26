@@ -121,6 +121,7 @@ use crate::material::menu::{menu_frame, menu_item};
 use crate::palette::Palette;
 use crate::panels::messages::{COLLAPSE_ALL_LABEL, SCROLL_TO_BOTTOM_LABEL};
 use crate::platform::files::{self, FileIntent};
+use crate::window_slot::window_slot;
 
 /// Accessible label of the prompt input.
 pub const PROMPT_LABEL: &str = "Prompt";
@@ -151,18 +152,20 @@ const ATTACH_MENU_GAP: f32 = 4.0;
 const ATTACH_MENU_MIN_WIDTH: f32 = 220.0;
 
 /// The egui memory slot of the attach menu's open state.
-fn attach_menu_id() -> Id {
-    Id::unique("codemason_prompt_attach_menu")
+fn attach_menu_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_prompt_attach_menu"))
 }
 
 /// Whether the attach menu is open.
 fn attach_menu_open(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(attach_menu_id()).unwrap_or(false))
+    let slot = attach_menu_id(ctx);
+    ctx.data(|d| d.get_temp::<bool>(slot).unwrap_or(false))
 }
 
 /// Open or close the attach menu.
 fn set_attach_menu_open(ctx: &egui::Context, open: bool) {
-    ctx.data_mut(|d| d.insert_temp(attach_menu_id(), open));
+    let slot = attach_menu_id(ctx);
+    ctx.data_mut(|d| d.insert_temp(slot, open));
 }
 
 /// Close the attach menu from an Esc the frame's input carries, and consume
@@ -214,8 +217,8 @@ fn close_attach_menu_on_escape(ctx: &egui::Context) -> bool {
 const MAX_ROWS: f32 = 8.0;
 
 /// Where the height of the prompt's laid-out text is recorded each frame.
-fn text_height_id() -> Id {
-    prompt_id().with("text_height")
+fn text_height_id(ctx: &egui::Context) -> Id {
+    prompt_id(ctx).with("text_height")
 }
 
 /// The prompt's text editor.
@@ -246,8 +249,8 @@ fn editor(
 }
 
 /// Where the height of the editor's visible area is recorded each frame.
-fn visible_height_id() -> Id {
-    prompt_id().with("visible_height")
+fn visible_height_id(ctx: &egui::Context) -> Id {
+    prompt_id(ctx).with("visible_height")
 }
 
 /// The height of the prompt editor's visible area on the last frame: the
@@ -256,7 +259,8 @@ fn visible_height_id() -> Id {
 #[doc(hidden)]
 #[must_use]
 pub fn prompt_visible_height(ctx: &egui::Context) -> Option<f32> {
-    ctx.data(|data| data.get_temp(visible_height_id()))
+    let slot = visible_height_id(ctx);
+    ctx.data(|data| data.get_temp(slot))
 }
 
 /// Accessible label of the `@` mention completion list.
@@ -324,12 +328,18 @@ pub const COMPLETION_MIN_ROOM_FRACTION: f32 = 0.5;
 
 /// Widget id of the prompt input.
 ///
+/// # Arguments
+///
+/// * `ctx` - the context, in the pass of the window whose prompt is meant.
+///   Between frames it is the main window's.
+///
 /// # Returns
 ///
-/// The id the prompt `TextEdit` uses, to ask whether it has the keyboard.
+/// The id the prompt `TextEdit` of that window uses, to ask whether it has the
+/// keyboard.
 #[must_use]
-pub fn prompt_id() -> Id {
-    Id::unique("codemason_prompt")
+pub fn prompt_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_prompt"))
 }
 
 /// The prompt's input handling that must run before the key router.
@@ -389,7 +399,7 @@ impl PromptInput {
                 input.events.extend(later);
             });
         }
-        let id = prompt_id();
+        let id = prompt_id(ctx);
         let focused_id = ctx.memory(|m| m.focused());
         // An Esc that dismisses the attach menu is the menu's, not the App's:
         // taken here, before the router sees it, it closes the menu without
@@ -576,7 +586,7 @@ impl PromptInput {
     /// composition. The platform IME is turned off with the prompt (it no
     /// longer asks for it), which drops its copy.
     fn drop_preedit(&mut self, ctx: &egui::Context, app: &mut App) {
-        let id = prompt_id();
+        let id = prompt_id(ctx);
         let preedit = self.composer.preedit().map(|p| p.text.to_owned());
         let range = egui::TextEdit::load_state(ctx, id).and_then(|state| state.cursor.char_range());
         self.composer = Composer::new();
@@ -776,7 +786,7 @@ fn keep_selection_through_right_click(
     before_press: Option<egui::text_edit::TextEditState>,
     over_prompt: bool,
 ) -> Option<egui::text_edit::TextEditState> {
-    let slot = Id::unique("codemason_prompt_right_press");
+    let slot = window_slot(ctx, Id::unique("codemason_prompt_right_press"));
     if let Some(state) = before_press
         && over_prompt
     {
@@ -798,7 +808,7 @@ fn keep_selection_through_right_click(
 /// * `ui` - the ui to draw into.
 /// * `app` - the App whose `session.input` the editor edits.
 pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
-    let id = prompt_id();
+    let id = prompt_id(ui.ctx());
     push_app_cursor(ui.ctx(), id, app.session.input_cursor);
     // The prompt's own context menu locks it (app-core takes every key),
     // but the editor stays interactive under it: egui drops the focus of a
@@ -828,9 +838,10 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
     let max_height = (row_height * MAX_ROWS)
         .min(ui.available_height())
         .max(row_height);
+    let text_height_slot = text_height_id(ui.ctx());
     let text_height: f32 = ui
         .ctx()
-        .data(|data| data.get_temp(text_height_id()))
+        .data(|data| data.get_temp(text_height_slot))
         .unwrap_or_default();
     let scrolls = text_height > max_height;
     let palette = crate::palette::palette_for(app, ui.ctx());
@@ -894,9 +905,10 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
         (output, rect)
     };
     let visible_height = visible.height();
+    let visible_height_slot = visible_height_id(ui.ctx());
     ui.ctx().data_mut(|data| {
-        data.insert_temp(text_height_id(), output.galley.size().y);
-        data.insert_temp(visible_height_id(), visible_height);
+        data.insert_temp(text_height_slot, output.galley.size().y);
+        data.insert_temp(visible_height_slot, visible_height);
     });
     // No visible label: the hint text names the field on screen, and the
     // accessible name is set on the editor itself.
@@ -1068,7 +1080,7 @@ fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
     // below it would open off screen.
     let at = egui::pos2(anchor.left(), anchor.top() - ATTACH_MENU_GAP);
     let mut chosen: Option<FileIntent> = None;
-    let area = egui::Area::new(attach_menu_id().with("surface"))
+    let area = egui::Area::new(attach_menu_id(&ctx).with("surface"))
         .order(egui::Order::Foreground)
         .fixed_pos(at)
         .pivot(egui::Align2::LEFT_BOTTOM)
@@ -1175,8 +1187,8 @@ fn completion_popup(ui: &egui::Ui, app: &mut App, anchor: egui::Rect) {
         // The popup is gone: a reopened popup is a fresh listing, so the scroll
         // marker goes with it. Otherwise reopening the same menu kept its last
         // wheel position and the highlighted top row could be off screen.
-        ui.ctx()
-            .data_mut(|d| d.remove::<CompletionMarker>(completion_scrolled_to()));
+        let slot = completion_scrolled_to(ui.ctx());
+        ui.ctx().data_mut(|d| d.remove::<CompletionMarker>(slot));
         None
     };
     let Some(i) = clicked else {
@@ -1189,7 +1201,8 @@ fn completion_popup(ui: &egui::Ui, app: &mut App, anchor: egui::Rect) {
         menu.selected = i;
         let _ = app.accept_slash_menu_selection(); // INTENTIONAL: acceptance flag, not a fallible error
     }
-    ui.memory_mut(|m| m.request_focus(prompt_id()));
+    let id = prompt_id(ui.ctx());
+    ui.memory_mut(|m| m.request_focus(id));
     ui.ctx().request_repaint();
 }
 
@@ -1223,8 +1236,8 @@ struct CompletionList<'a> {
 
 /// Where the drawn completion popup's own scroll state lives, so the popup
 /// follows the highlight only when what it is showing changed.
-fn completion_scrolled_to() -> Id {
-    Id::unique("codemason_completion_scrolled_to")
+fn completion_scrolled_to(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_completion_scrolled_to"))
 }
 
 /// What the popup last scrolled for: the highlighted row, under the identity
@@ -1315,12 +1328,15 @@ impl CompletionList<'_> {
             listing: listing_hash(self.rows),
             selected: self.selected,
         };
+        let slot = completion_scrolled_to(ctx);
         let scrolled_to = ctx.data_mut(|d| {
-            let last = d.get_temp::<CompletionMarker>(completion_scrolled_to());
-            d.insert_temp(completion_scrolled_to(), marker);
+            let last = d.get_temp::<CompletionMarker>(slot);
+            d.insert_temp(slot, marker);
             last != Some(marker)
         });
-        egui::Area::new(Id::unique("codemason_completion_popup"))
+        // The rows scroll under an id made from this one.
+        let popup = window_slot(ctx, Id::unique("codemason_completion_popup"));
+        egui::Area::new(popup)
             .order(egui::Order::Foreground)
             .fixed_pos(anchor.left_top())
             .pivot(egui::Align2::LEFT_BOTTOM)

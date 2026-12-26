@@ -125,6 +125,7 @@ use crate::panels::question_widget::{self, QuestionAction, QuestionBlock, Questi
 use crate::panels::research_widget;
 use crate::panels::spec_widget;
 use crate::styled_text::{Bold, FONT_SIZE, styled_to_layout_job};
+use crate::window_slot::window_slot;
 
 /// How many times wider than egui's noninteractive stroke the border of a
 /// markdown table in the transcript is drawn.
@@ -999,7 +1000,8 @@ impl MessagesView {
         let answerable = app.note_questions_shown();
         // Before drawing, and whatever is on screen: a question that settled
         // off-screen leaves no draft behind (audit GU-02).
-        question_widget::reconcile(ui.ctx(), app);
+        let session = app.session.session_id.as_deref().unwrap_or_default();
+        question_widget::reconcile(ui.ctx(), session, &app.session.questions);
         self.show_with_questions(ui, app, palette, &app.session.questions, &answerable)
     }
 
@@ -1120,6 +1122,7 @@ impl MessagesView {
         // The prompt's jump-to-the-bottom button raises a request the
         // transcript takes here, on the frame after the click.
         let jump = take_scroll_to_bottom(ui.ctx());
+        let research_slot = scroll_to_research_id(ui.ctx());
         let scroll_to = if jump {
             Some(ScrollTo::Bottom)
         } else {
@@ -1144,7 +1147,7 @@ impl MessagesView {
                     scroll = scroll.vertical_scroll_offset((max - points).max(0.0));
                 } else if let Some(top) = ui
                     .ctx()
-                    .data_mut(|d| d.remove_temp::<String>(scroll_to_research_id()))
+                    .data_mut(|d| d.remove_temp::<String>(research_slot))
                     .and_then(|name| self.research_card_top(&name))
                 {
                     // The research chip's request (R-39): the run's card at
@@ -1223,7 +1226,8 @@ impl MessagesView {
             let end = app.session.input.chars().count();
             // Moves the cursor to the end and refreshes the completion menus.
             app.input_edited(end);
-            ctx.memory_mut(|m| m.request_focus(crate::panels::prompt::prompt_id()));
+            let prompt = crate::panels::prompt::prompt_id(ctx);
+            ctx.memory_mut(|m| m.request_focus(prompt));
         }
         if let Some(image) = self.take_enlarge() {
             crate::dialogs::image_view::open(ctx, image);
@@ -2191,7 +2195,7 @@ fn draw_blocks(
             ui.add_space(space::XS);
         }
         drawn += 1;
-        let id = block_id(&entry.id, index);
+        let id = window_slot(ui.ctx(), block_id(&entry.id, index));
         match block {
             TranscriptBlock::Markdown(text) => {
                 markdown_block_ui(ui, index, text, markdown, root, palette, actions);
@@ -2871,8 +2875,8 @@ pub const COLLAPSE_ALL_LABEL: &str = "Collapse all expanded blocks";
 pub const SCROLL_TO_BOTTOM_LABEL: &str = "Scroll to the bottom of the transcript";
 
 /// egui id of the pending jump-to-the-bottom request.
-fn scroll_to_bottom_id() -> egui::Id {
-    egui::Id::unique("transcript_scroll_to_bottom")
+fn scroll_to_bottom_id(ctx: &egui::Context) -> egui::Id {
+    window_slot(ctx, egui::Id::unique("transcript_scroll_to_bottom"))
 }
 
 /// Move the transcript to its end, so the last line sits at the bottom of the
@@ -2886,15 +2890,16 @@ fn scroll_to_bottom_id() -> egui::Id {
 ///
 /// * `ctx` - the context whose memory holds the request.
 pub fn scroll_to_bottom(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(scroll_to_bottom_id(), true));
+    let slot = scroll_to_bottom_id(ctx);
+    ctx.data_mut(|d| d.insert_temp(slot, true));
     // The prompt is drawn after the transcript, so the request this frame is
     // taken by the next one: ask for it.
     ctx.request_repaint();
 }
 
 /// egui id of a pending request to show a research run's card.
-fn scroll_to_research_id() -> egui::Id {
-    egui::Id::unique("transcript_scroll_to_research")
+fn scroll_to_research_id(ctx: &egui::Context) -> egui::Id {
+    window_slot(ctx, egui::Id::unique("transcript_scroll_to_research"))
 }
 
 /// Scroll the transcript to the card of the research run `name` (R-39): the
@@ -2906,14 +2911,16 @@ fn scroll_to_research_id() -> egui::Id {
 /// * `ctx` - the context whose memory holds the request.
 /// * `name` - the run's item name.
 pub fn scroll_to_research(ctx: &egui::Context, name: &str) {
-    ctx.data_mut(|d| d.insert_temp(scroll_to_research_id(), name.to_string()));
+    let slot = scroll_to_research_id(ctx);
+    ctx.data_mut(|d| d.insert_temp(slot, name.to_string()));
     ctx.request_repaint();
 }
 
 /// Take a pending jump-to-the-bottom request, if one was raised since the last
 /// call.
 fn take_scroll_to_bottom(ctx: &egui::Context) -> bool {
-    ctx.data_mut(|d| d.remove_temp::<bool>(scroll_to_bottom_id()))
+    let slot = scroll_to_bottom_id(ctx);
+    ctx.data_mut(|d| d.remove_temp::<bool>(slot))
         .unwrap_or(false)
 }
 
@@ -2928,21 +2935,20 @@ fn take_scroll_to_bottom(ctx: &egui::Context) -> bool {
 /// `true` until the next [`MessagesView::show_messages`].
 #[must_use]
 pub fn is_scroll_requested(ctx: &egui::Context) -> bool {
-    ctx.data(|d| {
-        d.get_temp::<bool>(scroll_to_bottom_id()).is_some()
-            || d.get_temp::<String>(scroll_to_research_id()).is_some()
-    })
+    let (bottom, research) = (scroll_to_bottom_id(ctx), scroll_to_research_id(ctx));
+    ctx.data(|d| d.get_temp::<bool>(bottom).is_some() || d.get_temp::<String>(research).is_some())
 }
 
 /// egui id of the collapse epoch: a counter [`collapse_all`] bumps, which
 /// closes every disclosure row that has not been opened since.
-fn collapse_epoch_id() -> egui::Id {
-    egui::Id::unique("transcript_collapse_epoch")
+fn collapse_epoch_id(ctx: &egui::Context) -> egui::Id {
+    window_slot(ctx, egui::Id::unique("transcript_collapse_epoch"))
 }
 
 /// The current collapse epoch (0 before anything has been collapsed).
 fn collapse_epoch(ctx: &egui::Context) -> u64 {
-    ctx.data(|d| d.get_temp(collapse_epoch_id())).unwrap_or(0)
+    let slot = collapse_epoch_id(ctx);
+    ctx.data(|d| d.get_temp(slot)).unwrap_or(0)
 }
 
 /// Close every disclosure row in the transcript: the activity rows, the
@@ -2958,7 +2964,8 @@ fn collapse_epoch(ctx: &egui::Context) -> u64 {
 /// * `ctx` - the context whose memory holds the epoch.
 pub fn collapse_all(ctx: &egui::Context) {
     let next = collapse_epoch(ctx) + 1;
-    ctx.data_mut(|d| d.insert_temp(collapse_epoch_id(), next));
+    let slot = collapse_epoch_id(ctx);
+    ctx.data_mut(|d| d.insert_temp(slot, next));
 }
 
 /// A tool call's lines, labelled with its status for assistive technology.

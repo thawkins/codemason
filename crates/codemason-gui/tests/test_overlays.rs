@@ -478,7 +478,7 @@ fn select_in_prompt(harness: &mut Harness<'static, Shell>, start: usize, end: us
             egui::text::CCursor::new(start),
             egui::text::CCursor::new(end),
         )));
-    state.store(&harness.ctx, prompt_id());
+    state.store(&harness.ctx, prompt_id(&harness.ctx));
     harness.state_mut().app_mut().session.input_cursor = end;
 }
 
@@ -1091,11 +1091,12 @@ fn test_prompt_selection_stays_shown_under_its_context_menu() {
     harness.get_by_label(PROMPT_LABEL).click_secondary();
     harness.run();
     assert!(harness.state().app().context_menu.is_some(), "menu open");
+    let prompt = prompt_id(&harness.ctx);
     assert!(
-        harness.ctx.memory(|m| m.has_focus(prompt_id())),
+        harness.ctx.memory(|m| m.has_focus(prompt)),
         "the prompt keeps the focus under its menu"
     );
-    let range = egui::TextEdit::load_state(&harness.ctx, prompt_id())
+    let range = egui::TextEdit::load_state(&harness.ctx, prompt)
         .and_then(|state| state.cursor.char_range())
         .map(|range| {
             let r = range.as_sorted_char_range();

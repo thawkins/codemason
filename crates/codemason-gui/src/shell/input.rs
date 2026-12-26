@@ -94,8 +94,9 @@ impl Shell {
         // Esc stops a running turn only when typed into the focused prompt.
         // egui drops the focus on Esc before the prompt is prepared, so an
         // Esc typed there arrives with the prompt focused last frame.
-        let esc_stops_turn = matches!(focus, Focus::Prompt { .. })
-            || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
+        let prompt = crate::panels::prompt::prompt_id(ctx);
+        let esc_stops_turn =
+            matches!(focus, Focus::Prompt { .. }) || ctx.memory(|m| m.had_focus_last_frame(prompt));
         for action in self.send_keys(ctx, focus, keeps_draft, esc_stops_turn) {
             self.run_action(ctx, &action);
         }

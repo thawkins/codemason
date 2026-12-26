@@ -101,6 +101,7 @@ use egui::Id;
 
 use crate::material::text_field;
 use crate::panels::prompt::prompt_id;
+use crate::window_slot::window_slot;
 
 pub(crate) use answer_guard::is_multiple_click;
 
@@ -559,7 +560,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if dialog != Some(ActiveDialog::ResearchView) {
         research_view::reset(ctx);
     }
-    let was_open = ctx.data(|d| d.get_temp::<bool>(open_id())).unwrap_or(false);
+    let open_slot = open_id(ctx);
+    let was_open = ctx.data(|d| d.get_temp::<bool>(open_slot)).unwrap_or(false);
     let unfocused = ctx.memory(|m| {
         m.focused()
             .is_none_or(|id| id == model_picker::filter_field_id())
@@ -573,9 +575,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         // TUI's keyboard always is. (The prompt lost it when the modal took
         // the input and the prompt stopped being editable.) The Workflow
         // tab takes it back itself, if it had it before.
-        ctx.memory_mut(|m| m.request_focus(prompt_id()));
+        let prompt = prompt_id(ctx);
+        ctx.memory_mut(|m| m.request_focus(prompt));
     }
-    ctx.data_mut(|d| d.insert_temp(open_id(), dialog.is_some()));
+    ctx.data_mut(|d| d.insert_temp(open_slot, dialog.is_some()));
     // The model loading and download windows take no keys; they show
     // whenever their state is set, as in the TUI.
     progress::show(ctx, app);
@@ -1028,9 +1031,9 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
     }
 }
 
-/// The egui memory slot of whether a dialog was open last frame.
-fn open_id() -> Id {
-    Id::unique("codemason_dialog_open")
+/// The egui memory slot of whether a dialog was open in this window last frame.
+fn open_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("codemason_dialog_open"))
 }
 
 /// The egui memory slot of the queued key presses.
