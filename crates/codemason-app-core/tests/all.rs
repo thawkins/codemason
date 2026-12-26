@@ -345,6 +345,8 @@ mod test_input_queue_slash;
 mod test_input_transition_spool;
 #[path = "test_input_unicode.rs"]
 mod test_input_unicode;
+#[path = "test_late_results.rs"]
+mod test_late_results;
 #[path = "test_layout_extra.rs"]
 mod test_layout_extra;
 #[path = "test_log_filter.rs"]
@@ -489,6 +491,8 @@ mod test_project_menu;
 mod test_project_services;
 #[path = "test_prompt_readonly.rs"]
 mod test_prompt_readonly;
+#[path = "test_prompt_session_backend.rs"]
+mod test_prompt_session_backend;
 #[path = "test_prompt_size_cap.rs"]
 mod test_prompt_size_cap;
 #[path = "test_prompt_subagent_render.rs"]

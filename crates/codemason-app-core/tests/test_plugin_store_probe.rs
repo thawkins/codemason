@@ -115,7 +115,7 @@ async fn drive_probe(app: &mut App) {
         if app
             .plugin_store_probe_result
             .lock()
-            .map(|guard| guard.is_some())
+            .map(|guard| !guard.is_empty())
             .unwrap_or(false)
         {
             delivered = true;
@@ -128,6 +128,29 @@ async fn drive_probe(app: &mut App) {
 }
 
 // -- `--check` probes each store off-loop (FR-031 `--check`) -----------------
+
+/// The report goes to the session that ran the command, also when another one
+/// is selected by the time the stores answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn stores_check_reports_to_the_session_that_asked() {
+    let (_lock, _env, _temp) = enter_empty_project();
+    let mut app = support::make_app();
+    app.set_plugin_store_fetcher(Arc::new(
+        FixtureStoreFetcher::new().with_default_endpoints(),
+    ));
+    app.execute_slash_command("/plugins stores --check").await;
+    app.open_new_session().expect("session B");
+    assert_eq!(app.background.len(), 1, "A is parked");
+
+    drive_probe(&mut app).await;
+
+    assert!(app.session.messages.is_empty(), "nothing in B");
+    let a = app.background.iter().next().expect("A");
+    let last = a.messages.last().expect("the report").text_content();
+    assert!(last.starts_with("From: /plugins stores"), "{last}");
+    assert!(a.unread, "the report came after the acknowledgement");
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stores_check_probes_both_defaults_and_reports_availability() {
@@ -233,7 +256,7 @@ async fn plain_stores_touches_no_probe_slot_and_carries_no_availability() {
         "the plain report carries no probe suffix: {text}"
     );
     assert!(
-        app.plugin_store_probe_result.lock().unwrap().is_none(),
+        app.plugin_store_probe_result.lock().unwrap().is_empty(),
         "the plain report starts no probe"
     );
 }

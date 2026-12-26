@@ -189,6 +189,8 @@ impl App {
     /// `From: /spec govcreate` message through the NFR-005 builders. When
     /// the worker cannot spawn the fallback renders the report inline so a
     /// valid invocation still completes.
+    ///
+    /// Refused while another run goes on: both would use the one panel.
     fn run_govcreate_orchestration(
         &mut self,
         spec_id: String,
@@ -197,7 +199,14 @@ impl App {
         scaffold: codemason_tools_extended::project_scaffold::ScaffoldRequest,
         force: bool,
     ) {
-        use codemason_tools_extended::archdoc::{CancellationToken, GovCreateRun};
+        use codemason_tools_extended::archdoc::{
+            CancellationToken, GovCreateOutcome, GovCreateRun, GovCreateRunReport,
+        };
+
+        if self.govcreate_running {
+            self.status = "[warn] /spec govcreate is already running".to_string();
+            return;
+        }
 
         // Resolve the session model before any I/O so a missing provider is
         // reported as a usage-level error, not a mid-run failure.
@@ -310,10 +319,17 @@ impl App {
         let spawn_result = std::thread::Builder::new()
             .name("govcreate-run".to_owned())
             .spawn(move || {
-                let report = drive();
-                if let Ok(mut slot) = result_slot.lock() {
-                    *slot = Some(report);
-                }
+                super::late_results::deposit_result(
+                    &result_slot,
+                    || GovCreateRunReport {
+                        completed: Vec::new(),
+                        outcome: GovCreateOutcome::StageFailed {
+                            stage: "run",
+                            cause: "the run ended without a result".to_string(),
+                        },
+                    },
+                    drive,
+                );
             });
         if let Err(err) = spawn_result {
             // The worker could not spawn; the run could not start. Mark the
@@ -331,15 +347,11 @@ impl App {
     /// Drain streamed `/spec govcreate` progress lines into the in-place
     /// message and render the terminal report once the worker deposits it
     /// (T-013, FR-015).
+    ///
+    /// Both go to the session that started the run (MULTISESSION); the
+    /// progress is not shown while that session is closed.
     pub fn poll_govcreate_result(&mut self) {
-        // Progress and the report belong to the session that started the run
-        // (MULTISESSION).
         let origin = self.govcreate_origin_session.clone();
-        self.with_origin_session(origin.as_deref(), Self::poll_govcreate_result_in_origin);
-    }
-
-    /// [`Self::poll_govcreate_result`] with the run's own session focused.
-    fn poll_govcreate_result_in_origin(&mut self) {
         // Stream any fresh worker progress lines into the panel. A poisoned
         // lock means the worker panicked mid-report - recover with
         // `into_inner` so the panel still drains and the stall is visible.
@@ -360,8 +372,10 @@ impl App {
             }
             self.govcreate_progress_text = Some(text);
         }
-        if self.govcreate_progress_text.is_some() {
-            self.refresh_govcreate_progress_message();
+        if self.govcreate_progress_text.is_some()
+            && let Some(origin) = origin.as_deref()
+        {
+            self.with_open_session(origin, Self::refresh_govcreate_progress_message);
         }
 
         let report = {
@@ -377,15 +391,18 @@ impl App {
         self.govcreate_running = false;
         self.govcreate_origin_session = None;
         let rendered = report.render();
-        self.session.force_new_message = true;
-        self.append_assistant_text(&format!("From: /spec govcreate\n\n{rendered}"));
-        if report.succeeded() {
-            self.status = "spec govcreate: complete".to_string();
-            self.push_log_no_agent(LogLevel::Info, "govcreate: run completed".to_owned());
+        let (status, level, line) = if report.succeeded() {
+            ("complete", LogLevel::Info, "govcreate: run completed")
         } else {
-            self.status = "spec govcreate: failed".to_string();
-            self.push_log_no_agent(LogLevel::Warn, "govcreate: run failed".to_owned());
-        }
+            ("failed", LogLevel::Warn, "govcreate: run failed")
+        };
+        self.report_outcome(
+            origin.as_deref(),
+            level,
+            line.to_owned(),
+            &format!("From: /spec govcreate\n\n{rendered}"),
+        );
+        self.status = format!("spec govcreate: {status}");
         // T-014: drop the cancel handle so a stale run cannot be cancelled
         // after its terminal report has already landed. Recover a poisoned
         // lock the same way as the drain above.
@@ -2751,6 +2768,7 @@ impl App {
         // section drives it via Handle::block_on. The TUI event loop keeps
         // polling while this work runs.
         let working_dir = self.cwd_path.clone();
+        let session_id = self.session.session_id.clone();
         let (config, git_status, readme, agents_md, file_tree) =
             // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
             tokio::task::block_in_place(|| {
@@ -2758,6 +2776,12 @@ impl App {
                 // common case; the wrapped section also covers SkillRegistry's
                 // directory walk below.
                 let config = self.session_processor.load_config_for(&self.cwd_path);
+                let config = match session_id {
+                    Some(id) => {
+                        codemason_agent::scheduled::backend::session_config(&config, &self.storage, &id)
+                    }
+                    None => Ok(config),
+                };
                 // FUNC-015: the block_on runs inside block_in_place, which is
                 // what keeps the runtime's other tasks live while this
                 // cached context read completes.
@@ -2765,6 +2789,18 @@ impl App {
                     .block_on(async { collect_prompt_context(&working_dir).await });
                 (config, git_status, readme, agents_md, file_tree)
             });
+        // The session's turns fail with this error, so there is no prompt to show.
+        let config = match config {
+            Ok(config) => config,
+            Err(e) => {
+                self.append_assistant_text(&format!(
+                    "{}\n\n[err] No prompt is sent: {e:#}",
+                    crate::app::prompt::REPORT_PREFIX
+                ));
+                self.status = "prompt: backend not usable".to_string();
+                return;
+            }
+        };
         let skill_dirs = config.skill_dirs.clone();
         let memory_cfg = config.memory.clone();
         let storage = Arc::clone(self.session_processor.session_manager.storage());
@@ -7708,6 +7744,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.status = "github: help".to_string();
             }
             "login" => {
+                if self.resume_github_login() {
+                    return std::ops::ControlFlow::Break(());
+                }
                 // Start the device flow synchronously so we can show the
                 // same OAuth pending dialog that Copilot uses.
                 let handle = match tokio::runtime::Handle::try_current() {
@@ -7749,6 +7788,17 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     None,
                 );
 
+                self.github_login = Some(super::GithubLogin {
+                    origin_session: self.session.session_id.clone(),
+                    user_code: user_code.clone(),
+                    verification_uri: verification_uri.clone(),
+                    // The task reports a timeout at `expires_in`, one poll
+                    // later at most; the extra time lets that report come first.
+                    expires_at: std::time::Instant::now()
+                        + std::time::Duration::from_secs(flow.expires_in)
+                        + interval
+                        + std::time::Duration::from_secs(60),
+                });
                 self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
                     flow: DeviceFlowKind::GitHub,
                     user_code,
@@ -11702,6 +11752,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.status = "queue: next empty".to_string();
             return;
         }
+        // Picked by the person, so it does not wait for the prompt that a failed
+        // compaction gave back.
+        self.session.queue_awaits_prompt = false;
         if self.is_input_blocked() {
             self.append_assistant_text(
                 "From: /queue next\n\n[warn] The agent is still executing - the next queued \

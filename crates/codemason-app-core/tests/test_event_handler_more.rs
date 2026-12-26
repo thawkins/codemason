@@ -858,9 +858,20 @@ async fn provider_loading_finished_with_models_advances_no_dialog_when_absent() 
 // GitHub / GitLab device-flow outcomes
 // ===========================================================================
 
+/// The login `/github login` records when it starts in session `origin`.
+fn github_login(origin: &str) -> codemason_app_core::app::GithubLogin {
+    codemason_app_core::app::GithubLogin {
+        origin_session: Some(origin.to_string()),
+        user_code: "ABCD-1234".to_string(),
+        verification_uri: "https://example.invalid/device".to_string(),
+        expires_at: std::time::Instant::now() + std::time::Duration::from_mins(15),
+    }
+}
+
 #[tokio::test]
 async fn github_device_flow_success_sets_status() {
     let mut app = app_with_session("s1");
+    app.github_login = Some(github_login("s1"));
     app.handle_event(Event::GithubDeviceFlowComplete {
         success: true,
         error: None,
@@ -873,6 +884,7 @@ async fn github_device_flow_success_sets_status() {
 #[tokio::test]
 async fn github_device_flow_failure_reports_error() {
     let mut app = app_with_session("s1");
+    app.github_login = Some(github_login("s1"));
     app.handle_event(Event::GithubDeviceFlowComplete {
         success: false,
         error: Some("bad code".to_string()),

@@ -46,9 +46,9 @@
 //!
 //! Reading the request and merging it are network round trips, so they run on
 //! the runtime and a later [`App::poll_merge_it_result`] applies the result: the
-//! window is not frozen while the forge answers, and a refusal that lands after
-//! the reader moved to another session is dropped rather than raised over the
-//! wrong one.
+//! window is not frozen while the forge answers. A result that lands after the
+//! reader moved to another session goes to the session of the press: into its
+//! transcript, never as a box over the wrong one.
 //!
 //! Once the forge reports the merge, [`merge_report`] tells the session what
 //! landed, so the transcript of the session the press was made in records the
@@ -73,7 +73,12 @@ use codemason_storage::{SessionRequest, Storage};
 use super::App;
 use super::autofix::label_of;
 use super::session_ops::recover_poisoned;
-use super::{MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt};
+use super::{
+    FixedTurnOutcome, MERGE_IT_CONFIRM_NO, MERGE_IT_CONFIRM_YES, MessageOrigin, PendingMergeIt,
+};
+
+/// The status line while the request is read and merged.
+const CHECKING: &str = "merge it: checking the request...";
 
 /// The headline of the confirmation an Agent-ribbon **Merge it** press raises
 /// before it merges anything.
@@ -191,8 +196,8 @@ pub enum MergeResult {
 /// One finished press, waiting for the UI thread to apply it.
 #[derive(Debug, Clone)]
 pub struct MergeCheck {
-    /// The session that was focused when the entry was pressed. A refusal
-    /// belongs to it: one that lands after the reader moved on raises nothing.
+    /// The session that was focused when the entry was pressed. The result
+    /// belongs to it, also when it is not selected any more.
     pub session_id: String,
     /// What the press did.
     pub result: MergeResult,
@@ -536,7 +541,7 @@ impl App {
             .review
             .enabled();
         let review_due = self.autofix_wake.is_some() && self.autofix_reviewer_wired;
-        self.status = "merge it: checking the request...".to_string();
+        self.status = CHECKING.to_string();
         tokio::spawn(async move {
             let result = check_and_merge(
                 &source,
@@ -555,40 +560,34 @@ impl App {
     /// Apply a finished press that [`App::merge_it`] left on the runtime,
     /// injecting the report or raising the refusal.
     ///
-    /// A refusal belongs to the session that was focused when the entry was
-    /// pressed: if the reader moved to another session before it landed, it is
-    /// dropped rather than raised over the wrong one. A merge that already
-    /// happened is a fact about the forge, so it is reported in the status line
-    /// even then rather than leaving the window silent about it.
+    /// The result belongs to the session that was focused when the entry was
+    /// pressed. If the reader moved to another session before it landed, a
+    /// refusal goes into the transcript of the first one instead of a box over
+    /// the wrong one, and the report turn starts there. A merge that already
+    /// happened is a fact about the forge, so the status line names it too, and
+    /// the session is told of it when no turn can: when its queue is busy or
+    /// full, or when it is closed, for when it is opened again. A full queue of
+    /// the selected session is reported in the same way.
     ///
     /// # Returns
     ///
     /// `true` when a finished press was taken off the slot, so a caller can tell
-    /// "applied (or dropped with its session)" from "still running".
+    /// "applied" from "still running".
     pub fn poll_merge_it_result(&mut self) -> bool {
         let check = {
             let mut guard = recover_poisoned(self.merge_it_check.lock(), "merge_it_check");
             guard.take()
         };
-        let Some(check) = check else {
+        let Some(MergeCheck { session_id, result }) = check else {
             return false;
         };
-        if self.session.session_id.as_deref() != Some(check.session_id.as_str()) {
-            if let MergeResult::Merged {
-                label, head_sha, ..
-            } = &check.result
-            {
-                self.status = format!("merge it: {label} merged at {}", short_sha(head_sha));
-            }
-            tracing::debug!(
-                session_id = check.session_id,
-                "merge it: the press landed after the session changed; not reported there"
-            );
-            return true;
-        }
-        match check.result {
-            MergeResult::Refuse { message } => {
+        let selected = self.is_current_session(&session_id);
+        match result {
+            MergeResult::Refuse { message } if selected => {
                 self.open_notice(MERGE_IT_REFUSED_TITLE, message, None);
+            }
+            MergeResult::Refuse { message } => {
+                self.report_to_session(&session_id, &format!("[warn] merge it: {message}"));
             }
             MergeResult::Merged {
                 label,
@@ -596,8 +595,27 @@ impl App {
                 head_sha,
                 note,
             } => {
-                self.start_merge_turn(merge_report(&label, &url, &head_sha, note.as_deref()));
+                let turn = merge_report(&label, &url, &head_sha, note.as_deref());
+                let outcome = self.with_open_session(&session_id, |app| app.start_merge_turn(turn));
+                let full = outcome == Some(FixedTurnOutcome::QueueFull);
+                if !selected || full {
+                    let mut merged =
+                        format!("merge it: {label} merged at {}", short_sha(&head_sha));
+                    if full {
+                        merged.push_str(
+                            ", but the queue is full, so its report to the agent was not queued",
+                        );
+                    }
+                    if outcome != Some(FixedTurnOutcome::Dispatched) {
+                        let note = note.map(|note| format!("\n{note}")).unwrap_or_default();
+                        self.report_to_session(&session_id, &format!("{merged}\n{url}{note}"));
+                    }
+                    self.status = merged;
+                }
             }
+        }
+        if !selected {
+            self.end_check_status(CHECKING);
         }
         true
     }
@@ -663,7 +681,11 @@ impl App {
     /// # Arguments
     ///
     /// * `prompt` - the turn [`merge_report`] built for the merge.
-    fn start_merge_turn(&mut self, prompt: String) {
-        self.dispatch_fixed_turn(prompt, MessageOrigin::MergeIt, "merge it");
+    ///
+    /// # Returns
+    ///
+    /// What became of the turn.
+    fn start_merge_turn(&mut self, prompt: String) -> FixedTurnOutcome {
+        self.dispatch_fixed_turn(prompt, MessageOrigin::MergeIt, "merge it")
     }
 }

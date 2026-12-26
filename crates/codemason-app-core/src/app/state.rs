@@ -225,10 +225,33 @@ pub enum LogLevel {
     Error,
 }
 
+/// One finished `/plugins stores --check` report waiting for the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreProbeReport {
+    /// The session that ran the command; `None` when it had no id.
+    pub origin_session: Option<String>,
+    /// The rendered report markdown.
+    pub report: String,
+}
+
+/// The `/github login` that waits for the person to enter its code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubLogin {
+    /// The session that ran the command; `None` when it had no id.
+    pub origin_session: Option<String>,
+    /// The code the person enters on GitHub.
+    pub user_code: String,
+    /// The page where the code is entered.
+    pub verification_uri: String,
+    /// When the login counts as over even if its outcome never arrived, so
+    /// that a lost event does not refuse every later login.
+    pub expires_at: std::time::Instant,
+}
+
 /// One finished `/websearch` report waiting for the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebsearchReport {
-    /// The session that ran the command; `None` for the focused session.
+    /// The session that ran the command; `None` when it had no id.
     pub origin_session: Option<String>,
     /// The status line shown once the report is surfaced.
     pub status: &'static str,
@@ -2633,6 +2656,8 @@ pub enum FixedTurnOutcome {
 /// poll touch the message window and the panel without re-rendering the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginStoreInstallResult {
+    /// The session the install was started in; `None` when it had no id.
+    pub origin_session: Option<String>,
     /// The store the install was launched from (FR-007).
     pub kind: StoreKind,
     /// The plugin id the install committed (success) or was requested for
@@ -2659,6 +2684,8 @@ pub struct PluginStoreInstallResult {
 /// crosses the worker boundary without the installed descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectorCatalogueInstallResult {
+    /// The session the install was started in; `None` when it had no id.
+    pub origin_session: Option<String>,
     /// The connector id the install committed (success) or was requested for
     /// (failure).
     pub id: String,
@@ -2706,6 +2733,9 @@ pub struct SubagentLaunch {
     pub id: u64,
     /// The surface that requested the launch.
     pub origin: LaunchOrigin,
+    /// The session that asked, which gets the outcome; `None` when it had no
+    /// id.
+    pub origin_session: Option<String>,
     /// The agent name requested (reported back in the outcome).
     pub agent: String,
 }
@@ -3922,6 +3952,14 @@ pub struct App {
     pub newproj_origin_session: Option<String>,
     /// Session that started the running `/spec govcreate`.
     pub govcreate_origin_session: Option<String>,
+    /// Session that started the running `/codeindex` graph build or reindex.
+    /// The two never run at the same time, so one place is enough.
+    pub code_index_origin_session: Option<String>,
+    /// Session that was selected when the background services started; the
+    /// code index and MCP startup reports go there.
+    pub startup_session: Option<String>,
+    /// The `/github login` in progress; a second one reopens its dialog.
+    pub github_login: Option<GithubLogin>,
     /// Whether the event loop should keep running.
     pub is_running: bool,
     /// Shared event bus for agent communication.
@@ -3953,10 +3991,13 @@ pub struct App {
     /// to come or has come: `false` once it could not be opened. Each request has a
     /// flag of its own, so that what was asked for with one is dropped with it.
     pub research_opening: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The plan a `--review-plan` run is waiting on, as the plan dialog
+    /// The plan a `--review-plan` run is waiting on that is on screen, as the plan dialog
     /// edits it (gap G5). Boxed to keep `App` futures under clippy's
     /// large-future limit.
     pub research_plan: Option<Box<crate::app::research_plan::PendingPlan>>,
+    /// The plans that wait behind [`Self::research_plan`], oldest first.
+    pub(crate) research_plans_waiting:
+        std::collections::VecDeque<crate::app::research_plan::PendingPlan>,
     /// The decision channels of the runs waiting for plan review.
     pub research_plan_gates: crate::app::research_plan::PlanGates,
     /// The comparisons and trackers waiting for the user to check their list,
@@ -4148,7 +4189,7 @@ pub struct App {
     /// How far the open plugin-store browser has consumed its store-cache slot
     /// ([`App::poll_store_cache`]). Reset to `None` on every open and close.
     pub plugin_store_view: Option<crate::app::CacheView>,
-    /// Pending result from the off-loop `ENTER` install (spec `pluginstores`
+    /// Pending results from off-loop `ENTER` installs (spec `pluginstores`
     /// T-009; FR-006, FR-011, FR-025, FR-026).
     ///
     /// The spawned install worker (`App::spawn_plugin_store_install`) deposits
@@ -4158,16 +4199,16 @@ pub struct App {
     /// the installed set so the newly installed row re-colours. The slot carries
     /// the store kind so a result that arrives after the panel was closed or
     /// switched stores is ignored rather than applied to the wrong browser.
-    pub plugin_store_install_result: Arc<std::sync::Mutex<Option<PluginStoreInstallResult>>>,
-    /// Pending result from the off-loop `/plugins stores --check` availability
-    /// probe (spec `pluginstores` FR-031 `--check`).
+    pub plugin_store_install_result: Arc<std::sync::Mutex<Vec<PluginStoreInstallResult>>>,
+    /// Pending results from off-loop `/plugins stores --check` availability
+    /// probes (spec `pluginstores` FR-031 `--check`).
     ///
     /// The spawned probe ([`App::begin_plugin_store_probe`]) contacts each store
     /// endpoint through the same injectable seam the browser uses and deposits
     /// the fully rendered report here; the UI thread drains it in
     /// [`App::poll_plugin_store_probe_result`] and appends it to the message
     /// window, so the multi-second network probe never blocks the event loop.
-    pub plugin_store_probe_result: Arc<std::sync::Mutex<Option<String>>>,
+    pub plugin_store_probe_result: Arc<std::sync::Mutex<Vec<StoreProbeReport>>>,
     /// The injectable store-index fetch seam the browser drives (spec
     /// `pluginstores` T-019; FR-037).
     ///
@@ -4202,7 +4243,7 @@ pub struct App {
     /// store-cache slot ([`App::poll_store_cache`]). Reset to `None` on every
     /// open and close.
     pub connector_store_view: Option<crate::app::CacheView>,
-    /// Pending result from the off-loop `ENTER` install.
+    /// Pending results from off-loop `ENTER` installs.
     ///
     /// The spawned install worker
     /// deposits the finished report here; the UI thread drains it in
@@ -4210,7 +4251,7 @@ pub struct App {
     /// message window, records the footer notice, and (on success) re-derives the
     /// installed set so the newly installed row re-colours.
     pub connector_catalogue_install_result:
-        Arc<std::sync::Mutex<Option<ConnectorCatalogueInstallResult>>>,
+        Arc<std::sync::Mutex<Vec<ConnectorCatalogueInstallResult>>>,
     /// The injectable manifest-metadata source the catalogue enrichment drives
     /// (spec `connectors` FR-044).
     ///
@@ -5281,7 +5322,8 @@ impl App {
         self.mcp_client_adopted = true;
     }
 
-    /// Append the per-server MCP connection report to the message window, once.
+    /// Append the per-server MCP connection report, once, to the session that
+    /// was selected when the services started.
     ///
     /// Emitted after the background connect loop settles every server (the
     /// empty-id `McpStatusChanged { status: "initialized" }` sentinel), so the
@@ -5361,7 +5403,7 @@ impl App {
                 "\n\nMCP servers\n\n| Server | Transport | Result | Detail |\n\
                  | --- | --- | --- | --- |\n{rows}\n"
             );
-            self.append_assistant_text(&lines);
+            self.report_startup(&lines);
             // Latch only a non-empty report: a run with no configured server
             // leaves the latch clear so a server added mid-session is still
             // reported by the next sentinel.
@@ -5755,7 +5797,9 @@ impl App {
         }) || (self.active_bench_task_id.is_some() && !self.bench_stale())
             || self.code_index_busy
             || self.code_index_graph_busy
-            || (self.session.autopilot_enabled && self.session.autopilot_pending_continue.is_some())
+            || (self.session.autopilot_enabled
+                && self.session.autopilot_pending_continue.is_some()
+                && !self.session.returned_prompt_waits())
     }
 
     /// Save input history to the configured file.
@@ -5906,7 +5950,8 @@ impl App {
     /// `RUN_COST_BANNER_EXPIRY_SECS` seconds so it does not obstruct the
     /// status bar during long unattended runs (e.g. `/spec impl`).
     ///
-    /// Called from `App::poll_timers` every frame.
+    /// Called from `App::poll_timers` every frame, and per background session
+    /// from `App::poll_background_sessions`.
     pub fn poll_run_cost_banner_expiry(&mut self) {
         if let Some(shown_at) = self.session.run_cost_banner_at {
             if shown_at.elapsed() >= std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS) {
@@ -5933,7 +5978,8 @@ impl App {
 
     /// How long until the next timer [`Self::poll_timers`] runs is due, so
     /// an idle frontend can wake for it. Background sessions' timed
-    /// questions count too (the housekeeping pass answers them).
+    /// questions and run-cost banners count too (the housekeeping pass
+    /// handles them).
     ///
     /// A pending question in the focused session also arms
     /// [`QUESTION_COUNTDOWN_TICK`]: its widget paints a countdown that must
@@ -5954,10 +6000,14 @@ impl App {
             (set_at + std::time::Duration::from_millis(STATUS_EXPIRY_MS))
                 .saturating_duration_since(now)
         });
-        let banner = self.session.run_cost_banner_at.map(|shown_at| {
-            (shown_at + std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS))
-                .saturating_duration_since(now)
-        });
+        let banner = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .filter_map(|view| view.run_cost_banner_at)
+            .min()
+            .map(|shown_at| {
+                (shown_at + std::time::Duration::from_secs(RUN_COST_BANNER_EXPIRY_SECS))
+                    .saturating_duration_since(now)
+            });
         // The focused session's timed questions, and every background
         // session's: `poll_background_sessions` answers those too. Each
         // question carries its own deadline, so the earliest across all of

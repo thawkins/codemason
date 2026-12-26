@@ -360,6 +360,7 @@ fn bench_watchdog_detaches_a_stale_run() {
     let mut app = support::make_app();
     // `append_assistant_text` only records a message when a session is set.
     app.session.session_id = Some("bench-watchdog".to_string());
+    app.bench_origin_session = app.session.session_id.clone();
     app.active_bench_task_id = Some("bench-stale".to_string());
     app.active_bench_started_at = Some(Utc::now() - chrono::Duration::minutes(45));
     app.active_bench_cancel = Some(Arc::new(AtomicBool::new(false)));

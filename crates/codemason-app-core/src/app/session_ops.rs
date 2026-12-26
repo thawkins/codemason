@@ -31,8 +31,8 @@ use crate::app::state::{
     ContextMenuState, ContextPartitionSnapshot, FileMenuEntry, FileMenuState, FixedTurnOutcome,
     LlmRequestStat, LlmStatsSummary, LogEntry, LogLevel, MessageOrigin, PendingQuestion,
     PlanDecision, PluginStoreBrowser, PluginStoreInstallResult, ProviderSetupStep, QuestionOutcome,
-    QueuedInput, SelectionPane, SettledQuestion, StorePane, atomic_config_update, image_mime_type,
-    is_image_path, percent_decode_path, save_clipboard_image_to_temp,
+    QueuedInput, SelectionPane, SettledQuestion, StorePane, StoreProbeReport, atomic_config_update,
+    image_mime_type, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
@@ -235,6 +235,7 @@ fn run_plugin_store_install(
 ) -> PluginStoreInstallResult {
     match add(dirs, workdir, source, false) {
         Ok(outcome) => PluginStoreInstallResult {
+            origin_session: None,
             kind,
             id: outcome.parsed.descriptor.id.clone(),
             notice: format!("installed {}", outcome.parsed.descriptor.id),
@@ -242,6 +243,7 @@ fn run_plugin_store_install(
             succeeded: true,
         },
         Err(err) => PluginStoreInstallResult {
+            origin_session: None,
             kind,
             id: id.to_string(),
             notice: format!("install failed: {err}"),
@@ -276,6 +278,7 @@ fn run_connector_catalogue_install(
         Err(err) => {
             let detail = format!("could not fetch the connector catalogue: {err}");
             return ConnectorCatalogueInstallResult {
+                origin_session: None,
                 id: id.to_string(),
                 notice: format!("install failed: {detail}"),
                 report: format!("[err] {detail}"),
@@ -287,18 +290,39 @@ fn run_connector_catalogue_install(
         dirs, workdir, id, false, &catalogue, server_url,
     ) {
         Ok(outcome) => ConnectorCatalogueInstallResult {
+            origin_session: None,
             id: outcome.descriptor.id.as_str().to_string(),
             notice: format!("installed {id}"),
             report: codemason_connectors::browse_install_report(id, &outcome),
             succeeded: true,
         },
         Err(err) => ConnectorCatalogueInstallResult {
+            origin_session: None,
             id: id.to_string(),
             notice: format!("install failed: {err}"),
             report: format!("[err] {err}"),
             succeeded: false,
         },
     }
+}
+
+/// `config` as the turns of session `session_id` use it, for a size estimate.
+///
+/// A session whose backend is not usable any more sends no prompt at all; its
+/// sizes are then estimated from `config` as it is.
+fn estimate_config(
+    config: codemason_agent::Config,
+    storage: &codemason_agent::storage::Storage,
+    session_id: Option<&str>,
+) -> Arc<codemason_agent::Config> {
+    let config = Arc::new(config);
+    let Some(id) = session_id else {
+        return config;
+    };
+    codemason_agent::scheduled::backend::session_config(&config, storage, id).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "session backend not usable; context sizes use the general one");
+        config
+    })
 }
 
 /// Disk/SQLite-backed context partitions computed off the UI thread
@@ -775,7 +799,11 @@ impl App {
     /// length is converted to tokens via [`bytes_to_tokens`].
     pub fn system_prompt_token_count(&self) -> u64 {
         let working_dir = self.cwd_path.clone();
-        let config = self.current_config();
+        let config = estimate_config(
+            self.current_config(),
+            &self.storage,
+            self.session.session_id.as_deref(),
+        );
         let memory_config = config.memory.clone();
         let skills = self
             .session_processor
@@ -848,7 +876,11 @@ impl App {
     /// `compute_disk_context_partitions`.
     pub fn context_partition_snapshot(&self) -> ContextPartitionSnapshot {
         let working_dir = self.cwd_path.clone();
-        let config = self.current_config();
+        let config = estimate_config(
+            self.current_config(),
+            &self.storage,
+            self.session.session_id.as_deref(),
+        );
         // Pre-compute the UI-thread-safe partitions (registry caches only)
         // before handing the disk/SQLite-bound work to the shared helper.
         let live = self.live_context_partitions();
@@ -872,12 +904,17 @@ impl App {
     /// refresh is in flight, further scheduling is a no-op. The finished
     /// snapshot is deposited into [`crate::app::SessionView::context_snapshot_result`] and
     /// adopted by [`App::poll_context_snapshot_refresh`] on a later frame.
+    /// Nothing is scheduled for a parked session, whose panel nobody sees: its
+    /// snapshot is refreshed when the session is selected.
     pub fn schedule_context_snapshot_refresh(&mut self) {
         // Only schedule when the panel is actually open (shown, or in a window):
         // the snapshot exists purely for the panel render, and skipping while
         // closed also keeps non-TUI code paths that poll without a tokio reactor
         // (unit tests, headless flows) from reaching `spawn_blocking` needlessly.
-        if self.session.context_refresh_inflight || !self.context_panel_open() {
+        if self.session.context_refresh_inflight
+            || self.in_background_swap
+            || !self.context_panel_open()
+        {
             return;
         }
         self.session.context_refresh_inflight = true;
@@ -890,6 +927,7 @@ impl App {
         let live = self.live_context_partitions();
         let result_slot = Arc::clone(&self.session.context_snapshot_result);
         let config_dir = self.cwd_path.clone();
+        let session_id = self.session.session_id.clone();
 
         tokio::task::spawn_blocking(move || {
             let config = match codemason_agent::Config::load_for(&config_dir) {
@@ -903,6 +941,7 @@ impl App {
                     codemason_agent::Config::default()
                 }
             };
+            let config = estimate_config(config, &storage, session_id.as_deref());
             let disk = compute_disk_context_partitions(
                 &working_dir,
                 &agent,
@@ -2131,6 +2170,7 @@ impl App {
         self.session.queue_next_pending = false;
         self.session.queue_awaits_focus = false;
         self.session.queue_awaits_drain = false;
+        self.session.queue_awaits_prompt = false;
         // The default branch kept for a queued **Wrap it** entry's re-check is
         // only ever read with that entry, so it goes with the queue.
         self.session.wrap_it_default_branch = None;
@@ -2901,21 +2941,26 @@ impl App {
         };
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.plugin_store_install_result);
+        let origin_session = self.session.session_id.clone();
 
         let worker_id = id.clone();
         let worker_dirs = dirs.clone();
         let worker_workdir = workdir.clone();
         let worker_source = source.clone();
+        let worker_origin = origin_session.clone();
         let spawn = std::thread::Builder::new()
             .name("plugin-store-install".to_owned())
             .spawn(move || {
-                let result = run_plugin_store_install(
-                    &worker_dirs,
-                    &worker_workdir,
-                    kind,
-                    &worker_id,
-                    &worker_source,
-                );
+                let result = PluginStoreInstallResult {
+                    origin_session: worker_origin,
+                    ..run_plugin_store_install(
+                        &worker_dirs,
+                        &worker_workdir,
+                        kind,
+                        &worker_id,
+                        &worker_source,
+                    )
+                };
                 Self::deposit_plugin_store_install_result(&slot, result);
             });
 
@@ -2927,7 +2972,10 @@ impl App {
             }
             Err(err) => {
                 tracing::warn!(error = %err, "plugin-store install worker spawn failed; running inline");
-                let result = run_plugin_store_install(&dirs, &workdir, kind, &id, &source);
+                let result = PluginStoreInstallResult {
+                    origin_session,
+                    ..run_plugin_store_install(&dirs, &workdir, kind, &id, &source)
+                };
                 if result.succeeded {
                     self.refresh_plugin_store_installed();
                     self.refresh_plugin_command_surface();
@@ -2937,16 +2985,16 @@ impl App {
         }
     }
 
-    /// Store one install outcome in the shared delivery slot, recovering a
+    /// Add one install outcome to the shared delivery queue, recovering a
     /// poisoned lock (FR-025).
     fn deposit_plugin_store_install_result(
-        slot: &std::sync::Mutex<Option<PluginStoreInstallResult>>,
+        slot: &std::sync::Mutex<Vec<PluginStoreInstallResult>>,
         result: PluginStoreInstallResult,
     ) {
-        *recover_poisoned(slot.lock(), "plugin_store_install_result") = Some(result);
+        recover_poisoned(slot.lock(), "plugin_store_install_result").push(result);
     }
 
-    /// Drain a completed off-loop install and apply it (spec `pluginstores`
+    /// Drain the completed off-loop installs and apply them (spec `pluginstores`
     /// T-009; FR-006, FR-011, FR-014, FR-025).
     ///
     /// Called each housekeeping frame. A result whose store no longer matches the
@@ -2955,36 +3003,32 @@ impl App {
     /// never touches a different store's panel. On success the installed set is
     /// re-derived so the newly installed row re-colours (FR-011). No path panics.
     pub fn poll_plugin_store_install_result(&mut self) {
-        let result = {
-            let mut guard = recover_poisoned(
-                self.plugin_store_install_result.lock(),
-                "plugin_store_install_result",
-            );
-            guard.take()
-        };
-        let Some(result) = result else {
-            return;
-        };
-        if result.succeeded {
+        let results = std::mem::take(&mut *recover_poisoned(
+            self.plugin_store_install_result.lock(),
+            "plugin_store_install_result",
+        ));
+        if results.iter().any(|result| result.succeeded) {
             self.refresh_plugin_store_installed();
             // The plugin is on disk and enabled now: adopt what it contributes
             // (its `commands/*.md` and `skills/` directories) so the `/` menu
             // offers them without a restart (spec `plugins` FR-031).
             self.refresh_plugin_command_surface();
         }
-        self.apply_plugin_store_install_result(result);
+        for result in results {
+            self.apply_plugin_store_install_result(result);
+        }
     }
 
     /// Apply one install result: record the panel-footer notice when the panel
-    /// still belongs to the same store, and append the report to the message
-    /// window (FR-006, FR-011, FR-025).
+    /// still belongs to the same store, and report to the session the install
+    /// was started in (FR-006, FR-011, FR-025).
     fn apply_plugin_store_install_result(&mut self, result: PluginStoreInstallResult) {
         if let Some(browser) = self.plugin_store.as_mut()
             && browser.kind == result.kind
         {
             browser.last_install = Some(result.notice);
         }
-        self.append_assistant_text(&result.report);
+        self.report_to_origin(result.origin_session.as_deref(), &result.report);
     }
 
     /// Start the off-loop `/plugins stores --check` availability probe (spec
@@ -3004,6 +3048,7 @@ impl App {
         let (_dirs, plugins) = store_and_config(&self.cwd_path);
         let stores = plugins.stores_or_default();
         let slot = Arc::clone(&self.plugin_store_probe_result);
+        let origin_session = self.session.session_id.clone();
         let fetcher = Arc::clone(&self.plugin_store_fetcher);
         // Run the probe on a plain OS thread, never `spawn_blocking`.
         // `fetch_index` builds a `reqwest::blocking::Client`, which spins up and
@@ -3028,28 +3073,31 @@ impl App {
                     "From: /plugins stores\n\n[err] store probe failed unexpectedly".to_string()
                 }
             };
-            *recover_poisoned(slot.lock(), "plugin_store_probe_result") = Some(report);
+            recover_poisoned(slot.lock(), "plugin_store_probe_result").push(StoreProbeReport {
+                origin_session,
+                report,
+            });
         });
     }
 
-    /// Drain a completed off-loop `/plugins stores --check` probe and append its
-    /// report to the message window (spec `pluginstores` FR-031 `--check`).
+    /// Drain the completed off-loop `/plugins stores --check` probes and report
+    /// each to the session that asked (spec `pluginstores` FR-031 `--check`).
     ///
     /// Called each housekeeping frame, mirroring
     /// [`App::poll_websearch_test_result`]. No path panics (FR-025).
     pub fn poll_plugin_store_probe_result(&mut self) {
-        let report = {
-            let mut guard = recover_poisoned(
-                self.plugin_store_probe_result.lock(),
-                "plugin_store_probe_result",
-            );
-            guard.take()
-        };
-        let Some(report) = report else {
-            return;
-        };
-        self.append_assistant_text(&report);
-        self.status = "plugins: store check complete".to_string();
+        let reports = std::mem::take(&mut *recover_poisoned(
+            self.plugin_store_probe_result.lock(),
+            "plugin_store_probe_result",
+        ));
+        for StoreProbeReport {
+            origin_session,
+            report,
+        } in reports
+        {
+            self.report_to_origin(origin_session.as_deref(), &report);
+            self.status = "plugins: store check complete".to_string();
+        }
     }
 
     /// Close the plugin-store browse panel and drop its state (FR-012).
@@ -3554,23 +3602,28 @@ impl App {
         let (dirs, config) = codemason_connectors::store_and_config(&self.cwd_path);
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.connector_catalogue_install_result);
+        let origin_session = self.session.session_id.clone();
 
         let worker_id = id.clone();
         let worker_dirs = dirs.clone();
         let worker_workdir = workdir.clone();
         let worker_config = config.clone();
         let worker_url = server_url.clone();
+        let worker_origin = origin_session.clone();
         let spawn = std::thread::Builder::new()
             .name("connector-catalogue-install".to_owned())
             .spawn(move || {
-                let result = run_connector_catalogue_install(
-                    &worker_dirs,
-                    &worker_workdir,
-                    &worker_config,
-                    &worker_id,
-                    worker_url.as_deref(),
-                );
-                *recover_poisoned(slot.lock(), "connector_catalogue_install_result") = Some(result);
+                let result = ConnectorCatalogueInstallResult {
+                    origin_session: worker_origin,
+                    ..run_connector_catalogue_install(
+                        &worker_dirs,
+                        &worker_workdir,
+                        &worker_config,
+                        &worker_id,
+                        worker_url.as_deref(),
+                    )
+                };
+                recover_poisoned(slot.lock(), "connector_catalogue_install_result").push(result);
             });
 
         match spawn {
@@ -3581,13 +3634,16 @@ impl App {
             }
             Err(err) => {
                 tracing::warn!(error = %err, "connector-catalogue install worker spawn failed; running inline");
-                let result = run_connector_catalogue_install(
-                    &dirs,
-                    &workdir,
-                    &config,
-                    &id,
-                    server_url.as_deref(),
-                );
+                let result = ConnectorCatalogueInstallResult {
+                    origin_session,
+                    ..run_connector_catalogue_install(
+                        &dirs,
+                        &workdir,
+                        &config,
+                        &id,
+                        server_url.as_deref(),
+                    )
+                };
                 if result.succeeded {
                     self.refresh_connector_catalogue_installed();
                 }
@@ -3596,26 +3652,22 @@ impl App {
         }
     }
 
-    /// Drain a completed off-loop install and apply it.
+    /// Drain the completed off-loop installs and apply them.
     pub fn poll_connector_catalogue_install_result(&mut self) {
-        let result = {
-            let mut guard = recover_poisoned(
-                self.connector_catalogue_install_result.lock(),
-                "connector_catalogue_install_result",
-            );
-            guard.take()
-        };
-        let Some(result) = result else {
-            return;
-        };
-        if result.succeeded {
+        let results = std::mem::take(&mut *recover_poisoned(
+            self.connector_catalogue_install_result.lock(),
+            "connector_catalogue_install_result",
+        ));
+        if results.iter().any(|result| result.succeeded) {
             self.refresh_connector_catalogue_installed();
         }
-        self.apply_connector_catalogue_install_result(result);
+        for result in results {
+            self.apply_connector_catalogue_install_result(result);
+        }
     }
 
-    /// Apply one install result: record the panel-footer notice, and append the
-    /// report to the message window.
+    /// Apply one install result: record the panel-footer notice, and report to
+    /// the session the install was started in.
     fn apply_connector_catalogue_install_result(
         &mut self,
         result: ConnectorCatalogueInstallResult,
@@ -3623,7 +3675,7 @@ impl App {
         if let Some(browser) = self.connector_store.as_mut() {
             browser.last_install = Some(result.notice);
         }
-        self.append_assistant_text(&result.report);
+        self.report_to_origin(result.origin_session.as_deref(), &result.report);
     }
 
     /// Handle `Esc` while the connector-catalogue panel is open.
@@ -3842,6 +3894,10 @@ impl App {
     /// attachments so the user does not lose the message. The capacity comes
     /// from [`App::input_queue_capacity`] (FR-015).
     ///
+    /// The one message that goes to the head is the prompt that a failed
+    /// compaction gave back: the entries that wait for it were written later.
+    /// A command typed in its place is not it.
+    ///
     /// A successful enqueue also echoes a `queued (N in queue)` notice into the
     /// log panel (FR-014), where `N` is the depth *after* the append.
     pub(crate) fn enqueue_input(
@@ -3860,6 +3916,8 @@ impl App {
                 origin: MessageOrigin::User,
             });
         }
+        let waited_for = self.session.returned_prompt_waits() && !text.starts_with('/');
+        self.session.queue_awaits_prompt = false;
         // History is updated at entry time, before execution (FR-003).
         self.add_to_history(text.clone());
         self.session.input.clear();
@@ -3870,11 +3928,16 @@ impl App {
         // completion menu, otherwise it would float over a field it no longer
         // belongs to once the entry runs.
         self.slash_menu = None;
-        self.session.input_queue.push_back(QueuedInput {
+        let entry = QueuedInput {
             text,
             image_paths,
             origin: MessageOrigin::User,
-        });
+        };
+        if waited_for {
+            self.session.input_queue.push_front(entry);
+        } else {
+            self.session.input_queue.push_back(entry);
+        }
         // FR-014: echo the enqueue into the log panel with the post-enqueue depth.
         self.push_log_no_agent(
             LogLevel::Info,
@@ -3929,6 +3992,12 @@ impl App {
                 self.session.queue_next_pending = next_pending;
                 return;
             }
+            // The entries were written after the prompt that a failed compaction
+            // gave back, so only the person lets one go out before it.
+            if !next_pending && self.session.returned_prompt_waits() {
+                return;
+            }
+            self.session.queue_awaits_prompt = false;
             // The boundary is free, so a drain that waited for focus is no
             // longer waiting: the check below sets it again if this session is
             // still parked. Cleared here, not by `resume_queue_after_focus`, so
@@ -3990,8 +4059,24 @@ impl App {
     /// pass. It goes through the shared [`App::advance_input_queue`], so its
     /// boundary guard - not this method - decides whether a turn or a fresh
     /// compaction still owns the boundary.
+    ///
+    /// Nothing runs while a dispatched turn has not started yet: it has set
+    /// `cancel_flag` but not `is_processing`, which that guard reads. An
+    /// autopilot continuation can start one just before this, and its end
+    /// comes back for the queue.
+    ///
+    /// It also runs the drain once the person has erased the prompt that a
+    /// failed compaction gave back, because no turn of it will end.
+    ///
+    /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
-        if std::mem::take(&mut self.session.queue_awaits_drain) {
+        if self.session.queue_awaits_prompt && !self.session.returned_prompt_waits() {
+            self.session.queue_awaits_prompt = false;
+            self.session.queue_awaits_drain = true;
+        }
+        if std::mem::take(&mut self.session.queue_awaits_drain)
+            && self.session.cancel_flag.is_none()
+        {
             self.advance_input_queue().await;
         }
     }
@@ -4054,7 +4139,7 @@ impl App {
                 Some(_) => None,
             };
             if let Some(status) = refusal {
-                self.status = status;
+                self.refuse_in_session(status);
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     "wrap it: queued instruction dropped - the checkout is no longer on a branch \
@@ -4086,8 +4171,9 @@ impl App {
                 Err(message) => Some(message),
             };
             if let Some(reason) = refusal {
-                self.status =
-                    format!("[warn] check it: the queued instruction was dropped - {reason}");
+                self.refuse_in_session(format!(
+                    "[warn] check it: the queued instruction was dropped - {reason}"
+                ));
                 self.push_log_no_agent(
                     LogLevel::Warn,
                     "check it: queued instruction dropped - there is no open bound request"
@@ -5287,6 +5373,7 @@ impl App {
             return Err("a reindex is already running".into());
         }
         self.code_index_graph_spawned = true;
+        self.code_index_origin_session = self.session.session_id.clone();
         let results = self.code_index_bg_result.clone();
         let spawn_result = std::thread::Builder::new()
             .name("codeindex-graph-build-request".into())
@@ -5361,6 +5448,7 @@ impl App {
             return Err("a graph build is already running".into());
         }
         self.code_index_reindex_spawned = true;
+        self.code_index_origin_session = self.session.session_id.clone();
         let results = self.code_index_bg_result.clone();
         let spawn_result = std::thread::Builder::new()
             .name("codeindex-manual-reindex".into())
@@ -5394,7 +5482,7 @@ impl App {
     }
 
     /// Drain the completion result from an off-thread codeindex graph build
-    /// or full reindex and surface it in the message window. Mirrors
+    /// or full reindex and report it to the session that started it. Mirrors
     /// `poll_compaction_result`; the success payload carries the message and the
     /// status-bar text as a tuple.
     pub fn poll_codeindex_bg_result(&mut self) {
@@ -5410,20 +5498,22 @@ impl App {
         };
         self.code_index_graph_spawned = false;
         self.code_index_reindex_spawned = false;
+        let origin = self.code_index_origin_session.take();
         match outcome {
             Ok((message, status)) => {
-                self.append_assistant_text(&message);
-                self.status = status;
-                self.arm_status_expiry();
-                self.push_log_no_agent(
+                self.report_outcome(
+                    origin.as_deref(),
                     LogLevel::Info,
                     "Finished /codeindex background task".to_string(),
+                    &message,
                 );
+                self.status = status;
+                self.arm_status_expiry();
             }
             Err(msg) => {
-                self.append_assistant_text(&format!("[err] {msg}"));
+                let text = format!("[err] {msg}");
+                self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
                 self.status = "[warn] codeindex: background task failed".to_string();
-                self.push_log_no_agent(LogLevel::Error, msg);
             }
         }
     }
@@ -5484,10 +5574,8 @@ impl App {
             std::mem::take(&mut *guard)
         };
         for report in reports {
-            self.with_origin_session(report.origin_session.as_deref(), |app| {
-                app.append_assistant_text(&report.report);
-                app.status = report.status.to_string();
-            });
+            self.report_to_origin(report.origin_session.as_deref(), &report.report);
+            self.status = report.status.to_string();
         }
     }
 

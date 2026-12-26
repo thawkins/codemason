@@ -215,8 +215,11 @@ fn connector_catalogue_poll_install_result_applies_success_and_failure() {
     let mut app = open_connector_catalogue(vec![connector("github", "developer")]);
     app.session.session_id = Some("s".to_string());
 
-    *app.connector_catalogue_install_result.lock().expect("slot") =
-        Some(ConnectorCatalogueInstallResult {
+    app.connector_catalogue_install_result
+        .lock()
+        .expect("slot")
+        .push(ConnectorCatalogueInstallResult {
+            origin_session: Some("s".to_string()),
             id: "github".to_string(),
             notice: "install failed: boom".to_string(),
             report: "[err] install failed: boom".to_string(),
@@ -239,8 +242,11 @@ fn connector_catalogue_poll_install_result_applies_success_and_failure() {
         "the failure report is appended to the transcript"
     );
 
-    *app.connector_catalogue_install_result.lock().expect("slot") =
-        Some(ConnectorCatalogueInstallResult {
+    app.connector_catalogue_install_result
+        .lock()
+        .expect("slot")
+        .push(ConnectorCatalogueInstallResult {
+            origin_session: Some("s".to_string()),
             id: "slack".to_string(),
             notice: "installed slack".to_string(),
             report: "installed slack".to_string(),
@@ -503,13 +509,17 @@ fn plugin_store_install_selected_without_panel_is_noop() {
 #[test]
 fn plugin_store_poll_install_result_applies_and_refreshes() {
     let mut app = open_plugin_store(StoreKind::Codex, vec![store_entry("alpha", "one")]);
-    *app.plugin_store_install_result.lock().expect("slot") = Some(PluginStoreInstallResult {
-        kind: StoreKind::Codex,
-        id: "alpha".to_string(),
-        notice: "installed alpha".to_string(),
-        report: "installed alpha".to_string(),
-        succeeded: true,
-    });
+    app.plugin_store_install_result
+        .lock()
+        .expect("slot")
+        .push(PluginStoreInstallResult {
+            origin_session: None,
+            kind: StoreKind::Codex,
+            id: "alpha".to_string(),
+            notice: "installed alpha".to_string(),
+            report: "installed alpha".to_string(),
+            succeeded: true,
+        });
     app.poll_plugin_store_install_result();
     assert_eq!(
         app.plugin_store
@@ -524,13 +534,17 @@ fn plugin_store_poll_install_result_applies_and_refreshes() {
 #[test]
 fn plugin_store_install_result_for_other_kind_does_not_touch_panel() {
     let mut app = open_plugin_store(StoreKind::Codex, vec![store_entry("alpha", "one")]);
-    *app.plugin_store_install_result.lock().expect("slot") = Some(PluginStoreInstallResult {
-        kind: StoreKind::Claude,
-        id: "alpha".to_string(),
-        notice: "installed alpha".to_string(),
-        report: "installed alpha".to_string(),
-        succeeded: false,
-    });
+    app.plugin_store_install_result
+        .lock()
+        .expect("slot")
+        .push(PluginStoreInstallResult {
+            origin_session: None,
+            kind: StoreKind::Claude,
+            id: "alpha".to_string(),
+            notice: "installed alpha".to_string(),
+            report: "installed alpha".to_string(),
+            succeeded: false,
+        });
     app.poll_plugin_store_install_result();
     assert!(
         app.plugin_store
@@ -693,7 +707,7 @@ fn poll_websearch_test_result_appends_report_and_sets_status() {
     let mut app = app_with_session("s1");
     app.websearch_test_result.lock().expect("slot").push(
         codemason_app_core::app::WebsearchReport {
-            origin_session: None,
+            origin_session: Some("s1".to_string()),
             status: "websearch: engine test complete",
             report: "websearch engine report body".to_string(),
         },

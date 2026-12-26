@@ -3,7 +3,7 @@
 
 mod support;
 
-use codemason_app_core::app::research_plan::{AppPlanGate, PlanNotice};
+use codemason_app_core::app::research_plan::{AppPlanGate, PlanKey, PlanNotice};
 use codemason_research::{PlanDecision, PlanGate, PlanProposal};
 use codemason_types::event::Event;
 
@@ -18,6 +18,7 @@ fn proposal() -> PlanProposal {
 #[test]
 fn test_research_plan_notice_round_trips() {
     let notice = PlanNotice {
+        project: "/project".to_string(),
         name: "runtimes".to_string(),
         topic: "t".to_string(),
         queries: vec!["q".to_string()],
@@ -34,6 +35,7 @@ async fn waiting_run(
     let gate = AppPlanGate {
         gates: app.research_plan_gates.clone(),
         event_bus: app.event_bus.clone(),
+        project: app.cwd_path.clone(),
     };
     let mut rx = app.event_bus.subscribe();
     let run = tokio::spawn(async move { gate.review(proposal()).await });
@@ -109,7 +111,7 @@ async fn test_research_plan_dropped_review_closes_the_dialog() {
         app.research_plan_gates
             .lock()
             .expect("gates")
-            .get("runtimes")
+            .get(&PlanKey::new(&app.cwd_path, "runtimes"))
             .is_none(),
         "the gate is freed"
     );

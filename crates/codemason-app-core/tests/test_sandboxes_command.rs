@@ -19,11 +19,13 @@ use codemason_agent::backend::hosted::{
     ChangeError, HostListing, HostUnreachable, HostedSandbox, Left, LoginRefused, SandboxHost,
     SandboxState,
 };
+use codemason_agent::message::Message;
 use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::session::working::Working;
 use codemason_agent::storage::Storage;
 use codemason_app_core::app::{
     App, SANDBOX_DELETE_WARNING, SandboxAction, SandboxLoad, SandboxPanel, SandboxPanelRow,
+    SessionView,
 };
 use codemason_config::{BackendConfig, Config};
 use codemason_storage::SessionKind;
@@ -520,6 +522,37 @@ async fn no_hosted_backend_is_explained() {
             text.contains("`backends`") && text.contains("kubernetes"),
             "{text}"
         );
+    }
+}
+
+/// The answer goes to the session that asked: a parked one shows it at once, a
+/// closed one when it is opened again, and the selected one never.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_late_answer_goes_to_the_session_that_asked() {
+    let Setup { mut app, _env, .. } = setup_with(storage(), Hosts::default(), Vec::new());
+    let folder = app.cwd_path.clone();
+    let manager = Arc::clone(&app.session_processor.session_manager);
+    let create = || manager.create_session(folder.clone()).expect("session").id;
+    let (a, b) = (create(), create());
+    let answers = |view: &SessionView| {
+        let texts = view.messages.iter().map(Message::text_content);
+        texts.filter(|text| text.contains("/sandboxes")).count()
+    };
+    for closes in [false, true] {
+        app.switch_to_session(&a).expect("select A");
+        app.execute_slash_command("/sandboxes list").await;
+        if closes {
+            app.close_focused_session().expect("close A");
+        }
+        app.switch_to_session(&b).expect("select B");
+        app.status.clear();
+        until(&mut app, "the answer", |app| !app.status.is_empty()).await;
+        assert_eq!(answers(&app.session), 0, "closes: {closes}");
+        app.switch_to_session(&a).expect("select A again");
+        // What a command has shown is not stored, so a closed session shows
+        // only the answer that came after it was closed.
+        assert_eq!(answers(&app.session), 1, "closes: {closes}");
     }
 }
 

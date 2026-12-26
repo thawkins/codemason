@@ -550,13 +550,10 @@ impl App {
                     origin,
                     text,
                     status,
-                } => self.with_origin_session(origin.as_deref(), |app| {
-                    // Not into an answer that is being written.
-                    app.session.force_new_message = true;
-                    app.append_assistant_text(&text);
-                    app.session.force_new_message = true;
-                    app.status = status;
-                }),
+                } => {
+                    self.report_to_origin(origin.as_deref(), &text);
+                    self.status = status;
+                }
             }
         }
         self.look_for_busy_sandboxes();

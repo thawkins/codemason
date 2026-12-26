@@ -1,0 +1,228 @@
+//! The work that goes on whether or not the window is drawn: draining events
+//! and logs, housekeeping, timers, the answers of file dialogs and quitting.
+//!
+//! Dependencies: `egui`, `codemason-app-core` for the App, `tokio` for the
+//! runtime and [`crate::platform`] for the clipboard, the files and the window.
+
+use std::sync::atomic::Ordering;
+
+use codemason_app_core::app::LogLevel;
+use tokio::runtime::Handle;
+
+use super::Shell;
+use crate::platform::clipboard;
+use crate::platform::files;
+
+/// Most log records moved into the app per frame, so a burst cannot stall
+/// a frame (the terminal frontend uses the same limit).
+const LOG_DRAIN_LIMIT: usize = 50;
+
+impl Shell {
+    /// The work that must go on whether or not the window is shown: drain
+    /// the agent events and log records into the App, run app-core's
+    /// housekeeping pass and the App's timers, and keep a wake scheduled for
+    /// the next pass.
+    ///
+    /// eframe calls `eframe::App::logic` before every frame and, while the
+    /// window is minimised or hidden (when it runs no frame at all), on
+    /// every requested repaint, at most every 100 ms for an invisible
+    /// window. While background work is outstanding the pass requests the
+    /// next wake (at most `HOUSEKEEPING_INTERVAL` away), and the timers
+    /// request theirs, so swarm unblocking and completion, autopilot,
+    /// timed-question defaults and the history flush keep going while the
+    /// window is hidden, as in the TUI. It reads no input and
+    /// draws nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the window's context.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        // Every App call below runs inside the runtime context (see
+        // `Self::runtime`).
+        let runtime = self.runtime();
+        let _context = runtime.as_ref().map(Handle::enter);
+        // App actions run on this thread; their clipboard writes go to the
+        // window's clipboard (`forward_copies`).
+        clipboard::route_copies_to_window();
+        self.drain_sources(ctx);
+        self.apply_file_answers(ctx);
+        self.housekeeping(ctx);
+        self.poll_timers(ctx);
+        self.external_edit.poll(ctx, &mut self.app);
+        self.awaits_frame = true;
+        self.wake_panel_windows(ctx);
+        clipboard::forward_copies(ctx);
+        if let Some(geometry) = self.geometry.as_mut() {
+            geometry.track(ctx);
+        }
+        // Menu clicks (Quit asks the window to close, as the close button).
+        self.run_native_menu(ctx);
+        // A close request quits, or asks first while a turn runs.
+        crate::platform::window::on_close_request(ctx, &mut self.app);
+        // Ctrl+C / SIGTERM quits as `/quit` does.
+        if self.app.is_running
+            && self
+                .shutdown_signal
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            self.app.quit();
+        }
+        // `/quit` (or any other path that stops the app) runs the exit steps
+        // and closes the window.
+        if !self.app.is_running {
+            self.finish_quit();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Last, so it sees the guard's `CancelClose`: on macOS an accepted
+        // close becomes `-[NSApplication terminate:]`.
+        craft_quit::on_close_request(ctx);
+    }
+
+    /// Run app-core's exit steps once, whichever path quit: the same steps,
+    /// in the same order, the terminal frontend runs after its loop
+    /// (`App::save_on_quit`, then `App::stop_services_on_quit`), and save a
+    /// changed layout and the window geometry (on macOS the process ends
+    /// before another frame). Everything is saved first; then the exit
+    /// safety net is armed (with [`Self::with_force_exit`]) and the services
+    /// are stopped, the MCP shutdown bounded. Without attached sources there
+    /// is no runtime, so the services step does not run.
+    pub(super) fn finish_quit(&mut self) {
+        if self.quit_finished {
+            return;
+        }
+        self.quit_finished = true;
+        self.app.save_on_quit();
+        if self.layout_dirty {
+            self.save_layout();
+        }
+        if let Some(geometry) = self.geometry.as_mut() {
+            geometry.save();
+        }
+        if self.force_exit {
+            codemason_app_core::app::quit::arm_force_exit(
+                codemason_app_core::app::quit::FORCE_EXIT_AFTER,
+            );
+        }
+        if let Some(sources) = self.sources.as_ref() {
+            let processor = std::sync::Arc::clone(&self.app.session_processor);
+            sources.runtime.block_on(
+                self.app
+                    .stop_services_on_quit_within(&processor, self.quit_mcp_timeout),
+            );
+        }
+    }
+
+    /// Run app-core's background housekeeping pass (`App::housekeeping`):
+    /// the polls that apply what background jobs deposited (compaction,
+    /// rollback, `/swarm`, `/bench`, sub-agent launches, background
+    /// sessions, store fetches, ...), gated by `HOUSEKEEPING_INTERVAL`, then
+    /// the history flush. It runs on every [`Self::logic`] call, as the
+    /// terminal frontend runs it every loop wake. Background jobs fill
+    /// shared slots without waking anything, so while one is outstanding
+    /// (`App::has_pending_work`) it asks for a wake when the next pass is
+    /// due, which lands the result while the user is idle or the window is
+    /// hidden; with nothing outstanding the window sleeps.
+    ///
+    /// It runs on the UI thread through `Handle::block_on`, like
+    /// `App::handle_event`, the same pass the TUI runs on its render loop.
+    /// Its awaits are short (lock `try_read`s that skip when held, small
+    /// task-store writes): the one step that can run team hooks, a
+    /// finalising swarm's task completions with their `TaskCompleted` hooks
+    /// (30 s timeout each), runs in a job app-core spawns on the runtime,
+    /// and a later pass applies its result. Without attached sources there
+    /// is no runtime, so nothing runs.
+    fn housekeeping(&mut self, ctx: &egui::Context) {
+        let Some(sources) = self.sources.as_ref() else {
+            return;
+        };
+        let processor = std::sync::Arc::clone(&self.app.session_processor);
+        sources.runtime.block_on(self.app.housekeeping(&processor));
+        // Keep the wake for the next pass only while something is
+        // outstanding (`App::has_pending_work`); otherwise sleep until
+        // input, an agent event (the bridge wakes the window), the next
+        // timer (`Self::poll_timers`) or a periodic step.
+        let due = if self.app.has_pending_work() {
+            Some(self.app.housekeeping_due_at())
+        } else {
+            self.app.next_periodic_due()
+        };
+        if let Some(due) = due {
+            ctx.request_repaint_after(due.saturating_duration_since(std::time::Instant::now()));
+        }
+    }
+
+    /// Run the App's wall-clock timers (`App::poll_timers`: status expiry,
+    /// run-cost banner, timed question) every frame, whatever is drawn, and
+    /// ask for a frame when the next one is due, so they fire while the
+    /// window is idle too. A timed question behind another modal still
+    /// answers its default, as in the TUI.
+    fn poll_timers(&mut self, ctx: &egui::Context) {
+        self.app.poll_timers();
+        if let Some(due) = self.app.next_timer_due() {
+            ctx.request_repaint_after(due);
+        }
+    }
+
+    /// Run what the answered file dialogs ask for (`files::apply_answer`):
+    /// stage the chosen images, or run `/project add` / `/session new` with
+    /// the chosen folder. The dialogs wake the window through `ctx` when
+    /// they answer. Without attached sources there is no runtime, so the
+    /// answers wait.
+    fn apply_file_answers(&mut self, ctx: &egui::Context) {
+        self.files.bind(ctx);
+        // A panel asked for a dialog while drawing (the prompt's `+` menu), so
+        // it is queued here, where the window's dialogs live.
+        for intent in files::take_requested(ctx) {
+            let start = &self.app.cwd_path;
+            let start = (!start.as_os_str().is_empty()).then_some(start.as_path());
+            self.files.ask(intent, start);
+        }
+        let Some(sources) = self.sources.as_ref() else {
+            return;
+        };
+        let answers = self.files.take_answers();
+        if answers.is_empty() {
+            return;
+        }
+        for (intent, answer) in answers {
+            sources
+                .runtime
+                .block_on(files::apply_answer(ctx, &mut self.app, intent, answer));
+        }
+        ctx.request_repaint();
+    }
+
+    /// Move pending agent events and log records into the [`App`].
+    fn drain_sources(&mut self, ctx: &egui::Context) {
+        let Some(sources) = self.sources.as_mut() else {
+            return;
+        };
+        let mut drained = 0usize;
+        while drained < LOG_DRAIN_LIMIT {
+            let Ok(event) = sources.events.try_recv() else {
+                break;
+            };
+            sources.runtime.block_on(self.app.handle_event(event));
+            drained += 1;
+        }
+        if drained == LOG_DRAIN_LIMIT {
+            // More may be queued; keep painting so the rest are handled on the
+            // next frames instead of stalling this one.
+            ctx.request_repaint();
+        }
+        for record in sources.logs.try_iter().take(LOG_DRAIN_LIMIT) {
+            if record.message.is_empty() {
+                continue;
+            }
+            let level = match record.level {
+                tracing::Level::ERROR => LogLevel::Error,
+                tracing::Level::WARN => LogLevel::Warn,
+                _ => LogLevel::Info,
+            };
+            // Redact before display, as the terminal frontend does.
+            let message = codemason_types::sanitize::redact_secrets(&record.message);
+            self.app.push_log(level, message, None);
+        }
+    }
+}
