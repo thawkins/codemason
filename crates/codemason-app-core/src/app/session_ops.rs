@@ -43,7 +43,7 @@ use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
 use crate::app::wrap_it::branch_is_protected;
 
-/// How long a permission request must have been the front of the queue
+/// How long a permission request must have been on the screen
 /// before `y`, `a` or `n` answers it (see `App::permission_answerable`).
 /// Longer than a double-click or a key repeat, shorter than reading the
 /// request.
@@ -1535,8 +1535,8 @@ impl App {
     /// since the last call, starting its answer delay
     /// ([`PERMISSION_ANSWER_DELAY`]).
     ///
-    /// Called when a request arrives, when one is answered or removed, and
-    /// by a frontend when it draws the dialog.
+    /// Only for a frontend, when it draws the dialog. A request that arrives in a
+    /// session that is not on the screen has not been seen by anyone.
     pub fn note_permission_front(&mut self) {
         let front = self.session.permission_queue.front().map(|r| r.id.clone());
         let noted = self.session.permission_front.as_ref().map(|(id, _)| id);
@@ -1547,7 +1547,7 @@ impl App {
     }
 
     /// Whether the front permission request may be answered now: it has
-    /// been the front for [`PERMISSION_ANSWER_DELAY`], so a quick second
+    /// been drawn for [`PERMISSION_ANSWER_DELAY`], so a quick second
     /// answer (a double `y`, a double-click) cannot grant the request that
     /// replaced an answered one before the user saw it.
     ///
@@ -1857,7 +1857,6 @@ impl App {
                 allowed,
                 decision,
             });
-        self.note_permission_front();
         if self.session.permission_queue.is_empty() {
             self.status_after_permissions(self.is_current_session(&req.session_id));
         }

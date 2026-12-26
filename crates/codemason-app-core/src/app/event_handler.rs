@@ -1886,7 +1886,6 @@ impl App {
                     }),
                     tool_call_id: tool_call.map(|call| call.id.clone()),
                 });
-                self.note_permission_front();
                 self.status = "awaiting permission".to_string();
                 self.push_log_no_agent(
                     LogLevel::Warn,
@@ -1987,8 +1986,6 @@ impl App {
         let answered = queue.iter().find(|r| r.id == *request_id);
         if let Some(asker) = answered.map(|r| r.session_id.clone()) {
             queue.retain(|r| r.id != *request_id);
-            // The next request is shown from now on.
-            self.note_permission_front();
             if self.session.permission_queue.is_empty() {
                 self.status_after_permissions(self.is_current_session(&asker));
             }

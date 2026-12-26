@@ -296,6 +296,7 @@ impl App {
             place,
         });
         self.fill_window_menus(&directory, false);
+        self.restart_answer_delays(id);
         self.selected_window_changed(id);
         Ok(())
     }
@@ -312,6 +313,7 @@ impl App {
             return;
         }
         self.forget_session_window(id);
+        self.restart_answer_delays(id);
         if self.is_finished_subagent_session(id) {
             self.finished_subagent_views.push(id.to_string());
             if self.session_windows.main.is_none() {
@@ -319,6 +321,17 @@ impl App {
             }
         }
         self.selected_window_changed(id);
+    }
+
+    /// Count the answer delays of the session `id` from when its questions are drawn
+    /// next, which is in another window.
+    fn restart_answer_delays(&mut self, id: &str) {
+        if let Some(view) = self.open_view_mut(id) {
+            view.permission_front = None;
+            for question in &mut view.questions {
+                question.shown_at = None;
+            }
+        }
     }
 
     /// Drop the window of `id` and what was kept for it only.

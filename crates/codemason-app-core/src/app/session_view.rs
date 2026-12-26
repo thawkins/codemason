@@ -262,8 +262,8 @@ pub struct SessionView {
     /// The front of the queue is the currently displayed dialog; subsequent
     /// requests are shown one-at-a-time as earlier ones are resolved.
     pub permission_queue: VecDeque<PermissionRequest>,
-    /// The front permission request's id and when it became the front, for
-    /// the answer guard (`App::permission_answerable`).
+    /// The id of the front permission request that was drawn last, and since when it
+    /// is on the screen, for the answer guard (`App::permission_answerable`).
     pub permission_front: Option<(String, std::time::Instant)>,
     /// Pending questions awaiting the user's answer, each carrying its own
     /// draft, selection and answer-delay stamp (spec `userquestion` FR-003).

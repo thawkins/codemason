@@ -784,7 +784,7 @@ fn permission_key(app: &mut App, key: KeyInput) -> KeyResult {
         return KeyResult::Pass;
     }
     // Standard permission dialog: y/a/n only. An answer counts only once
-    // the front request has been shown for the answer delay, so a double
+    // the front request has been drawn for the answer delay, so a double
     // press cannot grant the next request unread; the answered request
     // leaves the queue at once (see `App::answer_front_permission`).
     let (decision, verb) = match key.key {
@@ -802,7 +802,6 @@ fn permission_key(app: &mut App, key: KeyInput) -> KeyResult {
         ),
         _ => return KeyResult::Done(None),
     };
-    app.note_permission_front();
     if app.permission_answerable() {
         app.answer_front_permission(decision, verb);
     }

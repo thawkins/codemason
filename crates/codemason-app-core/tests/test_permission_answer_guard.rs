@@ -57,8 +57,10 @@ fn guarded_app() -> App {
     app
 }
 
-/// Move the frozen clock past the answer delay. Nothing sleeps.
+/// Draw the front request, as a frontend does, and move the frozen clock past the
+/// answer delay. Nothing sleeps.
 fn wait_shown(app: &mut App) {
+    app.note_permission_front();
     app.advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
 }
 
@@ -111,4 +113,23 @@ async fn test_permission_lost_reply_unlocks_the_input() {
 
     assert!(app.session.permission_queue.is_empty());
     assert!(!app.is_input_locked());
+}
+
+/// A request can wait for as long as it likes in a session that nobody looks at.
+#[tokio::test]
+async fn the_answer_delay_starts_when_the_request_is_drawn() {
+    let mut app = guarded_app();
+    let mut bus = app.event_bus.subscribe();
+    request(&mut app, "req-1").await;
+    app.advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+    press_y(&mut app).await;
+    assert_eq!(replies(&mut bus), [] as [String; 0], "nobody has seen it");
+
+    app.note_permission_front();
+    press_y(&mut app).await;
+    assert_eq!(replies(&mut bus), [] as [String; 0], "it has just come up");
+
+    app.advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+    press_y(&mut app).await;
+    assert_eq!(replies(&mut bus), ["req-1"]);
 }
