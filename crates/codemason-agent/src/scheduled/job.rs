@@ -1,13 +1,13 @@
 //! What a scheduled job runs, and where its definition comes from.
 //!
-//! Depends on `codemason-config` for the definitions and on the schedule
-//! grammar of `codemason-types`.
+//! Depends on `codemason-config` for the definitions of config jobs, and on
+//! `codemason-types` for the jobs of the app and the schedule grammar.
 
 use std::path::{Path, PathBuf};
 
 use codemason_config::{AutomationConfig, AutomationDefinition, Config, DispatchTarget};
-use codemason_types::JobSource;
 use codemason_types::cron::CronSchedule;
+use codemason_types::{AppJob, JobSource};
 
 /// Where an engine reads the jobs of the user config from.
 #[derive(Debug, Clone)]
@@ -32,24 +32,68 @@ pub fn service_config(config: &Config) -> AutomationConfig {
 /// One job, ready to run.
 #[derive(Debug, Clone)]
 pub struct Job {
-    /// Where the job is defined.
-    pub source: JobSource,
     /// The id, unique within its source.
     pub id: String,
     /// The agent to run; `None` for the default agent of the folder's config.
     pub agent: Option<String>,
-    /// The prompt template, which may contain `{{payload}}`.
+    /// What the agent is asked to do. For a config job it is a template that
+    /// may contain `{{payload}}`.
     pub prompt: String,
     /// The folder the job runs in: canonical, or as given when it does not
     /// exist or is not an absolute path.
     pub directory: PathBuf,
-    /// Label of the execution backend its agent works in.
-    pub backend: String,
-    /// Who is told when a run has ended.
-    pub notify: Vec<DispatchTarget>,
+    /// What only a job of its source has.
+    pub kind: JobKind,
+}
+
+/// The part of a [`Job`] that depends on where it is defined.
+///
+/// Agents can create jobs in the app, so those have no field for a notification
+/// target or a backend: such a job can neither send anything to another service
+/// nor leave the sandbox of its project.
+#[derive(Debug, Clone)]
+pub enum JobKind {
+    /// Created in the app.
+    App {
+        /// Whether each run restarts the job's session.
+        reset_session: bool,
+        /// Whether it carries loop state from one run to the next.
+        stateful: bool,
+    },
+    /// Declared in the user config.
+    Config {
+        /// Label of the execution backend its agent works in.
+        backend: String,
+        /// Who is told when a run has ended.
+        notify: Vec<DispatchTarget>,
+    },
 }
 
 impl Job {
+    /// Where the job is defined.
+    #[must_use]
+    pub fn source(&self) -> JobSource {
+        match self.kind {
+            JobKind::App { .. } => JobSource::App,
+            JobKind::Config { .. } => JobSource::Config,
+        }
+    }
+
+    /// Builds the job stored as `job`. It runs in the folder stored with it.
+    #[must_use]
+    pub fn from_app(job: &AppJob) -> Self {
+        Self {
+            id: job.id.clone(),
+            agent: Some(job.agent.clone()),
+            prompt: job.prompt.clone(),
+            directory: PathBuf::from(&job.directory),
+            kind: JobKind::App {
+                reset_session: job.reset_session,
+                stateful: job.stateful,
+            },
+        }
+    }
+
     /// Builds the job `def` declares. It runs in the folder of the definition,
     /// where a leading `~/` means the home folder, or else in `folder`.
     #[must_use]
@@ -59,13 +103,14 @@ impl Job {
             .as_deref()
             .map_or_else(|| folder.to_path_buf(), expand_home);
         Self {
-            source: JobSource::Config,
             id: def.id.clone(),
             agent: def.agent.clone(),
             prompt: def.prompt.clone(),
             directory: canonical(directory),
-            backend: def.backend_label().to_string(),
-            notify: def.dispatch.clone(),
+            kind: JobKind::Config {
+                backend: def.backend_label().to_string(),
+                notify: def.dispatch.clone(),
+            },
         }
     }
 }
@@ -94,7 +139,7 @@ pub(crate) fn expand_home(path: &Path) -> PathBuf {
 /// The canonical form of `path`, so one folder is stored under one name. A
 /// relative path is kept: resolving it would hide the mistake, since it would
 /// mean another folder in every process.
-fn canonical(path: PathBuf) -> PathBuf {
+pub(super) fn canonical(path: PathBuf) -> PathBuf {
     if path.is_absolute() {
         dunce::canonicalize(&path).unwrap_or(path)
     } else {
@@ -102,7 +147,7 @@ fn canonical(path: PathBuf) -> PathBuf {
     }
 }
 
-/// Render a job prompt with the trigger payload substituted (FR-013).
+/// Render the prompt of a config job with the trigger payload substituted (FR-013).
 ///
 /// `{{payload}}` is replaced with `payload`; other text is passed through. An
 /// empty payload leaves the template unchanged apart from removing the

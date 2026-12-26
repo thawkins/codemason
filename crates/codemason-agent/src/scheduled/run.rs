@@ -1,6 +1,7 @@
 //! One run of a scheduled job, from its record to its outcome.
 //!
-//! The run's agent works in a new session. Two things are tied to its real end,
+//! The agent of a config job works in a new session, that of a job of the app in
+//! the job's own one (see [`app_run`]). Two things are tied to its real end,
 //! which is when the [`AgentManager`] releases the session, not when the task
 //! first reads as finished: the backend setting is removed, and the outcome is
 //! read. A force-killed task reads as failed while its agent may still work;
@@ -24,12 +25,20 @@ use futures::FutureExt;
 
 use super::backend::{SessionBackendGuard, backend_descriptor, stored_label};
 use super::notify::notify;
-use super::{FinishedRun, Job, JobEngine, StartedRun};
+use super::{FinishedRun, Job, JobEngine, JobKind, StartedRun, app_run};
 use crate::agent::resolve_agent_with_customs_and_model;
 use crate::session::processor::SessionProcessor;
 use crate::task::{
     AgentManager, JOB_RUN_PARENT_PREFIX, TaskEntry, TaskStatus, agent_max_steps, incomplete_reply,
 };
+
+/// The session a run works in.
+pub(super) struct OpenedSession {
+    /// The session's id.
+    pub(super) id: String,
+    /// Whether an earlier run has worked in it.
+    pub(super) reused: bool,
+}
 
 /// How the work of a run ended.
 enum Ending {
@@ -57,16 +66,12 @@ pub(super) async fn execute(
     started: StartedRun,
     patience: Option<Duration>,
 ) -> anyhow::Result<FinishedRun> {
-    let StartedRun {
-        config,
-        job,
-        prompt,
-        mut run,
-    } = started;
+    let mut run = started.run.clone();
+    let (job, config) = (&started.job, &started.config);
     // Held out here so that a panic in `work` does not remove the setting while
     // the agent still works.
     let mut backend = None;
-    let working = work(&engine, &job, &prompt, patience, &mut run, &mut backend);
+    let working = work(&engine, &started, patience, &mut run, &mut backend);
     let worked = AssertUnwindSafe(working).catch_unwind().await;
     let ending = match worked {
         Ok(ending) => ending,
@@ -77,7 +82,15 @@ pub(super) async fn execute(
     let session = run.session_id.clone();
     let (outcome, detail, output_ref, reply) = match ending {
         Ending::Success(reply) => {
-            let output = write_output(&config, &job, &run.id, &reply).await;
+            let output = match &job.kind {
+                JobKind::Config { .. } => write_output(config, job, &run.id, &reply).await,
+                JobKind::App { stateful, .. } => {
+                    if *stateful {
+                        app_run::save_notes(job, &reply).await;
+                    }
+                    session
+                }
+            };
             (RunOutcome::Success, None, output, Some(reply))
         }
         Ending::Cancelled => (RunOutcome::Cancelled, None, session, None),
@@ -96,28 +109,35 @@ pub(super) async fn execute(
     let store = || store_outcome(&engine, &run, outcome);
     let stored = until_stored(&engine, &run.id, patience, store).await;
     if !matches!(stored, Ok(true)) {
-        if let (Some(_), Some(output)) = (&reply, &run.output_ref) {
+        if let (JobKind::Config { .. }, Some(_), Some(output)) =
+            (&job.kind, &reply, &run.output_ref)
+        {
             remove_output(&run.id, output).await;
         }
         stored?;
         return Ok(lost(&engine, run).await);
     }
-    notify(&job.notify, &run).await;
-    prune(&engine, &job, config.run_history_cap).await;
+    match &job.kind {
+        JobKind::Config {
+            notify: targets, ..
+        } => notify(targets, &run).await,
+        JobKind::App { .. } => {}
+    }
+    prune(&engine, job, config.run_history_cap).await;
     Ok(FinishedRun { run, reply })
 }
 
-/// Starts the agent of `run` and waits until it has really ended. Puts the
-/// guard of the run's backend setting into `backend`, for the caller to drop.
-/// `patience` is that of [`execute`].
+/// Starts the agent of `started`, whose record is `run`, and waits until it has
+/// really ended. Puts the guard of the run's backend setting into `backend`, for
+/// the caller to drop. `patience` is that of [`execute`].
 async fn work(
     engine: &JobEngine,
-    job: &Job,
-    prompt: &str,
+    started: &StartedRun,
     patience: Option<Duration>,
     run: &mut ScheduledRun,
     backend: &mut Option<SessionBackendGuard>,
 ) -> Ending {
+    let job = &started.job;
     let folder = job.directory.as_path();
     if !folder.is_absolute() {
         let folder = folder.display();
@@ -134,19 +154,25 @@ async fn work(
     if !crate::agent::agent_exists(agent, &config, folder) && !is_acp {
         return Ending::Failed(format!("there is no agent `{agent}`"));
     }
-    // The session would fall back to the host for a kind it does not know.
-    let descriptor = match backend_descriptor(&config, &job.backend) {
-        Ok(descriptor) => descriptor,
-        Err(e) => return Ending::Failed(e.to_string()),
+    // A job of the app uses the setting of its project, as any session does.
+    let own_backend = match &job.kind {
+        JobKind::App { .. } => None,
+        JobKind::Config { backend, .. } => {
+            // The session would fall back to the host for a kind it does not know.
+            let descriptor = match backend_descriptor(&config, backend) {
+                Ok(descriptor) => descriptor,
+                Err(e) => return Ending::Failed(e.to_string()),
+            };
+            // Its turn is relayed before the session's backend is looked at.
+            if is_acp && descriptor.kind_parsed() != Some(ExecutionBackendKind::Local) {
+                return Ending::Failed(format!(
+                    "agent `{agent}` is an external ACP agent, which works on this computer and \
+                     not in backend `{backend}`"
+                ));
+            }
+            Some((stored_label(backend, &descriptor), descriptor))
+        }
     };
-    // Its turn is relayed before the session's backend is looked at.
-    if is_acp && descriptor.kind_parsed() != Some(ExecutionBackendKind::Local) {
-        return Ending::Failed(format!(
-            "agent `{agent}` is an external ACP agent, which works on this computer and not in \
-             backend `{}`",
-            job.backend
-        ));
-    }
     let max_steps = agent_max_steps(processor, &config, agent, folder);
     let Some(manager) = processor.agent_manager.get() else {
         return Ending::Failed("sub-agents are not available".to_string());
@@ -154,26 +180,62 @@ async fn work(
     if !wait_for_mcp(engine, &run.id).await {
         return Ending::Lost;
     }
-    let label = stored_label(&job.backend, &descriptor);
-    let session = match open_session(engine, job, &run.id, label).await {
+    let (opened, descriptor) = match own_backend {
+        Some((label, descriptor)) => {
+            let opened = open_session(engine, job, &run.id, label).await;
+            (opened, Some(descriptor))
+        }
+        None => {
+            let backend = started.project_backend.clone();
+            let opened = app_run::open_session(engine, job, &run.id, backend).await;
+            (opened, None)
+        }
+    };
+    let OpenedSession {
+        id: session,
+        reused,
+    } = match opened {
         Ok(Some(session)) => session,
         Ok(None) => return Ending::Lost,
         Err(e) => return Ending::Failed(format!("could not create the session: {e:#}")),
     };
     run.session_id = Some(session.clone());
 
-    *backend = Some(SessionBackendGuard::install(&session, descriptor));
-    let parent = agent_parent(&run.id);
-    let launched = async {
-        let mut reservation = manager.reserve_session(&session)?;
-        manager
-            .spawn_in_session(&mut reservation, &parent, agent, prompt, None, folder)
-            .await
+    *backend = descriptor.map(|descriptor| SessionBackendGuard::install(&session, descriptor));
+    let not_started = |e| Ending::Failed(format!("could not start the agent: {e:#}"));
+    // Held from before the reset until the agent has the session.
+    let mut reservation = match manager.reserve_session(&session) {
+        Ok(reservation) => reservation,
+        Err(e) => return not_started(e),
+    };
+    let restarts = matches!(
+        job.kind,
+        JobKind::App {
+            reset_session: true,
+            ..
+        }
+    );
+    if reused && restarts {
+        match app_run::reset_session(engine, &run.id, &session).await {
+            Ok(true) => {}
+            Ok(false) => return Ending::Lost,
+            Err(e) => return Ending::Failed(format!("could not restart the session: {e:#}")),
+        }
     }
-    .await;
+    let prompt = match &job.kind {
+        JobKind::App { stateful: true, .. } => app_run::prompt_with_notes(job).await,
+        JobKind::App {
+            stateful: false, ..
+        }
+        | JobKind::Config { .. } => started.prompt.clone(),
+    };
+    let parent = agent_parent(&run.id);
+    let launched = manager
+        .spawn_in_session(&mut reservation, &parent, agent, &prompt, None, folder)
+        .await;
     let task = match launched {
         Ok(task) => task.id,
-        Err(e) => return Ending::Failed(format!("could not start the agent: {e:#}")),
+        Err(e) => return not_started(e),
     };
     let owned = watch(engine, manager, &run.id, &session, &task).await;
     let entry = manager.get_task(&task).await;
@@ -288,14 +350,15 @@ fn failure_reason(entry: &TaskEntry) -> String {
     )
 }
 
-/// Creates the session of run `run_id` and stores it on the run; `None` when
-/// the run is lost. `backend` is stored with the session, for its sub-agents.
+/// Creates the session of run `run_id` of a config job and stores it on the
+/// run; `None` when the run is lost. `backend` is stored with the session, for
+/// its sub-agents.
 async fn open_session(
     engine: &JobEngine,
     job: &Job,
     run_id: &str,
     backend: String,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<OpenedSession>> {
     let sessions = Arc::clone(&engine.processor.session_manager);
     let folder = job.directory.clone();
     let (run_id, token) = (run_id.to_string(), engine.token.clone());
@@ -305,7 +368,10 @@ async fn open_session(
             let session = sessions.create_session_of_kind(folder, SessionKind::ScheduledRun)?;
             s.set_session_backend(&session.id, Some(&backend))?;
             let owned = s.set_scheduled_run_session(&run_id, &token, &session.id)?;
-            Ok(owned.then_some(session.id))
+            Ok(owned.then_some(OpenedSession {
+                id: session.id,
+                reused: false,
+            }))
         })
         .await
 }
@@ -455,7 +521,7 @@ async fn remove_output(run_id: &str, path: &str) {
 
 /// Deletes the runs of `job` beyond its `keep` newest.
 async fn prune(engine: &JobEngine, job: &Job, keep: usize) {
-    let (source, id) = (job.source, job.id.clone());
+    let (source, id) = (job.source(), job.id.clone());
     let pruned = engine
         .processor
         .storage_op(move |s| s.prune_scheduled_runs(source, &id, keep))

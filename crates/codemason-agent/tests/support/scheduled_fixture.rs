@@ -57,6 +57,8 @@ pub struct Script {
     pub requests: Arc<Mutex<Vec<String>>>,
     /// The names of the tools each request offered.
     pub tools: Arc<Mutex<Vec<Vec<String>>>>,
+    /// The model each request was for.
+    pub models: Arc<Mutex<Vec<String>>>,
 }
 
 impl Script {
@@ -70,6 +72,7 @@ impl Script {
             panics: false,
             requests: Arc::default(),
             tools: Arc::default(),
+            models: Arc::default(),
         }
     }
 
@@ -123,6 +126,8 @@ impl LlmClient for Scripted {
         let text = format!("{:?}", request.messages);
         let tools = request.tools.iter().map(|tool| tool.name.clone());
         self.0.tools.lock().expect("tools").push(tools.collect());
+        let model = request.model.clone();
+        self.0.models.lock().expect("models").push(model);
         let first = {
             let mut requests = self.0.requests.lock().expect("requests");
             requests.push(text.clone());
