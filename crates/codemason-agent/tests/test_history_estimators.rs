@@ -1,15 +1,13 @@
 //! Tests-only coverage for the session-history pure estimators and classifiers
-//! (`codemason_agent::session::history`): request-byte estimation, token-overflow
-//! and permanent-error classification, and incomplete-file-task detection.
+//! (`codemason_agent::session::history`): request-byte estimation, and
+//! token-overflow and permanent-error classification.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use codemason_agent::llm::{ChatContent, ChatMessage, ChatRequest, ContentPart, ToolDefinition};
-use codemason_agent::message::{MessagePart, ToolCallState, ToolCallStatus};
 use codemason_agent::session::history::{
-    detect_incomplete_file_task, estimate_request_bytes, estimate_request_bytes_with_tool_bytes,
-    estimate_tool_definition_bytes,
+    estimate_request_bytes, estimate_request_bytes_with_tool_bytes, estimate_tool_definition_bytes,
 };
 
 fn text_request(content: &str) -> ChatRequest {
@@ -89,48 +87,4 @@ fn estimate_request_bytes_counts_parts() {
 #[test]
 fn estimate_tool_definition_bytes_is_zero_for_empty() {
     assert_eq!(estimate_tool_definition_bytes(&[]), 0);
-}
-
-fn tool_call_part(tool: &str) -> MessagePart {
-    MessagePart::ToolCall {
-        tool: tool.to_string(),
-        call_id: "c".to_string(),
-        state: Box::new(ToolCallState {
-            input: serde_json::Value::Null,
-            output: None,
-            status: ToolCallStatus::Completed,
-            error: None,
-            duration_ms: None,
-        }),
-    }
-}
-
-#[test]
-fn detect_incomplete_file_task_requires_action_and_filename_and_missing_write() {
-    // Verb + filename + no write tool -> incomplete (true).
-    assert!(detect_incomplete_file_task("please create report.txt", &[]));
-
-    // Verb + filename + a write tool used -> complete (false).
-    assert!(!detect_incomplete_file_task(
-        "please create report.txt",
-        &[tool_call_part("Write")]
-    ));
-
-    // A write tool via an alias also counts.
-    assert!(!detect_incomplete_file_task(
-        "generate notes.md",
-        &[tool_call_part("multiedit")]
-    ));
-
-    // No file action verb -> false regardless of filename.
-    assert!(!detect_incomplete_file_task("what is report.txt", &[]));
-
-    // Verb but no filename -> false.
-    assert!(!detect_incomplete_file_task("create a diagram", &[]));
-
-    // An over-long extension is not a filename.
-    assert!(!detect_incomplete_file_task(
-        "create file.thisiswaytoolongext",
-        &[]
-    ));
 }

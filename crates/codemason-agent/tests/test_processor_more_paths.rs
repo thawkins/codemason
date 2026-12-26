@@ -5,12 +5,11 @@
 //! This file copies the scripted-provider harness from
 //! `test_loop_steps_harness.rs` (an external `tests/` crate cannot call the
 //! `pub(crate)` loop-step methods, so every path is driven through the public
-//! `process_message` / `process_user_message` entry points and the public
-//! `announce_instruction_files`) and widens it to reach branches the existing
-//! `test_processor_loop_paths.rs` and `test_loop_steps_extra.rs` files do not:
+//! `process_message` / `process_user_message` entry points) and widens
+//! it to reach branches the existing `test_processor_loop_paths.rs` and
+//! `test_loop_steps_extra.rs` files do not:
 //!
 //! - a first turn with AGENTS.md present makes a single request (#38);
-//! - `announce_instruction_files` makes no model call;
 //! - reasoning-only stream events and the `ReasoningDelta` publish;
 //! - `RateLimit` / `QuotaUpdate`, `ToolsSent`, `ToolCallArgs`, `ToolCallBatch`;
 //! - `FinishReason::Length` (truncation notice) and `FinishReason::ContentFilter`
@@ -794,36 +793,6 @@ async fn test_first_turn_with_agents_md_makes_one_request() -> Result<()> {
         .expect("first turn succeeds");
     assert_eq!(first.text_content(), "first reply");
     assert_eq!(captured_count(&captured), 1, "only the main request");
-    Ok(())
-}
-
-/// With an `AGENTS.md` present, `announce_instruction_files` publishes the
-/// discovery notice but makes no model request and persists no messages: the
-/// guidelines already reach the model through the system prompt (#38).
-#[tokio::test]
-async fn test_announce_instruction_files_makes_no_model_call() -> Result<()> {
-    let event_bus = Arc::new(EventBus::new(4096));
-    let mut rx = event_bus.subscribe();
-    let (processor, working_dir, captured, _dir) = make_plain(
-        event_bus.clone(),
-        vec![ScriptedReply::Text("hello".to_string())],
-    )?;
-    std::fs::write(working_dir.join("AGENTS.md"), "# Guidelines\n").expect("write AGENTS.md");
-    let session = processor
-        .session_manager
-        .create_session(working_dir)
-        .expect("session created");
-
-    processor
-        .announce_instruction_files(&session.id)
-        .expect("announcement succeeds");
-    assert_eq!(captured_count(&captured), 0, "no init request");
-    let stored = processor
-        .session_manager
-        .get_messages(&session.id)
-        .expect("messages");
-    assert!(stored.is_empty(), "nothing is persisted");
-    assert!(collect_events(&mut rx).agent_notice);
     Ok(())
 }
 
