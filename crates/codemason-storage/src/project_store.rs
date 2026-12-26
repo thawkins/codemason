@@ -87,6 +87,15 @@ pub(super) fn ensure_project_on(conn: &Connection, worktree: &str) -> Result<Pro
 /// it is not on record.
 pub(super) fn project_id_for_directory_on(conn: &Connection, directory: &str) -> Result<String> {
     let root = crate::project::project_root(directory);
+    match worktree_project_id_on(conn, &root)? {
+        Some(id) => Ok(id),
+        None => Ok(ensure_project_on(conn, &root)?.id),
+    }
+}
+
+/// The project that owns the session worktree `root`; `None` when `root` is no
+/// session's worktree. Changes nothing.
+fn worktree_project_id_on(conn: &Connection, root: &str) -> Result<Option<String>> {
     let owner: Option<String> = conn
         .query_row(
             "SELECT project_id FROM sessions WHERE worktree = ?1 AND project_id != '' LIMIT 1",
@@ -95,11 +104,8 @@ pub(super) fn project_id_for_directory_on(conn: &Connection, directory: &str) ->
         )
         .optional()?;
     match owner {
-        Some(id) => Ok(id),
-        None => match super::worktree_owner_project_id(conn, &root)? {
-            Some(id) => Ok(id),
-            None => Ok(ensure_project_on(conn, &root)?.id),
-        },
+        Some(id) => Ok(Some(id)),
+        None => super::worktree_owner_project_id(conn, root),
     }
 }
 
@@ -338,6 +344,33 @@ impl Storage {
             params![backend, id],
         )?;
         Ok(())
+    }
+
+    /// The execution backend a session created in `directory` now would get
+    /// from its project; `None` means the global one.
+    ///
+    /// Unlike creating the session, this neither records a project nor takes
+    /// one out of the archive, so a view may call it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails.
+    pub fn new_session_backend(&self, directory: &str) -> Result<Option<String>> {
+        let conn = lock_conn_read!(self)?;
+        let root = crate::project::project_root(directory);
+        let (column, key) = match worktree_project_id_on(&conn, &root)? {
+            Some(id) => ("id", id),
+            None => ("worktree", root),
+        };
+        let backend = conn
+            .query_row(
+                &format!("SELECT execution_backend FROM projects WHERE {column} = ?1"),
+                params![key],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(backend)
     }
 
     /// The execution backend session `id` was created with; `None` means the
