@@ -59,11 +59,14 @@ mod plugin;
 pub(crate) use self::plugin::toggle_plugin_enabled;
 pub use models::model_part_from_selected_model;
 pub use plugin::marketplace_mutation_target;
+mod app_dialog;
 mod command_place;
+pub use self::app_dialog::AppDialog;
 mod dialog_opener;
 pub use self::command_place::{
     CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
 };
+pub use self::dialog_opener::DialogOpener;
 mod project_delete;
 mod project_services;
 pub(crate) mod projects;

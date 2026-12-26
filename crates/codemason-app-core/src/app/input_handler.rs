@@ -1540,7 +1540,7 @@ impl App {
     }
 
     /// Drop the pending router-cluster draft (`CancelRouterSave`).
-    fn cancel_pending_router_save(&mut self) {
+    pub(super) fn cancel_pending_router_save(&mut self) {
         if self.pending_router_save.take().is_some() {
             self.status = "Router save cancelled".to_string();
         }

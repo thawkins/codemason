@@ -31,7 +31,8 @@ use codemason_agent::plugin::PluginCommand;
 use codemason_agent::skill::SkillRegistry;
 use codemason_agent::user_command::UserCommand;
 
-use super::dialog_opener::ResearchAskers;
+use super::app_dialog::DialogSessions;
+use super::dialog_opener::{DialogOpener, ResearchAskers};
 use super::session_view::{Attention, SessionView};
 use super::state::{
     App, ContextMenuState, FileListing, FileMenuState, QUEUE_CLEAR_CONFIRM_NO,
@@ -182,8 +183,10 @@ pub(super) struct SessionWindows {
     /// The project whose services are loaded, while a command of another
     /// project than the main window's runs.
     pub(super) lent_project: Option<PathBuf>,
-    /// The session whose window has opened a dialog, until the frontend takes it.
-    pub(super) dialog_opener: Option<String>,
+    /// Where a dialog was opened, until the frontend takes it.
+    pub(super) dialog_opener: Option<DialogOpener>,
+    /// For which session each open dialog is.
+    pub(super) dialog_sessions: DialogSessions,
     /// Whether the frontend shows a dialog that the App does not know.
     pub(super) has_frontend_dialog: bool,
     /// Whether a queued command waits for a dialog to close.
@@ -204,6 +207,7 @@ impl SessionWindows {
             menus: HashMap::new(),
             lent_project: None,
             dialog_opener: None,
+            dialog_sessions: DialogSessions::default(),
             has_frontend_dialog: false,
             queue_waits_for_dialog: false,
             research_askers: ResearchAskers::default(),
@@ -651,6 +655,7 @@ impl App {
             Box::new((state, place))
         });
         let previous = self.session.session_id.clone();
+        self.note_dialog_sessions(previous.as_deref());
         let left = self.put_screen_aside();
         if let Some(index) = index {
             self.swap_with_background(index);
@@ -680,6 +685,8 @@ impl App {
             had_dialog,
         } = swapped;
         self.note_dialog_opener(had_dialog);
+        let current = self.session.session_id.clone();
+        self.note_dialog_sessions(current.as_deref());
         if selection == Selection::Follow
             && !self.is_current_session(&entered)
             && self.is_open_session(&entered)

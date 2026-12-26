@@ -10,23 +10,30 @@ mod support;
 use std::time::{Duration, Instant};
 
 use codemason_app_core::app::{
-    App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, ModelPickerEntry,
-    PERMISSION_ANSWER_DELAY, PendingForceCleanup, PendingQuestion, PlanApprovalState,
-    ProviderSetupStep, ProviderSource, QuestionRequest, QueuedInput, RollbackOfferState,
+    App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, ModelLoadingState,
+    ModelPickerEntry, PERMISSION_ANSWER_DELAY, PendingForceCleanup, PendingQuestion,
+    PlanApprovalState, ProviderSetupStep, ProviderSource, QuestionRequest, QueuedInput,
+    RollbackOfferState,
 };
+use codemason_app_core::sessions_sidebar_state;
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::about::{self, ABOUT_TITLE};
-use codemason_gui::dialogs::confirm::{FORCE_CLEANUP_TITLE, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE};
+use codemason_gui::dialogs::confirm::{
+    CONFIRM, FORCE_CLEANUP_TITLE, NOTICE_OK, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE,
+};
 use codemason_gui::dialogs::model_picker::{FILTER_LABEL, MODEL_PICKER_TITLE};
 use codemason_gui::dialogs::palette::PALETTE_TITLE;
 use codemason_gui::dialogs::permission::{ALLOW_ONCE, PERMISSION_TITLE};
+use codemason_gui::dialogs::progress::LOADING_LABEL;
 use codemason_gui::dialogs::research_view::{FIND_LABEL, RESEARCH_VIEW_TITLE};
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
+use codemason_gui::dialogs::swarm::{self, SWARM_TITLE};
 use codemason_gui::dialogs::{ActiveDialog, active, app_dialog, session_question};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, WindowKey, viewport_id};
 use codemason_gui::panels::plan_widget::REJECT;
 use codemason_gui::panels::question_widget::{DISMISS, SELECT_OPTION};
+use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
 use rig::{CTRL, Rig, draft, open_sessions, press, rig, select, selected, view};
@@ -119,7 +126,11 @@ fn queue(rig: &mut Rig, id: &str, command: &str) {
         view.input_queue.push_back(entry);
         view.queue_awaits_focus = true;
     });
-    // The next frame looks at the queues.
+    look_at_queues(rig);
+}
+
+/// Draws some frames, and the first one looks at the queues.
+fn look_at_queues(rig: &mut Rig) {
     let due = Instant::now().checked_sub(HOUSEKEEPING_INTERVAL);
     rig.app_mut().jobs_last_poll = due.expect("the clock is past the interval");
     rig.steps(5);
@@ -696,7 +707,7 @@ fn a_queued_command_waits_for_the_dialog_of_another_window() {
     assert_eq!(queued(&rig), 1);
     assert!(!rig.app().quit_confirm_open);
     rig.press_in(&windows[0], Modifiers::NONE, Key::Escape);
-    rig.steps(5);
+    look_at_queues(&mut rig);
     assert_eq!(queued(&rig), 0);
     assert_eq!(
         places(&rig, &windows, QUIT_CONFIRM_TITLE),
@@ -711,7 +722,7 @@ fn a_queued_command_waits_for_the_dialog_of_another_window() {
     queue(&mut rig, &b, "/quit");
     assert_eq!(queued(&rig), 1);
     rig.press_with(Modifiers::NONE, Key::Escape);
-    rig.steps(5);
+    look_at_queues(&mut rig);
     assert_eq!(queued(&rig), 0);
     assert_eq!(
         places(&rig, &windows, QUIT_CONFIRM_TITLE),
@@ -746,6 +757,17 @@ fn a_research_report_opens_in_the_window_that_asked() {
 }
 
 // ------------------------------------------------------------ keys and questions
+
+/// A click at `pos`, as events of one frame.
+fn click(pos: egui::Pos2) -> [Event; 3] {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    [Event::PointerMoved(pos), button(true), button(false)]
+}
 
 /// Draws one frame of each window, with `events` in that of `window`, or in the
 /// main one.
@@ -855,6 +877,272 @@ fn a_dialog_that_a_key_opens_gets_what_follows() {
     assert_eq!(draft(&rig, &a), "");
     let query = rig.app().palette.as_ref().map(|it| it.query.clone());
     assert_eq!(query.as_deref(), Some("quit"));
+}
+
+// ------------------------------------------- dialogs that are bound to their session
+
+/// The dialogs that act on the current session or its folder close with their home.
+#[test]
+fn a_dialog_bound_to_its_session_closes_with_the_home() {
+    let (mut rig, [.., c], windows) = rig_with_windows();
+    rig.type_text("draft of c");
+    let model = |rig: &Rig| view(rig, &c, |it| it.selected_model.clone());
+    let before = model(&rig);
+
+    open_model_picker(&mut rig, &windows[0]);
+    rig.press_in(&windows[0], Modifiers::NONE, Key::ArrowDown);
+    rig.close_window(&windows[0]);
+    assert!(!main_has(&rig, MODEL_PICKER_TITLE));
+    assert!(rig.app().provider_setup.is_none());
+    rig.act(|app| app.input_history = vec!["from the history".to_string()]);
+    send(&mut rig, &windows[1], "/history");
+    assert!(rig.app().history_picker.is_some());
+    rig.close_window(&windows[1]);
+    assert!(rig.app().history_picker.is_none());
+    // The main window has not come to the front for them.
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
+    assert_eq!(model(&rig), before);
+    assert_eq!(draft(&rig, &c), "draft of c");
+}
+
+/// The project whose memory the question names, not the one that is selected.
+#[test]
+fn clearing_the_memory_of_a_closed_window_clears_no_other_project() {
+    let mut rig = rig();
+    let folder = rig.app().cwd_path.join("other");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&folder)
+        .output();
+    assert!(git.expect("git runs").status.success());
+    let [a] = open_sessions(&mut rig, ["a"]);
+    rig.act(|app| app.open_new_session_in(folder.clone()).expect("session"));
+    let window = rig.tear_off_session(&a);
+    let count = |rig: &Rig| rig.app().storage.count_memories().expect("count");
+    rig.act(|app| {
+        let scope = app.storage.memory_scope(&folder);
+        let first = app.storage.memory_scope(folder.parent().expect("parent"));
+        assert_ne!(scope.project_id, first.project_id);
+        let place = folder.display().to_string();
+        app.storage
+            .create_memory(
+                "kept",
+                "fact",
+                "test",
+                0.9,
+                &place,
+                &scope.project_id,
+                "",
+                &[],
+            )
+            .expect("memory");
+    });
+    assert_eq!(count(&rig), 1);
+    send(&mut rig, &window, "/memory clear");
+    assert!(rig.app().memory_clear_confirm_open);
+    rig.close_window(&window);
+    assert!(!rig.app().memory_clear_confirm_open);
+    rig.press_with(Modifiers::NONE, Key::ArrowLeft);
+    rig.press_with(Modifiers::NONE, Key::Enter);
+    assert_eq!(count(&rig), 1);
+}
+
+/// It goes on where the same session is shown.
+#[test]
+fn a_bound_dialog_moves_to_the_main_window_that_shows_its_session() {
+    let (mut rig, [a, b, _], windows) = rig_with_windows();
+    select(&mut rig, &a);
+    open_model_picker(&mut rig, &windows[0]);
+    rig.close_window(&windows[0]);
+    assert!(main_has(&rig, MODEL_PICKER_TITLE));
+    rig.press_with(Modifiers::NONE, Key::ArrowDown);
+    rig.press_with(Modifiers::NONE, Key::Enter);
+    let models = [&a, &b].map(|id| view(&rig, id, |it| it.selected_model.clone()));
+    assert!(models[0].as_deref().is_some_and(|it| it.contains("two")));
+    assert!(!models[1].as_deref().is_some_and(|it| it.contains("two")));
+}
+
+/// A session can select itself, such as one whose worktree is ready.
+#[test]
+fn a_bound_dialog_closes_when_the_selection_changes_under_it() {
+    let (mut rig, [.., c], windows) = rig_with_windows();
+    let folder = rig.app().cwd_path.clone();
+    let select_new = |rig: &mut Rig| {
+        rig.act(|app| app.open_new_session_in(folder.clone()).expect("session"));
+        rig.steps(3);
+    };
+    // Also when it was opened just before.
+    rig.act(|app| {
+        app.open_memory_clear_confirm();
+        app.open_new_session_in(folder.clone()).expect("session");
+    });
+    rig.steps(3);
+    assert_ne!(selected(&rig), Some(c));
+    assert!(!rig.app().memory_clear_confirm_open);
+
+    // The dialogs that the App does not know.
+    swarm::open(&rig.harness.ctx);
+    rig.steps(3);
+    assert!(main_has(&rig, SWARM_TITLE));
+    select_new(&mut rig);
+    assert!(!main_has(&rig, SWARM_TITLE));
+
+    // One that is about the whole program stays.
+    about::open(&rig.harness.ctx);
+    rig.steps(3);
+    select_new(&mut rig);
+    assert!(main_has(&rig, ABOUT_TITLE));
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    // And so does one in the window of another session.
+    open_model_picker(&mut rig, &windows[0]);
+    select_new(&mut rig);
+    assert_eq!(
+        places(&rig, &windows, MODEL_PICKER_TITLE),
+        [false, true, false]
+    );
+}
+
+// ------------------------------------------------------- the questions nobody has seen
+
+/// The selected session has no window, so its queue goes on in the main one.
+#[test]
+fn a_queued_command_of_the_selected_session_only_calls_for_attention() {
+    let (mut rig, [.., c], windows) = rig_with_windows();
+    focus(&mut rig, &windows, Some(&windows[0]));
+    queue(&mut rig, &c, "/quit");
+    assert_eq!(
+        places(&rig, &windows, QUIT_CONFIRM_TITLE),
+        [true, false, false]
+    );
+    let sent = rig.windows.commands(ViewportId::ROOT);
+    assert!(sent.contains(&ATTENTION) && !takes_focus(&sent), "{sent:?}");
+}
+
+/// Closing the window of the selected session brings its question to the main one.
+#[test]
+fn a_key_while_the_window_closes_does_not_answer_its_question() {
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    select(&mut rig, &a);
+    let offer = rollback(&a);
+    change(&mut rig, &a, |view| view.pending_rollback = Some(offer));
+    rig.steps(3);
+    rig.windows.ask_to_close(viewport_id(&windows[0]));
+    // The window is drawn after the main one, which takes it away in its next frame.
+    rig.steps(1);
+    let enter = press(Modifiers::NONE, Key::Enter);
+    let has_offer = |rig: &Rig| view(rig, &a, |view| view.pending_rollback.is_some());
+    assert!(!main_has(&rig, ROLLBACK_TITLE));
+    frame_with(&mut rig, None, std::slice::from_ref(&enter));
+    assert!(!rig.app().has_session_window(&a));
+    assert!(has_offer(&rig), "it was not on the screen");
+    rig.steps(1);
+    frame_with(&mut rig, None, &[enter]);
+    rig.steps(2);
+    assert!(!has_offer(&rig));
+}
+
+/// Rolling back has no answer delay. A button runs after its dialog is drawn, so what it
+/// uncovers is not on the screen yet.
+#[test]
+fn a_key_after_the_click_that_uncovers_an_offer_does_not_answer_it() {
+    for in_window in [true, false] {
+        let (mut rig, [a, _, c], windows) = rig_with_windows();
+        let id = if in_window { &a } else { &c };
+        let window = in_window.then_some(&windows[0]);
+        let offer = rollback(id);
+        change(&mut rig, id, |view| {
+            view.pending_rollback = Some(offer);
+            view.pending_forcecleanup = Some(PendingForceCleanup {
+                team_name: "team".to_string(),
+                active_members: Vec::new(),
+            });
+        });
+        rig.steps(5);
+        let pos = match window {
+            Some(it) => rig
+                .windows
+                .rect(viewport_id(it), Role::Button, CONFIRM)
+                .center(),
+            None => rig.harness.get_by_label(CONFIRM).rect().center(),
+        };
+        let enter = press(Modifiers::NONE, Key::Enter);
+        let has_offer = |rig: &Rig| view(rig, id, |view| view.pending_rollback.is_some());
+        frame_with(&mut rig, window, &click(pos));
+        assert!(view(&rig, id, |view| view.pending_forcecleanup.is_none()));
+        frame_with(&mut rig, window, std::slice::from_ref(&enter));
+        rig.steps(2);
+        assert!(has_offer(&rig), "in a window: {in_window}");
+        frame_with(&mut rig, window, &[enter]);
+        rig.steps(2);
+        assert!(!has_offer(&rig), "in a window: {in_window}");
+    }
+}
+
+/// A notice in the place of another one is a new one, and its button is the same.
+#[test]
+fn what_was_meant_for_a_notice_does_not_close_the_next_one() {
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    let window = Some(&windows[0]);
+    let notice = |rig: &mut Rig, text: &str| {
+        rig.act(|app| {
+            app.with_entered_session(&a, |app| {
+                app.notice_message = text.to_string();
+                app.notice_open = true;
+            });
+        });
+    };
+    notice(&mut rig, "one");
+    rig.steps(5);
+    let id = viewport_id(&windows[0]);
+    let pos = rig.windows.rect(id, Role::Button, NOTICE_OK).center();
+    let click = click(pos);
+    notice(&mut rig, "two");
+    frame_with(&mut rig, window, &click);
+    assert!(rig.app().notice_open, "the click");
+    notice(&mut rig, "three");
+    let enter = press(Modifiers::NONE, Key::Enter);
+    frame_with(&mut rig, window, &[enter]);
+    assert!(rig.app().notice_open, "the key");
+    frame_with(&mut rig, window, &click);
+    rig.steps(1);
+    assert!(!rig.app().notice_open);
+}
+
+/// So is an overlay over another one.
+#[test]
+fn a_key_for_an_overlay_does_not_close_the_next_one() {
+    let (mut rig, _, windows) = rig_with_windows();
+    let ctx = rig.harness.ctx.clone();
+    // The home of what is open.
+    rig.press_in(&windows[0], CTRL, Key::P);
+    about::open(&ctx);
+    rig.app_mut().palette = None;
+    rig.steps(3);
+    assert_eq!(places(&rig, &windows, ABOUT_TITLE), [false, true, false]);
+    let escape = press(Modifiers::NONE, Key::Escape);
+    swarm::open(&ctx);
+    frame_with(&mut rig, Some(&windows[0]), std::slice::from_ref(&escape));
+    assert!(about::is_open(&ctx) && swarm::is_open(&ctx));
+    frame_with(&mut rig, Some(&windows[0]), &[escape]);
+    assert!(!(about::is_open(&ctx) && swarm::is_open(&ctx)));
+}
+
+/// The menu of the session list is no dialog, so it brings nothing to other windows.
+#[test]
+fn the_loading_of_models_is_shown_once() {
+    let (mut rig, _, windows) = rig_with_windows();
+    rig.act(|app| {
+        app.model_loading_state = Some(ModelLoadingState {
+            provider_id: "test".to_string(),
+            provider_name: "test".to_string(),
+            started_at: Instant::now(),
+        });
+        assert!((0..9).any(|row| sessions_sidebar_state::open_row_menu(app, row)));
+    });
+    rig.steps(3);
+    assert!(rig.app().sidebar.menu.is_some());
+    assert_eq!(places(&rig, &windows, LOADING_LABEL), [true, false, false]);
 }
 
 // ------------------------------------------------------------------------- frames

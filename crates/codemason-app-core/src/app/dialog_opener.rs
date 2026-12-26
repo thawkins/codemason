@@ -38,47 +38,16 @@ impl ResearchAskers {
     }
 }
 
-impl App {
-    /// Whether a dialog is open that exists once in the App. The questions, menus
-    /// and completions of a session are none, nor is the menu of the session list.
-    ///
-    /// # Returns
-    ///
-    /// `true` while one is open, whichever window shows it.
-    #[must_use]
-    pub fn has_app_dialog(&self) -> bool {
-        self.quit_confirm_open
-            || self.config_save_picker.is_some()
-            || self.palette.is_some()
-            || self.theme_editor.is_some()
-            || self.theme_picker.is_some()
-            || self.history_picker.is_some()
-            || self.row_action_confirm.is_some()
-            || self.pending_memory_delete.is_some()
-            || self.pending_router_save.is_some()
-            || self.plugin_store.is_some()
-            || self.connector_store.is_some()
-            || self.backend_panel.is_some()
-            || self.sandbox_panel.is_some()
-            || self.show_shortcuts
-            || self.provider_setup.is_some()
-            || self.mcp_discover.is_some()
-            || self.plugins_list.is_some()
-            || self.loop_setup.is_some()
-            || self.notice_open
-            || self.memory_clear_confirm_open
-            || self.db_prune_confirm_open
-            || self.compact_prune_confirm_open
-            || self.merge_it_confirm_open()
-            || self.workflow_question().is_some()
-            || self.research_view.is_some()
-            || self.memory_view.is_some()
-            || self.output_view.is_some()
-            || self.sidebar.properties.is_some()
-            || self.sidebar.new_session.is_some()
-            || self.sidebar.rename.is_some()
-    }
+/// Where a dialog was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogOpener {
+    /// In the main window, for the selected session.
+    Main,
+    /// In the window of the session with this full id.
+    Window(String),
+}
 
+impl App {
     /// Whether the current session is the selected one, on the main window's side,
     /// and is shown in a window of its own. Its questions are asked and answered
     /// there.
@@ -96,34 +65,28 @@ impl App {
                 .is_some_and(|id| self.has_session_window(id))
     }
 
-    /// Take the session whose window opened a dialog since the last call.
+    /// Take where a dialog was opened since the last call, by something else than a key
+    /// or a click there.
     ///
     /// # Returns
     ///
-    /// Its full id. The dialog can be closed again by now.
-    pub fn take_dialog_opener(&mut self) -> Option<String> {
+    /// The dialog can be closed again by now.
+    pub fn take_dialog_opener(&mut self) -> Option<DialogOpener> {
         self.session_windows.dialog_opener.take()
     }
 
-    /// Note that a session's window leaves its session. When a dialog is open that
-    /// was not when it was entered, that session has opened it.
+    /// Note that a session's window leaves its session, or that a queued command has
+    /// run. When a dialog is open that was not before, that has opened it.
     pub(super) fn note_dialog_opener(&mut self, had_dialog: bool) {
-        if !had_dialog
-            && self.has_app_dialog()
-            && let Screen::Window(id) = &self.session_windows.screen
-        {
-            self.session_windows.dialog_opener = Some(id.clone());
+        if had_dialog || !self.has_app_dialog() {
+            return;
         }
-    }
-
-    /// Tell the App whether the frontend shows a dialog of its own, which the App
-    /// does not know. Call it before [`Self::housekeeping`].
-    ///
-    /// # Arguments
-    ///
-    /// * `is_open` - whether one is open.
-    pub fn note_frontend_dialog(&mut self, is_open: bool) {
-        self.session_windows.has_frontend_dialog = is_open;
+        let opener = match &self.session_windows.screen {
+            Screen::Main => DialogOpener::Main,
+            Screen::Window(id) => DialogOpener::Window(id.clone()),
+            Screen::Hidden => return,
+        };
+        self.session_windows.dialog_opener = Some(opener);
     }
 
     /// Whether the next queued command waits until the open dialog is closed. It

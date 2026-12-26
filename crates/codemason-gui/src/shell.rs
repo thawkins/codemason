@@ -821,13 +821,19 @@ impl Shell {
         self.main_call_state = MainCall::None;
         self.settle_dialog_home(ui.ctx());
         let was_waiting = std::mem::take(&mut self.had_to_wait);
-        let is_unseen = was_waiting && self.front_of_main(ui.ctx()).is_some();
+        let front = self.front_of_main(ui.ctx());
         // Before anything reads it.
-        if std::mem::take(&mut self.drops_input) || is_unseen {
+        if std::mem::take(&mut self.drops_input) || (was_waiting && front.is_some()) {
             self.drop_frame_input(ui.ctx());
         }
         self.follow_panel_windows(ui.ctx());
         self.settle_dialog_home(ui.ctx());
+        let new_front = self.front_of_main(ui.ctx());
+        if new_front.is_some() && new_front != front {
+            // A window that has just closed has left its question here, or something
+            // that was asked for there has opened a dialog: nobody has seen it.
+            self.drop_frame_input(ui.ctx());
+        }
         let is_waiting = self.waits_for_dialog(ui.ctx(), None);
         if is_waiting {
             self.had_to_wait = true;

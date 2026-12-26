@@ -75,7 +75,7 @@ impl Shell {
         self.external_edit.poll(ctx, &mut self.app);
         self.forget_settled_answers(ctx);
         self.awaits_frame = true;
-        self.follow_dialog_opener(ctx);
+        self.settle_dialog_home(ctx);
         // Those of the queues, which go on without a key in any window.
         self.run_queued_main_requests(ctx);
         // Some select themselves, such as one whose worktree is ready. The input of

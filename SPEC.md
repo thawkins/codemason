@@ -3638,16 +3638,25 @@ window for a person yet. Design:
   draft, attachments and queue. egui state of the prompt and the transcript is kept per
   window (`window_slot`).
 
-- **Questions and dialogs** (`shell/dialog_home.rs`, `app/dialog_opener.rs`). A permission
-  request, a rollback offer and a force-cleanup are asked in the window of their session
-  and block only that. A dialog that exists once in the app opens in the window where it
-  was asked for, its home, and its choice is for the session there. Every other window is
-  dimmed, takes no key, and says `Waiting for an answer in "<title of the home>"`; a click
-  raises the home. A dialog that comes up by itself opens in the main window, and one whose
-  home closes moves there. The dialog of a queued command opens in its session's window,
-  which asks for attention but takes no focus; while a dialog is open, a queued command
-  waits. No key and no click of the frame in which a question comes up answers it, and the
-  answer delay of a permission request starts when it is drawn.
+- **Questions and dialogs** (`shell/dialog_home.rs`, `app/dialog_opener.rs`,
+  `app/app_dialog.rs`). A permission request, a rollback offer and a force-cleanup are asked
+  in the window of their session and block only that. A dialog that exists once in the app opens in the
+  window where it was asked for, its home, and its choice is for the session there. Every
+  other window is dimmed, takes no key, and says
+  `Waiting for an answer in "<title of the home>"`; a click raises the home. A dialog that
+  comes up by itself opens in the main window. The dialog of a queued command opens where
+  its session is shown, and that window asks for attention but takes no focus; while a
+  dialog is open, a queued command waits.
+- **Dialogs bound to a session.** A dialog that acts on the current session or its folder
+  (such as the model picker, `/memory clear` or the swarm dialog) is open only
+  while its window shows the session it was opened for. When the home closes, or another
+  session is selected under it, it closes and does nothing. It moves to the main window if
+  that shows the same session. The others, such as the question before quitting, move there
+  always; so does the palette, whose choice runs in the session that its window shows
+  then. `App::closer_of_bound` and `Overlay::closer_of_bound` say which are bound.
+- **Unseen input.** No key and no click of the frame in which a question or a dialog comes
+  up answers it, also when it takes the place of another one. The answer delay of a
+  permission request starts when it is drawn.
 
 Not done yet, so no code may open such a window for a person: attaching files, `/editor`
 and dropped files for its session.

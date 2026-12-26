@@ -513,6 +513,7 @@ impl App {
             return;
         };
         let left = std::mem::replace(&mut self.session, view);
+        self.note_dialog_sessions(Some(left.session_id.as_deref().unwrap_or_default()));
         self.background.insert_front(left);
         self.after_focus_change();
     }

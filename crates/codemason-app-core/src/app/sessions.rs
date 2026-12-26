@@ -896,6 +896,7 @@ impl App {
     /// A view without a session id has never been created in storage and
     /// holds nothing worth keeping, so it is dropped.
     pub(super) fn park_session(&mut self, previous: SessionView) {
+        self.note_dialog_sessions(Some(previous.session_id.as_deref().unwrap_or_default()));
         // A sub-agent session is only listed while its task runs; once the
         // task has ended its view is dropped rather than kept open, unless a
         // window shows it.
@@ -1447,6 +1448,7 @@ impl App {
             return Err("this session is running; press Esc to stop it first".to_string());
         }
         let closing = self.session.session_id.clone();
+        self.note_dialog_sessions(Some(closing.as_deref().unwrap_or_default()));
         let mut created_replacement = false;
         match self.background.remove(0) {
             Some(next) => self.session = next,

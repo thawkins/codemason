@@ -212,8 +212,8 @@ impl Shell {
     }
 
     /// Bring the window of `pane` to the front, if it has one. While a dialog
-    /// waits, that is the window which shows it, mostly the main one: a question about the workflow is asked
-    /// together with showing it.
+    /// waits, that is the window which shows it, mostly the main one: a question
+    /// about the workflow is asked together with showing it.
     pub(super) fn raise_panel(&mut self, ctx: &egui::Context, pane: PaneId) {
         if !self.windows.has_pane(pane) {
             return;

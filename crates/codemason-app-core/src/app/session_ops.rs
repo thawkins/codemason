@@ -4042,15 +4042,17 @@ impl App {
             let Some(entry) = self.session.input_queue.pop_front() else {
                 return;
             };
+            let had_dialog = self.has_app_dialog();
+            let is_busy = self.dispatch_queued_input(entry).await;
+            self.note_dialog_opener(had_dialog);
             if next_pending {
                 // `Next` runs exactly one entry, so the drain ends here.
-                self.dispatch_queued_input(entry).await;
                 return;
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
             // so it ends the drain; a synchronous slash command leaves the boundary
             // free and the loop continues with the next queued entry.
-            if self.dispatch_queued_input(entry).await {
+            if is_busy {
                 return;
             }
         }

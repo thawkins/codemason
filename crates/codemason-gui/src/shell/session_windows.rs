@@ -227,7 +227,7 @@ impl Shell {
         // What this pass has opened is in this window, as is seen here.
         drop(self.app.take_dialog_opener());
         if !had_dialog && dialogs::blocks_other_windows(&ctx, &self.app) {
-            self.open_dialog_home(&key);
+            self.open_dialog_home(&ctx, &key);
         }
         self.raise_main_for_new_panels(&ctx, before);
         self.run_main_requests(&ctx);

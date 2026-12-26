@@ -173,6 +173,11 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<State>(state_id())).is_some()
 }
 
+/// Close the dialog without doing anything, as Escape does.
+pub(super) fn close(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<State>(state_id()));
+}
+
 /// Draw the dialog while it is open.
 ///
 /// # Arguments
@@ -271,7 +276,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<SpecCreate> {
     );
     // Esc or a click outside cancels too.
     if ok || cancel || modal.should_close() {
-        ctx.data_mut(|d| d.remove::<State>(state_id()));
+        self::close(ctx);
         return if ok { state.pick() } else { None };
     }
     ctx.data_mut(|d| d.insert_temp(state_id(), state));
