@@ -713,7 +713,20 @@ fn what_is_typed_in_the_frame_of_a_new_branch_session_does_not_go_into_it() {
         support::allow_session_root(app, &folder);
         app.worktree_root = Some(folder.join("trees"));
     });
-    rig.command("/session new --branch topic");
+    // The worktree is made on the one blocking thread of this runtime, which waits until
+    // the gate is dropped. It could be ready before anything was typed otherwise.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let (gate, opened) = std::sync::mpsc::channel::<()>();
+    let mut gate = Some(gate);
+    drop(runtime.spawn_blocking(move || opened.recv().is_err()));
+    rig.act(|app| {
+        runtime.block_on(app.execute_slash_command("/session new --branch topic"));
+    });
+    rig.steps(5);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut frames = 0;
     while selected(&rig).as_ref() == Some(&c) {
@@ -721,6 +734,7 @@ fn what_is_typed_in_the_frame_of_a_new_branch_session_does_not_go_into_it() {
         std::thread::sleep(std::time::Duration::from_millis(5));
         frame_with(&mut rig, &[Event::Text("x".to_string())]);
         frames += 1;
+        drop(gate.take());
     }
     rig.steps(3);
     assert_eq!(rig.app().session.input, "");
