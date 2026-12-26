@@ -4111,6 +4111,8 @@ impl App {
             let current = self.session.cancel_flag.as_ref();
             if current.is_some_and(|current| Arc::ptr_eq(current, &flag)) {
                 self.session.cancel_flag = None;
+                // Its error, if it could not start, may still be on its way.
+                self.session.turn_error = TurnError::Ended;
                 // As after a turn, the queue stays when the user stopped it.
                 self.session.queue_awaits_drain |= !flag.load(Ordering::Relaxed);
             }

@@ -266,7 +266,7 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
                 system_prompt: None,
             };
             config.acp = Some(AcpConfig {
-                agents: ["general", "explore"]
+                agents: ["general", "explore", "plan"]
                     .map(|id| (id.to_string(), agent(id)))
                     .into(),
                 ..AcpConfig::default()

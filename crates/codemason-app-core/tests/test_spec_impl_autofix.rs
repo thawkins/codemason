@@ -827,3 +827,378 @@ async fn a_failed_turn_in_the_background_notifies_once() {
         "failed\n"
     );
 }
+
+/// A session without a run, idle, whose turns have `fault`. Its plan agent has
+/// as few steps as its other agents.
+async fn idle(fault: Fault) -> Run {
+    let mut run = watched(fault).await;
+    run.app.session.is_processing = false;
+    run.app.session.spec_impl_state = None;
+    for agent in &mut run.app.cycleable_agents {
+        agent.max_steps = Some(2);
+    }
+    run
+}
+
+/// Hands the app every event until none comes any more. The turns that are sent
+/// after the next error or end hang.
+async fn then_hang(run: &mut Run) {
+    let wait = std::time::Duration::from_millis(700);
+    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
+        let event = event.expect("an event");
+        if matches!(event, Event::AgentError { .. } | Event::MessageEnd { .. }) {
+            run.configure(Fault::AcpHangs);
+        }
+        run.app.handle_event(event).await;
+        poll(run).await;
+    }
+}
+
+/// Hands the app every event up to the first that `is_last` accepts, and polls
+/// after each.
+async fn until(run: &mut Run, is_last: impl Fn(&Event) -> bool) {
+    let wait = std::time::Duration::from_secs(60);
+    loop {
+        let event = tokio::time::timeout(wait, run.bus.recv()).await;
+        let event = event.expect("it comes").expect("an event");
+        let last = is_last(&event);
+        run.app.handle_event(event).await;
+        poll(run).await;
+        if last {
+            return;
+        }
+    }
+}
+
+/// Hands the app every event up to the end of the turn that runs, with `before`
+/// done just before that end is handled.
+async fn end_after(run: &mut Run, before: impl FnOnce(&mut Run)) {
+    let wait = std::time::Duration::from_secs(60);
+    loop {
+        let event = tokio::time::timeout(wait, run.bus.recv()).await;
+        let event = event.expect("it ends").expect("an event");
+        if matches!(event, Event::MessageEnd { .. }) {
+            before(run);
+            run.app.handle_event(event).await;
+            return;
+        }
+        run.app.handle_event(event).await;
+    }
+}
+
+/// What the user sees in the transcript of `s`.
+fn transcript(run: &Run) -> String {
+    let messages = run.view().messages.iter();
+    messages.map(|m| m.text_content() + "\n").collect()
+}
+
+/// The turn of the prompt `turn` has to be the only one, with `waiting` in the
+/// queue, and Stop has to end it. Returns what is wrong.
+async fn runs_alone(run: &mut Run, turn: &str, waiting: &[&str]) -> Vec<String> {
+    let mut wrong = Vec::new();
+    if run.view().last_prompt != turn || queued(run) != *waiting {
+        let last = &run.view().last_prompt;
+        wrong.push(format!("last {last:?}, queued {:?}", queued(run)));
+    }
+    let Some(flag) = run.view().cancel_flag.clone() else {
+        wrong.push("Stop reaches no turn".to_string());
+        return wrong;
+    };
+    flag.store(true, Ordering::Relaxed);
+    drop(flag);
+    then_hang(run).await;
+    let view = run.view();
+    if view.is_processing || view.cancel_flag.is_some() {
+        wrong.push("a turn runs after Stop".to_string());
+    }
+    if queued(run) != *waiting {
+        wrong.push(format!("after Stop: queued {:?}", queued(run)));
+    }
+    wrong
+}
+
+/// The turn of `/plan`, typed or asked for by the agent, ends once like any
+/// other: one queued prompt goes out after it, and Stop reaches that one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_turn_ends_once_for_the_queue() {
+    let mut wrong = Vec::new();
+    for fault in [
+        Fault::Client,
+        Fault::Remote,
+        Fault::Steps,
+        Fault::RemoteSteps,
+        Fault::Length,
+    ] {
+        for by_agent in [false, true] {
+            let mut run = Box::pin(idle(fault)).await;
+            if by_agent {
+                run.app.session.is_processing = true;
+                run.app.session.pending_plan_task = Some(("think".to_string(), String::new()));
+                end_well(&mut run).await;
+            } else {
+                run.app.execute_slash_command("/plan think").await;
+            }
+            assert_eq!(run.view().agent_name, "plan");
+            until(&mut run, |e| matches!(e, Event::MessageStart { .. })).await;
+            queue_prompt(&mut run, "go on");
+            queue_prompt(&mut run, "later");
+            Box::pin(then_hang(&mut run)).await;
+            let found = Box::pin(runs_alone(&mut run, "go on", &["later"])).await;
+            let case = format!("{fault:?}, by the agent: {by_agent}");
+            wrong.extend(found.iter().map(|w| format!("{case}: {w}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// A plan turn that starts at the end of another one, or from the queue, holds
+/// back what is queued behind it, and Stop reaches it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_waits_for_a_plan_turn() {
+    let mut wrong = Vec::new();
+    for by_agent in [false, true] {
+        let mut run = Box::pin(idle(Fault::AcpHangs)).await;
+        if by_agent {
+            run.app.session.is_processing = true;
+            run.app.session.pending_plan_task = Some(("think".to_string(), String::new()));
+        } else {
+            queue_prompt(&mut run, "/plan think");
+        }
+        queue_prompt(&mut run, "later");
+        run.app.session.last_prompt = "/plan think".to_string();
+        if by_agent {
+            end_well(&mut run).await;
+        } else {
+            run.app.advance_input_queue().await;
+        }
+        let found = Box::pin(runs_alone(&mut run, "/plan think", &["later"])).await;
+        wrong.extend(
+            found
+                .iter()
+                .map(|w| format!("by the agent: {by_agent}: {w}")),
+        );
+        if !run.view().agent_halted {
+            wrong.push(format!("by the agent: {by_agent}: not halted"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The task of a run asks for a plan: the next task waits for the plan turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spec_run_waits_for_the_plan_turn_of_its_task() {
+    let mut run = watched(Fault::AcpHangs).await;
+    run.app.session.is_processing = true;
+    run.app.session.pending_plan_task = Some(("think".to_string(), String::new()));
+    end_well(&mut run).await;
+    assert_eq!(run.view().agent_name, "plan");
+    assert_eq!(run.prompts(), 1, "only the plan turn is sent");
+    let rank = run.view().spec_impl_state.as_ref().map(|r| r.current_rank);
+    assert_eq!(rank, Some(2), "its end takes the run on");
+}
+
+/// A plan turn whose prompt cannot be stored has no start and no end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_queue_goes_on_after_a_plan_turn_that_cannot_be_stored() {
+    let mut run = idle(Fault::None).await;
+    run.app.storage.delete_session("s").expect("delete it");
+    queue_prompt(&mut run, "/plan think");
+    queue_prompt(&mut run, "later");
+    run.app.advance_input_queue().await;
+    assert_eq!(queued(&run), ["later"]);
+    until(&mut run, |e| matches!(e, Event::AgentError { .. })).await;
+    assert_eq!(run.view().last_prompt, "later");
+    assert_eq!(queued(&run), [] as [&str; 0]);
+    assert!(transcript(&run).contains("plan failed"), "it is said");
+}
+
+/// `/spec add` writes the plan anew in a second turn. It starts when the first
+/// one ends, before anything that is queued, and ends once too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_second_turn_of_spec_add_ends_once_for_the_queue() {
+    let mut wrong = Vec::new();
+    for fault in [
+        Fault::Client,
+        Fault::Remote,
+        Fault::Steps,
+        Fault::Length,
+        Fault::None,
+    ] {
+        let mut run = Box::pin(idle(Fault::None)).await;
+        let add = "/spec add sample another feature";
+        run.app.execute_slash_command(add).await;
+        queue_prompt(&mut run, "go on");
+        queue_prompt(&mut run, "later");
+        // The second turn is sent as the first one ends.
+        Box::pin(end_after(&mut run, |run| run.configure(fault))).await;
+        if queued(&run) != ["go on", "later"] || run.view().cancel_flag.is_none() {
+            wrong.push(format!("{fault:?}: beside it: queued {:?}", queued(&run)));
+        }
+        Box::pin(then_hang(&mut run)).await;
+        let found = Box::pin(runs_alone(&mut run, "go on", &["later"])).await;
+        wrong.extend(found.iter().map(|w| format!("{fault:?}: {w}")));
+        let stored = run.app.storage.get_messages("s").expect("messages");
+        let prompts = stored.iter().filter(|m| m.role == Role::User).count();
+        if prompts != 3 {
+            wrong.push(format!("{fault:?}: {prompts} turns in place of 3"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// Stop reaches the second turn of `/spec add`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_reaches_the_second_turn_of_spec_add() {
+    let mut run = idle(Fault::None).await;
+    let add = "/spec add sample another feature";
+    run.app.execute_slash_command(add).await;
+    queue_prompt(&mut run, "later");
+    Box::pin(end_after(&mut run, |run| run.configure(Fault::AcpHangs))).await;
+    let wrong = Box::pin(runs_alone(&mut run, add, &["later"])).await;
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(run.view().agent_halted);
+}
+
+/// A first turn of `/spec add` that failed has no second one, and leaves none
+/// for the end of a later turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_spec_add_sends_no_second_turn() {
+    for fault in [Fault::Client, Fault::Remote] {
+        let mut run = Box::pin(idle(fault)).await;
+        let add = "/spec add sample another feature";
+        run.app.execute_slash_command(add).await;
+        Box::pin(settle(&mut run)).await;
+        run.type_go_on().await;
+        Box::pin(settle(&mut run)).await;
+        let stored = run.app.storage.get_messages("s").expect("messages");
+        let prompts = stored.iter().filter(|m| m.role == Role::User).count();
+        assert_eq!(prompts, 2, "{fault:?}: `/spec add` and `go on`");
+    }
+}
+
+/// The first turn of `/spec add` is over before its error is handled. What it
+/// left to do is not for the end of the next turn, and the user is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spec_add_that_an_error_ends_says_what_is_left() {
+    let mut run = idle(Fault::Client).await;
+    let add = "/spec add sample another feature";
+    run.app.execute_slash_command(add).await;
+    queue_prompt(&mut run, "go on");
+    let mut events = Vec::new();
+    let wait = std::time::Duration::from_millis(700);
+    while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
+        events.push(event.expect("an event"));
+    }
+    run.configure(Fault::None);
+    for event in events {
+        run.app.handle_event(event).await;
+    }
+    Box::pin(settle(&mut run)).await;
+    let stored = run.app.storage.get_messages("s").expect("messages");
+    let prompts = stored.iter().filter(|m| m.role == Role::User).count();
+    assert_eq!(prompts, 2, "`/spec add` and `go on`");
+    assert!(transcript(&run).contains("`/spec update sample`"));
+}
+
+/// The error of a second turn that cannot be stored names both turns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_turn_of_spec_add_that_cannot_be_stored_is_an_error() {
+    let mut run = idle(Fault::None).await;
+    let add = "/spec add sample another feature";
+    run.app.execute_slash_command(add).await;
+    queue_prompt(&mut run, "later");
+    let gone = |run: &mut Run| {
+        run.app.storage.delete_session("s").expect("delete it");
+    };
+    Box::pin(end_after(&mut run, gone)).await;
+    let wait = std::time::Duration::from_secs(60);
+    let mut error = String::new();
+    while error.is_empty() {
+        let event = tokio::time::timeout(wait, run.bus.recv()).await;
+        let event = event.expect("it comes").expect("an event");
+        if let Event::AgentError { error: text, .. } = &event {
+            error.clone_from(text);
+        }
+        run.app.handle_event(event).await;
+    }
+    let old = "spec update generation failed after add: ";
+    assert!(error.starts_with(old), "{error}");
+    assert_eq!(run.view().last_prompt, "later");
+}
+
+/// Makes the hooks of `run` write the kind of each notification to the file
+/// that this returns.
+fn log_notifications(run: &Run) -> std::path::PathBuf {
+    let log = run.app.cwd_path.join("hook.log");
+    let mut config = codemason_config::Config::default();
+    config.hooks = vec![serde_json::json!({
+        "trigger": "on_notification",
+        "command": format!("echo $CODEMASON_NOTIFICATION_KIND >> '{}'", log.display()),
+    })];
+    *run.app.session_processor.cached_config.lock() =
+        Some(codemason_agent::session::processor::CachedConfig {
+            config: std::sync::Arc::new(config),
+            file_mtimes: Vec::new(),
+            env_overrides_present: false,
+            load_error: None,
+        });
+    log
+}
+
+/// A forked skill that cannot be loaded is a failure of its session, also when
+/// a housekeeping pass sees the end of its task before the error is handled. It
+/// still ends once.
+#[tokio::test]
+async fn a_forked_skill_that_cannot_start_marks_its_session() {
+    let mut wrong = Vec::new();
+    for pass_first in [false, true] {
+        let mut run = Box::pin(idle(Fault::None)).await;
+        add_skill(&run, "forked", true);
+        run.app.execute_slash_command("/forked").await;
+        queue_prompt(&mut run, "go on");
+        queue_prompt(&mut run, "later");
+        let packs = run.app.cwd_path.join(".agents");
+        std::fs::remove_dir_all(packs).expect("remove it");
+        let log = log_notifications(&run);
+        run.app.switch_to_session("other").expect("leave it");
+        // The task publishes the error. The app has yet to handle it.
+        let mut before = Vec::new();
+        loop {
+            let event = run.bus.recv().await.expect("an event");
+            // The notice is what it published before this was an error.
+            let failed = match &event {
+                Event::AgentError { error, .. } => error.contains("skill failed"),
+                Event::AgentNotice { message, .. } => message.contains("skill failed"),
+                _ => false,
+            };
+            before.push(event);
+            if failed {
+                break;
+            }
+        }
+        if pass_first {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            poll(&mut run).await;
+            assert_eq!(queued(&run), ["later"], "the pass has seen the end");
+        }
+        for event in before {
+            run.app.handle_event(event).await;
+            poll(&mut run).await;
+        }
+        let view = run.view();
+        if !view.errored || view.cancel_flag.is_none() || queued(&run) != ["later"] {
+            wrong.push(format!(
+                "pass first: {pass_first}: errored: {}, a turn runs: {}, queued {:?}",
+                view.errored,
+                view.cancel_flag.is_some(),
+                queued(&run)
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let kinds = std::fs::read_to_string(&log).unwrap_or_default();
+        if kinds != "failed\n" {
+            wrong.push(format!("pass first: {pass_first}: notified {kinds:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

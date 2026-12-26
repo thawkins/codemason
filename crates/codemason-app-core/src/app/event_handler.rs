@@ -159,15 +159,17 @@ impl App {
             // Spawn async processing
             let processor = self.session_processor.clone();
             let agent = self.session.agent_info.clone();
-            let task_text = full_task;
-            tokio::spawn(async move {
-                if let Err(e) = processor
-                    .process_message(&sid, &task_text, &agent, Arc::new(AtomicBool::new(false)))
-                    .await
-                {
-                    tracing::warn!(error = %e, "Plan agent failed");
-                }
-            });
+            let flag = Arc::new(AtomicBool::new(false));
+            self.session.cancel_flag = Some(flag.clone());
+            tokio::spawn(crate::app::command_turn::run_command_turn(
+                processor,
+                self.event_bus.clone(),
+                sid,
+                full_task,
+                agent,
+                flag,
+                "plan",
+            ));
         } else {
             self.push_log_no_agent(LogLevel::Error, "plan agent not found".to_string());
             // Pop the agent we just pushed since we can't delegate
@@ -1702,9 +1704,11 @@ impl App {
         // flight is the next turn, so nothing here may end it or start another.
         let next_in_flight = self.session.end_is_of_an_old_turn();
         self.session.turn_error = TurnError::None;
+        let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
             self.session.is_processing = false;
-            self.session.cancel_flag = None;
+            let flag = self.session.cancel_flag.take();
+            stopped |= flag.is_some_and(|flag| flag.load(Ordering::Relaxed));
         }
         if failed {
             self.session.turn_failed = true;
@@ -1740,11 +1744,23 @@ impl App {
             self.execute_plan_delegation(session_id, task, context);
         }
 
+        // Each step from here on can start a turn, and so can the plan above.
+        // One that finds a turn in flight leaves its work to the end of that.
+        if !self.session.turn_in_flight()
+            && let Some(update) = self.session.pending_spec_add_update.take()
+            && !stopped
+            && !failed
+        {
+            self.start_spec_add_update(session_id, update).await;
+        }
+
         // FR-012: /spec reverse --create <name> chaining - after the LLM
         // finishes generating the synthetic prompt, invoke
         // `/spec create <name> <generated-prompt>` using what the model
         // answered in this turn as the prompt text.
-        if !next_in_flight && let Some(spec_name) = self.session.pending_reverse_create.take() {
+        if !self.session.turn_in_flight()
+            && let Some(spec_name) = self.session.pending_reverse_create.take()
+        {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
             if *reason != FinishReason::Cancelled {
                 let answer = std::mem::take(&mut self.session.pending_reverse_answer);
@@ -1778,7 +1794,7 @@ impl App {
             match cut_off {
                 Some(cause) => self.report_cut_off_spec_impl(cause).await,
                 // The end of the turn in flight takes the run on.
-                None if next_in_flight => {}
+                None if self.session.turn_in_flight() => {}
                 None => self.advance_spec_impl(),
             }
         }
@@ -1830,7 +1846,7 @@ impl App {
         // precisely so the oldest entry can run, so it forces the drain at
         // the very boundary its own cancel opened - otherwise the deferred
         // run would never fire on the cancelled path.
-        if !next_in_flight
+        if !self.session.turn_in_flight()
             && (*reason != FinishReason::Cancelled || self.session.queue_next_pending)
         {
             self.advance_input_queue().await;
@@ -2388,10 +2404,10 @@ impl App {
             self.session.pending_reverse_create_folder = None;
             self.report_reverse_without_answer(&spec_name);
         }
-        // FR-007/FR-018: an errored turn must not strand the queue. The
-        // processing guard the drain checks has just been cleared above,
-        // so unless a compaction runs or a prompt that it gave back waits
-        // in the input, the oldest entry becomes the next user
+        // FR-007/FR-018: an errored turn must not strand the queue. A turn
+        // that is over is ended here, which clears the processing guard that
+        // the drain checks. So unless a compaction runs or a prompt that it
+        // gave back waits in the input, the oldest entry becomes the next user
         // turn via the shared asynchronous dispatch path; a failed turn
         // never discards the remaining entries.
         if !of_an_old_turn && !goes_on {
@@ -2404,7 +2420,14 @@ impl App {
         // Not for a turn that was sent and has yet to start: it can still start.
         if self.session.cancel_flag.is_some() && self.session.turn_task_is_over() {
             self.session.turn_error = TurnError::Ended;
-            // Left pending, the chain would be taken for that of the next turn.
+            // Left pending, a chain would be taken for that of the next turn.
+            if let Some(update) = self.session.pending_spec_add_update.take() {
+                self.on_report_block(&format!(
+                    "From: /spec add\n\n[warn] The turn reported an error, so the plan was not \
+                     written anew. `/spec update {}` does that.",
+                    update.spec_id
+                ));
+            }
             if let Some(spec_name) = self.session.pending_reverse_create.take() {
                 self.session.pending_reverse_create_folder = None;
                 self.report_reverse_without_answer(&spec_name);

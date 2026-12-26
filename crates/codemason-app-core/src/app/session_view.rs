@@ -57,6 +57,18 @@ pub enum TurnError {
     Ended,
 }
 
+/// The second turn of `/spec add`: it writes the plan of the spec anew, once the
+/// first turn has added the feature.
+#[derive(Debug)]
+pub struct SpecAddUpdate {
+    /// The spec that the feature was added to.
+    pub(crate) spec_id: String,
+    /// The `specs/` folder that holds it.
+    pub(crate) specs_root: std::path::PathBuf,
+    /// The agent of both turns.
+    pub(crate) agent: AgentInfo,
+}
+
 /// State owned by one open session.
 pub struct SessionView {
     /// Chat message history.
@@ -243,6 +255,9 @@ pub struct SessionView {
     /// spawned task only logs, so this slot is what keeps the UI status from
     /// being stuck at "rolling back..." forever.
     pub rollback_result: Arc<std::sync::Mutex<Option<Result<bool, String>>>>,
+    /// The second turn of a `/spec add` whose first one runs, consumed by the
+    /// `MessageEnd` of that one.
+    pub(crate) pending_spec_add_update: Option<SpecAddUpdate>,
     /// Pending `/spec reverse --create <name>` chaining: the spec name is stored
     /// here before the LLM generation task spawns, and consumed by `MessageEnd`
     /// to invoke `/spec create <name> <generated-prompt>` once the LLM
@@ -569,6 +584,7 @@ impl SessionView {
             pending_plan_restore: None,
             pending_rollback: None,
             rollback_result: Arc::new(std::sync::Mutex::new(None)),
+            pending_spec_add_update: None,
             pending_reverse_create: None,
             pending_reverse_create_folder: None,
             pending_reverse_answer: String::new(),

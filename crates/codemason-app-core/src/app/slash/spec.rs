@@ -11,6 +11,7 @@ use codemason_agent::message::Message;
 
 use codemason_specs::SpecManager;
 
+use crate::app::session_view::SpecAddUpdate;
 use crate::app::state::{App, LogLevel};
 
 use super::parse_spec_id;
@@ -1708,78 +1709,72 @@ impl App {
                 self.session.is_processing = true;
                 self.status = SpecCommand::build_add_status(&spec_id);
 
-                let event_bus = self.event_bus.clone();
-                let specs_root_phase2 = self.cwd_path.clone().join("specs");
-                let spec_id_phase2 = spec_id.clone();
-                tokio::spawn(async move {
-                    // Phase 1: incremental add - the LLM uses the
-                    // `read` and `Edit` tools directly to insert new
-                    // requirements into SPEC.md and new task rows
-                    // into PLAN.md. No post-processing needed.
-                    let stopped = flag.clone();
-                    let done = crate::app::command_turn::run_command_turn(
-                        processor.clone(),
-                        event_bus.clone(),
-                        sid.clone(),
-                        prompt,
-                        agent.clone(),
-                        flag,
-                        "spec add generation",
-                    )
-                    .await;
-                    if !done {
-                        return;
-                    }
-                    // A turn that the user stopped is no error, but nothing
-                    // may follow it.
-                    if stopped.load(Ordering::Relaxed) {
-                        return;
-                    }
-
-                    // Phase 2: regenerate PLAN.md + TESTPLAN.md
-                    // (same as /spec update - re-read the updated
-                    // SPEC.md and fully regenerate both files)
-                    let sid2 = match codemason_specs::spec::SpecId::new(&spec_id_phase2) {
-                        Some(id) => id,
-                        None => {
-                            tracing::warn!(
-                                "spec: invalid spec ID after add phase: {}",
-                                spec_id_phase2
-                            );
-                            return;
-                        }
-                    };
-                    let mgr2 = SpecManager::new(&specs_root_phase2);
-                    let plan_md = match mgr2.read_spec(&sid2).await {
-                        Ok(spec) => spec.plan_md,
-                        Err(e) => {
-                            tracing::warn!(
-                                error = %e,
-                                "spec: failed to read spec after add phase"
-                            );
-                            return;
-                        }
-                    };
-
-                    let update_prompt = SpecCommand::build_update_prompt(&spec_id_phase2, &plan_md);
-                    let flag2 = Arc::new(AtomicBool::new(false));
-                    crate::app::command_turn::run_command_turn(
-                        processor,
-                        event_bus,
-                        sid,
-                        update_prompt,
-                        agent,
-                        flag2,
-                        "spec update generation after add",
-                    )
-                    .await;
+                // The end of this turn starts the second one, which writes
+                // PLAN.md and TESTPLAN.md anew.
+                self.session.pending_spec_add_update = Some(SpecAddUpdate {
+                    spec_id: spec_id.clone(),
+                    specs_root: self.cwd_path.join("specs"),
+                    agent: agent.clone(),
                 });
+                // Incremental add - the LLM uses the `read` and `Edit` tools
+                // directly to insert new requirements into SPEC.md and new
+                // task rows into PLAN.md. No post-processing needed.
+                tokio::spawn(crate::app::command_turn::run_command_turn(
+                    processor,
+                    self.event_bus.clone(),
+                    sid,
+                    prompt,
+                    agent,
+                    flag,
+                    "spec add generation",
+                ));
             }
             Err(e) => {
                 self.status = format!("spec: {}", e);
                 self.append_assistant_text(&format!("From: /spec add\n\n**Error:** {}", e));
             }
         }
+    }
+
+    /// Start the second turn of `/spec add` in the session of the first one: it
+    /// regenerates PLAN.md and TESTPLAN.md from the SPEC.md that the first one
+    /// changed, as `/spec update` does.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session, which has no turn in flight.
+    /// * `update` - what the first turn left to do.
+    pub(crate) async fn start_spec_add_update(&mut self, session_id: &str, update: SpecAddUpdate) {
+        let SpecAddUpdate {
+            spec_id,
+            specs_root,
+            agent,
+        } = update;
+        let Some(id) = codemason_specs::spec::SpecId::new(&spec_id) else {
+            tracing::warn!("spec: invalid spec ID after add phase: {spec_id}");
+            return;
+        };
+        let plan_md = match SpecManager::new(&specs_root).read_spec(&id).await {
+            Ok(spec) => spec.plan_md,
+            Err(e) => {
+                tracing::warn!(error = %e, "spec: failed to read spec after add phase");
+                return;
+            }
+        };
+        let prompt = codemason_specs::SpecCommand::build_update_prompt(&spec_id, &plan_md);
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        tokio::spawn(crate::app::command_turn::run_turn(
+            processor,
+            self.event_bus.clone(),
+            session_id.to_string(),
+            prompt,
+            agent,
+            flag,
+            "spec update generation failed after add",
+        ));
     }
 
     /// Run the `/spec` `SpecCommand::Update` arm.

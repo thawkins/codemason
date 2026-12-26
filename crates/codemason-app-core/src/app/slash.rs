@@ -10372,13 +10372,14 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     // A skill the user asked for did not run: that is a visible
                     // failure, not debug detail.
                     tracing::warn!(error = %e, "Failed to invoke skill");
-                    // No turn starts, so this is what lets the queue go on. After
-                    // a forked skill the end of its task does that.
+                    // No turn starts, so this is what lets the queue go on. A
+                    // forked skill also ends with its task, whichever is seen
+                    // first. A `MessageStart` would hide that it has ended.
                     let error = format!("skill failed: {e}");
                     if forked {
-                        event_bus.publish(codemason_agent::event::Event::AgentNotice {
+                        event_bus.publish(codemason_agent::event::Event::AgentError {
                             session_id: sid,
-                            message: error,
+                            error,
                         });
                     } else {
                         crate::app::command_turn::fail_unstarted_turn(&event_bus, sid, error);

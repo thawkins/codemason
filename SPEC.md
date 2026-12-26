@@ -3667,7 +3667,7 @@ the palette work in all three cases.
 | `/automation [list]\|runs <id>\|run <id>\|help` | List and run the scheduled jobs of the user config (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
 | `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
-| `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
+| `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment). An entry that starts a turn holds back the ones behind it until that turn has ended, `/plan` and both turns of `/spec add` included |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
 | `/blueprints help\|list` | List installed team blueprints |
 | `/skill help\|list\|<name> [args]` | Load or inspect skill packs: list them, or load and invoke `<name>` |
@@ -4324,7 +4324,7 @@ graph LR
 | `/spec plan <name> <tech-context>` | Generate or regenerate PLAN.md from existing SPEC.md using technology context as guidance, with phased milestones and `[P]` markers (10.8d), plus `research.md` and `quickstart.md` |
 | `/spec tasks <name>` | Generate TASKS.md (ordered task list from PLAN.md, plus a per-phase checklist when PLAN.md has milestones) and, unless `/spec plan` wrote one, quickstart.md (validation scenarios from SPEC.md) |
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
-| `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
+| `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec; when that turn ends well, a second one writes `PLAN.md` and `TESTPLAN.md` anew, before anything queued. Stop ends either |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
 | `/spec analyze <spec-id> [--deep]` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree, ranked critical to low (10.8a) |
 | `/spec converge <spec-id>` | Have the agent check every requirement against the code; unmet ones become `Converge:` tasks in PLAN.md, and the verdict is logged in `CONVERGENCE.md` (10.8c) |

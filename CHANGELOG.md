@@ -337,6 +337,12 @@
 - A skill command or `/resume` in the input queue no longer lets the next entry start a second
   turn beside it. The entries behind it wait until its turn has ended, also after a skill that
   runs in a session of its own or that cannot start.
+- Stop now reaches the turn of `/plan`, also when the agent asked for the plan or you rejected
+  one, and a queued message no longer runs beside that turn. If the turn cannot start, the
+  session says so and the queue goes on.
+- `/spec add` starts its second turn, which writes the plan anew, as soon as the first one has
+  ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
+  the session names the `/spec update` that is left to do.
 - `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
   wake-ups are queued. The turn goes on and the status bar says why.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and

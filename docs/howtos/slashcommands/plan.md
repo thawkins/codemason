@@ -7,6 +7,7 @@
 codebase analysis and returns a plan for the requested work. The current
 session delegates the description verbatim and waits for the plan agent to
 report back; the plan agent cannot edit files.
+Stop (`Esc`) ends its turn, and messages you queue meanwhile wait for it.
 
 The plan agent's output is analysis, not implementation. Implementation
 happens in your normal session after you review the plan - the plan arrives as

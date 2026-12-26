@@ -35,6 +35,29 @@ pub(super) async fn run_command_turn(
     cancel_flag: Arc<AtomicBool>,
     label: &'static str,
 ) -> bool {
+    let failure = format!("{label} failed");
+    run_turn(
+        processor,
+        event_bus,
+        session_id,
+        prompt,
+        agent,
+        cancel_flag,
+        &failure,
+    )
+    .await
+}
+
+/// [`run_command_turn`] with the whole prefix of the error, `failure`.
+pub(super) async fn run_turn(
+    processor: Arc<SessionProcessor>,
+    event_bus: Arc<EventBus>,
+    session_id: String,
+    prompt: String,
+    agent: AgentInfo,
+    cancel_flag: Arc<AtomicBool>,
+    failure: &str,
+) -> bool {
     let is_own_error = |event: &Event| matches!(event, Event::AgentError { session_id: sid, .. } if *sid == session_id);
     let mut events = event_bus.subscribe();
     let mut reported = false;
@@ -65,9 +88,9 @@ pub(super) async fn run_command_turn(
             Err(TryRecvError::Empty | TryRecvError::Closed) => break,
         }
     }
-    tracing::warn!(%error, label, "command turn failed");
+    tracing::warn!(%error, failure, "command turn failed");
     if !reported {
-        fail_unstarted_turn(&event_bus, session_id, format!("{label} failed: {error}"));
+        fail_unstarted_turn(&event_bus, session_id, format!("{failure}: {error}"));
     }
     false
 }
