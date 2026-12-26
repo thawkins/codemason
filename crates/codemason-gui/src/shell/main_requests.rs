@@ -55,6 +55,11 @@ impl Shell {
         let Some(runtime) = self.runtime() else {
             return false;
         };
+        self.settle_dialog_home(ctx);
+        if self.dialog_home.is_some() {
+            // The main window waits for that dialog, and so does what is asked of it.
+            return false;
+        }
         let selected = self.app.session.session_id.clone();
         let requests = self.app.take_main_requests();
         if requests.is_empty() {

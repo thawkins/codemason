@@ -65,6 +65,9 @@ impl Shell {
         // window's clipboard (`forward_copies`).
         clipboard::route_copies_to_window();
         let selected = self.app.session.session_id.clone();
+        self.settle_dialog_home(ctx);
+        let front = self.front_of_main(ctx);
+        self.note_overlays(ctx);
         self.drain_sources(ctx);
         self.apply_file_answers(ctx);
         self.housekeeping(ctx);
@@ -72,11 +75,15 @@ impl Shell {
         self.external_edit.poll(ctx, &mut self.app);
         self.forget_settled_answers(ctx);
         self.awaits_frame = true;
+        self.follow_dialog_opener(ctx);
         // Those of the queues, which go on without a key in any window.
         self.run_queued_main_requests(ctx);
         // Some select themselves, such as one whose worktree is ready. The input of
         // this frame was meant for the session that was on the screen.
         self.drops_input |= self.app.session.session_id != selected;
+        // Nor was it for a question that has come up now.
+        let new_front = self.front_of_main(ctx);
+        self.drops_input |= new_front.is_some() && new_front != front;
         self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {
@@ -86,6 +93,10 @@ impl Shell {
         self.run_native_menu(ctx);
         // A close request quits, or asks first while a turn runs.
         crate::platform::window::on_close_request(ctx, &mut self.app);
+        if self.dialog_home.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            // The question is asked where the dialogs are.
+            self.raise_dialog_home(ctx);
+        }
         // Ctrl+C / SIGTERM quits as `/quit` does.
         if self.app.is_running
             && self

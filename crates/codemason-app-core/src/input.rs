@@ -780,7 +780,7 @@ async fn dialog_key(app: &mut App, key: KeyInput) -> KeyResult {
 /// [`KeyResult::Pass`] otherwise.
 fn permission_key(app: &mut App, key: KeyInput) -> KeyResult {
     // If permission dialog is active, intercept keys
-    if app.session.permission_queue.is_empty() {
+    if app.session.permission_queue.is_empty() || app.is_shown_in_own_window() {
         return KeyResult::Pass;
     }
     // Standard permission dialog: y/a/n only. An answer counts only once
@@ -987,6 +987,11 @@ fn pending_decision_key(app: &App, key: KeyInput) -> KeyResult {
             Key::Esc => Some(InputAction::CancelRouterSave),
             _ => None,
         });
+    }
+
+    // The questions of the session are answered in its own window, if it has one.
+    if app.is_shown_in_own_window() {
+        return KeyResult::Pass;
     }
 
     // If a forcecleanup confirmation modal is active, intercept Enter/Esc

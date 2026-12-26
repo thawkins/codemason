@@ -52,6 +52,8 @@ pub struct Rig {
     pub harness: Harness<'static, SharedShell>,
     pub windows: FakeWindows,
     pub dir: tempfile::TempDir,
+    /// What the agent tells the window arrives here.
+    pub agent: tokio::sync::mpsc::UnboundedSender<codemason_agent::event::Event>,
     _config: support::ScratchGlobalConfig,
 }
 
@@ -111,7 +113,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
             .open(vec![file_diff("a.rs", "old\n", "new\n")], 0);
         app
     };
-    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (agent, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let (keymap, problems) = load_keymap(Platform::Linux, &dir.path().join("keys.json"));
     assert_eq!(problems, [] as [String; 0]);
@@ -135,6 +137,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
         harness,
         windows,
         dir,
+        agent,
         _config: config,
     }
 }

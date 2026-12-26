@@ -3638,9 +3638,19 @@ window for a person yet. Design:
   draft, attachments and queue. egui state of the prompt and the transcript is kept per
   window (`window_slot`).
 
-Not done yet, so no code may open such a window for a person: taking the requests, drawing
-permission requests and dialogs in the window, and attaching files, `/editor` and dropped
-files for its session.
+- **Questions and dialogs** (`shell/dialog_home.rs`, `app/dialog_opener.rs`). A permission
+  request, a rollback offer and a force-cleanup are asked in the window of their session
+  and block only that. A dialog that exists once in the app opens in the window where it
+  was asked for, its home, and its choice is for the session there. Every other window is
+  dimmed, takes no key, and says `Waiting for an answer in "<title of the home>"`; a click
+  raises the home. A dialog that comes up by itself opens in the main window, and one whose
+  home closes moves there. The dialog of a queued command opens in its session's window,
+  which asks for attention but takes no focus; while a dialog is open, a queued command
+  waits. No key and no click of the frame in which a question comes up answers it, and the
+  answer delay of a permission request starts when it is drawn.
+
+Not done yet, so no code may open such a window for a person: attaching files, `/editor`
+and dropped files for its session.
 
 ### 6.2 Slash Commands
 

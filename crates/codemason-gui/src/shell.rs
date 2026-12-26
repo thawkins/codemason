@@ -57,6 +57,7 @@
 
 mod actions;
 mod background;
+mod dialog_home;
 mod dock_sync;
 mod dock_view;
 mod input;
@@ -80,7 +81,7 @@ use craft_ui::docking::{Action, Layout};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::dialogs;
+use crate::dialogs::{self, Front};
 use crate::dock::{self, HiddenPanes, PaneId};
 use crate::keys::{KeyRouter, default_keymap};
 use crate::palette::Palette;
@@ -99,7 +100,7 @@ use crate::theme::ThemeApplier;
 pub use background::wake_after;
 use dock_view::tab_click_keys;
 use main_requests::MainCall;
-use panel_windows::ClosedWindow;
+use panel_windows::{ClosedWindow, waiting_note};
 use session_windows::SessionWindow;
 pub use shared::SharedShell;
 
@@ -175,6 +176,15 @@ pub struct Shell {
     drops_input: bool,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
+    /// The window that shows the dialog that is open, or `None` for the main one.
+    dialog_home: Option<WindowKey>,
+    /// What the main window has shown in front in its last frame.
+    drawn_front: Option<Front>,
+    /// Whether an overlay was open when the App was told last.
+    had_overlay: bool,
+    /// Whether the main window waited for the dialog of another one in its last
+    /// frame.
+    had_to_wait: bool,
     /// Puts the floating pane window that is being dragged back where it was.
     window_drag: Option<Action<PaneId>>,
     /// Toggle chords that close panes closed from the dock's chrome, run
@@ -276,6 +286,10 @@ impl Shell {
             runs_queued: false,
             drops_input: false,
             blocked_windows: false,
+            dialog_home: None,
+            drawn_front: None,
+            had_overlay: false,
+            had_to_wait: false,
             window_drag: None,
             close_keys: Vec::new(),
             left_tab_keys: Vec::new(),
@@ -515,6 +529,7 @@ impl Shell {
     fn run_native_menu(&mut self, ctx: &egui::Context) {
         let modal = dialogs::locks_prompt(&self.app)
             || dialogs::overlay_open(ctx)
+            || self.waits_for_dialog(ctx, None)
             || crate::dock_tabs::open_menu(ctx).is_some();
         let Some((native, layout)) = self.native_menu.as_mut() else {
             return;
@@ -625,7 +640,8 @@ impl Shell {
         self.theme.sync(ui.ctx(), &tokens);
         self.sync_dock(ui.ctx());
         let palette = Palette::from_tokens(&tokens);
-        let menus_enabled = !dialogs::locks_prompt(&self.app);
+        let is_waiting = self.waits_for_dialog(ui.ctx(), None);
+        let menus_enabled = !is_waiting && !dialogs::locks_prompt(&self.app);
         let mut chosen = None;
         let title = self.window_title();
         let frame = &self.frame;
@@ -633,6 +649,10 @@ impl Shell {
             // The caption buttons stay usable while a modal asks.
             chosen = title_strip_ui(ui, &palette, &title, menus_enabled, frame);
         });
+        let area = ui.available_rect_before_wrap();
+        if is_waiting {
+            ui.disable();
+        }
         let was_collapsed = self.ribbon.collapsed;
         egui::Panel::top("ribbon").show(ui, |ui| {
             ui.add_enabled_ui(menus_enabled, |ui| {
@@ -678,11 +698,15 @@ impl Shell {
             self.show_tab_menu(ui.ctx(), &palette);
         });
         workflow_tab::keyboard::hold(ui, &self.app);
-        if self.app.palette.is_some() {
-            dialogs::palette::set_action_keys(ui.ctx(), self.keys.action_keys());
+        self.drawn_front = self.front_of_main(ui.ctx());
+        if is_waiting {
+            let text = self.waiting_text();
+            if waiting_note(ui.ctx(), area, &palette, &text) {
+                self.raise_dialog_home(ui.ctx());
+            }
+        } else {
+            self.show_dialogs(ui.ctx(), &palette);
         }
-        self.show_leader_keys(ui.ctx(), &palette);
-        self.show_overlays(ui.ctx(), &palette);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
         }
@@ -691,7 +715,9 @@ impl Shell {
             craft_window::title_bar::sync_movable(ui.ctx(), &mut self.movable_applied);
         }
         self.unfocus_sidebar_on_press_outside(ui.ctx(), sessions_rect);
-        self.run_close_keys(ui.ctx());
+        if !is_waiting {
+            self.run_close_keys(ui.ctx());
+        }
         self.save_layout_when_due(ui.ctx());
     }
 
@@ -793,11 +819,22 @@ impl Shell {
         crate::label_selection::install(ui.ctx());
         self.awaits_frame = false;
         self.main_call_state = MainCall::None;
+        self.settle_dialog_home(ui.ctx());
+        let was_waiting = std::mem::take(&mut self.had_to_wait);
+        let is_unseen = was_waiting && self.front_of_main(ui.ctx()).is_some();
         // Before anything reads it.
-        if std::mem::take(&mut self.drops_input) {
+        if std::mem::take(&mut self.drops_input) || is_unseen {
             self.drop_frame_input(ui.ctx());
         }
         self.follow_panel_windows(ui.ctx());
+        self.settle_dialog_home(ui.ctx());
+        let is_waiting = self.waits_for_dialog(ui.ctx(), None);
+        if is_waiting {
+            self.had_to_wait = true;
+            self.drop_waiting_input(ui.ctx());
+            self.prompt.stop_composing(ui.ctx(), &mut self.app);
+            ui.input_mut(|input| drop(crate::keys::take_keyboard_input(input)));
+        }
         // Before anything puts input of an earlier frame back. Keys act only
         // inside a frame, so a dialog that came up between two was opened by an
         // event, and nobody has seen it. One that a key opened keeps the keys
@@ -838,7 +875,9 @@ impl Shell {
             crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         }
         let focus = self.prepare_prompt(ui.ctx());
-        dialogs::prepare(ui.ctx(), &mut self.app);
+        if !is_waiting {
+            dialogs::prepare(ui.ctx(), &mut self.app);
+        }
         // While an overlay dialog (`dialogs::overlay_open`) is up, keys
         // stay with it (Esc closes the dialog, not the turn). The quit
         // confirmation is app-core's own modal: `locks_prompt` reports it, so
@@ -857,18 +896,16 @@ impl Shell {
         //
         // A question of the workflow editor is drawn with egui's own widgets, so
         // the keys are left to those.
-        let overlay_holds_keys = dialogs::workflow_editor::is_in_front(&self.app)
-            || (!self.app.quit_confirm_open
-                && !dialogs::locks_prompt(&self.app)
-                && dialogs::overlay_open(ui.ctx()));
-        if !overlay_holds_keys {
+        if !is_waiting && !self.overlay_holds_keys(ui.ctx()) {
             self.route_keys(ui.ctx(), focus);
         }
         // A press that arrived after this frame's typing moves the caret it
         // edits only now, so the text ahead of it was edited where it was typed
         // rather than at the caret the pointer chose afterwards. The frame's own
         // presses (before the typing) were taken by `dialogs::prepare`.
-        dialogs::apply_deferred_caret_presses(ui.ctx(), &mut self.app);
+        if !is_waiting {
+            dialogs::apply_deferred_caret_presses(ui.ctx(), &mut self.app);
+        }
         // `/quit` (or any other path that stops the app) closes the window,
         // which ends `run_gui` the same way closing the window does.
         if !self.app.is_running {
@@ -883,7 +920,33 @@ impl Shell {
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
         self.follow_dialogs(ui.ctx());
+        self.note_overlays(ui.ctx());
+        // What the last clicks and keys of this frame have opened was not drawn yet.
+        let front = self.front_of_main(ui.ctx());
+        if front.is_some() && front != self.drawn_front {
+            self.drops_input = true;
+            ui.ctx().request_repaint();
+        }
         self.note_focused_window(ui.ctx());
+    }
+
+    /// Whether the keys of the window being drawn are for one of the GUI's own
+    /// overlays or for the question of the workflow editor, not for the App.
+    fn overlay_holds_keys(&self, ctx: &egui::Context) -> bool {
+        dialogs::workflow_editor::is_in_front(&self.app)
+            || (!self.app.quit_confirm_open
+                && !dialogs::locks_prompt(&self.app)
+                && dialogs::overlay_open(ctx))
+    }
+
+    /// Draw what lies over the window being drawn: the dialogs, and the keys that
+    /// can follow the leader.
+    fn show_dialogs(&mut self, ctx: &egui::Context, palette: &Palette) {
+        if self.app.palette.is_some() {
+            dialogs::palette::set_action_keys(ctx, self.keys.action_keys());
+        }
+        self.show_leader_keys(ctx, palette);
+        self.show_overlays(ctx, palette);
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.

@@ -31,6 +31,7 @@ use codemason_agent::plugin::PluginCommand;
 use codemason_agent::skill::SkillRegistry;
 use codemason_agent::user_command::UserCommand;
 
+use super::dialog_opener::ResearchAskers;
 use super::session_view::{Attention, SessionView};
 use super::state::{
     App, ContextMenuState, FileListing, FileMenuState, QUEUE_CLEAR_CONFIRM_NO,
@@ -139,7 +140,7 @@ struct SessionWindow {
 
 /// What is on screen where the current session is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Screen {
+pub(super) enum Screen {
     /// The main window: the current session is the selected one.
     Main,
     /// The window of the session with this id.
@@ -170,7 +171,7 @@ pub(super) struct SessionWindows {
     windows: Vec<SessionWindow>,
     /// The session whose window has the keyboard.
     focused: Option<String>,
-    screen: Screen,
+    pub(super) screen: Screen,
     /// `Some` while another session than the selected one, or the window of
     /// the selected one, is current.
     main: Option<MainSide>,
@@ -181,6 +182,14 @@ pub(super) struct SessionWindows {
     /// The project whose services are loaded, while a command of another
     /// project than the main window's runs.
     pub(super) lent_project: Option<PathBuf>,
+    /// The session whose window has opened a dialog, until the frontend takes it.
+    pub(super) dialog_opener: Option<String>,
+    /// Whether the frontend shows a dialog that the App does not know.
+    pub(super) has_frontend_dialog: bool,
+    /// Whether a queued command waits for a dialog to close.
+    pub(super) queue_waits_for_dialog: bool,
+    /// Who has asked for the research files that are being read.
+    pub(super) research_askers: ResearchAskers,
 }
 
 impl SessionWindows {
@@ -194,7 +203,16 @@ impl SessionWindows {
             menus_of: directory,
             menus: HashMap::new(),
             lent_project: None,
+            dialog_opener: None,
+            has_frontend_dialog: false,
+            queue_waits_for_dialog: false,
+            research_askers: ResearchAskers::default(),
         }
+    }
+
+    /// Whether no session has a window.
+    pub(super) const fn is_empty(&self) -> bool {
+        self.windows.is_empty()
     }
 
     fn window(&self, id: &str) -> Option<&SessionWindow> {
@@ -249,6 +267,8 @@ pub(super) struct SwappedIn {
     entered: String,
     previous: Option<String>,
     left: Left,
+    /// Whether a dialog was open that exists once in the App.
+    had_dialog: bool,
 }
 
 /// Proof that a window's session is current. Give it back to
@@ -265,8 +285,8 @@ impl App {
     /// Does nothing when it has a window. The window of the GUI is opened by
     /// `Shell::tear_off_session`, which calls this.
     ///
-    /// No code may open such a window for a person before permission requests, main
-    /// requests and files work there (SPEC.md, section 6.1e).
+    /// No code may open such a window for a person before files work
+    /// there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///
@@ -640,6 +660,7 @@ impl App {
             entered: id.to_string(),
             previous,
             left,
+            had_dialog: self.has_app_dialog(),
         })
     }
 
@@ -656,7 +677,9 @@ impl App {
             entered,
             previous,
             left,
+            had_dialog,
         } = swapped;
+        self.note_dialog_opener(had_dialog);
         if selection == Selection::Follow
             && !self.is_current_session(&entered)
             && self.is_open_session(&entered)

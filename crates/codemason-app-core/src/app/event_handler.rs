@@ -250,7 +250,7 @@ impl App {
                 ref path,
                 ref markdown,
             } => {
-                self.on_open_research_view(name, path, markdown);
+                self.show_research_file(name, path, markdown);
             }
             Event::ReasoningDelta {
                 ref session_id,
@@ -994,7 +994,12 @@ impl App {
     /// * `name` - research item name shown in the title and status line.
     /// * `path` - absolute path to the item's `RESEARCH.md`.
     /// * `markdown` - markdown body to display.
-    fn on_open_research_view(&mut self, name: &str, path: &std::path::Path, markdown: &str) {
+    pub(super) fn on_open_research_view(
+        &mut self,
+        name: &str,
+        path: &std::path::Path,
+        markdown: &str,
+    ) {
         let md = markdown.to_string();
         let p = path.to_path_buf();
         let n = name.to_string();

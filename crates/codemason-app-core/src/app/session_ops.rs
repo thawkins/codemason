@@ -1896,7 +1896,12 @@ impl App {
     /// awaiting review is not a lock for the same reason.
     #[doc(hidden)]
     pub fn is_input_locked(&self) -> bool {
-        !self.session.permission_queue.is_empty()
+        // The questions of the session are answered in its own window, if it has one.
+        let is_asked = !self.is_shown_in_own_window()
+            && (!self.session.permission_queue.is_empty()
+                || self.session.pending_forcecleanup.is_some()
+                || self.session.pending_rollback.is_some());
+        is_asked
             || self.provider_setup.is_some()
             || self.mcp_discover.is_some()
             || self.plugins_list.is_some()
@@ -1909,8 +1914,6 @@ impl App {
             // key while open, so no character may reach the input buffer
             // behind it either.
             || self.sidebar.rename.is_some()
-            || self.session.pending_forcecleanup.is_some()
-            || self.session.pending_rollback.is_some()
             || self.pending_memory_delete.is_some()
             || self.pending_router_save.is_some()
             // The destructive row-action confirmation dialog (spec `agentui`
@@ -4027,6 +4030,11 @@ impl App {
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
             if self.in_background_swap && self.next_queued_is_command() {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
+            if self.queue_waits_for_dialog() {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;

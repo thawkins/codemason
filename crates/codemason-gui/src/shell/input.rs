@@ -8,7 +8,7 @@ use codemason_app_core::input_event::Key;
 
 use super::Shell;
 use crate::dialogs::which_key::WHICH_KEY_DELAY;
-use crate::dialogs::{self, ActiveDialog};
+use crate::dialogs::{self, Front};
 use crate::dock::PaneId;
 use crate::keys::Focus;
 use crate::palette::Palette;
@@ -49,18 +49,7 @@ impl Shell {
         if !self.windows.has_pane(PaneId::Workflow) {
             crate::panels::workflow_editor::drop_waiting_input(ctx);
         }
-        ctx.input_mut(|input| {
-            drop(crate::keys::take_keyboard_input(input));
-            input.events.retain(|event| {
-                !matches!(
-                    event,
-                    egui::Event::PointerButton { .. }
-                        | egui::Event::Touch { .. }
-                        | egui::Event::AccessKitActionRequest(_)
-                )
-            });
-        });
-        drop_pointer_buttons(ctx);
+        drop_typed_and_clicked(ctx);
     }
 
     /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,
@@ -237,9 +226,15 @@ impl Shell {
         }
         self.app.esc_stops_turn = esc_stops_turn;
         let keeps_draft = matches!(from, KeysFrom::MainWithoutPrompt | KeysFrom::PanelWindow);
+        let front = Front::of(ctx, &self.app);
         for key in keys {
+            // One of the keys before has uncovered a question, which nobody has seen.
+            let now = Front::of(ctx, &self.app);
+            if now != front && now.is_some_and(|it| it.is_question()) {
+                break;
+            }
             match from {
-                KeysFrom::Main | KeysFrom::MainWithoutPrompt => {}
+                KeysFrom::Main | KeysFrom::MainWithoutPrompt | KeysFrom::SessionWindow => {}
                 KeysFrom::PanelWindow => {
                     // The dialogs are in the main window, and get their keys there.
                     if dialogs::is_in_front(ctx, &self.app) {
@@ -249,19 +244,6 @@ impl Shell {
                     let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
                     if has_menu && key.key == Key::Esc {
                         continue;
-                    }
-                }
-                // A question that is not drawn here must not be answered here, not
-                // even one about this session.
-                KeysFrom::SessionWindow => {
-                    let has_unseen = match dialogs::active(&self.app) {
-                        None | Some(ActiveDialog::ContextMenu | ActiveDialog::QueueClear) => {
-                            dialogs::overlay_open(ctx)
-                        }
-                        Some(_) => true,
-                    };
-                    if has_unseen {
-                        break;
                     }
                 }
             }
@@ -330,6 +312,22 @@ fn is_focus_move(event: &egui::Event) -> bool {
             ..
         }
     )
+}
+
+/// Forget the keys and the clicks of this frame of the window being drawn.
+pub(super) fn drop_typed_and_clicked(ctx: &egui::Context) {
+    ctx.input_mut(|input| {
+        drop(crate::keys::take_keyboard_input(input));
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::PointerButton { .. }
+                    | egui::Event::Touch { .. }
+                    | egui::Event::AccessKitActionRequest(_)
+            )
+        });
+    });
+    drop_pointer_buttons(ctx);
 }
 
 /// Make the clicks and drags of this frame, and a button that is still held, act on

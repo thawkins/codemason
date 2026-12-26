@@ -314,6 +314,8 @@ mod test_ribbon_overflow_gui;
 mod test_runtime_context;
 #[path = "test_sandboxes_dialog.rs"]
 mod test_sandboxes_dialog;
+#[path = "test_session_windows_dialogs.rs"]
+mod test_session_windows_dialogs;
 #[path = "test_session_windows_gui.rs"]
 mod test_session_windows_gui;
 #[path = "test_session_windows_keys.rs"]
