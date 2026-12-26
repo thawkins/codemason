@@ -1,7 +1,7 @@
 //! The schedule grammar of scheduled jobs.
 //!
-//! A job runs once at a given time or repeats. The schedule is described by a [`CronSchedule`], which captures one of
-//! three forms:
+//! A job runs once at a given time or repeats. The schedule is described by a
+//! [`CronSchedule`], which captures one of three forms:
 //!
 //! - `OneShot` - fire once at a specific timestamp.
 //! - `RepeatFrom` - repeating, with an explicit start timestamp.

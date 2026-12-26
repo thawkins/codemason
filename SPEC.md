@@ -3083,7 +3083,8 @@ global one. If the stored value cannot be read, or its entry is not in
 every tool dispatch in the turn read that one result, and the status bar
 shows it. Availability and the `Global (...)` label are read from the
 project's own configuration. `/backend <kind|id>` on such a session switches that session
-only (one below a sandboxed job cannot be switched, 19F.3) and leaves the global
+only (one below a sandboxed job, 19F.3, or of an app job, 19F.6, cannot be switched)
+and leaves the global
 backend as it is. It stores the id of the entry
 picked, so a later global switch does not move the session. The same settings are
 available as `/project describe`, `/project backend` and `/project model`,
@@ -8104,7 +8105,7 @@ The override covers the session of the run. The rest follows from these rules:
 The reply of a successful run is written to `<run id>.md` in `output_dir`, by default
 `log/automation/` in the job's folder. Then the outcome is stored, the dispatch
 targets are told and the history is pruned to `run_history_cap` runs per job, skipped
-ones included.
+ones included. A skipped run prunes it too, since the live run may go on for long.
 
 ### 19F.4 Notifications (FR-013)
 
@@ -8150,14 +8151,19 @@ refused then. `automation.enabled` does not apply to these jobs,
 `scheduler_tick_secs` does. A missed time starts one run at the next start.
 
 **Folder.** A run works in the job's `directory`, whatever folder its engine was
-launched in. A folder that does not exist, or an agent the folder does not have,
-ends the run as `error`; the job stays.
+launched in. A folder that does not exist ends the run as `error`; the job stays. An
+agent the folder does not have ends a scheduled run the same way, while a manual
+start is refused and records no run. A job added in a session's own worktree has that
+folder, so its runs end as `error` once the worktree is deleted.
 
 **Session.** All runs of a job use one session of kind `scheduled`, titled with the
 job id and listed with the person's sessions. A deleted or archived one is replaced
-at the next run. Before each run the session takes the backend of its project. With
-`reset_session` the history is deleted first, under the session's reservation, and
-`Event::SessionHistoryReset` empties an open view. Only agent runs reserve a session,
+at the next run. A research update has no session; its result is the `detail` of the
+run. When a run opens the session, after its claim, the session takes the backend its
+project has then, so `/backend` is refused in it. With `reset_session` the history is
+deleted first, under the session's reservation and in one transaction with the check
+that the engine still owns the run, and `Event::SessionHistoryReset` empties an open
+view. Only agent runs reserve a session,
 so a chat turn of the user in it does not hold a job back. A stateful job keeps its
 loop state and inbox in its folder. No reply file is written and no notification
 sent; the run's `output_ref` is its session.

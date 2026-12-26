@@ -13,7 +13,9 @@ The prompt argument must be enclosed in double quotes.
 
 ## How jobs run
 
-- A job runs in the project it was added in, whatever project is open.
+- A job runs in the project it was added in, whatever project is open. A job added
+  in a session with a worktree of its own is tied to that folder: once the worktree
+  is deleted, its runs end as `error`.
 - Jobs run while the app or `cdmn serve` is open. `cdmn serve` needs no window,
   and it runs the jobs of every project, not only of its own folder.
 - With several of them open, each due time still starts one run.
@@ -21,7 +23,10 @@ The prompt argument must be enclosed in double quotes.
   start.
 - Runs of a job share one session, listed in the Sessions pane with a clock. It
   restarts empty before each run, unless you add the job with `--keep-session`.
-  The run uses the backend of the project.
+  The run uses the backend of the project. `/backend` is refused in that session;
+  change the backend with `/project backend`.
+- A research update (`/research schedule`) has no session. Its result is in
+  `/cron log`.
 - A scheduled run is skipped while the previous one is still going, also when
   that run was interrupted and waits to be resumed. A one-shot then stays due and
   starts after it.
@@ -120,9 +125,9 @@ An unquoted prompt is rejected with
 
 `log` shows one row for each run: when it started, the job, what started it
 (`schedule` or `manual`), how it ended (`success`, `error`, `cancelled`,
-`skipped`, or `running`) and, for a failed or skipped run, the reason. The reply
-of a run is in the job's session. A job's newest 500 runs are kept
-(`automation.run_history_cap`).
+`skipped`, or `running`) and, for a failed or skipped run, the reason, or the result
+of a research update. The reply of any other run is in the job's session. A job's
+newest 500 runs are kept (`automation.run_history_cap`).
 
 ## Related
 

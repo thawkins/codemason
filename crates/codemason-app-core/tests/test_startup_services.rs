@@ -2,7 +2,6 @@
 //! `App::run_startup`), as the removed terminal UI's `run_tui` started them:
 //!
 //! - the spec manager is installed on the App and the session processor;
-//! - the cron scheduler is running;
 //! - the scheduled job engine runs, and starts nothing while the service is off;
 //! - the background code-index startup delivers its result to the App;
 //! - startup removes stale pasted-image temp files from `target/temp`.

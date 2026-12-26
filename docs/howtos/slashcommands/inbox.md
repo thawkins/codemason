@@ -10,6 +10,8 @@ folder, shared by all sessions of that project, so a nightly job can leave a not
 that a later session there can read, claim, and act on. `/inbox` shows the inbox
 of the open project.
 
+No command or tool creates a stateful job today.
+
 Entries move through statuses: pending entries can be claimed (picked up for
 work) or dismissed (dropped without action). `clear` empties the inbox.
 

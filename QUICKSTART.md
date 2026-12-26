@@ -2873,7 +2873,9 @@ state survive a restart.
 
 ### How It Works
 
-- A job runs in the project it was added in, whatever project is open.
+- A job runs in the project it was added in, whatever project is open. A job added
+  in a session with a worktree of its own is tied to that folder: once the worktree
+  is deleted, its runs end as `error`.
 - Jobs run while the app or `cdmn serve` is open, also with no window. Due jobs
   are looked for every `automation.scheduler_tick_secs` (default 30). With several
   processes open, each due time starts one run.
@@ -2883,9 +2885,14 @@ state survive a restart.
   default each run starts it empty. With `--keep-session`, or with the dialog's
   **Restart the session before each run** box unticked, each run continues it, and
   it grows. If you delete or archive the session, the next run opens a new one.
-  Renaming it is safe. Deleting it while a run is going stops that run.
-- The run uses the agents, the model and the backend of the job's project. A
-  missing folder or unknown agent ends the run as `error`, and the job stays.
+  Renaming it is safe. Deleting it while a run is going stops a run of this app, but
+  not one of `cdmn serve`.
+- A research update (`/research schedule`) has no session. Its result is in
+  `/cron log`.
+- The run uses the agents, the model and the backend of the job's project. To change
+  the backend, use `/project backend`: `/backend` is refused in a job's session. A
+  missing folder ends the run as `error`, and so does an unknown agent in a scheduled
+  run; **Run now** is refused for an unknown agent. The job stays.
 - A scheduled run is skipped while the previous one is still going, also when that
   run was interrupted and waits to be resumed. A one-shot then stays due and
   starts after it. **Run now** is refused meanwhile.
@@ -2893,8 +2900,8 @@ state survive a restart.
   pass, and resuming does not start it at once. A one-shot that has run, or whose
   time passed while it was paused, cannot be resumed: add it again with a new time.
 - `/cron log [name]` shows the 100 newest runs: start, job, what started it,
-  outcome and the reason of a failed or skipped one. The reply is in the job's
-  session.
+  outcome and the reason of a failed or skipped one, or the result of a research
+  update. The reply of any other run is in the job's session.
 - `cdmn session export-archive` includes a session's jobs; `cdmn session import`
   leaves them out.
 

@@ -219,13 +219,18 @@
 - **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
   made with `/cron`, the Cron dialog, the `cron_*` tools or `/research schedule`,
   and their sessions, scheduled research updates included, and `/cron log` no longer
-  shows their earlier runs. **They are not carried over: create them again.** Close
-  every running codemason (app, `cdmn serve`) before you start the new version. Log
-  and loop-state files stay on disk, and `log/cron-*.jsonl` is no longer written.
+  shows their earlier runs. Archived sessions of these jobs are deleted too. **This
+  cannot be undone, and nothing is carried over.** Before you upgrade, run
+  `/cron list` and `/cron detail <name>` in the old version and copy what you want to
+  keep; afterwards create the jobs again. Close every running codemason (app,
+  `cdmn serve`) before you start the new version. Log and loop-state files stay on
+  disk, and `log/cron-*.jsonl` is no longer written.
 - Jobs made in the app run on the same engine as automations. Each runs in the
   project it was added in, under the app and under `cdmn serve`, also with no window
   open. A due time starts one run however many of them are open, and a time missed
   while none was is made up for by one run. A job name is unique over all projects.
+  Its runs use the backend of the project, so `/backend` is refused in a job's
+  session: use `/project backend`.
 - A job whose run was interrupted and waits to be resumed now skips its next
   scheduled time. It used to start a new run.
 - To stop a job, pause it. A paused repeating job does not start when resumed, and a
@@ -257,8 +262,8 @@
   nothing, and are gone from the help, completion and the Create screen.
 - **Old automation runs are deleted.** At the first start of this version, the run
   history of automations and the sessions of those runs, archived ones included, are
-  removed and cannot be brought back. All other sessions stay, and so do the
-  automations in your config.
+  removed and cannot be brought back. Apart from the sessions of scheduled jobs
+  (above), all other sessions stay, and so do the automations in your config.
   - Close every older app and server before the first start. An older one that is
     still open can no longer record automation runs, and an older version that opens
     the database again creates the old table again. It also has its own schedule, so it
