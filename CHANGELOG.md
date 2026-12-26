@@ -351,6 +351,9 @@
   share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
   `codeindex_godnodes` and `codeindex_communities` answered from them. Run
   `/codeindex graph build` once to replace the old links.
+- Code index: saving a file keeps the graph's links into it from other files. They were
+  lost until the next full graph build. Adding or removing a file also updates the links
+  of the names it defines.
 - Research: `/research search` finds an edit that was made in the same instant in which
   the index was written.
 - Creating an initiative with an id that another project already uses says so and asks for

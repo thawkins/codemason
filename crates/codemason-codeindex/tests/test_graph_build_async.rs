@@ -8,6 +8,7 @@
 //!   is held by the caller.
 //! - The double-spawn guard refuses a second `spawn_graph_build` while one is
 //!   running.
+//! - An index update for one file leaves the graph a full build would give.
 //! - `graph_build_progress` returns to `(0, 0)` when idle.
 
 // These tests use the system temp dir on purpose: indexing honours the
@@ -15,6 +16,7 @@
 // target/temp would index nothing.
 
 use codemason_codeindex::CodeIndex;
+use codemason_codeindex::store::IndexStore;
 use codemason_codeindex::types::CodeIndexConfig;
 use std::fs;
 use std::sync::Arc;
@@ -284,4 +286,113 @@ fn test_graph_progress_counters_reset_after_direct_build() {
     idx.build_graph_for_language("rust").unwrap();
     assert!(!idx.graph_busy());
     assert_eq!(idx.graph_build_progress(), (0, 0));
+}
+
+/// Every edge of the graph as readable, order-independent text.
+fn edge_set(dir: &TempDir) -> Vec<String> {
+    let db = dir.path().join(".codemason/codeindex/index.db");
+    let store = IndexStore::open(&db).unwrap();
+    let files: std::collections::HashMap<i64, String> =
+        store.list_files_with_ids().unwrap().into_iter().collect();
+    let symbols = store.query_symbols(&Default::default()).unwrap();
+    let show = |id: i64| {
+        let s = symbols.iter().find(|s| s.id == id).unwrap();
+        format!("{}:{}:{}", files[&s.file_id], s.kind, s.name)
+    };
+    let mut edges: Vec<String> = store
+        .query_all_edges_typed()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            format!(
+                "{} -{}/{}-> {}",
+                show(e.source_sym),
+                e.kind,
+                e.confidence,
+                show(e.target_sym)
+            )
+        })
+        .collect();
+    edges.sort();
+    edges
+}
+
+/// Saving, adding or removing one file must leave the graph a full build would
+/// give, including the edges from files that did not change.
+#[test]
+fn test_file_updates_match_a_full_graph_build() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir_all(src.join("x")).unwrap();
+    let target = "pub struct Target;\npub trait Paint {}\npub fn target_fn() {}\n";
+    fs::write(src.join("x/a.rs"), target).unwrap();
+    fs::write(
+        src.join("b.rs"),
+        "use crate::x::a::target_fn;\n\
+         struct Own;\n\
+         impl Paint for Own {}\n\
+         fn caller_fn() {\n    let _t = Target {};\n    target_fn();\n}\n",
+    )
+    .unwrap();
+    let index = CodeIndex::open(&make_config(&dir)).unwrap();
+    index.full_reindex().unwrap();
+    let built = edge_set(&dir);
+    for link in [
+        "src/b.rs:function:caller_fn -calls/INFERRED-> src/x/a.rs:function:target_fn",
+        "src/b.rs:function:caller_fn -imports/INFERRED-> src/x/a.rs:function:target_fn",
+        "src/b.rs:function:caller_fn -references/INFERRED-> src/x/a.rs:struct:Target",
+        "src/b.rs:impl:Paint for Own -implements/INFERRED-> src/x/a.rs:trait:Paint",
+    ] {
+        assert!(built.iter().any(|e| e == link), "no {link} in {built:#?}");
+    }
+
+    let check = |step: &str| {
+        let updated = edge_set(&dir);
+        index.build_graph().unwrap();
+        assert_eq!(updated, edge_set(&dir), "after {step}");
+        updated
+    };
+
+    // An edit that keeps the definitions keeps every link into them.
+    fs::write(src.join("x/a.rs"), format!("// edited\n{target}")).unwrap();
+    index
+        .index_file(std::path::Path::new("src/x/a.rs"))
+        .unwrap();
+    assert_eq!(check("an edit"), built);
+
+    // A second definition, equally near, makes the name unclear.
+    fs::create_dir_all(src.join("y")).unwrap();
+    fs::write(src.join("y/c.rs"), "pub fn target_fn() {}\n").unwrap();
+    index
+        .index_file(std::path::Path::new("src/y/c.rs"))
+        .unwrap();
+    let unclear = check("a second definition");
+    assert!(
+        !unclear.iter().any(|e| e.contains("-calls/")),
+        "{unclear:?}"
+    );
+
+    // Removing it makes the name clear again.
+    fs::remove_file(src.join("y/c.rs")).unwrap();
+    index
+        .remove_file(std::path::Path::new("src/y/c.rs"))
+        .unwrap();
+    assert_eq!(check("a removal"), built);
+
+    // The same holds for a batch, which updates the graph once.
+    let paths: Vec<_> = ["src/y/c.rs", "src/z/d.rs"]
+        .map(std::path::Path::new)
+        .into();
+    for path in &paths {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "pub fn target_fn() {}\npub fn other_fn() {}\n").unwrap();
+    }
+    fs::write(src.join("x/a.rs"), format!("// again\n{target}")).unwrap();
+    let mut changed = paths.clone();
+    changed.push(std::path::Path::new("src/x/a.rs"));
+    index.index_files(&changed).unwrap();
+    assert_ne!(check("a batch"), built);
+    assert_eq!(index.remove_files(&paths), 2);
+    assert_eq!(check("a batch removal"), built);
 }

@@ -232,28 +232,66 @@ fn implemented_trait(sym: &Symbol) -> Option<String> {
     extract_trait_from_signature(sym.signature.as_deref()?)
 }
 
-/// Re-derive edges for a single file's symbols (incremental update).
+/// What a change to one or more files means for the graph.
+#[derive(Debug, Default)]
+pub struct EdgeChanges {
+    /// The files that were indexed. A removed file is not listed.
+    pub file_ids: HashSet<i64>,
+    /// The name of every symbol the changed files defined before or define now.
+    pub names: HashSet<String>,
+}
+
+/// Bring the edges up to date after files changed (incremental update).
 ///
-/// Only emits edges where the source symbol is in the given file.  This
-/// is used by `index_file` to update edges for a single file without
-/// rebuilding the entire graph (FR-008).
-pub fn derive_edges_for_file(store: &IndexStore, file_id: i64) -> Result<()> {
+/// What the changed names mean can be different anywhere in the repository, so
+/// the edges into their definitions are derived again for every file that uses
+/// them, along with the edges out of the changed files (FR-008). The result is
+/// what a full graph build gives.
+///
+/// This loads every symbol, so call it once for a batch of files.
+pub fn refresh_edges(store: &IndexStore, changes: &EdgeChanges) -> Result<()> {
+    let EdgeChanges { file_ids, names } = changes;
+    if file_ids.is_empty() && names.is_empty() {
+        return Ok(());
+    }
+
     // Load all symbols for name resolution (cross-file targets).
     let all_symbols = store.query_symbols(&crate::types::SymbolFilter::default())?;
     let files = store.list_files_with_entries()?;
     let nr = NameResolution::new(&all_symbols, files.iter().map(|(id, file)| (*id, file)));
 
-    let mut edges = derive_ref_edges(store.get_file_refs(file_id)?.iter(), &nr);
-    edges.extend(derive_import_edges(
-        store.get_file_imports(file_id)?.iter(),
-        &nr,
-    ));
-    let symbols = nr.file_symbols(file_id).iter().copied();
-    edges.extend(derive_impl_edges(symbols, &nr));
+    let mut refs = Vec::new();
+    let mut imports = Vec::new();
+    for &file_id in file_ids {
+        refs.extend(store.get_file_refs(file_id)?);
+        imports.extend(store.get_file_imports(file_id)?);
+    }
+    for name in names {
+        refs.extend(store.find_references(name)?);
+        imports.extend(store.find_imports(name)?);
+    }
+    let impls = all_symbols.iter().filter(|sym| {
+        file_ids.contains(&sym.file_id)
+            || names.contains(&sym.name)
+            || (sym.kind == SymbolKind::Impl
+                && implemented_trait(sym).is_some_and(|name| names.contains(&name)))
+    });
 
-    // Persist edges in a single transaction (avoids per-edge auto-commit).
+    let mut edges = derive_ref_edges(refs.iter(), &nr);
+    edges.extend(derive_import_edges(imports.iter(), &nr));
+    edges.extend(derive_impl_edges(impls, &nr));
+
+    let outdated: Vec<i64> = all_symbols
+        .iter()
+        .filter(|sym| names.contains(&sym.name))
+        .map(|sym| sym.id)
+        .collect();
+
+    // Persist in a single transaction (avoids per-edge auto-commit).
     store.begin_transaction()?;
-    let result = store.upsert_edges_batch(&edges);
+    let result = store
+        .delete_edges_into(&outdated)
+        .and_then(|()| store.upsert_edges_batch(&edges));
     if result.is_ok() {
         store.commit_transaction()?;
     } else {
@@ -263,9 +301,10 @@ pub fn derive_edges_for_file(store: &IndexStore, file_id: i64) -> Result<()> {
     result?;
 
     debug!(
-        "derive_edges_for_file: {} edges for file_id={}",
+        "refresh_edges: {} edges for {} files and {} names",
         edges.len(),
-        file_id
+        file_ids.len(),
+        names.len(),
     );
 
     Ok(())
