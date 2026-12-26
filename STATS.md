@@ -11,9 +11,9 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,205,006 (1,192,082 in `crates/` + 12,924 in root `src/`/`tests/`) |
+| Total Rust lines | 1,205,059 (1,192,135 in `crates/` + 12,924 in root `src/`/`tests/`) |
 | Total Rust files | 2,877 (2,845 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,690 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Tests defined | 21,691 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
 | Test files | 1,605 consolidated `tests/test_*.rs` files (1,591 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 125 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
 | Tests executed | 21,512 run and passed by `cargo nextest run --workspace` on 2026-12-26 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
