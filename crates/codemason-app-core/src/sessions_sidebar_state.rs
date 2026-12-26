@@ -47,6 +47,7 @@ use std::path::Path;
 use crate::geometry::Area;
 use crate::input::caret_edit_of;
 use crate::input_event::{Key, KeyInput, Modifiers};
+use codemason_agent::autofix::ForgeStatus;
 use codemason_agent::team::{MemberStatus, Task, TaskStore, TeamConfig, TeamStatus, TeamStore};
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{
@@ -151,6 +152,17 @@ pub struct SidebarState {
     /// doing with the request: the row card says so instead of going silent the
     /// moment the watcher stops.
     pub paused_requests: HashSet<RequestKey>,
+    /// Cached forge status of each watched request, from the watcher's last
+    /// poll; a request not polled yet is absent.
+    pub forge_statuses: HashMap<RequestKey, ForgeStatus>,
+    /// Whether the Auto-fix bindings ([`Self::watched_requests`],
+    /// [`Self::paused_requests`], [`Self::forge_statuses`]) could not be read,
+    /// so what they hold may be out of date.
+    pub autofix_unreadable: bool,
+    /// Cached target branch of each request whose branch is known.
+    pub request_bases: HashMap<RequestKey, String>,
+    /// Cached source session of each fork. The source may be gone.
+    pub session_forks: HashMap<String, String>,
     /// Cached user-defined sections, in display order (SESSIONMENU FR-11).
     pub sections: Vec<SidebarSection>,
     /// Cached section id of each session placed in a section.
@@ -308,6 +320,10 @@ impl Default for SidebarState {
             requests_unreadable: false,
             watched_requests: HashSet::new(),
             paused_requests: HashSet::new(),
+            forge_statuses: HashMap::new(),
+            autofix_unreadable: false,
+            request_bases: HashMap::new(),
+            session_forks: HashMap::new(),
             sections: Vec::new(),
             session_section: HashMap::new(),
             hidden: HashSet::new(),
@@ -642,6 +658,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Ok(bindings) => {
             let mut watched_requests = HashSet::new();
             let mut paused_requests = HashSet::new();
+            let mut forge_statuses = HashMap::new();
             for binding in bindings {
                 if !binding.state.enabled {
                     continue;
@@ -666,6 +683,10 @@ fn refresh_storage_if_dirty(app: &mut App) {
                     binding.request.number,
                 );
                 if watched {
+                    let status = binding.state.forge_status.as_deref();
+                    if let Some(status) = status.and_then(ForgeStatus::parse) {
+                        forge_statuses.insert(key.clone(), status);
+                    }
                     watched_requests.insert(key);
                 } else if paused {
                     paused_requests.insert(key);
@@ -673,8 +694,21 @@ fn refresh_storage_if_dirty(app: &mut App) {
             }
             app.sidebar.watched_requests = watched_requests;
             app.sidebar.paused_requests = paused_requests;
+            app.sidebar.forge_statuses = forge_statuses;
+            app.sidebar.autofix_unreadable = false;
         }
-        Err(e) => tracing::warn!(error = %e, "session sidebar: Auto-fix bindings not read"),
+        Err(e) => {
+            app.sidebar.autofix_unreadable = true;
+            tracing::warn!(error = %e, "session sidebar: Auto-fix bindings not read");
+        }
+    }
+    match app.storage.request_bases() {
+        Ok(bases) => app.sidebar.request_bases = bases,
+        Err(e) => tracing::warn!(error = %e, "session sidebar: target branches not read"),
+    }
+    match app.storage.session_forks() {
+        Ok(forks) => app.sidebar.session_forks = forks,
+        Err(e) => tracing::warn!(error = %e, "session sidebar: fork sources not read"),
     }
     let config = match codemason_agent::Config::load_for(&app.cwd_path) {
         Ok(config) => {
@@ -768,7 +802,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
 /// Section labels: each project's name, or `parent/name` (the parent being
 /// the directory that holds the project's worktree) when two projects share
 /// a name.
-fn project_labels(groups: &[ProjectSessions]) -> HashMap<String, String> {
+pub(crate) fn project_labels(groups: &[ProjectSessions]) -> HashMap<String, String> {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for g in groups {
         *counts.entry(g.project.name.as_str()).or_default() += 1;
@@ -793,7 +827,7 @@ fn project_labels(groups: &[ProjectSessions]) -> HashMap<String, String> {
 }
 
 /// Display title for a session: its stored title, or `untitled <id tail>`.
-fn display_title(id: &str, title: &str) -> String {
+pub(crate) fn display_title(id: &str, title: &str) -> String {
     if title.is_empty() {
         let tail: String = id
             .chars()
@@ -903,7 +937,6 @@ struct SectionData<'a> {
 fn sections(app: &App) -> Vec<SectionData<'_>> {
     let state = &app.sidebar;
     let labels = project_labels(&state.groups);
-    let launch = app.launch_root.clone();
     let all = || {
         state.groups.iter().flat_map(|g| {
             let label = labels.get(&g.project_id).cloned().unwrap_or_default();
@@ -947,6 +980,34 @@ fn sections(app: &App) -> Vec<SectionData<'_>> {
         });
     }
 
+    for group in ordered_projects(app) {
+        let label = labels.get(&group.project_id).cloned().unwrap_or_default();
+        let sessions = group
+            .sessions
+            .iter()
+            .filter(|s| !state.pinned.contains(&s.id) && placed(&s.id).is_none())
+            .map(|s| (s, label.clone()))
+            .collect();
+        out.push(SectionData {
+            key: group.project_id.clone(),
+            label,
+            sessions,
+            remote: group.project.remote.as_ref().map(|r| r.kind.clone()),
+            description: group.project.description.clone(),
+            // A project with no sessions is still listed, so a session
+            // can be started in it (spec `projects`).
+            show_empty: true,
+            spaced: true,
+        });
+    }
+    out
+}
+
+/// The listed projects in display order: the manual order when there is one,
+/// else the launch project first and the rest by most recent activity.
+pub(crate) fn ordered_projects(app: &App) -> Vec<&ProjectSessions> {
+    let state = &app.sidebar;
+    let launch = app.launch_root.clone();
     // A hidden project is not listed, unless codemason was launched in it.
     let mut ordered: Vec<&ProjectSessions> = state
         .groups
@@ -970,27 +1031,7 @@ fn sections(app: &App) -> Vec<SectionData<'_>> {
             None => (2, 0),
         });
     }
-    for group in ordered {
-        let label = labels.get(&group.project_id).cloned().unwrap_or_default();
-        let sessions = group
-            .sessions
-            .iter()
-            .filter(|s| !state.pinned.contains(&s.id) && placed(&s.id).is_none())
-            .map(|s| (s, label.clone()))
-            .collect();
-        out.push(SectionData {
-            key: group.project_id.clone(),
-            label,
-            sessions,
-            remote: group.project.remote.as_ref().map(|r| r.kind.clone()),
-            description: group.project.description.clone(),
-            // A project with no sessions is still listed, so a session
-            // can be started in it (spec `projects`).
-            show_empty: true,
-            spaced: true,
-        });
-    }
-    out
+    ordered
 }
 
 /// Whether session `s` of the project labelled `project` passes the
@@ -1040,22 +1081,151 @@ fn push_section(rows: &mut Vec<SidebarRow>, app: &App, section: &SectionData<'_>
                 requests: checkout.and_then(|c| c.pr_count),
                 cron: app.sidebar.cron.contains(&s.id),
             });
-            push_team_rows(rows, app, &s.id);
-            push_subagents(rows, app, &s.id, 1);
+            push_team_rows(rows, app, &s.id, AgentRows::Sidebar);
+            push_subagents(rows, app, &s.id, 1, AgentRows::Sidebar);
         }
+    }
+}
+
+/// Which rows below a session are wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentRows {
+    /// What the sidebar lists: shell tasks too, without the teammates of a
+    /// collapsed leader.
+    Sidebar,
+    /// Every agent and nothing else, the sub-agents of leaders and teammates
+    /// included ([`session_agents`]).
+    All,
+}
+
+/// How many finished agents [`session_agents`] keeps below one session.
+const MAX_FINISHED_AGENTS: usize = 3;
+
+/// Agent rows below session `id`, whatever is collapsed or filtered in the
+/// sidebar. Shell tasks are left out, and of the finished agents only the 3
+/// newest are kept, besides any that waits for the user.
+///
+/// # Arguments
+///
+/// * `app` - for the cached teams and the live tasks.
+/// * `id` - a top-level session.
+///
+/// # Returns
+///
+/// The rows in sidebar order: team leaders, each with its teammates, then
+/// sub-agents; a sub-agent of a leader or teammate follows it. A row whose
+/// finished parent was left out moves up to the parent's depth.
+#[must_use]
+pub fn session_agents(app: &App, id: &str) -> Vec<SidebarRow> {
+    let mut rows = Vec::new();
+    push_team_rows(&mut rows, app, id, AgentRows::All);
+    push_subagents(&mut rows, app, id, 1, AgentRows::All);
+
+    // The history is newest first; a leader finished before a restart is not
+    // in it and counts as the oldest.
+    let age = |row: &SidebarRow| {
+        let at = app
+            .agents_history
+            .iter()
+            .position(|done| Some(done.child_session_id.as_str()) == finished_session(row));
+        (!crate::agent_rows::awaits_user(app, row)).then(|| at.unwrap_or(usize::MAX))
+    };
+    let mut finished: Vec<(usize, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| finished_session(row).is_some())
+        .filter_map(|(index, row)| Some((age(row)?, index)))
+        .collect();
+    finished.sort_unstable();
+    let dropped: HashSet<usize> = finished
+        .into_iter()
+        .skip(MAX_FINISHED_AGENTS)
+        .map(|(_, index)| index)
+        .collect();
+
+    // Depths of the dropped rows that the current row is nested in.
+    let mut gone: Vec<usize> = Vec::new();
+    let mut kept = Vec::with_capacity(rows.len() - dropped.len());
+    for (index, mut row) in rows.into_iter().enumerate() {
+        let depth = agent_depth(&row);
+        gone.retain(|above| *above < depth);
+        let nested = gone.len();
+        if dropped.contains(&index) {
+            gone.push(depth);
+        }
+        if let SidebarRow::SubAgent { depth, .. } | SidebarRow::FinishedSubAgent { depth, .. } =
+            &mut row
+        {
+            *depth -= nested;
+        }
+        if !dropped.contains(&index) {
+            kept.push(row);
+        }
+    }
+    kept
+}
+
+/// The session of a finished agent's row; `None` for any other row.
+fn finished_session(row: &SidebarRow) -> Option<&str> {
+    match row {
+        SidebarRow::FinishedSubAgent { id, .. } => Some(id),
+        SidebarRow::TeamLeader {
+            session_id, state, ..
+        } => (*state == LeaderState::Done).then_some(session_id),
+        SidebarRow::SubAgent { .. }
+        | SidebarRow::Teammate { .. }
+        | SidebarRow::ShellTask { .. }
+        | SidebarRow::Session { .. }
+        | SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => None,
+    }
+}
+
+/// How deep an agent's row is nested below its top-level session: 1 for a
+/// leader, 2 for a teammate, a sub-agent's own depth, 0 for any other row.
+pub(crate) fn agent_depth(row: &SidebarRow) -> usize {
+    match row {
+        SidebarRow::TeamLeader { .. } => 1,
+        SidebarRow::Teammate { .. } => 2,
+        SidebarRow::SubAgent { depth, .. }
+        | SidebarRow::FinishedSubAgent { depth, .. }
+        | SidebarRow::ShellTask { depth, .. } => *depth,
+        SidebarRow::Session { .. }
+        | SidebarRow::NewSession
+        | SidebarRow::Spacer
+        | SidebarRow::Search
+        | SidebarRow::Header { .. } => 0,
     }
 }
 
 /// The row a running sub-agent is listed under: its parent session, or,
 /// when that parent is a sub-agent that has finished, the nearest ancestor
-/// that is still listed (a running sub-agent or a top-level session).
-fn listed_parent<'a>(app: &'a App, task: &'a codemason_agent::task::TaskEntry) -> &'a str {
+/// that is still listed (a running sub-agent or a top-level session). With
+/// [`AgentRows::All`] a leader or teammate has its sub-agents below it, so it
+/// is such an ancestor too, whether or not it has a running task.
+fn listed_parent<'a>(
+    app: &'a App,
+    task: &'a codemason_agent::task::TaskEntry,
+    which: AgentRows,
+) -> &'a str {
+    let in_team = |id: &str| {
+        app.sidebar.leaders.iter().any(|leader| {
+            leader.session_id == id
+                || leader
+                    .teammates
+                    .iter()
+                    .any(|mate| mate.session_id.as_deref() == Some(id))
+        })
+    };
     let mut parent = task.parent_session_id.as_str();
     for _ in 0..MAX_SUBAGENT_DEPTH {
         if app
             .active_tasks
             .iter()
             .any(|t| t.child_session_id == parent)
+            || (which == AgentRows::All && in_team(parent))
         {
             break;
         }
@@ -1072,7 +1242,13 @@ const MAX_SUBAGENT_DEPTH: usize = 8;
 
 /// Appends the running sub-agents spawned by session `parent`, each followed
 /// by its own sub-agents, in spawn order.
-fn push_subagents(rows: &mut Vec<SidebarRow>, app: &App, parent: &str, depth: usize) {
+fn push_subagents(
+    rows: &mut Vec<SidebarRow>,
+    app: &App,
+    parent: &str,
+    depth: usize,
+    which: AgentRows,
+) {
     if depth > MAX_SUBAGENT_DEPTH {
         return;
     }
@@ -1080,7 +1256,7 @@ fn push_subagents(rows: &mut Vec<SidebarRow>, app: &App, parent: &str, depth: us
     for task in app
         .active_tasks
         .iter()
-        .filter(|task| listed_parent(app, task) == parent)
+        .filter(|task| listed_parent(app, task, which) == parent)
         .filter(|task| !is_leader_session(app, &task.child_session_id))
     {
         rows.push(SidebarRow::SubAgent {
@@ -1091,7 +1267,7 @@ fn push_subagents(rows: &mut Vec<SidebarRow>, app: &App, parent: &str, depth: us
             depth,
             suspended: task.status == codemason_agent::task::TaskStatus::Suspended,
         });
-        push_subagents(rows, app, &task.child_session_id, depth + 1);
+        push_subagents(rows, app, &task.child_session_id, depth + 1, which);
     }
     // Finished sub-agents, newest first, greyed; a finished leader keeps
     // its own row instead.
@@ -1114,9 +1290,11 @@ fn push_subagents(rows: &mut Vec<SidebarRow>, app: &App, parent: &str, depth: us
             status: done.status.clone(),
             depth,
         });
-        push_subagents(rows, app, &done.child_session_id, depth + 1);
+        push_subagents(rows, app, &done.child_session_id, depth + 1, which);
     }
-    push_shell_tasks(rows, app, parent, depth);
+    if which == AgentRows::Sidebar {
+        push_shell_tasks(rows, app, parent, depth);
+    }
 }
 
 /// Appends the background shell tasks session `session` started.
@@ -1149,7 +1327,7 @@ fn is_leader_session(app: &App, session_id: &str) -> bool {
 
 /// Appends the team leaders spawned by session `parent`, each followed by
 /// its team's teammates unless it is collapsed.
-fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
+fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str, which: AgentRows) {
     for leader in app.sidebar.leaders.iter().filter(|l| l.parent_id == parent) {
         let task = app
             .active_tasks
@@ -1163,7 +1341,8 @@ fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
             (false, true) => LeaderState::Crashed,
             (false, false) => LeaderState::Done,
         };
-        let collapsed = app.sidebar.collapsed_leaders.contains(&leader.session_id);
+        let collapsed = which == AgentRows::Sidebar
+            && app.sidebar.collapsed_leaders.contains(&leader.session_id);
         rows.push(SidebarRow::TeamLeader {
             session_id: leader.session_id.clone(),
             team_name: leader.team_name.clone(),
@@ -1177,7 +1356,10 @@ fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
         }
         // Shell tasks the leader and its teammates started are listed under
         // them, at the teammates' indent and one deeper.
-        push_shell_tasks(rows, app, &leader.session_id, 2);
+        match which {
+            AgentRows::Sidebar => push_shell_tasks(rows, app, &leader.session_id, 2),
+            AgentRows::All => push_subagents(rows, app, &leader.session_id, 2, which),
+        }
         for mate in &leader.teammates {
             rows.push(SidebarRow::Teammate {
                 session_id: mate.session_id.clone(),
@@ -1190,7 +1372,10 @@ fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
                 task: mate.task.clone(),
             });
             if let Some(session) = &mate.session_id {
-                push_shell_tasks(rows, app, session, 3);
+                match which {
+                    AgentRows::Sidebar => push_shell_tasks(rows, app, session, 3),
+                    AgentRows::All => push_subagents(rows, app, session, 3, which),
+                }
             }
         }
     }

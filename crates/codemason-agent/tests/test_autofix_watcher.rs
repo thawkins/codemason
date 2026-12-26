@@ -5461,6 +5461,37 @@ async fn test_autofix_watcher_due_review_holds_ready_and_auto_merge() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_stores_the_final_ready_verdict() {
+    // The session map says `ready to merge` from the stored status, so it must
+    // be the verdict after the review hold, not the forge's part of it.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let watcher = github_watcher_with_reviewer(&storage, &server, Arc::clone(&enabled));
+    GithubPoll::default().mount(&server).await;
+    let stored = || {
+        let state = storage.session_autofix("s").expect("read").expect("bound");
+        ForgeStatus::parse(&state.forge_status.expect("a status is stored")).expect("parses")
+    };
+
+    watcher.tick().await;
+    assert_eq!(stored().merge_state.as_deref(), Some("CLEAN"));
+    assert!(!stored().ready, "a due review holds it back");
+
+    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    watcher.tick().await;
+    assert!(stored().ready, "nothing holds it back any more");
+}
+
+#[test]
+fn test_autofix_watcher_status_stored_before_the_verdict_is_not_ready() {
+    let old = r#"{"merge_state":"CLEAN","mergeable":true,"checks":null,"pipeline":null,"unresolved_threads":0}"#;
+    let status = ForgeStatus::parse(old).expect("an old status still parses");
+    assert_eq!(status.unresolved_threads, Some(0));
+    assert!(!status.ready);
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_due_review_that_cannot_start_does_not_hold_ready() {
     // spec `prreview` FR-033: the hold is raised only while an automatic review
     // can actually start. With reviews on and a reviewer wired but the

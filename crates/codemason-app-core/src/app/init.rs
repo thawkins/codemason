@@ -153,6 +153,7 @@ impl App {
             ),
             background: crate::app::SessionRegistry::default(),
             sidebar,
+            session_map: crate::session_map::SessionMapState::default(),
             request_counts: Arc::new(
                 codemason_agent::project::requests::PullRequestCounts::new(
                     Arc::clone(&storage),

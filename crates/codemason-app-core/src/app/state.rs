@@ -3892,6 +3892,8 @@ pub struct App {
     pub background: super::SessionRegistry,
     /// Left-hand session sidebar (spec MULTISESSION, M5).
     pub sidebar: crate::sessions_sidebar_state::SidebarState,
+    /// What the session map keeps between two snapshots.
+    pub session_map: crate::session_map::SessionMapState,
     /// Pull/merge request counts per session branch (spec `projects`).
     pub request_counts: Arc<codemason_agent::project::requests::PullRequestCounts>,
     /// Sessions whose worktrees were created on a background task and are

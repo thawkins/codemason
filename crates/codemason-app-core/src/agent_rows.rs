@@ -190,7 +190,7 @@ pub fn target_of(row: &SidebarRow) -> Option<AgentTarget> {
 }
 
 /// The open view of session `id`: the focused one or a background one.
-fn view_of<'a>(app: &'a App, id: &str) -> Option<&'a SessionView> {
+pub(crate) fn view_of<'a>(app: &'a App, id: &str) -> Option<&'a SessionView> {
     if app.session.session_id.as_deref() == Some(id) {
         return Some(&app.session);
     }
@@ -1543,15 +1543,39 @@ fn shell_tip(app: &App, task_id: &str) -> RowTip {
 ///
 /// `true` while a request of session `id` waits on the user.
 fn pending_for(app: &App, id: &str) -> bool {
-    let in_view = |view: &SessionView| {
-        view.permission_queue.iter().any(|r| r.session_id == id)
-            || view.questions.iter().any(|q| q.request.session_id == id)
-            // A plan awaiting review is answered in the transcript of the
-            // session that produced it, so that session is the one blocked on
-            // the user - focused or parked in the background.
-            || (view.plan_approval_pending.is_some() && view.session_id.as_deref() == Some(id))
-    };
-    in_view(&app.session) || app.background.iter().any(in_view)
+    pending_kind(app, id).is_some()
+}
+
+/// What a session waits on the user for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingKind {
+    /// A permission request.
+    Permission,
+    /// A question.
+    Question,
+    /// A plan awaiting review.
+    Plan,
+}
+
+/// What session `id` waits on the user for, read as [`pending_for`] describes;
+/// the first of [`PendingKind`]'s order when it waits for several.
+pub(crate) fn pending_kind(app: &App, id: &str) -> Option<PendingKind> {
+    let any =
+        |test: &dyn Fn(&SessionView) -> bool| test(&app.session) || app.background.iter().any(test);
+    if any(&|view| view.permission_queue.iter().any(|r| r.session_id == id)) {
+        Some(PendingKind::Permission)
+    } else if any(&|view| view.questions.iter().any(|q| q.request.session_id == id)) {
+        Some(PendingKind::Question)
+    } else if any(&|view| {
+        // A plan awaiting review is answered in the transcript of the
+        // session that produced it, so that session is the one blocked on
+        // the user - focused or parked in the background.
+        view.plan_approval_pending.is_some() && view.session_id.as_deref() == Some(id)
+    }) {
+        Some(PendingKind::Plan)
+    } else {
+        None
+    }
 }
 
 /// Whether the agent of `row` is waiting on the user right now: its session

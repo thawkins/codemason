@@ -417,6 +417,13 @@ pub struct ForgeStatus {
     /// Review threads left open by someone other than the token's user; `None`
     /// when the poll could not read them in full.
     pub unresolved_threads: Option<usize>,
+    /// The watcher's own verdict: the request can be merged now and no
+    /// automatic review holds it back ([`Snapshot::ready`], [`review_hold`]).
+    /// The other parts do not decide it (a review that asks for changes is in
+    /// none of them), so a reader takes it from here. `false` in a status
+    /// stored before this field existed.
+    #[serde(default)]
+    pub ready: bool,
 }
 
 /// The head commit's checks, counted by outcome.
@@ -1501,6 +1508,7 @@ async fn github_snapshot(
         checks: ci_complete.then_some(ci.tally),
         pipeline: None,
         unresolved_threads: None,
+        ready: false,
     };
     // Failures wait for the rest of CI (see `CI_SETTLE_MAX`); readiness above
     // still sees them, so a request with a failure is never ready meanwhile.
@@ -2063,6 +2071,7 @@ async fn gitlab_snapshot(
         pipeline: (pipeline_for_head && !pipeline_status.is_empty())
             .then(|| pipeline_status.to_string()),
         unresolved_threads: None,
+        ready: false,
     };
 
     // GitLab's own verdict, from the detailed merge status when the
@@ -3729,18 +3738,7 @@ impl AutofixWatcher {
             &snap.title,
             &snap.head_sha,
         ) {
-            Ok(true) => {
-                // The card's status is shown, not decided on, so a failed
-                // write costs one stale card line until the next poll.
-                match serde_json::to_string(&snap.status) {
-                    Ok(json) => {
-                        if let Err(e) = self.storage.record_autofix_forge_status(binding, &json) {
-                            tracing::warn!(error = %e, "autofix: could not record forge status");
-                        }
-                    }
-                    Err(e) => tracing::warn!(error = %e, "autofix: forge status unserialisable"),
-                }
-            }
+            Ok(true) => {}
             Ok(false) => {
                 // Rebound or turned off while this poll ran.
                 tracing::debug!(session_id, "autofix: binding changed; poll dropped");
@@ -3752,6 +3750,7 @@ impl AutofixWatcher {
             }
         }
         if snap.state != RequestState::Open {
+            self.record_forge_status(binding, &snap.status, false);
             let summary = format!("{request} {}; auto-fix stopped", snap.state.as_str());
             // Recorded before it is published so two processes polling one
             // database announce the merge once: the row insert is the gate.
@@ -3806,6 +3805,8 @@ impl AutofixWatcher {
         } else {
             None
         };
+        // Stored only now, so that a held request is never stored as ready.
+        self.record_forge_status(binding, &snap.status, snap.ready && hold.is_none());
         if let Some(reason) = &hold {
             problems.push(format!(
                 "{request} ({}): cannot report ready - {reason}",
@@ -3879,6 +3880,26 @@ impl AutofixWatcher {
             }
         }
         events
+    }
+
+    /// Stores what this poll read from the forge, with the watcher's final
+    /// verdict, for the Auto-fix panel's card and the session map.
+    ///
+    /// It is shown, not decided on, so a failed write is only logged: it costs
+    /// one stale card line until the next poll.
+    fn record_forge_status(&self, binding: &SessionRequest, status: &ForgeStatus, ready: bool) {
+        let status = ForgeStatus {
+            ready,
+            ..status.clone()
+        };
+        match serde_json::to_string(&status) {
+            Ok(json) => {
+                if let Err(e) = self.storage.record_autofix_forge_status(binding, &json) {
+                    tracing::warn!(error = %e, "autofix: could not record forge status");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "autofix: forge status unserialisable"),
+        }
     }
 
     /// Merges a ready request when its session has Auto-merge on.

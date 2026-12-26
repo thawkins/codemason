@@ -5891,16 +5891,14 @@ impl Storage {
             }
             // A session always carries a project id since schema 6; a row
             // whose project record is gone still lists, under its directory.
-            let project = match projects.iter().find(|p| p.id == row.project_id) {
-                Some(project) => project.clone(),
-                None => match self.get_project(&row.project_id)? {
-                    Some(project) => project,
-                    None => orphan_project(&row),
-                },
+            let known = match projects.iter().find(|p| p.id == row.project_id) {
+                Some(project) => Some(project.clone()),
+                None => self.get_project(&row.project_id)?,
             };
             groups.push(ProjectSessions {
                 project_id: row.project_id.clone(),
-                project,
+                orphan: known.is_none(),
+                project: known.unwrap_or_else(|| orphan_project(&row)),
                 sessions: vec![row],
             });
         }
@@ -5909,6 +5907,7 @@ impl Storage {
             if !groups.iter().any(|g| g.project_id == project.id) {
                 groups.push(ProjectSessions {
                     project_id: project.id.clone(),
+                    orphan: false,
                     project,
                     sessions: Vec::new(),
                 });
@@ -10510,6 +10509,9 @@ pub struct ProjectSessions {
     pub project_id: String,
     /// The project record.
     pub project: crate::project::ProjectRow,
+    /// Whether the project record is gone and [`Self::project`] stands in for
+    /// it, named after the directory of the session.
+    pub orphan: bool,
     /// The project's sessions, most recently updated first.
     pub sessions: Vec<SessionRow>,
 }

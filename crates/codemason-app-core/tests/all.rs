@@ -869,6 +869,8 @@ mod test_plugin_hosts;
 mod test_quit_confirmation;
 #[path = "test_sandboxes_command.rs"]
 mod test_sandboxes_command;
+#[path = "test_session_map.rs"]
+mod test_session_map;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
 #[path = "test_subagent_tooltip_model.rs"]

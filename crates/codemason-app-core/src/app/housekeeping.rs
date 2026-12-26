@@ -188,6 +188,9 @@ impl App {
             // Focus sessions whose branch worktrees finished being created.
             self.poll_pending_project_sessions();
 
+            // Note since when sessions work and wait, map open or not.
+            self.update_work_clock();
+
             // Refresh cached code-index stats on their throttled interval.
             self.refresh_code_index_stats();
 

@@ -1679,6 +1679,11 @@ impl App {
             // that sees every binding, so it is where that is noticed.
             self.forget_spent_autofix_summaries(bindings);
         }
+        // A poll stores what it read without an event of its own, so this is
+        // where the sidebar's cached copy learns that there is news.
+        if read.view.watcher.last_poll_at != self.autofix_panel.watcher.last_poll_at {
+            self.sidebar.dirty = true;
+        }
         self.autofix_panel = read.view;
     }
 
