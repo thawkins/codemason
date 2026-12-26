@@ -73,9 +73,9 @@ impl Shell {
                 self.raise_main_from_window(ctx);
             }
         }
-        // What was typed until the next frame is for the session that was selected
+        // What was typed or clicked until the next frame is for the session that was selected
         // before, and not for a question that nobody has seen.
-        self.drops_typed |= self.app.session.session_id != selected
+        self.drops_input |= self.app.session.session_id != selected
             || (!had_dialog && dialogs::is_in_front(ctx, &self.app));
         ctx.request_repaint_of(ViewportId::ROOT);
         true

@@ -11,17 +11,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_app_core::app::{
-    App, ConfiguredProvider, MessageOrigin, ProviderSource, QueuedInput, SessionView,
-    add_to_history_for_tests,
+    App, ConfiguredProvider, MessageOrigin, PERMISSION_ANSWER_DELAY, ProviderSource, QueuedInput,
+    SessionView, add_to_history_for_tests,
 };
+use codemason_app_core::workflow_editor::Edit;
+use codemason_config::permission::PermissionRequest;
+use codemason_gui::dialogs::permission::ALLOW_ONCE;
 use codemason_gui::dialogs::which_key::WHICH_KEY_TITLE;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WindowKey, viewport_id};
 use codemason_gui::panels::prompt::{PROMPT_LABEL, SLASH_LABEL};
-use codemason_gui::panels::queue::QUEUE_MENU_LABEL;
+use codemason_gui::panels::queue::{QUEUE_MENU_LABEL, delete_entry_label};
+use codemason_gui::panels::workflow_editor::STEPS_LABEL;
 use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
-use egui::{Event, ImeEvent, Key, Modifiers, ViewportCommand, ViewportId};
+use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
 use rig::{CTRL, Rig, change, draft, open_sessions, press, rig, select, selected, view};
 
@@ -527,6 +531,229 @@ fn a_key_in_the_frame_of_a_queued_command_does_not_answer_its_dialog() {
     events.push(press(Modifiers::NONE, Key::Enter));
     rig.steps(3);
     assert!(rig.app().row_action_confirm_open());
+}
+
+/// Where the control `label` of the main window is.
+fn place(rig: &Rig, label: &str) -> Pos2 {
+    rig.harness.get_by_label(label).rect().center()
+}
+
+/// The press or the release of the primary button.
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// Draws a frame of the main window with `events`.
+fn frame_with(rig: &mut Rig, events: &[Event]) {
+    rig.harness.input_mut().events.extend_from_slice(events);
+    rig.steps(1);
+}
+
+/// Clicks on `label` around the frame in which a queue selects `b` instead of `c`.
+/// `prepare` gives both sessions `wanted` requests or queued prompts, and the control.
+fn click_around_a_switch(prepare: impl Fn(&mut Rig, [&String; 2]), label: &str, wanted: usize) {
+    let mut wrong = Vec::new();
+    // What the button does in the frame before, in that of the switch and after it.
+    for (name, before, during, after) in [
+        ("a click", &[][..], &[true, false][..], &[][..]),
+        ("a release", &[true], &[false], &[]),
+        ("a press", &[], &[true], &[false]),
+        ("a held button", &[true], &[], &[false]),
+    ] {
+        let (mut rig, [a, b, c], _) = rig_with_window();
+        prepare(&mut rig, [&b, &c]);
+        let at = place(&rig, label);
+        let events = |steps: &[bool]| -> Vec<Event> {
+            steps.iter().map(|pressed| button(at, *pressed)).collect()
+        };
+        frame_with(&mut rig, &[Event::PointerMoved(at)]);
+        frame_with(&mut rig, &events(before));
+        rig.run_in_window(&a, &[&format!("/session switch {b}")]);
+        frame_with(&mut rig, &events(during));
+        assert_eq!(selected(&rig).as_ref(), Some(&b), "{name}");
+        assert_eq!(place(&rig, label), at, "{name}: it is in the same place");
+        frame_with(&mut rig, &events(after));
+        rig.steps(2);
+        let left = |rig: &Rig| {
+            [&b, &c].map(|id| {
+                view(rig, id, |view| {
+                    view.permission_queue.len() + view.input_queue.len()
+                })
+            })
+        };
+        let kept = left(&rig);
+        // Later clicks count.
+        frame_with(&mut rig, &events(&[true]));
+        frame_with(&mut rig, &events(&[false]));
+        rig.steps(2);
+        let clicked = left(&rig);
+        if kept != [wanted; 2] || clicked != [wanted - 1, wanted] {
+            wrong.push((name, kept, clicked));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Gives each of the sessions `ids` a permission request that can be answered, and
+/// selects the last one.
+fn ask_in(rig: &mut Rig, ids: [&String; 2]) {
+    rig.act(|app| {
+        for id in ids {
+            app.switch_to_session(id).expect("select");
+            let request = PermissionRequest {
+                id: format!("request of {id}"),
+                session_id: id.clone(),
+                permission: "bash".to_string(),
+                patterns: vec!["ls".to_string()],
+                metadata: serde_json::Value::Null,
+                tool_call_id: None,
+            };
+            app.session.permission_queue.push_back(request);
+            // As when it arrives: the delay of its answer starts.
+            app.note_permission_front();
+        }
+    });
+    rig.steps(5);
+    rig.app_mut()
+        .advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+    rig.steps(2);
+}
+
+/// The buttons of the question are in the same place for every session.
+#[test]
+fn a_click_in_the_frame_of_a_queued_switch_does_not_answer_the_next_session() {
+    click_around_a_switch(ask_in, ALLOW_ONCE, 1);
+}
+
+/// Assistive technology names the control and not the session.
+#[test]
+fn an_accessible_click_in_the_frame_of_a_queued_switch_does_not_answer_the_next_session() {
+    let (mut rig, [a, b, c], _) = rig_with_window();
+    ask_in(&mut rig, [&b, &c]);
+    rig.run_in_window(&a, &[&format!("/session switch {b}")]);
+    rig.harness.get_by_label(ALLOW_ONCE).click_accesskit();
+    rig.steps(3);
+    assert_eq!(selected(&rig).as_ref(), Some(&b));
+    let left = [&b, &c].map(|id| view(&rig, id, |view| view.permission_queue.len()));
+    assert_eq!(left, [1, 1]);
+    rig.harness.get_by_label(ALLOW_ONCE).click_accesskit();
+    rig.steps(3);
+    assert_eq!(view(&rig, &b, |view| view.permission_queue.len()), 0);
+}
+
+/// Text that is being selected with the pointer in one session.
+#[test]
+fn a_drag_ends_with_a_queued_switch() {
+    for is_released in [true, false] {
+        let (mut rig, [a, b, _], _) = rig_with_window();
+        let rect = rig.harness.get_by_label("message of c").rect();
+        let start = rect.left_center() + egui::vec2(2.0, 0.0);
+        let end = start + egui::vec2(40.0, 0.0);
+        frame_with(&mut rig, &[Event::PointerMoved(start)]);
+        frame_with(&mut rig, &[button(start, true)]);
+        frame_with(&mut rig, &[Event::PointerMoved(end)]);
+        let dragged = rig.harness.ctx.dragged_id();
+        assert!(dragged.is_some());
+
+        rig.run_in_window(&a, &[&format!("/session switch {b}")]);
+        let release = [button(end, false)];
+        frame_with(&mut rig, if is_released { &release } else { &[] });
+        assert_eq!(selected(&rig).as_ref(), Some(&b));
+        // No widget hears that it is dragged or let go.
+        let ctx = &rig.harness.ctx;
+        assert_eq!(ctx.dragged_id(), None, "released: {is_released}");
+        assert_ne!(ctx.drag_stopped_id(), dragged, "released: {is_released}");
+
+        // Nor does egui go on with the selection.
+        frame_with(&mut rig, &[Event::PointerMoved(Pos2::new(700.0, 300.0))]);
+        let cursor = rig.harness.output().platform_output.cursor_icon;
+        assert_eq!(cursor, egui::CursorIcon::Default, "released: {is_released}");
+    }
+}
+
+/// The same for a control that is no dialog.
+#[test]
+fn a_click_in_the_frame_of_a_queued_switch_deletes_nothing_of_the_next_session() {
+    let queue = |rig: &mut Rig, ids: [&String; 2]| {
+        change(rig, ids, |view, _| {
+            view.input_queue.push_back(queued("first"));
+            view.input_queue.push_back(queued("second"));
+            // The queue waits for the end of the turn.
+            view.is_processing = true;
+        });
+    };
+    click_around_a_switch(queue, &delete_entry_label(0), 2);
+}
+
+/// A new worktree takes some seconds, and its session selects itself.
+#[test]
+fn what_is_typed_in_the_frame_of_a_new_branch_session_does_not_go_into_it() {
+    let mut rig = rig();
+    let folder = rig.app().cwd_path.clone();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .current_dir(&folder)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let [c] = open_sessions(&mut rig, ["c"]);
+    rig.act(|app| {
+        support::allow_session_root(app, &folder);
+        app.worktree_root = Some(folder.join("trees"));
+    });
+    rig.command("/session new --branch topic");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut frames = 0;
+    while selected(&rig).as_ref() == Some(&c) {
+        assert!(std::time::Instant::now() < deadline, "{}", rig.app().status);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frame_with(&mut rig, &[Event::Text("x".to_string())]);
+        frames += 1;
+    }
+    rig.steps(3);
+    assert_eq!(rig.app().session.input, "");
+    // What comes later does.
+    rig.type_text("y");
+    assert_eq!(rig.app().session.input, "y");
+    assert_eq!(draft(&rig, &c), "x".repeat(frames - 1));
+}
+
+/// The workflow in a window of its own has nothing to do with the switch.
+#[test]
+fn a_queued_switch_leaves_the_waiting_keys_of_another_window_alone() {
+    let (mut rig, [a, b, _], _) = rig_with_window();
+    rig.open_flow();
+    rig.tear_off(PaneId::Workflow);
+    let id = viewport_id(PaneId::Workflow);
+    let description = |rig: &Rig| rig.document().workflow().description.clone();
+    let start = description(&rig);
+    rig.act(|app| {
+        let edit = Edit::SetDescription("changed".to_string());
+        assert!(app.change_workflow(|document| document.edit(&edit, None)));
+    });
+    rig.steps(3);
+    assert!(rig.windows.is_focused(id, STEPS_LABEL));
+    // The key waits for the frame after the text.
+    rig.windows.push(id, Event::Text("x".to_string()));
+    rig.windows.push(id, press(CTRL, Key::Z));
+    rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+    assert_eq!(description(&rig), "changed");
+    rig.run_in_window(&a, &[&format!("/session switch {b}")]);
+    rig.steps(3);
+    assert_eq!(selected(&rig), Some(b));
+    assert_eq!(description(&rig), start);
 }
 
 /// A word that is being composed stays out of both sessions.

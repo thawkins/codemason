@@ -64,6 +64,7 @@ impl Shell {
         // App actions run on this thread; their clipboard writes go to the
         // window's clipboard (`forward_copies`).
         clipboard::route_copies_to_window();
+        let selected = self.app.session.session_id.clone();
         self.drain_sources(ctx);
         self.apply_file_answers(ctx);
         self.housekeeping(ctx);
@@ -73,6 +74,9 @@ impl Shell {
         self.awaits_frame = true;
         // Those of the queues, which go on without a key in any window.
         self.run_queued_main_requests(ctx);
+        // Some select themselves, such as one whose worktree is ready. The input of
+        // this frame was meant for the session that was on the screen.
+        self.drops_input |= self.app.session.session_id != selected;
         self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {

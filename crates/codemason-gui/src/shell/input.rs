@@ -9,6 +9,7 @@ use codemason_app_core::input_event::Key;
 use super::Shell;
 use crate::dialogs::which_key::WHICH_KEY_DELAY;
 use crate::dialogs::{self, ActiveDialog};
+use crate::dock::PaneId;
 use crate::keys::Focus;
 use crate::palette::Palette;
 use crate::platform::clipboard;
@@ -36,6 +37,30 @@ impl Shell {
         self.waiting_for_tab.clear();
         self.prompt.drop_deferred();
         crate::panels::workflow_editor::drop_waiting_input(ctx);
+    }
+
+    /// Forget all input of this frame of the main window, and what earlier ones held
+    /// back, as it was meant for the session that was shown before. Call it before
+    /// anything reads the input.
+    pub(super) fn drop_frame_input(&mut self, ctx: &egui::Context) {
+        self.waiting_for_tab.clear();
+        self.prompt.drop_deferred();
+        // In a window of its own, the editor has a keyboard of its own.
+        if !self.windows.has_pane(PaneId::Workflow) {
+            crate::panels::workflow_editor::drop_waiting_input(ctx);
+        }
+        ctx.input_mut(|input| {
+            drop(crate::keys::take_keyboard_input(input));
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::PointerButton { .. }
+                        | egui::Event::Touch { .. }
+                        | egui::Event::AccessKitActionRequest(_)
+                )
+            });
+        });
+        drop_pointer_buttons(ctx);
     }
 
     /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,
@@ -305,4 +330,48 @@ fn is_focus_move(event: &egui::Event) -> bool {
             ..
         }
     )
+}
+
+/// Make the clicks and drags of this frame, and a button that is still held, act on
+/// nothing.
+///
+/// When a frame begins, egui looks up the widget under the pointer among those of
+/// the frame before, so removing the events is too late. But a widget only reports a
+/// click if the pointer has one. This gives egui a pointer in the same place that
+/// has pressed nothing and lets go now: a release without a press is no click, and
+/// whatever follows a held button ends with it. When the person lets go of the
+/// button later, that is no click either.
+fn drop_pointer_buttons(ctx: &egui::Context) {
+    let is_used = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    if !is_used {
+        return;
+    }
+    crate::dock_tabs::end_drag(ctx);
+    // The widget that egui has seen dragged or dropped hears nothing of it.
+    ctx.set_dragged_id(egui::Id::unique("codemason_dropped_drag"));
+    ctx.stop_dragging();
+    let options = ctx.options(|o| o.input_options);
+    ctx.input_mut(|input| {
+        let pos = input.pointer.interact_pos().unwrap_or_default();
+        let mut events = vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: input.modifiers,
+            },
+        ];
+        if !input.pointer.has_pointer() {
+            events.push(egui::Event::PointerGone);
+        }
+        let raw = egui::RawInput {
+            time: Some(input.time),
+            events,
+            ..egui::RawInput::default()
+        };
+        let pixels_per_point = input.pixels_per_point();
+        let fresh = egui::InputState::default().begin_pass(raw, false, pixels_per_point, options);
+        input.pointer = fresh.pointer;
+    });
 }

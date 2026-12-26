@@ -82,7 +82,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::dialogs;
 use crate::dock::{self, HiddenPanes, PaneId};
-use crate::keys::{KeyRouter, default_keymap, take_keyboard_input};
+use crate::keys::{KeyRouter, default_keymap};
 use crate::palette::Palette;
 use crate::panel_windows::{PanelWindows, WindowKey};
 use crate::panels::messages::MessagesView;
@@ -169,9 +169,10 @@ pub struct Shell {
     main_call_state: MainCall,
     /// Whether the main window does now what a queue has asked it for.
     runs_queued: bool,
-    /// Whether the next frame of the main window forgets what was typed in it
-    /// before: another session was selected meanwhile, or a question has come up.
-    drops_typed: bool,
+    /// Whether the next frame of the main window forgets the keys and the clicks
+    /// that come with it: another session was selected meanwhile, or a question has
+    /// come up.
+    drops_input: bool,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
     /// Puts the floating pane window that is being dragged back where it was.
@@ -273,7 +274,7 @@ impl Shell {
             awaits_frame: false,
             main_call_state: MainCall::None,
             runs_queued: false,
-            drops_typed: false,
+            drops_input: false,
             blocked_windows: false,
             window_drag: None,
             close_keys: Vec::new(),
@@ -793,9 +794,8 @@ impl Shell {
         self.awaits_frame = false;
         self.main_call_state = MainCall::None;
         // Before anything reads it.
-        if std::mem::take(&mut self.drops_typed) {
-            self.drop_waiting_input(ui.ctx());
-            ui.input_mut(|input| drop(take_keyboard_input(input)));
+        if std::mem::take(&mut self.drops_input) {
+            self.drop_frame_input(ui.ctx());
         }
         self.follow_panel_windows(ui.ctx());
         // Before anything puts input of an earlier frame back. Keys act only
