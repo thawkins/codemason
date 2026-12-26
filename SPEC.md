@@ -3627,8 +3627,8 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   so does the selection of another session.
 - **The title** is `codemason - <session name>`, with `(answer needed)` while a permission
   request, a question, a plan, a rollback offer, a force-cleanup or the list of a research
-  waits in that session. It changes also while the main window is not drawn, and while
-  no window is (`Shell::logic`), as the task bar shows it.
+  waits in that session. It changes also while the window is minimized, or the main one is
+  (`Shell::logic`).
 
 - **The session of a window** (`app/session_windows.rs`). `App::open_session_window` and
   `close_session_window` keep the list of sessions that have one. `App::enter_session`

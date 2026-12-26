@@ -114,8 +114,8 @@ impl Shell {
             FileIntent::OpenProject | FileIntent::NewProjectDir => {
                 // A folder the launch directory or a configured root already permits
                 // needs no trust: run it at once. Only a folder outside every
-                // permitted root is asked about, so trusting it adds a root that is
-                // not already covered.
+                // permitted root is asked about, so trusting it adds a root that was
+                // not covered when the folder was first looked at.
                 if *is_outside || !self.app.session_path_permitted(folder) {
                     answer.is_outside = true;
                     return self.ask_to_trust(ctx, answer);
