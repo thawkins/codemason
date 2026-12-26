@@ -23,8 +23,8 @@ pub use project::{
 };
 pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{
-    AutofixBinding, AutofixClaim, AutofixState, AutofixWakeup, BackgroundTaskRow, CancelOutcome,
-    ClaimOutcome, ConversationStats, CronEventRow, CycleError, DecideOutcome, DedupScope,
+    AppJobClaim, AutofixBinding, AutofixClaim, AutofixState, AutofixWakeup, BackgroundTaskRow,
+    CancelOutcome, ClaimOutcome, ConversationStats, CycleError, DecideOutcome, DedupScope,
     DiffStats, DriftCheckCounts, DriftCheckRow, Heartbeat, InitiativeMilestone, InitiativeRow,
     KgEntityRow, KgRelationshipRow, MemoryRow, MemoryScope, MessageSearchResult, NOTICE_KIND,
     NewDriftCheck, NewWorkflowRun, PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode,
@@ -36,9 +36,9 @@ pub use storage::{
     detect_cycle, encrypt_key,
 };
 
-// The run record types of scheduled jobs, re-exported so callers of the run
+// The job and run record types of scheduled jobs, re-exported so callers of the
 // storage methods need not depend on `codemason-types` directly.
-pub use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
+pub use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 // Re-export sanitize module from codemason_types
 pub use codemason_types::sanitize;

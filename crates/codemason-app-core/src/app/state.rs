@@ -1525,12 +1525,12 @@ pub enum RowAction {
         project_id: String,
         /// Its name, for the questions.
         name: String,
-        /// How many sessions the sidebar lists for it.
-        active: usize,
-        /// How many more go with it: archived ones and runs of scheduled jobs.
-        inactive: usize,
+        /// All that goes with it, as the dialog lists it.
+        contents: Arc<super::ProjectContents>,
         /// Whether this is the second question, about the active sessions.
         asks_sessions: bool,
+        /// How many questions came before this one; it tells them apart.
+        round: u64,
     },
     /// Remove every message of a session and leave the session itself in
     /// place, unused (the sidebar's `Reset`).
@@ -1636,11 +1636,12 @@ impl RowAction {
                 format!(" Delete {} sessions? ", session_ids.len())
             }
             Self::DeleteProject {
-                active,
+                contents,
                 asks_sessions: true,
                 ..
             } => {
-                let sessions = if *active == 1 { "session" } else { "sessions" };
+                let active = contents.active.len();
+                let sessions = if active == 1 { "session" } else { "sessions" };
                 format!(" Delete its {active} active {sessions} too? ")
             }
             Self::DeleteProject { .. } => " Delete project? ".to_string(),
@@ -1677,6 +1678,20 @@ impl RowAction {
         }
     }
 
+    /// What goes with a project, for the dialog to list; `None` for every
+    /// other action.
+    #[must_use]
+    pub fn project_contents(&self) -> Option<&super::ProjectContents> {
+        match self {
+            Self::DeleteProject { contents, .. } => Some(contents),
+            Self::DeleteSession { .. }
+            | Self::DeleteSessions { .. }
+            | Self::ResetSession { .. }
+            | Self::Agent { .. }
+            | Self::RemoveAutofix { .. } => None,
+        }
+    }
+
     /// The one-line body naming the target the action applies to (spec
     /// `agentui` T-009: the dialog names the target as well as the action).
     #[must_use]
@@ -1710,23 +1725,36 @@ impl RowAction {
             ),
             Self::DeleteProject {
                 name,
+                contents,
                 asks_sessions: true,
                 ..
-            } => format!(
-                "{} and all its sessions are deleted; cannot be undone. Its folder is kept",
-                short_suffix(name, 40)
-            ),
-            Self::DeleteProject { name, inactive, .. } => {
+            } => {
                 let name = short_suffix(name, 40);
-                let with = match inactive {
-                    0 => String::new(),
-                    1 => {
-                        " with 1 archived or background session, which cannot be undone".to_string()
-                    }
-                    n => {
-                        format!(" with {n} archived or background sessions, which cannot be undone")
-                    }
+                let all = match contents.jobs.len() {
+                    0 => format!("{name} and all its sessions"),
+                    1 => format!("{name}, all its sessions and its 1 scheduled run"),
+                    n => format!("{name}, all its sessions and its {n} scheduled runs"),
                 };
+                format!("{all} are deleted; cannot be undone. Its folder is kept")
+            }
+            Self::DeleteProject { name, contents, .. } => {
+                let mut with = Vec::new();
+                match contents.sessions().count() {
+                    0 => {}
+                    1 => with.push("its 1 session".to_string()),
+                    n => with.push(format!("its {n} sessions")),
+                }
+                match contents.jobs.len() {
+                    0 => {}
+                    1 => with.push("its 1 scheduled run".to_string()),
+                    n => with.push(format!("its {n} scheduled runs")),
+                }
+                let with = if with.is_empty() {
+                    String::new()
+                } else {
+                    format!(" with {}, which cannot be undone", with.join(" and "))
+                };
+                let name = short_suffix(name, 40);
                 format!("{name} is removed from the list{with}. Its folder is kept")
             }
             Self::ResetSession {
@@ -4513,8 +4541,6 @@ pub struct App {
     /// Fallback one-shot reindex thread, when the code-index watcher could
     /// not start; detached on quit.
     pub(crate) code_index_fallback_thread: Option<std::thread::JoinHandle<()>>,
-    /// The cron scheduler started at launch; stopped on quit.
-    pub cron_scheduler: Option<super::cron::CronSchedulerHandle>,
     /// The receiving end of the processor's MCP notification queue, taken at
     /// startup and drained on the housekeeping tick (piegap FR-003).
     pub mcp_notification_rx:

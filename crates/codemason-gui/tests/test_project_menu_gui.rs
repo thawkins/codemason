@@ -280,6 +280,33 @@ async fn test_project_menu_delete_empty_project_asks_once_and_keeps_the_folder()
 }
 
 #[tokio::test]
+async fn test_project_menu_delete_project_names_its_scheduled_runs() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let other = second_project(&mut app, "delete_jobs");
+    // The fixture folder lies inside this repository, so its session, and not
+    // its folder, says whose jobs they are.
+    session_in(&app, "archived-one", &other);
+    app.storage
+        .archive_session("archived-one")
+        .expect("archive");
+    for id in ["nightly", "weekly"] {
+        app.cron_add(id, "general", "every 1d", "Run the tests", true)
+            .expect("add");
+        let bound = app.storage.set_app_job_session(id, "archived-one");
+        assert!(bound.expect("bind"));
+    }
+    open_project_menu(&mut app, &other).await;
+
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+
+    assert_eq!(
+        question(&app).1,
+        "delete_jobs is removed from the list with its 1 session and its 2 scheduled runs, \
+         which cannot be undone. Its folder is kept"
+    );
+}
+
+#[tokio::test]
 async fn test_project_menu_delete_project_cancelled_at_first_question() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let other = second_project(&mut app, "delete_cancelled");

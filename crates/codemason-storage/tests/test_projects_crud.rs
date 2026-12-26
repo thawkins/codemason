@@ -310,6 +310,12 @@ fn test_projects_crud_session_roots_cover_archived_and_hidden_runs() {
     let mut roots = storage.project_session_roots(&project.id).expect("roots");
     roots.sort();
     assert_eq!(roots, ["job", "old", "open"]);
+    let has_others = |ids: &[String]| {
+        let found = storage.has_workflow_sessions_besides(&project.id, ids);
+        found.expect("query")
+    };
+    assert!(has_others(&roots));
+    assert!(!has_others(&["flow".to_string()]));
 
     for id in &roots {
         storage.delete_session(id).expect("delete");

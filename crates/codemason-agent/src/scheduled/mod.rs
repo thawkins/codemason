@@ -1,11 +1,11 @@
-//! Scheduled jobs: starts the jobs of the user config, watches their agents and
-//! records how every run ended.
+//! Scheduled jobs: starts the jobs of the user config and those created in the
+//! app, watches their agents and records how every run ended.
 //!
 //! The engine's loop looks for due jobs at every tick. When a job is due is
 //! stored in the database, where several engines can share it: each due time is
 //! claimed there, so one engine starts it, and it survives a restart.
-//! A repeating job without a folder of its own has a timer, and so a run, for
-//! each folder an engine was launched in.
+//! A repeating config job without a folder of its own has a timer, and so a run,
+//! for each folder an engine was launched in.
 //!
 //! Engines may work with different configs, since a server keeps the one it was
 //! started with. An engine therefore writes a timer only when the job's schedule
@@ -17,6 +17,13 @@
 //! engine that has it off leaves a due time to the others for a while before it
 //! moves the timer on, and never uses up the only time of a one-shot.
 //!
+//! A job created in the app is stored in the database, with its folder, its due
+//! time and its switch, so none of this applies to it: every engine sees the
+//! same job, and any of them may start it.
+//!
+//! A job of the app can also be work that is no agent turn, which a
+//! [`JobHandler`] of its process runs (see [`handler`]).
+//!
 //! A run is recorded in the database before its agent starts and is owned by
 //! the engine that recorded it. While the agent works the engine reports that
 //! it is alive; an engine that stopped doing so loses the run to the next one
@@ -25,7 +32,10 @@
 //! Depends on [`SessionProcessor`] for config, storage and the
 //! [`AgentManager`](crate::task::AgentManager) that runs the agents.
 
+pub mod app_job;
+mod app_run;
 pub mod backend;
+pub mod handler;
 pub mod job;
 pub mod notify;
 mod run;
@@ -37,20 +47,27 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use codemason_config::{AutomationConfig, AutomationDefinition};
-use codemason_storage::{ClaimOutcome, RunOwner, Storage, TimerClaim};
+use codemason_config::{AutomationConfig, AutomationDefinition, ExecutionBackendKind};
+use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, Storage, TimerClaim};
 use codemason_types::cron::{ParsedSchedule, parse_schedule};
-use codemason_types::{JobSource, RunTrigger, ScheduledRun};
+use codemason_types::sanitize::redact_secrets;
+use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
+use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 
-pub use job::{ConfigSource, Job, service_config};
+pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
+pub use job::{ConfigSource, Job, JobKind, service_config};
 
 /// A due time passes without a run once an engine that has the job switched off
 /// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
 const PAUSED_TICKS: u32 = 3;
+
+/// How long a tick waits for the list of app jobs. When the database is busy
+/// for longer, they are left to the next tick.
+const APP_JOBS_WAIT: Duration = Duration::from_secs(1);
 
 /// See [`PAUSED_TICKS`].
 const PAUSED_GRACE: Duration = Duration::from_secs(60);
@@ -87,12 +104,16 @@ pub enum StartError {
     /// The service is off in the config.
     #[error("scheduled jobs are switched off")]
     Disabled,
-    /// No enabled job has this id.
+    /// No enabled config job, or no job of the app, has this id.
     #[error("no enabled job `{0}`")]
     UnknownJob(String),
-    /// A scheduled or manual run of this job is live in the same folder.
+    /// A scheduled or manual run of this job is live: of a config job in the
+    /// same folder, of a job of the app in any.
     #[error("`{0}` is already running")]
     AlreadyRunning(String),
+    /// What the job needs is not to be had now, for this reason.
+    #[error("{0}")]
+    Refused(String),
     /// The run could not be recorded.
     #[error(transparent)]
     Storage(#[from] anyhow::Error),
@@ -181,7 +202,12 @@ pub struct JobEngine {
     paused: Mutex<HashMap<TimerKey, PausedDue>>,
     /// The warnings already logged, so that a tick does not repeat them.
     warned: Mutex<HashSet<String>>,
+    /// The handlers, by the agent name of the jobs they run.
+    handlers: Mutex<HashMap<String, Arc<dyn JobHandler>>>,
 }
+
+/// What [`JobHandler::prepare`] gave for a run: its work, or why it cannot run.
+type Prepared = Result<HandlerRun, String>;
 
 /// A recorded run and what it needs to go on.
 struct StartedRun {
@@ -192,21 +218,45 @@ struct StartedRun {
 }
 
 impl StartedRun {
-    /// Prepares a run of `job`, which is still to be recorded.
-    fn new(config: AutomationConfig, job: Job, trigger: RunTrigger, payload: &str) -> Self {
-        let run = ScheduledRun::start(
-            uuid::Uuid::new_v4().to_string(),
-            job.source,
-            job.id.clone(),
-            job.directory.display().to_string(),
-            trigger,
-            job.backend.clone(),
-        );
+    /// Prepares a run of the config job `def`, which is still to be recorded.
+    /// It works in `folder` if the job has no folder of its own.
+    fn of_config_job(
+        config: &AutomationConfig,
+        def: &AutomationDefinition,
+        folder: &Path,
+        trigger: RunTrigger,
+        payload: &str,
+    ) -> Self {
+        let job = Job::from_config(def, folder);
         Self {
+            config: config.clone(),
             prompt: job::render_prompt(&job.prompt, payload),
-            config,
+            run: new_run(&job, trigger, def.backend_label().to_string()),
             job,
-            run,
+        }
+    }
+
+    /// Prepares a run of a job of the app that a handler does. Such a run has
+    /// no session and works on this computer.
+    fn of_handled_job(config: AutomationConfig, job: &AppJob, trigger: RunTrigger) -> Self {
+        let backend = ExecutionBackendKind::Local.as_str().to_string();
+        Self::of_app_job(config, job, backend, trigger)
+    }
+
+    /// Prepares a run of a job of the app, to be recorded with the label
+    /// `backend`.
+    fn of_app_job(
+        config: AutomationConfig,
+        job: &AppJob,
+        backend: String,
+        trigger: RunTrigger,
+    ) -> Self {
+        let job = Job::from_app(job);
+        Self {
+            config,
+            prompt: job.prompt.clone(),
+            run: new_run(&job, trigger, backend),
+            job,
         }
     }
 }
@@ -240,7 +290,15 @@ impl JobEngine {
             schedules: Mutex::default(),
             paused: Mutex::default(),
             warned: Mutex::default(),
+            handlers: Mutex::default(),
         })
+    }
+
+    /// Lets `handler` run the jobs of the app that have its agent name. Call it
+    /// before [`Self::start`].
+    pub fn register(&self, handler: Arc<dyn JobHandler>) {
+        let agent = handler.agent().to_string();
+        self.handlers.lock().insert(agent, handler);
     }
 
     /// Starts the loop that runs due jobs: it ticks at once and then every
@@ -264,11 +322,18 @@ impl JobEngine {
     }
 
     /// Ends the runs of engines that are gone, then starts the jobs due at
-    /// `now`. Does nothing while the config has no jobs. What fails is logged
-    /// and tried again at the next tick.
+    /// `now`. Does nothing while there are no jobs. What fails is logged and
+    /// tried again at the next tick.
     #[doc(hidden)]
     pub async fn tick(self: &Arc<Self>, now: DateTime<Utc>) {
         self.tick_until(now, || false).await;
+    }
+
+    /// This engine as the owner of its runs at this moment, for a caller that
+    /// asks the storage which runs are alive.
+    #[must_use]
+    pub fn run_owner(&self) -> RunOwner<'_> {
+        run_owner(&self.token, self.timing.stale)
     }
 
     /// Every configured job, with the timer and live state of this process's
@@ -315,7 +380,7 @@ impl JobEngine {
                             })
                             .map(|timer| timer.next_due);
                         let running = !repeated
-                            && s.has_live_scheduled_run(job.source, &job.id, &directory, owner)?;
+                            && s.has_live_scheduled_run(job.source(), &job.id, &directory, owner)?;
                         Ok(JobStatus {
                             switched_on: service_on && definition.enabled,
                             definition,
@@ -356,7 +421,7 @@ impl JobEngine {
         folder: &Path,
     ) -> Result<ScheduledRun, StartError> {
         let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
-        Ok(self.run_in_background(started))
+        Ok(self.run_in_background(started, None))
     }
 
     /// Starts job `id` for a webhook request, whose body `payload` is put into
@@ -375,7 +440,7 @@ impl JobEngine {
         let started = self
             .start_run(id, folder, RunTrigger::Webhook, payload)
             .await?;
-        Ok(self.run_in_background(started))
+        Ok(self.run_in_background(started, None))
     }
 
     /// Starts job `id` by hand, as [`Self::run_manual`], and waits for its end.
@@ -396,13 +461,61 @@ impl JobEngine {
         // A task of its own: a caller that stops waiting must not take the
         // watch, and with it the backend setting, away from a busy agent.
         let patience = Some(self.timing.stale);
-        let finished = tokio::spawn(run::execute(Arc::clone(self), started, patience))
+        let finished = tokio::spawn(run::execute(Arc::clone(self), started, None, patience))
             .await
             .context("the run was dropped")??;
         Ok(finished)
     }
 
-    /// The `limit` newest runs of job `id`, newest first.
+    /// Starts job `id` of the app by hand, also when it is paused, and returns
+    /// its run, which goes on in the background. Its schedule stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// See [`StartError`]; never [`StartError::Disabled`]. A job whose folder
+    /// does not have its agent is refused; no run is recorded.
+    pub async fn run_app_job(self: &Arc<Self>, id: &str) -> Result<ScheduledRun, StartError> {
+        let job_id = id.to_string();
+        let job = self
+            .processor
+            .storage_op(move |s| s.app_job(&job_id))
+            .await?
+            .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
+        let handler = self.handler_for(&job.agent);
+        if handler.is_none() && job.agent == RESEARCH_AGENT {
+            return Err(StartError::Refused(format!(
+                "`{id}` is a research update, which this process cannot run"
+            )));
+        }
+        let Some(handler) = handler else {
+            let (processor, agent) = (Arc::clone(&self.processor), job.agent.clone());
+            let folder = PathBuf::from(&job.directory);
+            let known =
+                tokio::task::spawn_blocking(move || run::has_agent(&processor, &agent, &folder))
+                    .await
+                    .context("could not look for the agent")?;
+            if !known {
+                return Err(StartError::Refused(format!(
+                    "No agent named `{}` is available in this project.",
+                    job.agent
+                )));
+            }
+            let backend = app_run::backend_label(&self.processor, &job).await?;
+            let started = StartedRun::of_app_job(self.config(), &job, backend, RunTrigger::Manual);
+            let started = self.record_start(started).await?;
+            return Ok(self.run_in_background(started, None));
+        };
+        let started = StartedRun::of_handled_job(self.config(), &job, RunTrigger::Manual);
+        // Before the record, so that a refusal leaves none. A refused record
+        // drops the work, which releases what it holds.
+        let work = handler
+            .prepare(&started.job)
+            .map_err(|reason| StartError::Refused(redact_secrets(&reason)))?;
+        let started = self.record_start(started).await?;
+        Ok(self.run_in_background(started, Some(Ok(work))))
+    }
+
+    /// The `limit` newest runs of the config job `id`, newest first.
     ///
     /// # Errors
     ///
@@ -426,7 +539,7 @@ impl JobEngine {
             .await
     }
 
-    /// Records a run of job `id`, unless it may not start now.
+    /// Records a run of the config job `id`, unless it may not start now.
     async fn start_run(
         &self,
         id: &str,
@@ -438,10 +551,14 @@ impl JobEngine {
         if !config.is_enabled() {
             return Err(StartError::Disabled);
         }
-        let job = enabled_definition(&config, id)
-            .map(|def| Job::from_config(def, folder))
+        let def = enabled_definition(&config, id)
             .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
-        let started = StartedRun::new(config, job, trigger, payload);
+        let started = StartedRun::of_config_job(&config, def, folder, trigger, payload);
+        self.record_start(started).await
+    }
+
+    /// Records the run `started`, unless another one holds it back.
+    async fn record_start(&self, started: StartedRun) -> Result<StartedRun, StartError> {
         let run = started.run.clone();
         let recorded = self
             .record(move |s, owner| s.start_scheduled_run(&run, owner))
@@ -476,9 +593,10 @@ impl JobEngine {
         stopped: impl Fn() -> bool + Send + Sync,
     ) {
         let config = self.config();
+        let app_jobs = self.app_jobs().await;
         // The loop also runs in an app whose user has no jobs, where it only
-        // waits for the config to change.
-        if config.automations.is_empty() {
+        // waits for the first one.
+        if config.automations.is_empty() && app_jobs.is_empty() {
             return;
         }
         let (token, stale) = (self.token.clone(), self.timing.stale);
@@ -521,6 +639,103 @@ impl JobEngine {
                 tracing::warn!(job = %def.id, error = %e, "scheduled job: retrying at the next tick");
             }
         }
+        for job in app_jobs.iter().filter(|job| job.next_due <= now) {
+            if stopped() {
+                return;
+            }
+            if let Err(e) = self.tick_app_job(&config, job, now, &stopped).await {
+                tracing::warn!(job = %job.id, error = %e, "scheduled job: retrying at the next tick");
+            }
+        }
+    }
+
+    /// Every job of the app; none, logged, when the database does not answer.
+    async fn app_jobs(&self) -> Vec<AppJob> {
+        let listing = self.processor.storage_op(Storage::list_app_jobs);
+        let listed = tokio::time::timeout(APP_JOBS_WAIT, listing).await;
+        listed
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the database is busy")))
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "scheduled jobs: could not read those of the app");
+                Vec::new()
+            })
+    }
+
+    /// Starts the app job `job`, which is due at `now`, unless `stopped` is true
+    /// by then. If it is paused, moves it on.
+    async fn tick_app_job(
+        self: &Arc<Self>,
+        config: &AutomationConfig,
+        job: &AppJob,
+        now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
+    ) -> anyhow::Result<()> {
+        let schedule = match job.parsed_schedule() {
+            Ok(schedule) => schedule,
+            Err(e) => {
+                self.warn_once(format!(
+                    "scheduled job `{}` never runs: its schedule `{}` is not valid: {e}",
+                    job.id, job.schedule
+                ));
+                return Ok(());
+            }
+        };
+        let due = job.next_due;
+        let next_due = schedule.advance_next_due(due, now);
+        if !job.enabled {
+            // A one-shot has no other time. It stays as it is, and cannot be
+            // resumed (see `set_app_job_enabled`).
+            if let Some(next_due) = next_due {
+                let id = job.id.clone();
+                self.processor
+                    .storage_op(move |s| s.pass_app_job(&id, due, next_due))
+                    .await?;
+            }
+            return Ok(());
+        }
+        let handler = self.handler_for(&job.agent);
+        // Left to an engine that can run it.
+        if handler.is_none() && job.agent == RESEARCH_AGENT {
+            return Ok(());
+        }
+        let trigger = RunTrigger::Schedule;
+        let mut started = match handler {
+            Some(_) => StartedRun::of_handled_job(config.clone(), job, trigger),
+            None => {
+                let backend = app_run::backend_label(&self.processor, job).await?;
+                StartedRun::of_app_job(config.clone(), job, backend, trigger)
+            }
+        };
+        if stopped() {
+            return Ok(());
+        }
+        // As in `tick_job`: the claim recognises a skipped run by it.
+        started.run.started_at = now;
+        // Before the claim, so that the work is there once the run is. A
+        // failure ends the run that the claim records.
+        let prepared = handler.map(|handler| handler.prepare(&started.job));
+        let run = started.run.clone();
+        let claimed = self
+            .record(move |s, owner| {
+                let claim = AppJobClaim {
+                    run: &run,
+                    expected_due: due,
+                    next_due,
+                };
+                s.claim_app_job(&claim, owner)
+            })
+            .await?;
+        match claimed {
+            ClaimOutcome::Started => {
+                self.run_in_background(started, prepared);
+            }
+            // No run ends that would do it, while the live one goes on.
+            ClaimOutcome::Skipped => {
+                run::prune(self, &started.job, config.run_history_cap).await;
+            }
+            ClaimOutcome::NotClaimed => {}
+        }
+        Ok(())
     }
 
     /// Starts the job `def` if it is due at `now`, unless `stopped` is true by
@@ -588,7 +803,8 @@ impl JobEngine {
         if !switched_on || stopped() {
             return Ok(());
         }
-        let mut started = StartedRun::new(config.clone(), job, RunTrigger::Schedule, "");
+        let trigger = RunTrigger::Schedule;
+        let mut started = StartedRun::of_config_job(config, def, &self.launch_dir, trigger, "");
         // Not before the due time, by which the claim recognises the skipped
         // run of a one-shot.
         started.run.started_at = now;
@@ -607,10 +823,15 @@ impl JobEngine {
             .await?;
         match claimed {
             ClaimOutcome::Started => {
-                self.run_in_background(started);
+                self.run_in_background(started, None);
             }
-            // The skipped run is in the history; the other engine has the job.
-            ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
+            // The skipped run is in the history, which no ending run prunes
+            // while the live one goes on.
+            ClaimOutcome::Skipped => {
+                run::prune(self, &started.job, config.run_history_cap).await;
+            }
+            // Another engine has the job.
+            ClaimOutcome::NotClaimed => {}
         }
         Ok(())
     }
@@ -650,13 +871,35 @@ impl JobEngine {
         }
     }
 
+    /// The handler of the jobs of the app with agent name `agent`.
+    fn handler_for(&self, agent: &str) -> Option<Arc<dyn JobHandler>> {
+        self.handlers.lock().get(agent).cloned()
+    }
+
     /// Lets a recorded run go on in a task of its own and returns its record.
-    fn run_in_background(self: &Arc<Self>, started: StartedRun) -> ScheduledRun {
+    /// `handled` is the work of a run that a handler does.
+    fn run_in_background(
+        self: &Arc<Self>,
+        started: StartedRun,
+        handled: Option<Prepared>,
+    ) -> ScheduledRun {
         let run = started.run.clone();
         // Without a limit it goes on until the outcome is stored.
-        tokio::spawn(run::execute(Arc::clone(self), started, None));
+        tokio::spawn(run::execute(Arc::clone(self), started, handled, None));
         run
     }
+}
+
+/// The record of a run of `job` that starts now and works in `backend`.
+fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
+    ScheduledRun::start(
+        uuid::Uuid::new_v4().to_string(),
+        job.source(),
+        job.id.clone(),
+        job.directory.display().to_string(),
+        trigger,
+        backend,
+    )
 }
 
 /// The job `id` of `config`. The first of several jobs with one id counts, so

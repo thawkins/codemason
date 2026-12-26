@@ -31,6 +31,8 @@ pub fn global_env_lock() -> std::sync::MutexGuard<'static, ()> {
 
 #[path = "test_activity_event.rs"]
 mod test_activity_event;
+#[path = "test_app_job.rs"]
+mod test_app_job;
 
 #[path = "test_activity_projection_branches.rs"]
 mod test_activity_projection_branches;

@@ -56,14 +56,6 @@ mod test_compaction_prune;
 mod test_compaction_role;
 #[path = "test_credential_key_file.rs"]
 mod test_credential_key_file;
-#[path = "test_cron_events_table.rs"]
-mod test_cron_events_table;
-#[path = "test_cron_lifecycle.rs"]
-mod test_cron_lifecycle;
-#[path = "test_cron_reset_session_migration.rs"]
-mod test_cron_reset_session_migration;
-#[path = "test_cron_storage_round_trip.rs"]
-mod test_cron_storage_round_trip;
 #[path = "test_dead_tables_dropped.rs"]
 mod test_dead_tables_dropped;
 #[path = "test_delete_messages_by_id.rs"]
@@ -116,6 +108,8 @@ mod test_referenced_attachments;
 mod test_replace_messages;
 #[path = "test_run_cost_summaries.rs"]
 mod test_run_cost_summaries;
+#[path = "test_scheduled_app_jobs.rs"]
+mod test_scheduled_app_jobs;
 #[path = "test_scheduled_jobs.rs"]
 mod test_scheduled_jobs;
 #[path = "test_scheduled_migration.rs"]

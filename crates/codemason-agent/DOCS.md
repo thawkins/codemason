@@ -24,7 +24,7 @@ storage, LLM, tools, and types crates behind the agent runtime.
 
 - tokio, futures, async-trait, serde, serde_json, serde_norway, anyhow, thiserror, tracing
 - rmcp (MCP client SDK)
-- dashmap, parking_lot, rustc-hash, num_cpus, sysinfo
+- dashmap, parking_lot, rustc-hash, sysinfo
 - chrono, uuid, regex, globset, similar, url, base64, sha2, hex
 - reqwest, html2text, readability-rs, gcf
 - dirs, fs2, ignore, walkdir, tempfile, flate2, tar
@@ -50,11 +50,11 @@ etc.).
 - **dry_run** — `codemason --dry-run` readiness report (no LLM/tool invocation).
 - **error** — Re-export of `codemason_types::CodemasonError` plus the `LoopStage` and `ErrorKind` enums.
 - **event** — Re-export of `codemason_types::event::{Event, EventBus, FinishReason}`.
-- **file_ops** — Concurrent file reader, staged edit batching.
+- **file_ops** — Staged edit batching.
 - **goal** — Goal-based autonomous stop hook (LLM evaluator).
 - **hooks** — Lifecycle hooks (on_session_start, pre/post_tool_use, etc.).
 - **id** — Newtype IDs: `SessionId`, `MessageId`, `ProviderId`, `ToolCallId`.
-- **loop_state** — Stateful cron mode: `<loop-state>`/`<inbox>` tag parsing + persistence.
+- **loop_state** — Stateful scheduled jobs: `<loop-state>`/`<inbox>` tag parsing + persistence.
 - **mcp** — MCP client (stdio + HTTP), server discovery, tool bridging.
 - **memory** — Structured memory, extraction engine, knowledge graph, visualisation.
 - **message** — Re-export of `codemason_types::message`.
@@ -66,7 +66,7 @@ etc.).
 - **reference** — `@`-syntax file/dir/URL reference parsing + fuzzy matching.
 - **research_adapter** — Wires agent tool registry into research system gatherers.
 - **sanitize** — Secret redaction (regex + exact-match registry).
-- **scheduled** — Scheduled jobs of the user config (spec `openhands` T-016): the `JobEngine` that claims due times, starts and watches the runs, and the per-session backend setting and notifications of a run.
+- **scheduled** — Scheduled jobs of the user config and of the app (spec `openhands` T-016): the `JobEngine` that claims due times, starts and watches the runs, and the per-session backend setting and notifications of a run.
 - **security** — LLM security analyzer (spec `openhands`).
 - **session** — Session lifecycle, agent loop, history truncation, profiling, streaming. Data-modules rather than drivers: `pending` (the FR-013 `PendingVerdicts` tracker: per session, the call ids currently at a permission prompt, marked by the dispatch pipeline's permission stage before it prompts and settled when the verdict resolves, read by the tool phase's append path through `result_is_appendable` so no tool result is appended for a call whose verdict has not resolved), `tool_input_error` (the FR-008/FR-009 `ToolInputError` value that owns a pre-execution refusal's sentence, record status and therefore its `is_error` flag - both loop gates build it, so a decode failure and a schema violation cannot be worded or recorded differently) and `dispatch` (the FR-012 ordered pipeline: `ToolDispatchContext` owns the turn's borrows so it can be moved into the spawned task, `ToolDispatchPipeline::run` is the one place the stages exist and `denial`/`refusal`/`synthesised` are its three terminal-outcome constructors, `resolve_call`/`resolve_tool_call` run stages 1-3 once per call, and `suggest_tool_name` re-exports `tool_suggestion`'s one FR-021 ranking. Both execution arms call it: the step is a list of slots in the provider's order - a future for a call that runs, a settled outcome for a refused one - drained in one ordered pass after every call is prepared, so the two modes cannot record a call out of order).
 - **skill** — Skill discovery, loading, argument substitution, invocation.
