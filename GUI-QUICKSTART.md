@@ -362,7 +362,8 @@ start an unbounded run. Use `/autopilot on` with no flags when you want a run
 with no time limit. Pressing `Alt+O` again stops the run.
 
 While a `/spec impl` run is paused, autopilot stays on but sends nothing: your next
-prompt continues the run, and autopilot with it.
+prompt continues the run, and autopilot with it. Auto-fix messages wait in the queue
+meanwhile, and a prompt of yours goes past them.
 
 The status bar shows an `AUTO` chip while autopilot runs; clicking it runs
 `/autopilot off`.
@@ -1511,7 +1512,8 @@ GitLab (gitlab.com or your own instance):
 
 The row shows `#`, and the progress line at the right end of the ribbon's tab
 strip reads like `PR #67 auto-fix: CI failed (attempt 1/3)`. If the session is
-busy, the message is queued; if you are in another session, its row turns `o`.
+busy, or its `/spec impl` run is paused, the message is queued; if you are in
+another session, its row turns `o`.
 After 3 tries on the same commit Auto-fix pauses (the row's pull-request icon
 turns amber) until you run `/autofix on` again. It stops when the request is
 merged or closed. It never merges or force-pushes, and its wake-up asks the

@@ -331,6 +331,9 @@
 - Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
   waits for your prompt; after that autopilot works as before. It stays on during the pause,
   and its time limit still counts.
+- Auto-fix no longer starts a turn in a session whose `/spec impl` run is paused. Its
+  wake-ups wait in the input queue, your own prompts go past them, and they are sent when the
+  run no longer holds the session: once it has gone on and ended, or was ended in the pause.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
   no longer reports an error. `/resume` continues it.
 - What a command reports goes to the session it was started in, also when you selected

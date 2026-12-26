@@ -671,6 +671,8 @@ mod test_slash_team_create_leader;
 mod test_slash_teams_deep;
 #[path = "test_slash_tools.rs"]
 mod test_slash_tools;
+#[path = "test_spec_impl_autofix.rs"]
+mod test_spec_impl_autofix;
 #[path = "test_spec_impl_autopilot.rs"]
 mod test_spec_impl_autopilot;
 #[path = "test_spec_impl_cut_off.rs"]

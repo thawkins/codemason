@@ -42,12 +42,17 @@ use crate::app::autofix::current_branch;
 use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
 use crate::app::wrap_it::branch_is_protected;
+use crate::session_map::spec_is_paused;
 
 /// How long a permission request must have been the front of the queue
 /// before `y`, `a` or `n` answers it (see `App::permission_answerable`).
 /// Longer than a double-click or a key repeat, shorter than reading the
 /// request.
 pub const PERMISSION_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The status when `Next` finds only entries that wait for the spec run.
+pub(super) const NEXT_WAITS_FOR_SPEC: &str =
+    "queue: Auto-fix waits until the paused spec run goes on";
 
 /// The answer published when the user declines to answer a question (spec
 /// `userquestion` FR-011).
@@ -3979,6 +3984,9 @@ impl App {
     /// instead of re-arming at every later boundary. A `Next`-triggered dispatch
     /// preserves whatever draft the user is editing, so selecting the row never
     /// mutates the editable input buffer (FR-031).
+    ///
+    /// The wake-ups of Auto-fix stay in the queue while a `/spec impl` run is
+    /// paused, and the entries behind them go out (`App::next_queued`).
     pub async fn advance_input_queue(&mut self) {
         // FR-017 amendment: a queued *synchronous* slash command never sets
         // `is_processing`, so no `MessageEnd`/`AgentError` boundary follows it and
@@ -4010,9 +4018,9 @@ impl App {
             // still parked. Cleared here, not by `resume_queue_after_focus`, so
             // a compaction or turn that holds the boundary keeps it set.
             self.session.queue_awaits_focus = false;
-            if !next_pending && self.session.input_queue.is_empty() {
+            let Some(next) = self.next_queued() else {
                 return;
-            }
+            };
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
@@ -4020,14 +4028,14 @@ impl App {
                 && self
                     .session
                     .input_queue
-                    .front()
+                    .get(next)
                     .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
             {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
             }
-            let Some(entry) = self.session.input_queue.pop_front() else {
+            let Some(entry) = self.session.input_queue.remove(next) else {
                 return;
             };
             if next_pending {
@@ -4042,6 +4050,16 @@ impl App {
                 return;
             }
         }
+    }
+
+    /// The position of the queued entry that goes out next, or `None` when none
+    /// may. This is the oldest one, but while the `/spec impl` run of the session
+    /// is paused the wake-ups of Auto-fix keep their places and wait: only a
+    /// prompt of the user continues the run.
+    pub(super) fn next_queued(&self) -> Option<usize> {
+        let paused = spec_is_paused(&self.session);
+        let mut queue = self.session.input_queue.iter();
+        queue.position(|entry| !paused || entry.origin != MessageOrigin::Autofix)
     }
 
     /// Resume a queue drain that stopped at a slash command while the focused
@@ -4275,10 +4293,15 @@ impl App {
             // Nothing to stop, so the oldest entry runs straight away on the
             // shared asynchronous path (FR-024, NFR-006). The same pending flag
             // drives it so the editable draft is preserved (FR-031).
+            let Some(next) = self.next_queued() else {
+                self.status = NEXT_WAITS_FOR_SPEC.to_string();
+                self.close_queue_menu();
+                return;
+            };
             let text = self
                 .session
                 .input_queue
-                .front()
+                .get(next)
                 .map(|e| crate::app::helpers::truncate_to_char_boundary(&e.text, 120))
                 .unwrap_or_default();
             self.push_log_no_agent(

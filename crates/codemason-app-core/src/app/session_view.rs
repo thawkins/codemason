@@ -125,8 +125,8 @@ pub struct SessionView {
     /// drain stops and resumes once the session is focused (audit AC3-04).
     pub queue_awaits_focus: bool,
     /// A queued entry was left behind by a step that cannot await a drain - the
-    /// compaction poll, which runs synchronously. The next housekeeping pass
-    /// resumes the queue, so an entry queued behind a `/compact` is not stranded
+    /// compaction poll, or the end of a paused `/spec impl` run. The next
+    /// housekeeping pass resumes the queue, so an entry queued behind a `/compact` is not stranded
     /// until some unrelated turn finishes (compaction emits no `MessageEnd`).
     pub queue_awaits_drain: bool,
     /// The prompt of a failed automatic compaction went back into the input,

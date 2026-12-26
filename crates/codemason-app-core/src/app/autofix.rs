@@ -28,7 +28,7 @@ use codemason_storage::SessionRequest;
 use super::App;
 use super::helpers::from_cmd;
 use crate::autofix_panel::AutofixMode;
-use crate::session_map::{Outcome, autofix_text};
+use crate::session_map::{Outcome, autofix_text, spec_is_paused};
 
 /// How often the Auto-fix panel re-reads the bindings and the watcher
 /// heartbeat while it is shown. The watcher stores its heartbeat once a poll
@@ -1427,6 +1427,8 @@ impl App {
                 || app.session.compact_in_progress
                 || app.session.auto_compact_in_progress
                 || app.session.pending_send_after_compact.is_some()
+                // Only a prompt of the user continues a paused `/spec impl` run.
+                || spec_is_paused(&app.session)
             {
                 // The same cap the user's own submissions obey (spec
                 // `inputqueue` FR-004/FR-015). Without it an unresponsive

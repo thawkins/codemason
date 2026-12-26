@@ -15,7 +15,7 @@ use codemason_specs::spec::SpecId;
 use codemason_storage::{RunEnd, RunKind};
 
 use super::events::{Outcome, loop_text};
-use super::{LoopEnd, MapLoop, MapSpec, SpecRunState, Work};
+use super::{LoopEnd, MapLoop, MapSpec, SpecRunState, Work, spec_is_paused};
 use crate::app::{App, SpecImplState, SpecOutcome};
 
 /// The card of a run that has ended.
@@ -227,6 +227,11 @@ impl App {
     /// * `run` - the run as it stood; its rank says which tasks are done.
     /// * `outcome` - how it ended.
     pub(crate) fn end_spec_impl(&mut self, run: &SpecImplState, outcome: SpecOutcome) {
+        // No turn has to end after this one, so the next housekeeping pass sends
+        // the wake-ups of Auto-fix that waited for the run.
+        if spec_is_paused(&self.session) && !self.session.input_queue.is_empty() {
+            self.session.queue_awaits_drain = true;
+        }
         self.session.spec_impl_state = None;
         let Some(session_id) = self.session.session_id.clone() else {
             return;

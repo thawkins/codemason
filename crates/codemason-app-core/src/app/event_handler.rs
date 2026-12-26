@@ -2342,11 +2342,14 @@ impl App {
         // the same failure again.
         if self.session.turn_in_flight() {
             let cancel = self.session.cancel_flag.as_ref();
-            self.session.turn_failed = !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+            let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+            self.session.turn_failed = !stopped;
+            // A `/spec impl` run is paused by either, so that the queue below
+            // sends no wake-up of Auto-fix.
+            self.session.agent_halted = stopped;
         }
         self.session.is_processing = false;
         self.session.cancel_flag = None;
-        self.session.agent_halted = false;
         // A compaction that runs goes on: this can be the report of anything
         // else in the session (`/update`), and only its own result ends it.
         // Full details go to the log panel only

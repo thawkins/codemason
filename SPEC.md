@@ -3426,7 +3426,8 @@ delivering then would put the previous request's CI failure, reviewer text and
 branch into a turn about the new one; an unreadable binding counts as "not this
 one", for the same reason an unreadable Auto-fix state counts as off. The
 GUI sends the prompt to the session as a user message, or queues it when
-the session is busy; the queue obeys the same capacity as a typed submission
+the session is busy or its `/spec impl` run is paused (see 16.4); the queue
+obeys the same capacity as a typed submission
 (`inputqueue` FR-004/FR-015), so an unresponsive session does not collect
 wake-ups without bound, and a wake-up dropped for want of room is named in
 the Auto-fix status line rather than discarded silently. A session that is not
@@ -6158,6 +6159,13 @@ stopped or was cut off, or its reply was blocked), autopilot sends no
 continuation, and one that was pending is dropped. It stays on, and its time
 limit still counts. The next good turn, from a prompt that the user typed or
 queued, takes up the run, and autopilot with it.
+
+The wake-ups of Auto-fix wait too: while the run is paused they are queued, and
+one that was queued before the pause stays in its place
+(`App::next_queued`). The user's own entries go past them, also with `Next` and
+`/queue next`. If the turn that continues the run fails or is cut off, they go
+on waiting. Once the run goes on, the queue is sent at the end of a turn as
+usual. If the run ends in the pause, the next housekeeping pass sends them.
 
 ### 16.4.1 `new_agent` parameter contract
 
