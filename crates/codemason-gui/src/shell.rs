@@ -60,6 +60,7 @@ mod background;
 mod dock_sync;
 mod dock_view;
 mod input;
+mod main_requests;
 mod overlays;
 mod panel_windows;
 mod session_windows;
