@@ -10,6 +10,7 @@ use codemason_app_core::app::LogLevel;
 use tokio::runtime::Handle;
 
 use super::Shell;
+use crate::panels::question_widget;
 use crate::platform::clipboard;
 use crate::platform::files;
 
@@ -49,6 +50,7 @@ impl Shell {
         self.housekeeping(ctx);
         self.poll_timers(ctx);
         self.external_edit.poll(ctx, &mut self.app);
+        self.forget_settled_answers(ctx);
         self.awaits_frame = true;
         self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
@@ -77,6 +79,17 @@ impl Shell {
         // Last, so it sees the guard's `CancelClose`: on macOS an accepted
         // close becomes `-[NSApplication terminate:]`.
         craft_quit::on_close_request(ctx);
+    }
+
+    /// Forget what was typed as the answer of a question that is over, or whose
+    /// session was closed or deleted. It can be a password.
+    fn forget_settled_answers(&self, ctx: &egui::Context) {
+        question_widget::reconcile_all(ctx, |session| {
+            std::iter::once(&self.app.session)
+                .chain(self.app.background.iter())
+                .find(|view| view.session_id.as_deref().unwrap_or_default() == session)
+                .map_or(&[], |view| &view.questions)
+        });
     }
 
     /// Run app-core's exit steps once, whichever path quit: the same steps,

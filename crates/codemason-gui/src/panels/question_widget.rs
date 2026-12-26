@@ -297,7 +297,7 @@ fn held_id() -> Id {
 /// own, which knows only its own questions, and an answer that is half written
 /// there must not be lost.
 ///
-/// Runs every frame that draws the session, apart from drawing its questions: a
+/// Runs apart from drawing the questions (`reconcile_all`): a
 /// question that settles or expires while its card is scrolled off-screen, or
 /// while its session is parked, is never drawn as a widget or a settled card
 /// again, so cleanup tied to drawing would leave its draft - a credential, for a
@@ -320,6 +320,25 @@ pub fn reconcile(ctx: &egui::Context, session: &str, pending: &[PendingQuestion]
         forget(ctx, session, request_id);
     }
     ctx.data_mut(|d| d.insert_temp(held_id(), kept));
+}
+
+/// [`reconcile`] for every session with stored state, also one that is parked,
+/// behind another tab or closed, and so never drawn again. The shell calls it in
+/// every wake, drawn or not.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the state.
+/// * `pending` - the pending questions of a session, by its id as
+///   [`pending_ui`] gets it; none for a session that is not open.
+pub(crate) fn reconcile_all<'a>(
+    ctx: &egui::Context,
+    pending: impl Fn(&str) -> &'a [PendingQuestion],
+) {
+    let held = ctx.data(|d| d.get_temp::<Vec<(String, String)>>(held_id()));
+    for (session, _) in held.into_iter().flatten() {
+        reconcile(ctx, &session, pending(&session));
+    }
 }
 
 /// Drop one question's editing state from egui memory: its selection and
