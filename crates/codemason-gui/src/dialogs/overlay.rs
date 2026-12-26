@@ -11,7 +11,7 @@ use super::{
 
 /// A dialog of the frontend that stops every window but the one that shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Overlay {
+pub(super) enum Overlay {
     About,
     CodeIndex,
     Swarm,
@@ -39,7 +39,7 @@ pub(crate) enum Overlay {
 
 impl Overlay {
     /// The open ones.
-    pub(crate) fn open(ctx: &egui::Context) -> impl Iterator<Item = Self> + use<> {
+    pub(super) fn open(ctx: &egui::Context) -> impl Iterator<Item = Self> + use<> {
         [
             (Self::About, about::is_open(ctx)),
             (Self::CodeIndex, code_index::is_open(ctx)),
@@ -106,7 +106,7 @@ impl Overlay {
 
 /// Close the open overlays that are bound to the session they were opened for, without
 /// doing anything.
-pub(crate) fn close_bound(ctx: &egui::Context) {
+pub(super) fn close_bound(ctx: &egui::Context) {
     for close in Overlay::open(ctx).filter_map(Overlay::closer_of_bound) {
         close(ctx);
     }

@@ -56,7 +56,7 @@ pub mod memory_edit;
 pub mod model_picker;
 pub mod new_session;
 pub mod output_view;
-pub(crate) mod overlay;
+mod overlay;
 pub mod palette;
 pub mod permission;
 pub mod pickers;
@@ -377,6 +377,12 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
 /// Whether an overlay is open that stops every window but the one that shows it.
 pub(crate) fn has_app_overlay(ctx: &egui::Context) -> bool {
     Overlay::open(ctx).next().is_some()
+}
+
+/// Close the open overlays that are bound to the session they were opened for, without
+/// doing anything.
+pub(crate) fn close_bound_overlays(ctx: &egui::Context) {
+    overlay::close_bound(ctx);
 }
 
 /// Whether a dialog of any kind is in front of the panes: one of app-core's

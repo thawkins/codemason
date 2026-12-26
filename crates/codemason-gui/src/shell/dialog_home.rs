@@ -59,7 +59,7 @@ impl Shell {
         let is_open = dialogs::has_app_overlay(ctx);
         self.app.note_frontend_dialog(is_open, shown.as_deref());
         if self.app.close_dialogs_of_other_sessions(shown.as_deref()) {
-            dialogs::overlay::close_bound(ctx);
+            dialogs::close_bound_overlays(ctx);
         }
     }
 
