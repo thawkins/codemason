@@ -211,8 +211,9 @@ impl App {
             }
             AppDialog::HistoryPicker => Some(|app| app.history_picker = None),
             AppDialog::RouterSave => Some(Self::cancel_pending_router_save),
-            // They install into the project of the session, and remove from it. One that
-            // runs already goes on, and reports to its session.
+            // Both mark what is installed for the project of the session, and connectors
+            // install into or remove from it. One that runs already goes on, and reports
+            // to its session.
             AppDialog::PluginStore => Some(Self::close_plugin_store),
             AppDialog::ConnectorStore => Some(Self::close_connector_catalogue),
             AppDialog::BackendPanel => Some(Self::close_backend_panel),
