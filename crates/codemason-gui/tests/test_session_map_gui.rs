@@ -32,7 +32,7 @@ mod support_material;
 const STEP: f64 = 0.25;
 
 /// An app in a scratch project of its own, with `sessions` in `/work/app`.
-fn app_with(sessions: &[&str]) -> (tempfile::TempDir, App) {
+pub fn app_with(sessions: &[&str]) -> (tempfile::TempDir, App) {
     let temp = crate::test_temp_dir().expect("scratch dir");
     let mut app = support::make_app();
     std::fs::create_dir_all(temp.path().join(".codemason")).expect("project dir");
@@ -85,10 +85,15 @@ fn edit(app: &mut App, id: &str, change: impl FnOnce(&mut SessionView)) {
 
 /// The pane for `app`, with the app's animations on or off.
 fn harness(app: App, has_motion: bool) -> Harness<'static, App> {
+    harness_with(app, has_motion, vec2(1400.0, 1000.0), STEP)
+}
+
+/// The pane for `app` in a window of `size`, with `step` seconds between frames.
+pub fn harness_with(app: App, has_motion: bool, size: Vec2, step: f64) -> Harness<'static, App> {
     let palette = support_material::palette();
     let mut harness = support_material::builder()
-        .with_size(vec2(1400.0, 1000.0))
-        .with_step_dt(STEP as f32)
+        .with_size(size)
+        .with_step_dt(step as f32)
         .build_ui_state(move |ui, app| session_map_ui(ui, app, &palette), app);
     let time = if has_motion { 1.0 / 12.0 } else { 0.0 };
     harness
@@ -106,7 +111,7 @@ fn harness_of(map: Snapshot, has_motion: bool) -> (tempfile::TempDir, Harness<'s
     (temp, harness(app, has_motion))
 }
 
-fn session(id: &str, work: Work) -> MapSession {
+pub fn session(id: &str, work: Work) -> MapSession {
     MapSession {
         id: id.to_string(),
         title: id.to_string(),
@@ -125,7 +130,7 @@ fn key(number: u64) -> RequestKey {
     ("github.com".to_string(), "acme/app".to_string(), number)
 }
 
-fn request(number: u64, owner: &str, status: RequestStatus) -> MapRequest {
+pub fn request(number: u64, owner: &str, status: RequestStatus) -> MapRequest {
     MapRequest {
         key: key(number),
         title: "Request".to_string(),
@@ -138,7 +143,7 @@ fn request(number: u64, owner: &str, status: RequestStatus) -> MapRequest {
 }
 
 /// A map with `sessions` in one box, each with its requests from `requests`.
-fn map(mut sessions: Vec<MapSession>, requests: Vec<MapRequest>) -> Snapshot {
+pub fn map(mut sessions: Vec<MapSession>, requests: Vec<MapRequest>) -> Snapshot {
     for request in &requests {
         for session in sessions.iter_mut().filter(|s| s.id == request.owner) {
             session.requests.push(request.key.clone());
@@ -214,12 +219,12 @@ fn with_loop(work: Work, run: MapLoop) -> Snapshot {
     map(vec![s], Vec::new())
 }
 
-fn has(harness: &Harness<'_, App>, label: &str) -> bool {
+pub fn has(harness: &Harness<'_, App>, label: &str) -> bool {
     harness.query_all_by_label(label).next().is_some()
 }
 
 /// Every accessible name on the screen, for a failure's message.
-fn names(harness: &Harness<'_, App>) -> Vec<String> {
+pub fn names(harness: &Harness<'_, App>) -> Vec<String> {
     let nodes = harness.query_all(egui_kittest::kittest::By::new().predicate(|_| true));
     // The text of a plain label is its value.
     let name = |n: egui_kittest::Node<'_>| n.accesskit_node().label().or_else(|| n.value());
@@ -239,24 +244,24 @@ fn assert_not(harness: &Harness<'_, App>, label: &str) {
 }
 
 /// Whether some name on the screen has `part` in it.
-fn says(harness: &Harness<'_, App>, part: &str) -> bool {
+pub fn says(harness: &Harness<'_, App>, part: &str) -> bool {
     names(harness).iter().any(|name| name.contains(part))
 }
 
 /// Presses the one thing called `label` and draws what comes of it.
-fn press(harness: &mut Harness<'_, App>, label: &str) {
+pub fn press(harness: &mut Harness<'_, App>, label: &str) {
     harness.get_by_label(label).click();
     harness.run_steps(4);
 }
 
 /// How long the pane lets its window sleep.
-fn sleeps(harness: &Harness<'_, App>) -> Duration {
-    let windows = harness.output().viewport_output.values();
-    windows.map(|w| w.repaint_delay).min().expect("a window")
+pub fn sleeps(harness: &Harness<'_, App>) -> Duration {
+    let window = harness.input().viewport_id;
+    harness.output().viewport_output[&window].repaint_delay
 }
 
 /// Everything painted in the last frame.
-fn painted(harness: &Harness<'_, App>) -> Vec<egui::Shape> {
+pub fn painted(harness: &Harness<'_, App>) -> Vec<egui::Shape> {
     let shapes = harness.output().shapes.iter();
     shapes.map(|clipped| clipped.shape.clone()).collect()
 }
@@ -269,7 +274,7 @@ fn rest_on(harness: &mut Harness<'_, App>, label: &str) {
 }
 
 /// Adds an event about session `id`, and about request `number` if given.
-fn happens(app: &mut App, id: &str, number: Option<u64>, text: &str, outcome: Outcome) {
+pub fn happens(app: &mut App, id: &str, number: Option<u64>, text: &str, outcome: Outcome) {
     app.session_map.events.push(MapEvent {
         nr: 0,
         at: Instant::now(),
@@ -578,12 +583,12 @@ async fn without_animations_nothing_moves() {
 }
 
 /// Where the card `label` is in the window.
-fn place(harness: &Harness<'_, App>, label: &str) -> Rect {
+pub fn place(harness: &Harness<'_, App>, label: &str) -> Rect {
     harness.get_by_label(label).rect()
 }
 
 /// Shows `map` instead of the present one, as an update does.
-fn update(harness: &mut Harness<'_, App>, map: Snapshot) {
+pub fn update(harness: &mut Harness<'_, App>, map: Snapshot) {
     harness.state_mut().session_map.snapshot = Some(Arc::new(map));
     harness.run_steps(4);
 }
@@ -920,7 +925,7 @@ async fn check_coverage_says_why_it_failed() {
 }
 
 /// The pane with a session `s` that has request 1, and a rate of 30 s.
-fn watched(has_motion: bool) -> (tempfile::TempDir, Harness<'static, App>) {
+pub fn watched(has_motion: bool) -> (tempfile::TempDir, Harness<'static, App>) {
     let (temp, mut app) = app_with(&[]);
     app.set_session_map_rate(30);
     let request = request(1, "s", RequestStatus::Open);
@@ -1123,8 +1128,8 @@ async fn every_control_is_reached_with_tab() {
     }
 }
 
-/// The time to draw 100 sessions with 100 requests while all of it moves, in a
-/// frame that shows a new snapshot and in one that shows the same again. Run by
+/// The time to draw 100 sessions with 100 requests while all of it moves: with
+/// the same snapshot, with a new one in every frame, and while cards slide. Run by
 /// hand in a release build:
 /// `cargo nextest run --release -p codemason-gui --run-ignored only -E
 /// 'test(a_hundred_sessions_draw_in_time)' --success-output immediate`.
@@ -1174,11 +1179,23 @@ async fn a_hundred_sessions_draw_in_time() {
         .ctx
         .all_styles_mut(|style| style.animation_time = 1.0 / 12.0);
     harness.run_steps(10);
-    for is_new in [false, true] {
+    let swapped = || {
+        let mut map = scene();
+        map.projects[0].sessions.rotate_left(1);
+        map
+    };
+    for series in ["same snapshot", "new snapshot", "slide"] {
         let mut frames = Vec::new();
-        for _ in 0..200 {
-            if is_new {
-                harness.state_mut().session_map.snapshot = Some(Arc::new(scene()));
+        for n in 0..200 {
+            let next = match series {
+                "new snapshot" => Some(scene()),
+                // A slide takes 0.2 s: the next one begins when it ends.
+                "slide" if n % 12 == 0 => Some(swapped()),
+                "slide" if n % 12 == 6 => Some(scene()),
+                _ => None,
+            };
+            if let Some(next) = next {
+                harness.state_mut().session_map.snapshot = Some(Arc::new(next));
             }
             took.set(Duration::ZERO);
             harness.step();
@@ -1190,11 +1207,13 @@ async fn a_hundred_sessions_draw_in_time() {
         }
         frames.sort();
         let (median, ui) = frames[100];
+        // A rare slower frame is allowed.
+        let most = frames[189].0;
         println!(
-            "new snapshot: {is_new}: median {median:?} (of it {ui:?} in the pane, the rest \
-             to make triangles), 95 of 100 below {:?}, worst {:?}",
-            frames[190].0, frames[199].0
+            "{series}: median {median:?} (of it {ui:?} in the pane, the rest to make \
+             triangles), 95 of 100 at most {most:?}, worst {:?}",
+            frames[199].0
         );
-        assert!(median < Duration::from_millis(8), "{median:?}");
+        assert!(most <= Duration::from_millis(8), "{series}: {most:?}");
     }
 }

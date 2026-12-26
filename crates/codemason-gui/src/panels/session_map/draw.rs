@@ -1,49 +1,38 @@
 //! Draws the session map: the boxes, the lines, the cards and what has just
 //! happened, in an [`egui::Scene`] that a person pans and zooms.
 //!
-//! The view, the layout and the cards on their way to a new place are egui
-//! state. The layout is worked out once per snapshot, and the view is fitted
-//! when the map is first shown and on request only.
+//! Which part of the map is shown, and where the cards are, is in [`super::view`].
 //!
 //! Dependencies: `egui`, [`super::layout`], [`super::words`] and the cards of
 //! [`crate::material`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use codemason_app_core::agent_rows::RowTip;
-use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
+use codemason_app_core::message_blocks::SpecTaskRow;
 use codemason_app_core::session_map::{
-    MapAgent, MapEvent, MapProject, MapRequest, MapSession, Snapshot, SpecRunState,
+    MapAgent, MapEvent, MapProject, MapRequest, MapSession, Snapshot,
 };
 use codemason_storage::RunKind;
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Pos2, Rangef, Rect, Response, Role,
-    Scene, Sense, Shape, Stroke, StrokeKind, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Color32, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Response, Role, Scene, Sense, Shape,
+    Stroke, StrokeKind, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use super::Moment;
-use super::layout::{CardId, LANE_PADDING, Line, LineKind, MapLayout, best_columns, lay_out};
+use super::layout::{CardId, LANE_PADDING, Line, LineKind, MapLayout};
+use super::tooltip::run_tooltip;
+use super::view::{Slide, View, between};
 use super::words::{self, Run, State};
 use crate::icons::Icon;
-use crate::material::feedback::{card_divider, card_surface, rested_for_tooltip};
 use crate::material::map_card::{MapCard, MapTone, map_card};
 use crate::material::run_card::{RunAction, RunCard, run_card};
-use crate::material::{
-    elided_galley, label_font, motion_time, one_line, standard_easing, text_galley,
-};
+use crate::material::{elided_galley, label_font, one_line, text_galley};
 use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, readable_text, rgb};
 use crate::panels::keyboard_owner;
 use crate::panels::workflow_canvas::{draw_arrow, place_node, reveal};
-
-/// The zoom a person can choose. A map that does not fit at the lower end can
-/// be zoomed out until it does.
-const ZOOM: Rangef = Rangef { min: 0.1, max: 1.5 };
-
-/// Room kept around the map when it is fitted.
-const MARGIN: f32 = 16.0;
 
 /// Seconds between two frames while something moves: 30 frames a second.
 const FRAME: Duration = Duration::from_millis(33);
@@ -77,11 +66,6 @@ const EVENT_GAP: f32 = 8.0;
 /// Width of the outline around the cards of an event.
 const OUTLINE: f32 = 4.0;
 
-/// Height of a line of a tooltip's task list, and what the rest of the tooltip
-/// and the edges of the window need.
-const TASK_ROW: f32 = 18.0;
-const TIP_ROOM: f32 = 180.0;
-
 /// What a person did on the map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MapAction {
@@ -98,127 +82,8 @@ pub(super) enum MapAction {
 pub(super) struct ShownEvent {
     /// What happened.
     pub event: MapEvent,
-    /// The egui time from which on it is no longer drawn.
-    pub until: f64,
-}
-
-/// What stays between frames.
-#[derive(Debug, Clone)]
-struct View {
-    snapshot: Arc<Snapshot>,
-    layout: Arc<MapLayout>,
-    /// How many boxes stand side by side.
-    columns: usize,
-    /// The part of the map that is shown.
-    scene: Rect,
-    /// The size of the area it is shown in.
-    outer: Vec2,
-    /// Whether nobody has moved the view since it was fitted.
-    is_fitted: bool,
-    slide: Option<Slide>,
-}
-
-/// Cards and boxes on their way to a new place.
-#[derive(Debug, Clone)]
-struct Slide {
-    /// Where they were.
-    cards: Arc<HashMap<CardId, Rect>>,
-    lanes: Arc<HashMap<String, Rect>>,
-    /// The egui time at which they left.
-    start: f64,
-}
-
-impl Slide {
-    /// How far they have come at `time`, 0 to 1.
-    fn progress(&self, ctx: &egui::Context, time: f64) -> f32 {
-        let duration = motion_time(ctx);
-        if duration <= 0.0 {
-            return 1.0;
-        }
-        standard_easing((((time - self.start) as f32) / duration).clamp(0.0, 1.0))
-    }
-}
-
-/// The projects of `snapshot`, by id.
-fn projects(snapshot: &Snapshot) -> Vec<&str> {
-    snapshot.projects.iter().map(|p| p.id.as_str()).collect()
-}
-
-impl View {
-    /// The view of a map that is shown for the first time.
-    fn new(snapshot: &Arc<Snapshot>, outer: Vec2) -> Self {
-        let columns = best_columns(snapshot, outer);
-        Self {
-            snapshot: Arc::clone(snapshot),
-            layout: Arc::new(lay_out(snapshot, columns)),
-            columns,
-            scene: Rect::ZERO,
-            outer: Vec2::ZERO,
-            is_fitted: true,
-            slide: None,
-        }
-    }
-
-    /// Everything on the map, with room around it, at a zoom of 1 at most.
-    fn whole(&self, outer: Vec2) -> Rect {
-        let map = Rect::from_min_size(Pos2::ZERO, self.layout.size);
-        Rect::from_center_size(
-            map.center(),
-            (map.size() + Vec2::splat(2.0 * MARGIN)).max(outer),
-        )
-    }
-
-    /// Takes over a new `snapshot`. The view stays where it is; the cards slide.
-    fn follow(&mut self, snapshot: &Arc<Snapshot>, ctx: &egui::Context, moment: &Moment) {
-        if Arc::ptr_eq(&self.snapshot, snapshot) {
-            return;
-        }
-        if projects(&self.snapshot) != projects(snapshot) {
-            self.columns = best_columns(snapshot, self.outer);
-        }
-        self.snapshot = Arc::clone(snapshot);
-        let layout = lay_out(snapshot, self.columns);
-        self.replace(layout, ctx, moment);
-    }
-
-    /// Shows `layout` from now on.
-    fn replace(&mut self, layout: MapLayout, ctx: &egui::Context, moment: &Moment) {
-        let is_moved = layout.cards != self.layout.cards || layout.lanes != self.layout.lanes;
-        if is_moved && moment.has_motion {
-            let far = self.slide.as_ref().map(|s| s.progress(ctx, moment.time));
-            let at = |now, before: Option<&Rect>| between(before, now, far.unwrap_or(1.0));
-            let slide = self.slide.as_ref();
-            let cards = (self.layout.cards.iter())
-                .map(|(id, rect)| (id.clone(), at(*rect, slide.and_then(|s| s.cards.get(id)))));
-            let lanes = self.layout.lanes.iter().map(|lane| {
-                let before = slide.and_then(|s| s.lanes.get(&lane.project));
-                (lane.project.clone(), at(lane.rect, before))
-            });
-            self.slide = Some(Slide {
-                cards: Arc::new(cards.collect()),
-                lanes: Arc::new(lanes.collect()),
-                start: moment.time,
-            });
-        }
-        self.layout = Arc::new(layout);
-    }
-
-    /// Shows the whole map in an area of size `outer`.
-    fn fit(&mut self, outer: Vec2, ctx: &egui::Context, moment: &Moment) {
-        let columns = best_columns(&self.snapshot, outer);
-        if columns != self.columns {
-            self.columns = columns;
-            let layout = lay_out(&self.snapshot, columns);
-            self.replace(layout, ctx, moment);
-        }
-        self.scene = self.whole(outer);
-        self.is_fitted = true;
-    }
-}
-
-/// The place `progress` of the way from `from` to `to`; `to` without a `from`.
-fn between(from: Option<&Rect>, to: Rect, progress: f32) -> Rect {
-    from.map_or(to, |from| from.lerp_towards(&to, progress))
+    /// The time from which on it is no longer drawn.
+    pub until: Instant,
 }
 
 /// Draw the map, filling `ui`.
@@ -229,6 +94,8 @@ fn between(from: Option<&Rect>, to: Rect, progress: f32) -> Rect {
 /// * `palette` - the colours.
 /// * `snapshot` - what to show; it has a project.
 /// * `events` - what has just happened, newest first.
+/// * `pane` - where the whole pane is, of which `ui` is what the text around the
+///   map leaves.
 /// * `moment` - the time, and whether anything may move.
 /// * `fit` - whether the person asked to see the whole map.
 ///
@@ -240,6 +107,7 @@ pub(super) fn draw_map(
     palette: &Palette,
     snapshot: &Arc<Snapshot>,
     events: &[ShownEvent],
+    pane: Rect,
     moment: &Moment,
     fit: bool,
 ) -> Option<MapAction> {
@@ -256,17 +124,10 @@ pub(super) fn draw_map(
     let kept = ui.data(|d| d.get_temp::<View>(slot));
     let mut view = kept.unwrap_or_else(|| View::new(snapshot, outer));
     view.follow(snapshot, ui.ctx(), moment);
-    if fit || (view.is_fitted && view.outer != outer) {
-        view.fit(outer, ui.ctx(), moment);
-    } else if view.outer != outer {
-        // An area of another size shows more or less at the same zoom.
-        let size = view.scene.size() * outer / view.outer;
-        view.scene = Rect::from_center_size(view.scene.center(), size);
-    }
-    view.outer = outer;
+    view.place(ui.ctx(), pane, area, moment, fit);
 
     let slid = view.slide.as_ref();
-    let slid = slid.map_or(1.0, |slide| slide.progress(ui.ctx(), moment.time));
+    let slid = slid.map_or(1.0, |slide| slide.progress(ui.ctx(), moment.now));
     if slid >= 1.0 || !moment.has_motion {
         view.slide = None;
     }
@@ -283,9 +144,7 @@ pub(super) fn draw_map(
         action: None,
         focused: None,
     };
-    let whole = view.whole(outer);
-    let fitting = (outer / whole.size()).min_elem();
-    let zoom = Rangef::new(ZOOM.min.min(fitting), ZOOM.max);
+    let zoom = view.zoom_range();
     let before = view.scene;
     // Only its cards take the keyboard: the background does nothing with it.
     let scene = (Scene::new().zoom_range(zoom)).sense(Sense::CLICK | Sense::DRAG);
@@ -612,10 +471,6 @@ impl Content<'_> {
                 }),
                 None => self.action.take(),
             };
-            debug_assert!(
-                words.has_ended
-                    || matches!(run.state, SpecRunState::Running | SpecRunState::Paused)
-            );
         }
         for agent in &session.agents {
             self.agent(ui, places, agent);
@@ -768,7 +623,8 @@ impl Content<'_> {
                     let stroke = Stroke::new(EVENT_LINE, colour);
                     ui.painter().line(points.clone(), stroke);
                     arrow_head(ui, &points, stroke);
-                    if self.moment.has_motion {
+                    let bounds = Rect::from_points(&points).expand(DOT);
+                    if self.moment.has_motion && ui.is_rect_visible(bounds) {
                         self.dots(ui, &points, colour);
                     }
                 }
@@ -838,78 +694,4 @@ fn point_along(points: &[Pos2], far: f32) -> Option<Pos2> {
         left -= length;
     }
     points.last().copied()
-}
-
-/// Show all there is to say about a run while the pointer rests on its `card`,
-/// or while that has the keyboard.
-fn run_tooltip(
-    ui: &egui::Ui,
-    palette: &Palette,
-    card: &Response,
-    tip: &RowTip,
-    tasks: &[SpecTaskRow],
-) {
-    let ctx = ui.ctx();
-    let pointer = ctx.pointer_latest_pos().filter(|_| card.hovered());
-    let anchor = match pointer {
-        Some(at) if rested_for_tooltip(ctx) => at + vec2(12.0, 16.0),
-        None if card.has_focus() => {
-            let to_window = ctx.layer_transform_to_global(ui.layer_id());
-            // Clear of the focus ring.
-            to_window.unwrap_or_default() * card.rect.left_bottom() + vec2(0.0, 8.0)
-        }
-        Some(_) | None => return,
-    };
-    let id = Id::unique("codemason_session_map_tip");
-    card_surface(ctx, id, tip, anchor, palette, false, |ui| {
-        if !tasks.is_empty() {
-            card_divider(ui, palette);
-            task_list(ui, palette, tasks);
-        }
-    });
-}
-
-/// List `tasks` with their states, in as many columns as the window's height
-/// asks for.
-fn task_list(ui: &mut egui::Ui, palette: &Palette, tasks: &[SpecTaskRow]) {
-    let room = ui.ctx().content_rect().height() - TIP_ROOM;
-    let rows = ((room / TASK_ROW) as usize).max(4);
-    let width = if tasks.len() > rows {
-        ui.spacing().tooltip_width * 0.75
-    } else {
-        ui.available_width()
-    };
-    let ink = rgb(palette.m3.on_surface);
-    let muted = rgb(palette.m3.on_surface_variant);
-    ui.horizontal_top(|ui| {
-        for column in tasks.chunks(rows) {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for task in column {
-                    let text = format!("{} {}", task.id, one_line(&task.title));
-                    let state = task.state.label();
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(width, TASK_ROW - 2.0), Sense::hover());
-                    let name = format!("{text}: {state}");
-                    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
-                    let small = FontId::proportional(text_size::SMALL);
-                    let tone = match task.state {
-                        SpecTaskState::Done => muted,
-                        SpecTaskState::Current | SpecTaskState::Pending => ink,
-                    };
-                    let state = ui.painter().text(
-                        rect.right_center(),
-                        Align2::RIGHT_CENTER,
-                        state,
-                        small.clone(),
-                        muted,
-                    );
-                    let room = state.left() - 8.0 - rect.left();
-                    let text = elided_galley(ui, &text, small, tone, room);
-                    let at = rect.left_center() - vec2(0.0, text.size().y / 2.0);
-                    ui.painter().galley(at, text, tone);
-                }
-            });
-        }
-    });
 }

@@ -297,9 +297,24 @@ pub fn many(count: u64) -> Snapshot {
             requests.collect(),
         )
     });
+    let projects: Vec<MapProject> = projects.collect();
+    let shown = projects.iter().flat_map(|project| &project.sessions);
+    let count_of = |is: fn(Work) -> bool| shown.clone().filter(|s| is(s.work)).count();
+    let counts = Counts {
+        // An agent that runs counts as work of its session.
+        working: shown
+            .clone()
+            .filter(|s| s.work == Work::Working || !s.agents.is_empty())
+            .count(),
+        needs_you: count_of(|work| work == Work::NeedsPermission),
+        waits_for_autofix: count_of(|work| work == Work::WaitsForAutofix),
+        open_requests: projects.iter().map(|p| p.requests.len()).sum(),
+        // One with a request is in the group of those.
+        idle: 0,
+    };
     Snapshot {
-        projects: projects.collect(),
-        counts: Counts::default(),
+        projects,
+        counts,
         waiting: Vec::new(),
     }
 }

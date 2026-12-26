@@ -9,7 +9,8 @@
 //!
 //! - [`layout`] turns a snapshot into the rectangles and lines of the map.
 //! - [`words`] says what the cards say.
-//! - `draw` draws the map.
+//! - `draw` draws the map, `view` keeps which part of it is shown, and `tooltip`
+//!   shows all there is to say about a run.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the state, and the components
 //! of [`crate::material`].
@@ -19,7 +20,9 @@ use std::time::{Duration, Instant};
 use codemason_app_core::app::App;
 use codemason_app_core::session_map::{Counts, Filters, Snapshot, UPDATE_RATES};
 use codemason_storage::RunKind;
-use egui::{Align, Frame, Id, Layout, Margin, Panel, Role, Sense, Stroke, WidgetInfo, vec2};
+use egui::{
+    Align, Frame, Id, Layout, Margin, Panel, Role, Sense, Stroke, ViewportId, WidgetInfo, vec2,
+};
 
 use crate::dialogs::spec_coverage;
 use crate::icons::Icon;
@@ -35,12 +38,14 @@ use crate::panels::{empty_state, keyboard_owner};
 
 mod draw;
 pub mod layout;
+mod tooltip;
+mod view;
 pub mod words;
 
 use draw::{MapAction, ShownEvent, draw_map};
 
-/// How long an event is drawn on the map, in seconds.
-const EVENT_SECS: f64 = 5.0;
+/// How long an event is drawn on the map.
+const EVENT_TIME: Duration = Duration::from_secs(5);
 
 /// Width of the field for the rate, in points, and of all controls at the right.
 const RATE_WIDTH: f32 = 128.0;
@@ -56,27 +61,60 @@ const EVENT_ROWS: f32 = 3.0;
 /// Width of the times in the strip, in points.
 const TIME_WIDTH: f32 = 56.0;
 
+/// How far the map's clock may be behind the time of day.
+const CLOCK_LAG: Duration = Duration::from_secs(1);
+
 /// The time of a frame.
 #[derive(Debug, Clone, Copy)]
 struct Moment {
-    /// By the clock of the snapshots.
+    /// By the map's own clock, which is that of the snapshots.
     now: Instant,
-    /// By egui's clock, in seconds.
+    /// By egui's clock, in seconds: only for motion that repeats, since every
+    /// window has a clock of its own.
     time: f64,
     /// Whether anything may move: animations are on and the map is not paused.
     has_motion: bool,
 }
 
+/// The map's clock as of the last frame.
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    /// The window of that frame, and its egui time.
+    window: ViewportId,
+    time: f64,
+    now: Instant,
+}
+
 impl Moment {
-    /// The time of this frame. `now` follows egui's clock, so that the map goes
-    /// by one clock only, which a test can set.
+    /// The time of this frame. `now` goes on with egui's clock, so that a test
+    /// can set it, and never goes back when the map moves to another window,
+    /// whose egui time starts at 0.
     fn of(ctx: &egui::Context, is_paused: bool) -> Self {
         let time = ctx.input(|i| i.time);
+        let window = ctx.viewport_id();
+        let real = Instant::now();
+        let first = Clock {
+            window,
+            time,
+            now: real,
+        };
         let slot = Id::unique("codemason_session_map_clock");
-        let (start, instant) =
-            ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(slot, || (time, Instant::now())));
+        let now = ctx.data_mut(|d| {
+            let clock = d.get_temp_mut_or_insert_with(slot, || first);
+            let passed = Duration::try_from_secs_f64(time - clock.time).ok();
+            let now = match passed.filter(|_| clock.window == window) {
+                Some(passed) => clock.now + passed,
+                None => clock.now.max(real),
+            };
+            // A window that is opened again has its old id, and may be older
+            // than it was when it last showed the map.
+            let is_behind = real.saturating_duration_since(now) > CLOCK_LAG;
+            let now = if is_behind { real } else { now };
+            *clock = Clock { now, ..first };
+            now
+        });
         Self {
-            now: instant + Duration::from_secs_f64((time - start).max(0.0)),
+            now,
             time,
             has_motion: !is_paused && motion_time(ctx) > 0.0,
         }
@@ -100,6 +138,7 @@ struct Seen {
 /// * `app` - the sessions, and what the map keeps in `App::session_map`.
 /// * `palette` - the colours.
 pub fn session_map_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    let pane = ui.max_rect();
     let now = Moment::of(ui.ctx(), app.session_map.is_paused).now;
     app.update_session_map(now);
     let Some(counts) = app.session_map.snapshot.as_ref().map(|map| map.counts) else {
@@ -119,7 +158,7 @@ pub fn session_map_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     if let Some(map) = app.session_map.snapshot.clone() {
         if map.projects.is_empty() {
             nothing(ui, app, palette, &map, now);
-        } else if let Some(action) = draw_map(ui, palette, &map, &events, &moment, fit) {
+        } else if let Some(action) = draw_map(ui, palette, &map, &events, pane, &moment, fit) {
             act(ui.ctx(), app, action, now);
         }
     }
@@ -159,28 +198,27 @@ fn act(ctx: &egui::Context, app: &mut App, action: MapAction, now: Instant) {
 }
 
 /// The events to draw on the map, newest first. One is drawn for
-/// [`EVENT_SECS`] from when it happened, but not while the map is paused.
+/// [`EVENT_TIME`] from when it happened, but not while the map is paused.
 fn new_events(ctx: &egui::Context, app: &App, moment: &Moment) -> Vec<ShownEvent> {
     let slot = Id::unique("codemason_session_map_seen");
     let mut seen = ctx.data(|d| d.get_temp::<Seen>(slot)).unwrap_or_default();
     let new = app.session_map.events.iter();
-    let new = new.take_while(|event| event.nr > seen.nr).map(|event| {
-        let age = event.at.elapsed().as_secs_f64();
-        ShownEvent {
+    let new = new
+        .take_while(|event| event.nr > seen.nr)
+        .map(|event| ShownEvent {
             event: event.clone(),
-            until: moment.time + EVENT_SECS - age,
-        }
-    });
+            until: moment.now + EVENT_TIME.saturating_sub(event.at.elapsed()),
+        });
     let mut shown: Vec<ShownEvent> = new.collect();
     if let Some(newest) = shown.first() {
         seen.nr = newest.event.nr;
     }
     shown.append(&mut seen.shown);
-    shown.retain(|event| event.until > moment.time && !app.session_map.is_paused);
+    shown.retain(|event| event.until > moment.now && !app.session_map.is_paused);
     // Without motion nothing else asks for the frame in which one ends.
-    let ends = shown.iter().map(|event| event.until - moment.time);
-    if let Some(next) = ends.reduce(f64::min) {
-        ctx.request_repaint_after(Duration::from_secs_f64(next));
+    let ends = shown.iter().map(|event| event.until - moment.now);
+    if let Some(next) = ends.min() {
+        ctx.request_repaint_after(next);
     }
     seen.shown = shown.clone();
     ctx.data_mut(|d| d.insert_temp(slot, seen));
@@ -361,19 +399,15 @@ fn strip(ui: &mut egui::Ui, app: &App, palette: &Palette, moment: &Moment) {
                 }
                 let font = egui::FontId::proportional(text_size::BODY - 1.0);
                 let mut left = rect.left();
-                for (words, colour, width) in [
-                    (time, muted, TIME_WIDTH),
-                    (subject, palette.info, rect.width() / 3.0),
-                    (text, ink, f32::INFINITY),
+                for (words, colour, width, column) in [
+                    (time, muted, TIME_WIDTH, Some(TIME_WIDTH)),
+                    (subject, palette.info, rect.width() / 3.0, None),
+                    (text, ink, f32::INFINITY, None),
                 ] {
                     let room = width.min(rect.right() - left);
                     let galley = elided_galley(ui, &words, font.clone(), colour, room);
                     let at = egui::pos2(left, rect.center().y - galley.size().y / 2.0);
-                    left += if colour == muted {
-                        TIME_WIDTH
-                    } else {
-                        galley.size().x + 10.0
-                    };
+                    left += column.unwrap_or(galley.size().x + 10.0);
                     ui.painter().galley(at, galley, colour);
                 }
             }

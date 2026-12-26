@@ -323,6 +323,8 @@ mod test_sandboxes_dialog;
 mod test_session_map_gui;
 #[path = "test_session_map_layout.rs"]
 mod test_session_map_layout;
+#[path = "test_session_map_motion.rs"]
+mod test_session_map_motion;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
 #[path = "test_sessions_row_card.rs"]
