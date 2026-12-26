@@ -37,7 +37,7 @@
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, RowAction};
 use codemason_app_core::input_event::{Key, KeyInput};
 
 use super::{
@@ -806,6 +806,10 @@ pub const DELETE_WORKTREE: &str = "Delete its worktree and branch too";
 /// the checkout and branch go too. The choice is a checkbox rather than a third
 /// button, so the two-option cursor and what Enter means do not change.
 ///
+/// A project delete can ask a second question in the same place, so a click
+/// counts only when all of it was made with that question on the screen
+/// (`answer_guard`).
+///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
@@ -833,6 +837,17 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
     // the action is matched on in app-core when the answer is taken, never here.
     let worktree = app.row_action_worktree().cloned();
     let worktree_ticked = app.row_action_confirm_worktree();
+    let question = match &action {
+        RowAction::DeleteProject {
+            active,
+            asks_sessions: true,
+            ..
+        } => 1 + *active as u64,
+        _ => 0,
+    };
+    let slot = egui::Id::unique("codemason_row_action_question");
+    let guard = answer_guard::draw(ctx, slot, question);
+    let takes_clicks = question == 0 || guard.takes_clicks;
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
         ctx,
@@ -861,7 +876,7 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
                 }
             }
             ui.add_space(space::LG);
-            yes_no_actions(ui, &palette, confirm, yes);
+            two_option_actions(ui, &palette, (confirm, CANCEL), yes, takes_clicks);
             ui.add_space(space::LG);
             material_hint(
                 ui,
