@@ -280,3 +280,41 @@ fn test_projects_crud_project_sessions_use_the_project_index() {
         "plan was: {plan:?}"
     );
 }
+
+#[test]
+fn test_projects_crud_session_roots_cover_archived_and_hidden_runs() {
+    use codemason_storage::storage::SessionKind;
+    let storage = Storage::open_in_memory().expect("storage");
+    let dir = "/nonexistent/roots";
+    storage.create_session("open", dir).expect("open");
+    storage.create_session("old", dir).expect("old");
+    storage.archive_session("old").expect("archive");
+    for (id, parent, kind) in [
+        ("child", Some("open"), SessionKind::Subagent),
+        ("job", None, SessionKind::ScheduledRun),
+        ("flow", None, SessionKind::Workflow),
+        ("step", Some("flow"), SessionKind::Subagent),
+    ] {
+        storage
+            .create_session_with(id, dir, parent, kind)
+            .expect("create");
+    }
+    storage
+        .create_session("elsewhere", "/nonexistent/elsewhere")
+        .expect("elsewhere");
+    let project = storage
+        .get_project_by_worktree(dir)
+        .expect("get")
+        .expect("project");
+
+    let mut roots = storage.project_session_roots(&project.id).expect("roots");
+    roots.sort();
+    assert_eq!(roots, ["job", "old", "open"]);
+
+    for id in &roots {
+        storage.delete_session(id).expect("delete");
+    }
+    storage
+        .archive_project(&project.id)
+        .expect("nothing live is left");
+}
