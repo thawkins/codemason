@@ -30,6 +30,13 @@ command line, as an HTTP server and inside your editor.
   without losing data. Both are opt-in: `/tools lazy on`, `/gcf on`.
 - **Safe to try** - undo the last turn with its file changes, and run a session's tools in Docker, Podman or
   Kubernetes instead of on your machine.
+- **Local window, remote work** - point a session at a codemason server on another
+  machine. The turn runs there; its text, tool calls and permission requests show up
+  live in your window, and your approvals go back
+  ([how-to](docs/howtos/sandbox-backends.md#36-the-remote-backend)).
+- **Works with other agents** - over the Agent Client Protocol (ACP), hand turns to
+  Claude Code, Codex or Gemini CLI and follow them in the same window, or serve
+  editors such as Zed (an optional build feature; [how-to](docs/howtos/acp.md)).
 - **Follow-through** - reviews pull requests, and Auto-fix wakes a session when CI
   fails or a reviewer comments.
 - **Research** - compares products, tracks topics and writes sourced reports.
