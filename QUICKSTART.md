@@ -2676,6 +2676,8 @@ is sent to the model for review and error resolution.
 the model runs it. `cd ..` is refused; the `bash_reset` tool returns to the
 working directory.
 
+The command always runs on your own computer, even when the session uses a sandbox.
+
 This also works in headless `cdmn run` mode:
 
 ```bash

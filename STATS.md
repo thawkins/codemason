@@ -11,12 +11,12 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,203,503 (1,190,877 in `crates/` + 12,626 in root `src/`/`tests/`) |
-| Total Rust files | 2,875 (2,843 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,662 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,604 consolidated `tests/test_*.rs` files (1,590 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 125 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,204,042 (1,191,416 in `crates/` + 12,626 in root `src/`/`tests/`) |
+| Total Rust files | 2,876 (2,844 under `crates/` + 32 in root `src/`/`tests/`) |
+| Tests defined | 21,676 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,605 consolidated `tests/test_*.rs` files (1,591 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 125 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
-| Tests executed | 21,495 run and passed by `cargo nextest run --workspace` on 2026-12-26 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
+| Tests executed | 21,512 run and passed by `cargo nextest run --workspace` on 2026-12-26 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 17 (+1 in `vendor/html2text`) |
 | Tools registered | 159 in 22 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |
