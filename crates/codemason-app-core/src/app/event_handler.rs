@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use codemason_agent::team::{self, Mailbox, MailboxMessage, MessageType, TeamMember, TeamStore};
 use codemason_agent::{
     agent::ModelRef,
-    event::{Event, FinishReason},
+    event::{CutOff, Event, FinishReason},
     message::{Message, MessagePart, Role},
     permission::PermissionRequest,
     provider::ModelInfo,
@@ -506,6 +506,13 @@ impl App {
                 ref message_id,
             } if self.is_current_session(session_id) => {
                 self.session.failed_message = Some(message_id.clone());
+            }
+            Event::TurnCutOff {
+                ref session_id,
+                ref message_id,
+                cause,
+            } if self.is_current_session(session_id) => {
+                self.session.cut_off_message = Some((message_id.clone(), cause));
             }
             Event::TokenUsage {
                 ref session_id,
@@ -1694,6 +1701,15 @@ impl App {
         if failed {
             self.session.turn_failed = true;
         }
+        let reported = self.session.cut_off_message.take();
+        let cut_off = match reason {
+            FinishReason::Length | FinishReason::Truncation => Some(CutOff::ReplyLength),
+            FinishReason::Cancelled => None,
+            FinishReason::Stop | FinishReason::ToolUse | FinishReason::ContentFilter => reported
+                .filter(|(id, _)| id == message_id)
+                .map(|(_, cause)| cause),
+        };
+        self.session.cut_off = cut_off.is_some();
         if *reason == FinishReason::Cancelled {
             self.session.agent_halted = true;
             self.status = "halted - /resume to continue".to_string();
@@ -1748,8 +1764,12 @@ impl App {
         // (or finish the run). Skip when the turn was cancelled so the
         // user can resume manually with `/spec impl`, and when it failed:
         // its task is not done, and the next one would fail the same way.
+        // The task of a turn that was cut off is not known to be done either.
         if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled && !failed {
-            self.advance_spec_impl();
+            match cut_off {
+                Some(cause) => self.report_cut_off_spec_impl(cause),
+                None => self.advance_spec_impl(),
+            }
         }
 
         // Autopilot auto-continue: after agent completes a turn without calling
@@ -5015,6 +5035,27 @@ impl App {
                 });
             }
         });
+    }
+
+    /// Say in the transcript that the spec run waits at its task, because
+    /// `cause` cut the turn off.
+    fn report_cut_off_spec_impl(&mut self, cause: CutOff) {
+        let Some(state) = self.session.spec_impl_state.as_ref() else {
+            return;
+        };
+        let first = state.current_rank.saturating_sub(1);
+        let group = state.runner.group_len(state.current_rank).max(1);
+        let ids = state.task_ids.iter().skip(first).take(group);
+        let ids: Vec<&str> = ids.map(String::as_str).collect();
+        let why = match cause {
+            CutOff::StepLimit => "the turn reached its limit of steps",
+            CutOff::ReplyLength => "the reply was cut off",
+        };
+        self.append_assistant_text(&format!(
+            "From: /spec impl\n\n[warn] Paused at **{}**: {why}. \
+             Send a prompt to continue the run.",
+            ids.join(", "),
+        ));
     }
 
     /// Advance the running spec implementation to its next task.

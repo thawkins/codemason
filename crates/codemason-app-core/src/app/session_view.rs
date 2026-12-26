@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8};
 
 use codemason_agent::agent::AgentInfo;
+use codemason_agent::event::CutOff;
 use codemason_agent::message::Message;
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
@@ -424,6 +425,12 @@ pub struct SessionView {
     /// [`Self::turn_failed`] cannot say so while the turn runs: a turn can
     /// survive an error it reported.
     pub(crate) failed_message: Option<String>,
+    /// The message whose `MessageEnd` will close a turn that was cut off, and
+    /// what cut it off.
+    pub(crate) cut_off_message: Option<(String, CutOff)>,
+    /// The last turn that ended was cut off, so a `/spec impl` run of this
+    /// session waits for the user. It is no failure of the session.
+    pub(crate) cut_off: bool,
     // ---- M6: per-session working directory ----
     /// The directory this session works in (`sessions.directory`). Empty
     /// until the session is created or loaded; focusing the session makes it
@@ -590,6 +597,8 @@ impl SessionView {
             errored: false,
             turn_failed: false,
             failed_message: None,
+            cut_off_message: None,
+            cut_off: false,
             directory: std::path::PathBuf::new(),
             tool_list_views: HashMap::new(),
         }
@@ -780,6 +789,8 @@ impl std::fmt::Debug for SessionView {
             .field("errored", &self.errored)
             .field("turn_failed", &self.turn_failed)
             .field("failed_message", &self.failed_message)
+            .field("cut_off_message", &self.cut_off_message)
+            .field("cut_off", &self.cut_off)
             .field("directory", &self.directory)
             .finish_non_exhaustive()
     }

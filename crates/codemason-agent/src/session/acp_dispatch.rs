@@ -16,7 +16,7 @@ use codemason_config::{AcpAgentConfig, Config, job_sandbox};
 
 use crate::acp::{self, AcpError, AcpUpdate};
 use crate::agent::AgentInfo;
-use crate::event::{Event, EventBus, FinishReason};
+use crate::event::{CutOff, Event, EventBus, FinishReason};
 use crate::message::{Message, MessagePart, Role};
 use crate::session::processor::SessionProcessor;
 
@@ -221,8 +221,12 @@ impl SessionProcessor {
         .await;
 
         // 4. Persist the final assistant message (the accumulated agent text).
+        let mut cut_off = None;
         let (text, failure): (String, Option<AcpError>) = match outcome {
-            Ok(outcome) => (outcome.text, None),
+            Ok(outcome) => {
+                cut_off = cut_off_for(&outcome.stop_reason);
+                (outcome.text, None)
+            }
             Err(error) => (String::new(), Some(error)),
         };
         let mut assistant_msg = Message::new(
@@ -237,6 +241,9 @@ impl SessionProcessor {
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
             None => {
+                if let Some(cause) = cut_off {
+                    self.publish_turn_cut_off(session_id, &assistant_msg_id, cause);
+                }
                 self.publish_dispatch_turn_end(
                     session_id,
                     assistant_msg_id,
@@ -282,6 +289,15 @@ impl SessionProcessor {
                 Err(error.into())
             }
         }
+    }
+}
+
+/// What cut a turn off that an ACP agent ended with `stop_reason`, if anything.
+fn cut_off_for(stop_reason: &str) -> Option<CutOff> {
+    match stop_reason {
+        "max_turn_requests" => Some(CutOff::StepLimit),
+        "max_tokens" => Some(CutOff::ReplyLength),
+        _ => None,
     }
 }
 

@@ -5,7 +5,7 @@
 //! 2. Valid JSON payload with expected fields.
 //! 3. No panics during serialization.
 
-use codemason_agent::event::{Event, FinishReason};
+use codemason_agent::event::{CutOff, Event, FinishReason};
 use codemason_server::sse::event_to_parts;
 use serde_json::Value;
 
@@ -354,6 +354,25 @@ fn test_turn_failed() {
     assert_eq!(name, "turn_failed");
     assert_eq!(v["session_id"], "s1");
     assert_eq!(v["message_id"], "m1");
+}
+
+#[test]
+fn test_turn_cut_off() {
+    for (cause, label) in [
+        (CutOff::StepLimit, "step_limit"),
+        (CutOff::ReplyLength, "reply_length"),
+    ] {
+        let (name, v) = parse_data(&Event::TurnCutOff {
+            session_id: "s1".into(),
+            message_id: "m1".into(),
+            cause,
+        });
+        assert_eq!(name, "turn_cut_off");
+        assert_eq!(v["session_id"], "s1");
+        assert_eq!(v["message_id"], "m1");
+        assert_eq!(v["cause"], label);
+        assert_eq!(CutOff::from_label(label), Some(cause));
+    }
 }
 
 // -- Infrastructure events (no session_id) --------------------------------

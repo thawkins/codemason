@@ -313,6 +313,10 @@
   every task that was left and then reported the spec as implemented, with no work done.
   The run now stays at its task until you go on. The HTTP event stream has a new
   `turn_failed` event before the `message_end` of such a turn.
+- `/spec impl` no longer marks a task as completed when its turn was cut off, by the maximum
+  number of steps or by the length of the reply. The run pauses at the task and says why in
+  the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
+  event for a turn whose `message_end` does not give that reason.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
   no longer reports an error. `/resume` continues it.
 - What a command reports goes to the session it was started in, also when you selected

@@ -660,7 +660,7 @@ fn live_spec<'a>(app: &'a App, id: &str) -> Option<(&'a SessionView, &'a SpecImp
 /// Whether the live spec run of the session in `view` has to be taken up again
 /// by the user.
 fn spec_is_paused(view: &SessionView) -> bool {
-    view.agent_halted || view.last_turn_failed()
+    view.agent_halted || view.last_turn_failed() || (view.cut_off && !view.turn_in_flight())
 }
 
 /// Reads the running loops, and remembers one that has stopped until its end is

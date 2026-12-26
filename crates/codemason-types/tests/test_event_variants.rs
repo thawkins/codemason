@@ -5,7 +5,7 @@
 //! every variant is constructed once and its concrete label / session id is
 //! asserted.
 
-use codemason_types::event::{Event, FinishReason, ToolCallBatchEntry};
+use codemason_types::event::{CutOff, Event, FinishReason, ToolCallBatchEntry};
 use codemason_types::permission::PermissionDecision;
 
 /// A single variant plus its expected `type_name()` and `session_id()`.
@@ -193,6 +193,15 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
                 message_id: s("m"),
             },
             "TurnFailed",
+            Some("s"),
+        ),
+        variant(
+            Event::TurnCutOff {
+                session_id: s("s"),
+                message_id: s("m"),
+                cause: CutOff::StepLimit,
+            },
+            "TurnCutOff",
             Some("s"),
         ),
         variant(
@@ -860,7 +869,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
 #[test]
 fn type_name_matches_every_variant() {
     let all = all_variants();
-    assert_eq!(all.len(), 84, "variant table drifted from the enum");
+    assert_eq!(all.len(), 85, "variant table drifted from the enum");
     // The enum declares the same number of labels in `type_name`.
     for (event, expected, _) in &all {
         assert_eq!(

@@ -45,6 +45,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use codemason_config::{BackendConfig, ExecutionBackendKind};
+use codemason_types::event::CutOff;
 
 use super::{BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend};
 use crate::tool::ToolOutput;
@@ -293,6 +294,11 @@ pub enum RemoteUpdate {
     },
     /// The remote turn has failed (`turn_failed`); its `message_end` follows.
     TurnFailed,
+    /// The remote turn was cut off (`turn_cut_off`); its `message_end` follows.
+    TurnCutOff {
+        /// What cut it off; `None` for a cause that this version does not know.
+        cause: Option<CutOff>,
+    },
     /// The remote turn's assistant message ended (`message_end`).
     MessageEnd {
         /// Remote message id.
@@ -341,6 +347,8 @@ pub struct RemoteTurnOutcome {
     pub stop_reason: String,
     /// Whether the server said that the turn failed (`turn_failed`).
     pub failed: bool,
+    /// What the server said cut the turn off (`turn_cut_off`).
+    pub cut_off: Option<CutOff>,
     /// How many streamed updates were delivered during the turn.
     pub updates: usize,
 }
@@ -940,6 +948,10 @@ pub async fn relay_turn(
                             outcome.failed = true;
                             false
                         }
+                        RemoteUpdate::TurnCutOff { cause } => {
+                            outcome.cut_off = *cause;
+                            false
+                        }
                         _ => false,
                     };
                     outcome.updates += 1;
@@ -1122,6 +1134,9 @@ fn decode_update(name: &str, data: &str) -> RemoteUpdate {
             error: string("error"),
         },
         "turn_failed" => RemoteUpdate::TurnFailed,
+        "turn_cut_off" => RemoteUpdate::TurnCutOff {
+            cause: CutOff::from_label(&string("cause")),
+        },
         "message_end" => RemoteUpdate::MessageEnd {
             message_id: string("message_id"),
             reason: string("reason"),

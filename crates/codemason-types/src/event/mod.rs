@@ -70,6 +70,37 @@ impl FinishReason {
     }
 }
 
+/// What cut a turn off before its agent was done.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CutOff {
+    /// The turn took all the steps it may take.
+    StepLimit,
+    /// The reply grew longer than it may be, or its stream just stopped.
+    ReplyLength,
+}
+
+impl CutOff {
+    /// The stable label in the HTTP event stream (`step_limit`, `reply_length`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StepLimit => "step_limit",
+            Self::ReplyLength => "reply_length",
+        }
+    }
+
+    /// Parse a label of [`Self::as_str`]; `None` for any other text.
+    #[must_use]
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "step_limit" => Some(Self::StepLimit),
+            "reply_length" => Some(Self::ReplyLength),
+            _ => None,
+        }
+    }
+}
+
 /// P-15: one tool call's lifecycle summary inside a [`Event::ToolCallBatch`].
 ///
 /// Bundles the `ToolCallStart` + `ToolCallEnd` + `ToolResult` data for a
@@ -393,6 +424,22 @@ pub enum Event {
         session_id: String,
         /// The id that the closing `MessageEnd` carries.
         message_id: String,
+    },
+    /// The turn that the next [`Self::MessageEnd`] with this message id closes
+    /// was cut off, which the reason of that end does not say.
+    ///
+    /// A turn at its step limit ends with the reason of its last step,
+    /// [`FinishReason::ToolUse`], and so does one that ends with
+    /// `agent_complete`. A turn that an ACP agent ended has the reason
+    /// [`FinishReason::Stop`], whatever the agent said. The reasons [`FinishReason::Length`] and
+    /// [`FinishReason::Truncation`] speak for themselves and have no such event.
+    TurnCutOff {
+        /// Session whose turn was cut off.
+        session_id: String,
+        /// The id that the closing `MessageEnd` carries.
+        message_id: String,
+        /// What cut it off.
+        cause: CutOff,
     },
     /// A local service (e.g. a keyless local provider's runtime) failed to
     /// start within the configured timeout.
@@ -1521,6 +1568,7 @@ impl Event {
             Self::AutofixTrigger { .. } => "AutofixTrigger",
             Self::AgentError { .. } => "AgentError",
             Self::TurnFailed { .. } => "TurnFailed",
+            Self::TurnCutOff { .. } => "TurnCutOff",
             Self::ServiceStartError { .. } => "ServiceStartError",
             Self::McpStatusChanged { .. } => "McpStatusChanged",
             Self::McpServerEnabledChanged { .. } => "McpServerEnabledChanged",
@@ -1620,6 +1668,7 @@ impl Event {
             | Self::AutofixTrigger { session_id, .. }
             | Self::AgentError { session_id, .. }
             | Self::TurnFailed { session_id, .. }
+            | Self::TurnCutOff { session_id, .. }
             | Self::ServiceStartError { session_id, .. }
             | Self::TokenUsage { session_id, .. }
             | Self::RunCostSummary { session_id, .. }

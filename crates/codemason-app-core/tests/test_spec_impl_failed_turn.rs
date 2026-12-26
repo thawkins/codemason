@@ -32,9 +32,9 @@ use crate::test_session_map::{ALL, fresh, run_spec, session, turn_ends, turn_sta
 #[path = "support/mod.rs"]
 mod support;
 
-/// Why a turn fails.
+/// Why a turn fails, or what else keeps it from ending well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fault {
+pub enum Fault {
     /// The model client cannot be created.
     Client,
     /// The remote backend cannot be reached.
@@ -43,23 +43,42 @@ enum Fault {
     Acp,
     /// The external ACP agent hangs until the user stops it.
     AcpHangs,
+    /// The model never comes to an end within the steps it has.
+    Steps,
+    /// The reply of the model is longer than it may be.
+    Length,
+    /// The reply of the model stops without a word why.
+    Silent,
+    /// As [`Self::Steps`], on a remote server.
+    RemoteSteps,
+    /// As [`Self::Length`], on a remote server.
+    RemoteLength,
+    /// As [`Self::Steps`], by an external ACP agent.
+    AcpSteps,
+    /// As [`Self::Length`], by an external ACP agent.
+    AcpLength,
+    /// The model says with `agent_complete` that it is done.
+    Completes,
     /// Nothing is wrong.
     None,
 }
 
 /// The switch and the counter of a [`Scripted`] provider.
 #[derive(Default)]
-struct Script {
+pub struct Script {
     /// No client can be created while this is set.
     broken: AtomicBool,
     /// How often a client was asked for.
     asked: AtomicUsize,
+    /// What the model answers: the fault whose reply it is.
+    reply: std::sync::Mutex<Option<Fault>>,
 }
 
 /// A provider that needs no key; its model answers `done`.
 struct Scripted(Arc<Script>);
 
-struct Answers;
+/// Its client, which is kept from one turn to the next.
+struct Answers(Arc<Script>);
 
 #[async_trait::async_trait]
 impl LlmClient for Answers {
@@ -67,14 +86,47 @@ impl LlmClient for Answers {
         &self,
         _request: ChatRequest,
     ) -> anyhow::Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        Ok(Box::pin(futures::stream::iter([
-            StreamEvent::TextDelta {
-                text: "done".to_string(),
-            },
-            StreamEvent::Finish {
-                reason: LlmFinishReason::Stop,
-            },
-        ])))
+        let tool = |name: &str, args: serde_json::Value| {
+            let id = "call".to_string();
+            vec![
+                StreamEvent::ToolCallStart {
+                    id: id.clone(),
+                    name: name.to_string(),
+                },
+                StreamEvent::ToolCallDelta {
+                    id: id.clone(),
+                    args_json: args.to_string(),
+                },
+                StreamEvent::ToolCallEnd { id },
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::ToolUse,
+                },
+            ]
+        };
+        let text = |text: &str| StreamEvent::TextDelta {
+            text: text.to_string(),
+        };
+        let fault = *self.0.reply.lock().expect("reply");
+        let events = match fault {
+            Some(Fault::Steps) => tool("read", serde_json::json!({"path": "missing.txt"})),
+            Some(Fault::Completes) => {
+                tool("agent_complete", serde_json::json!({"summary": "done"}))
+            }
+            Some(Fault::Length) => vec![
+                text("partial"),
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::Length,
+                },
+            ],
+            Some(Fault::Silent) => vec![text("partial")],
+            _ => vec![
+                text("done"),
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::Stop,
+                },
+            ],
+        };
+        Ok(Box::pin(futures::stream::iter(events)))
     }
 }
 
@@ -124,12 +176,13 @@ impl Provider for Scripted {
     ) -> anyhow::Result<Box<dyn LlmClient>> {
         self.0.asked.fetch_add(1, Ordering::SeqCst);
         anyhow::ensure!(!self.0.broken.load(Ordering::SeqCst), "no client");
-        Ok(Box::new(Answers))
+        Ok(Box::new(Answers(Arc::clone(&self.0))))
     }
 }
 
-/// An ACP agent that answers the handshake, starts to reply and then hangs.
-const HANGING_AGENT: &str = r#"
+/// An ACP agent that answers the handshake and starts to reply. It then ends
+/// the turn with the reason it was started with, or hangs without one.
+const ACP_AGENT: &str = r#"
 import sys, json
 
 def send(obj):
@@ -142,19 +195,31 @@ for line in sys.stdin:
         send({"method": "session/update", "params": {"sessionId": "s-1", "update": {
             "sessionUpdate": "agent_message_chunk",
             "content": {"type": "text", "text": "partial"}}}})
+        if len(sys.argv) > 1:
+            send({"id": req["id"], "result": {"stopReason": sys.argv[1]}})
     else:
         send({"id": req["id"], "result": {"protocolVersion": 1, "sessionId": "s-1"}})
 "#;
 
 /// The config under which a turn has `fault`.
-fn config(fault: Fault) -> Config {
+fn config(fault: Fault, url: Option<&str>) -> Config {
     let mut config = Config::default();
     match fault {
-        Fault::Client | Fault::None => {}
-        Fault::Remote => {
-            // Reserved and released, so nothing listens there.
-            let port = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-            let url = format!("http://{}", port.local_addr().expect("address"));
+        Fault::Client
+        | Fault::Steps
+        | Fault::Length
+        | Fault::Silent
+        | Fault::Completes
+        | Fault::None => {}
+        Fault::Remote | Fault::RemoteSteps | Fault::RemoteLength => {
+            let url = url.map_or_else(
+                || {
+                    // Reserved and released, so nothing listens there.
+                    let port = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+                    format!("http://{}", port.local_addr().expect("address"))
+                },
+                str::to_string,
+            );
             config.execution_backend = Some(ExecutionBackend::Config(BackendConfig {
                 id: "gone".to_string(),
                 kind: "remote".to_string(),
@@ -163,12 +228,18 @@ fn config(fault: Fault) -> Config {
                 ..BackendConfig::default()
             }));
         }
-        Fault::Acp | Fault::AcpHangs => {
-            let (command, args) = if fault == Fault::Acp {
-                ("/nonexistent/acp-agent", Vec::new())
+        Fault::Acp | Fault::AcpHangs | Fault::AcpSteps | Fault::AcpLength => {
+            let command = if fault == Fault::Acp {
+                "/nonexistent/acp-agent"
             } else {
-                ("python3", ["-c", HANGING_AGENT].map(String::from).to_vec())
+                "python3"
             };
+            let mut args = ["-c", ACP_AGENT].map(String::from).to_vec();
+            match fault {
+                Fault::AcpSteps => args.push("max_turn_requests".to_string()),
+                Fault::AcpLength => args.push("max_tokens".to_string()),
+                _ => {}
+            }
             let agent = |id: &str| AcpAgentConfig {
                 id: id.to_string(),
                 name: None,
@@ -191,12 +262,40 @@ fn config(fault: Fault) -> Config {
     config
 }
 
+/// A remote server whose every turn is cut off as `fault` says, or `None` when
+/// that is not the fault of one.
+async fn cut_off_server(fault: Fault) -> Option<String> {
+    let end = match fault {
+        // As the server ends it: with the reason of the last step it took.
+        Fault::RemoteSteps => {
+            "event: agent_error\ndata: {\"error\":\"Reached maximum steps (2)\"}\n\n\
+             event: turn_cut_off\ndata: {\"message_id\":\"m\",\"cause\":\"step_limit\"}\n\n\
+             event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"tool_use\"}\n\n"
+        }
+        Fault::RemoteLength => {
+            "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\
+             event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"length\"}\n\n"
+        }
+        _ => return None,
+    };
+    let sessions = || async { axum::Json(serde_json::json!({"id": "r-1", "directory": "/r"})) };
+    let turn = move || async move { ([("content-type", "text/event-stream")], end) };
+    let server = axum::Router::new()
+        .route("/sessions", axum::routing::post(sessions))
+        .route("/sessions/{id}/messages", axum::routing::post(turn));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("port");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, server).await });
+    Some(url)
+}
+
 /// An app with a spec run in session `s`, and what its turns publish.
-struct Run {
-    app: App,
-    bus: Receiver<Event>,
+pub struct Run {
+    pub app: App,
+    pub bus: Receiver<Event>,
     script: Arc<Script>,
-    plan: PathBuf,
+    pub plan: PathBuf,
     /// The first and the last rank of the task or group that is dispatched.
     ranks: (usize, usize),
     _temp: tempfile::TempDir,
@@ -206,7 +305,7 @@ struct Run {
 impl Run {
     /// Session `s` is focused and its run, on task 2 of 3 or on the group of
     /// the first two, has not been dispatched.
-    async fn new(fault: Fault, parallel: bool) -> Self {
+    pub async fn new(fault: Fault, parallel: bool) -> Self {
         let env = crate::global_env_lock();
         let temp = crate::test_temp_dir().expect("scratch dir");
         let script = Arc::new(Script::default());
@@ -221,7 +320,9 @@ impl Run {
         let specs_root = run_spec(&mut app, "s", temp.path(), parallel).await;
         app.switch_to_session("s").expect("open it");
         app.session.selected_model = Some("ollama/scripted".to_string());
+        app.session.agent_info.max_steps = Some(2);
         let bus = app.event_bus.subscribe();
+        let url = cut_off_server(fault).await;
         let run = Self {
             app,
             bus,
@@ -231,24 +332,30 @@ impl Run {
             _temp: temp,
             _env: env,
         };
-        run.configure(fault);
+        run.configure_at(fault, url.as_deref());
         run
     }
 
     /// Makes the turns that follow have `fault`.
-    fn configure(&self, fault: Fault) {
+    pub fn configure(&self, fault: Fault) {
+        self.configure_at(fault, None);
+    }
+
+    /// [`Self::configure`] with the `url` of the remote server.
+    fn configure_at(&self, fault: Fault, url: Option<&str>) {
         *self.app.session_processor.cached_config.lock() = Some(CachedConfig {
-            config: Arc::new(config(fault)),
+            config: Arc::new(config(fault, url)),
             file_mtimes: Vec::new(),
             env_overrides_present: false,
             load_error: None,
         });
         let broken = fault == Fault::Client;
         self.script.broken.store(broken, Ordering::SeqCst);
+        *self.script.reply.lock().expect("reply") = Some(fault);
     }
 
     /// Sends the prompt of the current task, as the driver does.
-    fn dispatch(&mut self) {
+    pub fn dispatch(&mut self) {
         let (first, last) = self.ranks;
         let run = self.app.session.spec_impl_state.as_ref().expect("run");
         let prompt = run.runner.task_prompt(first).expect("prompt");
@@ -256,9 +363,33 @@ impl Run {
             .dispatch_spec_impl_task(prompt, "sample", first, last, 3);
     }
 
+    /// Sends `prompt` to the agent of the focused session, with no task.
+    pub fn dispatch_prompt(&mut self, prompt: &str) {
+        self.app
+            .dispatch_spec_impl_task(prompt.to_string(), "sample", 1, 1, 1);
+    }
+
+    /// The user types `go on` in the focused session, and all is well again.
+    pub async fn go_on(&mut self) {
+        self.configure(Fault::None);
+        self.app.configured_provider = Some(ConfiguredProvider {
+            id: "ollama".to_string(),
+            name: "Scripted".to_string(),
+            source: ProviderSource::Database,
+        });
+        // The first key closes the cost of the last run, if that is shown.
+        let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        self.app.handle_key_event(escape).await;
+        self.app.session.input = "go on".to_string();
+        self.app.session.input_cursor = 5;
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        self.app.handle_key_event(enter).await;
+        self.settle().await;
+    }
+
     /// Hands the app every event until no turn of `s` runs and none came for a
     /// while.
-    async fn settle(&mut self) {
+    pub async fn settle(&mut self) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
             assert!(tokio::time::Instant::now() < deadline, "the turn ends");
@@ -296,7 +427,7 @@ impl Run {
     }
 
     /// The view of `s`, focused or not.
-    fn view(&self) -> &codemason_app_core::app::SessionView {
+    pub fn view(&self) -> &codemason_app_core::app::SessionView {
         let is_s =
             |view: &&codemason_app_core::app::SessionView| view.session_id.as_deref() == Some("s");
         std::iter::once(&self.app.session)
@@ -305,18 +436,18 @@ impl Run {
             .expect("s is open")
     }
 
-    fn plan(&self) -> String {
+    pub fn plan(&self) -> String {
         read(&self.plan)
     }
 
     /// How many prompts `s` was sent.
-    fn prompts(&self) -> usize {
+    pub fn prompts(&self) -> usize {
         let messages = self.view().messages.iter();
         messages.filter(|m| m.role == Role::User).count()
     }
 
     /// The run is where it was, waits for the user, and has written nothing.
-    fn assert_paused(&mut self, plan: &str, case: &str) {
+    pub fn assert_paused(&mut self, plan: &str, case: &str) {
         assert_eq!(self.plan(), plan, "{case}: PLAN.md is as it was");
         assert_eq!(self.prompts(), 1, "{case}: no other task is sent");
         let first = self.ranks.0;
@@ -390,17 +521,7 @@ async fn a_failed_turn_never_completes_a_parallel_group() {
 async fn a_failed_spec_run_can_be_continued() {
     for fault in [Fault::Client, Fault::Remote, Fault::Acp] {
         let mut run = Box::pin(fails(fault, false, false)).await;
-        run.configure(Fault::None);
-        run.app.configured_provider = Some(ConfiguredProvider {
-            id: "ollama".to_string(),
-            name: "Scripted".to_string(),
-            source: ProviderSource::Database,
-        });
-        run.app.session.input = "go on".to_string();
-        run.app.session.input_cursor = 5;
-        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-        run.app.handle_key_event(enter).await;
-        run.settle().await;
+        run.go_on().await;
 
         let plan = run.plan();
         assert_eq!(

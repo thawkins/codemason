@@ -4470,6 +4470,11 @@ implementation (`codemason_specs::converge`).
   rest and advances past the group. Without the flag every group is one task.
   A turn that failed (`Event::TurnFailed` before its `MessageEnd`) changes no
   task: the run stays at the group, and the next good turn takes it up again.
+  So does a turn that was cut off: its `MessageEnd` has the reason `Length` or
+  `Truncation`, or `Event::TurnCutOff` came before it (a local turn at its step
+  limit, an ACP `max_tokens` or `max_turn_requests`). The session has not failed
+  by that; the transcript names the tasks and the cause. A task that the agent
+  marked before the cut keeps its status.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
   Alternatives considered, Rationale per decision) and a runnable
   `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer
@@ -7690,7 +7695,7 @@ that mirrors the remote stream onto the local bus lives in
   `permission_requested`, and `question_requested` render exactly like a local turn
   (FR-021). The assistant placeholder is persisted and updated with the mirrored
   text, so a remote turn is resumable like any other. A `turn_failed` frame marks
-  the local turn as failed too.
+  the local turn as failed too, and a `turn_cut_off` frame as cut off.
 - **Auth and descriptor (FR-004, FR-030).** A `remote` descriptor carries `url`
   (base URL) and `api_key`; the key is sent as a bearer token on every request and
   is redacted from diagnostics. `Config::effective_backend_config()` resolves both

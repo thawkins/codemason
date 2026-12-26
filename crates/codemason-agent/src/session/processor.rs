@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::agent::AgentInfo;
 use crate::cost::{UsageRecord, compute_run_cost, merged_prices};
 use crate::error::classify_message;
-use crate::event::{Event, EventBus, FinishReason};
+use crate::event::{CutOff, Event, EventBus, FinishReason};
 use crate::llm::{ChatContent, ChatMessage, ContentPart, ToolDefinition};
 use crate::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 use crate::permission::PermissionChecker;
@@ -3886,6 +3886,7 @@ impl SessionProcessor {
                 session_id: session_id.to_string(),
                 error: format!("Reached maximum steps ({max_steps})"),
             });
+            self.publish_turn_cut_off(session_id, &env.assistant_msg_id, CutOff::StepLimit);
             return std::ops::ControlFlow::Break(StepExit::Break);
         }
 
@@ -6006,6 +6007,22 @@ impl SessionProcessor {
         self.event_bus.publish(Event::TurnFailed {
             session_id: session_id.to_string(),
             message_id: message_id.to_string(),
+        });
+    }
+
+    /// Say that the turn that the `MessageEnd` of `message_id` will close was
+    /// cut off, where the reason of that end does not say so.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the turn.
+    /// * `message_id` - the id that the `MessageEnd` will carry.
+    /// * `cause` - what cut the turn off.
+    pub(crate) fn publish_turn_cut_off(&self, session_id: &str, message_id: &str, cause: CutOff) {
+        self.event_bus.publish(Event::TurnCutOff {
+            session_id: session_id.to_string(),
+            message_id: message_id.to_string(),
+            cause,
         });
     }
 

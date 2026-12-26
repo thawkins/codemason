@@ -33,7 +33,7 @@ use axum::{
 };
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::backend::{BackendError, BackendErrorKind};
-use codemason_agent::event::{Event, EventBus, FinishReason};
+use codemason_agent::event::{CutOff, Event, EventBus, FinishReason};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::scheduled::backend::{clear_session_backend, register_session_backend};
@@ -606,6 +606,46 @@ async fn a_turn_that_failed_on_the_remote_server_has_failed_here() {
         let agent = AgentInfo::new("general", "General");
         let events = events_of_turn(remote_config(&uid(), &url), agent).await;
         assert_eq!(turn_failed(&events), expected, "{body}");
+        handle.abort();
+    }
+}
+
+/// What the events of a turn say cut it off, right before its end.
+fn cut_off(events: &[Event]) -> Option<CutOff> {
+    let cuts = events.iter().enumerate().filter_map(|(at, event)| {
+        let Event::TurnCutOff {
+            message_id, cause, ..
+        } = event
+        else {
+            return None;
+        };
+        assert!(
+            matches!(&events[at + 1], Event::MessageEnd { message_id: id, .. } if id == message_id),
+            "right before its end: {events:?}"
+        );
+        Some(*cause)
+    });
+    let cuts: Vec<CutOff> = cuts.collect();
+    assert!(cuts.len() <= 1, "said once: {events:?}");
+    cuts.first().copied()
+}
+
+#[tokio::test]
+async fn a_turn_that_was_cut_off_on_the_remote_server_was_cut_off_here() {
+    for (cause, expected) in [
+        ("step_limit", Some(CutOff::StepLimit)),
+        ("reply_length", Some(CutOff::ReplyLength)),
+        ("a cause of a later version", None),
+    ] {
+        let body = format!(
+            "event: turn_cut_off\ndata: {{\"message_id\":\"m1\",\"cause\":\"{cause}\"}}\n\n\
+             event: message_end\ndata: {{\"message_id\":\"m1\",\"reason\":\"tool_use\"}}\n\n"
+        );
+        let (url, handle) = start_mock_server(body).await;
+        let agent = AgentInfo::new("general", "General");
+        let events = events_of_turn(remote_config(&uid(), &url), agent).await;
+        assert_eq!(cut_off(&events), expected, "{cause}");
+        assert!(!turn_failed(&events), "{cause}: it has not failed");
         handle.abort();
     }
 }

@@ -41,7 +41,8 @@ pub fn remote_backend_for_config(config: &codemason_config::Config) -> Option<Ba
 /// Every event is re-published under the **local** session id, because the TUI
 /// filters on it; the remote session id is an implementation detail of the
 /// transport. `MessageEnd` is handled by the caller, which knows the assistant
-/// placeholder id, so it is a no-op here, and so is `TurnFailed`.
+/// placeholder id, so it is a no-op here, and so are `TurnFailed`
+/// and `TurnCutOff`.
 fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
     match update {
         RemoteUpdate::SessionCreated => {}
@@ -152,7 +153,9 @@ fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
                 ),
             });
         }
-        RemoteUpdate::TurnFailed | RemoteUpdate::MessageEnd { .. } => {}
+        RemoteUpdate::TurnFailed
+        | RemoteUpdate::TurnCutOff { .. }
+        | RemoteUpdate::MessageEnd { .. } => {}
         RemoteUpdate::Other { .. } => {}
     }
 }
@@ -409,9 +412,11 @@ impl SessionProcessor {
 
         // 4. Persist the final assistant message (the mirrored text).
         let mut failed_there = false;
+        let mut cut_off = None;
         let (text, reason, failure): (String, FinishReason, Option<RemoteError>) = match outcome {
             Ok(outcome) => {
                 failed_there = outcome.failed;
+                cut_off = outcome.cut_off;
                 (outcome.text, finish_reason_for(&outcome.stop_reason), None)
             }
             Err(error) => (String::new(), FinishReason::Stop, Some(error)),
@@ -432,6 +437,9 @@ impl SessionProcessor {
                 // published here has an id of this computer.
                 if failed_there {
                     self.publish_turn_failed(session_id, &assistant_msg_id);
+                }
+                if let Some(cause) = cut_off {
+                    self.publish_turn_cut_off(session_id, &assistant_msg_id, cause);
                 }
                 let termination = if failed_there || matches!(reason, FinishReason::Cancelled) {
                     codemason_types::activity::TerminationReason::Interrupted
