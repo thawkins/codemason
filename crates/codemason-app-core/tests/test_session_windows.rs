@@ -196,6 +196,9 @@ async fn answering_a_permission_touches_one_session() {
     app.advance_permission_clock_for_tests(Duration::ZERO);
     app.handle_event(ask_permission(&ids[0], "for-a")).await;
     app.handle_event(ask_permission(&ids[1], "for-b")).await;
+    // Both are drawn.
+    app.note_permission_front();
+    app.with_entered_session(&ids[1], App::note_permission_front);
     app.advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
 
     let entered = app.enter_session(&ids[1]).expect("enter");
@@ -205,6 +208,66 @@ async fn answering_a_permission_touches_one_session() {
     assert_eq!(app.session.permission_queue.len(), 1);
     assert_eq!(app.session.permission_queue[0].id, "for-a");
     assert!(view(&app, &ids[1]).permission_queue.is_empty());
+}
+
+/// A question comes up again in the window that opens, and in the main one when that
+/// closes: what was typed there before was not meant for it.
+#[tokio::test]
+async fn the_answer_delays_start_again_in_another_window() {
+    let root = crate::scratch_tempdir("windows-delay-");
+    let dir = project(root.path(), "one");
+    let (mut app, ids) = app_in(&[&dir]);
+    let id = &ids[0];
+    app.advance_permission_clock_for_tests(Duration::ZERO);
+    app.handle_event(ask_permission(id, "ask")).await;
+    let question = Event::QuestionRequested {
+        session_id: id.clone(),
+        request_id: "question".to_string(),
+        question: "Which one?".to_string(),
+        options: vec!["one".to_string()],
+        default_index: None,
+        secret: false,
+    };
+    app.handle_event(question).await;
+    let is_answerable = |app: &mut App| {
+        app.note_permission_front();
+        [
+            app.permission_answerable(),
+            app.note_question_shown("question"),
+        ]
+    };
+    assert_eq!(is_answerable(&mut app), [false; 2]);
+    app.advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+    assert_eq!(is_answerable(&mut app), [true; 2]);
+
+    app.open_session_window(id).expect("window");
+    let in_window = app.with_entered_session(id, is_answerable);
+    assert_eq!(in_window, Some([false; 2]));
+    app.advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+    let in_window = app.with_entered_session(id, is_answerable);
+    assert_eq!(in_window, Some([true; 2]));
+
+    app.close_session_window(id);
+    assert_eq!(is_answerable(&mut app), [false; 2]);
+}
+
+#[tokio::test]
+async fn a_session_that_is_entered_for_a_closure_is_left() {
+    let root = crate::scratch_tempdir("windows-closure-");
+    let dir = project(root.path(), "one");
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    app.open_session_window(&ids[1]).expect("window");
+    let selected = app.session.session_id.clone();
+    assert_ne!(selected.as_ref(), Some(&ids[1]));
+
+    let entered = app.with_entered_session(&ids[1], |app| {
+        assert!(app.with_entered_session(&ids[1], |_| ()).is_none());
+        app.session.session_id.clone()
+    });
+    assert_eq!(entered, Some(Some(ids[1].clone())));
+    assert_eq!(app.session.session_id, selected);
+    assert!(app.with_entered_session(&ids[0], |_| ()).is_none());
+    assert_eq!(app.session.session_id, selected);
 }
 
 #[tokio::test]

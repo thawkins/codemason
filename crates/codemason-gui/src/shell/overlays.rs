@@ -1,5 +1,5 @@
-//! The dialogs and modals that the main window draws over the dock, and what
-//! their answers run.
+//! The dialogs and modals that a window draws over what it shows, and what their
+//! answers run. The App has the session of that window meanwhile.
 //!
 //! Dependencies: `egui`, the dialogs of [`crate::dialogs`] and
 //! [`crate::platform::files`] for a trusted folder.
@@ -10,8 +10,8 @@ use crate::palette::Palette;
 use crate::platform::files;
 
 impl Shell {
-    /// Draw the dialogs and modals that lie over the dock, and run what they
-    /// ask for.
+    /// Draw the dialogs and modals that lie over the window being drawn, and run
+    /// what they ask for.
     ///
     /// # Arguments
     ///

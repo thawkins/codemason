@@ -494,6 +494,9 @@ impl App {
         // The card goes with the dialog that removed it: the app knows the
         // request is no longer watched, so it does not need a read to tell it.
         self.autofix_panel.forget_session(&root);
+        // A read that is under way can have found it still. It leaves its result
+        // where nobody looks.
+        self.autofix_panel_read = Arc::default();
         Ok(Some(label_of(&request)))
     }
 

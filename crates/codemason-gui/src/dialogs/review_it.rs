@@ -66,6 +66,11 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     DIALOG.is_open(ctx)
 }
 
+/// Close the dialog without doing anything, as Escape does.
+pub(super) fn close(ctx: &egui::Context) {
+    DIALOG.close(ctx);
+}
+
 /// Draw the confirmation while it is open.
 ///
 /// # Arguments
