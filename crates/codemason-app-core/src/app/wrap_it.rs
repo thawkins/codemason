@@ -40,6 +40,9 @@ pub const PROTECTED_BRANCHES: [&str; 3] = ["main", "master", "devel"];
 /// The remote whose default branch the guard reads.
 const REMOTE: &str = "origin";
 
+/// The status line while the branch check runs.
+const CHECKING: &str = "wrap it: checking the branch...";
+
 /// The instruction the entry injects into the focused session.
 pub const WRAP_IT_PROMPT: &str = "\
 Wrap this session up.
@@ -76,8 +79,7 @@ pub enum WrapVerdict {
 #[derive(Debug, Clone)]
 pub struct WrapCheck {
     /// The session that was focused when the entry was pressed. The verdict
-    /// belongs to it: a check that lands after the reader moved on applies to
-    /// nothing.
+    /// belongs to it, also when it is not selected any more.
     pub session_id: String,
     /// What the check decided.
     pub verdict: WrapVerdict,
@@ -233,7 +235,7 @@ impl App {
         }
         let slot = Arc::clone(&self.wrap_it_check);
         let dir = self.branch_directory();
-        self.status = "wrap it: checking the branch...".to_string();
+        self.status = CHECKING.to_string();
         tokio::spawn(async move {
             let verdict = tokio::task::spawn_blocking(move || resolve_wrap_verdict(&dir))
                 .await
@@ -251,41 +253,54 @@ impl App {
     /// Apply a finished branch check that [`App::wrap_it`] left on the blocking
     /// pool, injecting the instruction or reporting the refusal.
     ///
-    /// A check belongs to the session that was focused when it was pressed: if
-    /// the reader moved to another session before it landed, it is dropped
-    /// rather than sent to whatever is focused now.
+    /// A check belongs to the session that was focused when it was pressed. If
+    /// the reader moved to another session before it landed, the turn starts
+    /// (or queues) in the first one, in that session's own folder, and what
+    /// would be on the status line goes into its transcript. When that session
+    /// is closed nothing is started, and it says so when it is opened again.
     ///
     /// # Returns
     ///
     /// `true` when a finished check was taken off the slot, so a caller can tell
-    /// "applied (or dropped with its session)" from "still running".
+    /// "applied" from "still running".
     pub fn poll_wrap_it_result(&mut self) -> bool {
         let check = {
             let mut guard = recover_poisoned(self.wrap_it_check.lock(), "wrap_it_check");
             guard.take()
         };
-        let Some(check) = check else {
+        let Some(WrapCheck {
+            session_id,
+            verdict,
+        }) = check
+        else {
             return false;
         };
-        if self.session.session_id.as_deref() != Some(check.session_id.as_str()) {
-            tracing::debug!(
-                session_id = check.session_id,
-                "wrap it: the branch check landed after the session changed; dropped"
-            );
-            return true;
-        }
-        match check.verdict {
-            WrapVerdict::Refuse { status } => self.status = status,
+        let message = match verdict {
+            WrapVerdict::Refuse { status } => Some(status),
             WrapVerdict::Wrap {
                 branch,
                 default_branch,
-            } => {
-                // Kept for the re-check a queued instruction gets as it leaves
-                // the queue: it compares against the default branch this press
-                // resolved, without querying the remote again.
-                self.session.wrap_it_default_branch = default_branch;
-                self.start_wrap_turn(&branch);
+            } => self
+                .with_open_session(&session_id, |app| {
+                    // Kept for the re-check a queued instruction gets as it
+                    // leaves the queue: it compares against the default branch
+                    // this press resolved, without querying the remote again.
+                    app.session.wrap_it_default_branch = default_branch;
+                    app.start_wrap_turn(&branch)
+                })
+                .unwrap_or_else(|| {
+                    Some("[warn] wrap it: not started, because the session was closed".to_string())
+                }),
+        };
+        if self.is_current_session(&session_id) {
+            if let Some(message) = message {
+                self.status = message;
             }
+        } else {
+            if let Some(message) = message {
+                self.report_to_session(&session_id, &message);
+            }
+            self.end_check_status(CHECKING);
         }
         true
     }
@@ -309,8 +324,13 @@ impl App {
     ///
     /// # Arguments
     ///
-    /// * `branch` - the branch the check allowed, for the status line.
-    fn start_wrap_turn(&mut self, branch: &str) {
+    /// * `branch` - the branch the check allowed, for the message.
+    ///
+    /// # Returns
+    ///
+    /// What to tell the reader when no turn was started: that the instruction
+    /// was queued, or that the queue is full.
+    fn start_wrap_turn(&mut self, branch: &str) -> Option<String> {
         // The same gate an Auto-fix wake-up uses: a dispatched turn sets
         // `cancel_flag` at once but `is_processing` only on `MessageStart`, so
         // both are read and a second command queues instead of overlapping.
@@ -321,23 +341,25 @@ impl App {
             || self.session.pending_send_after_compact.is_some();
         if busy {
             if self.session.input_queue.len() >= self.input_queue_capacity {
-                self.status =
+                return Some(
                     "[warn] wrap it: the queue is full - wait for the current turn to finish"
-                        .to_string();
-                return;
+                        .to_string(),
+                );
             }
             self.session.input_queue.push_back(QueuedInput {
                 text: WRAP_IT_PROMPT.to_string(),
                 image_paths: Vec::new(),
                 origin: MessageOrigin::WrapIt,
             });
-            self.status = format!("wrap it: queued behind the running turn (`{branch}`)");
-            return;
+            return Some(format!(
+                "wrap it: queued behind the running turn (`{branch}`)"
+            ));
         }
         self.dispatch_message(
             WRAP_IT_PROMPT.to_string(),
             Vec::new(),
             MessageOrigin::WrapIt,
         );
+        None
     }
 }

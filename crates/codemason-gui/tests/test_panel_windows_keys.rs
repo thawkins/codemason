@@ -7,17 +7,23 @@ mod rig;
 mod support;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use codemason_app_core::app::research_plan::PendingPlan;
 use codemason_app_core::app::workflow_editor::Question;
-use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, RollbackOfferState};
+use codemason_app_core::app::{
+    App, PERMISSION_ANSWER_DELAY, RollbackOfferState, workflow_work_is_done_for_tests,
+};
 use codemason_app_core::diff_view::DiffLayout;
 use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
+use codemason_gui::dialogs::research_plan::START_RESEARCH;
 use codemason_gui::dialogs::{self, ActiveDialog, blocks_panel_windows};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, viewport_id};
 use codemason_gui::panels::diff::MARK_REVIEWED;
 use codemason_gui::panels::memory::EDIT;
+use codemason_gui::panels::prompt::prompt_id;
 use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, RUN, STEPS_LABEL, settings};
 use codemason_gui::shell::PROMPT_LABEL;
 use craft_ui::docking::PanelState;
@@ -607,6 +613,51 @@ fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
 }
 
+/// The plan of a research run is answered in the main window, whatever panel is in
+/// a window of its own, and the keyboard is the prompt's again after that.
+#[test]
+fn a_research_plan_is_answered_while_a_panel_has_a_window() {
+    for pane in [PaneId::Workflow, PaneId::Log] {
+        let mut rig = rig();
+        if pane == PaneId::Workflow {
+            rig.open_flow();
+        }
+        rig.tear_off(pane);
+        let id = viewport_id(pane);
+        rig.windows.set_focused(id, false);
+        rig.steps(10);
+        rig.harness.ctx.memory_mut(|m| m.request_focus(prompt_id()));
+        rig.steps(2);
+        rig.type_text("abc");
+        rig.windows.set_focused(id, true);
+        rig.steps(2);
+        rig.times_raised(ViewportId::ROOT);
+        rig.act(|app| {
+            app.research_plan = Some(Box::new(PendingPlan {
+                project: "/project".to_string(),
+                name: "runtimes".to_string(),
+                topic: "rust async runtimes".to_string(),
+                queries: "tokio".to_string(),
+            }));
+        });
+        rig.steps(10);
+        assert_eq!(rig.times_raised(ViewportId::ROOT), 1, "{pane:?}");
+        assert!(rig.windows.has_label(id, WAITING), "{pane:?}");
+        assert!(!is_prompt_focused(&rig), "{pane:?}");
+        rig.windows.set_focused(id, false);
+        rig.steps(1);
+
+        rig.harness.get_by_label(START_RESEARCH).focus();
+        rig.steps(1);
+        rig.harness.key_press(Key::Enter);
+        rig.steps(3);
+        assert!(rig.app().research_plan.is_none(), "{pane:?}: answered");
+        assert_eq!(rig.app().session.input, "abc", "{pane:?}: not sent");
+        assert!(!rig.windows.has_label(id, WAITING), "{pane:?}");
+        assert!(is_prompt_focused(&rig), "{pane:?}");
+    }
+}
+
 /// Changes the description of the open workflow.
 fn describe(app: &mut App, text: &str) {
     let edit = Edit::SetDescription(text.to_string());
@@ -616,16 +667,27 @@ fn describe(app: &mut App, text: &str) {
 /// Does `work` on the workflow in its window while the person is in another
 /// program, and expects the question that it ends with in the main window.
 fn ask_after_work(work: fn(&mut App), is_wanted: fn(&Question) -> bool) {
+    ask_after_work_with_focus(false, work, is_wanted);
+}
+
+/// As [`ask_after_work`]; with `has_focus` the person is still in the window when
+/// the work starts, and leaves it before the next frame.
+fn ask_after_work_with_focus(
+    has_focus: bool,
+    work: fn(&mut App),
+    is_wanted: fn(&Question) -> bool,
+) {
     let id = viewport_id(PaneId::Workflow);
     let mut rig = rig();
     rig.open_flow();
     rig.tear_off(PaneId::Workflow);
     // A window that has lost the focus says so with its next frame. The work may
     // be done before that, so it starts after it.
-    rig.windows.set_focused(id, false);
+    rig.windows.set_focused(id, has_focus);
     rig.steps(10);
     // What is done is adopted in a later frame.
     rig.act(work);
+    rig.windows.set_focused(id, false);
     rig.windows.commands(id);
     rig.windows.commands(ViewportId::ROOT);
     assert!(rig.app().workflow_question().is_none());
@@ -642,6 +704,24 @@ fn ask_after_work(work: fn(&mut App), is_wanted: fn(&Question) -> bool) {
 #[test]
 fn the_question_before_a_run_raises_the_main_window() {
     ask_after_work(App::run_edited_workflow, |question| {
+        matches!(question, Question::Start { .. })
+    });
+}
+
+/// The work is done before the next frame, which still has the focus of the
+/// window from the last one.
+#[test]
+fn a_question_that_is_there_at_once_raises_the_main_window_once() {
+    let run = |app: &mut App| {
+        app.run_edited_workflow();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // The next frame adopts the work only when its housekeeping is due.
+        while !workflow_work_is_done_for_tests(app) || Instant::now() < app.housekeeping_due_at() {
+            assert!(Instant::now() < deadline, "the work does not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    ask_after_work_with_focus(true, run, |question| {
         matches!(question, Question::Start { .. })
     });
 }

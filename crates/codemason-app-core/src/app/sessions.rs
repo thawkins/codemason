@@ -36,14 +36,14 @@ const DEFAULT_LEADER_AGENT: &str = "team-leader";
 
 /// The focused view's `App` state that a background swap must not change,
 /// saved by `App::enter_background` and restored by `App::leave_background`.
-struct FocusedUi {
+pub(super) struct FocusedUi {
     status: String,
     status_set_at: Option<std::time::Instant>,
     status_snapshot: String,
     slash_menu: Option<super::state::SlashMenuState>,
     file_menu: Option<super::state::FileMenuState>,
     show_teams: bool,
-    cwd_path: PathBuf,
+    pub(super) cwd_path: PathBuf,
 }
 
 /// The refusal a reset gives a session with work still in flight. It names the
@@ -512,7 +512,7 @@ impl App {
     /// Swaps the focused view with the background view at `index`.
     ///
     /// Calling it twice with the same index restores the original layout.
-    fn swap_with_background(&mut self, index: usize) {
+    pub(super) fn swap_with_background(&mut self, index: usize) {
         if let Some(view) = self.background.view_mut(index) {
             std::mem::swap(&mut self.session, view);
         }
@@ -528,7 +528,7 @@ impl App {
     /// session's directory meanwhile, so its swarm, team and `@` lookups act
     /// on its own project (audit AC3-01..AC3-06, AC2-01, AC2-02). Only
     /// `cwd_path` moves: the focused project's services stay loaded.
-    fn enter_background(&mut self, index: usize) -> FocusedUi {
+    pub(super) fn enter_background(&mut self, index: usize) -> FocusedUi {
         let saved = FocusedUi {
             status: self.status.clone(),
             status_set_at: self.status_set_at,
@@ -551,6 +551,11 @@ impl App {
     fn leave_background(&mut self, index: usize, saved: FocusedUi) {
         self.in_background_swap = false;
         self.swap_with_background(index);
+        self.restore_focused_ui(saved);
+    }
+
+    /// Puts the focused view's state that [`App::enter_background`] saved back.
+    pub(super) fn restore_focused_ui(&mut self, saved: FocusedUi) {
         let FocusedUi {
             status,
             status_set_at,
@@ -567,32 +572,6 @@ impl App {
         self.file_menu = file_menu;
         self.show_teams = show_teams;
         self.cwd_path = cwd_path;
-    }
-
-    /// Runs `f` with the session `origin` in `self.session`, swapping a
-    /// background session in and back out, so output from a long-running
-    /// job lands in the session that started it (`/bench run`, `/new`,
-    /// `/spec govcreate`). The status line is left as `f` sets it: job
-    /// progress stays visible whichever session is focused. `None`, the
-    /// focused session, or a session that is no longer open runs `f` on the
-    /// focused session.
-    pub(crate) fn with_origin_session<R>(
-        &mut self,
-        origin: Option<&str>,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let index = origin
-            .filter(|id| self.session.session_id.as_deref() != Some(*id))
-            .and_then(|id| self.background.position(id));
-        match index {
-            None => f(self),
-            Some(index) => {
-                self.swap_with_background(index);
-                let result = f(self);
-                self.swap_with_background(index);
-                result
-            }
-        }
     }
 
     /// Routes one bus event to the session that owns it.
@@ -842,8 +821,9 @@ impl App {
     }
 
     /// Runs the session-scoped housekeeping polls for every background
-    /// session, so their compaction, rollback, swarm, question-timeout and
-    /// autopilot results land while they are not focused.
+    /// session, so their compaction, rollback, swarm, question-timeout,
+    /// autopilot and Context panel results land while they are not focused,
+    /// the queue goes on after a compaction, and the run-cost banner ends.
     pub async fn poll_background_sessions(&mut self) {
         for index in 0..self.background.len() {
             let saved = self.enter_background(index);
@@ -854,6 +834,9 @@ impl App {
             self.poll_swarm_unblock();
             self.poll_swarm_completion().await;
             self.poll_autopilot_continue();
+            self.resume_queue_after_compaction().await;
+            self.poll_context_snapshot_refresh();
+            self.poll_run_cost_banner_expiry();
             self.leave_background(index, saved);
         }
     }
@@ -979,6 +962,8 @@ impl App {
         self.persist_open_sessions();
         self.release_unused_projects();
         self.nudge_request_counts();
+        // Not kept up to date while the session was parked.
+        self.schedule_context_snapshot_refresh();
     }
 
     /// Makes the focused session's directory the TUI's working directory
@@ -2297,6 +2282,7 @@ impl App {
         self.session.queue_next_pending = false;
         self.session.queue_awaits_focus = false;
         self.session.queue_awaits_drain = false;
+        self.session.queue_awaits_prompt = false;
         self.session.wrap_it_default_branch = None;
         self.session.pending_send_after_compact = None;
         self.session.last_input_tokens = 0;

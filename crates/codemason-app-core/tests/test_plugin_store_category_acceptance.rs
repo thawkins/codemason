@@ -267,7 +267,7 @@ async fn tc_007_focus_transfer_and_enter_applies_without_installing() {
     assert!(
         app.plugin_store_install_result
             .lock()
-            .map(|g| g.is_none())
+            .map(|g| g.is_empty())
             .unwrap_or(false),
         "no navigator keypress installs anything"
     );
@@ -396,7 +396,7 @@ async fn tc_013_every_category_is_reachable_by_keyboard_alone() {
     assert!(
         app.plugin_store_install_result
             .lock()
-            .map(|g| g.is_none())
+            .map(|g| g.is_empty())
             .unwrap_or(false),
         "keyboard navigation installs nothing"
     );

@@ -1403,7 +1403,7 @@ impl App {
             }
         }
         let status = self.status.clone();
-        self.with_origin_session(Some(session_id), |app| {
+        self.with_open_session(session_id, |app| {
             if prompt.is_empty() {
                 app.session.force_new_message = true;
                 app.append_assistant_text(&format!("Auto-fix: {summary}"));

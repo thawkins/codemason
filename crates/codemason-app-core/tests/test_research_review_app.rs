@@ -501,8 +501,8 @@ async fn pump(
 }
 
 /// An app with a tracker run that waits for its check.
-async fn waiting_run(dir: &Path) -> (App, tokio::sync::broadcast::Receiver<Event>) {
-    let mut app = offline_app(dir);
+async fn waiting_run(dir: &Path) -> (Box<App>, tokio::sync::broadcast::Receiver<Event>) {
+    let mut app = Box::new(offline_app(dir));
     let mut events = app.event_bus.subscribe();
     app.execute_slash_command("/research create models \"AI models\" --type track")
         .await;

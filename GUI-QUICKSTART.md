@@ -572,6 +572,11 @@ attachments, the queue, and the running turn are all left untouched. Queued
 entries survive a cancelled turn, an agent error, or a compaction; they are
 only removed when they are dispatched or explicitly cleared.
 
+The queue belongs to its session and goes on when you select another one. If the
+automatic compaction before a prompt fails, that prompt goes back into the input
+with its attachments, and the queue and autopilot wait until you send it or erase
+its text. `Next` runs the oldest queued entry before it.
+
 #### The `Show` queue panel
 
 The `Show` row opens a panel that lists every queued entry, oldest first, with a

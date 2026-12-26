@@ -68,6 +68,7 @@ tracing = { workspace = true }
 screenshots = ["egui_kittest/wgpu"]
 
 [dev-dependencies]
+criterion = { workspace = true }
 ctor = { workspace = true }
 codemason-llm = { path = "../codemason-llm" }
 # The spec-progress card's tests drive a real `SpecImplRunner`, because the
@@ -86,3 +87,7 @@ tracing-subscriber = { workspace = true }
 [[test]]
 name = "all"
 path = "tests/all.rs"
+
+[[bench]]
+name = "bench_session_windows"
+harness = false

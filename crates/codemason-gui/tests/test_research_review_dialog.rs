@@ -635,6 +635,7 @@ fn test_a_list_of_another_session_is_not_shown() {
 fn test_it_makes_way_for_the_plan_review_of_a_report() {
     let mut rig = Rig::new(comparison());
     rig.harness.state_mut().research_plan = Some(Box::new(PendingPlan {
+        project: "/project".to_string(),
         name: "runtimes".to_string(),
         topic: "rust async runtimes".to_string(),
         queries: "tokio".to_string(),

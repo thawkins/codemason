@@ -47,6 +47,13 @@ use super::{App, FixedTurnOutcome, MessageOrigin};
 /// The instruction the entry injects into the focused session.
 pub const CHECK_IT_PROMPT: &str = "check the pr";
 
+/// The status line while the request is read from its forge.
+const READING: &str = "check it: reading the request...";
+
+/// Why an accepted press started nothing when the input queue was full.
+const QUEUE_FULL: &str = "The request is open, but the input queue is full, so the check was \
+     not started. Wait for the current turn to finish, then press **Check it** again.";
+
 /// The headline of the alert box a refused press raises. Its body says which
 /// request, and what held it back.
 pub const CHECK_IT_REFUSED_TITLE: &str = "Can't check";
@@ -123,8 +130,7 @@ pub enum CheckItResult {
 #[derive(Debug, Clone)]
 pub struct CheckItCheck {
     /// The session that was focused when the entry was pressed. Both outcomes
-    /// belong to it: one that lands after the reader moved on is dropped rather
-    /// than raised over the wrong session.
+    /// belong to it, also when it is not selected any more.
     pub session_id: String,
     /// What the press found.
     pub result: CheckItResult,
@@ -233,7 +239,7 @@ impl App {
             }
         };
         let slot = Arc::clone(&self.check_it_check);
-        self.status = "check it: reading the request...".to_string();
+        self.status = READING.to_string();
         tokio::spawn(async move {
             let result = verify_and_check(&source, &remote, request).await;
             let mut guard = recover_poisoned(slot.lock(), "check_it_check");
@@ -244,58 +250,60 @@ impl App {
     /// Apply a finished press that [`App::check_it`] left on the runtime,
     /// starting the check or raising the refusal.
     ///
+    /// Both outcomes belong to the session that was focused when the entry was
+    /// pressed. If the reader moved to another session before it landed, the
+    /// check starts (or queues) in the first one, and what the alert box would
+    /// say goes into its transcript: a box over another session would name a
+    /// request that session is not bound to. When that session is closed
+    /// nothing is started, and it says so when it is opened again.
+    ///
     /// # Returns
     ///
     /// `true` when a finished press was taken off the slot, so a caller can tell
-    /// "applied (or dropped with its session)" from "still running".
+    /// "applied" from "still running".
     pub fn poll_check_it_result(&mut self) -> bool {
         let check = {
             let mut guard = recover_poisoned(self.check_it_check.lock(), "check_it_check");
             guard.take()
         };
-        let Some(check) = check else {
+        let Some(CheckItCheck { session_id, result }) = check else {
             return false;
         };
-        // Both outcomes belong to the session that was focused when the entry was
-        // pressed. Raised over another one, a refusal would name a request that
-        // session is not bound to, and an acceptance would start its check there.
-        if self.session.session_id.as_deref() != Some(check.session_id.as_str()) {
-            tracing::debug!(
-                session_id = check.session_id,
-                "check it: the press landed after the session changed; not applied"
-            );
-            return true;
-        }
-        match check.result {
-            CheckItResult::Refuse { message } => {
-                self.open_notice(CHECK_IT_REFUSED_TITLE, message, None);
-            }
+        let started = match result {
+            CheckItResult::Refuse { message } => Err(message),
             CheckItResult::Accepted { notice, url } => {
-                match self.dispatch_fixed_turn(
-                    CHECK_IT_PROMPT.to_string(),
-                    MessageOrigin::CheckIt,
-                    "check it",
-                ) {
+                match self.with_open_session(&session_id, |app| {
+                    app.dispatch_fixed_turn(
+                        CHECK_IT_PROMPT.to_string(),
+                        MessageOrigin::CheckIt,
+                        "check it",
+                    )
+                }) {
                     // Dispatched or queued, a check is on its way, so say which
                     // request it is about.
-                    FixedTurnOutcome::Dispatched | FixedTurnOutcome::Queued => {
-                        self.open_notice(CHECK_IT_NOTICE_TITLE, notice, Some(url));
+                    Some(FixedTurnOutcome::Dispatched | FixedTurnOutcome::Queued) => {
+                        Ok((notice, url))
                     }
                     // The queue was full, so nothing was started and nothing was
                     // queued: the notice above would describe a check that never
                     // began.
-                    FixedTurnOutcome::QueueFull => {
-                        self.open_notice(
-                            CHECK_IT_REFUSED_TITLE,
-                            "The request is open, but the input queue is full, so the check was \
-                             not started. Wait for the current turn to finish, then press \
-                             **Check it** again."
-                                .to_string(),
-                            None,
-                        );
-                    }
+                    Some(FixedTurnOutcome::QueueFull) => Err(QUEUE_FULL.to_string()),
+                    None => Err("not started, because the session was closed".to_string()),
                 }
             }
+        };
+        if self.is_current_session(&session_id) {
+            match started {
+                Ok((notice, url)) => self.open_notice(CHECK_IT_NOTICE_TITLE, notice, Some(url)),
+                Err(message) => self.open_notice(CHECK_IT_REFUSED_TITLE, message, None),
+            }
+        } else {
+            let text = match started {
+                Ok((notice, url)) => format!("check it: {notice}\n{url}"),
+                Err(message) => format!("[warn] check it: {message}"),
+            };
+            self.report_to_session(&session_id, &text);
+            self.end_check_status(READING);
         }
         true
     }

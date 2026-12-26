@@ -55,14 +55,11 @@ impl App {
 
     /// Poll the active benchmark task, refresh the status line with progress,
     /// drain progress events, and surface the finished result when complete.
+    ///
+    /// Output goes to the session that started the run (MULTISESSION); the
+    /// status line shows the run whichever session is selected.
     pub fn poll_pending_bench(&mut self) {
-        // Output belongs to the session that started the run (MULTISESSION).
         let origin = self.bench_origin_session.clone();
-        self.with_origin_session(origin.as_deref(), Self::poll_pending_bench_in_origin);
-    }
-
-    /// [`Self::poll_pending_bench`] with the run's own session focused.
-    fn poll_pending_bench_in_origin(&mut self) {
         // Watchdog: surface and clear a run that has outlived the staleness
         // cap so a wedged runner cannot hold the animate deadline forever.
         if self.bench_stale() {
@@ -70,20 +67,24 @@ impl App {
                 .active_bench_started_at
                 .map(|started| (chrono::Utc::now() - started).num_seconds().max(0))
                 .unwrap_or(0);
+            let minutes = crate::BENCH_STALE_SECS / 60;
             self.clear_active_bench();
             self.status = "bench: timed out".to_string();
-            self.push_log_no_agent(
+            self.report_outcome(
+                origin.as_deref(),
                 LogLevel::Warn,
                 format!(
-                    "Benchmark run exceeded the {} minute watchdog and was detached (elapsed {}s)",
-                    crate::BENCH_STALE_SECS / 60,
-                    elapsed
+                    "Benchmark run exceeded the {minutes} minute watchdog and was detached \
+                     (elapsed {elapsed}s)"
                 ),
-            );
-            self.append_assistant_text(
-                "[warn] **Benchmark watchdog**\n\nThe benchmark run did not finish within the \
-                 watchdog window and was detached. It may still be wedged in the background; \
-                 check process state before retrying.",
+                // The log of a closed session has only this text, so it says
+                // the times too.
+                &format!(
+                    "[warn] **Benchmark watchdog**\n\nThe benchmark run did not finish within \
+                     the watchdog window ({minutes} minutes) and was detached (elapsed \
+                     {elapsed}s). It may still be wedged in the background; check process state \
+                     before retrying."
+                ),
             );
             return;
         }
@@ -117,13 +118,13 @@ impl App {
                 self.bench_last_summary = Some(message.clone());
                 self.bench_last_workbooks = workbook_paths.clone();
                 self.bench_last_finished_at = Some(chrono::Utc::now());
-                self.session.force_new_message = true;
-                self.append_assistant_text(&message);
-                self.status = "bench: done".to_string();
-                self.push_log_no_agent(
+                self.report_outcome(
+                    origin.as_deref(),
                     LogLevel::Info,
                     format!("Finished /bench run - {} workbook(s)", workbook_paths.len()),
+                    &message,
                 );
+                self.status = "bench: done".to_string();
                 // Arm the status auto-expiry timer so "bench: done" transitions
                 // to "ready" after the grace period.
                 self.arm_status_expiry();
@@ -132,21 +133,35 @@ impl App {
                 self.bench_last_summary = Some(format!("Benchmark run failed: {msg}"));
                 self.bench_last_finished_at = Some(chrono::Utc::now());
                 self.status = format!("[warn] bench failed: {msg}");
-                self.session.force_new_message = true;
-                self.append_assistant_text(&format!("From: /bench run\n[err] {msg}"));
-                self.push_log_no_agent(LogLevel::Warn, format!("bench error: {msg}"));
+                self.report_outcome(
+                    origin.as_deref(),
+                    LogLevel::Warn,
+                    format!("bench error: {msg}"),
+                    &format!("From: /bench run\n[err] {msg}"),
+                );
             }
         }
     }
 
+    /// Append the run's new progress events to the session that started it;
+    /// they are dropped while that session is closed.
     pub(crate) fn drain_bench_progress_events(&mut self) {
-        if let Some(handle) = &self.active_bench_progress {
-            let events = handle.drain_events();
-            for event in events {
-                self.session.force_new_message = true;
-                self.append_assistant_text(&self.render_bench_run_event(&event));
-            }
+        let Some(handle) = &self.active_bench_progress else {
+            return;
+        };
+        let events = handle.drain_events();
+        let Some(origin) = self.bench_origin_session.clone() else {
+            return;
+        };
+        if events.is_empty() {
+            return;
         }
+        self.with_open_session(&origin, |app| {
+            for event in events {
+                app.session.force_new_message = true;
+                app.append_assistant_text(&app.render_bench_run_event(&event));
+            }
+        });
     }
 
     pub(crate) fn render_bench_run_event(&self, event: &codemason_bench::BenchRunEvent) -> String {

@@ -376,7 +376,7 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the Research Create, Review and List dialogs, the Cron dialog, the
+/// dialogs, the Research Create, Plan, Review and List dialogs, the Cron dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
 /// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation, the
 /// Web search settings or the question before a workflow run is cancelled.
@@ -402,6 +402,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || spec_create::is_open(ctx)
         || spec_implement::is_open(ctx)
         || research_create::is_open(ctx)
+        || research_plan::is_open(ctx)
         || research_review::is_open(ctx)
         || research_list::is_open(ctx)
         || cron::is_open(ctx)

@@ -1444,6 +1444,10 @@ question) its sidebar row shows an amber dot and the status bar shows `N need yo
 /session section --none      # back under its project
 ```
 
+You can select another session while a command such as `/websearch` or
+`/bench run` still works: its report goes to the session you started it in. A
+session you closed meanwhile shows it when you open it again.
+
 `codemason` reopens the sessions that were open when it last exited;
 `cdmn --new` starts a fresh one. Untitled sessions take their title from
 the first prompt.
@@ -2478,6 +2482,8 @@ Check and edit the search queries before a run searches:
 
 In the GUI, turn on **Review the plan before searching** in the Create
 dialog; the queries open in a dialog for editing before the search starts.
+`/research plan` answers a run of the current project only; answer a plan of
+another project in the dialog.
 
 Group runs in a collection with shared instructions:
 
