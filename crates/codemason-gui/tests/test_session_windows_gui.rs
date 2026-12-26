@@ -493,6 +493,9 @@ fn an_idle_window_asks_for_no_redraw() {
     }
 }
 
+/// Under two conditions, which the test makes: no cursor blinks, and the session list is
+/// hidden. A blinking cursor in the main window, and the look of the list for pull
+/// requests, draw a frame of the main window, and that wakes the others.
 #[test]
 fn an_app_with_four_idle_windows_draws_nothing() {
     let mut rig = rig();

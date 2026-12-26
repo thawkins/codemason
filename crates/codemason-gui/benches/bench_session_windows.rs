@@ -12,6 +12,11 @@
 //! frame is one of the dearest. After criterion's figure, the median, the 95th
 //! percentile and the slowest of all frames are printed.
 //!
+//! The streamed reply is rendered as a whole each time, so the cost of a frame
+//! grows with it. In `*_streaming` it is cut back once it has grown by
+//! `STREAM_LIMIT` (4,000 bytes), so those figures are for a reply of an ordinary
+//! length. `*_long_reply` is the same with a reply that is already about 32 KB long.
+//!
 //! The figures contain the accessibility tree, which the harness of the tests
 //! needs and the app builds only for a screen reader. They leave out
 //! tessellation and painting.
@@ -46,6 +51,9 @@ use support::session_windows::{DELTA, STREAM_LIMIT, SessionWindows, transcript};
 
 /// The messages of each session.
 const MESSAGES: usize = 1000;
+
+/// The length of a long reply, in bytes.
+const LONG_REPLY: usize = 32 * 1024;
 
 /// The files of the project whose window is opened: the most that the `@` menu
 /// offers.
@@ -108,6 +116,14 @@ impl WholeApp {
         this
     }
 
+    /// Let the last reply be as long as [`LONG_REPLY`]: its own text again and again.
+    fn lengthen_reply(&mut self) {
+        let times = LONG_REPLY / self.reply_len();
+        self.change_reply(|text| *text = vec![text.as_str(); times].join("\n\n"));
+        self.base_len = self.reply_len();
+        self.rig.steps(10);
+    }
+
     /// The length of the last text of the session that streams.
     fn reply_len(&self) -> usize {
         rig::view(&self.rig, &self.streaming, |view| {
@@ -119,14 +135,14 @@ impl WholeApp {
         })
     }
 
-    /// Cut the reply back to its first length.
-    fn cut_reply(&mut self) {
+    /// Change the last text of the session that streams.
+    fn change_reply(&mut self, change: impl FnOnce(&mut String)) {
         let mut app = self.rig.app_mut();
         // `None` when it is the selected one, which has no window here.
         let entered = app.enter_session(&self.streaming);
         let message = app.session.messages.last_mut();
         if let Some(MessagePart::Text { text }) = message.and_then(|it| it.parts.last_mut()) {
-            text.truncate(self.base_len);
+            change(text);
         }
         if let Some(entered) = entered {
             app.leave_session(entered);
@@ -136,7 +152,8 @@ impl WholeApp {
     /// Let 40 characters arrive, which the next frame handles.
     fn stream(&mut self) {
         if self.reply_len() > self.base_len + STREAM_LIMIT {
-            self.cut_reply();
+            let length = self.base_len;
+            self.change_reply(|text| text.truncate(length));
         }
         let sent = self.rig.agent.send(Event::TextDelta {
             session_id: self.streaming.clone(),
@@ -184,13 +201,19 @@ fn bench_shell(c: &mut Criterion) {
     group.warm_up_time(Duration::from_millis(200));
     group.measurement_time(Duration::from_secs(3));
 
-    for (name, count, is_streaming) in [
-        ("0_streaming", 0, true),
-        ("1_streaming", 1, true),
-        ("4_streaming", 4, true),
-        ("4_unchanged", 4, false),
+    for (name, count, is_streaming, is_long) in [
+        ("0_streaming", 0, true, false),
+        ("1_streaming", 1, true, false),
+        ("4_streaming", 4, true, false),
+        ("4_unchanged", 4, false, false),
+        ("0_long_reply", 0, true, true),
+        ("1_long_reply", 1, true, true),
+        ("4_long_reply", 4, true, true),
     ] {
         let mut app = WholeApp::new(count);
+        if is_long {
+            app.lengthen_reply();
+        }
         let mut times = Vec::new();
         group.bench_function(name, |b| {
             b.iter_custom(|count| {
