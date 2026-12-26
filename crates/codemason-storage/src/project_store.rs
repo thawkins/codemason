@@ -866,6 +866,29 @@ impl Storage {
         Ok(ids)
     }
 
+    /// Whether the project has a workflow run's session that is not in `ids`:
+    /// one that stays when `ids` are deleted.
+    ///
+    /// # Arguments
+    ///
+    /// * `project_id` - the project.
+    /// * `ids` - the sessions to leave out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn has_workflow_sessions_besides(&self, project_id: &str, ids: &[String]) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let found = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions \
+             WHERE project_id = ?1 AND kind = 'workflow' \
+             AND id NOT IN (SELECT value FROM json_each(?2)))",
+            params![project_id, serde_json::to_string(ids)?],
+            |r| r.get(0),
+        )?;
+        Ok(found)
+    }
+
     /// Lists a project's sessions, newest first.
     ///
     /// # Arguments

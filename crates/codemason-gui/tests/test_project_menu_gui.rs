@@ -301,8 +301,8 @@ async fn test_project_menu_delete_project_names_its_scheduled_runs() {
 
     assert_eq!(
         question(&app).1,
-        "delete_jobs is removed from the list with 1 archived or background session and its \
-         2 scheduled runs, which cannot be undone. Its folder is kept"
+        "delete_jobs is removed from the list with its 1 session and its 2 scheduled runs, \
+         which cannot be undone. Its folder is kept"
     );
 }
 

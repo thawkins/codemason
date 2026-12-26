@@ -1725,18 +1725,24 @@ impl RowAction {
             ),
             Self::DeleteProject {
                 name,
+                contents,
                 asks_sessions: true,
                 ..
-            } => format!(
-                "{} and all its sessions are deleted; cannot be undone. Its folder is kept",
-                short_suffix(name, 40)
-            ),
+            } => {
+                let name = short_suffix(name, 40);
+                let all = match contents.jobs.len() {
+                    0 => format!("{name} and all its sessions"),
+                    1 => format!("{name}, all its sessions and its 1 scheduled run"),
+                    n => format!("{name}, all its sessions and its {n} scheduled runs"),
+                };
+                format!("{all} are deleted; cannot be undone. Its folder is kept")
+            }
             Self::DeleteProject { name, contents, .. } => {
                 let mut with = Vec::new();
-                match contents.sessions().count() - contents.active.len() {
+                match contents.sessions().count() {
                     0 => {}
-                    1 => with.push("1 archived or background session".to_string()),
-                    n => with.push(format!("{n} archived or background sessions")),
+                    1 => with.push("its 1 session".to_string()),
+                    n => with.push(format!("its {n} sessions")),
                 }
                 match contents.jobs.len() {
                     0 => {}

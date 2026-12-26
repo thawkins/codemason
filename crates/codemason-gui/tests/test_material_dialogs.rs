@@ -815,6 +815,7 @@ fn open_project_delete(app: &mut App) -> String {
                 id: "gone-1".to_string(),
                 name: "gone-1".to_string(),
                 below: Vec::new(),
+                workspace_days: None,
             }],
             ..ProjectContents::default()
         }),

@@ -554,6 +554,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if dialog != Some(ActiveDialog::QuitConfirm) {
         confirm::reset_quit(ctx);
     }
+    if dialog != Some(ActiveDialog::RowAction) {
+        confirm::reset_row_action(ctx);
+    }
     if dialog != Some(ActiveDialog::OutputView) {
         output_view::reset(ctx);
     }
@@ -683,6 +686,7 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::Palette) => palette::prepare(ctx),
         Some(ActiveDialog::Sandboxes) => sandboxes::prepare(ctx),
         Some(ActiveDialog::ResearchView) => research_view::prepare(ctx),
+        Some(ActiveDialog::RowAction) => confirm::prepare_row_action(ctx),
         Some(ActiveDialog::ConnectorStore) => {
             stores::prepare_connector_store(ctx, app);
             // The catalogue's search field is painted over an App-owned query,
@@ -719,7 +723,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::Rollback
             | ActiveDialog::WorkflowQuestion
             | ActiveDialog::SessionMenu
-            | ActiveDialog::RowAction
             | ActiveDialog::MemoryDelete
             | ActiveDialog::MemoryClear
             | ActiveDialog::QueueClear

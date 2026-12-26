@@ -149,19 +149,25 @@ impl Storage {
         Ok(of_project)
     }
 
-    /// The first job of `ids` that is running now, in this process or another,
-    /// as seen by `owner`. A suspended run does not count.
+    /// The first job that is running now, in this process or another, as seen by
+    /// `owner`: one of the app's jobs `ids`, or any job, also one of the config,
+    /// whose run works in one of `sessions`. A suspended run does not count.
     ///
     /// # Errors
     ///
     /// Returns an error if the query fails.
-    pub fn running_app_job(&self, ids: &[String], owner: RunOwner<'_>) -> Result<Option<String>> {
+    pub fn running_job(
+        &self,
+        ids: &[String],
+        sessions: &[String],
+        owner: RunOwner<'_>,
+    ) -> Result<Option<String>> {
         let conn = lock_conn_read!(self)?;
-        running_job_on(&conn, &serde_json::to_string(ids)?, owner)
+        running_job_on(&conn, ids, sessions, owner)
     }
 
-    /// Deletes the jobs `ids`, keeping their runs, unless one of them is
-    /// running (see [`Self::running_app_job`]).
+    /// Deletes the jobs `ids`, keeping their runs, unless one of them or a job in
+    /// one of `sessions` is running (see [`Self::running_job`]).
     ///
     /// One transaction, so no engine can start one of them in between.
     ///
@@ -175,16 +181,16 @@ impl Storage {
     pub fn delete_idle_app_jobs(
         &self,
         ids: &[String],
+        sessions: &[String],
         owner: RunOwner<'_>,
     ) -> Result<Option<String>> {
-        let ids = serde_json::to_string(ids)?;
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let running = running_job_on(&tx, &ids, owner)?;
+        let running = running_job_on(&tx, ids, sessions, owner)?;
         if running.is_none() {
             tx.execute(
                 "DELETE FROM scheduled_jobs WHERE id IN (SELECT value FROM json_each(?1))",
-                params![ids],
+                params![serde_json::to_string(ids)?],
             )?;
             tx.commit()?;
         }
@@ -366,20 +372,28 @@ impl Storage {
     }
 }
 
-/// The first job of the JSON array `ids` with a run that has not ended, is not
-/// suspended and belongs to `owner` or has a recent heartbeat.
-fn running_job_on(conn: &Connection, ids: &str, owner: RunOwner<'_>) -> Result<Option<String>> {
+/// The first job of the app in `ids`, or of any source with a run in one of
+/// `sessions`, whose run has not ended, is not suspended and belongs to `owner`
+/// or has a recent heartbeat.
+fn running_job_on(
+    conn: &Connection,
+    ids: &[String],
+    sessions: &[String],
+    owner: RunOwner<'_>,
+) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT job_id FROM scheduled_runs \
-             WHERE source = ?1 AND job_id IN (SELECT value FROM json_each(?2)) \
+             WHERE ((source = ?1 AND job_id IN (SELECT value FROM json_each(?2))) \
+                 OR session_id IN (SELECT value FROM json_each(?5))) \
              AND ended_at IS NULL AND suspended = 0 AND (owner = ?3 OR heartbeat_ms >= ?4) \
              ORDER BY started_at LIMIT 1",
             params![
                 JobSource::App.as_str(),
-                ids,
+                serde_json::to_string(ids)?,
                 owner.token,
-                owner.stale_before_ms
+                owner.stale_before_ms,
+                serde_json::to_string(sessions)?
             ],
             |row| row.get(0),
         )

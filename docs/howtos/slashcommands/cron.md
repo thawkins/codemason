@@ -40,7 +40,7 @@ cannot be enabled: add it again with a new time.
 
 **Delete project** in the project menu of the sidebar deletes the jobs of the
 project too, paused ones included, and lists them before it does. It is refused
-while one of them is running. Their runs stay in `/cron log`.
+while one of them, or a config job in a session of the project, is running. Their runs stay in `/cron log`.
 
 `cdmn session export-archive` includes the jobs of a session.
 `cdmn session import` leaves them out.

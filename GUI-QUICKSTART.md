@@ -1462,10 +1462,17 @@ project (`D`). Greyed items cannot run right now.
 Delete project asks first, and asks a second time when the project has active
 sessions, because they are deleted with it. The dialog lists by name everything
 that is deleted: the sessions, archived ones too, and the project's scheduled
-runs, paused ones too. If something is added while it is open, it shows the new
-list and asks again. Cancel at either question keeps everything. The project's
-folder, the worktrees of its sessions and the history in `/cron log` stay. Stop
-running sessions and scheduled runs first; the only project in the list cannot
+runs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
+added or changed while it is open, it shows the new list and asks again. Cancel at
+either question keeps everything. The last lines say what stays, such as the
+project's folder, the worktrees of its sessions, its workflow sessions and the
+history in `/cron log`.
+
+**Files of sessions on Kubernetes are deleted too**, 7 days later unless you set
+another time. The dialog says for how many sessions. Push or copy out what you want
+to keep first ([sandbox-backends.md](docs/howtos/sandbox-backends.md), section 6.5).
+
+Stop running sessions and scheduled runs first; the only project in the list cannot
 be deleted.
 
 New session (`N`) and New session on branch (`B`) open the **New session**

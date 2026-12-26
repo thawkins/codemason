@@ -675,6 +675,38 @@ fn listing_the_jobs_of_a_project_changes_no_project() {
     assert!(storage.get_project_by_worktree("/a/new").unwrap().is_none());
 }
 
+/// The run of a config job is found by the session it works in.
+#[test]
+fn a_job_that_runs_in_a_session_keeps_the_jobs() {
+    let storage = with_job("every 1h");
+    let ids = ["tides".to_string()];
+    let sessions = ["work".to_string(), "idle".to_string()];
+    let mut of_config = run("config", RunTrigger::Schedule);
+    of_config.source = JobSource::Config;
+    of_config.job_id = "sweep".to_string();
+    assert!(storage.start_scheduled_run(&of_config, owner("a")).unwrap());
+    let running = |sessions: &[String]| storage.running_job(&ids, sessions, owner("b")).unwrap();
+    assert_eq!(running(&sessions), None, "it has no session yet");
+    let bound = storage.set_scheduled_run_session("config", "a", "work");
+    assert!(bound.unwrap());
+
+    let sweep = Some("sweep".to_string());
+    assert_eq!(running(&sessions), sweep);
+    assert_eq!(running(&sessions[1..]), None);
+    let delete = || {
+        storage
+            .delete_idle_app_jobs(&ids, &sessions, owner("b"))
+            .unwrap()
+    };
+    assert_eq!(delete(), sweep);
+    assert_eq!(storage.list_app_jobs().unwrap().len(), 1);
+
+    let ended = storage.finish_scheduled_run("config", "a", RunOutcome::Success, None, None);
+    assert!(ended.unwrap());
+    assert_eq!(delete(), None);
+    assert_eq!(storage.list_app_jobs().unwrap().len(), 0);
+}
+
 #[test]
 fn jobs_are_deleted_together_or_not_at_all() {
     let storage = with_job("every 1h");
@@ -682,17 +714,17 @@ fn jobs_are_deleted_together_or_not_at_all() {
         job_in(&storage, id, "/work", None);
     }
     let ids = ["idle".to_string(), "tides".to_string()];
-    let delete = |seen_by| storage.delete_idle_app_jobs(&ids, seen_by).unwrap();
+    let delete = |seen_by| storage.delete_idle_app_jobs(&ids, &[], seen_by).unwrap();
     // A config job of the same name does not count.
     let mut of_config = run("config", RunTrigger::Manual);
     of_config.source = JobSource::Config;
     assert!(storage.start_scheduled_run(&of_config, owner("a")).unwrap());
-    assert_eq!(storage.running_app_job(&ids, owner("b")).unwrap(), None);
+    assert_eq!(storage.running_job(&ids, &[], owner("b")).unwrap(), None);
     let live = run("live", RunTrigger::Schedule);
     assert!(storage.start_scheduled_run(&live, owner("a")).unwrap());
 
     let running = Some("tides".to_string());
-    assert_eq!(storage.running_app_job(&ids, owner("b")).unwrap(), running);
+    assert_eq!(storage.running_job(&ids, &[], owner("b")).unwrap(), running);
     assert_eq!(delete(owner("b")), running);
     assert_eq!(storage.list_app_jobs().unwrap().len(), 3);
 
@@ -700,13 +732,13 @@ fn jobs_are_deleted_together_or_not_at_all() {
         stale_before_ms: NOW + 1,
         ..owner("b")
     };
-    assert_eq!(storage.running_app_job(&ids, later).unwrap(), None);
+    assert_eq!(storage.running_job(&ids, &[], later).unwrap(), None);
     // Its own runs are alive however old their heartbeat is.
     let own = RunOwner {
         token: "a",
         ..later
     };
-    assert_eq!(storage.running_app_job(&ids, own).unwrap(), running);
+    assert_eq!(storage.running_job(&ids, &[], own).unwrap(), running);
     assert!(
         storage
             .heartbeat_scheduled_run("live", "a", NOW, true)

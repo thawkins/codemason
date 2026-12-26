@@ -795,20 +795,27 @@ pub fn show_memory_delete(ctx: &egui::Context, app: &mut App) -> bool {
 /// deleted session's checkout and the branch it has checked out.
 pub const DELETE_WORKTREE: &str = "Delete its worktree and branch too";
 
-/// The accessible name of the list of what a project delete removes.
+/// The caption above the list of what a project delete removes.
+pub const DELETED_CAPTION: &str = "Deleted for good:";
+
+/// The accessible name of that list.
 pub const DELETED_LABEL: &str = "What is deleted";
 
-/// The line under that list: what stays.
-pub const KEPT_HINT: &str = "Kept: the project's folder, the worktrees of its sessions and the \
-                             run history in /cron log";
+/// The keys of that list, told while it is longer than its room.
+pub const SCROLL_HINT: &str = "PageUp/PageDown scroll the list";
 
 /// Space beside the rows of the list, in points.
 const LIST_INDENT: f32 = space::SM;
 
 /// Draw the list of everything that goes with a project, in groups named with
 /// their number. A group without entries is left out. It scrolls in the room
-/// that is left.
-fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContents) {
+/// that is left, also by the keys that [`prepare_row_action`] took.
+///
+/// # Returns
+///
+/// Whether it is longer than its room.
+fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContents) -> bool {
+    let pages = ui.data_mut(|d| d.remove_temp::<f32>(pages_slot()));
     let sessions = [
         ("Active sessions", &contents.active),
         ("Archived sessions", &contents.archived),
@@ -841,6 +848,11 @@ fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContent
             .min_scrolled_height(2.0 * DENSE_HEIGHT)
             .max_height(ui.available_height())
             .show(ui, |ui| {
+                if let Some(pages) = pages {
+                    // Less than a page, so that a row stays in sight.
+                    let page = 0.8 * ui.clip_rect().height();
+                    ui.scroll_with_delta(egui::vec2(0.0, pages * page));
+                }
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (heading, rows) in groups.filter(|(_, rows)| !rows.is_empty()) {
                     let heading = format!("{heading} ({})", rows.len());
@@ -854,10 +866,57 @@ fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContent
                         egui::WidgetInfo::labeled(egui::Role::List, true, &heading)
                     });
                 }
-            });
+            })
     });
     list.response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::List, true, DELETED_LABEL));
+    list.inner.content_size.y > list.inner.inner_rect.height() + 0.5
+}
+
+/// Draw one line of the dialog's text that is to be noticed.
+fn text_line(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    let text = egui::RichText::new(text).size(crate::metrics::text_size::BODY);
+    ui.label(text.color(crate::palette::rgb(palette.m3.on_surface)));
+}
+
+/// The memory slot of the pages that [`deletion_list`] has to scroll.
+fn pages_slot() -> egui::Id {
+    egui::Id::unique("codemason_row_action_pages")
+}
+
+/// Take Page Up and Page Down for the list of the row-action confirmation. The
+/// App has no use for them there, and nothing in the list can have the focus.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the router reads input.
+pub(super) fn prepare_row_action(ctx: &egui::Context) {
+    let presses =
+        |key| ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, key)) as f32;
+    let pages = presses(egui::Key::PageUp) - presses(egui::Key::PageDown);
+    ctx.data_mut(|d| d.insert_temp(pages_slot(), pages));
+}
+
+/// The memory slot of the row-action confirmation for [`answer_guard`].
+fn row_action_slot() -> egui::Id {
+    egui::Id::unique("codemason_row_action_question")
+}
+
+/// Forget the row-action confirmation, which is not drawn now.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub(super) fn reset_row_action(ctx: &egui::Context) {
+    answer_guard::forget(ctx, row_action_slot());
+}
+
+/// Which question the row-action confirmation had on the screen in the frame
+/// before.
+#[doc(hidden)]
+#[must_use]
+pub fn row_action_question_for_test(ctx: &egui::Context) -> Option<u64> {
+    answer_guard::shown(ctx, row_action_slot())
 }
 
 /// Draw the destructive row-action confirmation (`App::row_action_confirm`)
@@ -873,8 +932,8 @@ fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContent
 ///
 /// A project delete can ask another question in the same place, so a click
 /// counts only when all of it was made with that question on the screen
-/// (`answer_guard`). It also lists all that goes with the project; the list
-/// scrolls, and the question and its answers stay where they are.
+/// (`answer_guard`). It also lists all that goes with the project, and says what
+/// stays; the list scrolls, and the question and its answers stay where they are.
 ///
 /// # Arguments
 ///
@@ -907,18 +966,18 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
         RowAction::DeleteProject { round, .. } => *round,
         _ => 0,
     };
-    let slot = egui::Id::unique("codemason_row_action_question");
-    let takes_clicks = answer_guard::draw(ctx, slot, question).takes_clicks;
+    let takes_clicks = answer_guard::draw(ctx, row_action_slot(), question).takes_clicks;
     let palette = crate::palette::palette_for(app, ctx);
-    let answers = |ui: &mut egui::Ui| {
+    let answers = |ui: &mut egui::Ui, scrolls: bool| {
         ui.add_space(space::LG);
         two_option_actions(ui, &palette, (confirm, CANCEL), yes, takes_clicks);
         ui.add_space(space::LG);
-        material_hint(
-            ui,
-            &palette,
-            codemason_app_core::app::ROW_ACTION_TOGGLE_HINT,
-        );
+        let toggle = codemason_app_core::app::ROW_ACTION_TOGGLE_HINT;
+        if scrolls {
+            material_hint(ui, &palette, &format!("{toggle}  {SCROLL_HINT}"));
+        } else {
+            material_hint(ui, &palette, toggle);
+        }
     };
     if let Some(contents) = action.project_contents().filter(|it| !it.is_empty()) {
         material_modal_framed(
@@ -928,15 +987,19 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
             &title,
             WIDTH,
             Headline::Plain,
-            &mut (),
-            |ui, ()| {
+            &mut false,
+            |ui, scrolls| {
                 dialog_body(ui, &palette, &body);
-                deletion_list(ui, &palette, contents);
+                text_line(ui, &palette, DELETED_CAPTION);
+                *scrolls = deletion_list(ui, &palette, contents);
             },
-            |ui, ()| {
+            |ui, scrolls| {
                 ui.add_space(space::SM);
-                material_hint(ui, &palette, KEPT_HINT);
-                answers(ui);
+                for line in contents.workspace_lines() {
+                    text_line(ui, &palette, &line);
+                }
+                material_hint(ui, &palette, &contents.kept_line());
+                answers(ui, *scrolls);
                 material_hint(ui, &palette, &outcome);
             },
         );
@@ -969,7 +1032,7 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
                     app.row_action_confirm_toggle_worktree();
                 }
             }
-            answers(ui);
+            answers(ui, false);
             if worktree.is_some() {
                 material_hint(
                     ui,

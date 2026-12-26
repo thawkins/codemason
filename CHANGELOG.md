@@ -243,9 +243,11 @@
 - The project menu has **Delete project** instead of **Delete all sessions**. It asks
   first, and a second time when the project has active sessions, which are deleted with
   it, as are its archived sessions and its scheduled runs (`/cron`). The dialog lists
-  everything that is deleted by name. The project's folder, the worktrees of its sessions
-  and the history in `/cron log` stay. It is refused while one of the sessions or
-  scheduled runs is running, and for the only project in the list.
+  everything that is deleted by name, and what stays: the project's folder, the worktrees
+  of its sessions, the history in `/cron log`, Docker and Podman volumes, copies on a
+  remote server and workflow sessions. Files of its sessions on Kubernetes are deleted
+  after `keep_workspace_days`, and the dialog says so. It is refused while one of the
+  sessions or scheduled runs is running, and for the only project in the list.
 - README.md is a short presentation of codemason with new screenshots of the current
   window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
   pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
