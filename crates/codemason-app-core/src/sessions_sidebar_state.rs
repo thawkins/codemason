@@ -750,6 +750,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
             app.sidebar.session_section = session_section;
             // A rename or other change re-reads the unlisted focused title.
             app.sidebar.focused_title = None;
+            app.refresh_window_titles();
             app.sidebar.dirty = false;
         }
         (Err(e), ..)
@@ -1787,18 +1788,16 @@ fn cycle_session(app: &mut App, forward: bool) {
     }
 }
 
-/// Shows and focuses, focuses, or hides the sidebar (`Alt+S`, FR-10).
+/// Shows and focuses, focuses, or hides the sidebar (`Alt+S`, FR-10). A key
+/// from the window of a session never hides it.
 pub fn toggle(app: &mut App) {
-    let state = &mut app.sidebar;
-    if !state.visible {
-        state.visible = true;
-        state.focused = true;
-    } else if !state.focused {
-        state.focused = true;
-    } else {
+    let is_in_front = app.sidebar.visible && app.sidebar.focused;
+    if !app.toggle_shows(is_in_front) {
         hide(app);
         return;
     }
+    app.sidebar.visible = true;
+    app.sidebar.focused = true;
     app.sidebar.save(&app.storage);
 }
 
@@ -2133,6 +2132,64 @@ fn cursor_session(app: &App) -> Option<String> {
     }
 }
 
+/// A key of the session list that works wherever the keyboard is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionKey {
+    /// `Alt+S`: show, focus or hide the list.
+    List,
+    /// `Ctrl+N`: start a session.
+    New,
+    /// `Ctrl+Up`: the session above in the list.
+    Previous,
+    /// `Ctrl+Down`: the session below in the list.
+    Next,
+    /// `Alt+R`: the session that was selected before.
+    Recent,
+}
+
+impl SessionKey {
+    /// What `key` is, if it is one of them.
+    fn of(key: KeyInput) -> Option<Self> {
+        let ctrl = key.mods.contains(Modifiers::CTRL);
+        let alt = key.mods.contains(Modifiers::ALT);
+        match key.key {
+            Key::Char('s') if alt => Some(Self::List),
+            Key::Char('n') if ctrl => Some(Self::New),
+            Key::Up if ctrl => Some(Self::Previous),
+            Key::Down if ctrl => Some(Self::Next),
+            Key::Char('r') if alt => Some(Self::Recent),
+            _ => None,
+        }
+    }
+}
+
+/// Does in the main window what `key` stands for.
+pub(crate) fn run_session_key(app: &mut App, key: SessionKey) {
+    match key {
+        SessionKey::List => toggle(app),
+        SessionKey::New => {
+            let result = app.open_new_session();
+            report(app, result);
+        }
+        SessionKey::Previous => cycle_session(app, false),
+        SessionKey::Next => cycle_session(app, true),
+        SessionKey::Recent => {
+            let recent = app
+                .background
+                .iter()
+                .next()
+                .and_then(|v| v.session_id.clone());
+            match recent {
+                Some(id) => {
+                    let result = app.switch_to_session(&id);
+                    report(app, result);
+                }
+                None => app.status = "[warn] session: no other open session".to_string(),
+            }
+        }
+    }
+}
+
 /// Handles a key in chat mode.
 ///
 /// # Arguments
@@ -2158,42 +2215,14 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
     }
     let ctrl = key.mods.contains(Modifiers::CTRL);
     let alt = key.mods.contains(Modifiers::ALT);
-    match key.key {
-        Key::Char('s') if alt => {
-            toggle(app);
-            return true;
+    if let Some(session_key) = SessionKey::of(key) {
+        if !app.ask_for_session_key(session_key) {
+            run_session_key(app, session_key);
         }
-        Key::Char('n') if ctrl => {
-            let result = app.open_new_session();
-            report(app, result);
-            return true;
-        }
-        Key::Up if ctrl => {
-            cycle_session(app, false);
-            return true;
-        }
-        Key::Down if ctrl => {
-            cycle_session(app, true);
-            return true;
-        }
-        Key::Char('r') if alt => {
-            let recent = app
-                .background
-                .iter()
-                .next()
-                .and_then(|v| v.session_id.clone());
-            match recent {
-                Some(id) => {
-                    let result = app.switch_to_session(&id);
-                    report(app, result);
-                }
-                None => app.status = "[warn] session: no other open session".to_string(),
-            }
-            return true;
-        }
-        _ => {}
+        return true;
     }
-    if !app.sidebar.focused || !app.sidebar.visible {
+    // The list is in the main window, and so is the keyboard it has.
+    if !app.sidebar.focused || !app.sidebar.visible || app.in_session_window() {
         return false;
     }
     // An Alt+letter chord the arms above do not bind (Alt+L, Alt+M, ...) is

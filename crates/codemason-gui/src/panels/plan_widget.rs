@@ -52,6 +52,7 @@ use crate::material::card::{CardKind, card_frame};
 use crate::material::dialog::dialog_actions_wrapped;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::window_slot::window_slot;
 
 /// The card's kicker line: it tells the reader, and a screen reader, that the
 /// plan is waiting on them.
@@ -97,14 +98,18 @@ pub struct PlanAction {
 
 /// The temporary-memory id of the widget's keyboard-focus record.
 ///
-/// One record for the whole transcript rather than one per plan, because at
-/// most one plan is ever pending in a session.
+/// One record for the whole transcript of a window rather than one per plan,
+/// because at most one plan is ever pending in a session.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
 ///
 /// # Returns
 ///
 /// The id [`holds_keyboard`] reads and the renderer writes.
-fn focus_id() -> Id {
-    Id::unique("plan_widget_buttons")
+fn focus_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("plan_widget_buttons"))
 }
 
 /// The buttons the widget had on the frame that last drew them.
@@ -134,7 +139,8 @@ impl ButtonFocus {
     ///
     /// This frame's record, to add this draw's buttons to.
     fn current(ctx: &egui::Context, frame: u64) -> Self {
-        ctx.data(|d| d.get_temp::<Self>(focus_id()))
+        let slot = focus_id(ctx);
+        ctx.data(|d| d.get_temp::<Self>(slot))
             .filter(|record| record.frame == frame)
             .unwrap_or(Self {
                 frame,
@@ -186,7 +192,8 @@ pub fn holds_keyboard(ctx: &egui::Context) -> bool {
     let Some(focused) = ctx.memory(|m| m.focused()) else {
         return false;
     };
-    ctx.data(|d| d.get_temp::<ButtonFocus>(focus_id()))
+    let slot = focus_id(ctx);
+    ctx.data(|d| d.get_temp::<ButtonFocus>(slot))
         .is_some_and(|record| record.owns(focused))
 }
 
@@ -230,7 +237,8 @@ pub fn pending_ui(
             actions_ui(ui, palette, &mut focus)
         })
         .inner;
-    ui.ctx().data_mut(|d| d.insert_temp(focus_id(), focus));
+    let slot = focus_id(ui.ctx());
+    ui.ctx().data_mut(|d| d.insert_temp(slot, focus));
     decision.map(|decision| PlanAction { decision })
 }
 

@@ -67,6 +67,17 @@ impl SessionRegistry {
         (index < self.views.len()).then(|| self.views.remove(index))
     }
 
+    /// Puts the sessions in the order of `ids`; others come first.
+    ///
+    /// # Arguments
+    ///
+    /// * `ids` - session ids, the most recently focused one first. `None` is a
+    ///   session that is not stored yet.
+    pub(crate) fn sort_as(&mut self, ids: &[Option<String>]) {
+        self.views
+            .sort_by_key(|view| ids.iter().position(|id| *id == view.session_id));
+    }
+
     /// Number of background sessions waiting on the user (FR-06).
     pub fn waiting_count(&self) -> usize {
         self.views

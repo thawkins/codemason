@@ -27,7 +27,7 @@
   Runs are stored in the session database, so they survive a restart. Run them
   with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
   in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
-  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  the app or a terminal they opened, and there is no timeout. `cdmn workflow` exits
   with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
   3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
   commands without asking, as every sub-agent does; command steps ask in the
@@ -340,6 +340,11 @@
 
 - Research: `/research search` finds an edit that was made in the same instant in which
   the index was written.
+- `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
+  run in. An agent's shell could approve a waiting step by borrowing your terminal or by
+  making one of its own. A terminal opened from codemason is usually refused too: decide
+  in the app, or in a terminal you opened yourself. A program that detaches itself from
+  codemason on purpose still gets past this.
 - A double click no longer answers a question it has just brought up. The second click
   could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the
@@ -382,6 +387,15 @@
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it. The same goes for the check of a GitLab token.
+- A queued `/session switch` no longer puts the draft of one session into another.
+- `/session new --branch` gives the new session the model and agent of the session you
+  asked in, also when you select another one while the worktree is made. When it fails,
+  that session says so. Both went by the session that was selected at the end.
+- An answer that you began to type in a question, such as a password, is forgotten when
+  the question is over or its session is closed. It stayed in memory.
+- The `@` menu reads a folder when you open it, and not again at every key.
+- `/reload skills` also refreshes the skills in the `/` menu, and a broken agent file is
+  reported once when you select a session in another folder, not twice.
 - In a session whose tools run in a sandbox (Docker, Podman or Kubernetes), the agent can
   ask you a question again: `AskUserQuestion` was refused there. Every other tool without
   a sandbox version is still refused.

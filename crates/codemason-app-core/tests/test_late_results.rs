@@ -973,6 +973,69 @@ async fn a_branch_check_lands_in_its_session() {
     }
 }
 
+/// The status line in the window of the session `id`.
+fn window_status(app: &mut App, id: &str) -> String {
+    let entered = app.enter_session(id).expect("it has a window");
+    let status = app.status.clone();
+    app.leave_session(entered);
+    status
+}
+
+/// Sets the status line in the window of the session `id`.
+fn set_window_status(app: &mut App, id: &str, status: &str) {
+    let entered = app.enter_session(id).expect("it has a window");
+    app.status = status.to_string();
+    app.leave_session(entered);
+}
+
+/// A window that started a check does not show it as running for good, and the
+/// main window's line is left alone.
+#[tokio::test]
+async fn a_check_ends_in_the_window_that_started_it() {
+    // A refusal starts no turn, whose status would replace the line.
+    let refused = ACCEPTED
+        .into_iter()
+        .zip(REFUSED)
+        .map(|((prompt, _, checking), refuse)| (prompt, refuse, checking));
+    for (prompt, deliver, checking) in ACCEPTED.into_iter().chain(refused) {
+        for selected in [false, true] {
+            let (mut app, a, _b, _dir) = a_parked_in_its_project().await;
+            if selected {
+                app.switch_to_session(&a).expect("select A");
+            }
+            app.open_session_window(&a).expect("window");
+            set_window_status(&mut app, &a, checking);
+            app.status = "main".to_string();
+            deliver(&mut app, &a);
+            let shown = window_status(&mut app, &a);
+            assert_ne!(shown, checking, "{prompt}, selected: {selected}");
+            if selected {
+                assert_eq!(app.status, "main", "{prompt}");
+            }
+        }
+    }
+}
+
+/// What a check of the selected session says on the status line is said in its
+/// window.
+#[tokio::test]
+async fn the_outcome_of_a_check_is_shown_in_the_window() {
+    let (mut app, a, _b) = app_in_a().await;
+    app.open_session_window(&a).expect("window");
+    app.status = "main".to_string();
+    REFUSED[0](&mut app, &a);
+    let said = format!("[warn] wrap it: {REPORT}");
+    assert_eq!(window_status(&mut app, &a), said);
+    assert_eq!(app.status, "main");
+
+    app.input_queue_capacity = 0;
+    app.session.is_processing = true;
+    merged(&mut app, &a);
+    let shown = window_status(&mut app, &a);
+    assert!(shown.contains("PR #12 merged at abcdef0"), "{shown}");
+    assert_eq!(app.status, "main");
+}
+
 /// Records what a turn asks the model.
 struct RecordingModel(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 

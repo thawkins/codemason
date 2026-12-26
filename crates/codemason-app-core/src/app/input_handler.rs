@@ -588,6 +588,10 @@ impl App {
     /// trailing invariant check and transition log are skipped), otherwise
     /// [`KeyRoute::NotHandled`].
     async fn apply_input_action(&mut self, action: InputAction) -> KeyRoute {
+        let action = match self.ask_for_panel(action) {
+            Ok(()) => return KeyRoute::NotHandled,
+            Err(action) => action,
+        };
         match action {
             InputAction::BangCommand(text) => return self.submit_bang_command(text),
             InputAction::SendMessage(text) => return self.submit_message(text),
@@ -648,13 +652,15 @@ impl App {
                 // Toggle the Context panel (Alt+C). The Context pane is a
                 // pinned tab beside the sessions sidebar, so it leaves the
                 // side panels alone (it turns the Auto-fix tab off).
-                self.set_context_panel_shown(!self.show_context_panel);
+                let shown = self.toggle_shows(self.show_context_panel);
+                self.set_context_panel_shown(shown);
             }
             InputAction::ToggleAutofixPanel => {
                 // Toggle the Auto-fix panel (Alt+X). Like the Context pane it
                 // is a pinned tab beside the sessions sidebar, so it leaves
                 // the side panels alone (it turns the Context tab off).
-                self.set_autofix_panel_shown(!self.show_autofix_panel);
+                let shown = self.toggle_shows(self.show_autofix_panel);
+                self.set_autofix_panel_shown(shown);
             }
             InputAction::ToggleEditLog => self.toggle_edit_log_from_key(),
             InputAction::ToggleGcf => self.toggle_gcf_from_key(),
@@ -921,6 +927,12 @@ impl App {
         KeyRoute::NotHandled
     }
 
+    /// Toggle a panel for the window of a session that asked for it, as its key
+    /// does in the main window.
+    pub(super) async fn run_panel_toggle(&mut self, toggle: InputAction) {
+        let _route = self.apply_input_action(toggle).await;
+    }
+
     /// Run a submitted `!` bang command, creating the session first when
     /// none exists yet.
     ///
@@ -1122,7 +1134,7 @@ impl App {
     /// Toggle the log side panel (`ToggleLog`), dismissing the other side
     /// panels on show and clearing Log-pane selection state on hide.
     fn toggle_log_panel_from_key(&mut self) {
-        self.show_log = !self.show_log;
+        self.show_log = self.toggle_shows(self.show_log);
         if self.show_log {
             // Entering log mode: dismiss the other side panels so
             // only one occupies the side column (FR-012).
@@ -1155,7 +1167,7 @@ impl App {
         // panels - only one of log/tasks is visible at a time,
         // matching the `/log` slash command in app/slash.rs). On hide, any active Tasks-pane text
         // selection or context menu is cleared.
-        self.show_tasks_panel = !self.show_tasks_panel;
+        self.show_tasks_panel = self.toggle_shows(self.show_tasks_panel);
         if self.show_tasks_panel {
             // Entering TASKS mode: dismiss the other side panels so
             // only one occupies the side column (FR-012/SPEC
@@ -1187,7 +1199,7 @@ impl App {
 
     /// Toggle the Memory side panel (`ToggleMemory`, Alt+M).
     fn toggle_memory_panel_from_key(&mut self) {
-        self.show_memory = !self.show_memory;
+        self.show_memory = self.toggle_shows(self.show_memory);
         if self.show_memory {
             // Entering Memory mode: dismiss the other side panels
             // so only one occupies the side column (FR-004).

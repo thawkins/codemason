@@ -1905,6 +1905,16 @@ pub struct FileMenuEntry {
 /// itself, where a typed query already searches every folder.
 pub const BACK_TO_FUZZY: &str = "<back to fuzzy>";
 
+/// What a folder held when a person entered it in the `@` browser.
+#[derive(Debug, Clone)]
+pub(super) struct FileListing {
+    /// The folder, absolute.
+    pub(super) directory: std::path::PathBuf,
+    /// Its entries by name, the hidden ones included; `None` when it could not
+    /// be found.
+    pub(super) entries: Option<Vec<FileMenuEntry>>,
+}
+
 /// State of the `@` file reference autocomplete menu.
 #[derive(Debug, Clone)]
 pub struct FileMenuState {
@@ -3964,7 +3974,7 @@ pub struct App {
     pub request_counts: Arc<codemason_agent::project::requests::PullRequestCounts>,
     /// Sessions whose worktrees were created on a background task and are
     /// waiting to be focused (spec `projects`).
-    pub pending_project_sessions:
+    pub(super) pending_project_sessions:
         Arc<std::sync::Mutex<Vec<crate::app::projects::PendingProjectSession>>>,
     /// The finished branch check of the last **Wrap it** press, waiting for
     /// [`App::poll_wrap_it_result`] to apply it (see [`crate::app::wrap_it`]).
@@ -4079,10 +4089,17 @@ pub struct App {
     /// snapshot - if anything else changed the status in the meantime the
     /// timer is silently cleared without overwriting the new status.
     pub status_snapshot: String,
-    /// True while a background session is swapped into `session` for its
-    /// events or polls (see `App::enter_background`). Work that would act on
+    /// True while a parked session without a window is swapped into `session`
+    /// for its events or polls (see `App::swap_in`). Work that would act on
     /// the focused view, such as a queued slash command, waits for focus.
     pub in_background_swap: bool,
+    /// The sessions with a window of their own. Boxed to keep `App` small.
+    pub(super) session_windows: Box<super::session_windows::SessionWindows>,
+    /// What the windows of sessions have asked the main window to do
+    /// ([`App::take_main_requests`]).
+    pub(super) main_requests: Vec<super::command_place::MainRequest>,
+    /// What the one of them that is being carried out has done so far.
+    pub(super) main_outcome: Option<super::command_place::MainOutcome>,
     /// Latest quota usage percentage from provider rate-limit headers (0.0-100.0).
     /// `None` if the provider has not returned rate-limit information yet.
     pub quota_percent: Option<f32>,
@@ -4149,6 +4166,8 @@ pub struct App {
     pub user_commands: Vec<codemason_agent::user_command::UserCommand>,
     /// File reference autocomplete menu, shown when `@` is typed.
     pub file_menu: Option<FileMenuState>,
+    /// What the open `@` browser shows, read once when its folder was entered.
+    pub(super) file_listing: Option<FileListing>,
     /// Optional spec manager for reading and updating specifications.
     /// Set when the user activates a spec via /spec activate.
     pub spec_manager: Option<Arc<codemason_specs::SpecManager>>,
@@ -4678,8 +4697,9 @@ pub struct App {
     pub theme_editor: Option<ThemeEditorState>,
     /// The command palette, while it is open.
     pub palette: Option<crate::palette::PaletteState>,
-    /// An action a palette row asked the frontend to run.
-    pub frontend_action: Option<String>,
+    /// The actions that the frontend has been asked to run, oldest first
+    /// ([`App::take_frontend_action`]).
+    pub(crate) frontend_actions: std::collections::VecDeque<String>,
     /// Active config-save picker dialog (`/config list`), if any.
     pub config_save_picker: Option<ConfigSavePickerState>,
     /// Custom agent definitions loaded from disk at startup.
@@ -6032,9 +6052,18 @@ impl App {
     ///
     /// The GUI calls it every frame, whatever is on screen, so a
     /// timed question hidden behind another modal still answers its default
-    /// and the agent waiting on it is never blocked.
+    /// and the agent waiting on it is never blocked. The timers of the session
+    /// windows run too, each in its window.
     pub fn poll_timers(&mut self) {
         self.poll_status_expiry();
+        for id in self.session_windows() {
+            if let Some(entered) = self.enter_session(&id) {
+                self.poll_status_expiry();
+                self.poll_run_cost_banner_expiry();
+                self.poll_question_expiry();
+                self.leave_session(entered);
+            }
+        }
         self.poll_run_cost_banner_expiry();
         self.poll_question_expiry();
         self.poll_leader_resumes();
@@ -6047,11 +6076,11 @@ impl App {
     /// questions and run-cost banners count too (the housekeeping pass
     /// handles them).
     ///
-    /// A pending question in the focused session also arms
+    /// A pending question in the focused session, or in one with a window, arms
     /// [`QUESTION_COUNTDOWN_TICK`]: its widget paints a countdown that must
     /// refresh at least once a second (FR-019), and sleeping until the deadline
     /// would leave it frozen at whatever it read when the window last woke. Only
-    /// the focused session arms the tick, so a background session's question
+    /// a session on screen arms the tick, so a background session's question
     /// costs no render work while it is off-screen (NFR-001) and is still woken
     /// for its own deadline, when the sweep settles it.
     ///
@@ -6062,10 +6091,14 @@ impl App {
     #[must_use]
     pub fn next_timer_due(&self) -> Option<std::time::Duration> {
         let now = std::time::Instant::now();
-        let status = self.status_set_at.map(|set_at| {
-            (set_at + std::time::Duration::from_millis(STATUS_EXPIRY_MS))
-                .saturating_duration_since(now)
-        });
+        let status = self
+            .other_status_timers()
+            .chain(self.status_set_at)
+            .min()
+            .map(|set_at| {
+                (set_at + std::time::Duration::from_millis(STATUS_EXPIRY_MS))
+                    .saturating_duration_since(now)
+            });
         let banner = std::iter::once(&self.session)
             .chain(self.background.iter())
             .filter_map(|view| view.run_cost_banner_at)
@@ -6088,12 +6121,12 @@ impl App {
         // A countdown is on screen, so wake for its next refresh even when the
         // deadline itself is far away (FR-019). The deadline stays the outer
         // bound: a wake never happens after the question has already settled.
-        let question = if self.session.questions.is_empty() {
-            deadline_due
-        } else {
+        let question = if self.shows_a_question() {
             Some(deadline_due.map_or(QUESTION_COUNTDOWN_TICK, |due| {
                 due.min(QUESTION_COUNTDOWN_TICK)
             }))
+        } else {
+            deadline_due
         };
         [status, banner, question].into_iter().flatten().min()
     }

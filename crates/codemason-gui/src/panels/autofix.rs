@@ -1303,8 +1303,8 @@ fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         // menus are rebuilt, so a menu opened for the old draft cannot act on
         // the next `Enter`.
         app.input_edited(command.chars().count());
-        ui.ctx()
-            .memory_mut(|memory| memory.request_focus(crate::panels::prompt::prompt_id()));
+        let prompt = crate::panels::prompt::prompt_id(ui.ctx());
+        ui.ctx().memory_mut(|memory| memory.request_focus(prompt));
     }
 }
 

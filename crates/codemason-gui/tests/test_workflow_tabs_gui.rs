@@ -8,11 +8,14 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use codemason_agent::message::Message;
 use codemason_app_core::app::{
-    App, ConfiguredProvider, PendingQuestion, PlanApprovalState, ProviderSource, QuestionRequest,
+    App, ConfiguredProvider, MessageOrigin, PendingQuestion, PlanApprovalState, ProviderSource,
+    QuestionRequest, QueuedInput,
 };
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_app_core::workflow_editor::Selection;
@@ -724,6 +727,63 @@ fn the_keys_do_nothing_under_a_dialog() {
         rig.alt_2();
         assert_eq!(rig.front(), PaneId::Workflow, "after {what}");
     }
+}
+
+/// The step list keeps the focus of egui under the menu and the list.
+#[test]
+fn the_queue_menu_takes_its_keys_from_the_workflow() {
+    let mut rig = rig();
+    rig.open_flow();
+    let cancel = Arc::new(AtomicBool::new(false));
+    rig.act(|app| {
+        app.session.input = "draft".to_string();
+        app.session.input_cursor = 5;
+        app.session.is_processing = true;
+        app.session.cancel_flag = Some(Arc::clone(&cancel));
+        for text in ["first", "second"] {
+            app.session.input_queue.push_back(QueuedInput {
+                text: text.to_string(),
+                image_paths: Vec::new(),
+                origin: MessageOrigin::User,
+            });
+        }
+    });
+    rig.alt_2();
+    rig.assert_has_the_keyboard(Role::ListBox, EDIT_STEPS_LABEL, "Alt+2");
+    let queue = |rig: &Rig| {
+        let entries = rig.app().session.input_queue.iter();
+        entries.map(|entry| entry.text.clone()).collect::<Vec<_>>()
+    };
+    let draft = |rig: &Rig| {
+        let session = &rig.app().session;
+        (session.input.clone(), session.input_cursor)
+    };
+    let expected = ("draft".to_string(), 5);
+
+    // The list, with the last row of the menu.
+    rig.press_with(Modifiers::ALT, Key::Q);
+    assert!(rig.app().queue_menu_open);
+    for row in 1..=3 {
+        rig.press(Key::ArrowDown);
+        assert_eq!(rig.app().queue_menu_selected, row);
+    }
+    rig.press(Key::Enter);
+    assert!(rig.app().queue_show_open, "the row runs");
+    rig.press(Key::ArrowDown);
+    rig.press(Key::Delete);
+    assert_eq!(queue(&rig), ["first"]);
+    assert_eq!(draft(&rig), expected, "after the list");
+    rig.press(Key::Escape);
+    assert!(!rig.app().queue_show_open);
+
+    // The row that stops the turn.
+    rig.press_with(Modifiers::ALT, Key::Q);
+    rig.press(Key::ArrowDown);
+    assert!(!cancel.load(Ordering::Relaxed));
+    rig.press(Key::Enter);
+    assert!(cancel.load(Ordering::Relaxed), "the row runs");
+    assert!(!rig.app().queue_menu_open);
+    assert_eq!(draft(&rig), expected, "after the menu");
 }
 
 #[test]

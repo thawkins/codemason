@@ -361,7 +361,8 @@ pub fn show_at(ctx: &egui::Context, app: &mut App, now: Instant) -> bool {
         screen.drawn = true;
         if !was_drawn {
             // The keys are the screen's now, and on none of its buttons.
-            ctx.memory_mut(|m| m.surrender_focus(prompt_id()));
+            let prompt = prompt_id(ctx);
+            ctx.memory_mut(|m| m.surrender_focus(prompt));
         }
         draw_review(ctx, &palette, app, screen, time, now);
         if screen.shown.is_none() {
@@ -370,7 +371,8 @@ pub fn show_at(ctx: &egui::Context, app: &mut App, now: Instant) -> bool {
     }
     let drawn = screen.drawn;
     if was_drawn && !drawn {
-        ctx.memory_mut(|m| m.request_focus(prompt_id()));
+        let prompt = prompt_id(ctx);
+        ctx.memory_mut(|m| m.request_focus(prompt));
         ctx.request_repaint();
     }
     drawn

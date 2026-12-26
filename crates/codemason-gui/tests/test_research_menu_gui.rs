@@ -2478,9 +2478,8 @@ fn write_draft(harness: &mut Harness<'static, Shell>, draft: &str) {
     app.session.selected_model = Some("unregistered-test-model".to_string());
     app.session.input = draft.to_string();
     app.session.input_cursor = draft.chars().count();
-    harness
-        .ctx
-        .memory_mut(|m| m.request_focus(codemason_gui::panels::prompt::prompt_id()));
+    let prompt = codemason_gui::panels::prompt::prompt_id(&harness.ctx);
+    harness.ctx.memory_mut(|m| m.request_focus(prompt));
     harness.run_steps(2);
 }
 

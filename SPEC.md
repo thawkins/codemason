@@ -2948,7 +2948,8 @@ on first use. Design and tasks: `specs/projects/PLAN.md`.
   `/session new <path>` (SEC-062); the check is on the checkout, so an
   allowed subdirectory does not open the repository above it. The worktree
   is created on a blocking task, because it may fetch from the remote; the session is
-  focused when that finishes and a failure is reported on the status line.
+  focused when that finishes. It takes the model and agent of the session it was
+  asked in, whichever is selected by then, and a failure is reported there.
   Archiving a session leaves its worktree on disk; `/project prune` removes
   the worktrees of archived sessions that have no uncommitted changes,
   without `--force`. A worktree is kept while any live session owns it or
@@ -3604,6 +3605,43 @@ They show what is new, take input, change their titles and run the App's own sho
 to let go. A fixed tab cannot be dragged out while the sidebar floats. The top edge of a
 tab strip drags the whole group, and the group of the left column stays. The menu and
 the palette work in all three cases.
+
+### 6.1e Sessions in windows of their own (inner part)
+
+A session can have a window of its own with its transcript, queue, prompt and a short
+status line. The parts below exist and are tested, but nothing in the app opens such a
+window for a person yet. Design:
+`docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 2.
+
+- **The session of a window** (`app/session_windows.rs`). `App::open_session_window` and
+  `close_session_window` keep the list of sessions that have one. `App::enter_session`
+  makes the session of a window the current one while the window draws or takes input, and
+  `leave_session` puts the selected one back, which it finds by its id, so the selection
+  may change in between. Events and polls of parked sessions use the same swap. Each
+  window has its own status line, `/` and `@` menus, context menu, text selection and
+  queue menu. What the menus offer is kept per folder, so that typing reads no files,
+  except the folder that the `@` menu opens. A command borrows the services of the
+  session's project (code index, specs, agents) and gives them back at its end.
+- **The queue and the unread mark.** A session with a window counts as selected for its
+  queue: a queued command runs at its turn. It is read, and sends no notification, while
+  its window has the keyboard (`App::note_focused_window`).
+- **Where a command acts** (`app/command_place.rs`). `App::command_place` and
+  `action_place` give every command, subcommand and action a place. `Session` and `App`
+  run at once in the window. `Selects` (such as `/session new`) and `Panel` (such as
+  `/log`) become a request: the main window selects the session of the window and runs the
+  command there (`take_main_requests`, `run_main_request`). A request that changes nothing
+  leaves the main window as it was, and its message is in the window. A panel asked for
+  from a window is shown, never hidden. Tests fail when a command has no place.
+- **The window** (`shell/session_windows.rs`). `Shell::tear_off_session`,
+  `tear_off_transcript` and `bring_session_back`. While the selected session has a window,
+  the main transcript says `This session is open in its own window`, with `Show window`
+  and `Bring it back`, and what is typed there changes no draft. Closing the window keeps
+  draft, attachments and queue. egui state of the prompt and the transcript is kept per
+  window (`window_slot`).
+
+Not done yet, so no code may open such a window for a person: taking the requests, drawing
+permission requests and dialogs in the window, and attaching files, `/editor` and dropped
+files for its session.
 
 ### 6.2 Slash Commands
 
@@ -8428,10 +8466,13 @@ Closing the application interrupts its runs.
   not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
-  input or output is not a terminal, which an agent's shell never has. There is
-  no timeout. The terminal rule stops scripts and ordinary agent commands; it
-  is not a security boundary against a program that deliberately uses or
-  imitates your terminal.
+  input or output is not a terminal, and when codemason is among the programs
+  that started them (the parent process, its parent, and so on). The second rule
+  covers an agent's shell that borrows your terminal or makes its own. It also
+  covers a terminal window that is a child process of codemason, as most opened
+  with "Open in" are: use the app or a terminal you opened yourself. There is no
+  timeout. These rules are not a security boundary: a program that detaches
+  itself from codemason first, or edits the session database, gets past them.
 
 ### 19H.6 Storage, ownership and recovery
 

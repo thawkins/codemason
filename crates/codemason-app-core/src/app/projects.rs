@@ -16,7 +16,9 @@ use codemason_agent::project::{Project, ProjectManager, parse_model_ref};
 use codemason_config::ExecutionBackendKind;
 
 use super::backend_panel::stored_backend;
+use super::command_place::StatusLine;
 use super::helpers::{from_cmd, short_session_id};
+use super::session_view::SessionView;
 use super::state::App;
 use super::workflow_tab::TranscriptRequest;
 
@@ -68,11 +70,19 @@ pub(crate) struct ProjectBackendChoice {
     pub unavailable: Option<String>,
 }
 
-/// The outcome of creating a session with its own worktree in the
-/// background: the session, its project and the name it was given, or why it
-/// failed.
-pub(super) type PendingProjectSession =
-    Result<(codemason_agent::session::Session, Project, Option<String>), String>;
+/// A session whose worktree was created in the background.
+#[derive(Debug)]
+pub(super) struct PendingProjectSession {
+    /// The session in which it was asked for; `None` when that is not stored.
+    asked_in: Option<String>,
+    /// The new view, with the agent and model that session had then. Another one
+    /// can be selected by the time the worktree is there.
+    view: Box<SessionView>,
+    /// The session, or why it failed.
+    created: Result<codemason_agent::session::Session, String>,
+    project: Project,
+    title: Option<String>,
+}
 
 /// Options of `/session new` that name a project or branch.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -331,10 +341,9 @@ impl App {
             let created = manager
                 .create_session(&sessions, &project.id, None, &root)
                 .map_err(|e| e.to_string())?;
-            self.focus_created_session(&created, project, title);
-            self.transcript_request = Some(TranscriptRequest {
-                gets_keyboard: true,
-            });
+            let view = self.fresh_session_view();
+            self.focus_created_session(&created, project, title, view);
+            self.show_selected_transcript();
             return Ok(());
         };
         let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
@@ -342,15 +351,22 @@ impl App {
         let project = project.clone();
         let branch = branch.to_string();
         let title = title.map(str::to_string);
+        let asked_in = self.session.session_id.clone();
+        let view = Box::new(self.fresh_session_view());
         runtime.spawn_blocking(move || {
-            let result = manager
+            let created = manager
                 .create_session(&sessions, &project.id, Some(&branch), &root)
-                .map(|session| (session, project, title))
                 .map_err(|e| format!("{e:#}"));
             pending
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(result);
+                .push(PendingProjectSession {
+                    asked_in,
+                    view,
+                    created,
+                    project,
+                    title,
+                });
         });
         Ok(())
     }
@@ -365,10 +381,11 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        for result in finished {
-            match result {
-                Ok((created, project, title)) => {
-                    self.focus_created_session(&created, &project, title.as_deref());
+        for pending in finished {
+            match pending.created {
+                Ok(created) => {
+                    let title = pending.title.as_deref();
+                    self.focus_created_session(&created, &pending.project, title, *pending.view);
                     // Some seconds after the person asked for it.
                     self.transcript_request.get_or_insert(TranscriptRequest {
                         gets_keyboard: false,
@@ -376,7 +393,11 @@ impl App {
                 }
                 Err(message) => {
                     tracing::warn!("branch session was not created: {message}");
-                    self.status = format!("[warn] session: {message}");
+                    let line = StatusLine::lasting(format!("[warn] session: {message}"));
+                    match pending.asked_in {
+                        Some(id) => self.tell_session(&id, line),
+                        None => self.set_status_line(line),
+                    }
                 }
             }
             self.sidebar.dirty = true;
@@ -385,12 +406,13 @@ impl App {
 
     /// Makes a session that already exists in storage the focused one,
     /// parking the previous session. `title`, when given, names it, so it is
-    /// not titled from its first prompt.
+    /// not titled from its first prompt. `fresh` is its new view.
     fn focus_created_session(
         &mut self,
         created: &codemason_agent::session::Session,
         project: &Project,
         title: Option<&str>,
+        mut fresh: SessionView,
     ) {
         if let Some(title) = title {
             match self.storage.update_session(&created.id, title) {
@@ -398,7 +420,6 @@ impl App {
                 Err(e) => tracing::warn!(error = %e, "could not name the new session"),
             }
         }
-        let mut fresh = self.fresh_session_view();
         fresh.directory = created.directory.clone();
         fresh.session_id = Some(created.id.clone());
         let previous = std::mem::replace(&mut self.session, fresh);
@@ -437,7 +458,11 @@ impl App {
             }
             (None, None) => self.focused_project()?,
         };
-        self.open_new_session_in_project(&project, options.branch.as_deref(), None)
+        self.open_new_session_in_project(&project, options.branch.as_deref(), None)?;
+        if let Some(branch) = options.branch.filter(|_| self.runs_for_a_window()) {
+            self.status = format!("session: making a worktree for `{branch}`");
+        }
+        Ok(())
     }
 
     /// Looks for projects whose pull/merge request counts are due and

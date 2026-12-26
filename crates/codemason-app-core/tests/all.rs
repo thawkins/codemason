@@ -195,6 +195,8 @@ mod test_codeindex_toggle_safety;
 mod test_codexauth_e2e;
 #[path = "test_command_catalog.rs"]
 mod test_command_catalog;
+#[path = "test_command_place.rs"]
+mod test_command_place;
 #[path = "test_compaction_result.rs"]
 mod test_compaction_result;
 #[path = "test_completer_stream_error.rs"]
@@ -609,6 +611,8 @@ mod test_session_models_state_deep;
 mod test_session_ops_more;
 #[path = "test_session_resume.rs"]
 mod test_session_resume;
+#[path = "test_session_windows.rs"]
+mod test_session_windows;
 #[path = "test_sessions_sidebar.rs"]
 mod test_sessions_sidebar;
 #[path = "test_settled_questions.rs"]

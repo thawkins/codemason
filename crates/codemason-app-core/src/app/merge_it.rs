@@ -610,12 +610,16 @@ impl App {
                         let note = note.map(|note| format!("\n{note}")).unwrap_or_default();
                         self.report_to_session(&session_id, &format!("{merged}\n{url}{note}"));
                     }
-                    self.status = merged;
+                    if selected {
+                        self.with_open_session(&session_id, |app| app.status = merged);
+                    } else {
+                        self.status = merged;
+                    }
                 }
             }
         }
-        if !selected {
-            self.end_check_status(CHECKING);
+        if !selected || self.has_session_window(&session_id) {
+            self.end_check_status(&session_id, CHECKING);
         }
         true
     }
