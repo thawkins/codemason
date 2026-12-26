@@ -1,214 +1,237 @@
 //! Cross-file symbol resolution.
 //!
-//! When a symbol reference (call, type use, import) names a symbol that
-//! exists in a different file, the resolver determines which definition is
-//! the most likely target.  Candidates are ranked by:
+//! When a reference, an import or an `impl` block names a symbol, the
+//! [`Resolver`] decides which definition it means. The parsers record only the
+//! name, so the decision rests on what a name can mean at that place:
 //!
-//! 1. **Same file** - the definition is in the same file as the reference.
-//! 2. **Same module** - the definition is in a file that shares a module
-//!    path prefix (directory) with the reference.
-//! 3. **Same language** - the definition is in a file with the same
-//!    language as the reference.
-//! 4. **Highest visibility** - `pub` > `pub(crate)` > `pub(super)` > private.
-//! 5. **First match** - the first definition in database order.
+//! 1. **Kind** - a call needs something callable, a type use needs a type.
+//! 2. **Language** - code calls code of its own language family.
+//! 3. **Visibility** - another package offers only its public items.
+//! 4. **Distance** - the same file is nearer than the same directory, then the
+//!    same package, then the rest of the repository.
 //!
-//! This resolution is deterministic and does not use an LLM or embeddings
-//! (FR-001).  The resulting confidence tag is `EXTRACTED` for same-file
-//! matches and `INFERRED` for cross-file matches (FR-002).
+//! The nearest definition is the answer, but only when it is the only one at
+//! that distance. Otherwise there is no answer: agents act on the links of the
+//! graph, so a wrong one costs more than a missing one, and linking a common
+//! name such as `new` to every definition buries the right one.
+//!
+//! This is deterministic and uses no LLM or embeddings (FR-001).
 
-use crate::store::IndexStore;
-use crate::types::{Symbol, SymbolFilter, SymbolKind, Visibility};
-use anyhow::Result;
+use crate::types::{FileEntry, Symbol, SymbolKind, Visibility};
+use std::collections::HashMap;
 
-/// The outcome of a symbol resolution attempt.
-#[derive(Debug, Clone)]
-pub struct ResolvedSymbol {
-    /// The resolved symbol's database ID.
+/// File names that mark the root directory of a package.
+const PACKAGE_MANIFESTS: &[&str] = &[
+    "Cargo.toml",
+    "package.json",
+    "go.mod",
+    "pyproject.toml",
+    "setup.py",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+];
+
+/// The part a name plays at the place that uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NameUse {
+    /// The name is called.
+    Call,
+    /// The name is used as a type. A Rust struct variant counts: the parser
+    /// cannot tell `Shape::Circle { .. }` from a struct.
+    Type,
+    /// The name is read or written as a field.
+    Field,
+    /// The name is imported.
+    Import,
+    /// The name is the type an `impl` block belongs to.
+    ImplType,
+    /// The name is the trait an `impl` block implements.
+    Trait,
+}
+
+impl NameUse {
+    /// Whether a definition of `kind`, in `language`, can be meant by this use.
+    fn accepts(self, kind: SymbolKind, language: &str) -> bool {
+        use SymbolKind as K;
+        let is_type = matches!(
+            kind,
+            K::Struct | K::Enum | K::Class | K::Trait | K::Interface | K::TypeAlias
+        );
+        match self {
+            Self::Call => {
+                matches!(
+                    kind,
+                    K::Function | K::Method | K::Struct | K::Class | K::EnumVariant | K::Macro
+                ) || (kind == K::Module && matches!(language, "cmake" | "openscad"))
+            }
+            Self::Type => is_type || kind == K::EnumVariant,
+            Self::Field => kind == K::Field,
+            Self::Import => {
+                is_type
+                    || matches!(
+                        kind,
+                        K::Function | K::Macro | K::Constant | K::Static | K::Module
+                    )
+            }
+            Self::ImplType => is_type,
+            Self::Trait => matches!(kind, K::Trait | K::Interface),
+        }
+    }
+}
+
+/// How far a definition is from the place that names it, nearest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Distance {
+    File,
+    Directory,
+    Package,
+    Repository,
+}
+
+/// A definition a name can resolve to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    /// The symbol's database ID.
     pub id: i64,
-    /// The file ID of the resolved symbol.
+    /// The file that defines the symbol.
     pub file_id: i64,
-    /// Whether the resolution was same-file (`true` -> `EXTRACTED`) or
-    /// cross-file (`false` -> `INFERRED`).
-    pub same_file: bool,
+    kind: SymbolKind,
+    visibility: Visibility,
 }
 
-/// Resolve a symbol name to the best matching symbol definition.
-///
-/// `source_file_id` is the file that contains the reference (the file
-/// where the call/import/type-use appears).  If `None`, no same-file
-/// preference is applied.
-///
-/// Returns `None` if no symbol with the given name exists in the index.
-pub fn resolve_symbol(
-    name: &str,
-    source_file_id: Option<i64>,
-    store: &IndexStore,
-) -> Result<Option<ResolvedSymbol>> {
-    let candidates = find_candidates(name, store)?;
-    if candidates.is_empty() {
-        return Ok(None);
-    }
-    let resolved = rank_candidates(name, source_file_id, &candidates, store)?;
-    Ok(Some(resolved))
+/// Where a file sits in the repository.
+#[derive(Debug)]
+struct Place<'a> {
+    directory: &'a str,
+    package: &'a str,
+    language: &'a str,
 }
 
-/// Resolve a symbol name and return *all* matching symbol IDs, sorted by
-/// rank (best first).  This is useful when an edge should connect to every
-/// candidate (e.g. overloaded functions, or names that appear in multiple
-/// modules).
-pub fn resolve_all_symbols(
-    name: &str,
-    source_file_id: Option<i64>,
-    store: &IndexStore,
-) -> Result<Vec<ResolvedSymbol>> {
-    let candidates = find_candidates(name, store)?;
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Sort all candidates by rank (best first).
-    let mut ranked: Vec<((u8, u8, u8, u8, i64), &Symbol)> = candidates
-        .iter()
-        .map(|s| (compute_rank(s, source_file_id, store), s))
-        .collect();
-    ranked.sort_by(|a, b| a.0.cmp(&b.0));
-
-    let result: Vec<ResolvedSymbol> = ranked
-        .iter()
-        .map(|(_, s)| {
-            let same_file = source_file_id == Some(s.file_id);
-            ResolvedSymbol {
-                id: s.id,
-                file_id: s.file_id,
-                same_file,
-            }
-        })
-        .collect();
-    Ok(result)
+/// Resolves names to definitions over one snapshot of the index.
+#[derive(Debug)]
+pub struct Resolver<'a> {
+    by_name: HashMap<&'a str, Vec<Target>>,
+    places: HashMap<i64, Place<'a>>,
 }
 
-/// Find all symbols whose name exactly matches `name`.
-fn find_candidates(name: &str, store: &IndexStore) -> Result<Vec<Symbol>> {
-    let filter = SymbolFilter {
-        name: Some(name.to_string()),
-        ..Default::default()
-    };
-    store.query_symbols(&filter)
-}
+impl<'a> Resolver<'a> {
+    /// Build a resolver from every indexed symbol and every indexed file (its
+    /// database ID and entry). A symbol of a file that is not listed never
+    /// resolves.
+    pub fn new(
+        symbols: &'a [Symbol],
+        files: impl Iterator<Item = (i64, &'a FileEntry)> + Clone,
+    ) -> Self {
+        let mut packages: Vec<&str> = files
+            .clone()
+            .filter_map(|(_, file)| {
+                let (directory, name) = split_path(&file.path);
+                PACKAGE_MANIFESTS.contains(&name).then_some(directory)
+            })
+            .collect();
+        packages.sort_unstable();
+        packages.dedup();
 
-/// Rank candidates and return the best one.
-fn rank_candidates(
-    _name: &str,
-    source_file_id: Option<i64>,
-    candidates: &[Symbol],
-    store: &IndexStore,
-) -> Result<ResolvedSymbol> {
-    // Compute a rank for each candidate (lower is better).
-    let mut best: Option<((u8, u8, u8, u8, i64), &Symbol)> = None;
-    for sym in candidates {
-        let rank = compute_rank(sym, source_file_id, store);
-        match &best {
-            None => best = Some((rank, sym)),
-            Some((best_rank, _)) if rank < *best_rank => best = Some((rank, sym)),
-            _ => {}
+        let places = files
+            .map(|(id, file)| {
+                let (directory, _) = split_path(&file.path);
+                let place = Place {
+                    directory,
+                    package: package_of(directory, &packages),
+                    language: language_family(file.language.as_deref().unwrap_or_default()),
+                };
+                (id, place)
+            })
+            .collect();
+
+        let mut by_name: HashMap<&str, Vec<Target>> = HashMap::new();
+        for symbol in symbols {
+            by_name.entry(&symbol.name).or_default().push(Target {
+                id: symbol.id,
+                file_id: symbol.file_id,
+                kind: symbol.kind,
+                visibility: symbol.visibility,
+            });
         }
+        Self { by_name, places }
     }
 
-    let sym = best.map(|(_, s)| s).unwrap_or_else(|| &candidates[0]);
-    let same_file = source_file_id == Some(sym.file_id);
-    Ok(ResolvedSymbol {
-        id: sym.id,
-        file_id: sym.file_id,
-        same_file,
-    })
-}
-
-/// Compute a rank tuple for a candidate symbol.  Lower is better.
-///
-/// The rank is a tuple compared lexicographically:
-/// 1. Same file? (0 = yes, 1 = no)
-/// 2. Same module? (0 = yes, 1 = no, 2 = unknown)
-/// 3. Same language? (0 = yes, 1 = no, 2 = unknown)
-/// 4. Visibility (0=pub, 1=pub(crate), 2=pub(super), 3=private)
-/// 5. Symbol ID (for stable tie-breaking)
-fn compute_rank(
-    sym: &Symbol,
-    source_file_id: Option<i64>,
-    store: &IndexStore,
-) -> (u8, u8, u8, u8, i64) {
-    // Same file?
-    let same_file_rank: u8 = if source_file_id == Some(sym.file_id) {
-        0
-    } else {
-        1
-    };
-
-    // Same module (directory)?
-    let same_module_rank: u8 = if same_file_rank == 0 {
-        0
-    } else if let Some(src_id) = source_file_id {
-        if let (Some(src_file), Some(sym_file)) = (
-            store.get_file_by_id(src_id).ok().flatten(),
-            store.get_file_by_id(sym.file_id).ok().flatten(),
-        ) {
-            if parent_dir(&src_file.path) == parent_dir(&sym_file.path) {
-                0
+    /// Find the definition that `name` means where file `from_file` uses it as
+    /// `name_use`.
+    ///
+    /// Returns `None` when nothing fits, and when several definitions fit
+    /// equally well.
+    #[must_use]
+    pub fn resolve(&self, name: &str, from_file: i64, name_use: NameUse) -> Option<Target> {
+        let from = self.places.get(&from_file)?;
+        let mut best: Option<(Distance, Target)> = None;
+        let mut tied = false;
+        for &target in self.by_name.get(name)? {
+            if !name_use.accepts(target.kind, from.language) {
+                continue;
+            }
+            let Some(place) = self.places.get(&target.file_id) else {
+                continue;
+            };
+            if place.language != from.language {
+                continue;
+            }
+            let distance = if target.file_id == from_file {
+                Distance::File
+            } else if place.directory == from.directory {
+                Distance::Directory
+            } else if place.package == from.package {
+                Distance::Package
             } else {
-                1
+                Distance::Repository
+            };
+            // A variant carries no visibility of its own.
+            if distance == Distance::Repository
+                && target.visibility != Visibility::Public
+                && target.kind != SymbolKind::EnumVariant
+            {
+                continue;
             }
-        } else {
-            2
-        }
-    } else {
-        2
-    };
-
-    // Same language?
-    let same_language_rank: u8 = if let Some(src_id) = source_file_id {
-        if let (Some(src_file), Some(sym_file)) = (
-            store.get_file_by_id(src_id).ok().flatten(),
-            store.get_file_by_id(sym.file_id).ok().flatten(),
-        ) {
-            if src_file.language == sym_file.language {
-                0
-            } else {
-                1
+            match best {
+                Some((nearest, _)) if distance > nearest => {}
+                Some((nearest, _)) if distance == nearest => tied = true,
+                _ => {
+                    best = Some((distance, target));
+                    tied = false;
+                }
             }
-        } else {
-            2
         }
-    } else {
-        2
-    };
-
-    // Visibility (lower is better).
-    let visibility_rank: u8 = match sym.visibility {
-        Visibility::Public => 0,
-        Visibility::PubCrate => 1,
-        Visibility::PubSuper => 2,
-        Visibility::Private => 3,
-    };
-
-    (
-        same_file_rank,
-        same_module_rank,
-        same_language_rank,
-        visibility_rank,
-        sym.id,
-    )
-}
-
-/// Extract the parent directory from a file path.
-fn parent_dir(path: &str) -> String {
-    match path.rfind('/') {
-        Some(pos) => path[..pos].to_string(),
-        None => String::new(),
+        best.filter(|_| !tied).map(|(_, target)| target)
     }
 }
 
-/// Determine whether a symbol kind is a "definition" (not a reference or
-/// import).  Only definitions are valid resolution targets.
-#[must_use]
-pub fn is_definition_kind(kind: SymbolKind) -> bool {
-    !matches!(kind, SymbolKind::Import | SymbolKind::Unknown)
+/// Split a path into its directory (empty for the root) and its file name.
+fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// The nearest directory of `packages` (sorted) that holds `directory`, or the
+/// repository root.
+fn package_of<'a>(directory: &'a str, packages: &[&'a str]) -> &'a str {
+    let mut at = directory;
+    loop {
+        if packages.binary_search(&at).is_ok() {
+            return at;
+        }
+        match at.rsplit_once('/') {
+            Some((parent, _)) => at = parent,
+            None => return "",
+        }
+    }
+}
+
+/// The name shared by languages whose code uses each other's symbols.
+fn language_family(language: &str) -> &str {
+    match language {
+        "c" | "c_header" | "cpp" | "cpp_header" => "c",
+        "typescript" | "tsx" | "javascript" | "jsx" => "javascript",
+        "java" | "kotlin" | "gradle" => "java",
+        other => other,
+    }
 }

@@ -346,6 +346,11 @@
 
 ### Fixed
 
+- Code index: the graph links a name to the one definition it most likely means, and to
+  none when that is unclear. It linked every use of a name to up to 32 definitions that
+  share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
+  `codeindex_godnodes` and `codeindex_communities` answered from them. Run
+  `/codeindex graph build` once to replace the old links.
 - Research: `/research search` finds an edit that was made in the same instant in which
   the index was written.
 - Creating an initiative with an id that another project already uses says so and asks for

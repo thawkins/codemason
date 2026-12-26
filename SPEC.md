@@ -1484,7 +1484,7 @@ delay**, and **origin-scoped credential attachment**.
 | `check_path_within_workspace` | `codemason-tools-extended::ToolContext` | `pdf_write` confines its output path |
 | `build_exclude_matcher` / `clear_index_dir` | `codemason-codeindex` | the configured exclusion globs are applied and the FTS recovery wipe refuses a symlinked directory |
 | Scratch-dir confinement (`bash_scratch_dir`, `restrict_to_owner`) | `codemason-tools-core::bash` | the wrapper script and `export -p` state file live in a 0700 directory as 0600 files |
-| `MAX_CANDIDATES_PER_REF` / `MAX_EDGES_PER_PASS` | `codemason-codeindex::graph::edges` | edge derivation carries a per-reference fan-out cap and a global edge budget |
+| `MAX_EDGES_PER_PASS` | `codemason-codeindex::graph::edges` | a reference links to at most one definition, and edge derivation carries a global edge budget |
 | `MAX_GAP_EXPANSION` / `MAX_CONTRADICTION_REQUIREMENTS` | `codemason-specs::validate` | numbering-gap expansion and contradiction detection are bounded |
 | `MAX_MESSAGE_BYTES` / `validate_hook_command` / `HOOK_TIMEOUT` | `codemason-agent::team` | mailbox messages are size-capped, team hook commands are validated, hooks time out at 30 s with a process-group kill, and feedback is capped |
 | `positive_duration_secs` / checked arithmetic | `codemason-types::cron` | `CronSchedule` returns `None` instead of panicking on an invariant violation and uses `checked_mul` / `saturating_mul` |
@@ -4073,6 +4073,14 @@ The code index also maintains a **semantic code graph** — a typed edge graph
 over indexed symbols that captures relationships such as `calls`, `imports`,
 `inherits`, `references`, `mixes_in`, and `implements`. Edges are either
 `EXTRACTED` (from tree-sitter parse data) or `INFERRED` (heuristic).
+
+The parsers record only the name that is used, so `graph::resolve` decides which
+definition it means. A definition fits when its kind suits the use (a call needs
+something callable), it is in the same language family and, from another package, it
+is public. The nearest fitting one is linked: same file, then same directory, then
+same package, then the rest of the repository. When several are equally near, nothing
+is linked: agents act on these links, so a wrong one costs more than a missing one.
+`codeindex_references` does not use the graph and lists every use of a name.
 
 The graph is built on demand via `/codeindex graph build` (or
 `/codeindex graph lang <language>` for a per-language subgraph) and persisted
