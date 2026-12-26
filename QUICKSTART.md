@@ -1466,8 +1466,8 @@ worktree also gets a `Terminal` entry that opens a terminal there, with a
 startup bash comment naming the branch (or the project root and branch for an
 isolated worktree). Right-click a
 project heading for the project menu (New session, Open in, Rename project,
-Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete all
-sessions); with several sessions selected (`v` or `Ctrl`+click), the menu
+Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete
+project, which keeps the project's folder); with several sessions selected (`v` or `Ctrl`+click), the menu
 on one of them acts on all of them.
 
 ### Auto-fix for pull and merge requests
@@ -3303,14 +3303,16 @@ cdmn workflow run build-and-review goal="add a --version flag"   # in a shell
 `run` first lists the agents and commands it will use. The run continues until
 it ends or reaches the approval. In a shell it then exits with code 3.
 
-**4. Approve or reject** (only you can; there is no timeout). A terminal is
-required, and on Linux and macOS the command must run in its foreground. That stops
-scripts and agent commands, also one that opens the terminal you started codemason
-in; it is not a security boundary against a program that imitates a terminal.
+**4. Approve or reject** (only you can; there is no timeout). In a shell this
+needs a terminal that you opened yourself: `approve` and `reject` refuse in
+scripts, in an agent's shell, and usually in a terminal opened from codemason.
+On Linux and macOS they must also run in the foreground of that terminal.
+This is not a security boundary against a program that detaches itself from
+codemason on purpose.
 
 ```
 /workflow approve <run>           # in the app
-cdmn workflow approve <run>       # in a real terminal
+cdmn workflow approve <run>       # in a terminal you opened
 cdmn workflow reject <run> "needs tests"
 ```
 

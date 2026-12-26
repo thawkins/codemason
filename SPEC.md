@@ -3018,7 +3018,7 @@ the project's menu. Greyed items cannot run now and do nothing.
 | Select all | `S` | Selects every session listed under the heading |
 | Collapse all / Expand all | `C` / `E` | Collapses or expands every section |
 | Archive all (N) | `A` | Archives the N sessions listed under the heading (pinned and sectioned ones are not listed there); a running one is skipped and reported |
-| Delete all sessions (N) | `D` | One Yes/No question (default No) for all N, then deletes them as `Delete` does |
+| Delete project | `D` | Asks first (default Cancel), naming how many archived sessions and runs of scheduled jobs go with it. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Then every session of the project is deleted as `Delete` does and the project leaves the list (`App::request_delete_project`, `ProjectManager::remove`). Its folder and its sessions' worktrees stay on disk, and it is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions is running, and for the only project |
 
 **Project Properties.** A modal dialog (`crates/codemason-app-core/src/project_properties.rs`)
 with three settings; a setting left unset follows the global configuration.
@@ -8435,11 +8435,17 @@ Closing the application interrupts its runs.
   not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
-  input or output is not a terminal. On Unix they also refuse outside the
-  terminal's foreground job: an agent's shell can open the terminal codemason
-  was started in, but runs in a process group of its own. There is no timeout.
-  This stops scripts and agent commands; it is not a security boundary against
-  a program that imitates a terminal.
+  input or output is not a terminal, and when codemason is among the programs
+  that started them (the parent process, its parent, and so on). The second rule
+  covers an agent's shell that borrows your terminal or makes its own. It also
+  covers a terminal window that is a child process of codemason, as most opened
+  with "Open in" are: use the app or a terminal you opened yourself. On Unix they
+  also refuse outside the terminal's foreground job, which covers a command that
+  an agent's shell left in the background: it has lost its parents, but an
+  agent's shell is never in the foreground of your terminal. There is no
+  timeout. These rules are not a security boundary: a program that detaches
+  itself from codemason and makes its own terminal, or edits the session
+  database, gets past them.
 
 ### 19H.6 Storage, ownership and recovery
 

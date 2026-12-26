@@ -807,6 +807,35 @@ impl Storage {
         Ok(rows)
     }
 
+    /// The sessions to delete so that nothing of a project's sessions is left:
+    /// each one that is not below another session of the project, whether it is
+    /// listed, archived or a run of a scheduled job. Workflow runs and the
+    /// sessions below them are left out, as [`Self::archive_project`] does.
+    ///
+    /// # Arguments
+    ///
+    /// * `project_id` - the project.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn project_session_roots(&self, project_id: &str) -> Result<Vec<String>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "WITH RECURSIVE hidden(id) AS ( \
+                 SELECT id FROM sessions WHERE kind = 'workflow' \
+                 UNION SELECT s.id FROM sessions s JOIN hidden h ON s.parent_id = h.id) \
+             SELECT s.id FROM sessions s \
+             WHERE s.project_id = ?1 AND s.id NOT IN (SELECT id FROM hidden) \
+             AND NOT EXISTS (SELECT 1 FROM sessions p \
+                 WHERE p.id = s.parent_id AND p.project_id = s.project_id)",
+        )?;
+        let ids = stmt
+            .query_map(params![project_id], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(ids)
+    }
+
     /// Lists a project's sessions, newest first.
     ///
     /// # Arguments

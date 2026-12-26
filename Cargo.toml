@@ -460,6 +460,7 @@ parking_lot = { workspace = true }
 chrono = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }
+sysinfo = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # Which job a terminal has in its foreground, without `unsafe` (src/workflow_cli.rs)

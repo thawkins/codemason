@@ -11,11 +11,13 @@
 //! validation error; 3 waiting for approval; 130 interrupted with Ctrl+C.
 //!
 //! Dependencies: [`codemason_agent::workflow`], whose `render` makes text from
-//! workflow files and models safe to print.
+//! workflow files and models safe to print; `sysinfo` for the programs that
+//! started this one.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io::IsTerminal as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +30,7 @@ use codemason_agent::workflow::{
 };
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
 use codemason_types::sanitize_terminal::sanitize_terminal;
-
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::sync::Notify;
 
 use crate::cli::CliExit;
@@ -36,6 +38,9 @@ use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
 
 /// What a person types before a subcommand.
 const COMMAND: &str = "cdmn workflow";
+
+/// The file name of the program, without the extension it has on Windows.
+const PROGRAM: &str = "cdmn";
 
 /// How many runs `runs` lists.
 const SHOWN_RUNS: usize = 20;
@@ -281,7 +286,9 @@ async fn start(
 /// Whether this command is what a terminal is busy with. The shell of an agent
 /// has no terminal. It can open the one that codemason was started in, but it
 /// runs in a process group of its own, which is never in the foreground there.
-fn is_typed_by_a_person() -> bool {
+/// That also holds for a command it left in the background, which
+/// [`started_by_codemason`] cannot trace.
+fn is_in_foreground_of_terminal() -> bool {
     let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
     if !(stdin.is_terminal() && stdout.is_terminal()) {
         return false;
@@ -294,16 +301,76 @@ fn is_typed_by_a_person() -> bool {
     true
 }
 
+/// Whether codemason is among the programs that started this one: its parent,
+/// the parent of that, and so on.
+///
+/// Looks at the running processes and not at an environment variable, which a
+/// shell could simply unset. A process that detaches itself first loses its
+/// parents, so this is no security boundary. The search ends at a parent that
+/// has exited or cannot be read.
+fn started_by_codemason() -> bool {
+    // The program may be installed under another name.
+    let own_exe = std::env::current_exe().ok();
+    let own_name = own_exe.as_deref().and_then(Path::file_stem);
+    let is_codemason =
+        |name: Option<&OsStr>| name.is_some_and(|n| n == PROGRAM || Some(n) == own_name);
+
+    let kind = ProcessRefreshKind::nothing()
+        .with_exe(UpdateKind::OnlyIfNotSet)
+        .without_tasks();
+    let mut system = System::new();
+    let mut load = |pid: Pid| {
+        // A process seen before means a loop, which reused ids can make on
+        // Windows.
+        if system.process(pid).is_some() {
+            return None;
+        }
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), false, kind);
+        let process = system.process(pid)?;
+        // The name survives an update that replaced the file of a running
+        // program; the file is right when it was started through a link.
+        let found = is_codemason(Path::new(process.name()).file_stem())
+            || is_codemason(process.exe().and_then(Path::file_stem));
+        Some((found, process.parent(), process.start_time()))
+    };
+
+    let Some((_, mut parent, mut started)) = load(Pid::from_u32(std::process::id())) else {
+        return false;
+    };
+    while let Some((found, next, since)) = parent.and_then(&mut load) {
+        // Windows keeps the id of a parent that has exited, and may have given
+        // it to a newer program since.
+        if since > started {
+            return false;
+        }
+        if found {
+            return true;
+        }
+        (parent, started) = (next, since);
+    }
+    false
+}
+
 async fn decide(
     service: &WorkflowService,
     decision: &Decision,
     approve: bool,
 ) -> Result<Option<CliExit>, WorkflowError> {
-    // Only a person decides, so this comes before anything is looked up.
-    if !is_typed_by_a_person() {
+    // Only a person decides, so this comes before anything is looked up. An
+    // agent's shell has no terminal, but it can borrow the one codemason runs
+    // in or make one, so what started this process counts too.
+    if !is_in_foreground_of_terminal() {
         cliprintln_err!(
             "Only a person can approve or reject a step. Run this command in the foreground of a \
              terminal, without redirecting its input or output."
+        );
+        return Ok(Some(CliExit::usage()));
+    }
+    if started_by_codemason() {
+        cliprintln_err!(
+            "Only a person can approve or reject a step, and this terminal was started by \
+             codemason. Decide in the app with `/workflow`, or run this command in a terminal \
+             that you opened yourself."
         );
         return Ok(Some(CliExit::usage()));
     }

@@ -27,7 +27,7 @@
   Runs are stored in the session database, so they survive a restart. Run them
   with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
   in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
-  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  the app or a terminal they opened, and there is no timeout. `cdmn workflow` exits
   with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
   3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
   commands without asking, as every sub-agent does; command steps ask in the
@@ -216,6 +216,10 @@
 
 ### Changed
 
+- The project menu has **Delete project** instead of **Delete all sessions**. It asks
+  first, and a second time when the project has active sessions, which are deleted with
+  it, as are its archived sessions. The project's folder stays on disk. It is refused
+  while one of the sessions is running, and for the only project in the list.
 - README.md is a short presentation of codemason with new screenshots of the current
   window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
   pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
@@ -308,9 +312,13 @@
 
 ### Fixed
 
-- `cdmn workflow approve` and `reject` refuse to run outside the foreground of a terminal
-  (Linux and macOS). A workflow step or an agent could approve a waiting step through the
-  terminal that codemason was started in (#299).
+- `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
+  run in. An agent's shell could approve a waiting step by borrowing your terminal or by
+  making one of its own. A terminal opened from codemason is usually refused too: decide
+  in the app, or in a terminal you opened yourself. On Linux and macOS they also refuse
+  outside the foreground of the terminal, which stops a command that an agent's shell left
+  in the background. A program that detaches itself from codemason and makes a terminal of
+  its own still gets past this (#299).
 - A second Ctrl+C in `cdmn workflow` also ends the programs of the running command step.
   They went on after codemason had exited (#308).
 - Windows: Ctrl+C in `cdmn workflow` no longer reaches the programs of a step, which could
