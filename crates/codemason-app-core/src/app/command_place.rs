@@ -393,6 +393,7 @@ impl App {
             .map(|view| view.session_id.clone())
             .collect();
         let transcript_request = self.transcript_request;
+        let code_index_busy = self.code_index_busy;
         let menus = (
             self.slash_menu.clone(),
             self.file_menu.clone(),
@@ -422,6 +423,10 @@ impl App {
             self.select_open_view(previous.as_deref());
         }
         let is_left = self.session.session_id != previous;
+        if !is_left {
+            // Selecting the session of the window and going back has cleared it.
+            self.code_index_busy = code_index_busy;
+        }
         if is_left {
             self.leave_previous_view(previous.as_deref());
         } else if is_about_session
