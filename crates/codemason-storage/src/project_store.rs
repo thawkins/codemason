@@ -346,6 +346,23 @@ impl Storage {
         Ok(())
     }
 
+    /// Gives session `id` the execution backend its project has now, as creating
+    /// the session does. Without a setting, or a project, that is the global one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn follow_project_backend(&self, id: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE sessions SET execution_backend = \
+             (SELECT p.execution_backend FROM projects p WHERE p.id = sessions.project_id) \
+             WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     /// The execution backend a session created in `directory` now would get
     /// from its project; `None` means the global one.
     ///

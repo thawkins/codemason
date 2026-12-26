@@ -200,8 +200,7 @@ async fn work(
             (opened, Some(descriptor))
         }
         None => {
-            let backend = started.project_backend.clone();
-            let opened = app_run::open_session(engine, job, &run.id, backend).await;
+            let opened = app_run::open_session(engine, job, &run.id).await;
             (opened, None)
         }
     };
@@ -584,7 +583,7 @@ async fn remove_output(run_id: &str, path: &str) {
 }
 
 /// Deletes the runs of `job` beyond its `keep` newest.
-async fn prune(engine: &JobEngine, job: &Job, keep: usize) {
+pub(super) async fn prune(engine: &JobEngine, job: &Job, keep: usize) {
     let (source, id) = (job.source(), job.id.clone());
     let pruned = engine
         .processor

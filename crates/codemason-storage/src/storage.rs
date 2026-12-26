@@ -2954,7 +2954,8 @@ impl Storage {
     /// ```
     pub fn delete_session(&self, id: &str) -> Result<Vec<String>> {
         let mut conn = lock_conn!(self)?;
-        let tx = conn.transaction()?;
+        // IMMEDIATE, because it reads first: see `delete_messages`.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let ids = Self::tree_ids(&tx, id)?;
         delete_session_rows(&tx, &ids)?;
         tx.commit()?;
@@ -5471,10 +5472,10 @@ impl Storage {
     ///
     /// Sub-agent and teammate sessions (`parent_id` set) and runs of config jobs
     /// are left out; the session of a job created in the app is listed, because a
-    /// job has no other session to file it under (`LISTED_SESSION_KINDS`). Groups are ordered by their most recently
-    /// updated session, and sessions within a group by `updated_at`, newest
-    /// first. Projects with no live session follow, most recently updated first
-    /// (spec `projects`).
+    /// job has no other session to file it under (`LISTED_SESSION_KINDS`). Groups
+    /// are ordered by their most recently updated session, and sessions within a
+    /// group by `updated_at`, newest first. Projects with no live session follow,
+    /// most recently updated first (spec `projects`).
     ///
     /// # Errors
     ///
@@ -5874,7 +5875,8 @@ impl Storage {
     /// ```
     pub fn replace_messages(&self, session_id: &str, messages: &[Message]) -> Result<()> {
         let mut conn = lock_conn!(self)?;
-        let tx = conn.transaction()?;
+        // IMMEDIATE, because it reads first: see `delete_messages`.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         Self::delete_messages_tx(&tx, session_id)?;
         for msg in messages {
             Self::insert_message_tx(&tx, msg)?;

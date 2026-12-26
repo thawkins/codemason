@@ -56,7 +56,6 @@ use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
-use app_run::ProjectBackend;
 use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 
 pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
@@ -215,8 +214,6 @@ struct StartedRun {
     config: AutomationConfig,
     job: Job,
     prompt: String,
-    /// The backend setting of the project of an app job, for its session.
-    project_backend: Option<String>,
     run: ScheduledRun,
 }
 
@@ -234,7 +231,6 @@ impl StartedRun {
         Self {
             config: config.clone(),
             prompt: job::render_prompt(&job.prompt, payload),
-            project_backend: None,
             run: new_run(&job, trigger, def.backend_label().to_string()),
             job,
         }
@@ -243,27 +239,23 @@ impl StartedRun {
     /// Prepares a run of a job of the app that a handler does. Such a run has
     /// no session and works on this computer.
     fn of_handled_job(config: AutomationConfig, job: &AppJob, trigger: RunTrigger) -> Self {
-        let backend = ProjectBackend {
-            setting: None,
-            label: ExecutionBackendKind::Local.as_str().to_string(),
-        };
+        let backend = ExecutionBackendKind::Local.as_str().to_string();
         Self::of_app_job(config, job, backend, trigger)
     }
 
-    /// Prepares a run of a job of the app, whose project has `backend`. The run
-    /// is still to be recorded.
+    /// Prepares a run of a job of the app, to be recorded with the label
+    /// `backend`.
     fn of_app_job(
         config: AutomationConfig,
         job: &AppJob,
-        backend: ProjectBackend,
+        backend: String,
         trigger: RunTrigger,
     ) -> Self {
         let job = Job::from_app(job);
         Self {
             config,
             prompt: job.prompt.clone(),
-            project_backend: backend.setting,
-            run: new_run(&job, trigger, backend.label),
+            run: new_run(&job, trigger, backend),
             job,
         }
     }
@@ -501,7 +493,7 @@ impl JobEngine {
                     job.agent
                 )));
             }
-            let backend = app_run::project_backend(&self.processor, &job).await?;
+            let backend = app_run::backend_label(&self.processor, &job).await?;
             let started = StartedRun::of_app_job(self.config(), &job, backend, RunTrigger::Manual);
             let started = self.record_start(started).await?;
             return Ok(self.run_in_background(started, None));
@@ -703,7 +695,7 @@ impl JobEngine {
         let mut started = match handler {
             Some(_) => StartedRun::of_handled_job(config.clone(), job, trigger),
             None => {
-                let backend = app_run::project_backend(&self.processor, job).await?;
+                let backend = app_run::backend_label(&self.processor, job).await?;
                 StartedRun::of_app_job(config.clone(), job, backend, trigger)
             }
         };
@@ -730,7 +722,11 @@ impl JobEngine {
             ClaimOutcome::Started => {
                 self.run_in_background(started, prepared);
             }
-            ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
+            // No run ends that would do it, while the live one goes on.
+            ClaimOutcome::Skipped => {
+                run::prune(self, &started.job, config.run_history_cap).await;
+            }
+            ClaimOutcome::NotClaimed => {}
         }
         Ok(())
     }
@@ -822,8 +818,13 @@ impl JobEngine {
             ClaimOutcome::Started => {
                 self.run_in_background(started, None);
             }
-            // The skipped run is in the history; the other engine has the job.
-            ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
+            // The skipped run is in the history, which no ending run prunes
+            // while the live one goes on.
+            ClaimOutcome::Skipped => {
+                run::prune(self, &started.job, config.run_history_cap).await;
+            }
+            // Another engine has the job.
+            ClaimOutcome::NotClaimed => {}
         }
         Ok(())
     }

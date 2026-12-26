@@ -24,29 +24,23 @@ use crate::loop_state::{
 };
 use crate::session::processor::SessionProcessor;
 
-/// The execution backend of a job's project.
-pub(super) struct ProjectBackend {
-    /// What the project is set to; `None` for the general setting.
-    pub(super) setting: Option<String>,
-    /// The label that the run is recorded with.
-    pub(super) label: String,
-}
-
-/// Reads the backend that the project of `job` has now.
-pub(super) async fn project_backend(
+/// The label that a run of `job` is recorded with: the backend its project has
+/// now, or else the general one.
+///
+/// Changes nothing: the run may still be refused or left to another engine. A
+/// project that it created or took out of the archive would stay in the list.
+pub(super) async fn backend_label(
     processor: &Arc<SessionProcessor>,
     job: &AppJob,
-) -> anyhow::Result<ProjectBackend> {
+) -> anyhow::Result<String> {
     let (configs, job) = (Arc::clone(processor), job.clone());
     processor
         .storage_op(move |s| {
-            let folder = Path::new(&job.directory);
-            let setting = project_setting(s, &job, folder)?;
-            let label = setting.clone().unwrap_or_else(|| {
-                let config = configs.load_config_for(folder);
+            let setting = project_setting(s, &job)?;
+            Ok(setting.unwrap_or_else(|| {
+                let config = configs.load_config_for(Path::new(&job.directory));
                 config.effective_execution_backend().as_str().to_string()
-            });
-            Ok(ProjectBackend { setting, label })
+            }))
         })
         .await
 }
@@ -54,29 +48,26 @@ pub(super) async fn project_backend(
 /// The stored backend setting of the project that the session of `job` belongs
 /// to, or will belong to. A checkout that a session made has no project record
 /// of its own, and belongs to the project of that session.
-fn project_setting(s: &Storage, job: &AppJob, folder: &Path) -> anyhow::Result<Option<String>> {
-    let project = match s.open_app_job_session(&job.id)? {
-        Some(session) => match s.session_project_id(&session)? {
-            Some(id) => s.get_project(&id)?,
-            None => None,
-        },
-        // Creates the record, as opening the session does next. A folder that
-        // is gone gets no session, and so no project either.
-        None if folder.is_dir() => Some(s.project_for_directory(&job.directory)?),
+fn project_setting(s: &Storage, job: &AppJob) -> anyhow::Result<Option<String>> {
+    let Some(session) = s.open_app_job_session(&job.id)? else {
+        return s.new_session_backend(&job.directory);
+    };
+    let project = match s.session_project_id(&session)? {
+        Some(id) => s.get_project(&id)?,
         None => None,
     };
     Ok(project.and_then(|project| project.execution_backend))
 }
 
 /// Opens the session of `job` for run `run_id`, or a new one when there is none
-/// or it was deleted or archived. It gets the `backend` setting of the project;
-/// it would otherwise keep the one it was created with. `None` when the run is
-/// lost, which leaves the job and its session as they are.
+/// or it was deleted or archived. It gets the backend that its project has now;
+/// it would otherwise keep the one it was created with. The setting is read here
+/// and not with the label, because it may have changed since the claim. `None`
+/// when the run is lost, which leaves the job and its session as they are.
 pub(super) async fn open_session(
     engine: &JobEngine,
     job: &Job,
     run_id: &str,
-    backend: Option<String>,
 ) -> anyhow::Result<Option<OpenedSession>> {
     let sessions = Arc::clone(&engine.processor.session_manager);
     let (job_id, folder) = (job.id.clone(), job.directory.clone());
@@ -101,7 +92,7 @@ pub(super) async fn open_session(
                     // run goes on all the same.
                     s.set_app_job_session(&job_id, &id)?;
                 }
-                s.set_session_backend(&id, backend.as_deref())?;
+                s.follow_project_backend(&id)?;
                 anyhow::Ok(true)
             };
             let prepared = prepare();
@@ -138,13 +129,7 @@ pub(super) async fn reset_session(
     let owned = processor
         .storage_op(move |s| {
             let now_ms = Utc::now().timestamp_millis();
-            if !s.heartbeat_scheduled_run(&run_id, &token, now_ms, false)? {
-                return Ok(false);
-            }
-            // The messages last: once they are gone, their copies must go too.
-            s.set_session_unread(&id, false)?;
-            s.delete_messages(&id)?;
-            Ok(true)
+            s.restart_scheduled_run_session(&run_id, &token, now_ms, &id)
         })
         .await?;
     if !owned {

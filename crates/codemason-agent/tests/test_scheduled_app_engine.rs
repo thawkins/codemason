@@ -449,6 +449,26 @@ async fn history_is_pruned_to_the_cap() {
 }
 
 #[tokio::test]
+async fn history_is_pruned_after_a_skipped_run() {
+    let world = World::with_script(Script::gated());
+    world.add("report", "every 1h");
+    let mut config = config_with(Vec::new());
+    config.run_history_cap = 3;
+    let source = ConfigSource::Fixed(config);
+    let process = world.process_from(world.b.path(), source, Config::default());
+
+    // The first run goes on all the time.
+    for hour in 1..=6 {
+        process.engine.tick(world.start + hours(hour)).await;
+    }
+
+    let kept = [1, 4, 5, 6].map(|hour| world.start + hours(hour));
+    assert_eq!(started_at(&world.runs("report")), kept);
+    world.script.open_gate();
+    world.ended("report").await;
+}
+
+#[tokio::test]
 async fn an_unreadable_schedule_does_not_stop_other_jobs() {
     let world = World::new();
     let typo = AppJob {
@@ -649,6 +669,72 @@ async fn a_job_follows_its_projects_backend() {
         assert_eq!(run.backend, label);
         assert_eq!(backend().as_deref(), setting);
     }
+}
+
+#[tokio::test]
+async fn a_backend_chosen_after_the_start_of_a_run_counts() {
+    let world = World::new();
+    world.add("report", "every 1h");
+    let project = world.storage.project_for_directory(&stored(world.a.path()));
+    let project = project.expect("project").id;
+    let process = world.process_with(world.b.path(), BOX);
+    execute(
+        &world,
+        "CREATE TRIGGER chosen AFTER INSERT ON scheduled_runs \
+         BEGIN UPDATE projects SET execution_backend = 'box'; END",
+    );
+
+    // The first run opens the session, the second one uses it again.
+    for hour in 1..=2 {
+        let reset = world.storage.set_project_backend(&project, None);
+        reset.expect("back to the general setting");
+        let runs = world.run_at(&process, "report", hour).await;
+        let session = session_of(runs.last().expect("run"));
+        let backend = world.storage.session_backend(&session).expect("read");
+        assert_eq!(backend.as_deref(), Some("box"), "run {hour}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_does_not_start_relists_no_project() {
+    let world = World::new();
+    let due = world.add("report", "every 1h").next_due;
+    let project = world.storage.project_for_directory(&stored(world.a.path()));
+    let project = project.expect("project").id;
+    world.storage.archive_project(&project).expect("archive");
+    let live = ScheduledRun::start(
+        "live".to_string(),
+        JobSource::App,
+        "report".to_string(),
+        stored(world.a.path()),
+        RunTrigger::Manual,
+        "local".to_string(),
+    );
+    let now_ms = Utc::now().timestamp_millis();
+    let other = RunOwner {
+        token: "second-owner",
+        now_ms,
+        stale_before_ms: now_ms,
+    };
+    let started = world.storage.start_scheduled_run(&live, other);
+    assert!(started.expect("start"));
+    let process = world.process(world.b.path());
+
+    let refused = process.engine.run_app_job("report").await;
+    process.engine.tick(due).await;
+
+    assert!(
+        matches!(refused, Err(StartError::AlreadyRunning(_))),
+        "{refused:?}"
+    );
+    let runs = world.runs("report");
+    assert_eq!(runs.len(), 2);
+    assert!(
+        runs.iter()
+            .any(|run| run.outcome == Some(RunOutcome::Skipped))
+    );
+    let row = world.storage.get_project(&project).expect("read");
+    assert!(row.expect("project").archived_at.is_some());
 }
 
 #[tokio::test]

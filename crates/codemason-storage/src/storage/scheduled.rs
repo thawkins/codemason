@@ -273,12 +273,7 @@ impl Storage {
         suspended: bool,
     ) -> Result<bool> {
         let conn = lock_conn!(self)?;
-        let changed = conn.execute(
-            "UPDATE scheduled_runs SET heartbeat_ms = ?3, suspended = ?4 \
-             WHERE id = ?1 AND owner = ?2 AND ended_at IS NULL",
-            params![id, token, now_ms, suspended],
-        )?;
-        Ok(changed > 0)
+        Ok(heartbeat_on(&conn, id, token, now_ms, suspended)?)
     }
 
     /// Records the session run `id` works in.
@@ -301,6 +296,37 @@ impl Storage {
             params![id, token, session_id],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Empties session `session_id` for run `id`, whose owner `token` is alive
+    /// at `now_ms`, and takes its unread mark away.
+    ///
+    /// Returns `false`, changing nothing, when the run has ended or has another
+    /// owner. All of it is one transaction, so an engine that takes the run over
+    /// meanwhile never loses the messages of its own agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails; nothing has changed then.
+    pub fn restart_scheduled_run_session(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+        session_id: &str,
+    ) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !heartbeat_on(&tx, id, token, now_ms, false)? {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE sessions SET unread = 0 WHERE id = ?1",
+            params![session_id],
+        )?;
+        Self::delete_messages_tx(&tx, session_id)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Ends run `id` now with `outcome`, an optional `detail` and a reference
@@ -466,6 +492,22 @@ impl Storage {
         )?;
         Ok(deleted)
     }
+}
+
+/// [`Storage::heartbeat_scheduled_run`] on `conn`, which may be a transaction.
+fn heartbeat_on(
+    conn: &Connection,
+    id: &str,
+    token: &str,
+    now_ms: i64,
+    suspended: bool,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE scheduled_runs SET heartbeat_ms = ?3, suspended = ?4 \
+         WHERE id = ?1 AND owner = ?2 AND ended_at IS NULL",
+        params![id, token, now_ms, suspended],
+    )?;
+    Ok(changed > 0)
 }
 
 /// Records what the claim of a due time led to: the run itself, or a skipped

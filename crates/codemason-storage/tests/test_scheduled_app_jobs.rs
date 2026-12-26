@@ -11,6 +11,7 @@ use codemason_storage::{
     AppJob, AppJobClaim, ClaimOutcome, JobSource, RunOutcome, RunOwner, RunTrigger, SCHEMA_VERSION,
     ScheduledRun, SessionKind, Storage, TimerClaim,
 };
+use codemason_types::message::Message;
 
 const NOW: i64 = 1_000_000;
 const SKIPPED: &str = "the previous run is still going";
@@ -406,9 +407,93 @@ fn an_archived_session_is_not_the_jobs_session() {
 #[test]
 fn reset_session_is_stored() {
     let storage = with_job("every 1h");
+    let before = job("tides", "every 1h");
     assert!(storage.set_app_job_reset_session("tides", false).unwrap());
     assert!(!stored(&storage).reset_session);
+    // Nothing else of the job changes, its prompt included.
+    let continuing = AppJob {
+        reset_session: false,
+        ..before.clone()
+    };
+    assert_eq!(stored(&storage), continuing);
+    assert!(storage.set_app_job_reset_session("tides", true).unwrap());
+    assert_eq!(stored(&storage), before);
     assert!(!storage.set_app_job_reset_session("none", false).unwrap());
+}
+
+/// A database where owner `a` has the live run `r1` of `tides`, whose session
+/// `job` holds one message and is unread.
+fn with_run_in_session() -> Storage {
+    let storage = with_job("every 1h");
+    storage
+        .create_session_with("job", "/tmp/project", None, SessionKind::Scheduled)
+        .unwrap();
+    storage
+        .create_message(&Message::user_text("job", "low tide at noon"))
+        .unwrap();
+    storage.set_session_unread("job", true).unwrap();
+    let started = storage.start_scheduled_run(&run("r1", RunTrigger::Manual), owner("a"));
+    assert!(started.unwrap());
+    storage
+}
+
+/// The heartbeat of `r1`, the number of messages in `job`, and whether it is unread.
+fn state_of_session(storage: &Storage) -> (i64, usize, bool) {
+    let heartbeat = storage
+        .conn_lock_for_test()
+        .unwrap()
+        .query_row(
+            "SELECT heartbeat_ms FROM scheduled_runs WHERE id = 'r1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    (
+        heartbeat,
+        storage.get_messages("job").unwrap().len(),
+        storage.unread_session_ids().unwrap().contains("job"),
+    )
+}
+
+#[test]
+fn the_owner_of_a_run_restarts_its_session() {
+    let storage = with_run_in_session();
+    let restarted = storage.restart_scheduled_run_session("r1", "a", NOW + 5, "job");
+    assert!(restarted.unwrap());
+    assert_eq!(state_of_session(&storage), (NOW + 5, 0, false));
+}
+
+#[test]
+fn a_run_that_lost_its_token_deletes_nothing() {
+    let storage = with_run_in_session();
+    let restart = |token| {
+        storage
+            .restart_scheduled_run_session("r1", token, NOW + 5, "job")
+            .unwrap()
+    };
+    assert!(!restart("b"), "another engine owns it");
+    assert_eq!(state_of_session(&storage), (NOW, 1, true));
+    storage
+        .finish_scheduled_run("r1", "a", RunOutcome::Error, None, None)
+        .unwrap();
+    assert!(!restart("a"), "it has ended");
+    assert_eq!(state_of_session(&storage), (NOW, 1, true));
+}
+
+#[test]
+fn a_session_is_restarted_as_a_whole_or_not_at_all() {
+    let storage = with_run_in_session();
+    storage
+        .conn_lock_for_test()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER keep_messages BEFORE DELETE ON messages \
+             BEGIN SELECT RAISE(ABORT, 'messages are kept'); END",
+        )
+        .unwrap();
+    let failed = storage.restart_scheduled_run_session("r1", "a", NOW + 5, "job");
+    assert!(failed.is_err());
+    assert_eq!(state_of_session(&storage), (NOW, 1, true));
 }
 
 #[test]
