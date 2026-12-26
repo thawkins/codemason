@@ -6053,8 +6053,10 @@ impl Storage {
         let mut conn = lock_conn!(self)?;
         // C-3: the FTS delete and the base-table delete must commit together,
         // otherwise a failure between them desyncs the search index from the
-        // messages table.
-        let tx = conn.transaction()?;
+        // messages table. IMMEDIATE, because the cascade reads first: a write of
+        // another process after that read would fail the delete at once, where
+        // `busy_timeout` does not help.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let n = Self::delete_messages_tx(&tx, session_id)?;
         tx.commit()?;
         Ok(n)
