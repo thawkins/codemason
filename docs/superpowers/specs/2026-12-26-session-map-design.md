@@ -1,8 +1,8 @@
 # Session map
 
 Status: approved 2026-12-26, from a mockup. One finding made after the approval is
-marked **New** below. The person added Auto-fix waiting, events and `/loop` on the same
-day; those parts are not approved yet.
+marked **New** below. The person added Auto-fix waiting, events, `/loop` and
+`/spec impl` on the same day; those parts are not approved yet.
 
 ## Intent
 
@@ -89,6 +89,25 @@ it, before its agents:
 A loop that waits for a person has the state of its session (`needs you: ...`) and keeps
 its card. The card goes when the loop ends; the end is an event.
 
+**Spec runs.** A session that runs `/spec impl` says `working on a spec` and has a run card
+like that of a loop:
+
+- `Spec: <name>`, and the task being worked on, with its id and title. Tasks that run at
+  the same time (`--parallel`) are given as `T-008, T-009 and 1 more`;
+- a bar and `6 of 14 tasks done`, then `next: <task>`. The tooltip lists every task with its
+  state;
+- halted: `paused at T-007`. Stopped by a blocked task or an error: `stopped at T-007` and
+  the reason;
+- finished: `Finished. Next: /spec converge checks the code`, or the reason when the spec's
+  own status was left alone. The session says `needs you: spec finished`.
+
+Paused, stopped and finished runs all need a person, count as waiting and have the button
+`Open session`. A stopped or finished card stays until the person goes to that session or a
+turn starts in it.
+
+Done means what it means in the transcript's own progress card: the task's turn ended
+without the agent reporting it as blocked. The map does not check the code.
+
 **Waits for Auto-fix.** A session that does nothing itself while Auto-fix watches its open
 request: it is woken when checks fail, a conflict appears or a review comment arrives. It
 has a state, an icon and a chip of its own, and is not counted as needing the person.
@@ -115,10 +134,11 @@ group on and off; a session is shown while one of its groups is on.
 Every Auto-fix event is shown when it happens, not with the next update: checks failed,
 conflict, new review comment, ready to merge, Auto-fix paused, merged or closed, and a
 failed Auto-merge. The end of a loop is one too: `Loop reached its goal after N steps`,
-`Loop used up its budget`, `Loop stopped` or `Loop failed`, with the reason when there is one.
+`Loop used up its budget`, `Loop stopped` or `Loop failed`, with the reason when there is one. So are the steps of a
+spec run: `T-006 done (6 of 14)`, `Spec finished`, and `Spec stopped` with the reason.
 
 - **On the map:** for 5 seconds a pulse runs from the request to its session, both cards
-  are outlined (for a loop only its session, without a pulse), and a label says what happened and what it did: `session woken`, `queued`
+  are outlined (for a loop or a spec only its session, without a pulse), and a label says what happened and what it did: `session woken`, `queued`
   (the session is busy), `not delivered` (its queue is full), or nothing more for a notice.
 - **In the `Events` strip** below the map: time, request, what happened, and what it did.
   Newest first, three lines high, scrollable, the last 50 since the app was started.
@@ -132,8 +152,9 @@ failed Auto-merge. The end of a loop is one too: `Loop reached its goal after N 
 
 ## Going to a session
 
-**What waits:** a permission request, a question, a plan to approve, or a paused Auto-fix.
-Each has a button: `Answer`, or `Open session` on a request. `Go to next waiting (N)` goes
+**What waits:** a permission request, a question, a plan to approve, a paused
+Auto-fix, or a spec run that is paused, stopped or finished. Each has a button: `Answer`, or `Open
+session` on a request or a run. `Go to next waiting (N)` goes
 through them, the longest wait first, and is not there when nothing waits. Pressing a
 session or agent card goes there too; pressing a request opens it in the browser.
 
@@ -144,7 +165,7 @@ session or agent card goes there too; pressing a request opens it in the browser
 3. For an agent the same holds for the session in which its question can be answered.
 4. If the desktop refuses to bring a window forward, that window asks for attention.
 
-The map stays open. `Open session` does not resume Auto-fix.
+The map stays open. `Open session` does not resume Auto-fix or a spec run.
 
 ## Constraints
 

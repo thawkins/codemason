@@ -77,7 +77,7 @@ Decisions:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Work { Working, NeedsPermission, NeedsAnswer, NeedsPlan, WaitsForAutofix, Unread, Failed, Idle, Paused, Blocked, Done }
+pub enum Work { Working, NeedsPermission, NeedsAnswer, NeedsPlan, SpecEnded, WaitsForAutofix, Unread, Failed, Idle, Paused, Blocked, Done }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestStatus { AutofixPaused, Conflict, ChecksFailed, ChecksRunning, Ready, Open, Unavailable }
 
@@ -85,7 +85,8 @@ pub struct Snapshot { pub projects: Vec<MapProject>, pub counts: Counts, pub wai
 pub struct MapProject { pub id: String, pub name: String, pub remote: Option<String>,
     pub sessions: Vec<MapSession>, pub requests: Vec<MapRequest> }
 pub struct MapSession { pub id: String, pub title: String, pub branch: Option<String>, pub work: Work,
-    pub since: Option<Instant>, pub forked_from: Option<String>, pub loop_run: Option<MapLoop>, pub agents: Vec<MapAgent>,
+    pub since: Option<Instant>, pub forked_from: Option<String>, pub loop_run: Option<MapLoop>,
+    pub spec_run: Option<MapSpec>, pub agents: Vec<MapAgent>,
     pub requests: Vec<RequestKey> }
 /// The running `/loop` of a session: its `LoopSpec` with the budgets that apply, and its progress.
 pub struct MapLoop { pub spec: Arc<LoopSpec>, pub steps: u32, pub tokens: u64 }
@@ -93,13 +94,16 @@ impl MapLoop {
     /// Used share, 0 to 1, of the budget nearest to its limit; `None` without a limit.
     pub fn progress(&self) -> Option<f32>;
 }
+/// A `/spec impl` run: `tasks` as `SpecImplState::task_rows` gives them.
+pub struct MapSpec { pub spec_id: String, pub tasks: Vec<SpecTaskRow>, pub state: SpecRunState }
+pub enum SpecRunState { Running, Paused, Stopped(String), Finished(SpecOutcome) }
 pub struct MapAgent { pub key: String, pub session_id: Option<String>, pub name: String,
     pub work: Work, pub waits_for: Vec<String>, pub depth: usize }
 pub struct MapRequest { pub key: RequestKey, pub title: String, pub url: String, pub status: RequestStatus,
     pub detail: String, pub owner: String, pub waits_for: Vec<RequestKey> }
 pub struct Counts { pub working: usize, pub needs_you: usize, pub waits_for_autofix: usize,
     pub open_requests: usize, pub idle: usize }
-pub enum Waiting { Session { id: String }, Request { key: RequestKey, session_id: String } }
+pub enum Waiting { Session { id: String }, SpecRun { session_id: String }, Request { key: RequestKey, session_id: String } }
 pub struct Filters { pub working: bool, pub needs_you: bool, pub waits_for_autofix: bool,
     pub open_requests: bool, pub idle: bool }
 
@@ -119,6 +123,9 @@ Decisions:
 - `WaitsForAutofix`: the session is `Idle` or `Unread` and one of its requests is in `watched_requests`. Work and questions win over it, a paused Auto-fix is not it.
 - `needs_you` equals `waiting.len()`. `idle` counts sessions in none of the other groups, `failed` left out.
 - `loop_run` comes from `SessionProcessor::active_loops` and `active_loop_specs`. Both are tokio locks and `snapshot` is not async: use `try_read`, and when a lock is taken keep the value of the last snapshot, so that the card does not flicker.
+- `spec_run` comes from the view's `spec_impl_state`, which is in memory: no file of the spec is read. `Paused` when `agent_halted` or the session is `Failed`. `Stopped` and `Finished` come from Task 2b, because the live state is gone by then.
+- `SpecEnded` is the state of a session that does nothing and whose spec run has stopped or finished; work and questions win over it.
+- A session with a spec run and a question of its own waits once, as `Waiting::Session`.
 - `MapRequest::detail`: `into <branch>` for a non-default target without a known request, else the open review threads (`no threads open`, `1 thread open`, `N threads open`) when known, else `Auto-fix on`, else empty.
 - `Ready` uses the same rule as the Auto-fix card in `autofix_panel.rs`: share its function, do not write a second one.
 
@@ -131,6 +138,7 @@ Decisions:
   - `filters_choose_sessions`, `failed_is_always_shown`, `archived_sessions_are_left_out`.
   - `a_watched_idle_session_waits_for_autofix`; `a_watched_session_that_works_is_working`; `a_paused_watch_is_not_waiting_for_autofix`.
   - `a_loop_shows_its_goal_and_budgets` (the default step budget included), `a_loop_without_limits_has_no_progress`, `a_finished_loop_is_gone`, `a_taken_lock_keeps_the_last_loop`, `a_loop_that_asks_needs_you`.
+  - `a_spec_run_shows_each_task` (also `--parallel`), `a_halted_spec_run_waits`, `a_finished_spec_run_waits`, `a_spec_run_with_a_question_waits_once`.
   - `the_longest_wait_is_first`, `a_fork_of_a_deleted_session_has_no_source`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(test_session_map::) + test(sidebar)'`. Expected: PASS. Commit `feat: a snapshot of all sessions and their requests`.
 
@@ -144,7 +152,7 @@ Decisions:
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome { Woken, Queued, NotDelivered, Notice }
 pub struct MapEvent { pub nr: u64, pub at: Instant, pub session_id: String,
-    /// `None` for the end of a loop.
+    /// `None` for loops and spec runs.
     pub request: Option<RequestKey>, pub kind: String, pub text: String, pub outcome: Outcome }
 /// Newest first, at most 50.
 pub struct MapEvents { /* .. */ }
@@ -153,8 +161,10 @@ impl MapEvents { pub fn push(&mut self, event: MapEvent); pub fn iter(&self) -> 
 
 Decisions: recorded in `handle_autofix_trigger`, after its two checks for stale triggers and with what it then did, so that the map never shows a wake-up that was not delivered as one that was. `text` comes from `kind_reason` for `ci`, `conflict` and `review`; the others get `ready to merge`, `Auto-fix paused`, `merged` or `closed` (from the summary's state), `Auto-merge failed`; an unknown kind shows the summary. `LoopTerminated` becomes an event of kind `loop` in `handle_event`, for background sessions too, with the texts of the spec chosen by its `status`. No event is stored in the database.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `the_newest_is_first_and_fifty_are_kept`.
-- [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(session_map) + test(autofix)'`. Expected: PASS. Commit `feat: record Auto-fix events for the session map`.
+Spec runs: `advance_spec_impl` clears the run in six places, and four of them (invalid id, unreadable spec, no task at the rank, failed write) leave no `SettledSpec`. All six go through one new `App::end_spec_impl(&SpecImplState, SpecOutcome)`, which clears the live state and pushes the event; the messages in the transcript and the settled cards stay as they are. It also keeps the `MapSpec`, stopped or finished, in `SessionMapState::ended_specs`, by session id, removed by `switch_to_session`, by the next turn and by a new run. Each advance pushes `T-006 done (6 of 14)`, one event for a parallel group.
+
+- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_stays_until_the_session_is_opened` (stopped and finished; also removed by a turn), `the_newest_is_first_and_fifty_are_kept`.
+- [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(session_map) + test(autofix) + test(spec)'`. Expected: PASS. Commit `feat: record Auto-fix events for the session map`.
 
 ### Task 3: The layout
 
@@ -164,7 +174,7 @@ Decisions: recorded in `handle_autofix_trigger`, after its two checks for stale 
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CardId { Session(String), Loop(String), Agent(String), Request(RequestKey) }
+pub enum CardId { Session(String), Loop(String), Spec(String), Agent(String), Request(RequestKey) }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind { Opened, Agent, ForkedFrom, WaitsFor }
 pub struct Line { pub from: CardId, pub to: CardId, pub kind: LineKind, pub points: Vec<Pos2>, pub is_live: bool }
@@ -176,7 +186,7 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout;
 pub fn best_columns(snapshot: &Snapshot, view: Vec2) -> usize;
 ```
 
-Decisions: session card 250 x 74, loop card 420 x 74 directly below its session, indented by 28, agent card 222 x 32 indented by 28 a level, request card 236 x 74. Requests stand in one column beside their owner. A line between neighbours in a column is straight; any other runs in the gutter at the side of the column (left for forks, right for requests), each on a track of its own. A box goes to the shortest column. `columns` is chosen anew only for `Fit` and when a project appears or goes, so that resizing does not rearrange the map. `Line::is_live` is true for `Opened` and `Agent` lines whose session or agent is `Working`.
+Decisions: session card 250 x 74, loop and spec cards 400 x 74 directly below their session, indented by 28, the loop first, agent card 222 x 32 indented by 28 a level, request card 236 x 74. Requests stand in one column beside their owner; no request stands beside a loop or spec card, which reaches below that column, and lines pass at its right. A line between neighbours in a column is straight; any other runs in the gutter at the side of the column (left for forks, right for requests), each on a track of its own. A box goes to the shortest column. `columns` is chosen anew only for `Fit` and when a project appears or goes, so that resizing does not rearrange the map. `Line::is_live` is true for `Opened` and `Agent` lines whose session or agent is `Working`.
 
 - [ ] **Step 1:** Tests, expected to FAIL: `no_two_cards_overlap` and `every_card_is_inside_its_box` (over 40 generated snapshots with a fixed seed), `lines_of_other_cards_cross_no_card`, `a_fork_without_its_source_has_no_line`, `a_working_session_has_live_lines`, `the_same_snapshot_gives_the_same_layout`, `an_empty_snapshot_has_no_size`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(test_session_map_layout::)'`. Expected: PASS. Commit `feat(gui): lay out the session map`.
@@ -205,10 +215,10 @@ Decisions:
 - Motion uses `motion_time` (0 turns all of it off) and `request_repaint_after(33 ms)` for the viewport that draws, only while something moves. Otherwise the next wake is the next update.
 - Pressing a request opens its `url` with `App::open_url`. Session cards take no press yet.
 - Events: the pane keeps the highest `nr` it has seen. A new one is drawn at once for 5 s (pulse from request to session, outlines, label), without waiting for the update; its arrival already wakes the window that receives the event, and the pane asks the viewport of its own window for a frame. The strip is three lines high and scrolls. Lines take no press yet (Task 8).
-- The loop card is `material::loop_card(ui, palette, rect, &LoopCard { goal, done_when, progress, budget, limits })` in `src/material/loop_card.rs`, on the existing `paint_linear_progress`. Token counts are shortened by the app's own formatter. Its accessible name reads all its lines.
+- Loops and spec runs share `material::run_card(ui, palette, rect, &RunCard { title, detail, progress, facts, tone, action })` in `src/material/run_card.rs`, on the existing `paint_linear_progress`. Token counts are shortened by the app's own formatter. Its accessible name reads all its lines.
 - When no project is shown: `panels::empty_state` with `No active sessions` and, when there are idle ones, `Show idle sessions`.
 
-- [ ] **Step 1:** Tests with egui_kittest, expected to FAIL: `cards_say_their_state_in_words`, `chips_filter_the_map`, `the_rate_is_remembered`, `a_wrong_stored_rate_is_two_seconds`, `the_map_reads_at_the_chosen_rate` (count of updates over 10 simulated seconds at 1, 2 and 5), `paused_reads_nothing_and_does_not_move`, `an_idle_map_asks_for_no_frames` (repaint delay of at least the rate), `without_animations_nothing_moves`, `an_update_keeps_the_view` (pan and zoom, then an update with a new session), `fit_shows_every_card`, `a_loop_card_says_its_criteria`, `the_tooltip_of_a_loop_has_what_does_not_fit`, `a_loop_that_ends_loses_its_card_and_is_an_event`, `an_event_is_drawn_before_the_next_update` (rate 30 s), `an_event_ends_after_five_seconds`, `an_event_of_a_hidden_session_is_in_the_strip`, `a_paused_map_lists_events_without_motion`, `every_control_is_reached_with_tab`.
+- [ ] **Step 1:** Tests with egui_kittest, expected to FAIL: `cards_say_their_state_in_words`, `chips_filter_the_map`, `the_rate_is_remembered`, `a_wrong_stored_rate_is_two_seconds`, `the_map_reads_at_the_chosen_rate` (count of updates over 10 simulated seconds at 1, 2 and 5), `paused_reads_nothing_and_does_not_move`, `an_idle_map_asks_for_no_frames` (repaint delay of at least the rate), `without_animations_nothing_moves`, `an_update_keeps_the_view` (pan and zoom, then an update with a new session), `fit_shows_every_card`, `a_spec_card_follows_the_run` (advance one task, then the next update), `the_tooltip_of_a_spec_lists_every_task`, `a_stopped_spec_says_why`, `a_loop_card_says_its_criteria`, `the_tooltip_of_a_loop_has_what_does_not_fit`, `a_loop_that_ends_loses_its_card_and_is_an_event`, `an_event_is_drawn_before_the_next_update` (rate 30 s), `an_event_ends_after_five_seconds`, `an_event_of_a_hidden_session_is_in_the_strip`, `a_paused_map_lists_events_without_motion`, `every_control_is_reached_with_tab`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(session_map) + test(material)'`. Expected: PASS.
 - [ ] **Step 4:** Draw 100 sessions with 100 requests in a release test marked `#[ignore]`, and write the time below. **Over 8 ms: stop and show the user.** Commit `feat(gui): draw the session map`.
 
@@ -256,8 +266,8 @@ Decisions: with a window, `reveal_session` only raises it and does not call `swi
 
 **Files:** Modify `src/panels/session_map.rs`, `src/panels/session_map/draw.rs`; test `tests/test_session_map_jump.rs`; documents as in Task 6.
 
-- `Answer` on what waits, `Open session` on a request with Auto-fix paused, `Go to next waiting (N)` in the toolbar, and the press on session cards, agent cards and event lines, all through `request_reveal(answering_session(id))`.
+- `Answer` on what waits, `Open session` on a request with Auto-fix paused and on a paused, stopped or finished spec run, `Go to next waiting (N)` in the toolbar, and the press on session cards, agent cards and event lines, all through `request_reveal(answering_session(id))`.
 - `Go to next waiting` remembers the last one it went to and goes on after it, back to the first at the end. An agent that has no session yet takes no press.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `answer_goes_to_the_session` (permission, question, plan, teammate), `open_session_does_not_resume_autofix`, `next_goes_through_all_and_starts_again`, `next_is_gone_when_nothing_waits`, `an_answered_question_loses_its_button_with_the_next_update`, `a_card_is_pressed_with_enter`, `an_event_line_goes_to_its_session`.
+- [ ] **Step 1:** Tests, expected to FAIL: `answer_goes_to_the_session` (permission, question, plan, teammate), `open_session_does_not_resume_autofix`, `open_session_does_not_resume_a_spec_run`, `going_to_an_ended_spec_run_clears_it`, `next_goes_through_all_and_starts_again`, `next_is_gone_when_nothing_waits`, `an_answered_question_loses_its_button_with_the_next_update`, `a_card_is_pressed_with_enter`, `an_event_line_goes_to_its_session`.
 - [ ] **Step 2:** Implement. **Step 3:** Repeat Task 6, Steps 1 to 3. Commit `feat(gui): jump from the session map to what waits`.
