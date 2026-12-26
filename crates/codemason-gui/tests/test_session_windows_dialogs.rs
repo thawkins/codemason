@@ -1171,6 +1171,37 @@ fn two_research_reviews_keep_their_own_state() {
     assert_eq!(field.value().as_deref(), Some("for one"));
 }
 
+/// A window that is opened again starts anew, however the one before was closed.
+#[test]
+fn a_new_window_does_not_show_the_review_of_the_one_before() {
+    const ENDED: &str = "This run no longer waits for your check.";
+    for is_closed_session in [false, true] {
+        let (mut rig, [a, ..], windows) = rig_with_windows();
+        review(&mut rig, &a, "one");
+        assert_eq!(places(&rig, &windows, TRACK_TITLE), [false, true, false]);
+        select(&mut rig, &a);
+        if is_closed_session {
+            // That lets the run go on.
+            rig.command("/session close");
+            look_at_queues(&mut rig);
+            assert!(!rig.app().has_session_window(&a));
+            select(&mut rig, &a);
+        } else {
+            rig.close_window(&windows[0]);
+            rig.steps(12);
+            rig.harness.get_by_label(CONTINUE_RUN).click();
+            rig.steps(2);
+        }
+        assert_eq!(rig.app().research_reviews.len(), 0);
+        rig.tear_off_session(&a);
+        let id = viewport_id(&windows[0]);
+        assert!(
+            !rig.windows.has_label(id, ENDED),
+            "session closed: {is_closed_session}"
+        );
+    }
+}
+
 // ------------------------------------------------------- the questions nobody has seen
 
 /// The selected session has no window, so its queue goes on in the main one.

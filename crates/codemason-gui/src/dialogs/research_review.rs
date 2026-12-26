@@ -76,7 +76,7 @@ use crate::material::text_field::{self, outlined_text_field_limited, outlined_te
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 use crate::panels::prompt::prompt_id;
-use crate::window_slot::window_slot;
+use crate::window_slot::{slot_of, window_slot};
 
 /// Title of the screen for a comparison, also its accessible name.
 pub const COMPARE_TITLE: &str = "Check the comparison";
@@ -261,8 +261,20 @@ type SharedScreen = Arc<Mutex<Screen>>;
 
 /// The state of the screen of the window being drawn, in egui memory.
 fn screen(ctx: &egui::Context) -> SharedScreen {
-    let id = window_slot(ctx, Id::unique("codemason_research_review"));
+    let id = window_slot(ctx, screen_id());
     ctx.data_mut(|d| d.get_temp_mut_or_default::<SharedScreen>(id).clone())
+}
+
+/// The egui memory slot of [`Screen`], in the main window.
+fn screen_id() -> Id {
+    Id::unique("codemason_research_review")
+}
+
+/// Forget the screen of a window that has closed: it has the same id when it is opened
+/// again. What is typed and not added is kept for the window that shows the session
+/// next.
+pub(crate) fn forget_window(ctx: &egui::Context, window: egui::ViewportId) {
+    ctx.data_mut(|d| d.remove::<SharedScreen>(slot_of(window, screen_id())));
 }
 
 /// What is kept for the reviews, in egui memory.

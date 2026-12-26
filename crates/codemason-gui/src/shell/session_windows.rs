@@ -24,13 +24,15 @@ use super::Shell;
 use super::dock_view::messages_body;
 use super::input::{KeysFrom, drop_typed_and_clicked};
 use super::panel_windows::{is_typed, waiting_note};
-use crate::dialogs::{self, Front, context_menu};
+use crate::dialogs::{self, Front, context_menu, research_review};
 use crate::keys::{KeyRouter, take_keyboard_input};
 use crate::material::button::{ButtonKind, button};
 use crate::metrics::{space, text_size};
 use crate::page::{FIELD_MAX_SHARE, PageStyle, field_height, page_ui};
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::{BRING_BACK, OWN_WINDOW_NOTE, SHOW_WINDOW, WindowKey, forget_old_focus};
+use crate::panel_windows::{
+    BRING_BACK, OWN_WINDOW_NOTE, SHOW_WINDOW, WindowKey, forget_old_focus, viewport_id,
+};
 use crate::panels::messages::{self, MessagesView};
 use crate::panels::prompt::{PromptInput, is_in_own_window, prompt_id, prompt_ui};
 use crate::panels::queue::queue_ui;
@@ -147,16 +149,18 @@ impl Shell {
     pub fn bring_session_back(&mut self, ctx: &egui::Context, id: &str) {
         self.windows.remove(&WindowKey::Session(id.to_string()));
         self.session_windows.remove(id);
+        research_review::forget_window(ctx, viewport_id(WindowKey::Session(id.to_string())));
         self.app.close_session_window(id);
         ctx.request_repaint();
     }
 
     /// Forget the windows of the sessions that were closed, deleted or archived.
-    pub(super) fn drop_gone_session_windows(&mut self) {
+    pub(super) fn drop_gone_session_windows(&mut self, ctx: &egui::Context) {
         let open = self.app.session_windows();
         for key in self.windows.keys() {
             if matches!(&key, WindowKey::Session(id) if !open.contains(id)) {
                 self.windows.remove(&key);
+                research_review::forget_window(ctx, viewport_id(&key));
             }
         }
         self.session_windows.retain(|id, _| open.contains(id));

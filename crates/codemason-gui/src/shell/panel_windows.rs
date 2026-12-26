@@ -287,7 +287,7 @@ impl Shell {
         &mut self,
         ctx: &egui::Context,
     ) -> Vec<(WindowKey, ViewportBuilder)> {
-        self.drop_gone_session_windows();
+        self.drop_gone_session_windows(ctx);
         let mut windows = Vec::new();
         let removed = std::mem::take(&mut self.removed_windows);
         for key in self.windows.keys() {
