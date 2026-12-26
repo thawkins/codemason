@@ -174,6 +174,16 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
 /// lets a handler return tens of megabytes, which would stall the window.
 const MAX_PLUGIN_COMMAND_OUTPUT: usize = 64 * 1024;
 
+/// The skills that the `/` menu offers in `directory`.
+pub(super) fn load_menu_skills(
+    directory: &std::path::Path,
+) -> codemason_agent::skill::SkillRegistry {
+    let skill_dirs = codemason_agent::Config::load_for(directory)
+        .map(|c| c.skill_dirs)
+        .unwrap_or_default();
+    codemason_agent::skill::SkillRegistry::load(directory, &skill_dirs)
+}
+
 impl App {
     /// Execute one validated `SpecCommand::GovCreate` through the T-012
     /// orchestration runner (FR-006, FR-011, FR-012, FR-013, FR-014, FR-019),
@@ -1171,7 +1181,11 @@ impl App {
             }
 
             let filter = filter.to_string();
-            self.adopt_running_plugin_commands();
+            // In a session window the housekeeping pass does this, because it
+            // looks for the project on the disk.
+            if !self.in_session_window() {
+                self.adopt_running_plugin_commands();
+            }
             let needle = filter.to_lowercase();
 
             // Collect builtin command matches
@@ -1200,13 +1214,9 @@ impl App {
             // is cached in `App` (loaded once at startup or first menu open),
             // so typing a `/` prefix does not re-run `current_dir()` +
             // `Config::load_for(&self.cwd_path)` + `SkillRegistry::load()` per keystroke.
-            let registry = self.cached_skill_registry.get_or_insert_with(|| {
-                let working_dir = self.cwd_path.clone();
-                let skill_dirs = codemason_agent::Config::load_for(&self.cwd_path)
-                    .map(|c| c.skill_dirs)
-                    .unwrap_or_default();
-                codemason_agent::skill::SkillRegistry::load(&working_dir, &skill_dirs)
-            });
+            let registry = self
+                .cached_skill_registry
+                .get_or_insert_with(|| load_menu_skills(&self.cwd_path));
             for skill in registry.list_user_invocable() {
                 let desc = skill
                     .description
@@ -3468,7 +3478,17 @@ impl App {
     /// command in input history, dispatches to the inner implementation, and
     /// emits a "Finished" log entry once complete (unless a background task
     /// is still pending).
+    ///
+    /// A command of a session window runs with the services of its session's
+    /// project.
     pub async fn execute_slash_command(&mut self, raw: &str) {
+        let lent = self.lend_services();
+        self.run_slash_command(raw).await;
+        self.return_services(lent);
+    }
+
+    /// [`Self::execute_slash_command`] with the right services loaded.
+    async fn run_slash_command(&mut self, raw: &str) {
         // Top-level wrapper: single entry and single exit. Log invocation and
         // call the inner implementation which may return early. On return,
         // log completion and number of assistant output lines added.
@@ -5815,7 +5835,8 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
         // -- reload skills --------------------------------------------------
         if do_skills {
             // Skills are loaded on-demand from disk each time they are needed;
-            // there is no persistent cache to clear.  Just confirm to the user.
+            // only the list of the `/` menu is kept.
+            self.cached_skill_registry = None;
             report.push_str(
                 "[ok] Skills will be reloaded from disk on next use (no cache to clear)\n",
             );
@@ -5824,6 +5845,8 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                 "reload skills: confirmed (on-demand)".to_string(),
             );
         }
+
+        self.reload_window_menus();
 
         if !matches!(sub, "all" | "agents" | "config" | "mcp" | "skills") {
             report.push_str(&format!(

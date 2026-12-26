@@ -303,7 +303,9 @@ impl App {
                 Err(message) => format!("[warn] check it: {message}"),
             };
             self.report_to_session(&session_id, &text);
-            self.end_check_status(READING);
+        }
+        if !self.is_current_session(&session_id) || self.has_session_window(&session_id) {
+            self.end_check_status(&session_id, READING);
         }
         true
     }

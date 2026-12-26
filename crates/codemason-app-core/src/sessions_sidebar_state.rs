@@ -750,6 +750,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
             app.sidebar.session_section = session_section;
             // A rename or other change re-reads the unlisted focused title.
             app.sidebar.focused_title = None;
+            app.refresh_window_titles();
             app.sidebar.dirty = false;
         }
         (Err(e), ..)
@@ -793,7 +794,7 @@ fn project_labels(groups: &[ProjectSessions]) -> HashMap<String, String> {
 }
 
 /// Display title for a session: its stored title, or `untitled <id tail>`.
-fn display_title(id: &str, title: &str) -> String {
+pub(crate) fn display_title(id: &str, title: &str) -> String {
     if title.is_empty() {
         let tail: String = id
             .chars()

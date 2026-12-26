@@ -5,10 +5,10 @@
 //! parked in `App::background`. Event handlers and session-scoped polls were
 //! written against `self.session`, so work for a background session reuses
 //! them unchanged: the background view is swapped into `self.session`, the
-//! handler runs, and the views are swapped back. The swap is two pointer-sized
-//! moves of the view's fields, and the focused view's app-level state (the
-//! status line, the open menus, `cwd_path`) is restored after it so
-//! background work never changes what the user is reading.
+//! handler runs, and the views are swapped back (`session_windows.rs`). The
+//! swap moves the views, and the main window's app-level state (the status
+//! line, the open menus, `cwd_path`) is put back after it, so background work
+//! never changes what the user is reading.
 //!
 //! Global UI (dialogs, panels, the status bar) only ever reads `self.session`,
 //! so a permission request from a background session queues on that session
@@ -28,23 +28,12 @@ use super::helpers::short_session_id;
 use super::project_services::root_of;
 use super::session_ops::recover_poisoned;
 use super::session_view::{Attention, SessionView};
+use super::session_windows::Selection;
 use super::state::App;
 use super::workflow_tab::TranscriptRequest;
 
 /// Agent a leader whose task was never seen (after a restart) resumes as.
 const DEFAULT_LEADER_AGENT: &str = "team-leader";
-
-/// The focused view's `App` state that a background swap must not change,
-/// saved by `App::enter_background` and restored by `App::leave_background`.
-pub(super) struct FocusedUi {
-    status: String,
-    status_set_at: Option<std::time::Instant>,
-    status_snapshot: String,
-    slash_menu: Option<super::state::SlashMenuState>,
-    file_menu: Option<super::state::FileMenuState>,
-    show_teams: bool,
-    pub(super) cwd_path: PathBuf,
-}
 
 /// The refusal a reset gives a session with work still in flight. It names the
 /// work rather than saying only "running", because a reset can now be refused
@@ -278,7 +267,7 @@ impl App {
 
     /// Whether `session_id` is a sub-agent session whose task is no longer
     /// running (absent from [`App::active_tasks`]).
-    fn is_finished_subagent_session(&self, session_id: &str) -> bool {
+    pub(super) fn is_finished_subagent_session(&self, session_id: &str) -> bool {
         self.active_subagent_task(session_id).is_none()
             && matches!(
                 self.storage.session_kind(session_id),
@@ -484,6 +473,7 @@ impl App {
         );
         for outcome in outcomes {
             self.leader_resumes.remove(&outcome.session_id);
+            let entered = self.enter_session(&outcome.session_id);
             match outcome.result {
                 Ok(()) => {
                     let sid = outcome.session_id.as_str();
@@ -506,6 +496,9 @@ impl App {
                 }
                 Err(e) => self.status = format!("[error] {e}"),
             }
+            if let Some(entered) = entered {
+                self.leave_session(entered);
+            }
         }
     }
 
@@ -516,62 +509,6 @@ impl App {
         if let Some(view) = self.background.view_mut(index) {
             std::mem::swap(&mut self.session, view);
         }
-    }
-
-    /// Swaps the background session at `index` in for its events or polls.
-    ///
-    /// The handlers were written for the focused session, and some `App`
-    /// fields they touch mean "the focused view" or "the focused project":
-    /// the status line and its expiry timer, the open `/` and `@` menus, the
-    /// Teams popup, and `cwd_path`. Those are saved here and put back by
-    /// [`App::leave_background`], and `cwd_path` points at the parked
-    /// session's directory meanwhile, so its swarm, team and `@` lookups act
-    /// on its own project (audit AC3-01..AC3-06, AC2-01, AC2-02). Only
-    /// `cwd_path` moves: the focused project's services stay loaded.
-    pub(super) fn enter_background(&mut self, index: usize) -> FocusedUi {
-        let saved = FocusedUi {
-            status: self.status.clone(),
-            status_set_at: self.status_set_at,
-            status_snapshot: self.status_snapshot.clone(),
-            slash_menu: self.slash_menu.take(),
-            file_menu: self.file_menu.take(),
-            show_teams: self.show_teams,
-            cwd_path: self.cwd_path.clone(),
-        };
-        self.swap_with_background(index);
-        if !self.session.directory.as_os_str().is_empty() {
-            self.cwd_path = self.session.directory.clone();
-        }
-        self.in_background_swap = true;
-        saved
-    }
-
-    /// Swaps the background session at `index` back out and restores the
-    /// focused view's state that [`App::enter_background`] saved.
-    fn leave_background(&mut self, index: usize, saved: FocusedUi) {
-        self.in_background_swap = false;
-        self.swap_with_background(index);
-        self.restore_focused_ui(saved);
-    }
-
-    /// Puts the focused view's state that [`App::enter_background`] saved back.
-    pub(super) fn restore_focused_ui(&mut self, saved: FocusedUi) {
-        let FocusedUi {
-            status,
-            status_set_at,
-            status_snapshot,
-            slash_menu,
-            file_menu,
-            show_teams,
-            cwd_path,
-        } = saved;
-        self.status = status;
-        self.status_set_at = status_set_at;
-        self.status_snapshot = status_snapshot;
-        self.slash_menu = slash_menu;
-        self.file_menu = file_menu;
-        self.show_teams = show_teams;
-        self.cwd_path = cwd_path;
     }
 
     /// Routes one bus event to the session that owns it.
@@ -667,8 +604,18 @@ impl App {
             None => (owner, None),
         };
         let workflow_changed = matches!(event, Event::WorkflowRunUpdated { .. });
-        match owner {
-            Some(index) => self.handle_background_event(index, event).await,
+        // What happens in the selected session is shown in its window, when it
+        // has one.
+        let session = match owner {
+            Some(index) => self
+                .background
+                .iter()
+                .nth(index)
+                .and_then(|view| view.session_id.clone()),
+            None => self.selected_window_of(&event),
+        };
+        match session {
+            Some(id) => self.handle_session_event(&id, event).await,
             None => self.handle_focused_event(event).await,
         }
         if workflow_changed {
@@ -684,15 +631,19 @@ impl App {
     }
 
     /// Closes the parked views of sub-agents that finished since the last
-    /// call. A focused one stays open until the user moves away from it.
+    /// call. A focused one stays open until the user moves away from it, and
+    /// one with a window until that is closed.
     pub(crate) fn close_finished_subagent_views(&mut self) {
         for id in std::mem::take(&mut self.finished_subagent_views) {
-            // A focused one that never saw its run end is idle now.
-            if self.session.session_id.as_deref() == Some(id.as_str()) {
-                self.session.is_processing = false;
-                self.session.cancel_flag = None;
+            let has_window = self.has_session_window(&id);
+            // One that stays and never saw its run end is idle now.
+            if (has_window || self.is_current_session(&id))
+                && let Some(view) = self.open_view_mut(&id)
+            {
+                view.is_processing = false;
+                view.cancel_flag = None;
             }
-            if let Some(index) = self.background.position(&id) {
+            if !has_window && let Some(index) = self.background.position(&id) {
                 self.background.remove(index);
                 self.sidebar.dirty = true;
             }
@@ -755,45 +706,90 @@ impl App {
         }
     }
 
-    /// Applies `event` to the background session at `index`.
-    async fn handle_background_event(&mut self, index: usize, event: Event) {
+    /// The selected session's id, when it has a window and `event` is its own,
+    /// one of a sub-agent it started, or one of its team.
+    fn selected_window_of(&self, event: &Event) -> Option<String> {
+        let selected = self
+            .session
+            .session_id
+            .as_deref()
+            .filter(|id| self.has_session_window(id))?;
+        let of_team = Self::team_event_ids(event)
+            .is_some_and(|(session_id, team)| self.tracks_team_event(session_id, team));
+        let session_id = match event {
+            Event::WorkflowRunUpdated {
+                session_id,
+                run_session_id,
+                ..
+            } => Some(self.workflow_viewer(run_session_id, session_id)),
+            _ => event.session_id(),
+        };
+        let is_own = of_team
+            || session_id.is_some_and(|id| {
+                id == selected
+                    || self.subagent_open_ancestor(id).as_deref() == Some(selected)
+                    || self
+                        .session
+                        .team_members
+                        .iter()
+                        .any(|member| member.session_id.as_deref() == Some(id))
+            });
+        is_own.then(|| selected.to_string())
+    }
+
+    /// The view of the open session `id`.
+    pub(super) fn open_view_mut(&mut self, id: &str) -> Option<&mut SessionView> {
+        std::iter::once(&mut self.session)
+            .chain(self.background.iter_mut())
+            .find(|view| view.session_id.as_deref() == Some(id))
+    }
+
+    /// Applies `event` to the open session `id`: a parked one, or one with a
+    /// window, which then shows the status line the handler sets.
+    async fn handle_session_event(&mut self, id: &str, event: Event) {
         let failed = matches!(event, Event::AgentError { .. });
-        let saved = self.enter_background(index);
+        let is_read = self.is_being_read(id);
+        let Some(swapped) = self.swap_in(id) else {
+            return;
+        };
         let was_processing = self.session.is_processing;
         let was_waiting = self.session.attention() == Attention::Waiting;
         self.handle_focused_event(event).await;
-        let finished = was_processing && !self.session.is_processing;
-        if finished {
-            self.session.unread = true;
-            if let Some(id) = self.session.session_id.as_deref() {
+        // The end of a turn can run a queued command that closes the session
+        // or, in a window, selects another one.
+        if self.is_current_session(id) {
+            let finished = was_processing && !self.session.is_processing;
+            if finished && !is_read {
+                self.session.unread = true;
                 // Persisted so the mark survives a restart (SESSIONMENU FR-08).
                 if let Err(e) = self.storage.set_session_unread(id, true) {
                     tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
                 }
             }
+            if failed && !is_read {
+                self.session.errored = true;
+            }
+            // FR-06: tell the user's notification hook when a session nobody
+            // looks at starts waiting on them or finishes, and when one fails.
+            let waits = !was_waiting && self.session.attention() == Attention::Waiting;
+            let kind = if waits && !is_read {
+                Some("waiting")
+            } else if failed {
+                Some("failed")
+            } else if finished && !is_read {
+                Some("finished")
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                self.notify_attention(kind);
+            }
         }
-        if failed {
-            self.session.errored = true;
-        }
-        // FR-06: tell the user's notification hook when a background session
-        // starts waiting on them, fails, or finishes.
-        let kind = if !was_waiting && self.session.attention() == Attention::Waiting {
-            Some("waiting")
-        } else if failed {
-            Some("failed")
-        } else if finished {
-            Some("finished")
-        } else {
-            None
-        };
-        if let Some(kind) = kind {
-            self.notify_attention(kind);
-        }
-        self.leave_background(index, saved);
+        self.swap_out(swapped, Selection::Follow);
     }
 
     /// Fires `on_notification` hooks for the session in `self.session`
-    /// (FR-06). Called while a background session is swapped in.
+    /// (FR-06). Called while the session is swapped in.
     ///
     /// # Arguments
     ///
@@ -824,9 +820,21 @@ impl App {
     /// session, so their compaction, rollback, swarm, question-timeout,
     /// autopilot and Context panel results land while they are not focused,
     /// the queue goes on after a compaction, and the run-cost banner ends.
+    ///
+    /// Also for the selected session when it has a window, whose status line
+    /// they then write; [`App::housekeeping`] leaves them out for it. In a
+    /// window a queued command runs, as in the selected session.
     pub async fn poll_background_sessions(&mut self) {
-        for index in 0..self.background.len() {
-            let saved = self.enter_background(index);
+        // By id, because a queued command can close and select sessions.
+        let ids: Vec<String> = std::iter::once(&self.session)
+            .filter(|_| self.selected_has_window())
+            .chain(self.background.iter())
+            .filter_map(|view| view.session_id.clone())
+            .collect();
+        for id in ids {
+            let Some(swapped) = self.swap_in(&id) else {
+                continue;
+            };
             self.poll_rollback_result();
             self.poll_compaction_result();
             self.poll_pending_swarm().await;
@@ -834,11 +842,25 @@ impl App {
             self.poll_swarm_unblock();
             self.poll_swarm_completion().await;
             self.poll_autopilot_continue();
+            if self.in_session_window() {
+                self.adopt_running_plugin_commands();
+                self.resume_queue_after_focus().await;
+            }
             self.resume_queue_after_compaction().await;
             self.poll_context_snapshot_refresh();
             self.poll_run_cost_banner_expiry();
-            self.leave_background(index, saved);
+            self.swap_out(swapped, Selection::Follow);
         }
+    }
+
+    /// Whether the current session is the selected one and has a window.
+    pub(super) fn selected_has_window(&self) -> bool {
+        self.selected_is_current()
+            && self
+                .session
+                .session_id
+                .as_deref()
+                .is_some_and(|id| self.has_session_window(id))
     }
 
     /// A fresh view that inherits the focused session's agent, model and
@@ -865,11 +887,12 @@ impl App {
     /// holds nothing worth keeping, so it is dropped.
     pub(super) fn park_session(&mut self, previous: SessionView) {
         // A sub-agent session is only listed while its task runs; once the
-        // task has ended its view is dropped rather than kept open.
+        // task has ended its view is dropped rather than kept open, unless a
+        // window shows it.
         if previous
             .session_id
             .as_deref()
-            .is_some_and(|id| self.is_finished_subagent_session(id))
+            .is_some_and(|id| !self.has_session_window(id) && self.is_finished_subagent_session(id))
         {
             return;
         }
@@ -921,19 +944,12 @@ impl App {
         if !is_progress_status(&self.status) {
             return;
         }
-        let next = if self.session.compact_in_progress {
-            if self.session.auto_compact_in_progress {
-                "compacting before send..."
-            } else {
-                "compacting..."
-            }
-            .to_string()
-        } else if self.session.is_processing {
-            crate::status::StatusCategory::Working.format("processing")
-        } else if self.session.agent_halted {
-            "halted - /resume to continue".to_string()
-        } else {
+        // The turn of a session with a window is reported there, so its line
+        // would stay here for good.
+        let next = if !self.in_session_window() && self.selected_has_window() {
             "ready".to_string()
+        } else {
+            Self::progress_status(&self.session)
         };
         if self.status != next {
             self.status = next;
@@ -942,7 +958,44 @@ impl App {
         }
     }
 
+    /// The progress line of a session: its compaction, its turn or its halt.
+    pub(super) fn progress_status(view: &SessionView) -> String {
+        if view.compact_in_progress {
+            if view.auto_compact_in_progress {
+                "compacting before send..."
+            } else {
+                "compacting..."
+            }
+            .to_string()
+        } else if view.is_processing {
+            crate::status::StatusCategory::Working.format("processing")
+        } else if view.agent_halted {
+            HALTED_STATUS.to_string()
+        } else {
+            "ready".to_string()
+        }
+    }
+
+    /// Adapts the app to the session that has become the current one.
+    ///
+    /// While another session is swapped in, that is not the main window's
+    /// matter yet: what is loaded and shown there belongs to the selected
+    /// session, whose folder `cwd_path` does not name. Only the folder follows
+    /// then, and the swap back does the rest (`App::swap_out`).
     pub(super) fn after_focus_change(&mut self) {
+        if self.is_swapped_in() {
+            self.sidebar.dirty = true;
+            if self.session.directory.as_os_str().is_empty() {
+                self.session.directory = self.cwd_path.clone();
+            } else {
+                self.cwd_path = self.session.directory.clone();
+                self.cwd = Self::collapse_home_path(&self.cwd_path);
+            }
+            self.refresh_active_backend();
+            self.persist_open_sessions();
+            self.release_unused_projects();
+            return;
+        }
         self.session.unread = false;
         self.session.errored = false;
         if let Some(id) = self.session.session_id.as_deref() {
@@ -981,7 +1034,6 @@ impl App {
         self.cwd = Self::collapse_home_path(&self.cwd_path);
         self.git_branch = Self::detect_git_branch(&self.cwd_path);
         self.memory_cache_dirty = true;
-        self.cached_skill_registry = None;
         self.switch_project_services(&old_directory);
     }
 
@@ -991,10 +1043,13 @@ impl App {
     /// most recently focused first. A storage failure is logged and otherwise
     /// ignored: losing the list only means the next launch starts fresh.
     pub fn persist_open_sessions(&self) {
-        let ids: Vec<&str> = std::iter::once(&self.session)
+        let mut ids: Vec<&str> = std::iter::once(&self.session)
             .chain(self.background.iter())
             .filter_map(|v| v.session_id.as_deref())
             .collect();
+        // Another session than the selected one can be current.
+        let selected = self.selected_session();
+        ids.sort_by_key(|id| Some(*id) != selected);
         let json = match serde_json::to_string(&ids) {
             Ok(json) => json,
             Err(e) => {

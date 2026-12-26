@@ -912,7 +912,7 @@ impl App {
         // closed also keeps non-TUI code paths that poll without a tokio reactor
         // (unit tests, headless flows) from reaching `spawn_blocking` needlessly.
         if self.session.context_refresh_inflight
-            || self.in_background_swap
+            || !self.selected_is_current()
             || !self.context_panel_open()
         {
             return;
@@ -1158,7 +1158,17 @@ impl App {
     /// validation, obfuscation detection, and user allow/deny lists) and the
     /// default 120-second timeout used by the regular `Bash` tool. This keeps
     /// bang commands (`! ...`) from bypassing codemason's shell protections.
+    ///
+    /// A command of a session window runs with the services of its session's
+    /// project.
     pub(crate) fn dispatch_bang_command(&mut self, raw: String) {
+        let lent = self.lend_services();
+        self.start_bang_command(raw);
+        self.return_services(lent);
+    }
+
+    /// [`Self::dispatch_bang_command`] with the right services loaded.
+    fn start_bang_command(&mut self, raw: String) {
         // Strip the leading `!` and trim surrounding whitespace.
         let command = raw.strip_prefix('!').unwrap_or(&raw).trim().to_string();
         if command.is_empty() {
@@ -4186,6 +4196,7 @@ impl App {
         // queued entry must not clear or replace the draft the user is typing.
         // Snapshot it and restore it once the entry has been handed to the
         // (asynchronous) dispatch path, for the automatic drain and `Next` alike.
+        let session_id = self.session.session_id.clone();
         let saved_input = std::mem::take(&mut self.session.input);
         let saved_cursor = self.session.input_cursor;
         let saved_anchor = self.session.kb_select_anchor;
@@ -4201,9 +4212,16 @@ impl App {
             true
         };
         self.suppress_next_history_entry = false;
-        self.session.input = saved_input;
-        self.session.input_cursor = saved_cursor;
-        self.session.kb_select_anchor = saved_anchor;
+        // The command may have selected another session, whose own draft stays.
+        let drafted_in = match session_id {
+            Some(id) => self.open_view_mut(&id),
+            None => Some(&mut self.session),
+        };
+        if let Some(view) = drafted_in {
+            view.input = saved_input;
+            view.input_cursor = saved_cursor;
+            view.kb_select_anchor = saved_anchor;
+        }
         started_turn
     }
 
@@ -5914,6 +5932,10 @@ impl App {
     /// Load a session by id, replacing the current messages and updating the
     /// session_id mapping. Returns an error if the session cannot be found.
     pub fn load_session(&mut self, session_id: &str) -> anyhow::Result<()> {
+        // A window from before the session was closed is not opened again.
+        if !self.is_open_session(session_id) {
+            self.forget_session_window(session_id);
+        }
         let session = self
             .storage
             .get_session(session_id)?
@@ -6005,6 +6027,7 @@ impl App {
             self.cwd_path = directory;
             self.cwd = Self::collapse_home_path(&self.cwd_path);
             if moved {
+                // `/agents` shows the diagnostics; a switch also logs them.
                 self.follow_plugin_directory();
             }
         }

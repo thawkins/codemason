@@ -605,6 +605,8 @@ mod test_session_models_state_deep;
 mod test_session_ops_more;
 #[path = "test_session_resume.rs"]
 mod test_session_resume;
+#[path = "test_session_windows.rs"]
+mod test_session_windows;
 #[path = "test_sessions_sidebar.rs"]
 mod test_sessions_sidebar;
 #[path = "test_settled_questions.rs"]

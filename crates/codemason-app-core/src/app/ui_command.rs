@@ -127,7 +127,19 @@ impl App {
     /// queueing and the text parsing are skipped. The status auto-expiry timer
     /// is armed afterwards (as after a typed command), and is a no-op for a
     /// command that started background work or that left the status alone.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - what to do.
     pub async fn run_ui_command(&mut self, command: UiCommand) {
+        let lent = self.lend_services();
+        self.run_ui_command_here(command).await;
+        self.return_services(lent);
+    }
+
+    /// [`Self::run_ui_command`] with the services of the current session's
+    /// project loaded.
+    async fn run_ui_command_here(&mut self, command: UiCommand) {
         // Remember the status line and the expiry state that owns it, so an
         // operation that leaves the status alone can leave the timer alone too
         // (see the arm below, and `App::execute_slash_command`).

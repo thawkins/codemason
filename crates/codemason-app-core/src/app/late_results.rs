@@ -6,7 +6,7 @@
 //! session: an open session gets the text in its transcript; a closed one
 //! gets it in the log and as a stored notice, shown when it is opened again.
 //! Work that needs the session's own state uses [`App::with_open_session`],
-//! the swap that parked sessions' events use (`sessions.rs`).
+//! the swap that parked sessions' events use (`session_windows.rs`).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
@@ -15,6 +15,7 @@ use codemason_storage::SessionKind;
 
 use crate::app::helpers::summarise_error;
 use crate::app::session_ops::recover_poisoned;
+use crate::app::session_windows::Selection;
 use crate::app::state::{App, DeviceFlowKind, LogLevel, ProviderSetupStep};
 
 /// The log level of a report without one of its own: the marker it starts
@@ -57,17 +58,15 @@ pub(super) fn deposit_result<T>(
 impl App {
     /// Run `f` with the open session `id` as the current one.
     ///
-    /// For a parked session, the status line, the `/` and `@` menus and
-    /// `cwd_path` that `f` leaves behind are the parked session's and are
+    /// A session with a window shows the status line, the menus and the other
+    /// window state that `f` leaves behind there. For a parked one they are
     /// dropped, so a caller that wants a status line sets it afterwards.
     ///
-    /// `f` must not select another session. Selecting one of another project
-    /// switches the project's services (code index, commands, `cwd`, git
-    /// branch), and only the view and `cwd_path` are put back here, so those
-    /// services would stay the other project's. `f` may close or delete
-    /// sessions, also the one it runs in: that moves the parked ones, so the
-    /// selected session is put back by its id. If `f` deletes the selected
-    /// session, the one `f` left current stays selected.
+    /// `f` may select another session, but a result that arrives late does not
+    /// change what a person has selected: the selected session, the menus and
+    /// the services of its project are put back. `f` may also close or delete
+    /// sessions, even the one it runs in. If it deletes the selected session,
+    /// the one it left current is selected.
     ///
     /// # Arguments
     ///
@@ -83,28 +82,12 @@ impl App {
         id: &str,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        if self.is_current_session(id) {
+        if self.is_swapped_to(id) {
             return Some(f(self));
         }
-        let index = self.background.position(id)?;
-        let selected = self.session.session_id.clone();
-        let nested = self.in_background_swap;
-        let saved = self.enter_background(index);
+        let swapped = self.swap_in(id)?;
         let result = f(self);
-        self.in_background_swap = nested;
-        if self.session.session_id != selected {
-            let Some(index) = self
-                .background
-                .iter()
-                .position(|view| view.session_id == selected)
-            else {
-                self.cwd_path = saved.cwd_path;
-                self.after_focus_change();
-                return Some(result);
-            };
-            self.swap_with_background(index);
-        }
-        self.restore_focused_ui(saved);
+        self.swap_out(swapped, Selection::Keep);
         Some(result)
     }
 
@@ -183,10 +166,19 @@ impl App {
         .is_some()
     }
 
-    /// Mark the current session unread when it is a parked one that is
-    /// swapped in.
+    /// Whether nobody sees the current session: it is neither selected nor in
+    /// a window. (`in_background_swap` says the same only for the innermost
+    /// swap.)
+    fn is_out_of_sight(&self) -> bool {
+        self.session
+            .session_id
+            .as_deref()
+            .is_some_and(|id| !self.is_on_screen(id))
+    }
+
+    /// Mark the current session unread when it is not on screen.
     fn mark_parked_unread(&mut self) {
-        if !self.in_background_swap {
+        if !self.is_out_of_sight() {
             return;
         }
         self.session.unread = true;
@@ -199,30 +191,38 @@ impl App {
     }
 
     /// Say in the current session why something was not done: on the status
-    /// line, and for a parked session that is swapped in, whose status line
-    /// is dropped, in its transcript.
+    /// line, and for a session that is not on screen, whose status line is
+    /// dropped, in its transcript.
     ///
     /// # Arguments
     ///
     /// * `text` - the refusal.
     pub(super) fn refuse_in_session(&mut self, text: String) {
-        if self.in_background_swap {
+        if self.is_out_of_sight() {
             self.on_report_block(&text);
             self.mark_parked_unread();
         }
         self.status = text;
     }
 
-    /// Take the line of a check that has ended off the status line. For a
-    /// check whose session is not selected: that one gets the outcome, and
-    /// nothing else would replace the line.
+    /// Take the line of a check that has ended off the status lines where it
+    /// can be: the main window's, and that of the session's window. For a
+    /// check whose session is not selected, or has a window: that one gets the
+    /// outcome, and nothing else would replace the line.
     ///
     /// # Arguments
     ///
+    /// * `id` - the session the check was for.
     /// * `checking` - the line that was shown when the check started.
-    pub(super) fn end_check_status(&mut self, checking: &str) {
-        if self.status == checking {
-            self.status = "ready".to_string();
+    pub(super) fn end_check_status(&mut self, id: &str, checking: &str) {
+        let end = |app: &mut Self| {
+            if app.status == checking {
+                app.status = "ready".to_string();
+            }
+        };
+        end(self);
+        if self.has_session_window(id) {
+            self.with_open_session(id, end);
         }
     }
 

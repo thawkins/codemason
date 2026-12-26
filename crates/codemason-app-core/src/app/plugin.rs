@@ -423,13 +423,28 @@ impl crate::app::App {
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         self.cached_skill_registry = None;
         self.session_processor.sync_plugin_hosts();
+        self.reload_window_menus();
     }
 
-    /// Runs and lists the plugins of `cwd_path` after it changed. Plugin stores go
-    /// by directory, so two directories of one repository can differ.
-    pub(crate) fn follow_plugin_directory(&mut self) {
+    /// Runs the plugins of `cwd_path` after it changed, and lists what the
+    /// menus offer there. Plugin stores and commands go by directory, so two
+    /// directories of one repository can differ.
+    ///
+    /// The menus change together, because they are kept for the session windows
+    /// under the directory they belong to.
+    ///
+    /// # Returns
+    ///
+    /// The diagnostics of the custom agents, when they were read again.
+    pub(crate) fn follow_plugin_directory(&mut self) -> Vec<String> {
         self.session_processor.open_plugin_host(&self.cwd_path);
+        if self.follow_window_menus() {
+            return Vec::new();
+        }
+        self.cached_skill_registry = None;
         self.resolve_plugin_commands();
+        self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
+        self.reload_custom_agents()
     }
 
     /// Re-reads the focused project's plugin commands from the installed plugins

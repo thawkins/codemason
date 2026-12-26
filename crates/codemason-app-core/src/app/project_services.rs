@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use codemason_agent::agent::AgentInfo;
+use codemason_agent::agent::custom::CustomAgentDef;
+
 use super::state::{App, LogLevel};
 
 /// A parked project's code index and its file watcher.
@@ -50,6 +53,14 @@ impl ProjectServices {
         }
         drop(self.watch_session);
     }
+}
+
+/// The main window's services that a command of another project replaced and
+/// that are not parked with the code index.
+#[must_use]
+pub(super) struct LentServices {
+    spec_manager: Option<Arc<codemason_specs::SpecManager>>,
+    code_index_busy: bool,
 }
 
 /// The project root of a directory (see `codemason_storage::project_root`).
@@ -155,39 +166,108 @@ impl App {
     /// Moves the project-scoped services from the project of `old_directory`
     /// to the project of the current `cwd_path` (spec MULTISESSION M8).
     ///
+    /// Only for the main window: a session window borrows the services while a
+    /// command runs ([`Self::lend_services`]).
+    ///
     /// # Arguments
     ///
     /// * `old_directory` - the working directory before the focus change.
     pub(crate) fn switch_project_services(&mut self, old_directory: &Path) {
-        let old_root = root_of(old_directory);
+        // What is loaded can be another project's than the main window's,
+        // while a command runs, and must be parked under that one.
+        let old_root = self
+            .session_windows
+            .lent_project
+            .take()
+            .unwrap_or_else(|| root_of(old_directory));
         let new_root = root_of(&self.cwd_path);
+        let diagnostics = self.follow_plugin_directory();
         if old_root == new_root {
-            self.follow_plugin_directory();
             return;
         }
+        self.exchange_code_index(old_root, &new_root);
+        self.spec_manager = Some(self.specs_of_cwd());
+        for diagnostic in diagnostics {
+            self.push_log_no_agent(LogLevel::Warn, format!("[agents] {diagnostic}"));
+        }
+    }
+
+    /// Parks the loaded code index as that of `old_root` and loads the one of
+    /// `new_root`, opening it when it is not parked.
+    fn exchange_code_index(&mut self, old_root: PathBuf, new_root: &Path) {
         let parked = ProjectServices {
             code_index: self.code_index.take(),
             watch_session: self.code_index_watch_session.take(),
             code_index_enabled: self.code_index_enabled,
         };
         self.project_services.insert(old_root, parked);
-        let services = match self.project_services.remove(&new_root) {
+        let services = match self.project_services.remove(new_root) {
             Some(services) => services,
-            None => self.open_project_services(&new_root),
+            None => self.open_project_services(new_root),
         };
-        self.session_processor.open_plugin_host(&self.cwd_path);
         self.code_index = services.code_index;
         self.code_index_watch_session = services.watch_session;
         self.code_index_enabled = services.code_index_enabled;
         self.code_index_busy = false;
-        self.spec_manager = Some(Arc::new(codemason_specs::SpecManager::new(
+    }
+
+    /// A manager of the specs in `cwd_path`.
+    fn specs_of_cwd(&self) -> Arc<codemason_specs::SpecManager> {
+        Arc::new(codemason_specs::SpecManager::new(
             self.cwd_path.join("specs"),
-        )));
-        self.resolve_plugin_commands();
-        self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
-        for diagnostic in self.reload_custom_agents() {
-            self.push_log_no_agent(LogLevel::Warn, format!("[agents] {diagnostic}"));
+        ))
+    }
+
+    /// Load the services of the current session's project for a command, when
+    /// another session than the selected one is current and its project is
+    /// another one. Its menus are there already.
+    ///
+    /// # Returns
+    ///
+    /// What [`Self::return_services`] needs, or `None` when the right services
+    /// are loaded.
+    pub(super) fn lend_services(&mut self) -> Option<LentServices> {
+        if !self.is_swapped_in() || self.session_windows.lent_project.is_some() {
+            return None;
         }
+        let main_root = root_of(self.main_directory());
+        let root = root_of(&self.cwd_path);
+        if main_root == root {
+            return None;
+        }
+        let code_index_busy = self.code_index_busy;
+        self.exchange_code_index(main_root, &root);
+        self.session_processor.open_plugin_host(&self.cwd_path);
+        let specs = self.specs_of_cwd();
+        self.session_windows.lent_project = Some(root);
+        Some(LentServices {
+            spec_manager: self.spec_manager.replace(specs),
+            code_index_busy,
+        })
+    }
+
+    /// Load the main window's services again, after the command that borrowed
+    /// others. Call it however the command ended.
+    ///
+    /// # Arguments
+    ///
+    /// * `lent` - what [`Self::lend_services`] returned.
+    pub(super) fn return_services(&mut self, lent: Option<LentServices>) {
+        let Some(lent) = lent else {
+            return;
+        };
+        // A selection that was made meanwhile has loaded the services already.
+        let Some(root) = self.session_windows.lent_project.take() else {
+            return;
+        };
+        let main_root = root_of(self.main_directory());
+        self.exchange_code_index(root, &main_root);
+        self.spec_manager = lent.spec_manager;
+        self.code_index_busy = lent.code_index_busy;
+        // The panel lists the main window's project.
+        self.memory_cache_dirty = true;
+        // The command may have closed the last session of its project.
+        self.release_unused_projects();
     }
 
     /// Stops and drops the code index codemason holds for the project rooted at
@@ -215,7 +295,11 @@ impl App {
     ///
     /// Nothing: a project that has no index is left as it is.
     pub(super) fn release_project_index(&mut self, root: &Path) {
-        if root_of(&self.cwd_path) == root {
+        let loaded = match &self.session_windows.lent_project {
+            Some(lent) => lent.clone(),
+            None => root_of(self.main_directory()),
+        };
+        if loaded == root {
             if let Some(index) = self.code_index.take() {
                 index.request_stop();
             }
@@ -320,6 +404,7 @@ impl App {
             .chain(self.background.iter())
             .map(|v| root_of(&v.directory))
             .chain(std::iter::once(root_of(&self.cwd_path)))
+            .chain(std::iter::once(root_of(self.main_directory())))
             .collect();
         let launch = launch_root();
         let unused: Vec<PathBuf> = self
@@ -331,7 +416,7 @@ impl App {
         let open_dirs: Vec<PathBuf> = std::iter::once(&self.session)
             .chain(self.background.iter())
             .map(|view| view.directory.clone())
-            .chain([self.cwd_path.clone()])
+            .chain([self.cwd_path.clone(), self.main_directory().to_path_buf()])
             .chain(std::env::current_dir())
             .collect();
         self.session_processor.close_unused_plugin_hosts(&open_dirs);
@@ -363,35 +448,41 @@ impl App {
     /// Load diagnostics (parse errors, name collisions) for the caller to
     /// report.
     pub(crate) fn reload_custom_agents(&mut self) -> Vec<String> {
-        let builtin_agents = codemason_agent::agent::create_builtin_agents();
-        let builtin_names: std::collections::HashSet<String> =
-            builtin_agents.iter().map(|a| a.name.clone()).collect();
-        let (new_defs, mut diags) =
-            codemason_agent::agent::custom::load_custom_agents(&self.cwd_path);
-        // Rebuild the cycleable list: built-ins (non-hidden) + custom.
-        let mut new_cycleable: Vec<_> = builtin_agents.into_iter().filter(|a| !a.hidden).collect();
-        for def in &new_defs {
-            let mut info = def.agent_info.as_ref().clone();
-            if builtin_names.contains(&info.name) {
-                let new_name = format!("custom:{}", info.name);
-                diags.push(format!(
-                    "custom agent '{}' collides with a built-in - loaded as '{}'",
-                    info.name, new_name
-                ));
-                info.name = new_name;
-            }
-            if !info.hidden {
-                new_cycleable.push(info);
-            }
-        }
-        self.custom_agent_defs = new_defs;
+        let (defs, cycleable, diags) = load_agents(&self.cwd_path);
+        self.custom_agent_defs = defs;
         self.custom_agent_diagnostics = diags.clone();
-        let current_name = self.session.agent_name.clone();
-        self.session.current_agent_index = new_cycleable
-            .iter()
-            .position(|a| a.name == current_name)
-            .unwrap_or(0);
-        self.cycleable_agents = new_cycleable;
+        self.session.current_agent_index =
+            super::session_windows::agent_index(&cycleable, &self.session.agent_name);
+        self.cycleable_agents = cycleable;
         diags
     }
+}
+
+/// Reads the custom agents of `directory`.
+///
+/// # Returns
+///
+/// Their definitions, the agents a person can choose (the built-in ones that
+/// are not hidden, then the custom ones), and the load diagnostics.
+pub(super) fn load_agents(directory: &Path) -> (Vec<CustomAgentDef>, Vec<AgentInfo>, Vec<String>) {
+    let builtin_agents = codemason_agent::agent::create_builtin_agents();
+    let builtin_names: std::collections::HashSet<String> =
+        builtin_agents.iter().map(|a| a.name.clone()).collect();
+    let (defs, mut diags) = codemason_agent::agent::custom::load_custom_agents(directory);
+    let mut cycleable: Vec<_> = builtin_agents.into_iter().filter(|a| !a.hidden).collect();
+    for def in &defs {
+        let mut info = def.agent_info.as_ref().clone();
+        if builtin_names.contains(&info.name) {
+            let new_name = format!("custom:{}", info.name);
+            diags.push(format!(
+                "custom agent '{}' collides with a built-in - loaded as '{}'",
+                info.name, new_name
+            ));
+            info.name = new_name;
+        }
+        if !info.hidden {
+            cycleable.push(info);
+        }
+    }
+    (defs, cycleable, diags)
 }
