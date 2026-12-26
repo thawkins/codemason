@@ -1,8 +1,8 @@
 # Session map
 
 Status: approved 2026-12-26, from a mockup. One finding made after the approval is
-marked **New** below. The person added Auto-fix waiting and events on the same day; that
-part is not approved yet.
+marked **New** below. The person added Auto-fix waiting, events and `/loop` on the same
+day; those parts are not approved yet.
 
 ## Intent
 
@@ -18,6 +18,7 @@ presses its button, and is in front of the question, in whichever window shows i
 - Answering a question, resuming Auto-fix or merging from the map: it only goes there.
 - Moving cards by hand.
 - Dependencies that are only written in a pull request's description.
+- Scheduled repeats (`/cron`): only a running `/loop` is shown.
 - Work done by another CodeMason process: its sessions are listed, but as idle, because
   only the process that runs a session knows its state.
 
@@ -74,6 +75,20 @@ detail line says `into <branch>`.
 **New: forks.** CodeMason does not record which session a fork was copied from. The map
 needs that stored. Forks made before this change show no line.
 
+**Loops.** A session that runs a `/loop` says `working in a loop` and has a loop card below
+it, before its agents:
+
+- the goal, on one line;
+- `Done when <command> passes`, or `Done when the agent says so` without a check command;
+- a bar for the budget nearest to its limit, and `step 12 of 64`, `1.2M of 5M tokens`; the
+  tokens stand alone when there is no limit;
+- what it is held to, when set: `may change <paths>`, `must not change <paths>`, `N tools`.
+  What does not fit is in the tooltip, with the whole goal, the agent and whether
+  checkpoints are on.
+
+A loop that waits for a person has the state of its session (`needs you: ...`) and keeps
+its card. The card goes when the loop ends; the end is an event.
+
 **Waits for Auto-fix.** A session that does nothing itself while Auto-fix watches its open
 request: it is woken when checks fail, a conflict appears or a review comment arrives. It
 has a state, an icon and a chip of its own, and is not counted as needing the person.
@@ -99,10 +114,11 @@ group on and off; a session is shown while one of its groups is on.
 
 Every Auto-fix event is shown when it happens, not with the next update: checks failed,
 conflict, new review comment, ready to merge, Auto-fix paused, merged or closed, and a
-failed Auto-merge.
+failed Auto-merge. The end of a loop is one too: `Loop reached its goal after N steps`,
+`Loop used up its budget`, `Loop stopped` or `Loop failed`, with the reason when there is one.
 
 - **On the map:** for 5 seconds a pulse runs from the request to its session, both cards
-  are outlined, and a label says what happened and what it did: `session woken`, `queued`
+  are outlined (for a loop only its session, without a pulse), and a label says what happened and what it did: `session woken`, `queued`
   (the session is busy), `not delivered` (its queue is full), or nothing more for a notice.
 - **In the `Events` strip** below the map: time, request, what happened, and what it did.
   Newest first, three lines high, scrollable, the last 50 since the app was started.
