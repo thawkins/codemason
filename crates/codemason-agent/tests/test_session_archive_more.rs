@@ -16,6 +16,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use codemason_agent::scheduled::{AppJobError, set_app_job_enabled};
 use codemason_agent::session::archive::{
     ArchiveConfig, ImportConfig, export_session_archive, import_session_archive,
 };
@@ -1344,4 +1345,177 @@ async fn a_failed_import_leaves_no_session_job_or_loop_state() {
     assert!(storage.list_sessions().expect("sessions").is_empty());
     assert_eq!(storage.list_app_jobs().expect("jobs"), [] as [AppJob; 0]);
     assert!(!into.path().join("loop-state").exists());
+}
+
+// ---------------------------------------------------------------------------
+// The stored start of a schedule, and the folders an import makes.
+// ---------------------------------------------------------------------------
+
+/// Imports a crafted archive of `jobs`, whose manifest names `directory`, into
+/// `storage`. The caller has entered the folder to import into.
+async fn import_crafted(
+    storage: &Arc<Storage>,
+    directory: &str,
+    jobs: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let dir = crate::test_temp_dir().expect("archive dir");
+    let archive = dir.path().join("crafted.tar.gz");
+    let jobs = serde_json::to_vec(jobs).expect("cron json");
+    write_crafted_archive(
+        &archive,
+        &[
+            ("manifest.json", &manifest_json(directory, json!({}))),
+            ("transcript.json", b"[]"),
+            ("cron_jobs.json", &jobs[..]),
+        ],
+    );
+    import_session_archive(storage, &archive, &activate_cron())
+        .await
+        .map(|_| ())
+}
+
+/// A job export whose schedule names a clock time that meant `start_at`.
+fn started_export(raw: &str, enabled: bool, start_at: &str) -> serde_json::Value {
+    let mut export = cron_export("cron-clock", raw, enabled, false);
+    export["start_at"] = json!(start_at);
+    export
+}
+
+fn utc(text: &str) -> chrono::DateTime<chrono::Utc> {
+    text.parse().expect("time")
+}
+
+#[tokio::test]
+async fn an_imported_clock_time_keeps_the_day_it_meant() {
+    let _lock = crate::global_env_lock();
+    let into = crate::test_temp_dir().expect("target folder");
+    let _cwd = CwdGuard::enter(into.path());
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let start = "2099-03-04T17:00:00+00:00";
+
+    import_crafted(
+        &storage,
+        "",
+        &json!([started_export("at 5pm", true, start)]),
+    )
+    .await
+    .expect("import");
+
+    let jobs = storage.list_app_jobs().expect("list jobs");
+    assert_eq!(jobs[0].start_at, Some(utc(start)));
+    assert_eq!(jobs[0].next_due, utc(start));
+}
+
+#[tokio::test]
+async fn an_imported_repeat_from_a_clock_time_keeps_its_time_of_day() {
+    let _lock = crate::global_env_lock();
+    let into = crate::test_temp_dir().expect("target folder");
+    let _cwd = CwdGuard::enter(into.path());
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let start = "2024-03-04T03:17:05+00:00";
+
+    let export = started_export("from 5pm every 1d", true, start);
+    import_crafted(&storage, "", &json!([export]))
+        .await
+        .expect("import");
+
+    let jobs = storage.list_app_jobs().expect("list jobs");
+    assert_eq!(jobs[0].start_at, Some(utc(start)));
+    assert!(jobs[0].next_due > chrono::Utc::now());
+    assert_eq!((jobs[0].next_due - utc(start)).num_seconds() % 86_400, 0);
+}
+
+#[tokio::test]
+async fn an_imported_one_shot_that_has_run_cannot_run_again() {
+    let _lock = crate::global_env_lock();
+    let into = crate::test_temp_dir().expect("target folder");
+    let _cwd = CwdGuard::enter(into.path());
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let start = "2024-03-04T17:00:00+00:00";
+
+    let export = started_export("at 5pm", false, start);
+    import_crafted(&storage, "", &json!([export]))
+        .await
+        .expect("import");
+
+    let jobs = storage.list_app_jobs().expect("list jobs");
+    assert!(!jobs[0].enabled);
+    assert_eq!(jobs[0].next_due, utc(start));
+    let err = set_app_job_enabled(&storage, &jobs[0].id, true, chrono::Utc::now())
+        .expect_err("a passed one-shot must not be enabled");
+    assert!(matches!(err, AppJobError::TimePassed(_)), "{err}");
+}
+
+#[tokio::test]
+async fn a_bad_start_time_or_schedule_leaves_nothing_and_no_folder() {
+    let _lock = crate::global_env_lock();
+    let into = crate::test_temp_dir().expect("target folder");
+    let _cwd = CwdGuard::enter(into.path());
+    for (export, named) in [
+        (started_export("at 5pm", true, "yesterday"), "yesterday"),
+        (
+            cron_export("cron-bad", "not a schedule", true, false),
+            "not a schedule",
+        ),
+    ] {
+        let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+
+        let err = import_crafted(&storage, "made/here", &json!([export]))
+            .await
+            .expect_err("a bad job must fail the import");
+
+        assert!(format!("{err:#}").contains(named), "{err:#}");
+        assert!(storage.list_sessions().expect("sessions").is_empty());
+        assert_eq!(storage.list_app_jobs().expect("jobs"), [] as [AppJob; 0]);
+        assert!(!into.path().join("made").exists(), "{named}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_session_folder_is_made_and_stored_in_canonical_form() {
+    let _lock = crate::global_env_lock();
+    let into = crate::test_temp_dir().expect("target folder");
+    let _cwd = CwdGuard::enter(into.path());
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+
+    let export = cron_export("cron-made", "every 5m", true, false);
+    import_crafted(&storage, "made/here", &json!([export]))
+        .await
+        .expect("import");
+
+    let jobs = storage.list_app_jobs().expect("list jobs");
+    assert_eq!(
+        PathBuf::from(&jobs[0].directory),
+        canon(&into.path().join("made/here"))
+    );
+}
+
+/// A write that fails after the session folder was made takes the folder away
+/// again, but not one that was there before.
+#[tokio::test]
+async fn a_failed_import_removes_the_session_folder_it_made() {
+    let _lock = crate::global_env_lock();
+    let into = crate::test_temp_dir().expect("target folder");
+    std::fs::create_dir(into.path().join("kept")).expect("folder");
+    let dir = crate::test_temp_dir().expect("db dir");
+    let db = dir.path().join("codemason.db");
+    let storage = Arc::new(Storage::open(&db).expect("storage"));
+    rusqlite::Connection::open(&db)
+        .expect("second connection")
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON scheduled_jobs \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .expect("trigger");
+    let _cwd = CwdGuard::enter(into.path());
+
+    let export = cron_export("cron-refused", "every 5m", true, false);
+    let err = import_crafted(&storage, "kept/made/here", &json!([export]))
+        .await
+        .expect_err("the job is refused");
+
+    assert!(format!("{err:#}").contains("refused"), "{err:#}");
+    assert!(storage.list_sessions().expect("sessions").is_empty());
+    assert!(into.path().join("kept").is_dir());
+    assert!(!into.path().join("kept/made").exists());
 }

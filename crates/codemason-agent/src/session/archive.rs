@@ -18,7 +18,7 @@
 //! [`scheduled::job`](crate::scheduled::job).
 
 use anyhow::{Context, Result, anyhow};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -478,16 +478,6 @@ pub async fn import_session_archive(
         }
     };
 
-    // Ensure directory exists
-    if !session_dir.exists() {
-        fs::create_dir_all(&session_dir).with_context(|| {
-            format!(
-                "Failed to create session directory: {}",
-                session_dir.display()
-            )
-        })?;
-    }
-
     // Parse trigger rules and every job before the first persistent
     // write, so a malformed sidecar fails the import with nothing stored.
     let mut triggers: Vec<TriggerRule> = Vec::new();
@@ -515,35 +505,21 @@ pub async fn import_session_archive(
         }
     }
 
-    // Jobs store their folder in canonical form, and their session works in
-    // the same one. A session with jobs is of the kind that has a clock and
-    // may be reset by them.
-    let (session_dir, kind) = if exports.is_empty() {
-        (session_dir, SessionKind::Interactive)
-    } else {
-        (canonical(cwd.join(session_dir)), SessionKind::Scheduled)
-    };
-
     let mut jobs: Vec<AppJob> = Vec::with_capacity(exports.len());
     let mut imported_ids: HashMap<String, String> = HashMap::new();
     for export in exports {
         let old_id = export.id.clone();
-        let job = export.into_job(&session_dir, &session_id)?;
+        let job = export.into_job(&session_id)?;
         imported_ids.insert(old_id, job.id.clone());
         jobs.push(job);
     }
 
-    // Read every loop state file to restore before the first persistent write,
-    // and refuse a destination that cannot take them.
+    // Read every loop state file to restore before the first persistent write.
     let loop_state = if config.restore_loop_state {
         read_archived_loop_state(&temp_dir.path().join("loop-state"), &imported_ids)?
     } else {
         Vec::new()
     };
-    if !loop_state.is_empty() {
-        loop_state_folder(&session_dir)?;
-    }
-
     // Each rule gets a fresh id (importing one archive twice must not
     // collide) and stays off unless `activate_triggers` asks for it.
     for trigger in &mut triggers {
@@ -551,10 +527,9 @@ pub async fn import_session_archive(
         trigger.enabled = trigger.enabled && config.activate_triggers;
     }
 
-    let import = NewSession {
+    let mut import = NewSession {
         id: session_id,
         directory: session_dir,
-        kind,
         messages,
         triggers,
         jobs,
@@ -581,10 +556,10 @@ pub async fn import_session_archive(
 }
 
 /// Everything that an import stores, read and checked before the first write.
+/// [`NewSession::store`] sets the folder of the jobs, once it exists.
 struct NewSession {
     id: String,
     directory: PathBuf,
-    kind: SessionKind,
     messages: Vec<message::Message>,
     triggers: Vec<TriggerRule>,
     jobs: Vec<AppJob>,
@@ -598,19 +573,35 @@ struct NewSession {
 struct Written {
     jobs: Vec<String>,
     files: Vec<PathBuf>,
-    folder: Option<PathBuf>,
+    /// The folders that were made, each after its parent.
+    folders: Vec<PathBuf>,
 }
 
 impl NewSession {
     /// Stores the session and returns the id of its project, noting in
     /// `written` what is there to remove if this fails.
-    fn store(&self, storage: &Storage, written: &mut Written) -> Result<String> {
-        storage.create_session_with(
-            &self.id,
-            &self.directory.to_string_lossy(),
-            None,
-            self.kind,
-        )?;
+    fn store(&mut self, storage: &Storage, written: &mut Written) -> Result<String> {
+        written.create_folders(&self.directory)?;
+        // Jobs store their folder in canonical form, which links are resolved
+        // in only once it exists, and their session works in the same one. A
+        // session with jobs is of the kind that has a clock and may be reset
+        // by them.
+        let kind = if self.jobs.is_empty() {
+            SessionKind::Interactive
+        } else {
+            let cwd = std::env::current_dir().context("Failed to read the working directory")?;
+            self.directory = canonical(cwd.join(&self.directory));
+            let folder = self.directory.display().to_string();
+            for job in &mut self.jobs {
+                job.directory.clone_from(&folder);
+            }
+            SessionKind::Scheduled
+        };
+        // Refused before anything is stored.
+        if !self.loop_state.is_empty() {
+            loop_state_folder(&self.directory)?;
+        }
+        storage.create_session_with(&self.id, &self.directory.to_string_lossy(), None, kind)?;
         // Storage attached the session to the project of its directory.
         let project_id = storage
             .get_session(&self.id)?
@@ -660,7 +651,7 @@ impl NewSession {
                     folder.display()
                 )
             })?;
-            written.folder = Some(folder.clone());
+            written.folders.push(folder.clone());
             folder
         };
         for (job_id, contents) in &self.loop_state {
@@ -676,6 +667,30 @@ impl NewSession {
 }
 
 impl Written {
+    /// Makes `folder` and its missing parents, noting each one that it made.
+    fn create_folders(&mut self, folder: &Path) -> Result<()> {
+        if folder.exists() {
+            return Ok(());
+        }
+        let missing: Vec<&Path> = folder
+            .ancestors()
+            .take_while(|path| !path.as_os_str().is_empty() && !path.exists())
+            .collect();
+        for path in missing.into_iter().rev() {
+            match fs::create_dir(path) {
+                Ok(()) => self.folders.push(path.to_path_buf()),
+                // Made by another process meanwhile: not ours to remove.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!("Failed to create session directory: {}", path.display())
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Removes what a failed import of session `session_id` left behind. What
     /// cannot be removed is logged.
     fn remove(&self, storage: &Storage, session_id: &str) {
@@ -693,14 +708,15 @@ impl Written {
                 );
             }
         }
-        if let Some(folder) = &self.folder
-            && let Err(error) = fs::remove_dir(folder)
-        {
-            tracing::warn!(
-                path = %folder.display(),
-                error = %error,
-                "failed to roll back a loop-state folder"
-            );
+        // Inner ones first. `remove_dir` leaves a folder that is not empty.
+        for folder in self.folders.iter().rev() {
+            if let Err(error) = fs::remove_dir(folder) {
+                tracing::warn!(
+                    path = %folder.display(),
+                    error = %error,
+                    "failed to roll back a folder made by an import"
+                );
+            }
         }
         if let Err(error) = storage.delete_session(session_id) {
             tracing::warn!(
@@ -1020,19 +1036,34 @@ impl CronEventExport {
         })
     }
 
-    /// A job with a new id, for `session_id` in `folder`.
+    /// A job with a new id for `session_id`, in no folder yet.
     ///
-    /// The schedule text is read again, as every creation path does, so a
-    /// one-shot stays one-shot and a `from <ts>` job keeps its start, with the
-    /// due time computed from it.
-    fn into_job(self, folder: &Path, session_id: &str) -> Result<AppJob> {
+    /// The schedule text is read again, as every creation path does, but the
+    /// archived start takes the place of the one in the text: a clock time such
+    /// as `5pm` would otherwise mean another day, and a one-shot that has run
+    /// would be due again. The due time is computed from that start.
+    fn into_job(self, session_id: &str) -> Result<AppJob> {
+        let start_at = self
+            .start_at
+            .as_deref()
+            .map(DateTime::parse_from_rfc3339)
+            .transpose()
+            .with_context(|| {
+                format!(
+                    "Invalid start time {:?} for cron job {}",
+                    self.start_at.as_deref().unwrap_or_default(),
+                    self.id
+                )
+            })?
+            .map(|at| at.with_timezone(&Utc));
+        let now = Utc::now();
         let mut job = AppJob::new(
             uuid::Uuid::new_v4().to_string(),
             self.agent_type,
             self.prompt,
-            folder.display().to_string(),
+            String::new(),
             &self.schedule_raw,
-            Utc::now(),
+            now,
         )
         .with_context(|| {
             format!(
@@ -1040,6 +1071,10 @@ impl CronEventExport {
                 self.schedule_raw, self.id
             )
         })?;
+        if let Some(start) = start_at {
+            job.start_at = Some(start);
+            job.next_due = job.parsed_schedule()?.initial_next_due(now);
+        }
         job.session_id = Some(session_id.to_string());
         job.enabled = self.enabled;
         job.stateful = self.stateful;
