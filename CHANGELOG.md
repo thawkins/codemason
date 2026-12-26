@@ -308,6 +308,10 @@
 
 ### Fixed
 
+- The Context panel, its tab and the status bar show the window of the model you picked.
+  For a model that is not in the built-in list, such as a discovered one, they could show
+  the window of the agent's default model or of the model picked before. When the size is
+  not known, the panel now says `unknown`.
 - What a command reports goes to the session it was started in, also when you selected
   another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
   `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents
