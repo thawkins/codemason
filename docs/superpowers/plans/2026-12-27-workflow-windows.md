@@ -25,7 +25,7 @@ The user approves these with the plan.
 | Quitting with one unsaved workflow, in the main tab | As today. In every other case one question names all of them, with `Save all`, `Discard all` and `Cancel` |
 | A title while the workflow asks something | `(answer needed)` is added, as for a session |
 
-About 25 tests of part 1 say that the Workflow tab leaves the main window. The approved design changes that. They may be changed for exactly this reason, and Task 6 lists each one.
+50 GUI tests of parts 1 and 2 use the Workflow tab in or beside a window, and those that expect it to leave the main window no longer fit the approved design. Only they may be changed, for exactly this reason, and Task 6 lists each one.
 
 ## Global Constraints
 
