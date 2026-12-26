@@ -807,9 +807,11 @@ pub const SCROLL_HINT: &str = "PageUp/PageDown scroll the list";
 /// Space beside the rows of the list, in points.
 const LIST_INDENT: f32 = space::SM;
 
-/// Draw the list of everything that goes with a project, in groups named with
-/// their number. A group without entries is left out. It scrolls in the room
-/// that is left, also by the keys that [`prepare_row_action`] took.
+/// Draw what goes with a project and what stays: the files on Kubernetes, which
+/// must not be missed, then the sessions and jobs in groups named with their
+/// number, then what is kept. A group without entries is left out. All of it
+/// scrolls in the room that is left, also by the keys that
+/// [`prepare_row_action`] took, so that no line takes that room from the list.
 ///
 /// # Returns
 ///
@@ -841,18 +843,25 @@ fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContent
     let groups = sessions
         .into_iter()
         .chain([("Scheduled runs", jobs.collect())]);
-    let list = ui.scope(|ui| {
-        egui::ScrollArea::vertical()
-            .id_salt("row_action_deleted")
-            .auto_shrink([false, true])
-            .min_scrolled_height(2.0 * DENSE_HEIGHT)
-            .max_height(ui.available_height())
-            .show(ui, |ui| {
-                if let Some(pages) = pages {
-                    // Less than a page, so that a row stays in sight.
-                    let page = 0.8 * ui.clip_rect().height();
-                    ui.scroll_with_delta(egui::vec2(0.0, pages * page));
-                }
+    let area = egui::ScrollArea::vertical()
+        .id_salt("row_action_deleted")
+        .auto_shrink([false, true])
+        .min_scrolled_height(2.0 * DENSE_HEIGHT)
+        .max_height(ui.available_height())
+        .show(ui, |ui| {
+            if let Some(pages) = pages {
+                // Less than a page, so that a row stays in sight.
+                let page = 0.8 * ui.clip_rect().height();
+                ui.scroll_with_delta(egui::vec2(0.0, pages * page));
+            }
+            for line in contents
+                .workspace_lines()
+                .into_iter()
+                .chain(contents.left_line())
+            {
+                text_line(ui, palette, &line);
+            }
+            let list = ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (heading, rows) in groups.filter(|(_, rows)| !rows.is_empty()) {
                     let heading = format!("{heading} ({})", rows.len());
@@ -866,11 +875,13 @@ fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContent
                         egui::WidgetInfo::labeled(egui::Role::List, true, &heading)
                     });
                 }
-            })
-    });
-    list.response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::List, true, DELETED_LABEL));
-    list.inner.content_size.y > list.inner.inner_rect.height() + 0.5
+            });
+            list.response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::List, true, DELETED_LABEL));
+            ui.add_space(space::SM);
+            material_hint(ui, palette, &contents.kept_line());
+        });
+    area.content_size.y > area.inner_rect.height() + 0.5
 }
 
 /// Draw one line of the dialog's text that is to be noticed.
@@ -994,15 +1005,6 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
                 *scrolls = deletion_list(ui, &palette, contents);
             },
             |ui, scrolls| {
-                ui.add_space(space::SM);
-                for line in contents
-                    .workspace_lines()
-                    .into_iter()
-                    .chain(contents.left_line())
-                {
-                    text_line(ui, &palette, &line);
-                }
-                material_hint(ui, &palette, &contents.kept_line());
                 answers(ui, *scrolls);
                 material_hint(ui, &palette, &outcome);
             },

@@ -208,11 +208,10 @@ fn files_that_are_deleted_on_kubernetes_are_in_sight() {
     let window_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
     for asks_sessions in [false, true] {
         let asked = question(contents.clone(), asks_sessions);
-        let (_runtime, harness) = window(SMALLEST, |app| app.open_row_action(asked));
+        let (_runtime, mut harness) = window(SMALLEST, |app| app.open_row_action(asked));
         for text in [
             "Workspace files of 2 sessions on Kubernetes are deleted too, after 7 days",
             "Any files left on Kubernetes are deleted too, after 7 days",
-            "Kept: the project's folder",
             CANCEL,
         ] {
             let rect = harness.get_by_label(text).rect();
@@ -222,7 +221,120 @@ fn files_that_are_deleted_on_kubernetes_are_in_sight() {
         let [left, kept] = ["Any files left on Kubernetes", "Kept:"]
             .map(|text| harness.get_by_label_contains(text).rect().height());
         assert!(left < 1.5 * kept, "{left} for one row of {kept}");
+        for _ in 0..20 {
+            harness.key_press(egui::Key::PageDown);
+            harness.run_steps(30);
+        }
+        let rect = harness.get_by_label("Kept: the project's folder").rect();
+        assert!(window_rect.contains_rect(rect), "Kept: {rect:?}");
     }
+}
+
+/// A project with every line and group the dialog can show, and `active`
+/// sessions.
+fn everything(active: usize) -> ProjectContents {
+    let mut contents = ProjectContents {
+        active: (0..active)
+            .map(|n| session(&format!("work {n}"), 0))
+            .collect(),
+        archived: vec![session("Old plan", 1)],
+        config_runs: vec![session("untitled 1234abcd", 0)],
+        other: vec![session("helper", 0)],
+        jobs: vec![job("nightly", "every 1d", false)],
+        kept: [
+            "the run history in /automation runs",
+            "the run history in /cron log",
+            "the worktrees of its sessions",
+        ]
+        .into(),
+        left_days: [7].into(),
+    };
+    contents.active[0].workspace_days = Some(7);
+    contents
+}
+
+/// The part of the dialog that scrolls, as far as it can be seen: from its
+/// caption to the space above the buttons.
+fn in_sight(harness: &Harness<'static, Shell>) -> egui::Rect {
+    let caption = harness.get_by_label(DELETED_CAPTION).rect();
+    let cancel = harness.get_by_role_and_label(Role::Button, CANCEL).rect();
+    let gap = harness.ctx.global_style().spacing.item_spacing.y;
+    let bottom = cancel.top() - codemason_gui::metrics::space::LG - gap;
+    let width = harness.ctx.content_rect().x_range();
+    egui::Rect::from_x_y_ranges(width, caption.bottom()..=bottom)
+}
+
+/// What is deleted can be read at once, however many lines there are, and the
+/// rest is reached with the keys.
+#[test]
+fn rows_are_in_sight_in_the_smallest_window() {
+    for asks_sessions in [false, true] {
+        let asked = question(everything(3), asks_sessions);
+        let (_runtime, mut harness) = window(SMALLEST, |app| app.open_row_action(asked));
+        let rect = |harness: &Harness<'static, Shell>, text: &str| {
+            harness.get_by_label_contains(text).rect()
+        };
+        let row = |harness: &Harness<'static, Shell>, label: &str| {
+            harness.get_by_role_and_label(Role::ListItem, label).rect()
+        };
+        let seen = in_sight(&harness);
+        let shown = [
+            rect(&harness, "Workspace files of 1 session on Kubernetes"),
+            rect(&harness, "Any files left on Kubernetes"),
+            // The heading of its group is the row above it.
+            row(&harness, "work 0"),
+        ];
+        for (n, rect) in shown.iter().enumerate() {
+            assert!(seen.contains_rect(*rect), "{n}: {rect:?} in {seen:?}");
+        }
+        assert!(shown.is_sorted_by(|a, b| a.bottom() <= b.top()));
+        let [.., left, first] = shown;
+        assert!(first.top() - left.bottom() >= first.height(), "the heading");
+        harness.get_by_label_contains(SCROLL_HINT);
+        let buttons = |harness: &Harness<'static, Shell>| {
+            ["Delete", CANCEL].map(|label| {
+                let button = harness.get_by_role_and_label(Role::Button, label);
+                button.rect()
+            })
+        };
+        let fixed = buttons(&harness);
+        let window_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+        assert!(fixed.iter().all(|it| window_rect.contains_rect(*it)));
+        assert!(!seen.contains_rect(rect(&harness, "Kept:")));
+
+        for _ in 0..10 {
+            harness.key_press(egui::Key::PageDown);
+            harness.run_steps(30);
+        }
+
+        let kept = rect(&harness, "Kept:");
+        assert!(seen.contains_rect(kept), "{kept:?} in {seen:?}");
+        assert!(row(&harness, "nightly  every 1d").bottom() <= kept.top());
+        assert_eq!(buttons(&harness), fixed);
+        assert_eq!(in_sight(&harness), seen);
+    }
+}
+
+#[test]
+fn a_large_window_shows_everything_without_scrolling() {
+    let (_runtime, harness) = asking(egui::vec2(1200.0, 900.0), everything(3));
+
+    let seen = in_sight(&harness);
+    let list = harness.get_by_role_and_label(Role::List, DELETED_LABEL);
+    let rows = list.query_all_by_role(Role::ListItem).map(|it| it.rect());
+    let lines = ["Workspace files of", "Any files left", "Kept:"]
+        .map(|text| harness.get_by_label_contains(text).rect());
+    let all: Vec<_> = rows.chain(lines).collect();
+    assert_eq!(all.len(), 10);
+    for rect in &all {
+        assert!(seen.contains_rect(*rect), "{rect:?} in {seen:?}");
+    }
+    let [workspaces, left, kept] = lines;
+    assert!(workspaces.bottom() <= left.top());
+    for row in &all[..7] {
+        assert!(left.bottom() <= row.top() && row.bottom() <= kept.top());
+    }
+    assert!(harness.query_by_label_contains(SCROLL_HINT).is_none());
 }
 
 /// The second question lists the same, and names the scheduled runs.
