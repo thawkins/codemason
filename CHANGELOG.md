@@ -27,7 +27,7 @@
   Runs are stored in the session database, so they survive a restart. Run them
   with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
   in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
-  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  the app or a terminal they opened, and there is no timeout. `cdmn workflow` exits
   with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
   3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
   commands without asking, as every sub-agent does; command steps ask in the
@@ -308,6 +308,11 @@
 
 ### Fixed
 
+- `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
+  run in. An agent's shell could approve a waiting step by borrowing your terminal or by
+  making one of its own. A terminal opened from codemason is usually refused too: decide
+  in the app, or in a terminal you opened yourself. A program that detaches itself from
+  codemason on purpose still gets past this.
 - The Context panel, its tab and the status bar show the window of the model you picked.
   For a model that is not in the built-in list, such as a discovered one, they could show
   the window of the agent's default model or of the model picked before. When the size is
