@@ -5,7 +5,7 @@
 //! declares each job (a named, schedulable or webhook-triggered agent run), its
 //! execution backend, and optional third-party dispatch targets. It switches
 //! these config jobs only: with `enabled: false` none of them ticks or accepts
-//! a webhook.
+//! a webhook, and one started by hand is refused.
 //!
 //! ```jsonc
 //! {
@@ -51,7 +51,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScheduledConfig {
     /// Switch for the jobs of this block. When `false`, none of them is run by
-    /// the scheduler or accepts a webhook. Default: `true`.
+    /// the scheduler or accepts a webhook, and one started by hand is refused.
+    /// Default: `true`.
     #[serde(default = "crate::config::default_true")]
     pub enabled: bool,
     /// Maximum number of run-history records retained per job. Older
@@ -172,7 +173,7 @@ impl ConfigJob {
     }
 }
 
-/// How an [`ConfigJob`] is triggered (FR-013, FR-014).
+/// How a [`ConfigJob`] is triggered (FR-013, FR-014).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobTrigger {
