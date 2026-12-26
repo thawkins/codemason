@@ -389,6 +389,13 @@ fn agent_parent(run_id: &str) -> String {
     format!("{JOB_RUN_PARENT_PREFIX}{run_id}")
 }
 
+/// Whether a run in `folder` finds `agent` there, by the rule of [`work`].
+pub(super) fn has_agent(processor: &SessionProcessor, agent: &str, folder: &Path) -> bool {
+    let config = processor.load_config_for(folder);
+    crate::agent::agent_exists(agent, &config, folder)
+        || is_acp_agent(processor, &config, agent, folder)
+}
+
 /// Whether the turn of `agent`, resolved as the run does it with the `config`
 /// of `folder`, goes to an external ACP agent. The dispatch decides that by the
 /// config of the process, so this does too.

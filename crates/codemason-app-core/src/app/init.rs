@@ -17,6 +17,7 @@ use codemason_agent::{
 };
 
 // State types from app/state.rs
+use crate::app::research_job::ResearchUpdates;
 use crate::app::state::{App, LogLevel};
 
 // Theme status types
@@ -117,6 +118,9 @@ impl App {
         // `Live`, so that a config change applies at the next tick.
         let processor = Arc::clone(&session_processor);
         let job_engine = JobEngine::new(processor, ConfigSource::Live, cwd_path.clone());
+        // Before the engine is started: without it a due update would fail.
+        let updates = ResearchUpdates::new(Arc::clone(&session_processor));
+        job_engine.register(Arc::new(updates));
 
         let t0 = Instant::now();
         let git_branch = Self::detect_git_branch(&cwd_path);
@@ -417,7 +421,6 @@ impl App {
             code_index_watch_session: None,
             code_index_startup_rx: None,
             code_index_fallback_thread: None,
-            cron_scheduler: None,
             mcp_notification_rx: None,
             mcp_notification_runs: std::collections::HashMap::new(),
             mcp_notification_runtime: codemason_agent::trigger::TriggerRuntime::new(

@@ -8,14 +8,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::agent::AgentMode;
-use codemason_agent::scheduled::StartError;
+use codemason_agent::scheduled::{
+    AppJobError, NewAppJob, StartError, add_app_job, set_app_job_enabled,
+};
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::team::{
     Mailbox, MailboxMessage, MemberStatus, MessageType, PlanStatus, TeamStore, TransitionCause,
 };
 use codemason_agent::{event::Event, mcp::McpClient, message::Message};
-use codemason_types::ThinkingLevel;
 use codemason_types::strutil::truncate_bytes;
+use codemason_types::{AppJob, CronForm, JobSource, ThinkingLevel};
 use futures::FutureExt;
 
 use crate::app::blueprints::{self};
@@ -10671,40 +10673,45 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             return;
         }
 
-        // Parse the schedule expression.
-        let now = chrono::Utc::now();
-        let parsed = match codemason_types::parse_schedule(schedule_expr, now) {
-            Ok(p) => p,
-            Err(e) => {
+        // Use the supplied cronname as the event id.
+        let new = NewAppJob {
+            id: cronname,
+            agent: agent_type,
+            schedule: schedule_expr,
+            prompt: &prompt,
+            folder: &self.cwd_path,
+            reset_session: !keep_session,
+        };
+        let job = match add_app_job(&self.storage, &new, chrono::Utc::now()) {
+            Ok(job) => job,
+            Err(AppJobError::BadSchedule { text, reason }) => {
                 self.append_assistant_text(&format!(
-                    "From: /cron add\n[err] Failed to parse schedule `{schedule_expr}`:\n  {e}"
+                    "From: /cron add\n[err] Failed to parse schedule `{text}`:\n  {reason}"
                 ));
                 self.status = "cron: add parse error".to_string();
                 return;
             }
+            Err(
+                error @ (AppJobError::BadId(_)
+                | AppJobError::NoAgent
+                | AppJobError::NoPrompt
+                | AppJobError::Taken { .. }
+                | AppJobError::Unknown(_)
+                | AppJobError::TimePassed(_)),
+            ) => {
+                self.append_assistant_text(&format!("From: /cron add\n[err] {error}"));
+                self.status = "cron: add store error".to_string();
+                return;
+            }
+            Err(AppJobError::Storage(e)) => {
+                self.append_assistant_text(&format!(
+                    "From: /cron add\n[err] Failed to store event: {e}"
+                ));
+                self.status = "cron: add store error".to_string();
+                return;
+            }
         };
 
-        // Use the supplied cronname as the event id.
-        let mut event = codemason_types::CronEvent::new(
-            cronname.to_string(),
-            agent_type.to_string(),
-            prompt,
-            parsed.schedule,
-            schedule_expr.to_string(),
-            parsed.next_due,
-        );
-        event.reset_session = !keep_session;
-
-        // Insert into storage.
-        if let Err(e) = self.storage.insert_cron_event(&event) {
-            self.append_assistant_text(&format!(
-                "From: /cron add\n[err] Failed to store event: {e}"
-            ));
-            self.status = "cron: add store error".to_string();
-            return;
-        }
-
-        let desc = event.schedule.human_readable();
         self.append_assistant_text(&format!(
             "From: /cron add\n[ok] Scheduled event created.\n\n\
              | Field | Value |\n|---|---|\n\
@@ -10714,19 +10721,19 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              | Session | {} |\n\
              | Next due | {} |\n\
              | Prompt | \"{}\" |",
-            event.id,
-            agent_type,
-            schedule_expr,
-            desc,
-            crate::cron_panel::session_behaviour(event.reset_session),
-            event.next_due.to_rfc3339(),
-            event.prompt,
+            job.id,
+            job.agent,
+            job.schedule,
+            schedule_in_words(&job),
+            crate::cron_panel::session_summary(&job),
+            job.next_due.to_rfc3339(),
+            job.prompt,
         ));
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
                 "cron add: event {} agent={} schedule={}",
-                event.id, agent_type, schedule_expr
+                job.id, job.agent, job.schedule
             ),
         );
         self.status = "cron: added".to_string();
@@ -10741,7 +10748,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             return;
         }
 
-        match self.storage.delete_cron_event(event_id) {
+        match self.storage.delete_app_job(event_id) {
             Ok(true) => {
                 self.append_assistant_text(&format!(
                     "From: /cron remove\n[ok] Event `{}` removed.",
@@ -10771,9 +10778,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
     /// Handle `/cron enable <event_id>` or `/cron disable <event_id>`.
     ///
-    /// Toggles the `enabled` flag on a stored cron event. When `enabled` is
-    /// `true` the scheduler will fire the event; when `false` it skips the
-    /// event and logs `"skipped"`.
+    /// A one-shot whose time has passed is not enabled again.
     fn handle_cron_set_enabled(&mut self, rest: &str, enabled: bool) {
         let event_id = rest.trim();
         let action = if enabled { "enable" } else { "disable" };
@@ -10785,8 +10790,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             return;
         }
 
-        match self.storage.set_cron_event_enabled(event_id, enabled) {
-            Ok(true) => {
+        match set_app_job_enabled(&self.storage, event_id, enabled, chrono::Utc::now()) {
+            Ok(_) => {
                 let mark = if enabled { "[ok]" } else { "[pause]" };
                 self.append_assistant_text(&format!(
                     "From: /cron {action}\n{mark} Event `{}` {}.",
@@ -10799,14 +10804,24 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 );
                 self.status = format!("cron: {action}d");
             }
-            Ok(false) => {
+            Err(AppJobError::Unknown(_)) => {
                 self.append_assistant_text(&format!(
                     "From: /cron {action}\n[warn] Event `{}` not found.",
                     event_id
                 ));
                 self.status = "cron: not found".to_string();
             }
-            Err(e) => {
+            Err(refused @ (AppJobError::TimePassed(_) | AppJobError::BadSchedule { .. })) => {
+                self.append_assistant_text(&format!("From: /cron {action}\n[warn] {refused}"));
+                self.status = format!("cron: {action} refused");
+            }
+            Err(
+                e @ (AppJobError::Storage(_)
+                | AppJobError::BadId(_)
+                | AppJobError::NoAgent
+                | AppJobError::NoPrompt
+                | AppJobError::Taken { .. }),
+            ) => {
                 self.append_assistant_text(&format!(
                     "From: /cron {action}\n[err] Failed to update event: {e}"
                 ));
@@ -10817,7 +10832,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
     /// Handle `/cron list` - display all scheduled events.
     fn handle_cron_list(&mut self) {
-        match self.storage.list_cron_events() {
+        match self.storage.list_app_jobs() {
             Ok(rows) if rows.is_empty() => {
                 self.append_assistant_text(
                     "From: /cron list\n\n[i]  No scheduled events.\n\n\
@@ -10832,16 +10847,15 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                      |---|---|---|---|---|---|---|\n",
                 );
                 for row in &rows {
-                    // Reconstruct a human-readable schedule description from the row.
-                    let desc = row_to_human_readable(row);
+                    let desc = schedule_in_words(row);
                     let prompt_preview = truncate_field(&row.prompt, 41);
                     let enabled_str = if row.enabled { "[ok]" } else { "[x]" };
-                    let next_due_display = format_next_due(&row.next_due, row.enabled);
+                    let next_due_display = format_next_due(row.next_due, row.enabled);
                     output.push_str(&format!(
                         "| `{}` | `{}` | {} ({}) | {} | {} | {} | \"{}\" |\n",
                         row.id,
-                        row.agent_type,
-                        row.schedule_raw,
+                        row.agent,
+                        row.schedule,
                         desc,
                         enabled_str,
                         crate::cron_panel::session_summary(row),
@@ -10872,21 +10886,31 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             return;
         }
 
-        match self.storage.get_cron_event(event_id) {
+        match self.storage.app_job(event_id) {
             Ok(Some(row)) => {
-                let desc = row_to_human_readable(&row);
+                let desc = schedule_in_words(&row);
+                let schedule = row.parsed_schedule().ok();
+                let form = match schedule.as_ref().map(|schedule| schedule.form) {
+                    Some(CronForm::OneShot) => "one_shot",
+                    Some(CronForm::RepeatFrom) => "repeat_from",
+                    Some(CronForm::RepeatNow) => "repeat_now",
+                    None => "unreadable",
+                };
                 let enabled_str = if row.enabled {
                     "[ok] enabled"
                 } else {
                     "[x] disabled"
                 };
-                let next_due_display = format_next_due(&row.next_due, row.enabled);
-                let start_at_display = row.start_at.as_deref().unwrap_or("-");
-                let duration_display = row
-                    .duration_secs
+                let next_due_display = format_next_due(row.next_due, row.enabled);
+                let stamp = |at: Option<chrono::DateTime<chrono::Utc>>, none: &str| {
+                    at.map_or_else(|| none.to_string(), |at| at.to_rfc3339())
+                };
+                let start_at_display = stamp(row.start_at, "-");
+                let duration_display = schedule
+                    .and_then(|schedule| schedule.duration_secs)
                     .map(duration_secs_to_string)
                     .unwrap_or_else(|| "-".to_string());
-                let last_fired_display = row.last_fired.as_deref().unwrap_or("never");
+                let last_fired_display = stamp(row.last_fired, "never");
 
                 let output = format!(
                     "From: /cron detail\n\n\
@@ -10895,6 +10919,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                      |---|---|\n\
                      | ID | `{id}` |\n\
                      | Agent | `{agent}` |\n\
+                     | Folder | {folder} |\n\
                      | Schedule | {raw} ({desc}) |\n\
                      | Schedule form | `{form}` |\n\
                      | Start at | {start_at} |\n\
@@ -10909,16 +10934,17 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                      {prompt}\n\
                      ```",
                     id = row.id,
-                    agent = row.agent_type,
-                    raw = row.schedule_raw,
+                    agent = row.agent,
+                    folder = crate::app::mdtable::cell(&row.directory),
+                    raw = row.schedule,
                     desc = desc,
-                    form = row.schedule_form,
+                    form = form,
                     start_at = start_at_display,
                     duration = duration_display,
                     enabled = enabled_str,
                     session = crate::cron_panel::session_summary(&row),
                     next_due = next_due_display,
-                    created_at = row.created_at,
+                    created_at = row.created_at.to_rfc3339(),
                     last_fired = last_fired_display,
                     prompt = row.prompt,
                 );
@@ -10942,26 +10968,33 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
     }
 
-    /// Handle `/cron log [event_id]` - display execution log.
+    /// Handle `/cron log [event_id]` - the newest runs of the jobs of the app,
+    /// of all projects.
     fn handle_cron_log(&mut self, rest: &str) {
+        const SHOWN: usize = 100;
         let filter = rest.trim();
-        let working_dir = self.cwd_path.clone();
-        let event_id = if filter.is_empty() {
-            None
+        let (runs, of_event) = if filter.is_empty() {
+            let runs = self.storage.list_runs_of_source(JobSource::App, SHOWN);
+            (runs, String::new())
         } else {
-            Some(filter)
+            let runs = self
+                .storage
+                .list_scheduled_runs(JobSource::App, filter, SHOWN);
+            (runs, format!(" for event `{filter}`"))
         };
-
-        let entries = codemason_tools_core::cron_log::read_cron_log(&working_dir, event_id);
-
-        if entries.is_empty() {
+        let runs = match runs {
+            Ok(runs) => runs,
+            Err(e) => {
+                self.append_assistant_text(&format!(
+                    "From: /cron log\n[err] Failed to read the log: {e}"
+                ));
+                self.status = "cron: log error".to_string();
+                return;
+            }
+        };
+        if runs.is_empty() {
             self.append_assistant_text(&format!(
-                "From: /cron log\n\n[i]  No execution log entries{}.",
-                if event_id.is_some() {
-                    format!(" for event `{}`", filter)
-                } else {
-                    String::new()
-                }
+                "From: /cron log\n\n[i]  No execution log entries{of_event}."
             ));
             self.status = "cron: log empty".to_string();
             return;
@@ -10969,26 +11002,17 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
         let mut output = String::from(
             "From: /cron log\n\n## Execution Log\n\n\
-             | Timestamp | Event | Agent | Outcome | Prompt |\n\
+             | Started | Event | Trigger | Outcome | Reason |\n\
              |---|---|---|---|---|\n",
         );
-        for entry in &entries {
-            let prompt_preview = truncate_field(&entry.prompt, 41);
-            let outcome_icon = match entry.outcome.as_str() {
-                "success" => "[ok]",
-                "error" => "[err]",
-                "skipped" => "[>>]",
-                _ => "*",
-            };
-            output.push_str(&format!(
-                "| {} | `{}` | `{}` | {} {} | \"{}\" |\n",
-                entry.timestamp,
-                entry.event_id,
-                entry.agent_type,
-                outcome_icon,
-                entry.outcome,
-                prompt_preview,
-            ));
+        for run in &runs {
+            output.push_str(&crate::app::mdtable::row(&[
+                run.started_at.to_rfc3339().as_str(),
+                &format!("`{}`", run.job_id),
+                run.trigger.as_str(),
+                run.outcome.map_or("running", |outcome| outcome.as_str()),
+                run.detail.as_deref().unwrap_or("-"),
+            ]));
         }
         self.append_assistant_text(&output);
         self.status = "cron: log".to_string();
@@ -11876,11 +11900,6 @@ fn extract_quoted_prompt(s: &str) -> Option<(&str, String)> {
     Some((before, prompt))
 }
 
-/// Seconds from now equivalent to the far-future sentinel (year ~9999) that
-/// disabled one-shot cron events are pushed to. A delta larger than this is
-/// not a real scheduled time, so the relative suffix is suppressed.
-const FAR_FUTURE_SENTINEL_SECS: i64 = 315_576_000;
-
 /// The `/cron add` flag that keeps a run's session history.
 ///
 /// Without it a run restarts its own session before it starts, which is what
@@ -11890,63 +11909,28 @@ const KEEP_SESSION_FLAG: &str = "--keep-session";
 
 /// Format the next-due timestamp with a compact relative time suffix.
 ///
-/// Returns the raw timestamp followed by a parenthesised relative
-/// duration such as `2026-08-08T14:30:00Z (in 12m)` or
-/// `2026-08-08T14:30:00Z (overdue 5m)` when the timestamp is in the past.
-/// Disabled events with a far-future sentinel timestamp show `-` for
-/// the relative part.
-fn format_next_due(next_due: &str, enabled: bool) -> String {
-    let Ok(ts) = chrono::DateTime::parse_from_rfc3339(next_due) else {
-        return next_due.to_string();
-    };
-    let now = chrono::Utc::now();
-    let delta = ts.with_timezone(&chrono::Utc) - now;
-    let total_secs = delta.num_seconds();
-
-    // Far-future sentinel (disabled one-shot events pushed to 9999-12-31).
-    if total_secs > FAR_FUTURE_SENTINEL_SECS {
-        return if enabled {
-            format!("{next_due}")
-        } else {
-            format!("{next_due} (-)")
-        };
+/// Returns the timestamp followed by a parenthesised relative duration such as
+/// `2026-08-08T14:30:00+00:00 (in 12m)` or
+/// `2026-08-08T14:30:00+00:00 (overdue 5m)` when the timestamp is in the past.
+/// A disabled event is never overdue; one whose time has passed, such as a
+/// one-shot that has run, shows `-` instead.
+fn format_next_due(next_due: chrono::DateTime<chrono::Utc>, enabled: bool) -> String {
+    let stamp = next_due.to_rfc3339();
+    let secs = (next_due - chrono::Utc::now()).num_seconds();
+    if secs < 0 && !enabled {
+        return format!("{stamp} (-)");
     }
-
-    let abs_secs = total_secs.unsigned_abs() as i64;
-    let label = if total_secs >= 0 { "in" } else { "overdue" };
-    format!(
-        "{next_due} ({label} {})",
-        crate::cron_panel::compact_duration(abs_secs)
-    )
+    let label = if secs >= 0 { "in" } else { "overdue" };
+    let wait = crate::cron_panel::compact_duration(secs.saturating_abs());
+    format!("{stamp} ({label} {wait})")
 }
 
-/// Build a human-readable schedule description from a [`CronEventRow`].
-///
-/// This mirrors [`CronSchedule::human_readable`] but works from the flattened
-/// row fields stored in SQLite.
-fn row_to_human_readable(row: &codemason_storage::CronEventRow) -> String {
-    match row.schedule_form.as_str() {
-        "one_shot" => match &row.start_at {
-            Some(ts) => format!("at {}", ts),
-            None => "at (missing timestamp)".to_string(),
-        },
-        "repeat_from" => {
-            let ts = row.start_at.as_deref().unwrap_or("?");
-            let dur = row
-                .duration_secs
-                .map(duration_secs_to_string)
-                .unwrap_or_else(|| "?".to_string());
-            format!("every {dur} from {ts}")
-        }
-        "repeat_now" => {
-            let dur = row
-                .duration_secs
-                .map(duration_secs_to_string)
-                .unwrap_or_else(|| "?".to_string());
-            format!("every {dur}")
-        }
-        _ => row.schedule_raw.clone(),
-    }
+/// The schedule of `job` in words, or as typed when it cannot be read.
+fn schedule_in_words(job: &AppJob) -> String {
+    job.parsed_schedule().map_or_else(
+        |_| job.schedule.clone(),
+        |schedule| schedule.human_readable(),
+    )
 }
 
 /// Convert a duration in seconds to a compact human-readable string.

@@ -4,6 +4,7 @@
 //! These tools mirror the `/cron` slash commands and provide the LLM with
 //! direct access to the cron scheduler via `codemason_storage::Storage`.
 
+use chrono::Utc;
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::{Tool, ToolContext, cron::*};
@@ -116,10 +117,10 @@ async fn test_cron_add_creates_event() {
 
     // Verify it was stored.
     let row = storage
-        .get_cron_event("nightly")
+        .app_job("nightly")
         .expect("query")
         .expect("event should exist");
-    assert_eq!(row.agent_type, "general");
+    assert_eq!(row.agent, "general");
     assert_eq!(row.prompt, "Run tests");
     assert!(row.enabled, "new events should be enabled by default");
 }
@@ -236,7 +237,7 @@ async fn test_cron_remove_existing() {
     assert!(out.content.contains("removed"));
 
     // Verify it's gone.
-    assert!(storage.get_cron_event("rm").expect("query").is_none());
+    assert!(storage.app_job("rm").expect("query").is_none());
 }
 
 #[tokio::test]
@@ -267,7 +268,7 @@ async fn test_cron_disable_then_enable() {
         .expect("add");
 
     // Should start enabled.
-    let row = storage.get_cron_event("toggle").expect("q").expect("event");
+    let row = storage.app_job("toggle").expect("q").expect("event");
     assert!(row.enabled);
 
     // Disable.
@@ -276,7 +277,7 @@ async fn test_cron_disable_then_enable() {
         .await
         .expect("disable");
     assert!(out.content.contains("disabled"));
-    let row = storage.get_cron_event("toggle").expect("q").expect("event");
+    let row = storage.app_job("toggle").expect("q").expect("event");
     assert!(!row.enabled);
 
     // Re-enable.
@@ -285,7 +286,7 @@ async fn test_cron_disable_then_enable() {
         .await
         .expect("enable");
     assert!(out.content.contains("enabled"));
-    let row = storage.get_cron_event("toggle").expect("q").expect("event");
+    let row = storage.app_job("toggle").expect("q").expect("event");
     assert!(row.enabled);
 }
 
@@ -358,7 +359,7 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
         .await
         .expect("add should succeed");
     let plain = storage
-        .get_cron_event("plain")
+        .app_job("plain")
         .expect("query")
         .expect("event should exist");
     assert!(
@@ -381,7 +382,7 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
         .await
         .expect("add should succeed");
     let digest = storage
-        .get_cron_event("digest")
+        .app_job("digest")
         .expect("query")
         .expect("event should exist");
     assert!(
@@ -418,4 +419,91 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
             .any(|v| v.as_str() == Some("reset_session")),
         "reset_session is optional"
     );
+}
+
+// -- where a job belongs, and what is refused ------------------------------
+
+#[tokio::test]
+async fn a_webhook_or_notification_field_is_refused() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    assert_eq!(
+        CronAddTool.parameters_schema()["additionalProperties"],
+        json!(false)
+    );
+
+    for field in ["webhook", "notify"] {
+        let mut input =
+            json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"});
+        input[field] = json!("https://example.com/hook");
+        let refused = CronAddTool.execute(input, &ctx).await;
+        let error = refused.expect_err("an unknown field").to_string();
+        assert!(error.contains(&format!("`{field}`")), "{error}");
+    }
+    assert_eq!(storage.list_app_jobs().expect("read"), []);
+}
+
+#[tokio::test]
+async fn a_tool_job_runs_in_the_folder_of_its_session() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let folder = crate::test_temp_dir().expect("temp dir");
+    std::fs::create_dir(folder.path().join("sub")).expect("sub");
+    let mut ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    ctx.working_dir = folder.path().join("sub").join("..");
+
+    CronAddTool
+        .execute(
+            json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
+            &ctx,
+        )
+        .await
+        .expect("add");
+
+    let job = storage.app_job("a").expect("read").expect("stored");
+    let folder = dunce::canonicalize(folder.path()).expect("canonical");
+    assert_eq!(job.directory, folder.display().to_string());
+}
+
+#[tokio::test]
+async fn the_list_shows_no_config_job() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    let due = Utc::now();
+    storage
+        .set_scheduled_timer("config-job", "", "every 1h", due)
+        .expect("timer of a config job");
+    CronAddTool
+        .execute(
+            json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
+            &ctx,
+        )
+        .await
+        .expect("add");
+
+    let out = CronListTool.execute(json!({}), &ctx).await.expect("list");
+
+    assert!(out.content.contains("`a`"), "{}", out.content);
+    assert!(!out.content.contains("config-job"), "{}", out.content);
+    assert_eq!(out.metadata.expect("metadata")["count"], json!(1));
+}
+
+#[tokio::test]
+async fn an_event_whose_time_has_passed_is_not_enabled() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
+    let input = json!({
+        "id": "once", "agent": "general", "schedule": "at 2020-01-01T00:00:00Z", "prompt": "A"
+    });
+    CronAddTool.execute(input, &ctx).await.expect("add");
+    let id = json!({"id": "once"});
+    CronDisableTool
+        .execute(id.clone(), &ctx)
+        .await
+        .expect("disable");
+
+    let refused = CronEnableTool.execute(id, &ctx).await;
+
+    let error = refused.expect_err("its time has passed").to_string();
+    assert!(error.contains("has passed"), "{error}");
+    assert!(!storage.app_job("once").expect("read").expect("it").enabled);
 }

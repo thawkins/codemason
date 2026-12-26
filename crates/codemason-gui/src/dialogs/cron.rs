@@ -46,9 +46,9 @@
 //! filled. Creating it is [`App::cron_add`], which applies those same rules
 //! again, so a dialog bug cannot store a run the commands would refuse.
 //!
-//! Everything the dialog changes is a `cron_events` row, so the entries and
+//! Everything the dialog changes is a stored job of the app, so the entries and
 //! their state - enabled, next due, last fired - are already persistent: they
-//! are the columns the scheduler keeps current, and nothing about them lives in
+//! are the columns the job engine keeps current, and nothing about them lives in
 //! this dialog.
 //!
 //! Times are the reader's own. A stored instant is UTC and stays UTC, but the
@@ -79,14 +79,18 @@
 //! Dependencies: `egui`, `codemason-app-core` (the backend and the rules) and
 //! this crate's Material components and palette.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
+use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_schedule::parse_research_cron_prompt;
+use codemason_app_core::app::scheduled::same_folder;
 use codemason_app_core::cron_panel::{
     DurationUnit, MAX_ID_LEN, ScheduleDraft, ScheduleKind, card_zone, due_summary,
     last_run_summary, prompt_summary, schedule_summary, valid_cron_id,
 };
-use codemason_storage::CronEventRow;
+use codemason_types::AppJob;
 use egui::{Align, Id, Response, RichText};
 
 use crate::dialogs::material_modal_closable;
@@ -383,12 +387,12 @@ impl Form {
     ///
     /// `taken` is the names already scheduled, so a duplicate is the error
     /// state rather than a failed insert.
-    fn draft(&self, taken: &[CronEventRow]) -> Option<CronRequest> {
+    fn draft(&self, taken: &[Card]) -> Option<CronRequest> {
         let id = self.name.trim();
         let agent = self.agent.trim();
         let prompt = self.prompt.trim();
         if !valid_cron_id(id)
-            || taken.iter().any(|row| row.id == id)
+            || taken.iter().any(|card| card.row.id == id)
             || agent.is_empty()
             || prompt.is_empty()
             || self.schedule.problem(chrono::Utc::now()).is_some()
@@ -405,11 +409,22 @@ impl Form {
     }
 }
 
+/// One stored run, as a card shows it.
+#[derive(Debug, Clone)]
+struct Card {
+    /// The run.
+    row: AppJob,
+    /// The research item it updates, if it is a research schedule.
+    research_item: Option<String>,
+    /// Whether it belongs to the open project, so that its report can be opened.
+    is_of_open_project: bool,
+}
+
 /// What the dialog holds while it is open.
 #[derive(Debug, Clone)]
 struct State {
     /// The stored runs as last read.
-    rows: Vec<CronEventRow>,
+    rows: Vec<Card>,
     /// Why the runs could not be read, when the last read failed.
     problem: Option<String>,
     /// What the last request did, when it succeeded.
@@ -431,7 +446,7 @@ struct State {
 impl State {
     /// The state for `rows` and the agent roster, with the list view up and a
     /// blank form.
-    fn new(rows: Vec<CronEventRow>, agents: Vec<String>) -> Self {
+    fn new(rows: Vec<Card>, agents: Vec<String>) -> Self {
         Self {
             rows,
             problem: None,
@@ -445,18 +460,30 @@ impl State {
     }
 
     /// The rows, or an empty list with the reason it could not be read.
-    fn read(app: &App) -> (Vec<CronEventRow>, Option<String>) {
-        match app.cron_events() {
+    fn read(app: &App) -> (Vec<Card>, Option<String>) {
+        match Self::cards(app) {
             Ok(rows) => (rows, None),
             Err(problem) => (Vec::new(), Some(problem)),
         }
+    }
+
+    /// A card for every stored run.
+    fn cards(app: &App) -> Result<Vec<Card>, String> {
+        let card = |row: AppJob| Card {
+            research_item: parse_research_cron_prompt(&row.prompt)
+                .map(|(name, _)| name)
+                .filter(|_| row.agent == RESEARCH_AGENT),
+            is_of_open_project: same_folder(Path::new(&row.directory), &app.cwd_path),
+            row,
+        };
+        Ok(app.cron_events()?.into_iter().map(card).collect())
     }
 
     /// Re-read the stored runs once the card clock has come round, so a card
     /// says what the table says rather than what it said when the dialog opened.
     ///
     /// The dialog is the only reader of this table that stays open across a
-    /// fire: the scheduler moves `next_due` and `last_fired` behind it, and a
+    /// fire: the engine moves `next_due` and `last_fired` behind it, and a
     /// run it starts appears as a session. Without this the card keeps showing
     /// the instant it was opened at, so a schedule that is firing on time reads
     /// as "overdue" for ever, which is what it looked like when nothing but a
@@ -474,7 +501,7 @@ impl State {
             return;
         }
         self.read_at = Instant::now();
-        match app.cron_events() {
+        match Self::cards(app) {
             Ok(rows) => self.rows = rows,
             Err(problem) => {
                 tracing::warn!(problem, "Cron dialog could not re-read the scheduled runs");
@@ -703,8 +730,8 @@ fn list_ui(
             .id_salt("codemason_cron_cards")
             .max_height(height)
             .show(ui, |ui| {
-                for row in &state.rows {
-                    card_ui(ui, palette, row, request, &mut pending);
+                for card in &state.rows {
+                    card_ui(ui, palette, card, request, &mut pending);
                     ui.add_space(space::MD);
                 }
             });
@@ -733,11 +760,12 @@ fn list_ui(
 fn card_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
-    row: &CronEventRow,
+    card: &Card,
     request: &mut Option<CronRequest>,
     pending: &mut Option<View>,
 ) {
     let m3 = &palette.m3;
+    let row = &card.row;
     card_frame(CardKind::Outlined, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -755,7 +783,7 @@ fn card_ui(
                 };
                 badge(ui, palette, tone, label);
                 // A research schedule re-runs `/research update`, not an agent.
-                if row.agent_type == codemason_agent::scheduled::handler::RESEARCH_AGENT {
+                if row.agent == RESEARCH_AGENT {
                     badge(ui, palette, BadgeTone::Secondary, RESEARCH_BADGE);
                 }
             });
@@ -765,15 +793,11 @@ fn card_ui(
         // at the run's next due time so a schedule across a daylight-saving
         // change reads at the wall clock it will fire at. The stored columns
         // stay UTC; only the words change.
-        let zone = card_zone(row, now);
+        let zone = card_zone(row);
         ui.label(
-            RichText::new(format!(
-                "{} - {}",
-                schedule_summary(row, zone),
-                row.agent_type
-            ))
-            .size(text_size::SMALL)
-            .color(rgb(m3.on_surface_variant)),
+            RichText::new(format!("{} - {}", schedule_summary(row, zone), row.agent))
+                .size(text_size::SMALL)
+                .color(rgb(m3.on_surface_variant)),
         );
         ui.label(
             RichText::new(due_summary(row, now, zone))
@@ -787,11 +811,7 @@ fn card_ui(
         );
         // A research schedule's prompt is the `/research update` it replays;
         // the item it updates says more, and its report is one click away.
-        let research_item =
-            codemason_app_core::app::research_schedule::parse_research_cron_prompt(&row.prompt)
-                .map(|(name, _)| name)
-                .filter(|_| row.agent_type == codemason_agent::scheduled::handler::RESEARCH_AGENT);
-        let preview = match &research_item {
+        let preview = match &card.research_item {
             Some(name) => format!("Updates research/{name}"),
             None => prompt_summary(&row.prompt),
         };
@@ -840,7 +860,8 @@ fn card_ui(
             if button(ui, palette, ButtonKind::Tonal, None, RUN_NOW).clicked() {
                 *pending = Some(View::ConfirmRun(row.id.clone()));
             }
-            if let Some(name) = &research_item
+            if let Some(name) = &card.research_item
+                && card.is_of_open_project
                 && button(ui, palette, ButtonKind::Text, None, OPEN_REPORT).clicked()
             {
                 *request = Some(CronRequest::OpenReport(name.clone()));
@@ -865,7 +886,7 @@ fn create_ui(
     let taken = state.rows.clone();
     let agents = state.agents.clone();
     let mut form = state.form.clone();
-    let duplicate = taken.iter().any(|row| row.id == form.name.trim());
+    let duplicate = taken.iter().any(|card| card.row.id == form.name.trim());
     let bad_name = !form.name.trim().is_empty() && (!valid_cron_id(&form.name) || duplicate);
     let name = outlined_text_field(
         ui,

@@ -149,17 +149,6 @@ async fn test_startup_services_install_the_spec_manager() {
     assert_eq!(on_processor.root(), root.as_path());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
-async fn test_startup_services_start_the_cron_scheduler() {
-    let _env = scratch_env("cron");
-    let mut app = offline_app();
-
-    app.start_background_services();
-
-    assert!(app.cron_scheduler.is_some(), "the cron scheduler runs");
-}
-
 /// The runs of the job [`set_automation`] configures.
 fn runs(app: &App) -> Vec<codemason_types::ScheduledRun> {
     let runs = app

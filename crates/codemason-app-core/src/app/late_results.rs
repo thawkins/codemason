@@ -245,7 +245,7 @@ impl App {
 
     /// Report the error that ended a turn of a session that is not open.
     ///
-    /// A session a person can open (a cron run's or app job's too) shows it
+    /// A session a person can open (that of an app job too) shows it
     /// later. Nobody opens the session of a scheduled run or a skill, so its
     /// error is only logged. The failure of a sub-agent, teammate or workflow is reported by
     /// what started it.

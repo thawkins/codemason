@@ -131,6 +131,8 @@ mod test_agent_switching;
 mod test_app_core_input;
 #[path = "test_app_core_moved.rs"]
 mod test_app_core_moved;
+#[path = "test_app_jobs.rs"]
+mod test_app_jobs;
 #[path = "test_app_send_sync.rs"]
 mod test_app_send_sync;
 #[path = "test_audit_followup_input.rs"]
@@ -235,8 +237,6 @@ mod test_context_panel_t015;
 mod test_cron_add_positional;
 #[path = "test_cron_panel.rs"]
 mod test_cron_panel;
-#[path = "test_cron_scheduler_run.rs"]
-mod test_cron_scheduler_run;
 #[path = "test_db_command.rs"]
 mod test_db_command;
 #[path = "test_diff_view.rs"]

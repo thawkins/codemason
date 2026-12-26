@@ -4448,8 +4448,6 @@ pub struct App {
     /// Fallback one-shot reindex thread, when the code-index watcher could
     /// not start; detached on quit.
     pub(crate) code_index_fallback_thread: Option<std::thread::JoinHandle<()>>,
-    /// The cron scheduler started at launch; stopped on quit.
-    pub cron_scheduler: Option<super::cron::CronSchedulerHandle>,
     /// The receiving end of the processor's MCP notification queue, taken at
     /// startup and drained on the housekeeping tick (piegap FR-003).
     pub mcp_notification_rx:

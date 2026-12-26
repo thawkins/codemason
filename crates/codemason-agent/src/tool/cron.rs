@@ -13,8 +13,9 @@
 //! - `cron_disable` - disable an event
 //!
 //! All tools read/write through [`codemason_storage::Storage`] via the
-//! [`ToolContext::storage`] handle, mirroring the storage methods used by the
-//! `/cron` slash-command handler in the TUI.
+//! [`ToolContext::storage`] handle, by the rules of [`crate::scheduled`] that
+//! `/cron` and the Cron dialog follow too. A new event belongs to the folder of
+//! the session that adds it. Config jobs are neither listed nor changed.
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -22,7 +23,10 @@ use codemason_types::tool_args::no_parameters_schema;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+use super::param_schema::validate_tool_input;
 use super::{Tool, ToolContext, ToolOutput};
+use crate::scheduled::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
+use crate::storage::Storage;
 
 /// What a scheduled run's runs do with the session they share, in words.
 ///
@@ -106,29 +110,16 @@ impl Tool for CronAddTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
-        let id = input["id"]
-            .as_str()
-            .context("Missing required 'id' parameter")?
-            .trim()
-            .to_string();
-        if !codemason_types::valid_cron_id(&id) {
-            anyhow::bail!(
-                "`{id}` is not a usable name: use letters, digits, - _ or . (at most {} characters)",
-                codemason_types::CRON_ID_MAX_LEN
-            );
-        }
-        let agent = input["agent"]
-            .as_str()
-            .context("Missing required 'agent' parameter")?
-            .to_string();
-        let schedule_expr = input["schedule"]
-            .as_str()
-            .context("Missing required 'schedule' parameter")?
-            .to_string();
-        let prompt = input["prompt"]
-            .as_str()
-            .context("Missing required 'prompt' parameter")?
-            .to_string();
+        // A field such as `webhook` or `notify` must not be dropped silently.
+        validate_tool_input(&self.parameters_schema(), &input)?;
+        let text = |name: &str| {
+            let value = input[name].as_str().map(ToString::to_string);
+            value.with_context(|| format!("Missing required '{name}' parameter"))
+        };
+        let id = text("id")?;
+        let agent = text("agent")?;
+        let schedule = text("schedule")?;
+        let prompt = text("prompt")?;
         // Omitted means the session restarts each run, which is the behaviour
         // every event had before the option existed.
         let reset_session = input["reset_session"].as_bool().unwrap_or(true);
@@ -138,51 +129,47 @@ impl Tool for CronAddTool {
             .as_ref()
             .context("cron_add requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
-        let now = Utc::now();
+        let folder = ctx.working_dir.clone();
 
-        let parsed = codemason_types::parse_schedule(&schedule_expr, now)
-            .map_err(|e| anyhow::anyhow!("Failed to parse schedule '{schedule_expr}': {e}"))?;
+        let job = tokio::task::spawn_blocking(move || {
+            let new = NewAppJob {
+                id: &id,
+                agent: &agent,
+                schedule: &schedule,
+                prompt: &prompt,
+                folder: &folder,
+                reset_session,
+            };
+            add_app_job(&storage, &new, Utc::now())
+        })
+        .await
+        .context("cron_add storage task join error")??;
 
-        let event = codemason_types::CronEvent::new(
-            id,
-            agent,
-            prompt,
-            parsed.schedule,
-            schedule_expr,
-            parsed.next_due,
-        );
-        let mut event = event;
-        event.reset_session = reset_session;
-
-        let id_clone = event.id.clone();
-        let agent_clone = event.agent_type.clone();
-        let schedule_raw = event.schedule_raw.clone();
-        let next_due = event.next_due.to_rfc3339();
+        let next_due = job.next_due.to_rfc3339();
         // FR-008: no byte-offset slicing; `truncate_bytes` steps back to a char
         // boundary so a multi-byte codepoint in the prompt cannot panic, and
         // leaves the prompt unchanged when it already fits (no stray ellipsis).
-        let prompt_preview = codemason_types::strutil::truncate_bytes(&event.prompt, 80);
-
-        tokio::task::spawn_blocking(move || storage.insert_cron_event(&event))
-            .await
-            .context("cron_add storage task join error")??;
+        let prompt_preview = codemason_types::strutil::truncate_bytes(&job.prompt, 80);
 
         let content = format!(
             "[ok] Scheduled event created.\n\n\
              | Field | Value |\n|---|---|\n\
-             | ID | `{id_clone}` |\n\
-             | Agent | `{agent_clone}` |\n\
-             | Schedule | `{schedule_raw}` |\n\
+             | ID | `{}` |\n\
+             | Agent | `{}` |\n\
+             | Schedule | `{}` |\n\
              | Session | {} |\n\
              | Next due | {next_due} |\n\
              | Prompt | \"{prompt_preview}\" |",
+            job.id,
+            job.agent,
+            job.schedule,
             session_behaviour(reset_session),
         );
 
         let metadata = json!({
-            "id": id_clone,
-            "agent": agent_clone,
-            "schedule": schedule_raw,
+            "id": job.id,
+            "agent": job.agent,
+            "schedule": job.schedule,
             "reset_session": reset_session,
             "next_due": next_due,
         });
@@ -241,7 +228,7 @@ impl Tool for CronRemoveTool {
             .context("cron_remove requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
-        let removed = tokio::task::spawn_blocking(move || storage.delete_cron_event(&id))
+        let removed = tokio::task::spawn_blocking(move || storage.delete_app_job(&id))
             .await
             .context("cron_remove storage task join error")??;
 
@@ -298,7 +285,7 @@ impl Tool for CronListTool {
             .context("cron_list requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
-        let rows = tokio::task::spawn_blocking(move || storage.list_cron_events())
+        let rows = tokio::task::spawn_blocking(move || storage.list_app_jobs())
             .await
             .context("cron_list storage task join error")??;
 
@@ -323,11 +310,11 @@ impl Tool for CronListTool {
             lines.push(format!(
                 "| `{}` | `{}` | `{}` | {} | {} | {} | \"{}\" |",
                 row.id,
-                row.agent_type,
-                row.schedule_raw,
+                row.agent,
+                row.schedule,
                 enabled_str,
                 session_behaviour(row.reset_session),
-                row.next_due,
+                row.next_due.to_rfc3339(),
                 prompt_preview,
             ));
         }
@@ -340,6 +327,18 @@ impl Tool for CronListTool {
 }
 
 // -- cron_enable / cron_disable -------------------------------------------
+
+/// Switches event `id` on or off. Returns `false` when there is none.
+async fn switch(storage: Arc<Storage>, id: String, enabled: bool) -> Result<bool> {
+    let switched = tokio::task::spawn_blocking(move || {
+        set_app_job_enabled(&storage, &id, enabled, Utc::now())
+    });
+    match switched.await.context("cron storage task join error")? {
+        Ok(_) => Ok(true),
+        Err(AppJobError::Unknown(_)) => Ok(false),
+        Err(refused) => Err(refused.into()),
+    }
+}
 
 /// Enable a scheduled cron event.
 pub struct CronEnableTool;
@@ -386,10 +385,7 @@ impl Tool for CronEnableTool {
             .context("cron_enable requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
-        let updated =
-            tokio::task::spawn_blocking(move || storage.set_cron_event_enabled(&id, true))
-                .await
-                .context("cron_enable storage task join error")??;
+        let updated = switch(storage, id, true).await?;
 
         if updated {
             Ok(ToolOutput {
@@ -456,10 +452,7 @@ impl Tool for CronDisableTool {
             .context("cron_disable requires storage (SQLite) but none is available")?;
         let storage = Arc::clone(storage);
 
-        let updated =
-            tokio::task::spawn_blocking(move || storage.set_cron_event_enabled(&id, false))
-                .await
-                .context("cron_disable storage task join error")??;
+        let updated = switch(storage, id, false).await?;
 
         if updated {
             Ok(ToolOutput {

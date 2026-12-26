@@ -1663,10 +1663,10 @@ fn test_research_list_schedule_form_creates_a_schedule() {
         .state()
         .app()
         .storage
-        .get_cron_event("research-topic-a")
+        .app_job("research-topic-a")
         .expect("read")
         .expect("the form stored a schedule");
-    assert_eq!(row.schedule_raw, "every 7d");
+    assert_eq!(row.schedule, "every 7d");
     assert_eq!(row.prompt, "/research update topic-a --notify-always");
     open_list(&mut harness);
     harness
@@ -1711,8 +1711,8 @@ fn test_research_schedule_form_warns_about_unsearched_days() {
     harness.get_by_label(CONFIRM_LABEL).click();
     harness.run();
     let row = &harness.state().app().storage;
-    let row = row.get_cron_event("research-topic-a").expect("read");
-    assert_eq!(row.expect("stored").schedule_raw, "every 30d");
+    let row = row.app_job("research-topic-a").expect("read");
+    assert_eq!(row.expect("stored").schedule, "every 30d");
 }
 
 /// Gap G3: a scheduled update's change alert is a snackbar whose View changes
@@ -2293,10 +2293,10 @@ fn test_research_list_schedule_form_takes_a_custom_expression() {
         .state()
         .app()
         .storage
-        .get_cron_event("research-topic-a")
+        .app_job("research-topic-a")
         .expect("read")
         .expect("the form stored a schedule");
-    assert_eq!(row.schedule_raw, "every 12h");
+    assert_eq!(row.schedule, "every 12h");
 }
 
 /// Gap G6: the collection editor's pinned sources are an editable list: a
@@ -2777,8 +2777,8 @@ fn test_research_card_schedule_opens_the_schedule_form() {
     harness.get_by_label(CONFIRM_LABEL).click();
     harness.run();
     let storage = &harness.state().app().storage;
-    let row = storage.get_cron_event("research-topic-a").expect("read");
-    assert_eq!(row.expect("a schedule").schedule_raw, "every 7d");
+    let row = storage.app_job("research-topic-a").expect("read");
+    assert_eq!(row.expect("a schedule").schedule, "every 7d");
 }
 
 /// Press `button` and check that it starts the file manager on `folder`. What

@@ -30,7 +30,6 @@ mod bench;
 pub mod cleanup;
 mod command_turn;
 mod compress;
-pub mod cron;
 mod event_handler;
 mod init;
 mod input_handler;
@@ -68,6 +67,7 @@ mod review;
 pub use self::project_services::ProjectServices;
 pub use self::review::ReviewSettings;
 mod sandboxes;
+pub mod scheduled;
 pub use self::sandboxes::{
     SANDBOX_DELETE_WARNING, SANDBOX_OTHER_PROCESSES, SandboxAction, SandboxJobs, SandboxLoad,
     SandboxPanel, SandboxPanelRow,

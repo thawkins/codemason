@@ -140,7 +140,7 @@ impl Shell {
     ///
     /// Each request is app-core's own backend (`App::cron_add`,
     /// `App::cron_set_enabled`, `App::cron_run_now`, `App::cron_delete`), so a
-    /// click in the dialog changes the same `cron_events` rows `/cron add`,
+    /// click in the dialog changes the same stored runs `/cron add`,
     /// `/cron remove`, `/cron enable` and `/cron disable` change, and the
     /// entries and their state are the persisted ones rather than a copy the
     /// window keeps. The dialog is then re-read

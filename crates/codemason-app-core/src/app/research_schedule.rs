@@ -1,17 +1,17 @@
 //! Scheduled research updates with change alerts (`/research schedule`).
 //!
-//! A research schedule is an ordinary cron event (the `cron_events` table, the
-//! scheduler in [`crate::app::cron`], the Cron dialog), so the schedule
-//! grammar, pausing, Run now and logging all come from the cron system. What
-//! marks it as research is the reserved agent name [`RESEARCH_AGENT`]:
-//! the event's prompt is the command it runs, `/research update <name>`,
-//! optionally followed by [`NOTIFY_ALWAYS_FLAG`]. Using the existing columns
-//! means no database migration.
+//! A research schedule is an ordinary job of the app ([`crate::app::scheduled`],
+//! the Cron dialog), so the schedule grammar, pausing, Run now and the history
+//! all come from there. What marks it as research is the reserved agent name
+//! [`RESEARCH_AGENT`]: the job's prompt is the command it runs,
+//! `/research update <name>`, optionally followed by [`NOTIFY_ALWAYS_FLAG`].
+//! Job ids are unique over all projects, so of two projects with an item of one
+//! name only one can schedule it.
 //!
-//! When such an event comes due, the scheduler does not spawn an agent. It
-//! runs [`run_scheduled_update`], which replays the item's recorded invocation
-//! the way `/research update` and `PUT /research/{name}` do, then tells what
-//! changed ([`BeforeRun`]):
+//! When such a job comes due, the engine does not start an agent. Its handler,
+//! [`crate::app::research_job`], runs [`run_scheduled_update`], which replays the
+//! item's recorded invocation the way `/research update` and
+//! `PUT /research/{name}` do, then tells what changed ([`BeforeRun`]):
 //!
 //! - **Report**: the report before and after, with the diff deck's parser
 //!   ([`codemason_research::parse_report`] and
@@ -49,6 +49,7 @@ use codemason_research::{
 use serde::{Deserialize, Serialize};
 
 use super::research_menu::{read_frontmatter_block, report_path};
+use super::scheduled::same_folder;
 
 /// Prompt suffix asking for an alert even when no finding changed.
 pub const NOTIFY_ALWAYS_FLAG: &str = "--notify-always";
@@ -57,7 +58,7 @@ pub const NOTIFY_ALWAYS_FLAG: &str = "--notify-always";
 /// [`ResearchAlert`] as JSON.
 pub const RESEARCH_ALERT_PREFIX: &str = "\u{1}research-alert:";
 
-/// The cron event id a research item's schedule uses.
+/// The job id a research item's schedule uses.
 ///
 /// # Arguments
 /// * `name` - the research item name.
@@ -300,10 +301,9 @@ impl ResearchAlert {
     /// can be opened there.
     #[must_use]
     pub fn is_of(&self, open: &Path) -> bool {
-        let spelled = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
         self.directory
             .as_deref()
-            .is_none_or(|folder| folder == open || spelled(folder) == spelled(open))
+            .is_none_or(|folder| same_folder(folder, open))
     }
 
     /// Encode the alert as an `AgentNotice` message.
@@ -706,7 +706,7 @@ async fn newest_report(root: &Path, name: &ResearchName) -> Result<String, Strin
 impl crate::app::App {
     /// Schedule `name` to be re-run, as `/research schedule` does.
     ///
-    /// The schedule is a cron event named [`research_cron_id`] owned by
+    /// The schedule is a job named [`research_cron_id`] owned by
     /// [`RESEARCH_AGENT`]; an existing schedule of the item is replaced.
     ///
     /// # Arguments
@@ -719,7 +719,8 @@ impl crate::app::App {
     ///
     /// # Errors
     /// A message when the item does not exist, has no recorded command to
-    /// replay, or the schedule is not valid.
+    /// replay, or the schedule is not valid, and when another project has
+    /// scheduled an item of this name.
     pub fn research_schedule(
         &mut self,
         name: &str,
@@ -736,7 +737,7 @@ impl crate::app::App {
         let schedule = schedule_for(cadence);
         schedule_preview(&schedule).map_err(|e| format!("`{schedule}` is not a schedule: {e}"))?;
         let id = research_cron_id(name);
-        if matches!(self.storage.get_cron_event(&id), Ok(Some(_))) {
+        if self.has_own_schedule(name)? {
             self.cron_delete(&id)?;
         }
         let line = self.cron_add(
@@ -769,31 +770,51 @@ impl crate::app::App {
     /// Remove `name`'s schedule, as `/research unschedule` does.
     ///
     /// # Errors
-    /// A message when the item has no schedule or the delete fails.
+    /// A message when the item has no schedule, the schedule is that of another
+    /// project, or the delete fails.
     pub fn research_unschedule(&mut self, name: &str) -> Result<String, String> {
+        self.has_own_schedule(name)?;
         let line = self.cron_delete(&research_cron_id(name))?;
         self.status = format!("research: unscheduled '{name}'");
         Ok(line)
     }
 
-    /// Every research schedule, by item name, for the List dialog's
-    /// **Next update** column.
+    /// Whether the open project has scheduled its item `name`.
+    ///
+    /// # Errors
+    /// A message naming the folder of the other project when that one has an
+    /// item of this name scheduled, or the message of the database.
+    fn has_own_schedule(&self, name: &str) -> Result<bool, String> {
+        let job = self.storage.app_job(&research_cron_id(name));
+        match job.map_err(|e| format!("failed to read the scheduled runs: {e}"))? {
+            Some(job) if same_folder(Path::new(&job.directory), &self.cwd_path) => Ok(true),
+            Some(job) => Err(format!(
+                "research/{name} is already scheduled by {}",
+                job.directory
+            )),
+            None => Ok(false),
+        }
+    }
+
+    /// Every research schedule of the open project, by item name, for the List
+    /// dialog's **Next update** column.
     ///
     /// # Returns
-    /// `(name, due summary)` for each research cron event, the summary as the
+    /// `(name, due summary)` for each research schedule, the summary as the
     /// Cron dialog words it (`next 2026-01-02 10:00 +01:00 (in 5h)`).
     #[must_use]
     pub fn research_schedules(&self) -> Vec<(String, String)> {
         let now = chrono::Utc::now();
         let zone = *chrono::Local::now().offset();
         self.storage
-            .list_cron_events()
+            .list_app_jobs()
             .unwrap_or_default()
             .into_iter()
-            .filter(|row| row.agent_type == RESEARCH_AGENT)
-            .filter_map(|row| {
-                let (name, _) = parse_research_cron_prompt(&row.prompt)?;
-                Some((name, crate::cron_panel::due_summary(&row, now, zone)))
+            .filter(|job| job.agent == RESEARCH_AGENT)
+            .filter(|job| same_folder(Path::new(&job.directory), &self.cwd_path))
+            .filter_map(|job| {
+                let (name, _) = parse_research_cron_prompt(&job.prompt)?;
+                Some((name, crate::cron_panel::due_summary(&job, now, zone)))
             })
             .collect()
     }

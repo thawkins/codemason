@@ -139,12 +139,12 @@ fn test_research_schedule_creates_a_research_cron_event() {
     assert!(line.contains("research-ai-tools"), "{line}");
     let row = app
         .storage
-        .get_cron_event("research-ai-tools")
+        .app_job("research-ai-tools")
         .expect("read")
         .expect("stored");
-    assert_eq!(row.agent_type, RESEARCH_AGENT);
+    assert_eq!(row.agent, RESEARCH_AGENT);
     assert_eq!(row.prompt, "/research update ai-tools");
-    assert_eq!(row.schedule_raw, "every 7d");
+    assert_eq!(row.schedule, "every 7d");
     let schedules = app.research_schedules();
     assert_eq!(schedules.len(), 1);
     assert_eq!(schedules[0].0, "ai-tools");
@@ -160,10 +160,10 @@ fn test_research_schedule_replaces_an_existing_schedule() {
         .expect("second");
     let row = app
         .storage
-        .get_cron_event("research-ai-tools")
+        .app_job("research-ai-tools")
         .expect("read")
         .expect("stored");
-    assert_eq!(row.schedule_raw, "every 30d");
+    assert_eq!(row.schedule, "every 30d");
     assert!(row.prompt.ends_with(NOTIFY_ALWAYS_FLAG));
 }
 
@@ -193,10 +193,10 @@ fn test_research_schedule_bad_replacement_keeps_the_old_schedule() {
         .expect_err("bad schedule");
     let row = app
         .storage
-        .get_cron_event("research-ai-tools")
+        .app_job("research-ai-tools")
         .expect("read")
         .expect("still stored");
-    assert_eq!(row.schedule_raw, "every 7d");
+    assert_eq!(row.schedule, "every 7d");
 }
 
 /// PR 263 review: Run now of a research schedule is refused while the item
@@ -228,6 +228,76 @@ fn test_research_unschedule_removes_the_event() {
     app.research_unschedule("ai-tools").expect("removed");
     assert_eq!(app.research_schedules(), Vec::<(String, String)>::new());
     assert!(app.research_unschedule("ai-tools").is_err());
+}
+
+/// An App in project B, whose item `tides` project A of the same database has
+/// scheduled, that schedule, and the two folders.
+fn app_beside_a_schedule() -> (
+    codemason_app_core::app::App,
+    codemason_types::AppJob,
+    [tempfile::TempDir; 2],
+) {
+    let (mut app, a) = app_with_item("tides");
+    app.research_schedule("tides", "weekly", false)
+        .expect("scheduled by A");
+    let theirs = app.storage.app_job("research-tides").expect("read");
+    let b = crate::test_temp_dir().expect("temp dir");
+    std::fs::create_dir_all(b.path().join("research/tides")).expect("item dir");
+    app.cwd_path = b.path().to_path_buf();
+    (app, theirs.expect("stored"), [a, b])
+}
+
+/// What B is told, naming the folder of A.
+fn scheduled_by(job: &codemason_types::AppJob) -> Result<String, String> {
+    Err(format!(
+        "research/tides is already scheduled by {}",
+        job.directory
+    ))
+}
+
+#[test]
+fn a_schedule_of_another_project_is_not_replaced() {
+    let (mut app, theirs, [a, _b]) = app_beside_a_schedule();
+    let folder = dunce::canonicalize(a.path()).expect("canonical");
+    assert_eq!(theirs.directory, folder.display().to_string());
+
+    let refused = app.research_schedule("tides", "daily", true);
+
+    assert_eq!(refused, scheduled_by(&theirs));
+    let jobs = app.storage.list_app_jobs().expect("read");
+    assert_eq!(jobs, [theirs]);
+}
+
+#[test]
+fn a_schedule_of_another_project_is_not_removed() {
+    let (mut app, theirs, [a, _b]) = app_beside_a_schedule();
+
+    let refused = app.research_unschedule("tides");
+
+    assert_eq!(refused, scheduled_by(&theirs));
+    let jobs = app.storage.list_app_jobs().expect("read");
+    assert_eq!(jobs, [theirs]);
+
+    // A itself may, also when its folder is spelled another way.
+    app.cwd_path = a.path().join("research").join("..");
+    app.research_unschedule("tides").expect("removed by A");
+    assert_eq!(app.storage.list_app_jobs().expect("read"), []);
+}
+
+#[test]
+fn only_schedules_of_the_open_project_are_listed() {
+    let (mut app, _theirs, [a, b]) = app_beside_a_schedule();
+    std::fs::create_dir_all(b.path().join("research/winds")).expect("item dir");
+    app.research_schedule("winds", "daily", false)
+        .expect("scheduled by B");
+    let listed = |app: &codemason_app_core::app::App| -> Vec<String> {
+        let schedules = app.research_schedules();
+        schedules.into_iter().map(|(name, _)| name).collect()
+    };
+
+    assert_eq!(listed(&app), ["winds"]);
+    app.cwd_path = a.path().to_path_buf();
+    assert_eq!(listed(&app), ["tides"]);
 }
 
 /// Gap G3: the Custom schedule preview accepts what the scheduler parses and
@@ -612,9 +682,6 @@ async fn test_schedule_command_warns_and_still_schedules() {
         text.contains("**Warning:** `--age 7d` is shorter"),
         "{text}"
     );
-    let row = app.storage.get_cron_event("research-ai-tools");
-    assert_eq!(
-        row.expect("read").expect("stored").schedule_raw,
-        "every 30d"
-    );
+    let row = app.storage.app_job("research-ai-tools");
+    assert_eq!(row.expect("read").expect("stored").schedule, "every 30d");
 }

@@ -473,7 +473,8 @@ impl JobEngine {
     ///
     /// # Errors
     ///
-    /// See [`StartError`]; never [`StartError::Disabled`].
+    /// See [`StartError`]; never [`StartError::Disabled`]. A job whose folder
+    /// does not have its agent is refused; no run is recorded.
     pub async fn run_app_job(self: &Arc<Self>, id: &str) -> Result<ScheduledRun, StartError> {
         let job_id = id.to_string();
         let job = self
@@ -488,6 +489,18 @@ impl JobEngine {
             )));
         }
         let Some(handler) = handler else {
+            let (processor, agent) = (Arc::clone(&self.processor), job.agent.clone());
+            let folder = PathBuf::from(&job.directory);
+            let known =
+                tokio::task::spawn_blocking(move || run::has_agent(&processor, &agent, &folder))
+                    .await
+                    .context("could not look for the agent")?;
+            if !known {
+                return Err(StartError::Refused(format!(
+                    "No agent named `{}` is available in this project.",
+                    job.agent
+                )));
+            }
             let backend = app_run::project_backend(&self.processor, &job).await?;
             let started = StartedRun::of_app_job(self.config(), &job, backend, RunTrigger::Manual);
             let started = self.record_start(started).await?;

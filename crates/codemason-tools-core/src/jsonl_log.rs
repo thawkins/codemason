@@ -1,10 +1,8 @@
 //! Shared JSONL log helpers (T-305).
 //!
-//! Both the edit log ([`crate::edit_log`]) and the cron execution log
-//! ([`crate::cron_log`]) append one JSON object per line to a timestamped
-//! `*.jsonl` file and pick the most-recently-modified file so a session's
-//! records stay in one file. Those two routines had drifted into byte-identical
-//! copies; they now delegate here.
+//! The edit log ([`crate::edit_log`]) appends one JSON object per line to a
+//! timestamped `*.jsonl` file and picks the most-recently-modified file so a
+//! session's records stay in one file.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
