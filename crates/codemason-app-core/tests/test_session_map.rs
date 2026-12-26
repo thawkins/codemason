@@ -851,6 +851,40 @@ async fn a_session_without_a_project_is_under_no_project() {
 }
 
 #[tokio::test]
+async fn a_project_the_sidebar_would_hide_is_there_with_a_session() {
+    // The sidebar hides a folder that only holds another project, and one
+    // that is gone from disk. Both do so only without a session.
+    let (temp, mut app) = app_with(&[]);
+    let parent = temp.path().join("parent");
+    std::fs::create_dir_all(parent.join("inner")).expect("folders");
+    let folder = |path: &Path| path.display().to_string();
+    app.storage
+        .ensure_project(&folder(&parent.join("inner")))
+        .expect("inner project");
+    let hidden = app
+        .storage
+        .ensure_project(&folder(&parent))
+        .expect("parent project");
+    fresh(&mut app, ALL);
+    assert!(app.sidebar.hidden.contains(&hidden.id), "without a session");
+
+    app.storage
+        .create_session("asks", &folder(&parent))
+        .expect("session");
+    app.storage
+        .create_session("works", &folder(&temp.path().join("gone")))
+        .expect("session");
+    edit(&mut app, "asks", |view| {
+        view.questions.push(question("asks"))
+    });
+    edit(&mut app, "works", |view| view.is_processing = true);
+    let map = fresh(&mut app, ALL);
+    assert_eq!(shown(&map), ["asks", "works"]);
+    assert_eq!(map.waiting, [asks("asks")]);
+    assert_eq!((map.counts.needs_you, map.counts.working), (1, 1));
+}
+
+#[tokio::test]
 async fn a_watched_idle_session_waits_for_autofix() {
     let (_temp, mut app) = app_with(&["idle", "unread"]);
     for (number, id) in [(1, "idle"), (2, "unread")] {
@@ -899,6 +933,61 @@ async fn a_paused_watch_is_not_waiting_for_autofix() {
         session_id: "s".to_string(),
     };
     assert_eq!(map.waiting, [wait]);
+}
+
+#[tokio::test]
+async fn a_pause_in_one_session_leaves_the_other_waiting_for_autofix() {
+    // Either may be the one listed first.
+    for (watching, paused) in [("a", "b"), ("b", "a")] {
+        let (_temp, mut app) = app_with(&["a", "b", "unbound"]);
+        for id in ["a", "b"] {
+            let bound = bind(&app, id, 1, "feat/one");
+            watch(&app, &bound, "{}");
+        }
+        // It lists the request too, but Auto-fix is off in it.
+        bind(&app, "unbound", 1, "feat/one");
+        app.storage.set_autofix_paused(paused, true).expect("pause");
+        let map = fresh(&mut app, ALL);
+        let works = [watching, paused, "unbound"].map(|id| session(&map, id).work);
+        assert_eq!(
+            works,
+            [Work::WaitsForAutofix, Work::Idle, Work::Idle],
+            "{watching} watches, {paused} is paused"
+        );
+        assert_eq!(map.counts.waits_for_autofix, 1);
+        assert_eq!(request(&map, 1).status, RequestStatus::AutofixPaused);
+        let wait = Waiting::Request {
+            key: key(1),
+            session_id: paused.to_string(),
+        };
+        assert_eq!(map.waiting, [wait], "once, for {paused}");
+    }
+}
+
+#[tokio::test]
+async fn a_paused_request_waits_for_the_session_paused_on_it() {
+    // The other session lists request 1 as well, but is paused on request 2.
+    for (paused, other) in [("a", "b"), ("b", "a")] {
+        let (_temp, mut app) = app_with(&["a", "b"]);
+        bind(&app, other, 1, "feat/one");
+        for (id, number) in [(paused, 1), (other, 2)] {
+            let bound = bind(&app, id, number, &format!("feat/{number}"));
+            watch(&app, &bound, "{}");
+            app.storage.set_autofix_paused(id, true).expect("pause");
+        }
+        let map = fresh(&mut app, ALL);
+        assert_eq!(session(&map, other).requests.len(), 2);
+        let mut waits: Vec<(u64, &str)> = map
+            .waiting
+            .iter()
+            .map(|wait| match wait {
+                Waiting::Request { key, session_id } => (key.2, session_id.as_str()),
+                other => panic!("only requests wait: {other:?}"),
+            })
+            .collect();
+        waits.sort_unstable();
+        assert_eq!(waits, [(1, paused), (2, other)]);
+    }
 }
 
 #[tokio::test]

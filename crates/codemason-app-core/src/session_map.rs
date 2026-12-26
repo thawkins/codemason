@@ -444,7 +444,7 @@ pub fn snapshot(app: &mut App, filters: Filters) -> Snapshot {
             counts.waits_for_autofix += usize::from(groups.waits_for_autofix);
             counts.idle += usize::from(groups.idle);
             // A request that several sessions share waits once, for the
-            // session whose Auto-fix is paused if that is known.
+            // session whose Auto-fix is paused on it if that one is listed.
             for wait in waits {
                 let key = ClockKey::from(&wait);
                 match waiting.iter_mut().find(|w| ClockKey::from(&**w) == key) {
@@ -555,7 +555,7 @@ fn session_work(app: &App, id: &str) -> Work {
         Work::Working
     } else if view.is_some_and(|v| v.errored) {
         Work::Failed
-    } else if open_requests(app, id).any(|request| is_watched(app, &key_of(request))) {
+    } else if app.sidebar.watching_sessions.contains(id) {
         Work::WaitsForAutofix
     } else if view.is_some_and(|v| v.unread) || app.sidebar.unread.contains(id) {
         Work::Unread
@@ -776,10 +776,12 @@ fn waits_of(app: &App, session: &MapSession) -> Vec<Waiting> {
 }
 
 /// Puts `other` in place of `first`, two waits for one request, when only the
-/// session of `other` has its Auto-fix paused.
+/// session of `other` has its Auto-fix paused on that request.
 fn prefer_paused(app: &App, first: &mut Waiting, other: Waiting) {
     let paused = |wait: &Waiting| match wait {
-        Waiting::Request { session_id, .. } => app.sidebar.is_autofix_paused(session_id),
+        Waiting::Request { key, session_id } => {
+            app.sidebar.paused_sessions.get(session_id) == Some(key)
+        }
         Waiting::Session { .. } | Waiting::SpecRun { .. } | Waiting::LoopEnd { .. } => false,
     };
     if !paused(first) && paused(&other) {

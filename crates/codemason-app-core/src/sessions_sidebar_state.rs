@@ -152,11 +152,17 @@ pub struct SidebarState {
     /// doing with the request: the row card says so instead of going silent the
     /// moment the watcher stops.
     pub paused_requests: HashSet<RequestKey>,
+    /// Cached sessions whose own binding Auto-fix polls. Another session may be
+    /// paused on the same request.
+    pub watching_sessions: HashSet<String>,
+    /// Cached request of each session whose own Auto-fix is paused on it.
+    pub paused_sessions: HashMap<String, RequestKey>,
     /// Cached forge status of each watched request, from the watcher's last
     /// poll; a request not polled yet is absent.
     pub forge_statuses: HashMap<RequestKey, ForgeStatus>,
     /// Whether the Auto-fix bindings ([`Self::watched_requests`],
-    /// [`Self::paused_requests`], [`Self::forge_statuses`]) could not be read,
+    /// [`Self::paused_requests`], [`Self::watching_sessions`],
+    /// [`Self::paused_sessions`], [`Self::forge_statuses`]) could not be read,
     /// so what they hold may be out of date.
     pub autofix_unreadable: bool,
     /// Cached target branch of each request whose branch is known.
@@ -320,6 +326,8 @@ impl Default for SidebarState {
             requests_unreadable: false,
             watched_requests: HashSet::new(),
             paused_requests: HashSet::new(),
+            watching_sessions: HashSet::new(),
+            paused_sessions: HashMap::new(),
             forge_statuses: HashMap::new(),
             autofix_unreadable: false,
             request_bases: HashMap::new(),
@@ -658,6 +666,8 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Ok(bindings) => {
             let mut watched_requests = HashSet::new();
             let mut paused_requests = HashSet::new();
+            let mut watching_sessions = HashSet::new();
+            let mut paused_sessions = HashMap::new();
             let mut forge_statuses = HashMap::new();
             for binding in bindings {
                 if !binding.state.enabled {
@@ -688,12 +698,16 @@ fn refresh_storage_if_dirty(app: &mut App) {
                         forge_statuses.insert(key.clone(), status);
                     }
                     watched_requests.insert(key);
+                    watching_sessions.insert(binding.request.session_id);
                 } else if paused {
+                    paused_sessions.insert(binding.request.session_id, key.clone());
                     paused_requests.insert(key);
                 }
             }
             app.sidebar.watched_requests = watched_requests;
             app.sidebar.paused_requests = paused_requests;
+            app.sidebar.watching_sessions = watching_sessions;
+            app.sidebar.paused_sessions = paused_sessions;
             app.sidebar.forge_statuses = forge_statuses;
             app.sidebar.autofix_unreadable = false;
         }
