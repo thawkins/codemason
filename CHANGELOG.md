@@ -4,6 +4,11 @@
 
 ### Added
 
+- Claude Code project setup for contributors, in `.claude/`: a hook that runs `rustfmt`
+  on each edited `.rs` file, a hook that blocks hand edits to `Cargo.lock` and `.env`
+  files and `git checkout` used to rewind files, a `/guards` skill that runs the format,
+  guard and clippy checks for a branch, and a `/push-remote` skill for the documented
+  push and release steps. The hooks need `python3` and `jq`.
 - Kubernetes backend: a session's tools can run in a pod on a cluster you name, with a
   volume that keeps its files. Set `context` and `namespace` in the new `kubernetes`
   block of a `backends` entry and select it with `/backend`, for a project or for a
@@ -342,11 +347,19 @@
 
 - Research: `/research search` finds an edit that was made in the same instant in which
   the index was written.
+- Creating an initiative with an id that another project already uses says so and asks for
+  a different id. It showed a raw database error.
 - `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
   run in. An agent's shell could approve a waiting step by borrowing your terminal or by
   making one of its own. A terminal opened from codemason is usually refused too: decide
-  in the app, or in a terminal you opened yourself. A program that detaches itself from
-  codemason on purpose still gets past this.
+  in the app, or in a terminal you opened yourself. On Linux and macOS they also refuse
+  outside the foreground of the terminal, which stops a command that an agent's shell left
+  in the background. A program that detaches itself from codemason and makes a terminal of
+  its own still gets past this (#299).
+- A second Ctrl+C in `cdmn workflow` also ends the programs of the running command step.
+  They went on after codemason had exited (#308).
+- Windows: Ctrl+C in `cdmn workflow` no longer reaches the programs of a step, which could
+  store the step as failed instead of interrupted (#307).
 - A double click no longer answers a question it has just brought up. The second click
   could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the
