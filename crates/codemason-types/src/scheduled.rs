@@ -5,12 +5,12 @@
 //! The durable store lives in `codemason-storage`
 //! (`Storage::start_scheduled_run` et al.). Timestamps are stored as RFC 3339
 //! (UTC) strings in SQLite and carried here as [`chrono::DateTime<Utc>`].
-//! Depends on `chrono`, `serde` and the schedule grammar of [`crate::cron`].
+//! Depends on `chrono`, `serde` and the schedule grammar of [`crate::schedule`].
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::cron::{CronSchedule, ScheduleParseError, parse_schedule};
+use crate::schedule::{Schedule, ScheduleParseError, parse_schedule};
 
 /// Where a job is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,7 +277,7 @@ impl AppJob {
     /// # Errors
     ///
     /// Returns [`ScheduleParseError`] if the stored text cannot be read.
-    pub fn parsed_schedule(&self) -> Result<CronSchedule, ScheduleParseError> {
+    pub fn parsed_schedule(&self) -> Result<Schedule, ScheduleParseError> {
         let mut schedule = parse_schedule(&self.schedule, self.created_at)?.schedule;
         schedule.start_at = self.start_at;
         Ok(schedule)

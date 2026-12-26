@@ -41,7 +41,7 @@
 //! ([`ScheduleDraft::expression`](codemason_app_core::cron_panel::ScheduleDraft::expression))
 //! and judged by that command's own parser, so a draft that gets past the form is
 //! one the command accepts. Its Create button stays disabled until every field
-//! would be accepted: the name passes [`valid_cron_id`] and is not already taken,
+//! would be accepted: the name passes [`valid_job_id`] and is not already taken,
 //! the schedule has every part its form needs and parses, and the prompt is
 //! filled. Creating it is [`App::cron_add`], which applies those same rules
 //! again, so a dialog bug cannot store a run the commands would refuse.
@@ -88,7 +88,7 @@ use codemason_app_core::app::research_schedule::parse_research_cron_prompt;
 use codemason_app_core::app::scheduled::same_folder;
 use codemason_app_core::cron_panel::{
     DurationUnit, MAX_ID_LEN, ScheduleDraft, ScheduleKind, card_zone, due_summary,
-    last_run_summary, prompt_summary, schedule_summary, valid_cron_id,
+    last_run_summary, prompt_summary, schedule_summary, valid_job_id,
 };
 use codemason_types::AppJob;
 use egui::{Align, Id, Response, RichText};
@@ -391,7 +391,7 @@ impl Form {
         let id = self.name.trim();
         let agent = self.agent.trim();
         let prompt = self.prompt.trim();
-        if !valid_cron_id(id)
+        if !valid_job_id(id)
             || taken.iter().any(|card| card.row.id == id)
             || agent.is_empty()
             || prompt.is_empty()
@@ -887,7 +887,7 @@ fn create_ui(
     let agents = state.agents.clone();
     let mut form = state.form.clone();
     let duplicate = taken.iter().any(|card| card.row.id == form.name.trim());
-    let bad_name = !form.name.trim().is_empty() && (!valid_cron_id(&form.name) || duplicate);
+    let bad_name = !form.name.trim().is_empty() && (!valid_job_id(&form.name) || duplicate);
     let name = outlined_text_field(
         ui,
         palette,

@@ -19,7 +19,7 @@ use codemason_agent::mcp::McpClient;
 use codemason_agent::scheduled::{ConfigSource, EngineTiming, JobEngine};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_config::{AutomationTriggerKind, Config, McpServerConfig, McpTransport};
+use codemason_config::{Config, JobTrigger, McpServerConfig, McpTransport};
 use codemason_storage::RunOwner;
 use codemason_types::{JobSource, RunOutcome, ScheduledRun};
 use serde_json::json;
@@ -102,7 +102,7 @@ struct Fixture {
 /// A process whose job is due since 2020.
 fn fixture(script: &Script) -> Fixture {
     let mut job = definition("job");
-    job.trigger = AutomationTriggerKind::Schedule {
+    job.trigger = JobTrigger::Schedule {
         schedule: "at 2020-01-01T00:00:00Z".to_string(),
     };
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));

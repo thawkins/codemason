@@ -13,7 +13,7 @@
 
 use chrono::{Duration, Utc};
 
-use codemason_types::{CronForm, parse_schedule};
+use codemason_types::{ScheduleForm, parse_schedule};
 
 /// Verify the `every <d>` form sets `next_due = now + d` for each unit.
 #[test]
@@ -59,7 +59,7 @@ fn test_every_no_start_has_no_start_at_and_repeat_now_form() {
     let parsed = parse_schedule("every 30m", now).unwrap();
 
     assert_eq!(parsed.schedule.start_at, None, "start_at must be None");
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
     assert!(parsed.schedule.is_repeating());
     assert!(!parsed.schedule.is_one_shot());
 }
@@ -73,7 +73,7 @@ fn test_every_no_start_two_hours() {
     assert_eq!(parsed.next_due, now + Duration::seconds(7200));
     assert_eq!(parsed.schedule.start_at, None);
     assert_eq!(parsed.schedule.duration_secs, Some(7200));
-    assert_eq!(parsed.schedule.form, CronForm::RepeatNow);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatNow);
 }
 
 /// Verify that a large duration (e.g. `every 2w`) produces the correct

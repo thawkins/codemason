@@ -21,8 +21,8 @@ mod test_agent_perf_config;
 #[path = "test_api_key_config_fields.rs"]
 mod test_api_key_config_fields;
 
-#[path = "test_automation_config.rs"]
-mod test_automation_config;
+#[path = "test_scheduled_config.rs"]
+mod test_scheduled_config;
 
 #[path = "test_backend_and_research_defaults.rs"]
 mod test_backend_and_research_defaults;

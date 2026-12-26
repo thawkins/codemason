@@ -22,7 +22,7 @@ use codemason_agent::scheduled::{ConfigSource, Job, JobEngine, StartError};
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskEntry, TaskStatus};
-use codemason_config::{AutomationConfig, DispatchTarget};
+use codemason_config::{DispatchTarget, ScheduledConfig};
 use codemason_storage::{RunOwner, SessionKind};
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,12 +45,12 @@ struct Fixture {
 
 /// An engine with `config`. Without a `script` there is no provider, so every
 /// agent fails.
-fn fixture(config: AutomationConfig, script: Option<&Script>) -> Fixture {
+fn fixture(config: ScheduledConfig, script: Option<&Script>) -> Fixture {
     fixture_in(config, script, "{}")
 }
 
 /// [`fixture`] with `process_config` as the JSON config of the process.
-fn fixture_in(config: AutomationConfig, script: Option<&Script>, process_config: &str) -> Fixture {
+fn fixture_in(config: ScheduledConfig, script: Option<&Script>, process_config: &str) -> Fixture {
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let folder = crate::test_temp_dir().expect("tempdir");
     let process = process(
@@ -107,7 +107,7 @@ impl Fixture {
 
     fn output_file(&self, run_id: &str) -> PathBuf {
         let name = format!("{run_id}.md");
-        self.path().join("log").join("automation").join(name)
+        self.path().join("log").join("scheduled").join(name)
     }
 }
 
@@ -154,7 +154,7 @@ async fn a_successful_run_is_recorded_with_its_output() {
     assert!(run.session_id.is_some());
     assert!(run.ended_at.is_some());
     let output = PathBuf::from(run.output_ref.expect("output"));
-    assert!(output.ends_with(Path::new("log/automation").join(format!("{}.md", run.id))));
+    assert!(output.ends_with(Path::new("log/scheduled").join(format!("{}.md", run.id))));
     assert_eq!(
         std::fs::read_to_string(output).expect("read output"),
         "automation done"
@@ -460,7 +460,7 @@ async fn an_engine_answers_from_its_config() {
 
     let config = f.engine.config();
     assert!(config.is_enabled());
-    assert_eq!(config.automations.len(), 2);
+    assert_eq!(config.jobs.len(), 2);
     assert_eq!(config.run_history_cap, 3);
     let found = f.engine.definition("on-issue").map(|def| def.id);
     assert_eq!(found.as_deref(), Some("on-issue"));

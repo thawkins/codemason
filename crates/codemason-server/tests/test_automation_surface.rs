@@ -25,9 +25,9 @@ fn config_with_automations() -> Config {
     serde_json::from_str(
         r#"{
             "defaultAgent": "general",
-            "automation": {
+            "scheduled": {
                 "enabled": true,
-                "automations": [
+                "jobs": [
                     {
                         "id": "on-issue",
                         "agent": "general",
@@ -208,12 +208,12 @@ async fn a_manual_run_of_an_unknown_or_switched_off_job_is_refused() {
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
 
     let mut config = config_with_automations();
-    config.automation.as_mut().expect("automation").enabled = false;
+    config.scheduled.as_mut().expect("automation").enabled = false;
     let app = router(state_with_jobs("tok", &config));
     let disabled = send(&app, "POST", "/automation/on-issue/run").await;
     assert_eq!(disabled.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    // Without an `automation` block the service is switched off too.
+    // Without a `scheduled` block the service is switched off too.
     let app = router(state_with_jobs("tok", &Config::default()));
     let absent = send(&app, "POST", "/automation/on-issue/run").await;
     assert_eq!(absent.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -247,8 +247,8 @@ async fn the_list_reports_the_stored_due_time_and_a_run_of_another_process() {
 #[tokio::test]
 async fn a_switched_off_job_is_listed_without_a_next_time() {
     let mut config = config_with_automations();
-    let automation = config.automation.as_mut().expect("automation");
-    for def in &mut automation.automations {
+    let automation = config.scheduled.as_mut().expect("automation");
+    for def in &mut automation.jobs {
         def.enabled = false;
     }
     let state = state_with_jobs("tok", &config);
@@ -264,13 +264,13 @@ async fn a_switched_off_job_is_listed_without_a_next_time() {
 #[tokio::test]
 async fn a_served_config_is_the_one_it_was_given() {
     let given: Config = serde_json::from_str(
-        r#"{ "automation": { "automations": [
+        r#"{ "scheduled": { "jobs": [
             { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] } }"#,
     )
     .expect("parse config");
     let state = state_with_jobs("tok", &given);
-    assert!(state.config.read().await.automation.is_none());
+    assert!(state.config.read().await.scheduled.is_none());
 
     let rows = body_json(send(&router(state), "GET", "/automation").await).await;
     let ids: Vec<_> = rows.as_array().expect("array").iter().collect();
@@ -419,8 +419,8 @@ async fn webhook_run_with_an_unknown_backend_is_recorded_as_failed() {
     // that the run was refused rather than moved to the host.
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let mut config = config_with_automations();
-    let automation = config.automation.as_mut().expect("automation");
-    automation.automations[0].backend = Some("dokcer".to_string());
+    let automation = config.scheduled.as_mut().expect("automation");
+    automation.jobs[0].backend = Some("dokcer".to_string());
     let app = router(state_with_jobs("tok", &config));
     let accepted = app
         .clone()
@@ -582,9 +582,9 @@ async fn webhook_ingress_does_not_tell_that_a_job_is_switched_off() {
     let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
     let bearer = format!("Bearer {WEBHOOK_SECRET}");
     let mut service_off = config_with_automations();
-    service_off.automation.as_mut().expect("automation").enabled = false;
+    service_off.scheduled.as_mut().expect("automation").enabled = false;
     let mut job_off = config_with_automations();
-    job_off.automation.as_mut().expect("automation").automations[0].enabled = false;
+    job_off.scheduled.as_mut().expect("automation").jobs[0].enabled = false;
 
     for config in [service_off, job_off] {
         let app = router(state_with_jobs("tok", &config));

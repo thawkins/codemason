@@ -12,7 +12,7 @@
 //! a new run may be created, kept out of the frontend so a second frontend can
 //! render the same facts and refuse the same names:
 //!
-//! - [`valid_cron_id`] - the name rule (`/cron add`'s `<cronname>`);
+//! - [`valid_job_id`] - the name rule (`/cron add`'s `<cronname>`);
 //! - [`schedule_problem`] - why a typed schedule cannot be scheduled, which is
 //!   the schedule grammar's own error (`codemason_types::parse_schedule`), so
 //!   the dialog and the command refuse the same expressions;
@@ -43,8 +43,8 @@
 use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
 use codemason_types::AppJob;
 
-/// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
-pub const MAX_ID_LEN: usize = codemason_types::CRON_ID_MAX_LEN;
+/// Longest scheduled-run name [`valid_job_id`] accepts, in characters.
+pub const MAX_ID_LEN: usize = codemason_types::JOB_ID_MAX_LEN;
 
 /// Longest prompt [`prompt_summary`] returns, in characters, before it is cut
 /// and ended with `...`.
@@ -80,8 +80,8 @@ pub const SCHEDULE_REQUIRED: &str = "A schedule is required.";
 ///
 /// `true` when the name can be stored.
 #[must_use]
-pub fn valid_cron_id(id: &str) -> bool {
-    codemason_types::valid_cron_id(id)
+pub fn valid_job_id(id: &str) -> bool {
+    codemason_types::valid_job_id(id)
 }
 
 /// Why `expr` cannot be scheduled, or `None` when it parses.
@@ -114,7 +114,7 @@ pub fn schedule_problem(expr: &str, now: DateTime<Utc>) -> Option<String> {
 /// The schedule a stored row describes, in words.
 ///
 /// It is the schedule's own description
-/// ([`CronSchedule::human_readable_at`](codemason_types::CronSchedule::human_readable_at)),
+/// ([`Schedule::human_readable_at`](codemason_types::Schedule::human_readable_at)),
 /// so the dialog and `/cron list` name a schedule the same way. One that cannot
 /// be read is shown as typed.
 ///
@@ -453,18 +453,18 @@ pub fn nonexistent_start_message(text: &str) -> String {
 
 /// Which of the schedule grammar's three forms a [`ScheduleDraft`] writes.
 ///
-/// The three are `codemason_types::CronForm`'s forms as a person sees them: a
+/// The three are `codemason_types::ScheduleForm`'s forms as a person sees them: a
 /// form's reader picks the shape first and fills in the parts it has, instead of
 /// learning the keyword grammar's spelling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ScheduleKind {
-    /// `every <duration>` - repeats from now (`CronForm::RepeatNow`).
+    /// `every <duration>` - repeats from now (`ScheduleForm::RepeatNow`).
     #[default]
     Every,
-    /// `at <timestamp>` - runs once (`CronForm::OneShot`).
+    /// `at <timestamp>` - runs once (`ScheduleForm::OneShot`).
     At,
     /// `from <timestamp> every <duration>` - repeats from a start time
-    /// (`CronForm::RepeatFrom`).
+    /// (`ScheduleForm::RepeatFrom`).
     From,
 }
 

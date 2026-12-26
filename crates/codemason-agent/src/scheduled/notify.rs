@@ -78,14 +78,14 @@ pub fn payload_for(target: &DispatchTarget, run: &ScheduledRun) -> Value {
     let job_id = &run.job_id;
     let outcome = run.outcome.map(RunOutcome::as_str).unwrap_or("running");
     let summary = format!(
-        "Automation `{job_id}` run {run_id} ({trigger}) finished with outcome `{outcome}` \
+        "Scheduled job `{job_id}` run {run_id} ({trigger}) finished with outcome `{outcome}` \
          on backend `{backend}`",
         run_id = run.id,
         trigger = run.trigger,
         backend = run.backend,
     );
     // Shared by the `github` and `linear` providers, which use the same title.
-    let title = format!("Automation `{job_id}` run {outcome}");
+    let title = format!("Scheduled job `{job_id}` run {outcome}");
     match target.kind_lower().as_str() {
         "slack" => json!({
             "channel": target.target,
@@ -109,7 +109,7 @@ pub fn payload_for(target: &DispatchTarget, run: &ScheduledRun) -> Value {
         "notion" => json!({
             "parent": { "database_id": target.target },
             "properties": {
-                "Name": { "title": [{ "text": { "content": format!("Automation `{job_id}`") } }] },
+                "Name": { "title": [{ "text": { "content": format!("Scheduled job `{job_id}`") } }] },
                 "Outcome": { "rich_text": [{ "text": { "content": outcome } }] },
                 "Run": { "rich_text": [{ "text": { "content": run.id.clone() } }] },
             },

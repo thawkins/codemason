@@ -10,7 +10,7 @@ use codemason_app_core::cron_panel::{
     DurationUnit, KEEP_SESSION, MAX_ID_LEN, NEVER_RUN, PROMPT_PREVIEW_CHARS, RESET_SESSION,
     SCHEDULE_REQUIRED, ScheduleDraft, ScheduleKind, card_zone, due_summary, last_run_summary,
     local_start, local_zone, nonexistent_start_message, prompt_summary, schedule_problem,
-    schedule_summary, session_behaviour, session_summary, valid_cron_id,
+    schedule_summary, session_behaviour, session_summary, valid_job_id,
 };
 use codemason_types::AppJob;
 
@@ -104,7 +104,7 @@ fn test_valid_cron_id_accepts_a_readable_name() {
         "v1.2",
         "  padded  ",
     ] {
-        assert!(valid_cron_id(name), "{name} should be usable");
+        assert!(valid_job_id(name), "{name} should be usable");
     }
 }
 
@@ -118,13 +118,13 @@ fn test_valid_cron_id_refuses_what_cannot_be_read_back() {
         "quote\"name",
         "tab\tname",
     ] {
-        assert!(!valid_cron_id(name), "{name:?} should be refused");
+        assert!(!valid_job_id(name), "{name:?} should be refused");
     }
     // The limit is on characters, and one over it is refused.
     let exactly = "a".repeat(MAX_ID_LEN);
-    assert!(valid_cron_id(&exactly));
+    assert!(valid_job_id(&exactly));
     let over = "a".repeat(MAX_ID_LEN + 1);
-    assert!(!valid_cron_id(&over));
+    assert!(!valid_job_id(&over));
 }
 
 #[test]

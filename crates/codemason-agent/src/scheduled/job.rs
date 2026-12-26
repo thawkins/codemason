@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_config::{AutomationConfig, AutomationDefinition, Config, DispatchTarget};
-use codemason_types::cron::CronSchedule;
+use codemason_config::{Config, ConfigJob, DispatchTarget, ScheduledConfig};
+use codemason_types::schedule::Schedule;
 use codemason_types::{AppJob, JobSource};
 
 /// Where an engine reads the jobs of the user config from.
@@ -15,17 +15,17 @@ pub enum ConfigSource {
     /// The config files as they are now, so an edit applies to the next start.
     Live,
     /// The config the process was started with, as [`service_config`] gives it.
-    Fixed(AutomationConfig),
+    Fixed(ScheduledConfig),
 }
 
-/// The `automation` block of `config` as an engine uses it: without the block
-/// the service is switched off, whereas the defaults of
-/// [`Config::automation_config`] have it on.
+/// The `scheduled` block of `config` as an engine uses it: without the block
+/// its jobs are switched off, whereas the defaults of
+/// [`Config::scheduled_config`] have it on.
 #[must_use]
-pub fn service_config(config: &Config) -> AutomationConfig {
-    AutomationConfig {
-        enabled: config.automation_enabled(),
-        ..config.automation_config()
+pub fn service_config(config: &Config) -> ScheduledConfig {
+    ScheduledConfig {
+        enabled: config.scheduled_enabled(),
+        ..config.scheduled_config()
     }
 }
 
@@ -97,7 +97,7 @@ impl Job {
     /// Builds the job `def` declares. It runs in the folder of the definition,
     /// where a leading `~/` means the home folder, or else in `folder`.
     #[must_use]
-    pub fn from_config(def: &AutomationDefinition, folder: &Path) -> Self {
+    pub fn from_config(def: &ConfigJob, folder: &Path) -> Self {
         let directory = def
             .directory
             .as_deref()
@@ -117,7 +117,7 @@ impl Job {
 
 /// The folder the timer of `job` is stored under. A one-shot has a single timer,
 /// stored under no folder, so that it runs once whoever starts it.
-pub(super) fn timer_folder(schedule: &CronSchedule, job: &Job) -> String {
+pub(super) fn timer_folder(schedule: &Schedule, job: &Job) -> String {
     if schedule.is_one_shot() {
         String::new()
     } else {

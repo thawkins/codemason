@@ -47,10 +47,10 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use codemason_config::{AutomationConfig, AutomationDefinition, ExecutionBackendKind};
+use codemason_config::{ConfigJob, ExecutionBackendKind, ScheduledConfig};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, Storage, TimerClaim};
-use codemason_types::cron::{ParsedSchedule, parse_schedule};
 use codemason_types::sanitize::redact_secrets;
+use codemason_types::schedule::{ParsedSchedule, parse_schedule};
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use parking_lot::Mutex;
 use tokio::sync::watch;
@@ -132,7 +132,7 @@ pub struct FinishedRun {
 #[derive(Debug, Clone)]
 pub struct JobStatus {
     /// The job as the config declares it.
-    pub definition: AutomationDefinition,
+    pub definition: ConfigJob,
     /// The folder a scheduled run of it works in.
     pub directory: String,
     /// Where its timer stands; `None` when this engine will not start it by
@@ -211,7 +211,7 @@ type Prepared = Result<HandlerRun, String>;
 
 /// A recorded run and what it needs to go on.
 struct StartedRun {
-    config: AutomationConfig,
+    config: ScheduledConfig,
     job: Job,
     prompt: String,
     run: ScheduledRun,
@@ -221,8 +221,8 @@ impl StartedRun {
     /// Prepares a run of the config job `def`, which is still to be recorded.
     /// It works in `folder` if the job has no folder of its own.
     fn of_config_job(
-        config: &AutomationConfig,
-        def: &AutomationDefinition,
+        config: &ScheduledConfig,
+        def: &ConfigJob,
         folder: &Path,
         trigger: RunTrigger,
         payload: &str,
@@ -238,7 +238,7 @@ impl StartedRun {
 
     /// Prepares a run of a job of the app that a handler does. Such a run has
     /// no session and works on this computer.
-    fn of_handled_job(config: AutomationConfig, job: &AppJob, trigger: RunTrigger) -> Self {
+    fn of_handled_job(config: ScheduledConfig, job: &AppJob, trigger: RunTrigger) -> Self {
         let backend = ExecutionBackendKind::Local.as_str().to_string();
         Self::of_app_job(config, job, backend, trigger)
     }
@@ -246,7 +246,7 @@ impl StartedRun {
     /// Prepares a run of a job of the app, to be recorded with the label
     /// `backend`.
     fn of_app_job(
-        config: AutomationConfig,
+        config: ScheduledConfig,
         job: &AppJob,
         backend: String,
         trigger: RunTrigger,
@@ -348,7 +348,7 @@ impl JobEngine {
         let service_on = config.is_enabled();
         let mut ids = HashSet::new();
         let jobs: Vec<_> = config
-            .automations
+            .jobs
             .into_iter()
             .map(|def| {
                 let job = Job::from_config(&def, &self.launch_dir);
@@ -396,7 +396,7 @@ impl JobEngine {
 
     /// The config the engine works with now.
     #[must_use]
-    pub fn config(&self) -> AutomationConfig {
+    pub fn config(&self) -> ScheduledConfig {
         match &self.source {
             ConfigSource::Live => service_config(&self.processor.load_config_cached()),
             ConfigSource::Fixed(config) => config.clone(),
@@ -405,7 +405,7 @@ impl JobEngine {
 
     /// The enabled job `id` as the config declares it.
     #[must_use]
-    pub fn definition(&self, id: &str) -> Option<AutomationDefinition> {
+    pub fn definition(&self, id: &str) -> Option<ConfigJob> {
         enabled_definition(&self.config(), id).cloned()
     }
 
@@ -596,7 +596,7 @@ impl JobEngine {
         let app_jobs = self.app_jobs().await;
         // The loop also runs in an app whose user has no jobs, where it only
         // waits for the first one.
-        if config.automations.is_empty() && app_jobs.is_empty() {
+        if config.jobs.is_empty() && app_jobs.is_empty() {
             return;
         }
         let (token, stale) = (self.token.clone(), self.timing.stale);
@@ -608,11 +608,11 @@ impl JobEngine {
             tracing::warn!(error = %e, "scheduled jobs: could not close interrupted runs");
         }
         let mut ids = HashSet::new();
-        for def in &config.automations {
+        for def in &config.jobs {
             if stopped() {
                 return;
             }
-            // As in `AutomationConfig::get`, the first job of an id counts,
+            // As in `ScheduledConfig::get`, the first job of an id counts,
             // also when it has no schedule or is switched off.
             if !ids.insert(def.id.to_ascii_lowercase()) {
                 self.warn_once(format!(
@@ -665,7 +665,7 @@ impl JobEngine {
     /// by then. If it is paused, moves it on.
     async fn tick_app_job(
         self: &Arc<Self>,
-        config: &AutomationConfig,
+        config: &ScheduledConfig,
         job: &AppJob,
         now: DateTime<Utc>,
         stopped: impl Fn() -> bool + Send + Sync,
@@ -742,8 +742,8 @@ impl JobEngine {
     /// then. Its schedule `text` was parsed at `now` as `parsed`.
     async fn tick_job(
         self: &Arc<Self>,
-        config: &AutomationConfig,
-        def: &AutomationDefinition,
+        config: &ScheduledConfig,
+        def: &ConfigJob,
         text: &str,
         parsed: &ParsedSchedule,
         now: DateTime<Utc>,
@@ -904,10 +904,7 @@ fn new_run(job: &Job, trigger: RunTrigger, backend: String) -> ScheduledRun {
 
 /// The job `id` of `config`. The first of several jobs with one id counts, so
 /// a disabled one is not replaced by a later one.
-fn enabled_definition<'a>(
-    config: &'a AutomationConfig,
-    id: &str,
-) -> Option<&'a AutomationDefinition> {
+fn enabled_definition<'a>(config: &'a ScheduledConfig, id: &str) -> Option<&'a ConfigJob> {
     config.get(id).filter(|def| def.enabled)
 }
 

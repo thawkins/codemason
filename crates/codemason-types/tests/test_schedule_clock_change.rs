@@ -1,5 +1,5 @@
 //! Clock times of a schedule on the days the clocks change
-//! (`codemason_types::cron::resolve_wall_clock`).
+//! (`codemason_types::schedule::resolve_wall_clock`).
 //!
 //! The tests use chrono's `Local`, as the parser does, with `TZ` set.
 
@@ -9,7 +9,7 @@
 #![cfg(unix)]
 
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
-use codemason_types::cron::resolve_wall_clock;
+use codemason_types::schedule::resolve_wall_clock;
 
 /// Central European time: UTC+1, and UTC+2 from the last Sunday of March to the
 /// last Sunday of October, both at 01:00 UTC.

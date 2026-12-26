@@ -17,7 +17,7 @@ use codemason_agent::team::{
 };
 use codemason_agent::{event::Event, mcp::McpClient, message::Message};
 use codemason_types::strutil::truncate_bytes;
-use codemason_types::{AppJob, CronForm, JobSource, ThinkingLevel};
+use codemason_types::{AppJob, JobSource, ScheduleForm, ThinkingLevel};
 use futures::FutureExt;
 
 use crate::app::blueprints::{self};
@@ -1406,8 +1406,8 @@ impl App {
                      | `/automation runs <id>` | Show an automation's run history |\n\
                      | `/automation run <id>` | Enqueue a manual run now |\n\
                      | `/automation help` | Show this help |\n\n\
-                     Automations are declared under the `automation` block in \
-                     `codemason.json`. The CLI parity surface is `codemason automation`.",
+                     Automations are declared in the `jobs` list of the `scheduled` \
+                     block in `codemason.json`. The CLI parity surface is `codemason automation`.",
                 );
                 self.status = "automation: help".to_string();
             }
@@ -1473,7 +1473,7 @@ impl App {
                         format!("automation: run {id}"),
                     ),
                     Err(StartError::Disabled) => (
-                        "[warn] The automation service is disabled (no `automation` block, or `automation.enabled: false`)."
+                        "[warn] The automation service is disabled (no `scheduled` block, or `scheduled.enabled: false`)."
                             .to_string(),
                         "automation: disabled".to_string(),
                     ),
@@ -1510,8 +1510,8 @@ impl App {
                 };
                 if jobs.is_empty() {
                     self.append_assistant_text(
-                        "From: /automation\n\nNo automations configured. Declare them under the \
-                         `automation` block in `codemason.json`.",
+                        "From: /automation\n\nNo automations configured. Declare them in the \
+                         `jobs` list of the `scheduled` block in `codemason.json`.",
                     );
                     self.status = "automation: 0".to_string();
                     return;
@@ -10923,9 +10923,9 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 let desc = schedule_in_words(&row);
                 let schedule = row.parsed_schedule().ok();
                 let form = match schedule.as_ref().map(|schedule| schedule.form) {
-                    Some(CronForm::OneShot) => "one_shot",
-                    Some(CronForm::RepeatFrom) => "repeat_from",
-                    Some(CronForm::RepeatNow) => "repeat_now",
+                    Some(ScheduleForm::OneShot) => "one_shot",
+                    Some(ScheduleForm::RepeatFrom) => "repeat_from",
+                    Some(ScheduleForm::RepeatNow) => "repeat_now",
                     None => "unreadable",
                 };
                 let enabled_str = if row.enabled {

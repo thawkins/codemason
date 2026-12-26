@@ -23,8 +23,8 @@ use codemason_agent::session::archive::{
 use codemason_agent::storage::Storage;
 use codemason_storage::SessionKind;
 use codemason_types::AppJob;
-use codemason_types::cron::CronForm;
 use codemason_types::message::Message;
+use codemason_types::schedule::ScheduleForm;
 use serde_json::json;
 
 // ---------------------------------------------------------------------------
@@ -712,7 +712,11 @@ async fn import_keeps_cron_schedule_form_start_and_enabled_flag() {
         .find(|c| c.schedule.starts_with("at "))
         .expect("one-shot imported");
     let schedule = once.parsed_schedule().expect("one-shot schedule");
-    assert_eq!(schedule.form, CronForm::OneShot, "one-shot became {once:?}");
+    assert_eq!(
+        schedule.form,
+        ScheduleForm::OneShot,
+        "one-shot became {once:?}"
+    );
     assert_eq!(schedule.duration_secs, None);
     assert!(
         once.next_due.to_rfc3339().starts_with("2099-01-01"),
@@ -725,7 +729,7 @@ async fn import_keeps_cron_schedule_form_start_and_enabled_flag() {
         .find(|c| c.schedule.starts_with("from "))
         .expect("repeat-from imported");
     let schedule = from.parsed_schedule().expect("repeat-from schedule");
-    assert_eq!(schedule.form, CronForm::RepeatFrom, "got {from:?}");
+    assert_eq!(schedule.form, ScheduleForm::RepeatFrom, "got {from:?}");
     assert_eq!(schedule.duration_secs, Some(3600));
     assert!(
         from.start_at

@@ -132,7 +132,7 @@ fn a_job_started_with_the_server_has_its_mcp_tools() {
     let config = json!({
         "agent": { "general": { "model": "ollama/test-model" } },
         "mcp": { "slow": { "type": "http", "url": format!("{backend}/mcp") } },
-        "automation": { "automations": [{
+        "scheduled": { "jobs": [{
             "id": "launch",
             "agent": "general",
             "prompt": "p",

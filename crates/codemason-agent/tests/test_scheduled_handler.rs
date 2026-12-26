@@ -12,7 +12,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use codemason_agent::scheduled::handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 use codemason_agent::scheduled::{ConfigSource, Job, NewAppJob, StartError, add_app_job};
 use codemason_agent::storage::Storage;
-use codemason_config::{AutomationConfig, Config};
+use codemason_config::{Config, ScheduledConfig};
 use codemason_storage::RunOwner;
 use codemason_types::{AppJob, JobSource, RunOutcome, ScheduledRun};
 use tokio::sync::Semaphore;
@@ -124,7 +124,7 @@ impl World {
     fn process(&self) -> Process {
         process(
             Arc::clone(&self.storage),
-            ConfigSource::Fixed(AutomationConfig::default()),
+            ConfigSource::Fixed(ScheduledConfig::default()),
             self.folder.path(),
             Some(&self.script),
             Config::default(),

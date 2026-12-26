@@ -19,7 +19,7 @@ use codemason_agent::scheduled::{
 };
 use codemason_agent::storage::Storage;
 use codemason_agent::task::TaskStatus;
-use codemason_config::{AutomationConfig, Config};
+use codemason_config::{Config, ScheduledConfig};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, SessionCheckout, SessionKind};
 use codemason_types::{AppJob, JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
@@ -64,7 +64,7 @@ impl World {
 
     /// A new process in `folder` with the JSON config `config`.
     fn process_with(&self, folder: &Path, config: &str) -> Process {
-        let source = ConfigSource::Fixed(AutomationConfig::default());
+        let source = ConfigSource::Fixed(ScheduledConfig::default());
         let config = serde_json::from_str(config).expect("config JSON");
         self.process_from(folder, source, config)
     }
@@ -276,7 +276,7 @@ async fn two_engines_start_a_due_app_job_once() {
 
 #[tokio::test]
 async fn app_jobs_run_while_config_jobs_are_off() {
-    let off = AutomationConfig {
+    let off = ScheduledConfig {
         enabled: false,
         ..config_with(vec![scheduled_fixture::definition("hook")])
     };

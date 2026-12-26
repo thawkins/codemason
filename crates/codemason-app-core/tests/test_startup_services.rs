@@ -103,10 +103,10 @@ fn offline_app() -> App {
 /// job that is due.
 fn set_automation(app: &App, enabled: bool) {
     let mut config = codemason_config::Config::default();
-    config.automation = Some(codemason_config::automation::AutomationConfig {
+    config.scheduled = Some(codemason_config::scheduled::ScheduledConfig {
         enabled,
         scheduler_tick_secs: 1,
-        automations: vec![
+        jobs: vec![
             serde_json::from_str(
                 r#"{ "id": "launch", "prompt": "p",
                      "trigger": { "kind": "schedule", "schedule": "at 2020-01-01T00:00:00Z" } }"#,
@@ -236,7 +236,7 @@ async fn test_startup_services_skip_automation_without_a_block() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
 
     let runs = runs(&app);
-    assert_eq!(runs.len(), 1, "no `automation` block means no run");
+    assert_eq!(runs.len(), 1, "no `scheduled` block means no run");
     assert!(!runs[0].is_terminal(), "and no access to the database");
     let refused = app.job_engine.run_manual("launch", &env.dir).await;
     assert!(
@@ -254,7 +254,7 @@ async fn test_startup_services_start_automation_when_enabled_is_omitted() {
     let _env = scratch_env("auto-omitted");
     let mut app = offline_app();
     let config = serde_json::from_str(
-        r#"{ "automation": { "automations": [{
+        r#"{ "scheduled": { "jobs": [{
             "id": "launch", "prompt": "p",
             "trigger": { "kind": "schedule", "schedule": "at 2020-01-01T00:00:00Z" }
         }] } }"#,

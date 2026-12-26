@@ -754,7 +754,7 @@ fn loop_state_folder(job_folder: &Path) -> Result<Option<PathBuf>> {
 /// Copies the loop state of `job` into `dest`. Returns `false` when there is
 /// none, or when it is not a regular file in a real folder.
 fn copy_loop_state(job: &AppJob, dest: &Path) -> Result<bool> {
-    if !codemason_types::valid_cron_id(&job.id) {
+    if !codemason_types::valid_job_id(&job.id) {
         tracing::warn!(cron_id = %job.id, "skipping loop state for an unsafe job id");
         return Ok(false);
     }

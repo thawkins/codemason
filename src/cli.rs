@@ -2728,7 +2728,7 @@ pub async fn handle_govcreate_command(
 ///   stderr.
 /// - `codemason automation help` - usage.
 ///
-/// `automation` is the block of the configuration `main` loaded (from
+/// `scheduled` is the block of the configuration `main` loaded (from
 /// `--config <file>` when given), never reloaded from disk.
 ///
 /// # Errors
@@ -2739,13 +2739,13 @@ pub async fn handle_govcreate_command(
 pub async fn handle_automation_command(
     args: &[String],
     processor: std::sync::Arc<SessionProcessor>,
-    automation: codemason_config::AutomationConfig,
+    scheduled: codemason_config::ScheduledConfig,
     working_dir: std::path::PathBuf,
 ) -> Result<()> {
     // Never started: this process only looks, or does the one run it is asked for.
     let engine = JobEngine::new(
         std::sync::Arc::clone(&processor),
-        ConfigSource::Fixed(automation),
+        ConfigSource::Fixed(scheduled),
         working_dir.clone(),
     );
     let joined = args.join(" ");
@@ -2811,7 +2811,8 @@ pub async fn handle_automation_command(
             let jobs = engine.jobs().await?;
             if jobs.is_empty() {
                 cliprintln!(
-                    "No automations configured under the `automation` block in codemason.json."
+                    "No automations configured in the `jobs` list of the `scheduled` block in \
+                     codemason.json."
                 );
                 return Ok(());
             }
@@ -2909,7 +2910,8 @@ fn automation_usage() -> String {
          \x20 codemason automation runs <id>           Show an automation's run history\n\
          \x20 codemason automation run <id>            Run an automation and print its reply\n\
          \x20 codemason automation help                Show this help\n\n\
-         Automations are declared under the `automation` block in codemason.json.\n",
+         Automations are declared in the `jobs` list of the `scheduled` block in \
+         codemason.json.\n",
     );
     out.push('\n');
     out

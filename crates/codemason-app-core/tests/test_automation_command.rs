@@ -123,9 +123,9 @@ fn seed_run(app: &App, job: &str, trigger: RunTrigger) {
 const AUTOMATION_PROJECT: &str = r#"
 {
   "defaultAgent": "general",
-  "automation": {
+  "scheduled": {
     "enabled": true,
-    "automations": [
+    "jobs": [
       {
         "id": "on-issue",
         "agent": "general",
@@ -280,7 +280,7 @@ async fn list_shows_the_stored_due_time() {
 #[tokio::test]
 async fn run_reports_a_disabled_service() {
     let (_guard, _env, _temp) = enter_project(
-        r#"{ "defaultAgent": "general", "automation": { "enabled": false, "automations": [] } }"#,
+        r#"{ "defaultAgent": "general", "scheduled": { "enabled": false, "jobs": [] } }"#,
     );
     let mut app = support::make_app();
     app.session.session_id = Some("automation-test".to_string());

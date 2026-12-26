@@ -13,7 +13,7 @@ use codemason_agent::scheduled::{ConfigSource, JobEngine};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_app_core::app::{App, ProjectContents, SessionToDelete};
 use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
-use codemason_config::{AutomationConfig, Config};
+use codemason_config::{Config, ScheduledConfig};
 use codemason_storage::{RunOwner, SessionCheckout, SessionKind};
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use serde_json::json;
@@ -225,7 +225,7 @@ async fn the_jobs_of_the_project_go_and_the_others_stay() {
     assert_eq!(rig.jobs(), ["neighbour", "other"]);
     assert!(timer(&rig).expect("timer").is_some(), "the config job");
 
-    let source = ConfigSource::Fixed(AutomationConfig::default());
+    let source = ConfigSource::Fixed(ScheduledConfig::default());
     let processor = Arc::clone(&rig.app.session_processor);
     let engine = JobEngine::new(processor, source, rig.folders.path().to_path_buf());
     engine.tick(Utc::now() + TimeDelta::hours(2)).await;

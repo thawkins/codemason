@@ -52,20 +52,20 @@ mod test_canonical_tool_parts;
 #[path = "test_cli_out_macros.rs"]
 mod test_cli_out_macros;
 
-#[path = "test_cron_clock_change.rs"]
-mod test_cron_clock_change;
+#[path = "test_schedule_clock_change.rs"]
+mod test_schedule_clock_change;
 
-#[path = "test_cron_every_no_start.rs"]
-mod test_cron_every_no_start;
+#[path = "test_schedule_every_no_start.rs"]
+mod test_schedule_every_no_start;
 
-#[path = "test_cron_from_past_every.rs"]
-mod test_cron_from_past_every;
+#[path = "test_schedule_from_past_every.rs"]
+mod test_schedule_from_past_every;
 
-#[path = "test_cron_module.rs"]
-mod test_cron_module;
+#[path = "test_schedule_module.rs"]
+mod test_schedule_module;
 
-#[path = "test_cron_schedule_description.rs"]
-mod test_cron_schedule_description;
+#[path = "test_schedule_description.rs"]
+mod test_schedule_description;
 
 #[path = "test_duration_parser.rs"]
 mod test_duration_parser;

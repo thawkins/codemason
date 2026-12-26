@@ -16,7 +16,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use codemason_agent::scheduled::{ConfigSource, JobStatus, StartError};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_agent::storage::Storage;
-use codemason_config::{AutomationConfig, AutomationDefinition, AutomationTriggerKind, Config};
+use codemason_config::{Config, ConfigJob, JobTrigger, ScheduledConfig};
 use codemason_storage::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
@@ -27,10 +27,10 @@ use scheduled_fixture::{Process, Script, config_with, definition, process, wait_
 // ---------------------------------------------------------------------------
 
 /// The job `id` on `schedule`, whose prompt is its id.
-fn job(id: &str, schedule: &str) -> AutomationDefinition {
-    AutomationDefinition {
+fn job(id: &str, schedule: &str) -> ConfigJob {
+    ConfigJob {
         prompt: format!("prompt of {id}"),
-        trigger: AutomationTriggerKind::Schedule {
+        trigger: JobTrigger::Schedule {
             schedule: schedule.to_string(),
         },
         ..definition(id)
@@ -71,12 +71,12 @@ impl World {
     }
 
     /// A new process in `folder` that keeps `config`.
-    fn fixed(&self, folder: &Path, config: AutomationConfig) -> Process {
+    fn fixed(&self, folder: &Path, config: ScheduledConfig) -> Process {
         self.process(folder, ConfigSource::Fixed(config), Config::default())
     }
 
     /// A new process in `folder` that reads its config again at every tick.
-    fn live(&self, folder: &Path, config: AutomationConfig) -> Process {
+    fn live(&self, folder: &Path, config: ScheduledConfig) -> Process {
         self.process(folder, ConfigSource::Live, process_config(config))
     }
 
@@ -108,14 +108,14 @@ impl World {
     }
 }
 
-fn process_config(config: AutomationConfig) -> Config {
+fn process_config(config: ScheduledConfig) -> Config {
     let mut process_config = Config::default();
-    process_config.automation = Some(config);
+    process_config.scheduled = Some(config);
     process_config
 }
 
 /// Replaces the config of a live process, as an edit of the file does.
-fn edit_config(process: &Process, config: AutomationConfig) {
+fn edit_config(process: &Process, config: ScheduledConfig) {
     *process.processor.cached_config.lock() = Some(CachedConfig {
         config: Arc::new(process_config(config)),
         file_mtimes: Vec::new(),
@@ -463,7 +463,7 @@ async fn a_paused_job_moves_on_without_a_run() {
         if service_off {
             paused.enabled = false;
         } else {
-            for def in &mut paused.automations {
+            for def in &mut paused.jobs {
                 def.enabled = false;
             }
         }
@@ -493,7 +493,7 @@ async fn a_switched_off_job_has_no_upcoming_time() {
     let jobs = vec![job("report", "every 1h"), job("launch", &once(due))];
     let on = config_with(jobs);
     let mut job_off = on.clone();
-    for def in &mut job_off.automations {
+    for def in &mut job_off.jobs {
         def.enabled = false;
     }
     let mut service_off = on.clone();
@@ -551,9 +551,9 @@ struct OffAndOn {
 }
 
 impl OffAndOn {
-    fn new(world: &World, jobs: Vec<AutomationDefinition>) -> Self {
+    fn new(world: &World, jobs: Vec<ConfigJob>) -> Self {
         let on = config_with(jobs);
-        let off = AutomationConfig {
+        let off = ScheduledConfig {
             enabled: false,
             ..on.clone()
         };
@@ -658,7 +658,7 @@ async fn a_paused_engine_leaves_an_old_due_time_to_an_active_one() {
 async fn a_paused_repeating_job_moves_on_after_the_grace() {
     let world = World::new();
     let due = world.start + hours(1);
-    let config = AutomationConfig {
+    let config = ScheduledConfig {
         enabled: false,
         ..config_with(vec![job("report", "every 1h"), job("launch", &once(due))])
     };

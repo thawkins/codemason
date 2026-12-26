@@ -12,12 +12,12 @@
 //! - `start_at` preserves the original past timestamp (not advanced).
 //! - `next_due` is advanced to a strictly future time.
 //! - The advancement is by whole duration intervals.
-//! - The `CronForm` is `RepeatFrom`.
+//! - The `ScheduleForm` is `RepeatFrom`.
 //! - Multiple duration units and various past-start offsets are covered.
 
 use chrono::{Duration, Utc};
 
-use codemason_types::{CronForm, parse_schedule};
+use codemason_types::{ScheduleForm, parse_schedule};
 
 // ------------------------------------------------��----------------
 // Parser-level: next_due is strictly in the future
@@ -51,14 +51,14 @@ fn test_from_past_start_at_preserves_original_timestamp() {
     assert_ne!(parsed.next_due, past_start, "next_due must be advanced");
 }
 
-/// The `CronForm` must be `RepeatFrom` for this schedule form.
+/// The `ScheduleForm` must be `RepeatFrom` for this schedule form.
 #[test]
 fn test_from_past_form_is_repeat_from() {
     let now = Utc::now();
     let past_start = now - Duration::hours(2);
     let expr = format!("from {} every 30m", past_start.to_rfc3339());
     let parsed = parse_schedule(&expr, now).unwrap();
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
     assert!(parsed.schedule.is_repeating());
     assert!(!parsed.schedule.is_one_shot());
 }
@@ -184,7 +184,7 @@ fn test_from_past_every_field_of_the_parsed_schedule() {
         "start_at must preserve the original past timestamp"
     );
     assert_eq!(parsed.schedule.duration_secs, Some(3600));
-    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.form, ScheduleForm::RepeatFrom);
 }
 
 // ------------------------------��----------------------------------

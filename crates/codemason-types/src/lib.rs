@@ -22,7 +22,6 @@ pub mod autofix_text;
 pub mod caret;
 /// Broken-pipe-safe stdout/stderr output for CLI presentation surfaces.
 pub mod cli_out;
-pub mod cron;
 pub mod error;
 pub mod event;
 /// SEC-codemason-*-001 (SECTASKS MS-05 T-067/T-068): shared security guards.
@@ -45,6 +44,7 @@ pub mod resource;
 pub mod sanitize;
 /// SEC-codemason-types-001 (SECTASKS T-023): terminal-escape neutralisation.
 pub mod sanitize_terminal;
+pub mod schedule;
 /// Scheduled jobs of the app and records of job runs.
 pub mod scheduled;
 pub mod startup;
@@ -67,12 +67,12 @@ pub use activity::{
     ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, BoundaryTarget, EventKind, Principal, RunStatus,
     TerminationReason,
 };
-pub use cron::{
-    CRON_ID_MAX_LEN, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
-    ScheduleParseError, parse_duration, parse_schedule, valid_cron_id,
-};
 pub use error::CodemasonError;
 pub use event::{Event, EventBus};
+pub use schedule::{
+    DurationParseError, JOB_ID_MAX_LEN, ParsedSchedule, Schedule, ScheduleForm, ScheduleParseError,
+    parse_duration, parse_schedule, valid_job_id,
+};
 // Shared security guards (SECTASKS MS-05): one implementation for the guard
 // shapes each earlier milestone re-implemented per crate.
 pub use guard::{

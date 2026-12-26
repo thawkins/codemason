@@ -90,7 +90,7 @@ fn payload_for_notion_is_database_shaped() {
     assert_eq!(payload["parent"]["database_id"], "db-abc");
     assert_eq!(
         payload["properties"]["Name"]["title"][0]["text"]["content"],
-        "Automation `auto-1`"
+        "Scheduled job `auto-1`"
     );
     assert_eq!(
         payload["properties"]["Outcome"]["rich_text"][0]["text"]["content"],

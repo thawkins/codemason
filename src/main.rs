@@ -1172,11 +1172,11 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
         Some(Commands::Automation { args }) => {
             // Automation CLI parity surface (spec `openhands` T-016; FR-018):
             // lists automations and their run history, or runs one to its end.
-            let automation = service_config(&*ctx.config.read().await);
+            let scheduled = service_config(&*ctx.config.read().await);
             cli::handle_automation_command(
                 &args,
                 ctx.session_processor,
-                automation,
+                scheduled,
                 ctx.working_dir,
             )
             .await?;
@@ -1648,6 +1648,9 @@ fn load_startup_config(cli: &Cli) -> Result<Config> {
         // user-global `codemason.json` is never read in `--config` mode and a write
         // there would never round-trip (the "/yolo does not persist" report).
         codemason_config::Config::set_config_write_target(Some(path.clone()));
+        if let Some(scheduled) = parsed.scheduled.as_mut() {
+            scheduled.file = std::path::absolute(&path).ok();
+        }
         parsed.config_paths.push(path);
         parsed
     } else {

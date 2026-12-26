@@ -49,12 +49,12 @@ fn test_cli_config_flag_automation_run_reads_config_file() {
     std::fs::create_dir_all(&user_config).expect("user config dir");
     std::fs::write(
         user_config.join("codemason.json"),
-        r#"{ "automation": { "automations": [] } }"#,
+        r#"{ "scheduled": { "jobs": [] } }"#,
     )
     .expect("user config");
     let out = codemason_with_config(
         dir.path(),
-        r#"{ "automation": { "enabled": false, "automations": [
+        r#"{ "scheduled": { "enabled": false, "jobs": [
             { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] } }"#,
         &["automation", "run", "in-file"],
@@ -84,7 +84,7 @@ fn test_cli_config_flag_automation_list_reads_config_file() {
     let dir = scratch();
     let out = codemason_with_config(
         dir.path(),
-        r#"{ "automation": { "enabled": true, "automations": [
+        r#"{ "scheduled": { "enabled": true, "jobs": [
             { "id": "from-config-file", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] } }"#,
         &["automation", "list"],
@@ -107,7 +107,7 @@ fn test_cli_config_flag_automation_run_of_an_unknown_id_is_a_usage_error() {
     let dir = scratch();
     let out = codemason_with_config(
         dir.path(),
-        r#"{ "automation": { "automations": [
+        r#"{ "scheduled": { "jobs": [
             { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] } }"#,
         &["automation", "run", "nosuch"],
@@ -131,7 +131,7 @@ fn test_cli_config_flag_automation_run_reports_why_it_failed() {
         r#"{ "agent": { "general": { "model": "ollama/none" } } }"#,
     )
     .expect("user config");
-    let config = r#"{ "automation": { "automations": [
+    let config = r#"{ "scheduled": { "jobs": [
         { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
     ] } }"#;
 
