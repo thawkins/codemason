@@ -468,6 +468,7 @@ async fn test_autofix_bind_of_a_merged_request_warns_that_nothing_will_watch_it(
         title: "Add menu".to_string(),
         web_url: "https://github.com/acme/app/pull/12".to_string(),
         source_branch: "menu".to_string(),
+        target_branch: "main".to_string(),
         state: RequestState::Merged,
         diff_stats: None,
         problem: codemason_storage::RequestProblem::default(),

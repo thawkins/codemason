@@ -694,3 +694,41 @@ fn test_session_request_history_bind_raises_branch_pr_count() {
         .expect("rebind");
     assert_eq!(count("s"), Some(5));
 }
+
+#[test]
+fn test_a_request_keeps_its_target_branch() {
+    let storage = Storage::open_in_memory().expect("storage");
+    for session in ["s", "t"] {
+        storage
+            .create_session(session, "/nonexistent/history")
+            .expect("session");
+        storage
+            .set_session_request(&github(session, 1, "open"))
+            .expect("bind");
+    }
+    let key = ("github.com".to_string(), "acme/app".to_string(), 1);
+    assert!(storage.request_bases().expect("bases").is_empty());
+
+    let set = |base: &str| {
+        storage
+            .set_request_base("github.com", "acme/app", 1, base)
+            .expect("set base")
+    };
+    assert_eq!(set("main"), 2, "every session's row");
+    assert_eq!(
+        storage.request_bases().expect("bases").get(&key),
+        Some(&"main".to_string())
+    );
+    assert_eq!(set("main"), 0, "nothing changed");
+    assert_eq!(set("release"), 2, "a retarget");
+    assert_eq!(set(""), 0, "an unknown branch changes nothing");
+
+    // Binding the same request again keeps the branch.
+    storage
+        .set_session_request(&github("s", 1, "open"))
+        .expect("rebind");
+    assert_eq!(
+        storage.request_bases().expect("bases").get(&key),
+        Some(&"release".to_string())
+    );
+}

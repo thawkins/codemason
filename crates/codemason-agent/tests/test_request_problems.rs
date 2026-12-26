@@ -210,3 +210,16 @@ fn test_a_list_read_of_a_pull_request_reports_no_problems() {
         "only the single-request read keeps the head commit"
     );
 }
+
+#[test]
+fn test_the_target_branch_is_read_from_both_forges() {
+    let pull = github_pull(json!({"base": {"ref": "main"}}));
+    let github = RequestInfo::from_github(&pull).expect("a pull request");
+    assert_eq!(github.target_branch, "main");
+    let mr = gitlab_mr(json!({"target_branch": "release"}));
+    let gitlab = RequestInfo::from_gitlab(&mr).expect("a merge request");
+    assert_eq!(gitlab.target_branch, "release");
+
+    let silent = RequestInfo::from_github(&github_pull(json!({}))).expect("a pull request");
+    assert_eq!(silent.target_branch, "");
+}

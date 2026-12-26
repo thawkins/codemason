@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use codemason_storage::storage::{SessionKind, SessionPresence, SessionSearchParams, Storage};
+use codemason_storage::storage::{
+    RunEnd, RunKind, SessionKind, SessionPresence, SessionSearchParams, Storage,
+};
 use codemason_types::message::Message;
 
 /// A fresh, empty fixture directory unique to `name`.
@@ -268,4 +270,123 @@ fn a_message_needs_its_session() {
     let storage = Storage::open_in_memory().expect("storage");
     let message = Message::user_text("nobody", "hi");
     assert!(storage.create_message(&message).is_err());
+}
+
+#[test]
+fn test_a_fork_knows_its_source() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("src", "/nonexistent/p")
+        .expect("src");
+    assert!(storage.session_forks().expect("forks").is_empty());
+
+    storage.fork_session("src", "copy", "copy").expect("fork");
+    storage
+        .fork_session("copy", "again", "again")
+        .expect("fork");
+
+    let forks = storage.session_forks().expect("forks");
+    assert_eq!(forks.len(), 2);
+    assert_eq!(forks["copy"], "src");
+    assert_eq!(forks["again"], "copy");
+
+    storage.archive_session("again").expect("archive");
+    let forks = storage.session_forks().expect("forks");
+    assert_eq!(forks.keys().collect::<Vec<_>>(), ["copy"]);
+}
+
+#[test]
+fn test_deleting_the_source_keeps_the_fork() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("src", "/nonexistent/p")
+        .expect("src");
+    storage.fork_session("src", "copy", "copy").expect("fork");
+
+    storage.delete_session("src").expect("delete");
+
+    let copy = storage.get_session("copy").expect("get").expect("kept");
+    assert!(copy.parent_id.is_none());
+    assert_eq!(storage.session_forks().expect("forks")["copy"], "src");
+}
+
+/// A kept end of a run of `kind` in `session`.
+fn run_end(session: &str, kind: RunKind, data: &str, ended_at: i64) -> RunEnd {
+    RunEnd {
+        session_id: session.to_string(),
+        kind,
+        data: data.to_string(),
+        ended_at,
+    }
+}
+
+#[test]
+fn test_a_run_end_is_kept_until_deleted() {
+    let path = fixture_dir("run_end").join("codemason.db");
+    {
+        let storage = Storage::open(&path).expect("open");
+        storage.create_session("s", "/nonexistent/p").expect("s");
+        storage.create_session("t", "/nonexistent/p").expect("t");
+        for end in [
+            run_end("s", RunKind::Loop, "{\"n\":1}", 10),
+            run_end("s", RunKind::Spec, "{}", 5),
+            run_end("t", RunKind::Loop, "{}", 30),
+            run_end("s", RunKind::Loop, "{\"n\":2}", 20),
+        ] {
+            storage.set_run_end(&end).expect("set");
+        }
+        storage
+            .conn_lock_for_test()
+            .expect("lock")
+            .execute(
+                "INSERT INTO session_run_ends (session_id, kind, data, ended_at) \
+                 VALUES ('s', 'mystery', '{}', 1)",
+                [],
+            )
+            .expect("a kind of a newer version");
+    }
+
+    let storage = Storage::open(&path).expect("reopen");
+    assert_eq!(
+        storage.run_ends().expect("ends"),
+        [
+            run_end("s", RunKind::Spec, "{}", 5),
+            run_end("s", RunKind::Loop, "{\"n\":2}", 20),
+            run_end("t", RunKind::Loop, "{}", 30),
+        ]
+    );
+
+    storage.archive_session("t").expect("archive");
+    assert_eq!(storage.delete_run_end("s", RunKind::Loop).expect("del"), 1);
+    assert_eq!(storage.delete_run_end("s", RunKind::Loop).expect("del"), 0);
+    assert_eq!(
+        storage.run_ends().expect("ends"),
+        [run_end("s", RunKind::Spec, "{}", 5)]
+    );
+}
+
+#[test]
+fn test_deleting_a_session_deletes_its_run_ends() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage.create_session("s", "/nonexistent/p").expect("s");
+    storage.create_session("t", "/nonexistent/p").expect("t");
+    for session in ["s", "t"] {
+        storage
+            .set_run_end(&run_end(session, RunKind::Spec, "{}", 1))
+            .expect("set");
+    }
+
+    storage.delete_session("s").expect("delete");
+
+    let rows: i64 = storage
+        .conn_lock_for_test()
+        .expect("lock")
+        .query_row(
+            "SELECT COUNT(*) FROM session_run_ends WHERE session_id = 's'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(rows, 0);
+    assert_eq!(storage.run_ends().expect("ends").len(), 1);
 }

@@ -277,6 +277,8 @@ pub struct RequestInfo {
     pub web_url: String,
     /// Source branch.
     pub source_branch: String,
+    /// Target branch; empty when the forge did not say.
+    pub target_branch: String,
     /// Current state.
     pub state: RequestState,
     /// Lines added and removed, when the forge reports them: GitHub's
@@ -315,6 +317,7 @@ impl RequestInfo {
             title: item["title"].as_str().unwrap_or_default().to_string(),
             web_url: item["html_url"].as_str().unwrap_or_default().to_string(),
             source_branch: item["head"]["ref"].as_str().unwrap_or_default().to_string(),
+            target_branch: item["base"]["ref"].as_str().unwrap_or_default().to_string(),
             state,
             diff_stats: item["additions"]
                 .as_u64()
@@ -358,6 +361,10 @@ impl RequestInfo {
             title: item["title"].as_str().unwrap_or_default().to_string(),
             web_url: item["web_url"].as_str().unwrap_or_default().to_string(),
             source_branch: item["source_branch"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            target_branch: item["target_branch"]
                 .as_str()
                 .unwrap_or_default()
                 .to_string(),
@@ -1247,6 +1254,15 @@ impl PullRequestCounts {
             ) {
                 Ok(n) => changed += n,
                 Err(e) => tracing::debug!(error = %e, "could not store request state"),
+            }
+            match self.storage.set_request_base(
+                &row.host,
+                &row.repo,
+                row.number,
+                &info.target_branch,
+            ) {
+                Ok(n) => changed += n,
+                Err(e) => tracing::debug!(error = %e, "could not store request target branch"),
             }
             if let Some(stats) = info.diff_stats {
                 match self.storage.set_request_diff_stats(

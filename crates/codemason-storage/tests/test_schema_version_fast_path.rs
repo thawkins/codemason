@@ -296,3 +296,51 @@ fn test_version_21_database_gains_the_autofix_columns_it_lacks() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A version-30 database gains what the session map stores, and one that
+/// already has it opens unchanged.
+#[test]
+fn test_a_version_30_database_gains_the_map_columns() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/schema_version_30_map_columns");
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let path = dir.join("codemason.db");
+
+    {
+        let storage = Storage::open(&path).expect("first open");
+        storage
+            .create_session("src", "/nonexistent/p")
+            .expect("session");
+        storage
+            .conn_lock_for_test()
+            .expect("lock")
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN forked_from;
+                 ALTER TABLE session_request_history DROP COLUMN base_branch;
+                 DROP TABLE session_run_ends;
+                 UPDATE settings SET value = '30' WHERE key = 'schema_version';",
+            )
+            .expect("rewind to the v30 shape");
+    }
+
+    {
+        let storage = Storage::open(&path).expect("reopen");
+        storage.fork_session("src", "copy", "copy").expect("fork");
+        assert!(storage.request_bases().expect("bases").is_empty());
+        assert_eq!(storage.run_ends().expect("ends"), []);
+        storage
+            .conn_lock_for_test()
+            .expect("lock")
+            .execute(
+                "UPDATE settings SET value = '30' WHERE key = 'schema_version'",
+                [],
+            )
+            .expect("claim v30 while the columns exist");
+    }
+
+    let storage = Storage::open(&path).expect("migrate again");
+    assert_eq!(storage.session_forks().expect("forks")["copy"], "src");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

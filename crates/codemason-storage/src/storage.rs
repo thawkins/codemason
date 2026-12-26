@@ -168,7 +168,14 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// version-29 database takes the fast path and would never create it, and then
 /// no session could be deleted. `tests/test_deleted_sessions.rs` holds a
 /// version-29 database to the repair.
-pub const SCHEMA_VERSION: u32 = 30;
+///
+/// Version 31 adds what the session map draws: the
+/// `session_request_history.base_branch` and `sessions.forked_from` columns and
+/// the `session_run_ends` table. A version-30 database takes the fast path and
+/// would never create them, and then no session could be deleted or forked.
+/// `tests/test_schema_version_fast_path.rs` holds a version-30 database to the
+/// repair.
+pub const SCHEMA_VERSION: u32 = 31;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1572,6 +1579,33 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
              created_at TEXT NOT NULL
          );",
     )?;
+    // The session map: each request's target branch, the session a fork was
+    // copied from, and how the last /loop and /spec impl run of a session
+    // ended. NULL means not known, and for `forked_from` not a fork.
+    for (table, col) in [
+        ("session_request_history", "base_branch"),
+        ("sessions", "forked_from"),
+    ] {
+        let has_col: bool = tx
+            .prepare_cached(&format!(
+                "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{col}'"
+            ))?
+            .query_row([], |r| r.get::<_, i64>(0))
+            .unwrap_or(0)
+            > 0;
+        if !has_col {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} TEXT;"))?;
+        }
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_run_ends (
+             session_id TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             data TEXT NOT NULL,
+             ended_at INTEGER NOT NULL,
+             PRIMARY KEY (session_id, kind)
+         );",
+    )?;
     Ok(())
 }
 
@@ -2034,6 +2068,7 @@ fn delete_session_rows(tx: &Connection, ids: &[String]) -> Result<()> {
         "messages",
         "session_requests",
         "session_request_history",
+        "session_run_ends",
         "autofix_events",
         "run_cost_summaries",
         "background_tasks",
@@ -3238,9 +3273,9 @@ impl Storage {
         tx.execute(
             "INSERT INTO sessions \
              (id, title, project_id, directory, parent_id, kind, created_at, updated_at, \
-              execution_backend) \
+              execution_backend, forked_from) \
              VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?6, \
-              (SELECT execution_backend FROM sessions WHERE id = ?7))",
+              (SELECT execution_backend FROM sessions WHERE id = ?7), ?7)",
             params![
                 new_id,
                 title,
@@ -3620,6 +3655,154 @@ impl Storage {
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         Ok(rows)
+    }
+
+    /// Records `base` as the target branch of request `number` of `repo` on
+    /// `host` in every session's history.
+    ///
+    /// # Returns
+    ///
+    /// The number of history rows that changed. An empty `base` means the
+    /// forge did not say, and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn set_request_base(
+        &self,
+        host: &str,
+        repo: &str,
+        number: u64,
+        base: &str,
+    ) -> Result<usize> {
+        if base.is_empty() {
+            return Ok(0);
+        }
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE session_request_history SET base_branch = ?4 \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 AND base_branch IS NOT ?4",
+            params![host, repo, i64::try_from(number).unwrap_or(i64::MAX), base],
+        )?;
+        Ok(changed)
+    }
+
+    /// The target branch of each request whose branch is known.
+    ///
+    /// # Returns
+    ///
+    /// The branches, keyed by `(host, repo, number)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn request_bases(&self) -> Result<HashMap<RequestKey, String>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT host, repo, number, MAX(base_branch) FROM session_request_history \
+             WHERE base_branch IS NOT NULL GROUP BY host, repo, number",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                let number = u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0);
+                Ok(((r.get(0)?, r.get(1)?, number), r.get(3)?))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
+    }
+
+    /// Which session each fork was copied from.
+    ///
+    /// # Returns
+    ///
+    /// Fork id to source id, for forks that are not archived. The source may
+    /// have been deleted since.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn session_forks(&self) -> Result<HashMap<String, String>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, forked_from FROM sessions \
+             WHERE forked_from IS NOT NULL AND archived_at IS NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
+    }
+
+    /// Keeps how the last run of `end.kind` in a session ended, in place of an
+    /// earlier one.
+    ///
+    /// # Arguments
+    ///
+    /// * `end` - The session, the kind of run, its data and when it ended.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn set_run_end(&self, end: &RunEnd) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO session_run_ends (session_id, kind, data, ended_at) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![end.session_id, end.kind.as_str(), end.data, end.ended_at],
+        )?;
+        Ok(())
+    }
+
+    /// Every kept end of a run, for sessions that are not archived.
+    ///
+    /// # Returns
+    ///
+    /// The ends, oldest first. A row of a kind this version does not know is
+    /// left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn run_ends(&self) -> Result<Vec<RunEnd>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.session_id, e.kind, e.data, e.ended_at FROM session_run_ends e \
+             JOIN sessions s ON s.id = e.session_id WHERE s.archived_at IS NULL \
+             ORDER BY e.ended_at, e.session_id, e.kind",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                let Some(kind) = RunKind::parse(&r.get::<_, String>(1)?) else {
+                    return Ok(None);
+                };
+                Ok(Some(RunEnd {
+                    session_id: r.get(0)?,
+                    kind,
+                    data: r.get(2)?,
+                    ended_at: r.get(3)?,
+                }))
+            })?
+            .filter_map(rusqlite::Result::transpose)
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Removes the kept end of a run of `kind` in `session_id`.
+    ///
+    /// # Returns
+    ///
+    /// The number of rows removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn delete_run_end(&self, session_id: &str, kind: RunKind) -> Result<usize> {
+        let conn = lock_conn!(self)?;
+        let removed = conn.execute(
+            "DELETE FROM session_run_ends WHERE session_id = ?1 AND kind = ?2",
+            params![session_id, kind.as_str()],
+        )?;
+        Ok(removed)
     }
 
     /// Records the current `state` and `title` of request `number` of
@@ -10425,6 +10608,45 @@ pub struct SessionRequest {
 
 /// A pull/merge request's identity across sessions: `(host, repo, number)`.
 pub type RequestKey = (String, String, u64);
+
+/// Which kind of repeating run a [`RunEnd`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RunKind {
+    /// A `/loop` run.
+    Loop,
+    /// A `/spec impl` run.
+    Spec,
+}
+
+impl RunKind {
+    /// The stored spelling: `loop` or `spec`.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Loop => "loop",
+            Self::Spec => "spec",
+        }
+    }
+
+    /// The kind stored as `text`, or `None` when this version does not know it.
+    fn parse(text: &str) -> Option<Self> {
+        [Self::Loop, Self::Spec]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+    }
+}
+
+/// How the last run of one kind in a session ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEnd {
+    /// The session the run was in.
+    pub session_id: String,
+    /// The kind of run.
+    pub kind: RunKind,
+    /// JSON that only app-core reads.
+    pub data: String,
+    /// When the run ended, in Unix seconds.
+    pub ended_at: i64,
+}
 
 /// How old a `running` review may be before `/review` treats it as abandoned
 /// and claims the pull request again (spec `prreview` FR-017).
