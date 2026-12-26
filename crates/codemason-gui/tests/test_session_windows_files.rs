@@ -231,6 +231,31 @@ fn a_file_goes_to_a_session_that_was_not_stored_yet() {
     }
 }
 
+/// It gets its id when it is torn off, while the dialog is open.
+#[test]
+fn a_file_goes_to_a_session_that_was_torn_off_before_it_was_stored() {
+    let mut rig = rig();
+    let [picture, _] = files(&rig);
+    let picker = Picker::choosing(&mut rig, &[&picture]);
+    picker.open(&mut rig, None);
+    assert_eq!(selected(&rig), None);
+    assert_eq!(rig.app().session.pending_attachments, [] as [PathBuf; 0]);
+    let mut id = None;
+    rig.ask_shell(|shell, ctx| {
+        shell.tear_off_transcript(ctx, None);
+        let app = shell.app_mut();
+        id = app.session.session_id.clone();
+        // Another session is in the main window when the answer comes.
+        let folder = app.cwd_path.clone();
+        app.open_new_session_in(folder).expect("session");
+    });
+    let id = id.expect("it is stored");
+    let window = WindowKey::Session(id.clone());
+    assert_eq!(rig.windows.open(), [viewport_id(&window)]);
+    assert_eq!(attached(&rig, &id), [picture]);
+    assert_eq!(rig.app().session.pending_attachments, [] as [PathBuf; 0]);
+}
+
 #[test]
 fn a_file_for_a_closed_session_is_not_attached() {
     let (mut rig, [a, b, c], windows) = rig_with_windows();
@@ -698,6 +723,13 @@ mod editor {
     }
 
     fn rig_with_editor() -> (Rig, [String; 3], [WindowKey; 2], Editor) {
+        let (rig, editor) = rig_with_editor_only();
+        let (rig, ids, windows) = with_windows(rig);
+        (rig, ids, windows, editor)
+    }
+
+    /// Its one session is not stored yet.
+    fn rig_with_editor_only() -> (Rig, Editor) {
         let dir = crate::scratch_tempdir("panel-windows-");
         let editor = Editor {
             go: dir.path().join("go"),
@@ -712,8 +744,7 @@ mod editor {
         let rig = rig::rig_with_shell(dir, Frame::Native, |shell| {
             shell.with_external_editor(command, scratch)
         });
-        let (rig, ids, windows) = with_windows(rig);
-        (rig, ids, windows, editor)
+        (rig, editor)
     }
 
     /// Presses the keys of the action in `window`.
@@ -818,6 +849,33 @@ mod editor {
         rig.type_text("!");
         editor.finish(&mut rig);
         assert_eq!(drafts(&rig, &ids), ["edited!", "", "edited"], "torn off");
+    }
+
+    /// It gets its id when it is torn off, while the editor is open.
+    #[test]
+    fn the_edited_text_goes_to_a_session_that_was_torn_off_before_it_was_stored() {
+        let (mut rig, editor) = rig_with_editor_only();
+        rig.type_text("draft");
+        rig.press_with(CTRL, Key::G);
+        rig.press_with(Modifiers::NONE, Key::E);
+        assert!(rig.app().external_editor_open);
+        assert_eq!(selected(&rig), None);
+        rig.ask_shell(|shell, ctx| shell.tear_off_transcript(ctx, None));
+        let id = selected(&rig).expect("it is stored");
+        let window = WindowKey::Session(id.clone());
+        assert_eq!(rig.windows.open(), [viewport_id(&window)]);
+        rig.type_in(&window, "x");
+        assert_eq!(draft(&rig, &id), "draft", "the editor has it");
+        rig.act(|app| {
+            let folder = app.cwd_path.clone();
+            app.open_new_session_in(folder).expect("session");
+        });
+        editor.finish(&mut rig);
+        assert_eq!(draft(&rig, &id), "edited");
+        assert_eq!(rig.app().session.input, "");
+        rig.type_in(&window, "!");
+        assert_eq!(draft(&rig, &id), "edited!");
+        assert_eq!(editor.files(), [] as [PathBuf; 0]);
     }
 
     #[test]

@@ -431,6 +431,39 @@ fn an_answer_changes_the_title_without_the_main_window() {
     assert_eq!(new_titles(&rig, id), [plain]);
 }
 
+/// All windows are minimized, so none of them is drawn.
+#[test]
+fn a_question_changes_the_title_while_all_windows_are_hidden() {
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    let ids = [&windows[0], &windows[1]].map(viewport_id);
+    let [id, other] = ids;
+    rig.step_until("nothing runs", |app| !app.has_pending_work());
+    let plain = rig.windows.title(id);
+    let asks = format!("{plain} (answer needed)");
+    let frames = ids.map(|id| rig.windows.frames(id));
+    for id in ids {
+        rig.windows.commands(id);
+    }
+
+    push_permission(&mut rig, &a);
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    assert!(rig.wait_hidden() > 0);
+    assert_eq!(new_titles(&rig, id), [asks]);
+
+    // It is said once, and nothing goes on because of it.
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_hidden();
+    assert_eq!(new_titles(&rig, id), [""; 0]);
+    assert_eq!(rig.wait_hidden(), 0, "the app is idle");
+
+    change(&mut rig, &a, |view| view.permission_queue.clear());
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_hidden();
+    assert_eq!(new_titles(&rig, id), [plain]);
+    assert_eq!(new_titles(&rig, other), [""; 0]);
+    assert_eq!(ids.map(|id| rig.windows.frames(id)), frames);
+}
+
 fn push_permission(rig: &mut Rig, id: &str) {
     let request = PermissionRequest {
         id: "one".to_string(),

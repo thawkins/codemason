@@ -334,6 +334,16 @@ impl Shell {
         }
     }
 
+    /// Give the windows of the sessions their titles. The task bar shows them also
+    /// while no window is drawn, when nothing but [`Self::logic`] runs.
+    pub(super) fn retitle_session_windows(&mut self, ctx: &egui::Context) {
+        for id in self.app.session_windows() {
+            let key = WindowKey::Session(id);
+            let title = self.title_of(&key);
+            self.windows.retitle(ctx, &key, &title);
+        }
+    }
+
     /// Let the windows show what has changed.
     pub(super) fn wake_panel_windows(&self, ctx: &egui::Context) {
         for window in self.windows.open_ids() {

@@ -227,6 +227,16 @@ impl Rig {
         }
     }
 
+    /// Lets a second pass in which the desktop draws no window at all, as while all
+    /// are minimized. Returns how often the logic of the main window ran.
+    pub fn wait_hidden(&mut self) -> usize {
+        let shell = self.harness.state().shell();
+        let logic = |ctx: &egui::Context| shell.borrow_mut().logic(ctx);
+        let steps = 0..4;
+        let ran = steps.filter(|_| self.windows.step_hidden(&self.harness.ctx, STEP, logic));
+        ran.count()
+    }
+
     /// Draws frames until `done`.
     pub fn step_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);

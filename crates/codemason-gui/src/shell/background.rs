@@ -85,6 +85,7 @@ impl Shell {
         // Nor was it for a question that has come up now.
         let new_front = self.front_of_main(ctx);
         self.drops_input |= new_front.is_some() && new_front != front;
+        self.retitle_session_windows(ctx);
         self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {

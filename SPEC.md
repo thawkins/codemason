@@ -3620,10 +3620,12 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   the prompt there. A session that is not stored yet is stored first and keeps its draft and
   attachments; if that fails, no window opens and the status line says why. A session
   that has a window gets no second one: its window is raised. No window opens while a
-  dialog or a question is in front; one that comes up ends the drag and closes the menu.
+  dialog or a question is in front; one that comes up ends the drag and closes the menu, and
+  so does the selection of another session.
 - **The title** is `codemason - <session name>`, with `(answer needed)` while a permission
   request, a question, a plan, a rollback offer, a force-cleanup or the list of a research
-  waits in that session. It changes also while the main window is not drawn.
+  waits in that session. It changes also while the main window is not drawn, and while
+  no window is (`Shell::logic`), as the task bar shows it.
 
 - **The session of a window** (`app/session_windows.rs`). `App::open_session_window` and
   `close_session_window` keep the list of sessions that have one. `App::enter_session`

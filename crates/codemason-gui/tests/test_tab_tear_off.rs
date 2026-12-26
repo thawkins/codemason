@@ -594,7 +594,7 @@ fn escape_cancels_the_drag_of_a_group() {
             drag_from(&mut rig, from, to);
             is_dragging::<PaneId>(&rig.harness.ctx, dock_id())
         };
-        // The bar of the transcript is not.
+        // Every bar is, that of the transcript too, whose group stays where it is.
         if is_draggable {
             escape_a_group_drag(&mut rig_with(&beside()), from, to);
             dragged.push(from.x);
@@ -1108,6 +1108,93 @@ fn a_dialog_or_a_question_ends_the_drag_of_the_transcript() {
         rig.steps(3);
         assert_eq!(rig.windows.open(), [], "{what}");
         assert!(!rig.app().has_session_window(&id), "{what}");
+    }
+}
+
+/// The sessions `a`, `b` and `c`, with `a` selected and a window for `c`, whose queue
+/// can select `b`.
+fn rig_that_can_switch() -> (Rig, [String; 3]) {
+    let mut rig = rig();
+    let ids = open_sessions(&mut rig, ["a", "b", "c"]);
+    rig.tear_off_session(&ids[2]);
+    select(&mut rig, &ids[0]);
+    (rig, ids)
+}
+
+/// The person has taken hold of the session that was shown then, not of the one that
+/// is selected before they let go.
+#[test]
+fn a_switch_ends_the_drag_of_the_transcript() {
+    for is_drawn in [true, false] {
+        let what = format!("drawn before the release: {is_drawn}");
+        let (mut rig, [_, b, c]) = rig_that_can_switch();
+        drag(&mut rig, PaneId::Messages, OUTSIDE);
+        assert!(has_drag_label(&rig), "{what}");
+        rig.run_in_window(&c, &[&format!("/session switch {b}")]);
+        if is_drawn {
+            frame(&mut rig, []);
+            assert!(!has_drag_label(&rig), "{what}");
+        }
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.steps(3);
+        assert_eq!(selected(&rig), Some(b), "{what}");
+        assert_eq!(rig.windows.open(), [window_of(&c)], "{what}");
+    }
+}
+
+/// The same for the menu, whatever is chosen in it before it is seen to be closed.
+#[test]
+fn a_switch_closes_the_menu_of_the_transcript() {
+    for is_drawn in [true, false] {
+        for by_key in [true, false] {
+            let what = format!("drawn before the choice: {is_drawn}, by key: {by_key}");
+            let (mut rig, [_, b, c]) = rig_that_can_switch();
+            right_click(&mut rig, PaneId::Messages);
+            let entry = rig.harness.get_by_label(MOVE_TO_WINDOW).rect().center();
+            rig.run_in_window(&c, &[&format!("/session switch {b}")]);
+            if is_drawn {
+                frame(&mut rig, []);
+            }
+            if by_key {
+                frame(&mut rig, [press(Modifiers::NONE, Key::Enter)]);
+            } else {
+                frame(&mut rig, [Event::PointerMoved(entry)]);
+                frame(&mut rig, [button(entry, true)]);
+                frame(&mut rig, [button(entry, false)]);
+            }
+            rig.steps(5);
+            assert_eq!(selected(&rig), Some(b), "{what}");
+            assert_eq!(rig.windows.open(), [window_of(&c)], "{what}");
+            assert!(!is_open(&rig), "{what}");
+        }
+    }
+}
+
+/// It is still the session that the person has taken hold of.
+#[test]
+fn a_session_that_is_stored_meanwhile_is_torn_off() {
+    for by_menu in [true, false] {
+        let mut rig = rig();
+        focus_prompt(&mut rig);
+        rig.type_text("the draft");
+        if by_menu {
+            right_click(&mut rig, PaneId::Messages);
+        } else {
+            drag(&mut rig, PaneId::Messages, OUTSIDE);
+        }
+        assert_eq!(selected(&rig), None);
+        rig.act(|app| assert!(app.ensure_session()));
+        frame(&mut rig, []);
+        let id = selected(&rig).expect("it is stored");
+        if by_menu {
+            choose(&mut rig);
+        } else {
+            frame(&mut rig, [button(OUTSIDE, false)]);
+            rig.steps(3);
+        }
+        assert_eq!(rig.windows.open(), [window_of(&id)], "menu: {by_menu}");
+        assert_eq!(draft(&rig, &id), "the draft", "menu: {by_menu}");
+        assert_eq!(selected(&rig), Some(id), "menu: {by_menu}");
     }
 }
 

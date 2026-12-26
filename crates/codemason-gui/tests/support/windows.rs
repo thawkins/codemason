@@ -252,6 +252,20 @@ impl FakeWindows {
         seconds: f64,
         logic: impl FnOnce(&egui::Context),
     ) {
+        self.step_hidden(ctx, seconds, logic);
+        self.draw_due(ctx);
+    }
+
+    /// Let `seconds` pass without a frame of any window, as while all are minimized.
+    /// eframe still runs `logic` if the main window has asked for a frame.
+    ///
+    /// Returns whether it ran.
+    pub fn step_hidden(
+        &self,
+        ctx: &egui::Context,
+        seconds: f64,
+        logic: impl FnOnce(&egui::Context),
+    ) -> bool {
         let main = ctx.input_for(ViewportId::ROOT, |i| (i.time, i.raw.clone()));
         {
             let mut windows = self.windows.lock();
@@ -260,14 +274,15 @@ impl FakeWindows {
         for wait in self.waits.lock().values_mut() {
             *wait -= seconds;
         }
-        if self.take_due(ViewportId::ROOT) {
+        let is_due = self.take_due(ViewportId::ROOT);
+        if is_due {
             let output = ctx.run_logic(&main.1, logic);
             let mut windows = self.windows.lock();
             for (id, commands) in output.viewport_commands {
                 windows.commands.entry(id).or_default().extend(commands);
             }
         }
-        self.draw_due(ctx);
+        is_due
     }
 
     /// The windows that the last frame of the main window drew.
