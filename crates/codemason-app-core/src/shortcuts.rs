@@ -240,6 +240,7 @@ const ACTIONS: &[ActionSpec] = &[
         key: None,
         leader_key: None,
     },
+    keyless("window.transcript", "Move Transcript to Own Window", None),
     keyless("window.workflow", "Move Workflow to Own Window", None),
     keyless("window.diff", "Move Diff to Own Window", None),
     keyless("window.context", "Move Context to Own Window", None),

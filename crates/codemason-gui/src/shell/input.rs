@@ -7,8 +7,12 @@
 use codemason_app_core::input_event::Key;
 
 use super::Shell;
-use crate::dialogs::{self, ActiveDialog};
+use crate::dialogs::which_key::WHICH_KEY_DELAY;
+use crate::dialogs::{self, Front};
+use crate::dock::PaneId;
 use crate::keys::Focus;
+use crate::palette::Palette;
+use crate::platform::clipboard;
 
 /// The window whose keys are sent to the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +37,26 @@ impl Shell {
         self.waiting_for_tab.clear();
         self.prompt.drop_deferred();
         crate::panels::workflow_editor::drop_waiting_input(ctx);
+    }
+
+    /// Forget all input of this frame of the main window, and what earlier ones held
+    /// back, as it was meant for the session that was shown before. Call it before
+    /// anything reads the input.
+    pub(super) fn drop_frame_input(&mut self, ctx: &egui::Context) {
+        self.waiting_for_tab.clear();
+        self.prompt.drop_deferred();
+        // In a window of its own, the editor has a keyboard of its own.
+        if !self.windows.has_pane(PaneId::Workflow) {
+            crate::panels::workflow_editor::drop_waiting_input(ctx);
+        }
+        // The menu of the transcript is about that session too.
+        if matches!(
+            crate::dock_tabs::open_menu(ctx),
+            Some((PaneId::Messages, _))
+        ) {
+            crate::dock_tabs::set_menu(ctx, None);
+        }
+        drop_typed_and_clicked(ctx);
     }
 
     /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,
@@ -129,6 +153,42 @@ impl Shell {
         }
     }
 
+    /// Prepare the prompt of the window being drawn for this frame's input, before
+    /// its keys are routed. The shell has the prompt and the keys of that window,
+    /// and the App has its session.
+    ///
+    /// # Returns
+    ///
+    /// Where the keyboard of the window is.
+    pub(super) fn prepare_prompt(&mut self, ctx: &egui::Context) -> Focus {
+        // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
+        clipboard::attach_pasted_images(ctx, &mut self.app);
+        self.queue_dropped_files(ctx);
+        // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
+        // `Event::Paste`.
+        clipboard::request_paste_for_shift_chord(ctx);
+        self.prompt.prepare(ctx, &mut self.app)
+    }
+
+    /// List the keys that can follow the leader, once it has waited for a moment
+    /// in the window being drawn.
+    pub(super) fn show_leader_keys(&self, ctx: &egui::Context, palette: &Palette) {
+        let now = ctx.input(|i| i.time);
+        let Some(waited) = self.keys.leader_waited(now) else {
+            return;
+        };
+        if waited >= WHICH_KEY_DELAY {
+            dialogs::which_key::show(ctx, palette, &self.keys.leader_entries());
+        }
+        // Wake to show the popup, and to end the wait at its timeout.
+        let next = if waited < WHICH_KEY_DELAY {
+            WHICH_KEY_DELAY - waited
+        } else {
+            (self.keys.leader_timeout() - waited).max(0.0) + 0.01
+        };
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(next));
+    }
+
     /// Whether Esc stops a running turn: only when it was typed into the prompt of
     /// the window being drawn. egui drops the focus on Esc before the prompt is
     /// prepared, so an Esc typed there arrives with the prompt focused last frame.
@@ -174,9 +234,15 @@ impl Shell {
         }
         self.app.esc_stops_turn = esc_stops_turn;
         let keeps_draft = matches!(from, KeysFrom::MainWithoutPrompt | KeysFrom::PanelWindow);
+        let front = Front::of(ctx, &self.app);
         for key in keys {
+            // One of the keys before has uncovered a question, which nobody has seen.
+            let now = Front::of(ctx, &self.app);
+            if now != front && now.is_some_and(|it| it.is_question()) {
+                break;
+            }
             match from {
-                KeysFrom::Main | KeysFrom::MainWithoutPrompt => {}
+                KeysFrom::Main | KeysFrom::MainWithoutPrompt | KeysFrom::SessionWindow => {}
                 KeysFrom::PanelWindow => {
                     // The dialogs are in the main window, and get their keys there.
                     if dialogs::is_in_front(ctx, &self.app) {
@@ -186,19 +252,6 @@ impl Shell {
                     let has_menu = self.app.slash_menu.is_some() || self.app.file_menu.is_some();
                     if has_menu && key.key == Key::Esc {
                         continue;
-                    }
-                }
-                // A question that is not drawn here must not be answered here, not
-                // even one about this session.
-                KeysFrom::SessionWindow => {
-                    let has_unseen = match dialogs::active(&self.app) {
-                        None | Some(ActiveDialog::ContextMenu | ActiveDialog::QueueClear) => {
-                            dialogs::overlay_open(ctx)
-                        }
-                        Some(_) => true,
-                    };
-                    if has_unseen {
-                        break;
                     }
                 }
             }
@@ -267,4 +320,67 @@ fn is_focus_move(event: &egui::Event) -> bool {
             ..
         }
     )
+}
+
+/// Forget what was typed, clicked and dropped in this frame of the window being drawn,
+/// and the item that was chosen in its context menu in the last one.
+pub(super) fn drop_typed_and_clicked(ctx: &egui::Context) {
+    dialogs::context_menu::drop_pending(ctx);
+    ctx.input_mut(|input| {
+        drop(crate::keys::take_keyboard_input(input));
+        input.raw.dropped_files.clear();
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::PointerButton { .. }
+                    | egui::Event::Touch { .. }
+                    | egui::Event::AccessKitActionRequest(_)
+            )
+        });
+    });
+    drop_pointer_buttons(ctx);
+}
+
+/// Make the clicks and drags of this frame, and a button that is still held, act on
+/// nothing.
+///
+/// When a frame begins, egui looks up the widget under the pointer among those of
+/// the frame before, so removing the events is too late. But a widget only reports a
+/// click if the pointer has one. This gives egui a pointer in the same place that
+/// has pressed nothing and lets go now: a release without a press is no click, and
+/// whatever follows a held button ends with it. When the person lets go of the
+/// button later, that is no click either.
+fn drop_pointer_buttons(ctx: &egui::Context) {
+    let is_used = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    if !is_used {
+        return;
+    }
+    crate::dock_tabs::end_drag(ctx);
+    // The widget that egui has seen dragged or dropped hears nothing of it.
+    ctx.set_dragged_id(egui::Id::unique("codemason_dropped_drag"));
+    ctx.stop_dragging();
+    let options = ctx.options(|o| o.input_options);
+    ctx.input_mut(|input| {
+        let pos = input.pointer.interact_pos().unwrap_or_default();
+        let mut events = vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: input.modifiers,
+            },
+        ];
+        if !input.pointer.has_pointer() {
+            events.push(egui::Event::PointerGone);
+        }
+        let raw = egui::RawInput {
+            time: Some(input.time),
+            events,
+            ..egui::RawInput::default()
+        };
+        let pixels_per_point = input.pixels_per_point();
+        let fresh = egui::InputState::default().begin_pass(raw, false, pixels_per_point, options);
+        input.pointer = fresh.pointer;
+    });
 }

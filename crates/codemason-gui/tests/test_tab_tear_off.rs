@@ -8,18 +8,23 @@ mod support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+use codemason_app_core::app::research_review::PendingReview;
+use codemason_app_core::app::research_review_edit::{Property, RecipePlan, ResearchKind};
 use codemason_app_core::sessions_sidebar_state;
-use codemason_gui::dock::PaneId;
+use codemason_config::permission::PermissionRequest;
+use codemason_gui::dialogs::research_review::TRACK_TITLE;
+use codemason_gui::dock::{PaneId, default_layout};
 use codemason_gui::dock_tabs::{LET_GO, MOVE_TO_WINDOW, dock_id};
-use codemason_gui::panel_windows::{WAITING, viewport_id};
+use codemason_gui::panel_windows::{OWN_WINDOW_NOTE, WAITING, WindowKey, viewport_id};
 use codemason_gui::panels::diff::{MARK_REVIEWED, pane_focus_id};
 use codemason_gui::shell::PROMPT_LABEL;
 use craft_ui::docking::{Action, Layout, PanelState, is_dragging};
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, ViewportId, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use rig::{CTRL, Rig, beside, press, rig, rig_with};
+use rig::{CTRL, Rig, beside, draft, open_sessions, press, rig, rig_with, select, selected, view};
 
 /// The first entry that craft-ui puts in the menu of a tab that can be moved.
 const STOCK_ENTRY: &str = "Float Panel";
@@ -102,16 +107,30 @@ fn a_fixed_tab_has_a_menu_with_one_entry() {
 }
 
 #[test]
-fn sessions_and_transcript_have_no_such_entry() {
+fn sessions_have_no_such_entry() {
     let mut rig = rig();
     right_click(&mut rig, PaneId::Sessions);
     assert!(!is_open(&rig));
     assert_eq!(menu_items(&rig), 0);
     assert!(!has_stock_menu(&rig));
+}
 
-    right_click(&mut rig, PaneId::Messages);
-    assert!(has_stock_menu(&rig), "the menu is open");
-    assert!(!is_open(&rig));
+#[test]
+fn the_transcript_has_a_menu_with_one_entry() {
+    for start in [default_layout(), beside()] {
+        let mut rig = rig_with(&start);
+        right_click(&mut rig, PaneId::Messages);
+        assert!(is_open(&rig));
+        assert_eq!(menu_items(&rig), 1);
+        assert!(!has_stock_menu(&rig));
+        rig.press_with(Modifiers::NONE, Key::Escape);
+        assert!(!is_open(&rig));
+
+        // The tabs beside it keep theirs.
+        right_click(&mut rig, PaneId::Workflow);
+        assert!(has_stock_menu(&rig));
+        assert_eq!(menu_items(&rig), 0);
+    }
 }
 
 // ------------------------------------------------------------------- its keys
@@ -575,7 +594,7 @@ fn escape_cancels_the_drag_of_a_group() {
             drag_from(&mut rig, from, to);
             is_dragging::<PaneId>(&rig.harness.ctx, dock_id())
         };
-        // The bar of the transcript is not.
+        // Every bar is, that of the transcript too, whose group stays where it is.
         if is_draggable {
             escape_a_group_drag(&mut rig_with(&beside()), from, to);
             dragged.push(from.x);
@@ -832,5 +851,408 @@ fn a_floating_sidebar_stays_fixed() {
         drag_from(&mut rig, from, to);
         frame(&mut rig, [button(to, false)]);
         assert_eq!(layout(&rig), before, "{from}");
+    }
+}
+
+// ------------------------------------------------------------- the transcript
+
+/// Drags the transcript out of the main window and lets go there.
+fn drag_transcript_out(rig: &mut Rig) {
+    drag(rig, PaneId::Messages, OUTSIDE);
+    frame(rig, [button(OUTSIDE, false), Event::PointerGone]);
+    rig.steps(3);
+}
+
+/// The window of the session `id`.
+fn window_of(id: &str) -> ViewportId {
+    viewport_id(WindowKey::Session(id.to_string()))
+}
+
+#[test]
+fn the_transcript_can_be_dragged_out_and_its_tab_stays() {
+    let mut rig = rig();
+    let [_, id] = open_sessions(&mut rig, ["a", "b"]);
+    let root = rig.harness.input_mut().viewports.entry(ViewportId::ROOT);
+    let screen = egui::Rect::from_min_size(pos2(500.0, 200.0), vec2(1400.0, 900.0));
+    root.or_default().inner_rect = Some(screen);
+    let before = layout(&rig);
+    drag(&mut rig, PaneId::Messages, OUTSIDE);
+    assert!(has_drag_label(&rig));
+    assert_eq!(rig.windows.open(), [], "not yet let go");
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    rig.steps(3);
+    let window = window_of(&id);
+    assert_eq!(rig.windows.open(), [window]);
+    assert_eq!(rig.windows.position(window), Some(pos2(420.0, 240.0)));
+    assert!(rig.windows.has_label_with(window, "message of b"));
+    assert_eq!(selected(&rig), Some(id));
+    assert!(!has_drag_label(&rig));
+    assert_eq!(layout(&rig), before, "the tab stays");
+    assert!(rig.find_tab(PaneId::Messages).is_some());
+    assert!(rig.harness.query_by_label(OWN_WINDOW_NOTE).is_some());
+
+    // While the note is shown, it raises the window.
+    rig.steps(5);
+    rig.windows.commands(window);
+    drag_transcript_out(&mut rig);
+    assert_eq!(rig.windows.open(), [window]);
+    assert_eq!(rig.times_raised(window), 1);
+    assert_eq!(layout(&rig), before);
+}
+
+/// X11 and Windows do not report the release.
+#[test]
+fn leaving_the_window_with_the_transcript_opens_one() {
+    let mut rig = rig();
+    let [id] = open_sessions(&mut rig, ["a"]);
+    let window = window_of(&id);
+    drag(&mut rig, PaneId::Messages, pos2(2.0, 40.0));
+    assert_eq!(rig.windows.open(), []);
+    frame(&mut rig, [Event::PointerGone]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [window]);
+
+    // The pointer comes back with the button still down for egui. The tab is still
+    // there, but its drag is over.
+    rig.steps(5);
+    rig.windows.commands(window);
+    frame(&mut rig, [Event::PointerMoved(pos2(700.0, 300.0))]);
+    frame(&mut rig, [Event::PointerGone]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [window]);
+    assert_eq!(rig.times_raised(window), 0);
+}
+
+#[test]
+fn a_transcript_that_is_not_stored_yet_keeps_its_draft() {
+    for (way, tear_off) in WAYS {
+        let mut rig = rig();
+        assert_eq!(selected(&rig), None);
+        focus_prompt(&mut rig);
+        rig.type_text("the draft");
+        let picture = rig.dir.path().join("picture.png");
+        rig.act(|app| app.session.pending_attachments.push(picture.clone()));
+        tear_off(&mut rig);
+        let id = selected(&rig).expect("it is stored");
+        assert_eq!(rig.windows.open(), [window_of(&id)], "{way}");
+        assert_eq!(draft(&rig, &id), "the draft", "{way}");
+        let attached = view(&rig, &id, |view| view.pending_attachments.clone());
+        assert_eq!(attached, [picture], "{way}");
+    }
+}
+
+/// The ways in which a person gives the selected session a window.
+const WAYS: [(&str, fn(&mut Rig)); 3] = [
+    ("drag", drag_transcript_out),
+    ("menu", choose_in_menu),
+    ("palette", |rig| rig.run("window.transcript")),
+];
+
+fn choose_in_menu(rig: &mut Rig) {
+    right_click(rig, PaneId::Messages);
+    choose(rig);
+}
+
+#[test]
+fn the_menu_and_the_palette_do_the_same() {
+    for (way, tear_off) in WAYS {
+        let mut rig = rig();
+        let [_, id] = open_sessions(&mut rig, ["a", "b"]);
+        let window = window_of(&id);
+        let before = layout(&rig);
+        tear_off(&mut rig);
+        assert_eq!(rig.windows.open(), [window], "{way}");
+        assert_eq!(layout(&rig), before, "{way}: the tab stays");
+        assert_eq!(selected(&rig), Some(id), "{way}");
+        assert!(rig.harness.query_by_label(OWN_WINDOW_NOTE).is_some());
+
+        // While the note is shown, it raises the window.
+        rig.steps(5);
+        rig.windows.commands(window);
+        tear_off(&mut rig);
+        assert_eq!(rig.windows.open(), [window], "{way}");
+        assert_eq!(rig.times_raised(window), 1, "{way}");
+    }
+}
+
+/// The selected session is torn off, then the next one, and so on.
+#[test]
+fn several_transcripts_are_torn_off_in_turn() {
+    for (first, second) in [(0, 1), (1, 2), (2, 0)] {
+        let ways = [WAYS[first], WAYS[second]];
+        let what = ways.map(|(way, _)| way).join(", ");
+        let mut rig = rig();
+        let [a, b, c] = open_sessions(&mut rig, ["a", "b", "c"]);
+        for (id, (_, tear_off)) in [&a, &b].into_iter().zip(ways) {
+            select(&mut rig, id);
+            tear_off(&mut rig);
+        }
+        select(&mut rig, &c);
+        let mut wanted = [&a, &b].map(|id| window_of(id));
+        wanted.sort();
+        let mut open = rig.windows.open();
+        open.sort();
+        assert_eq!(open, wanted, "{what}");
+        assert!(rig.harness.query_by_label(OWN_WINDOW_NOTE).is_none());
+
+        rig.type_in(WindowKey::Session(a.clone()), "in a");
+        focus_prompt(&mut rig);
+        rig.type_text("in c");
+        rig.type_in(WindowKey::Session(b.clone()), "in b");
+        let drafts = [&a, &b, &c].map(|id| draft(&rig, id));
+        assert_eq!(drafts, ["in a", "in b", "in c"], "{what}");
+    }
+}
+
+/// The transcript is in its window already, so the entry of the palette there goes to
+/// its prompt, and does nothing to the session that is selected.
+#[test]
+fn the_palette_of_a_window_opens_no_other_window() {
+    let mut rig = rig();
+    let [a, _] = open_sessions(&mut rig, ["a", "b"]);
+    let window = rig.tear_off_session(&a);
+    rig.press_in(&window, CTRL, Key::P);
+    rig.type_in(&window, "Move Transcript to Own Window");
+    rig.press_in(&window, Modifiers::NONE, Key::Enter);
+    assert!(rig.app().palette.is_none());
+    assert_eq!(rig.windows.open(), [window_of(&a)]);
+    assert!(rig.windows.is_focused(window_of(&a), PROMPT_LABEL));
+}
+
+fn show_shortcuts(rig: &mut Rig, _: &str) {
+    rig.app_mut().show_shortcuts = true;
+}
+
+fn ask_permission(rig: &mut Rig, id: &str) {
+    let request = PermissionRequest {
+        id: "one".to_string(),
+        session_id: id.to_string(),
+        permission: "bash".to_string(),
+        patterns: vec!["ls".to_string()],
+        metadata: serde_json::Value::Null,
+        tool_call_id: None,
+    };
+    rig.app_mut().session.permission_queue.push_back(request);
+}
+
+/// What can come up before the choice is made, unseen.
+const IN_FRONT: [(&str, fn(&mut Rig, &str)); 2] =
+    [("a dialog", show_shortcuts), ("a question", ask_permission)];
+
+#[test]
+fn no_window_opens_from_the_menu_or_the_palette_under_a_dialog() {
+    for (what, come_up) in IN_FRONT {
+        let mut rig = rig();
+        let [id] = open_sessions(&mut rig, ["a"]);
+        right_click(&mut rig, PaneId::Messages);
+        come_up(&mut rig, &id);
+        rig.harness.get_by_label(MOVE_TO_WINDOW).click();
+        rig.steps(5);
+        assert_eq!(rig.windows.open(), [], "{what}, menu");
+        assert!(!is_open(&rig), "{what}");
+    }
+    for (what, come_up) in IN_FRONT {
+        let mut rig = rig();
+        let [id] = open_sessions(&mut rig, ["a"]);
+        rig.press_with(CTRL, Key::P);
+        rig.type_text("Move Transcript to Own Window");
+        come_up(&mut rig, &id);
+        rig.press_with(Modifiers::NONE, Key::Enter);
+        rig.steps(5);
+        assert_eq!(rig.windows.open(), [], "{what}, palette");
+    }
+}
+
+/// A research list that nobody has seen yet goes along, and still waits.
+#[test]
+fn a_research_review_that_was_not_drawn_comes_up_in_the_window() {
+    let mut rig = rig();
+    let [id] = open_sessions(&mut rig, ["a"]);
+    drag(&mut rig, PaneId::Messages, OUTSIDE);
+    let waiting = PendingReview {
+        name: "one".to_string(),
+        topic: "topic".to_string(),
+        plan: RecipePlan {
+            kind: ResearchKind::Track,
+            ranked_by: String::new(),
+            alternatives: Vec::new(),
+            also_seen: Vec::new(),
+            item_kind: "kind".to_string(),
+            properties: vec![Property::named("Version")],
+        },
+        // An edit would stop the clock.
+        deadline: Some(Instant::now() + Duration::from_mins(5)),
+        session_id: Some(id.clone()),
+    };
+    rig.app_mut().research_reviews.push(waiting.clone());
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    // More than the screen waits for after a press.
+    rig.steps(15);
+    let window = window_of(&id);
+    assert_eq!(rig.windows.open(), [window]);
+    assert!(rig.windows.has_label(window, TRACK_TITLE));
+    assert!(rig.harness.query_by_label(TRACK_TITLE).is_none());
+    assert_eq!(rig.app().research_reviews, [waiting]);
+}
+
+#[test]
+fn a_dialog_or_a_question_ends_the_drag_of_the_transcript() {
+    for (what, come_up) in IN_FRONT {
+        let mut rig = rig();
+        let [id] = open_sessions(&mut rig, ["a"]);
+        drag(&mut rig, PaneId::Messages, OUTSIDE);
+        assert!(has_drag_label(&rig), "{what}");
+        // Nobody has seen it when the button is let go.
+        come_up(&mut rig, &id);
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.steps(3);
+        assert_eq!(rig.windows.open(), [], "{what}");
+        assert!(!rig.app().has_session_window(&id), "{what}");
+    }
+}
+
+/// The sessions `a`, `b` and `c`, with `a` selected and a window for `c`, whose queue
+/// can select `b`.
+fn rig_that_can_switch() -> (Rig, [String; 3]) {
+    let mut rig = rig();
+    let ids = open_sessions(&mut rig, ["a", "b", "c"]);
+    rig.tear_off_session(&ids[2]);
+    select(&mut rig, &ids[0]);
+    (rig, ids)
+}
+
+/// The person has taken hold of the session that was shown then, not of the one that
+/// is selected before they let go.
+#[test]
+fn a_switch_ends_the_drag_of_the_transcript() {
+    for is_drawn in [true, false] {
+        let what = format!("drawn before the release: {is_drawn}");
+        let (mut rig, [_, b, c]) = rig_that_can_switch();
+        drag(&mut rig, PaneId::Messages, OUTSIDE);
+        assert!(has_drag_label(&rig), "{what}");
+        rig.run_in_window(&c, &[&format!("/session switch {b}")]);
+        if is_drawn {
+            frame(&mut rig, []);
+            assert!(!has_drag_label(&rig), "{what}");
+        }
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.steps(3);
+        assert_eq!(selected(&rig), Some(b), "{what}");
+        assert_eq!(rig.windows.open(), [window_of(&c)], "{what}");
+    }
+}
+
+/// The same for the menu, whatever is chosen in it before it is seen to be closed.
+#[test]
+fn a_switch_closes_the_menu_of_the_transcript() {
+    for is_drawn in [true, false] {
+        for by_key in [true, false] {
+            let what = format!("drawn before the choice: {is_drawn}, by key: {by_key}");
+            let (mut rig, [_, b, c]) = rig_that_can_switch();
+            right_click(&mut rig, PaneId::Messages);
+            let entry = rig.harness.get_by_label(MOVE_TO_WINDOW).rect().center();
+            rig.run_in_window(&c, &[&format!("/session switch {b}")]);
+            if is_drawn {
+                frame(&mut rig, []);
+            }
+            if by_key {
+                frame(&mut rig, [press(Modifiers::NONE, Key::Enter)]);
+            } else {
+                frame(&mut rig, [Event::PointerMoved(entry)]);
+                frame(&mut rig, [button(entry, true)]);
+                frame(&mut rig, [button(entry, false)]);
+            }
+            rig.steps(5);
+            assert_eq!(selected(&rig), Some(b), "{what}");
+            assert_eq!(rig.windows.open(), [window_of(&c)], "{what}");
+            assert!(!is_open(&rig), "{what}");
+        }
+    }
+}
+
+/// It is still the session that the person has taken hold of.
+#[test]
+fn a_session_that_is_stored_meanwhile_is_torn_off() {
+    for by_menu in [true, false] {
+        let mut rig = rig();
+        focus_prompt(&mut rig);
+        rig.type_text("the draft");
+        if by_menu {
+            right_click(&mut rig, PaneId::Messages);
+        } else {
+            drag(&mut rig, PaneId::Messages, OUTSIDE);
+        }
+        assert_eq!(selected(&rig), None);
+        rig.act(|app| assert!(app.ensure_session()));
+        frame(&mut rig, []);
+        let id = selected(&rig).expect("it is stored");
+        if by_menu {
+            choose(&mut rig);
+        } else {
+            frame(&mut rig, [button(OUTSIDE, false)]);
+            rig.steps(3);
+        }
+        assert_eq!(rig.windows.open(), [window_of(&id)], "menu: {by_menu}");
+        assert_eq!(draft(&rig, &id), "the draft", "menu: {by_menu}");
+        assert_eq!(selected(&rig), Some(id), "menu: {by_menu}");
+    }
+}
+
+#[test]
+fn the_transcript_cannot_be_moved_inside() {
+    for start in [default_layout(), beside()] {
+        let mut rig = rig_with(&start);
+        open_sessions(&mut rig, ["a"]);
+        let targets = [
+            pos2(700.0, 300.0),
+            tab_at(&rig, PaneId::Workflow),
+            tab_at(&rig, PaneId::Tasks),
+            pos2(1390.0, 300.0),
+        ];
+        for to in targets {
+            let before = layout(&rig);
+            drag(&mut rig, PaneId::Messages, to);
+            frame(&mut rig, [button(to, false)]);
+            rig.steps(3);
+            assert_eq!(layout(&rig), before, "{to}");
+            assert_eq!(rig.windows.open(), [], "{to}");
+        }
+    }
+}
+
+/// The bar of the transcript's tabs can be picked up and goes nowhere, as that of the
+/// left column (`the_left_group_cannot_be_dragged`).
+#[test]
+fn the_group_of_the_transcript_stays() {
+    for start in [default_layout(), beside()] {
+        let mut rig = rig_with(&start);
+        open_sessions(&mut rig, ["a"]);
+        let tab = tab_at(&rig, PaneId::Messages);
+        let bar_of = |rig: &Rig| {
+            let bars = rig.harness.query_all_by_label("Move tab group");
+            let mut centers = bars.map(|bar| bar.rect().center());
+            centers.find(|bar| bar.x > tab.x).expect("a bar")
+        };
+        let before = layout(&rig);
+        for to in [pos2(700.0, 300.0), pos2(1390.0, 300.0), OUTSIDE] {
+            let from = bar_of(&rig);
+            drag_from(&mut rig, from, to);
+            let is_dragged = is_dragging::<PaneId>(&rig.harness.ctx, dock_id());
+            assert!(is_dragged, "it can be picked up: {to}");
+            assert!(!has_drag_label(&rig), "{to}");
+            frame(&mut rig, [button(to, false)]);
+            rig.steps(3);
+            assert_eq!(layout(&rig), before, "{to}");
+            assert_eq!(rig.windows.open(), [], "{to}");
+        }
+        // Nor does its menu, which opens with the keyboard, offer to move it.
+        let bars = rig.harness.query_all_by_label("Move tab group");
+        let mut bars = bars.filter(|bar| bar.rect().center().x > tab.x);
+        bars.next().expect("a bar").focus();
+        drop(bars);
+        rig.steps(2);
+        rig.press_with(Modifiers::NONE, Key::Enter);
+        assert!(has_stock_menu(&rig));
+        assert!(rig.harness.query_by_label("Move Group To").is_none());
     }
 }

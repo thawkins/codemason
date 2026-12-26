@@ -477,7 +477,6 @@ impl App {
         if self.session.permission_queue.len() == before {
             return;
         }
-        self.note_permission_front();
         if self.session.permission_queue.is_empty() {
             self.status_after_permissions(false);
         }

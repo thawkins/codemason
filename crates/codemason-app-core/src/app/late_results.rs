@@ -174,7 +174,7 @@ impl App {
     /// * `origin` - the session recorded when the job started.
     /// * `job` - the word after `[wait]` in the job's status lines.
     /// * `show` - sets the status line, and its timer in the main window.
-    pub(super) fn show_job_status(
+    pub(crate) fn show_job_status(
         &mut self,
         origin: Option<&str>,
         job: &str,

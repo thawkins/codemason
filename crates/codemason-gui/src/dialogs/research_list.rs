@@ -575,6 +575,14 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<()>(state_id())).is_some()
 }
 
+/// Close the dialog without doing anything, as Escape does.
+pub(super) fn close(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove::<()>(state_id());
+        d.remove::<Pending>(pending_id());
+    });
+}
+
 /// The Material tone a row's status is drawn in.
 ///
 /// # Arguments
@@ -843,10 +851,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     }
     // Esc or a click outside closes too.
     if chosen.is_some() || close || modal.should_close() {
-        ctx.data_mut(|d| {
-            d.remove::<()>(state_id());
-            d.remove::<Pending>(pending_id());
-        });
+        self::close(ctx);
         return chosen;
     }
     None

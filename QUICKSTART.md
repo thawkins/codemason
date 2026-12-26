@@ -2578,6 +2578,14 @@ The GUI supports mouse interaction:
   `Log`, `Tasks` and `Memory` open in a window of their own. `Move to own window` in
   the tab's right-click menu does the same. Close the window to put the tab back (see
   `GUI-QUICKSTART.md`, "Tabs in windows of their own").
+- **Drag the `Transcript` tab out of the window** — the selected session opens in a
+  window of its own, with a full prompt. `Move to own window` in the tab's right-click
+  menu and `Move Transcript to Own Window` in the command palette do the same. Close
+  the window to have the session in the main window again; draft, attachments and queue
+  are kept (see `GUI-QUICKSTART.md`, "Sessions in windows of their own").
+- **Drop files on a window** — an image is attached to the next message of the session
+  shown there, and any other file or folder is mentioned with `@` (see
+  `GUI-QUICKSTART.md`, "Attaching files").
 - **Right-click** — opens a context menu: **Copy**, **Cut** or **Paste** on the
   prompt, and **Cut**, **Copy**, **Paste** or **Select all** on any dialog text
   field (the field it is opened on takes the keyboard and keeps the selection
@@ -2700,7 +2708,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/thinking-display show\|hide\|collapse` | Set how thinking text shows (config key `thinking_display`) |
 | `/undo` | Remove the last turn and restore the files it changed |
 | `/redo` | Put back the turn the last `/undo` removed |
-| `/editor` | Edit the prompt in `$VISUAL` or `$EDITOR` (GUI; leader `e`) |
+| `/editor` | Edit the prompt of this session in `$VISUAL` or `$EDITOR` (GUI; leader `e`) |
 | `/stats [--days N] [--project] [--json]` | Usage and cost per model across sessions (CLI: `cdmn stats`) |
 | `/model` | Switch model |
 | `/thinking auto|off|low|medium|high` | Switch reasoning level for the active model |

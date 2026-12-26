@@ -54,7 +54,7 @@ const BESIDE: Vec2 = Vec2::new(40.0, 40.0);
 /// The request to show a pane in a window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TearOff {
-    /// The pane.
+    /// The pane. The transcript stands for the selected session.
     pub pane: PaneId,
     /// Where the pointer let go of its tab, in the main window's points.
     pub pointer: Option<Pos2>,
@@ -177,9 +177,24 @@ impl PanelWindows {
     /// * `ctx` - the context that all windows share.
     /// * `key` - what the window shows.
     pub fn call_for(&mut self, ctx: &egui::Context, key: &WindowKey) {
-        let window = viewport_id(key);
+        if self.is_open(key) {
+            self.call_for_window(ctx, viewport_id(key));
+        }
+    }
+
+    /// [`Self::call_for`] for the main window.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    pub fn call_for_main(&mut self, ctx: &egui::Context) {
+        self.call_for_window(ctx, ViewportId::ROOT);
+    }
+
+    /// Let `window` ask for attention, unless it has the focus.
+    fn call_for_window(&mut self, ctx: &egui::Context, window: ViewportId) {
         // One that may still get the focus asks by itself.
-        if !self.is_open(key) || self.raised.iter().any(|raised| raised.window == window) {
+        if self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
         let check_at = self.now(ctx);
@@ -267,6 +282,24 @@ impl PanelWindows {
     #[must_use]
     pub fn has_focus(&self, ctx: &egui::Context) -> bool {
         self.open_ids().any(|window| is_focused(ctx, window))
+    }
+
+    /// The session whose window a person is working in.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    ///
+    /// # Returns
+    ///
+    /// Its full id, or `None` when no window of a session has the focus.
+    #[must_use]
+    pub fn focused_session(&self, ctx: &egui::Context) -> Option<String> {
+        let mut open = self.windows.iter().filter(|window| window.title.is_some());
+        open.find_map(|window| match &window.key {
+            WindowKey::Session(id) if is_focused(ctx, viewport_id(&window.key)) => Some(id.clone()),
+            _ => None,
+        })
     }
 
     /// Forget the window of `key`. It closes with the next frame of the main window.

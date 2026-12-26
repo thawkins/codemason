@@ -4652,8 +4652,8 @@ pub struct App {
     pub bg_tasks: Vec<BgTaskView>,
     /// Whether the keybindings help panel is currently visible.
     pub show_shortcuts: bool,
-    /// Whether the prompt is out in an external editor (`/editor`); the
-    /// prompt is locked meanwhile.
+    /// Whether a prompt is out in an external editor (`/editor`): that of
+    /// `external_editor_owner`, which is locked meanwhile.
     pub external_editor_open: bool,
     /// Whether an Esc that reaches the input handler may stop a running
     /// turn. Always `true` in the TUI, where the prompt owns the keyboard.
@@ -4662,10 +4662,9 @@ pub struct App {
     /// Esc pressed elsewhere or sent by a dialog to close itself never
     /// cancels the turn.
     pub esc_stops_turn: bool,
-    /// The session whose prompt is out in the external editor (`None` for a
-    /// view with no session yet), so the result goes back to that session
-    /// even when another one is focused by then.
-    pub external_editor_owner: Option<String>,
+    /// The session whose prompt is out in the external editor, so the result
+    /// goes back to that session even when another one is focused by then.
+    pub(crate) external_editor_owner: Option<super::SessionOrigin>,
     /// Whether this frontend draws the keybindings help panel. When `false`,
     /// `?` on an empty prompt is typed like any other character instead of
     /// opening an invisible, input-locking panel. Defaults to `true`.
@@ -4703,9 +4702,9 @@ pub struct App {
     pub theme_editor: Option<ThemeEditorState>,
     /// The command palette, while it is open.
     pub palette: Option<crate::palette::PaletteState>,
-    /// The actions that the frontend has been asked to run, oldest first
-    /// ([`App::take_frontend_action`]).
-    pub(crate) frontend_actions: std::collections::VecDeque<String>,
+    /// The actions that the frontend has been asked to run, and by which
+    /// session, oldest first ([`App::take_frontend_action`]).
+    pub(crate) frontend_actions: std::collections::VecDeque<(String, super::SessionOrigin)>,
     /// Active config-save picker dialog (`/config list`), if any.
     pub config_save_picker: Option<ConfigSavePickerState>,
     /// Custom agent definitions loaded from disk at startup.
@@ -6063,12 +6062,11 @@ impl App {
     pub fn poll_timers(&mut self) {
         self.poll_status_expiry();
         for id in self.session_windows() {
-            if let Some(entered) = self.enter_session(&id) {
-                self.poll_status_expiry();
-                self.poll_run_cost_banner_expiry();
-                self.poll_question_expiry();
-                self.leave_session(entered);
-            }
+            self.with_entered_session(&id, |app| {
+                app.poll_status_expiry();
+                app.poll_run_cost_banner_expiry();
+                app.poll_question_expiry();
+            });
         }
         self.poll_run_cost_banner_expiry();
         self.poll_question_expiry();

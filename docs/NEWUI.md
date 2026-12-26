@@ -353,3 +353,7 @@ Total: about 12 to 16 working days. Phases 1 and 2 can run in parallel; 4 and
   `material::menu::menu_frame`, and the label beside a tab that is dragged out is
   `material::feedback::drag_tooltip`. The entry in the menu of `Workflow` and
   `Diff` is a plain button, because craft-ui draws that menu.
+- A session can have a window of its own too (`SPEC.md`, 6.1e), from the `Transcript`
+  tab, whose menu is that of a fixed tab. Its transcript is the page and its prompt the
+  field of the main window (`page_ui`). The note in the main window has a filled button,
+  `Show window`, and a text button, `Bring it back`.

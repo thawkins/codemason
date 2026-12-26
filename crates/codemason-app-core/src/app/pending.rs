@@ -105,9 +105,9 @@ impl App {
     /// Whether the housekeeping pass has anything to apply or watch: a
     /// background job that will deposit a result, a deposited result not yet
     /// applied, or a state the pass advances on its own (an active swarm, a
-    /// pending autopilot continuation, a running `/bench`, a spinner latch it
-    /// reaps, the Agents panel's reconcile, an unadopted MCP client, an
-    /// unflushed history).
+    /// pending autopilot continuation, a queue whose wait is over, a running
+    /// `/bench`, a spinner latch it reaps, the Agents panel's reconcile, an
+    /// unadopted MCP client, an unflushed history).
     ///
     /// # Returns
     ///
@@ -151,7 +151,7 @@ impl App {
             || (self.workflow_pane.shown && self.workflow_pane.is_reading());
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())
-            .any(session_outstanding);
+            .any(|view| session_outstanding(view) || self.queue_can_go_on(view));
         let watched = self.active_bench_task_id.is_some()
             || self.govcreate_running
             || self.code_index_busy
