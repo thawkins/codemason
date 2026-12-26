@@ -80,6 +80,7 @@ pub mod router;
 pub mod sandboxes;
 pub mod session_menu;
 pub mod shortcuts;
+pub mod spec_coverage;
 pub mod spec_create;
 pub mod spec_implement;
 pub mod stores;
@@ -379,7 +380,8 @@ pub fn locks_prompt(app: &App) -> bool {
 /// dialogs, the Research Create, Plan, Review and List dialogs, the Cron dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
 /// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation, the
-/// Web search settings or the question before a workflow run is cancelled.
+/// Web search settings, the question before a workflow run is cancelled or the
+/// coverage report over a session map in the main window.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -418,6 +420,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || dirs::is_open(ctx)
         || trust_folder::is_open(ctx)
         || workflow_cancel::is_open(ctx)
+        || spec_coverage::is_open_in(ctx, egui::ViewportId::ROOT)
 }
 
 /// Whether a dialog of any kind is in front of the panes: one of app-core's

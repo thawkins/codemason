@@ -249,10 +249,20 @@ pub fn linear_progress(ui: &mut egui::Ui, palette: &Palette, progress: Option<f3
 /// * `rect` - where the track goes.
 /// * `progress` - as [`linear_progress`] takes it.
 pub fn paint_linear_progress(ui: &egui::Ui, palette: &Palette, rect: Rect, progress: Option<f32>) {
-    let m3 = &palette.m3;
+    paint_progress_in(ui, palette, rect, progress, rgb(palette.m3.primary));
+}
+
+/// [`paint_linear_progress`] with the done part in `active` instead of the
+/// `primary` colour, for a bar that also says how the task stands.
+pub(super) fn paint_progress_in(
+    ui: &egui::Ui,
+    palette: &Palette,
+    rect: Rect,
+    progress: Option<f32>,
+    active: Color32,
+) {
     let rounded = CornerRadius::same((TRACK_HEIGHT / 2.0) as u8);
-    let track = rgb(m3.secondary_container);
-    let active = rgb(m3.primary);
+    let track = rgb(palette.m3.secondary_container);
     ui.painter().rect_filled(rect, rounded, track);
     let (from, to) = match progress {
         Some(done) => (0.0, done.clamp(0.0, 1.0)),

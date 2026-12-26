@@ -34,12 +34,14 @@ use crate::sessions_sidebar_state::{
 mod ends;
 mod events;
 mod requests;
+mod updates;
 
 use ends::RunEnds;
 pub(crate) use ends::read_coverage;
 pub(crate) use events::autofix_text;
 pub use events::{MapEvent, MapEvents, Outcome};
 use requests::{OpenRequests, key_of, open_requests};
+pub use updates::UPDATE_RATES;
 
 /// Name of the box for sessions whose project record is gone.
 pub const NO_PROJECT: &str = "No project";
@@ -364,9 +366,22 @@ impl From<&Waiting> for ClockKey {
     }
 }
 
-/// What the session map keeps between two snapshots.
+/// What the session map keeps between two snapshots. It is here and not in the
+/// pane, so that the tab and the window show one map.
 #[derive(Debug, Default)]
 pub struct SessionMapState {
+    /// The map as last read; `None` until it is first shown.
+    pub snapshot: Option<Arc<Snapshot>>,
+    /// When it was read.
+    pub read_at: Option<Instant>,
+    /// Whether reading and motion have stopped.
+    pub is_paused: bool,
+    /// The groups of sessions that are shown.
+    pub filters: Filters,
+    /// When Auto-fix last asked the forges, if it ever did.
+    pub requests_checked: Option<chrono::DateTime<chrono::Utc>>,
+    /// Seconds between two updates.
+    update_secs: u64,
     /// What happened since the app was started.
     pub events: MapEvents,
     /// The present state of everything that works or waits, and since when.
