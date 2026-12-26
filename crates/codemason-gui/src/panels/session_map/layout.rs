@@ -2,16 +2,17 @@
 //!
 //! A box holds one column of sessions, each with its loop, spec and agent cards
 //! below it, and one column of requests at its right. A line between
-//! neighbours is straight. Every other line runs where no card can be: in a
-//! gutter at the side of its box, in the gap above a session's block, below the
+//! neighbours is straight. A session's line to another of its requests
+//! branches off in the gap between the two columns, unless a run card is in the
+//! way. Every other line runs where no card can be: in a gutter at the side of its box, in the gap above a session's block, below the
 //! cards of a box, between two columns of boxes or below all boxes.
 //!
 //! Dependencies: `codemason_app_core::session_map` for the snapshot, and egui's
 //! geometry types. Nothing here draws or reads anything.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use codemason_app_core::session_map::{MapProject, MapSession, Snapshot, Work};
+use codemason_app_core::session_map::{MapProject, MapSession, Snapshot, SpecRunState, Work};
 use codemason_storage::RequestKey;
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
@@ -25,11 +26,11 @@ pub const AGENT_CARD: Vec2 = vec2(222.0, 32.0);
 pub const REQUEST_CARD: Vec2 = vec2(236.0, 74.0);
 /// How far a card stands right of the one it hangs below.
 pub const INDENT: f32 = 28.0;
-/// Room at the sides and the bottom of a box.
+/// Room at the sides of a box, and the least at its bottom.
 pub const LANE_PADDING: f32 = 26.0;
 /// Room at the top of a box, for its title and the lines above the first block.
 pub const LANE_HEADER: f32 = 48.0;
-/// The least room between two boxes.
+/// The least room between two boxes; more between columns that lines run in.
 pub const LANE_GAP: f32 = 16.0;
 /// Room between a session and the request column, for the label `opened`.
 const OPENED_GAP: f32 = 86.0;
@@ -37,8 +38,12 @@ const OPENED_GAP: f32 = 86.0;
 const STACK_GAP: f32 = 12.0;
 /// Room between two sessions' blocks and between two requests, for a label.
 const BLOCK_GAP: f32 = 54.0;
-/// The part of the gap above a block in which lines run level.
+/// The least part of the gap above a block in which lines run level.
 const ROUTE_CHANNEL: f32 = 14.0;
+/// The least distance between two lines that run side by side.
+const LINE_SPACING: f32 = 4.0;
+/// How far left of the request column a session's line branches off.
+const TRUNK_INSET: f32 = 16.0;
 /// Distance between two upright lines in a gutter.
 const TRACK: f32 = 12.0;
 /// How far left of a session's right edge a line leaves its top.
@@ -147,6 +152,8 @@ enum Route {
     Tree,
     /// One segment, between neighbours.
     Straight,
+    /// Down a trunk in the gap between the columns to a session's own request.
+    Branch,
     /// Through the gutters on this side, on track `n` of each box; `cross` is
     /// its number among the lines that leave their box.
     Gutter {
@@ -164,10 +171,32 @@ struct Link {
     is_live: bool,
 }
 
+/// The width of a channel in which `lines` lines run side by side.
+fn channel(least: f32, lines: usize) -> f32 {
+    least.max(LINE_SPACING * (lines + 1) as f32)
+}
+
+/// How many of `session`'s lines to requests run in the gap above its block:
+/// those to requests that are not its own, and, past a run card, those to its
+/// own requests but the first.
+fn lines_above(project: &MapProject, session: &MapSession, known: &HashSet<&RequestKey>) -> usize {
+    let has_runs = session.loop_run.is_some() || session.spec_run.is_some();
+    let beside = if has_runs { 1 } else { usize::MAX };
+    let own = project.requests.iter().filter(|r| r.owner == session.id);
+    let direct: HashSet<&RequestKey> = own.take(beside).map(|r| &r.key).collect();
+    session
+        .requests
+        .iter()
+        .filter(|key| known.contains(key) && !direct.contains(key))
+        .count()
+}
+
 /// Puts the cards of `project`, box number `lane`, into `placed` and `order`.
+/// `known` are the requests of all boxes.
 fn place_cards(
     lane: usize,
     project: &MapProject,
+    known: &HashSet<&RequestKey>,
     placed: &mut HashMap<CardId, Placed>,
     order: &mut Vec<CardId>,
 ) -> Content {
@@ -178,7 +207,8 @@ fn place_cards(
         .flat_map(|s| s.agents.iter().map(|a| a.depth.max(1)))
         .max();
     let agents_right = deepest.map_or(0.0, |depth| (depth as f32).mul_add(INDENT, AGENT_CARD.x));
-    let request_x = (SESSION_CARD.x + OPENED_GAP).max(agents_right + STACK_GAP);
+    // Room for the trunk of the session's lines right of those cards.
+    let request_x = (SESSION_CARD.x + OPENED_GAP).max(2.0f32.mul_add(STACK_GAP, agents_right));
 
     let mut content = Content::default();
     let mut put = |id: CardId, rect: Rect, row: usize, block: f32| {
@@ -199,6 +229,8 @@ fn place_cards(
     let mut request_row = 0;
     let mut request_next = block;
     for (row, session) in project.sessions.iter().enumerate() {
+        // A gap with many lines in it is higher.
+        block += channel(ROUTE_CHANNEL, lines_above(project, session, known)) - ROUTE_CHANNEL;
         let top = Rect::from_min_size(pos2(0.0, block), SESSION_CARD);
         put(CardId::Session(session.id.clone()), top, row, block);
         let mut y = top.bottom() + STACK_GAP;
@@ -254,21 +286,22 @@ fn place_cards(
 fn tree_links(session: &MapSession, links: &mut Vec<Link>) {
     let top = CardId::Session(session.id.clone());
     let working = session.work == Work::Working;
+    // With each run card, whether its run goes on.
     let runs = [
         session
             .loop_run
             .as_ref()
-            .map(|_| CardId::Loop(session.id.clone())),
-        session
-            .spec_run
-            .as_ref()
-            .map(|_| CardId::Spec(session.id.clone())),
+            .map(|run| (CardId::Loop(session.id.clone()), run.end.is_none())),
+        session.spec_run.as_ref().map(|run| {
+            let goes_on = run.state == SpecRunState::Running;
+            (CardId::Spec(session.id.clone()), goes_on)
+        }),
     ];
-    links.extend(runs.into_iter().flatten().map(|to| Link {
+    links.extend(runs.into_iter().flatten().map(|(to, goes_on)| Link {
         from: top.clone(),
         to,
         kind: LineKind::Agent,
-        is_live: working,
+        is_live: working && goes_on,
     }));
     // The cards an agent can hang below, by depth.
     let mut above: Vec<(usize, CardId)> = Vec::new();
@@ -325,6 +358,13 @@ fn is_straight(snapshot: &Snapshot, link: &Link, from: Placed, to: Placed, links
     if from.lane != to.lane {
         return false;
     }
+    // Of two lines that point at each other, one goes around.
+    let is_second = || {
+        from.row > to.row
+            && links.iter().any(|other| {
+                other.kind == link.kind && (&other.from, &other.to) == (&link.to, &link.from)
+            })
+    };
     match link.kind {
         LineKind::Agent => false,
         LineKind::Opened => (from.rect.top() - to.rect.top()).abs() < 0.5,
@@ -334,16 +374,31 @@ fn is_straight(snapshot: &Snapshot, link: &Link, from: Placed, to: Placed, links
                 && upper.loop_run.is_none()
                 && upper.spec_run.is_none()
                 && upper.agents.is_empty()
+                && !is_second()
         }
-        // Of two requests that wait for each other, one line goes around.
-        LineKind::WaitsFor => {
-            from.row.abs_diff(to.row) == 1
-                && (from.row < to.row
-                    || !links.iter().any(|other| {
-                        other.kind == link.kind
-                            && (&other.from, &other.to) == (&link.to, &link.from)
-                    }))
-        }
+        LineKind::WaitsFor => from.row.abs_diff(to.row) == 1 && !is_second(),
+    }
+}
+
+/// Whether `link` goes from a session to a request in its own block with no run
+/// card between them.
+fn is_branch(snapshot: &Snapshot, link: &Link, from: Placed, to: Placed) -> bool {
+    if link.kind != LineKind::Opened || from.lane != to.lane {
+        return false;
+    }
+    let session = &snapshot.projects[from.lane].sessions[from.row];
+    (from.block - to.block).abs() < 0.5 && session.loop_run.is_none() && session.spec_run.is_none()
+}
+
+/// How far below the middle of a card's side a routed line meets it, so that
+/// lines that go different ways do not lie on each other.
+const fn port_offset(kind: LineKind, is_end: bool) -> f32 {
+    match (kind, is_end) {
+        (LineKind::Opened, true) => -16.0,
+        (LineKind::WaitsFor, true) => 16.0,
+        (LineKind::ForkedFrom, false) => -12.0,
+        (LineKind::ForkedFrom, true) => 12.0,
+        (LineKind::Opened | LineKind::WaitsFor, false) | (LineKind::Agent, _) => 0.0,
     }
 }
 
@@ -391,10 +446,13 @@ struct Boxes {
     column_right: Vec<f32>,
     /// The bottom of the lowest box.
     bottom: f32,
+    /// The room right of each column.
+    column_gap: f32,
 }
 
-/// Puts each box of `sizes` below the shortest of `columns` columns.
-fn stack_boxes(sizes: &[Vec2], columns: usize) -> Boxes {
+/// Puts each box of `sizes` below the shortest of `columns` columns, which
+/// stand `column_gap` apart.
+fn stack_boxes(sizes: &[Vec2], columns: usize, column_gap: f32) -> Boxes {
     let columns = columns.clamp(1, sizes.len().max(1));
     let mut heights = vec![0.0_f32; columns];
     let mut widths = vec![0.0_f32; columns];
@@ -414,7 +472,7 @@ fn stack_boxes(sizes: &[Vec2], columns: usize) -> Boxes {
     let mut x = 0.0;
     for width in &widths {
         lefts.push(x);
-        x += width + LANE_GAP;
+        x += width + column_gap;
     }
     let rects: Vec<Rect> = spots
         .iter()
@@ -426,6 +484,7 @@ fn stack_boxes(sizes: &[Vec2], columns: usize) -> Boxes {
         column: spots.iter().map(|&(n, _)| n).collect(),
         column_right: lefts.iter().zip(&widths).map(|(l, w)| l + w).collect(),
         rects,
+        column_gap,
     }
 }
 
@@ -439,15 +498,17 @@ struct Plan<'a> {
 }
 
 impl Plan<'_> {
-    /// The corners from the card at `end` to track `track` of the gutter;
-    /// `over_top` leaves a session through the gap above it, because its own
-    /// request stands between it and the right gutter.
+    /// The corners from the card at `end` to track `track` of the gutter,
+    /// leaving its side `offset` below the middle. `over_top` instead leaves a
+    /// session through the gap above it, because a card stands between it and
+    /// the right gutter.
     fn to_gutter(
         &self,
         end: Placed,
         rect: Rect,
         side: Side,
         track: usize,
+        offset: f32,
         over_top: bool,
         above: &mut HashMap<(usize, u32), usize>,
     ) -> Vec<Pos2> {
@@ -455,7 +516,8 @@ impl Plan<'_> {
         match side {
             Side::Left => {
                 let x = origin - track_offset(track);
-                vec![rect.left_center(), pos2(x, rect.center().y)]
+                let y = rect.center().y + offset;
+                vec![pos2(rect.left(), y), pos2(x, y)]
             }
             Side::Right => {
                 let x = origin + self.contents[end.lane].right + track_offset(track);
@@ -464,12 +526,14 @@ impl Plan<'_> {
                     let used = above.entry(block).or_default();
                     let top = self.boxes.rects[end.lane].top() + end.block;
                     let count = self.tracks.above[&block];
-                    let y = spread(top - ROUTE_CHANNEL, ROUTE_CHANNEL, *used, count);
+                    let height = channel(ROUTE_CHANNEL, count);
+                    let y = spread(top - height, height, *used, count);
                     *used += 1;
                     let start = pos2(rect.right() - TOP_EXIT, rect.top());
                     vec![start, pos2(start.x, y), pos2(x, y)]
                 } else {
-                    vec![rect.right_center(), pos2(x, rect.center().y)]
+                    let y = rect.center().y + offset;
+                    vec![pos2(rect.right(), y), pos2(x, y)]
                 }
             }
         }
@@ -478,14 +542,15 @@ impl Plan<'_> {
     /// The level line below the cards of box `lane` for crossing line `n`.
     fn below_cards(&self, lane: usize, n: usize) -> f32 {
         let top = self.boxes.rects[lane].top() + self.contents[lane].bottom;
-        spread(top, LANE_PADDING, n, self.tracks.cross)
+        let height = channel(LANE_PADDING, self.tracks.cross);
+        spread(top, height, n, self.tracks.cross)
     }
 
     /// The upright line at the right of box `lane`'s column for crossing line
     /// `n`.
     fn beside_column(&self, lane: usize, n: usize) -> f32 {
         let right = self.boxes.column_right[self.boxes.column[lane]];
-        spread(right, LANE_GAP, n, self.tracks.cross)
+        spread(right, self.boxes.column_gap, n, self.tracks.cross)
     }
 }
 
@@ -504,11 +569,16 @@ impl Plan<'_> {
 pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
     let mut placed = HashMap::new();
     let mut order = Vec::new();
+    let known: HashSet<&RequestKey> = snapshot
+        .projects
+        .iter()
+        .flat_map(|project| project.requests.iter().map(|r| &r.key))
+        .collect();
     let contents: Vec<Content> = snapshot
         .projects
         .iter()
         .enumerate()
-        .map(|(lane, project)| place_cards(lane, project, &mut placed, &mut order))
+        .map(|(lane, project)| place_cards(lane, project, &known, &mut placed, &mut order))
         .collect();
 
     // How each line runs, and so how wide the gutters are.
@@ -529,6 +599,8 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
             Route::Tree
         } else if is_straight(snapshot, link, from, to, &links) {
             Route::Straight
+        } else if is_branch(snapshot, link, from, to) {
+            Route::Branch
         } else {
             let side = if link.kind == LineKind::ForkedFrom {
                 Side::Left
@@ -557,17 +629,19 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
         routes.push((link, from, to, route));
     }
 
+    let below = channel(LANE_PADDING, tracks.cross);
     let sizes: Vec<Vec2> = contents
         .iter()
         .zip(&tracks.gutters)
         .map(|(content, [left, right])| {
             vec2(
                 width_of(left + right) + 2.0f32.mul_add(LANE_PADDING, content.right),
-                content.bottom + LANE_PADDING,
+                content.bottom + below,
             )
         })
         .collect();
-    let boxes = stack_boxes(&sizes, columns);
+    let column_gap = channel(LANE_GAP, tracks.cross);
+    let boxes = stack_boxes(&sizes, columns, column_gap);
     let origins: Vec<f32> = boxes
         .rects
         .iter()
@@ -603,15 +677,27 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
                     }
                     _ => vec![start.center_top(), end.center_bottom()],
                 },
+                Route::Branch => {
+                    let trunk = end.left() - TRUNK_INSET;
+                    vec![
+                        start.right_center(),
+                        pos2(trunk, start.center().y),
+                        pos2(trunk, end.center().y),
+                        end.left_center(),
+                    ]
+                }
                 Route::Gutter {
                     side,
                     tracks: (first, second),
                     cross,
                 } => {
                     let over_top = link.kind == LineKind::Opened;
-                    let mut points = plan.to_gutter(from, start, side, first, over_top, &mut above);
+                    let leave = port_offset(link.kind, false);
+                    let mut points =
+                        plan.to_gutter(from, start, side, first, leave, over_top, &mut above);
                     // It enters the target from the gutter, at its side.
-                    let mut back = plan.to_gutter(to, end, side, second, false, &mut above);
+                    let enter = port_offset(link.kind, true);
+                    let mut back = plan.to_gutter(to, end, side, second, enter, false, &mut above);
                     back.reverse();
                     if let Some(n) = cross {
                         let (x, back_x) = (points[points.len() - 1].x, back[0].x);
@@ -623,7 +709,7 @@ pub fn lay_out(snapshot: &Snapshot, columns: usize) -> MapLayout {
                         );
                         points.extend([pos2(x, y), pos2(column, y)]);
                         if plan.boxes.column[from.lane] != plan.boxes.column[to.lane] {
-                            let bus = spread(boxes.bottom, LANE_GAP, n, tracks.cross);
+                            let bus = spread(boxes.bottom, column_gap, n, tracks.cross);
                             points.extend([pos2(column, bus), pos2(back_column, bus)]);
                         }
                         points.extend([pos2(back_column, back_y), pos2(back_x, back_y)]);

@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use codemason_agent::session::loop_state::LoopSpec;
+use codemason_app_core::app::SpecOutcome;
 use codemason_app_core::session_map::{
-    Counts, MapAgent, MapLoop, MapProject, MapRequest, MapSession, MapSpec, RequestStatus,
+    Counts, LoopEnd, MapAgent, MapLoop, MapProject, MapRequest, MapSession, MapSpec, RequestStatus,
     Snapshot, SpecRunState, Work,
 };
 use codemason_gui::panels::session_map::layout::{
@@ -348,7 +349,11 @@ fn lines_outside_the_trees_have_tracks_of_their_own() {
                 for b in &runs[i + 1..] {
                     let (&(one, top, bottom), &(two, other_top, other_bottom)) = (a, b);
                     let apart = bottom <= other_top || other_bottom <= top;
-                    assert!(one == two || apart, "{a:?} {b:?}");
+                    let (first, second) = (&layout.lines[one], &layout.lines[two]);
+                    let trunk = first.kind == LineKind::Opened
+                        && second.kind == LineKind::Opened
+                        && first.from == second.from;
+                    assert!(one == two || apart || trunk, "{a:?} {b:?}");
                 }
             }
         }
@@ -471,6 +476,19 @@ fn requests_that_wait_for_each_other_have_two_lines_apart() {
 }
 
 #[test]
+fn sessions_forked_from_each_other_have_two_lines_apart() {
+    let mut one = session("one");
+    one.forked_from = Some("two".to_string());
+    let mut two = session("two");
+    two.forked_from = Some("one".to_string());
+    let snapshot = snapshot_of(vec![project("p", vec![one, two], Vec::new())]);
+    let layout = lay_out(&snapshot, 1);
+
+    assert_eq!(layout.lines.len(), 2);
+    assert_lines_apart(&layout);
+}
+
+#[test]
 fn a_fork_without_its_source_has_no_line() {
     let mut orphan = session("orphan");
     orphan.forked_from = Some("gone".to_string());
@@ -576,4 +594,163 @@ fn a_wide_view_gives_more_columns_than_a_tall_one() {
 
     assert_eq!(best_columns(&snapshot, vec2(4000.0, 300.0)), 6);
     assert_eq!(best_columns(&snapshot, vec2(300.0, 4000.0)), 1);
+}
+
+/// Lines of one kind from one card may share a trunk, and into one card may
+/// merge at its edge. No others may lie on each other, and no two may run
+/// close beside each other.
+fn assert_lines_apart(layout: &MapLayout) {
+    for (i, one) in layout.lines.iter().enumerate() {
+        for two in &layout.lines[i + 1..] {
+            let may_merge = one.kind == two.kind && (one.from == two.from || one.to == two.to);
+            for a in one.points.windows(2) {
+                for b in two.points.windows(2) {
+                    let (a, b) = (
+                        Rect::from_two_pos(a[0], a[1]),
+                        Rect::from_two_pos(b[0], b[1]),
+                    );
+                    let along_x = a.width().min(b.width());
+                    let along_y = a.height().min(b.height());
+                    let shared_x = a.max.x.min(b.max.x) - a.min.x.max(b.min.x);
+                    let shared_y = a.max.y.min(b.max.y) - a.min.y.max(b.min.y);
+                    let level = along_y < 0.1 && along_x > 0.1 && shared_x > 0.5;
+                    let upright = along_x < 0.1 && along_y > 0.1 && shared_y > 0.5;
+                    let apart = if level {
+                        (a.min.y - b.min.y).abs()
+                    } else if upright {
+                        (a.min.x - b.min.x).abs()
+                    } else {
+                        continue;
+                    };
+                    let close = apart < 3.99 && !(may_merge && apart < 0.1);
+                    assert!(!close, "{one:?}\nand {two:?}\nat {a:?} {b:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lines_of_different_links_stay_apart() {
+    for_generated(|_, layout| assert_lines_apart(layout));
+}
+
+#[test]
+fn many_lines_in_one_channel_stay_apart() {
+    // Every session of two boxes lists the same requests, so that many lines
+    // run above the blocks, below the cards and between the columns.
+    let shared: Vec<RequestKey> = (1..=12).map(key).collect();
+    let sessions = |prefix: &str| {
+        (0..4)
+            .map(|n| {
+                let mut s = session(&format!("{prefix}{n}"));
+                s.requests = shared.clone();
+                s.loop_run = Some(a_loop());
+                s
+            })
+            .collect()
+    };
+    let requests = (1..=12).map(|n| request(n, "a0", &[])).collect();
+    let snapshot = snapshot_of(vec![
+        project("a", sessions("a"), requests),
+        project("b", sessions("b"), Vec::new()),
+    ]);
+    for columns in [1, 2] {
+        assert_lines_apart(&lay_out(&snapshot, columns));
+    }
+}
+
+#[test]
+fn a_line_within_a_project_stays_in_its_box() {
+    for_generated(|snapshot, layout| {
+        for (project, lane) in snapshot.projects.iter().zip(&layout.lanes) {
+            let cards: HashSet<CardId> = card_ids(project).into_iter().collect();
+            for line in &layout.lines {
+                if cards.contains(&line.from) && cards.contains(&line.to) {
+                    for point in &line.points {
+                        assert!(lane.rect.contains(*point), "{line:?} leaves {lane:?}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_sessions_other_requests_branch_off_in_the_gap() {
+    let mut s = session("s");
+    s.requests = vec![key(1), key(2), key(3)];
+    let requests = (1..=3).map(|n| request(n, "s", &[])).collect();
+    let snapshot = snapshot_of(vec![project("p", vec![s], requests)]);
+    let layout = lay_out(&snapshot, 1);
+
+    let top = rect(&layout, &session_id("s"));
+    for n in [2, 3] {
+        let card = rect(&layout, &CardId::Request(key(n)));
+        let opened = line(&layout, &session_id("s"), &CardId::Request(key(n)));
+        let trunk = opened.points.get(1).expect("a corner").x;
+        assert!(top.right() < trunk && trunk < card.left(), "{opened:?}");
+        assert_eq!(
+            opened.points,
+            vec![
+                top.right_center(),
+                egui::pos2(trunk, top.center().y),
+                egui::pos2(trunk, card.center().y),
+                card.left_center(),
+            ]
+        );
+    }
+}
+
+#[test]
+fn lines_into_and_out_of_a_request_meet_it_at_different_heights() {
+    let mut s = session("s");
+    s.loop_run = Some(a_loop());
+    s.requests = vec![key(1), key(2), key(3)];
+    let requests = vec![
+        request(1, "s", &[]),
+        request(2, "s", &[]),
+        request(3, "s", &[1]),
+    ];
+    let snapshot = snapshot_of(vec![project("p", vec![s], requests)]);
+    let layout = lay_out(&snapshot, 1);
+
+    let card = CardId::Request(key(3));
+    let into = line(&layout, &session_id("s"), &card);
+    let out = line(&layout, &card, &CardId::Request(key(1)));
+    let (end, start) = (into.points.last().expect("points"), out.points[0]);
+    assert_eq!(end.x, rect(&layout, &card).right());
+    assert_eq!(start.x, end.x);
+    assert!((start.y - end.y).abs() >= 4.0, "{into:?} {out:?}");
+}
+
+#[test]
+fn an_ended_or_paused_run_has_no_live_line() {
+    let mut ended = a_loop();
+    ended.end = Some(LoopEnd {
+        status: "achieved".to_string(),
+        verification: None,
+        reason: None,
+    });
+    for state in [
+        SpecRunState::Finished(SpecOutcome::Implemented),
+        SpecRunState::Stopped("why".to_string()),
+        SpecRunState::Paused,
+    ] {
+        let mut s = session("s");
+        s.work = Work::Working;
+        s.loop_run = Some(ended.clone());
+        let mut spec = a_spec();
+        spec.state = state;
+        s.spec_run = Some(spec);
+        let snapshot = snapshot_of(vec![project("p", vec![s], Vec::new())]);
+        let layout = lay_out(&snapshot, 1);
+
+        assert_eq!(layout.lines.len(), 2);
+        assert!(
+            layout.lines.iter().all(|l| !l.is_live),
+            "{:?}",
+            layout.lines
+        );
+    }
 }
