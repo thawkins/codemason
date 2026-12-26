@@ -372,6 +372,145 @@ fn a_question_and_a_plan_are_answered_in_the_window() {
     assert_eq!(has_plan, [false, true]);
 }
 
+// ------------------------------------------------------------------- the title
+
+/// The titles that the window `id` was given while the main one was not drawn.
+fn new_titles(rig: &Rig, id: ViewportId) -> Vec<String> {
+    let commands = rig.windows.commands(id).into_iter();
+    commands
+        .filter_map(|command| match command {
+            ViewportCommand::Title(title) => Some(title),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lets `ask_it` ask for something in the session `a`, then `answer` it there: the
+/// title of the window says so meanwhile, also while the main window is not drawn.
+fn title_follows(ask_it: impl Fn(&mut Rig, &str), answer: impl Fn(&mut Rig, &WindowKey)) {
+    const PLAIN: &str = "codemason - The parser";
+    const ASKS: &str = "codemason - The parser (answer needed)";
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    let id = viewport_id(&windows[0]);
+    rig.run_in_window(&a, &["/session rename The parser"]);
+    rig.steps(3);
+    assert_eq!(rig.windows.title(id), PLAIN);
+    ask_it(&mut rig, &a);
+    rig.steps(12);
+    assert_eq!(rig.windows.title(id), ASKS);
+    wait(&mut rig);
+    answer(&mut rig, &windows[0]);
+    rig.steps(3);
+    assert_eq!(rig.windows.title(id), PLAIN);
+    // The other window has asked for nothing.
+    let other = rig.windows.title(viewport_id(&windows[1]));
+    assert!(!other.contains("answer needed"), "{other}");
+
+    // The desktop does not draw the main window from here on.
+    rig.windows.commands(id);
+    ask_it(&mut rig, &a);
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    rig.wait_without_main();
+    assert_eq!(new_titles(&rig, id), [ASKS]);
+}
+
+#[test]
+fn an_answer_changes_the_title_without_the_main_window() {
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    let id = viewport_id(&windows[0]);
+    let plain = rig.windows.title(id);
+    change(&mut rig, &a, |view| {
+        view.pending_rollback = Some(rollback(&a));
+    });
+    rig.steps(3);
+    assert_ne!(rig.windows.title(id), plain);
+    rig.windows.commands(id);
+    rig.windows.push(id, press(Modifiers::NONE, Key::Escape));
+    rig.wait_without_main();
+    assert!(view(&rig, &a, |view| view.pending_rollback.is_none()));
+    assert_eq!(new_titles(&rig, id), [plain]);
+}
+
+fn push_permission(rig: &mut Rig, id: &str) {
+    let request = PermissionRequest {
+        id: "one".to_string(),
+        session_id: id.to_string(),
+        permission: "bash".to_string(),
+        patterns: vec!["ls".to_string()],
+        metadata: serde_json::Value::Null,
+        tool_call_id: None,
+    };
+    change(rig, id, |view| view.permission_queue.push_back(request));
+}
+
+#[test]
+fn the_title_says_that_a_permission_is_needed() {
+    title_follows(push_permission, |rig, window| {
+        rig.press_in(window, Modifiers::NONE, Key::N);
+    });
+}
+
+#[test]
+fn the_title_says_that_a_question_waits() {
+    let ask_it = |rig: &mut Rig, id: &str| {
+        let question = PendingQuestion::new(QuestionRequest {
+            id: "question".to_string(),
+            session_id: id.to_string(),
+            question: "Which one?".to_string(),
+            options: vec!["first".to_string(), "second".to_string()],
+            default_index: None,
+            expire_at_ms: None,
+            secret: false,
+        });
+        change(rig, id, |view| view.questions.push(question));
+    };
+    title_follows(ask_it, |rig, window| rig.click_in(window, SELECT_OPTION));
+}
+
+#[test]
+fn the_title_says_that_a_plan_waits() {
+    let ask_it = |rig: &mut Rig, id: &str| {
+        change(rig, id, |view| {
+            view.plan_approval_pending = Some(PlanApprovalState {
+                plan_text: "1. Do it".to_string(),
+                anchor: None,
+            });
+        });
+    };
+    title_follows(ask_it, |rig, window| rig.click_in(window, REJECT));
+}
+
+#[test]
+fn the_title_says_that_a_rollback_is_offered() {
+    let ask_it = |rig: &mut Rig, id: &str| {
+        change(rig, id, |view| view.pending_rollback = Some(rollback(id)));
+    };
+    title_follows(ask_it, |rig, window| {
+        rig.press_in(window, Modifiers::NONE, Key::Escape);
+    });
+}
+
+#[test]
+fn the_title_says_that_a_force_cleanup_waits() {
+    let ask_it = |rig: &mut Rig, id: &str| {
+        change(rig, id, |view| {
+            view.pending_forcecleanup = Some(PendingForceCleanup {
+                team_name: "team".to_string(),
+                active_members: Vec::new(),
+            });
+        });
+    };
+    title_follows(ask_it, |rig, window| {
+        rig.press_in(window, Modifiers::NONE, Key::Escape);
+    });
+}
+
+#[test]
+fn the_title_says_that_a_research_list_waits() {
+    let ask_it = |rig: &mut Rig, id: &str| push_review(rig, id, "one");
+    title_follows(ask_it, |rig, window| rig.click_in(window, CONTINUE_RUN));
+}
+
 // ------------------------------------------------- the dialogs of the application
 
 #[test]
@@ -1076,6 +1215,13 @@ fn a_bound_dialog_closes_when_the_selection_changes_under_it() {
 
 /// Lets the research `name` of the session `id` wait for its list to be checked.
 fn review(rig: &mut Rig, id: &str, name: &str) {
+    push_review(rig, id, name);
+    // More than the screen waits for after a key.
+    rig.steps(12);
+}
+
+/// [`review`], and draws nothing yet.
+fn push_review(rig: &mut Rig, id: &str, name: &str) {
     let plan = RecipePlan {
         kind: ResearchKind::Track,
         ranked_by: String::new(),
@@ -1092,8 +1238,6 @@ fn review(rig: &mut Rig, id: &str, name: &str) {
         session_id: Some(id.to_string()),
     };
     rig.act(|app| app.research_reviews.push(waiting));
-    // More than the screen waits for after a key.
-    rig.steps(12);
 }
 
 #[test]

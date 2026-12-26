@@ -519,14 +519,23 @@ impl App {
             .window(id)
             .map_or("", |window| &window.title);
         let name = crate::sessions_sidebar_state::display_title(id, title);
-        let waits = self
-            .open_view(id)
-            .is_some_and(|view| view.attention() == Attention::Waiting);
-        if waits {
+        if self.waits_for_person(id) {
             format!("codemason - {name} (answer needed)")
         } else {
             format!("codemason - {name}")
         }
+    }
+
+    /// Whether something is asked in the window of the session `id`. More than
+    /// [`Attention::Waiting`], which is about what stops its turn.
+    fn waits_for_person(&self, id: &str) -> bool {
+        let is_asked = self.open_view(id).is_some_and(|view| {
+            view.attention() == Attention::Waiting
+                || view.pending_rollback.is_some()
+                || view.pending_forcecleanup.is_some()
+        });
+        let mut reviews = self.research_reviews.iter();
+        is_asked || reviews.any(|review| review.session_id.as_deref() == Some(id))
     }
 
     /// Read the titles of the windows' sessions again: after one was changed
