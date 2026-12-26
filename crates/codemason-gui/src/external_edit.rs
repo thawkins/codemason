@@ -13,7 +13,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use codemason_app_core::app::App;
-use codemason_app_core::external_editor::{EditedPrompt, edit_prompt_file, editor_from_env};
+use codemason_app_core::external_editor::{
+    EDITOR_ALREADY_OPEN, EditedPrompt, edit_prompt_file, editor_from_env,
+};
 
 /// How often the window checks for the editor's result while it runs.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -49,7 +51,7 @@ impl ExternalEdit {
             return;
         };
         let Some(text) = app.begin_external_edit() else {
-            app.status = "[warn] the external editor is already open".to_string();
+            app.status = EDITOR_ALREADY_OPEN.to_string();
             return;
         };
         let scratch = self.scratch_dir.clone().unwrap_or_else(std::env::temp_dir);

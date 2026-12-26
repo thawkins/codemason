@@ -381,7 +381,7 @@ impl App {
     }
 
     /// Set the status lines that begin with `wait` to "ready", in every window.
-    pub(super) fn end_wait_lines(&mut self, wait: &str) {
+    pub(crate) fn end_wait_lines(&mut self, wait: &str) {
         self.clear_resolved_status(wait);
         let main = self.session_windows.main.as_mut();
         let windows = self.session_windows.windows.iter_mut();

@@ -1,4 +1,5 @@
-//! What was chosen in a file dialog, on its way to the session that asked.
+//! What was chosen in a file dialog, or dropped on a window, on its way to the session
+//! that asked.
 //!
 //! While a dialog is open, a person can select another session, close the window
 //! that asked, or close its session. So an answer goes to the session that is named
@@ -18,13 +19,15 @@ use crate::dialogs::{self, trust_folder};
 use crate::panel_windows::WindowKey;
 use crate::platform::files::{self, FileIntent};
 
-/// What was chosen in a file dialog.
+/// What was chosen in a file dialog, or dropped on a window.
 #[derive(Debug)]
 pub(super) struct FileAnswer {
     intent: FileIntent,
     asker: SessionOrigin,
     /// At least one.
     paths: Vec<PathBuf>,
+    /// Whether the log says that it waits for its session to be shown.
+    is_announced: bool,
 }
 
 impl Shell {
@@ -46,6 +49,7 @@ impl Shell {
                         intent: request.intent,
                         asker: request.asker,
                         paths,
+                        is_announced: false,
                     });
                 }
                 ctx.request_repaint();
@@ -59,6 +63,20 @@ impl Shell {
         self.files.show_pending_of_windows(&self.app);
     }
 
+    /// Hand the files that were dropped on the window being drawn to its session, which
+    /// is current. They wait for the external editor as what was chosen does.
+    pub(super) fn queue_dropped_files(&mut self, ctx: &egui::Context) {
+        for (intent, path) in files::take_dropped(ctx, &self.app) {
+            self.file_answers.push(FileAnswer {
+                intent,
+                asker: self.app.session_origin(),
+                paths: vec![path],
+                is_announced: false,
+            });
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+    }
+
     /// Do what `answer` asks for.
     ///
     /// # Returns
@@ -69,6 +87,7 @@ impl Shell {
             intent,
             asker,
             paths,
+            is_announced: _,
         } = &answer;
         let folder = paths.first()?;
         match intent {
@@ -110,14 +129,25 @@ impl Shell {
     ///
     /// The answer, if no window shows that session, or another dialog is open. It is
     /// asked later then.
-    fn ask_to_trust(&mut self, ctx: &egui::Context, answer: FileAnswer) -> Option<FileAnswer> {
+    fn ask_to_trust(&mut self, ctx: &egui::Context, mut answer: FileAnswer) -> Option<FileAnswer> {
         let folder = answer.paths.first()?;
         let home = match self.app.place_of_origin(&answer.asker) {
             OriginPlace::Closed => {
                 self.log_closed_asker(&answer.paths);
                 return None;
             }
-            OriginPlace::Parked => return Some(answer),
+            OriginPlace::Parked => {
+                if !std::mem::replace(&mut answer.is_announced, true) {
+                    let title = self.app.title_of_origin(&answer.asker);
+                    let line = format!(
+                        "[files] \"{title}\" asks whether to trust the folder {}. \
+                         Select that session to answer.",
+                        folder.display()
+                    );
+                    self.app.push_log(LogLevel::Warn, line, None);
+                }
+                return Some(answer);
+            }
             OriginPlace::Main => None,
             OriginPlace::Window(id) => Some(WindowKey::Session(id)),
         };

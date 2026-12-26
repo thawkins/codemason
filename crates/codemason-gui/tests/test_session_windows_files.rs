@@ -22,6 +22,7 @@ use codemason_gui::dialogs::trust_folder::{self, TRUST};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WindowKey, viewport_id};
 use codemason_gui::panels::prompt::{ADD_FILES_LABEL, ATTACH_MENU_LABEL, PROMPT_LABEL};
+use codemason_gui::platform::files::{self, FileIntent};
 use craft_dialogs::{Answer, Request};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
@@ -111,6 +112,30 @@ fn material(rig: &Rig, id: &str) -> (usize, usize) {
 fn has_logged(app: &App, parts: &[&str]) -> bool {
     let mut lines = app.log_entries.iter().map(|entry| &entry.message);
     lines.any(|line| parts.iter().all(|part| line.contains(part)))
+}
+
+/// Steps one frame at a time while `goes_on`, and no more: what follows is about the
+/// very next frame.
+#[track_caller]
+fn step_while(rig: &mut Rig, until: &str, goes_on: impl Fn(&Rig) -> bool) {
+    for _ in 0..50 {
+        if !goes_on(rig) {
+            return;
+        }
+        rig.steps(1);
+    }
+    panic!("never: {until}");
+}
+
+fn permission_request(session: &str) -> PermissionRequest {
+    PermissionRequest {
+        id: "one".to_string(),
+        session_id: session.to_string(),
+        permission: "bash".to_string(),
+        patterns: vec!["ls".to_string()],
+        metadata: serde_json::Value::Null,
+        tool_call_id: None,
+    }
 }
 
 /// Selects `id` before the next frame.
@@ -219,6 +244,51 @@ fn a_file_for_a_closed_session_is_not_attached() {
     assert!(has_logged(&app, &["[files]", "closed", "shot.png"]));
 }
 
+/// Two windows ask before the first dialog has answered. They are shown one after the
+/// other.
+#[test]
+fn a_second_file_dialog_waits_for_the_first() {
+    let (mut rig, [a, b, c], _) = rig_with_windows();
+    let [picture, _] = files(&rig);
+    let picker = Picker::choosing(&mut rig, &[&picture]);
+    let ctx = rig.harness.ctx.clone();
+    for id in [&a, &b] {
+        let asked = rig.app_mut().with_entered_session(id, |app| {
+            files::request(&ctx, app, FileIntent::AttachFiles);
+        });
+        assert!(asked.is_some());
+    }
+    let count = |rig: &Rig| [&a, &b, &c].map(|id| attached(rig, id).len());
+    let logic = |rig: &mut Rig| {
+        let shell = rig.harness.state().shell();
+        shell.borrow_mut().logic(&rig.harness.ctx);
+    };
+    logic(&mut rig);
+    assert_eq!((picker.asked.borrow().len(), count(&rig)), (1, [0, 0, 0]));
+    logic(&mut rig);
+    assert_eq!((picker.asked.borrow().len(), count(&rig)), (2, [1, 0, 0]));
+    logic(&mut rig);
+    assert_eq!((picker.asked.borrow().len(), count(&rig)), (2, [1, 1, 0]));
+}
+
+/// The roots are those of the program, not of a session.
+#[test]
+fn a_root_is_added_after_its_session_was_closed() {
+    let (mut rig, [a, ..], _) = rig_with_windows();
+    let outside = crate::scratch_tempdir("untrusted-");
+    let picker = Picker::choosing(&mut rig, &[outside.path()]);
+    let ctx = rig.harness.ctx.clone();
+    rig.act(|app| {
+        app.with_entered_session(&a, |app| files::request(&ctx, app, FileIntent::AddRoot));
+    });
+    rig.steps(1);
+    assert_eq!(picker.asked.borrow().len(), 1);
+    close_now(&mut rig, &a);
+    rig.steps(3);
+    let folder = outside.path().display().to_string();
+    assert!(dir_lists::get_allowed_roots().contains(&folder));
+}
+
 /// The desktop does not draw a minimized window, and the dialog of another one does
 /// not wait for it.
 #[test]
@@ -247,9 +317,9 @@ fn rig_with_untrusted() -> (Rig, [String; 2], tempfile::TempDir) {
     rig.harness.get_by_label("File").click();
     rig.steps(3);
     rig.harness.get_by_label("Open").click();
-    while picker.asked.borrow().is_empty() {
-        rig.steps(1);
-    }
+    step_while(&mut rig, "the dialog is open", |_| {
+        picker.asked.borrow().is_empty()
+    });
     (rig, [a, b], outside)
 }
 
@@ -276,8 +346,22 @@ fn a_folder_is_trusted_in_the_window_of_its_session() {
 #[test]
 fn a_folder_waits_until_its_session_is_shown() {
     let (mut rig, [a, b], _outside) = rig_with_untrusted();
+    rig.act(|app| {
+        let storage = app.storage.clone();
+        storage.update_session(&a, "the name of a").expect("rename");
+    });
     select(&mut rig, &b);
     assert!(!trust_folder::is_open(&rig.harness.ctx), "`b` is shown");
+    rig.steps(10);
+    let says = |rig: &Rig| {
+        let app = rig.app();
+        let lines = app.log_entries.iter().map(|entry| &entry.message);
+        let lines = lines.filter(|line| line.contains("[files]") && line.contains("trust"));
+        lines.cloned().collect::<Vec<_>>()
+    };
+    let lines = says(&rig);
+    assert_eq!(lines.len(), 1, "once: {lines:?}");
+    assert!(lines[0].contains("the name of a"), "{lines:?}");
     // Another dialog has its place.
     about::open(&rig.harness.ctx);
     select(&mut rig, &a);
@@ -311,16 +395,16 @@ fn a_new_session_from_a_window_is_in_the_main_one() {
     rig.harness.get_by_label("File").click();
     rig.steps(3);
     rig.harness.get_by_label("New").click();
-    while picker.asked.borrow().is_empty() {
-        rig.steps(1);
-    }
+    step_while(&mut rig, "the dialog is open", |_| {
+        picker.asked.borrow().is_empty()
+    });
     let window = rig.tear_off_session(&a);
     let before = selected(&rig);
     rig.times_raised(ViewportId::ROOT);
     rig.windows.click(viewport_id(&window), TRUST);
-    while rig.app().session.session_id == before {
-        rig.steps(1);
-    }
+    step_while(&mut rig, "the new session is selected", |rig| {
+        selected(rig) == before
+    });
     // It was typed before the main window has shown the new session.
     rig.harness.event(Event::Text("typed".to_string()));
     rig.steps(3);
@@ -408,14 +492,7 @@ fn a_drop_under_a_dialog_does_nothing() {
     rig.press_with(Modifiers::NONE, Key::Escape);
 
     // A question of `a` is in front of that alone.
-    let request = PermissionRequest {
-        id: "one".to_string(),
-        session_id: a.clone(),
-        permission: "bash".to_string(),
-        patterns: vec!["ls".to_string()],
-        metadata: serde_json::Value::Null,
-        tool_call_id: None,
-    };
+    let request = permission_request(&a);
     rig.act(|app| {
         app.with_entered_session(&a, |app| app.session.permission_queue.push_back(request));
     });
@@ -433,6 +510,46 @@ fn a_drop_under_a_dialog_does_nothing() {
     rig.windows.drop_files(viewport_id(PaneId::Log), &all);
     rig.steps(3);
     assert_eq!([&a, &b, &c].map(|id| material(&rig, id).0), [0, 1, 1]);
+}
+
+/// The `+` menu works then too.
+#[test]
+fn a_drop_during_a_compaction_is_attached() {
+    let (mut rig, [a, b, c], windows) = rig_with_windows();
+    let [picture, notes] = files(&rig);
+    let all: [&Path; 2] = [&picture, &notes];
+    rig.act(|app| {
+        app.session.compact_in_progress = true;
+        app.with_entered_session(&a, |app| app.session.compact_in_progress = true);
+    });
+    rig.windows.drop_files(viewport_id(&windows[0]), &all);
+    rig.drop_on_main(&all);
+    rig.steps(3);
+    assert_eq!(
+        [&a, &b, &c].map(|id| material(&rig, id)),
+        [(1, 1), (0, 0), (1, 1)]
+    );
+}
+
+/// Nobody had seen the question when they let go of the file.
+#[test]
+fn a_drop_in_the_frame_of_a_new_question_does_nothing() {
+    let (mut rig, [a, ..], windows) = rig_with_windows();
+    let [picture, _] = files(&rig);
+    rig.windows
+        .drop_files(viewport_id(&windows[0]), &[&picture]);
+    rig.act(|app| {
+        let request = permission_request(&a);
+        app.with_entered_session(&a, |app| app.session.permission_queue.push_back(request));
+    });
+    rig.steps(3);
+    assert_eq!(attached(&rig, &a), [] as [PathBuf; 0]);
+    // Nor when it is answered.
+    rig.act(|app| {
+        app.with_entered_session(&a, |app| app.session.permission_queue.clear());
+    });
+    rig.steps(3);
+    assert_eq!(attached(&rig, &a), [] as [PathBuf; 0]);
 }
 
 /// It was dropped on the session that was on the screen then.
@@ -538,9 +655,9 @@ fn paste_from_the_menu_does_not_go_to_a_session_that_has_just_been_selected() {
         .get_by_label(item_label(ContextAction::Paste))
         .click();
     // One frame for the press and the release each.
-    while rig.app().context_menu.is_some() {
-        rig.steps(1);
-    }
+    step_while(&mut rig, "the menu is closed", |rig| {
+        rig.app().context_menu.is_some()
+    });
     rig.windows.commands(ViewportId::ROOT);
     rig.run_in_window(&a, &["/session new"]);
     rig.steps(3);
@@ -587,7 +704,7 @@ mod editor {
             scratch: dir.path().join("editor"),
         };
         let wait = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done",
+            r"for i in \$(seq 3000); do [ -e '{}' ] && break; sleep 0.01; done",
             editor.go.display()
         );
         let command = format!(r#"sh -c "{wait}; printf edited > \"\$0\"""#);
@@ -612,6 +729,7 @@ mod editor {
     #[test]
     fn the_editor_locks_one_prompt() {
         let (mut rig, ids, windows, editor) = rig_with_editor();
+        let [picture, notes] = files(&rig);
         rig.type_in(&windows[0], "one");
         edit_in(&mut rig, &windows[0]);
         assert!(rig.app().external_editor_open);
@@ -633,11 +751,25 @@ mod editor {
         rig.press_with(Modifiers::NONE, Key::E);
         assert_eq!(rig.app().status, ALREADY_OPEN);
 
+        rig.windows
+            .drop_files(viewport_id(&windows[0]), &[&picture, &notes]);
+        rig.steps(3);
+        assert_eq!(material(&rig, &ids[0]), (0, 0), "it waits for the editor");
+
         editor.finish(&mut rig);
-        assert_eq!(drafts(&rig, &ids), ["edited", "two", "three"]);
+        assert_eq!(material(&rig, &ids[0]), (1, 1), "dropped");
+        let edited = draft(&rig, &ids[0]);
+        assert!(edited.starts_with("edited "), "{edited}");
+        assert_eq!(drafts(&rig, &ids)[1..], ["two", "three"]);
+        assert_eq!(
+            status(&mut rig, &ids[1]),
+            "ready",
+            "it is not open any more"
+        );
+        assert_ne!(rig.app().status, ALREADY_OPEN);
         assert_eq!(status(&mut rig, &ids[0]), "editor: prompt updated");
         rig.type_in(&windows[0], "!");
-        assert_eq!(draft(&rig, &ids[0]), "edited!");
+        assert_eq!(draft(&rig, &ids[0]), format!("{edited}!"));
         assert_eq!(editor.files(), [] as [PathBuf; 0]);
     }
 

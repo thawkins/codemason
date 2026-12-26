@@ -1896,6 +1896,24 @@ impl App {
     /// awaiting review is not a lock for the same reason.
     #[doc(hidden)]
     pub fn is_input_locked(&self) -> bool {
+        self.is_prompt_held() || self.has_dialog_over_prompt()
+    }
+
+    /// Whether the input field is locked with nothing to answer: its text is out in
+    /// the external editor, or a compaction runs. What is attached meanwhile is for
+    /// the next message.
+    #[must_use]
+    pub fn is_prompt_held(&self) -> bool {
+        self.is_prompt_in_editor()
+            || self.session.compact_in_progress
+            || self.session.auto_compact_in_progress
+            || self.session.pending_send_after_compact.is_some()
+    }
+
+    /// Whether an overlay that takes the keystrokes locks the input field
+    /// ([`Self::is_input_locked`]).
+    #[must_use]
+    pub fn has_dialog_over_prompt(&self) -> bool {
         // The questions of the session are answered in its own window, if it has one.
         let is_asked = !self.is_shown_in_own_window()
             && (!self.session.permission_queue.is_empty()
@@ -1930,10 +1948,6 @@ impl App {
             || self.palette.is_some()
             || self.context_menu.is_some()
             || self.show_shortcuts
-            || self.is_prompt_in_editor()
-            || self.session.compact_in_progress
-            || self.session.auto_compact_in_progress
-            || self.session.pending_send_after_compact.is_some()
             // The queue-control menu (ALT-Q) is a modal overlay that swallows
             // every keystroke, so it must never let a character reach the input
             // buffer (spec `inputqueue` FR-031). The per-key interception lives

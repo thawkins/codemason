@@ -80,6 +80,20 @@ impl App {
         }
     }
 
+    /// The name of the session `origin` in the session list. It is read from the
+    /// storage, so not for every frame.
+    ///
+    /// # Arguments
+    ///
+    /// * `origin` - the session that asked.
+    #[must_use]
+    pub fn title_of_origin(&self, origin: &SessionOrigin) -> String {
+        let view = self.view_of_origin(origin);
+        let id = view.and_then(|view| view.session_id.as_deref());
+        let id = id.or(origin.id()).unwrap_or_default();
+        crate::sessions_sidebar_state::display_title(id, &self.session_title(id))
+    }
+
     /// Do `act` with the session `origin` as the current one. Which session is
     /// selected does not change. What `act` leaves on the status line is lost for a
     /// session that is not shown.

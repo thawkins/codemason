@@ -35,7 +35,7 @@
 //! A [`FileRequest`] names the session that asked, because another one can be
 //! selected before the dialog answers. The shell hands the answer to that one.
 //!
-//! Files that are dropped on a window ([`attach_dropped_files`]) are attached as
+//! Files that are dropped on a window ([`take_dropped`]) are attached as
 //! the `+` menu attaches them.
 //!
 //! Dependencies: `craft-dialogs` (queued native dialogs over `rfd`),
@@ -250,6 +250,9 @@ impl FileDialogs {
     ///
     /// * `request` - what the chosen path is for, and which session asks.
     pub fn ask(&mut self, request: FileRequest) {
+        // Asking again brings the open panel to the front, on macOS. Elsewhere the
+        // dialogs are modal, and this does nothing.
+        self.dialogs.raise();
         self.waiting.push_back(request);
     }
 
@@ -378,39 +381,46 @@ pub fn attach(app: &mut App, intent: FileIntent, paths: &[PathBuf]) {
     }
 }
 
-/// Attach the files that were dropped on the window being drawn to the next message
-/// of its session, as the prompt's `+` menu does: a folder by its name, any other
-/// file as [`FileIntent::AttachFiles`].
+/// Take the files that were dropped on the window being drawn, to be attached to the
+/// next message of its session as the prompt's `+` menu does: a folder by its name, any
+/// other file as [`FileIntent::AttachFiles`].
 ///
 /// The whole window takes them, as the desktop does not say where they were dropped.
-/// Nothing is attached under a dialog, nor in the main window while the prompt of the
-/// selected session is in another one. A drop is no key, so it does not matter which
-/// pane has the keyboard.
+/// A drop has no effect under a dialog, nor in the main window while the prompt of the
+/// selected session is in another one. A compaction and the external editor do not
+/// matter: the `+` menu works then too. Nor does it matter which pane has the keyboard,
+/// as a drop is no key.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, in the pass of that window.
 /// * `app` - the App, with the session of that window as the current one.
-pub fn attach_dropped_files(ctx: &egui::Context, app: &mut App) {
+///
+/// # Returns
+///
+/// Each path with what it is for.
+pub fn take_dropped(ctx: &egui::Context, app: &App) -> Vec<(FileIntent, PathBuf)> {
     let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
     if dropped.is_empty()
-        || dialogs::locks_prompt(app)
-        || dialogs::is_in_front(ctx, app)
+        || dialogs::covers_prompt(app)
+        || dialogs::replaces_tab_menu(ctx, app)
+        || crate::dock_tabs::open_menu(ctx).is_some()
         || dialogs::blocks_other_windows(ctx, app)
         || dialogs::workflow_editor::is_in_front(app)
         || crate::panels::prompt::is_in_own_window(ctx, app)
     {
-        return;
+        return Vec::new();
     }
-    for file in dropped {
-        let path = file.path();
+    let paths = dropped.iter().map(|file| file.path().to_path_buf());
+    let with_intent = paths.map(|path| {
         let intent = if path.is_dir() {
             FileIntent::AttachFolder
         } else {
             FileIntent::AttachFiles
         };
-        attach(app, intent, &[path.to_path_buf()]);
-    }
+        (intent, path)
+    });
+    with_intent.collect()
 }
 
 /// Add the chosen folder to the permitted roots, as `/dirs add roots <path> --global`

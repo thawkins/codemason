@@ -12,7 +12,7 @@ use crate::dialogs::{self, Front};
 use crate::dock::PaneId;
 use crate::keys::Focus;
 use crate::palette::Palette;
-use crate::platform::{clipboard, files};
+use crate::platform::clipboard;
 
 /// The window whose keys are sent to the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +156,7 @@ impl Shell {
     pub(super) fn prepare_prompt(&mut self, ctx: &egui::Context) -> Focus {
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ctx, &mut self.app);
-        files::attach_dropped_files(ctx, &mut self.app);
+        self.queue_dropped_files(ctx);
         // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
         // `Event::Paste`.
         clipboard::request_paste_for_shift_chord(ctx);

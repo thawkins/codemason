@@ -342,7 +342,13 @@ pub fn app_dialog(app: &App) -> Option<ActiveDialog> {
 /// `true` while the App, not the prompt, takes the keyboard.
 #[must_use]
 pub fn locks_prompt(app: &App) -> bool {
-    app.is_input_locked()
+    app.is_prompt_held() || covers_prompt(app)
+}
+
+/// [`locks_prompt`] without the locks that have nothing to answer
+/// (`App::is_prompt_held`), such as a compaction.
+pub(crate) fn covers_prompt(app: &App) -> bool {
+    app.has_dialog_over_prompt()
         || app.quit_confirm_open
         || app.sidebar.properties.is_some()
         || app.sidebar.menu.is_some()

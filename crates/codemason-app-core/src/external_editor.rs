@@ -1,7 +1,9 @@
 //! Editing the prompt in an external editor (`/editor`, leader `e`).
 //!
-//! [`edit_in_external_editor`] writes the prompt to a file in a scratch
-//! directory, runs the user's editor on it and returns what was saved.
+//! [`edit_prompt_file`] writes the prompt to a file in a scratch directory, runs
+//! the user's editor on it and returns what was saved, with the file.
+//! [`edit_in_external_editor`] returns the text alone. The app does not call it: it
+//! stays because the tests of the editor use it.
 //! [`editor_from_env`] picks the editor: `$VISUAL`, then `$EDITOR`. The
 //! editor text is run by the shell (`sh -c` on Unix, `cmd /C` on Windows) so
 //! it may carry arguments, e.g. `code --wait`.
@@ -19,6 +21,10 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 use crate::app::{App, LogLevel, OriginPlace};
+
+/// What the status line says when a second prompt is to be edited. There is one
+/// external editor for all sessions.
+pub const EDITOR_ALREADY_OPEN: &str = "[warn] the external editor is already open";
 
 /// The editor to run: `$VISUAL`, then `$EDITOR`; `None` when neither is set
 /// to a non-blank value.
@@ -184,6 +190,8 @@ impl App {
     /// * `result` - what [`edit_in_external_editor`] returned.
     pub fn finish_external_edit(&mut self, result: Result<String>) {
         self.external_editor_open = false;
+        // A warning does not go away by itself.
+        self.end_wait_lines(EDITOR_ALREADY_OPEN);
         let Some(owner) = self.external_editor_owner.take() else {
             return;
         };
