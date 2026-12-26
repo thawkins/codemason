@@ -5,9 +5,10 @@
 //! `target/temp`, with its own config, data and home folders. The workflows
 //! have only commands and approvals, so no model is needed.
 //!
-//! `approve` and `reject` need a terminal, which a test does not have, so only
-//! their refusal is tested here. `WorkflowService::decide` has its own tests
-//! in `codemason-agent`.
+//! `approve` and `reject` need a terminal, which a test does not have. On Linux
+//! Python provides one, for the tests of who may decide. On other systems only
+//! the refusal without a terminal is tested. `WorkflowService::decide` has its
+//! own tests in `codemason-agent`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -374,6 +375,81 @@ fn approve_without_a_terminal_is_refused() {
     let status = f.cdmn(&["status", &run]).expect(0);
     assert!(status.contains("**waiting**"), "{status}");
     assert!(!f.marker().exists());
+}
+
+/// A shell command that decides on `run` from a terminal of its own, which is
+/// how an agent's shell gets past the terminal check. Its output goes to the
+/// file `log`.
+#[cfg(target_os = "linux")]
+fn decide_in_own_terminal(sub: &str, run: &str) -> String {
+    let cdmn = env!("CARGO_BIN_EXE_cdmn");
+    format!(
+        "python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' '{cdmn}' workflow {sub} {run} \
+         > log 2>&1 < /dev/null"
+    )
+}
+
+/// A command step starts its shell as the Bash tool of an agent does, so the
+/// real program is a parent of the command that tries to decide.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shell_of_codemason_cannot_decide_from_a_terminal_of_its_own() {
+    let f = Fixture::new();
+    f.save(
+        "ship",
+        &[("accept", approval("Accept?")), ("after", command(MARK))],
+    );
+    f.cdmn(&["run", "ship", "--yes"]).expect(3);
+    let run = f.storage().workflow_runs(1).expect("runs").remove(0).id;
+
+    for sub in ["approve", "reject"] {
+        let sneak = format!("{}; true", decide_in_own_terminal(sub, &run));
+        f.save(sub, &[("sneak", command(&sneak))]);
+        f.cdmn(&["run", sub, "--yes"]).expect(0);
+
+        let why = read(&f.project().join("log"));
+        assert!(why.contains("started by codemason"), "{sub}: {why}");
+        let status = f.cdmn(&["status", &run]).expect(0);
+        assert!(status.contains("**waiting**"), "{sub}: {status}");
+    }
+    assert!(!f.marker().exists());
+}
+
+/// `setsid --fork` leaves the processes that started this test, so it also
+/// passes when codemason runs the tests.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_person_approves_in_a_terminal() {
+    let f = Fixture::new();
+    f.save(
+        "ship",
+        &[("accept", approval("Accept?")), ("after", command(MARK))],
+    );
+    f.cdmn(&["run", "ship", "--yes"]).expect(3);
+    let run = f.storage().workflow_runs(1).expect("runs").remove(0).id;
+    let root = f.root.path();
+
+    let approve = format!(
+        "sleep 1; {}; touch ended",
+        decide_in_own_terminal("approve", &format!("{run} --yes"))
+    );
+    let started = Command::new("setsid")
+        .args(["--fork", "bash", "-c", &approve])
+        .current_dir(f.project())
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("HOME", root.join("home"))
+        .env_remove("CODEMASON_CONFIG")
+        .env_remove("CODEMASON_CONFIG_CONTENT")
+        .status()
+        .expect("setsid");
+    assert!(started.success());
+    f.wait_for("ended");
+
+    let told = read(&f.project().join("log"));
+    assert!(told.contains("Approved `accept`"), "{told}");
+    assert!(told.contains("**completed**"), "{told}");
+    assert!(f.marker().exists());
 }
 
 #[test]

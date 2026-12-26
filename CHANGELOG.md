@@ -27,7 +27,7 @@
   Runs are stored in the session database, so they survive a restart. Run them
   with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
   in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
-  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  the app or a terminal they opened, and there is no timeout. `cdmn workflow` exits
   with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
   3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
   commands without asking, as every sub-agent does; command steps ask in the
@@ -312,6 +312,11 @@
 
 ### Fixed
 
+- `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
+  run in. An agent's shell could approve a waiting step by borrowing your terminal or by
+  making one of its own. A terminal opened from codemason is usually refused too: decide
+  in the app, or in a terminal you opened yourself. A program that detaches itself from
+  codemason on purpose still gets past this.
 - A double click no longer answers a question it has just brought up. The second click
   could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the
