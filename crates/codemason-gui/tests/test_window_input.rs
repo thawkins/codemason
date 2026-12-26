@@ -20,6 +20,7 @@ use codemason_gui::dialogs::{self, context_menu};
 use codemason_gui::dock_tabs;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::label_selection;
+use codemason_gui::material::text_field::outlined_text_field;
 use codemason_gui::page::{PageStyle, field_height, page_ui};
 use codemason_gui::palette::{Palette, palette_for};
 use codemason_gui::panel_windows::{forget_old_focus, frame_nr};
@@ -28,8 +29,8 @@ use codemason_gui::panels::messages::{
     scroll_to_research,
 };
 use codemason_gui::panels::prompt::{
-    ADD_FILES_LABEL, ATTACH_MENU_LABEL, PROMPT_LABEL, PromptInput, SLASH_LABEL, prompt_ui,
-    prompt_visible_height,
+    ADD_FILES_LABEL, ATTACH_MENU_LABEL, PROMPT_LABEL, PromptInput, SLASH_LABEL, prompt_id,
+    prompt_ui, prompt_visible_height,
 };
 use codemason_gui::panels::question_widget::{self, ANSWER_LABEL};
 use codemason_gui::panels::queue::queue_ui;
@@ -1207,4 +1208,123 @@ fn a_prompt_is_locked_while_the_main_window_asks_about_a_workflow() {
     let typed = [egui::Event::Text("x".to_string())];
     send(&mut harness, &windows, false, typed);
     assert_eq!(harness.state().other.app.session.input, "");
+}
+
+/// The characters selected in the prompt of the main window, and of the other one.
+fn selected_in_prompts(ctx: &egui::Context) -> [Option<(usize, usize)>; 2] {
+    let main = prompt_id(ctx);
+    [main, main.with(other_window())].map(|prompt| {
+        let state = egui::TextEdit::load_state(ctx, prompt)?;
+        let range = state.cursor.char_range()?;
+        Some((range.secondary.index.0, range.primary.index.0))
+    })
+}
+
+#[test]
+fn a_right_press_in_one_prompt_leaves_the_other_one() {
+    let pane = |id, draft: &str, cursor| {
+        let mut pane = empty_pane(id);
+        pane.app.session.input = draft.to_string();
+        pane.app.session.input_cursor = cursor;
+        pane
+    };
+    let (main, other) = (pane("main", "main draft", 4), pane("other", "other", 2));
+    let (mut harness, windows) = two_sessions(main, other);
+    windows.click(other_window(), PROMPT_LABEL);
+    harness.run();
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    send(&mut harness, &windows, false, key_press(egui::Key::A, ctrl));
+    let expected = [Some((4, 4)), Some((0, 5))];
+    assert_eq!(selected_in_prompts(&harness.ctx), expected);
+
+    let role = egui::accesskit::Role::MultilineTextInput;
+    let prompt = windows.rect(other_window(), role, PROMPT_LABEL);
+    let pos = prompt.left_center() + egui::vec2(6.0, 0.0);
+    let right = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    windows.push(other_window(), egui::Event::PointerMoved(pos));
+    windows.push(other_window(), right(true));
+    for frame in 0..4 {
+        harness.step();
+        assert_eq!(selected_in_prompts(&harness.ctx), expected, "frame {frame}");
+    }
+    windows.push(other_window(), right(false));
+    harness.run_steps(3);
+    assert_eq!(selected_in_prompts(&harness.ctx), expected);
+    let state = harness.state();
+    assert_eq!(state.main.app.session.input_cursor, 4);
+    assert_eq!(state.other.app.session.input, "other");
+}
+
+/// The labels of the text fields, one in each window.
+const FIELDS: [&str; 2] = ["Name", "Folder"];
+
+/// An entry of the menu of a text field.
+const FIELD_MENU: &str = "Select all";
+
+/// A text field in each window, and what is known of the Escape key there.
+struct TwoFields {
+    app: App,
+    texts: [String; 2],
+    is_open: bool,
+    /// Whether Escape was left for what is behind the menu.
+    escapes: [bool; 2],
+}
+
+impl TwoFields {
+    /// Draw window `index` as the shell does: the dialogs look at the keys first.
+    fn draw(&mut self, ui: &mut egui::Ui, index: usize) {
+        dialogs::prepare(ui.ctx(), &mut self.app);
+        self.escapes[index] |= ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let palette = palette_for(&self.app, ui.ctx());
+        outlined_text_field(
+            ui,
+            &palette,
+            FIELDS[index],
+            &mut self.texts[index],
+            None,
+            false,
+        );
+    }
+}
+
+#[test]
+fn escape_closes_the_field_menu_of_its_own_window() {
+    let mut harness = Harness::builder().build_ui_state(
+        |ui, state: &mut TwoFields| {
+            state.draw(ui, 0);
+            if state.is_open {
+                show_other_window(ui.ctx(), |ui| state.draw(ui, 1));
+            }
+        },
+        TwoFields {
+            app: support::make_app(),
+            texts: ["main", "other"].map(str::to_string),
+            is_open: false,
+            escapes: [false; 2],
+        },
+    );
+    let windows = FakeWindows::install(&harness.ctx);
+    harness.state_mut().is_open = true;
+    harness.run();
+    harness.get_by_label(FIELDS[0]).click_secondary();
+    harness.run();
+    windows.right_click(other_window(), |label| label == FIELDS[1]);
+    harness.run();
+    let are_open = |harness: &Harness<'_, TwoFields>| {
+        let in_main = harness.query_by_label(FIELD_MENU).is_some();
+        [in_main, windows.has_label(other_window(), FIELD_MENU)]
+    };
+    assert_eq!(are_open(&harness), [true, true]);
+
+    let escape = || key_press(egui::Key::Escape, egui::Modifiers::NONE);
+    send(&mut harness, &windows, true, escape());
+    assert_eq!(are_open(&harness), [false, true]);
+    send(&mut harness, &windows, false, escape());
+    assert_eq!(are_open(&harness), [false, false]);
+    assert_eq!(harness.state().escapes, [false; 2], "the menus take it");
 }

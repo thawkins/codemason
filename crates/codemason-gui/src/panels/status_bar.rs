@@ -47,6 +47,7 @@
 use codemason_app_core::app::{App, UiCommand};
 use codemason_app_core::styled::ThemeColor;
 use codemason_config::i18n::{MessageKey, t};
+use codemason_types::strutil::format_mmss;
 use egui::{Color32, RichText, Role, WidgetInfo};
 
 use crate::icons::Icon;
@@ -336,6 +337,42 @@ pub fn status_line_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
         rich = rich.strong();
     }
     ui.add(egui::Label::new(rich).truncate());
+}
+
+/// The status line of the window of a session: its state with the time a turn has
+/// run, or what the last command said, and at the right the model and the folder.
+///
+/// # Arguments
+///
+/// * `ui` - the ui of the bottom of the window.
+/// * `app` - the App, with the session of the window as the current one.
+/// * `palette` - the colours to draw with.
+pub fn session_status_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
+    ui.horizontal(|ui| {
+        // Half of the line for these two, so that the state can be read.
+        let most = ui.available_width() / 4.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let model = app.provider_model_label();
+            for text in std::iter::once(app.cwd.clone()).chain(model) {
+                ui.scope(|ui| {
+                    ui.set_max_width(most);
+                    let text = RichText::new(text).color(palette.muted);
+                    ui.add(egui::Label::new(text).truncate());
+                });
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if app.session.is_processing
+                    && let Some(start) = app.session.prompt_start_time
+                {
+                    let time = format_mmss(start.elapsed().as_secs());
+                    item(ui, time, palette.muted, false);
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                status_line_ui(ui, app, palette);
+            });
+        });
+    });
 }
 
 /// How wide the turn's progress line needs, at most `max`: the spinner while a

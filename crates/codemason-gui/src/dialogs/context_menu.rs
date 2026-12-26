@@ -235,7 +235,11 @@ impl WindowTranscript {
     /// Note which layers lie over the transcript.
     ///
     /// When the input hook asks, egui has not begun the pass, and its memory
-    /// still answers for the window that was drawn last.
+    /// still answers for the window that was drawn last. So the layers are noted at
+    /// the end of a pass. A modal that this pass has just opened is not among them,
+    /// because egui takes it over only after this hook: for one frame a
+    /// right-press under a new dialog still counts as one on the transcript. The
+    /// shell opens no menu then, as the dialog locks the prompt.
     fn note_layers(&mut self, ctx: &egui::Context) {
         self.layer_at = self.area.and_then(|(layer, _)| {
             ctx.memory(|m| {

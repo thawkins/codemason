@@ -342,6 +342,13 @@ pub fn prompt_id(ctx: &egui::Context) -> Id {
     window_slot(ctx, Id::unique("codemason_prompt"))
 }
 
+/// Whether the prompt of the window being drawn is drawn somewhere else: this is
+/// the main window, and the selected session has a window of its own.
+pub(crate) fn is_in_own_window(ctx: &egui::Context, app: &App) -> bool {
+    let id = app.session.session_id.as_deref();
+    ctx.viewport_id() == egui::ViewportId::ROOT && id.is_some_and(|id| app.has_session_window(id))
+}
+
 /// The prompt's input handling that must run before the key router.
 #[derive(Debug, Default)]
 pub struct PromptInput {
@@ -459,6 +466,17 @@ impl PromptInput {
                 field_focused: false,
                 field_selection: false,
                 widget_keys: false,
+            };
+        }
+        // The prompt is in another window: what is typed here goes nowhere. The
+        // router keeps text and editing keys from the App for a focused widget, and
+        // the shortcuts still reach it.
+        if is_in_own_window(ctx, app) {
+            self.composer = Composer::new();
+            ctx.memory_mut(|m| m.surrender_focus(id));
+            self.compose_for_field(ctx, ctx.text_edit_focused());
+            return Focus::Widget {
+                has_selection: focused_has_selection(ctx),
             };
         }
         let mut focused = focused_id == Some(id);

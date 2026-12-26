@@ -2939,6 +2939,19 @@ pub fn is_scroll_requested(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(bottom).is_some() || d.get_temp::<String>(research).is_some())
 }
 
+/// Forget where the transcript was asked to go, when it is not drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the request.
+pub(crate) fn drop_scroll_requests(ctx: &egui::Context) {
+    let (bottom, research) = (scroll_to_bottom_id(ctx), scroll_to_research_id(ctx));
+    ctx.data_mut(|d| {
+        d.remove::<bool>(bottom);
+        d.remove::<String>(research);
+    });
+}
+
 /// egui id of the collapse epoch: a counter [`collapse_all`] bumps, which
 /// closes every disclosure row that has not been opened since.
 fn collapse_epoch_id(ctx: &egui::Context) -> egui::Id {

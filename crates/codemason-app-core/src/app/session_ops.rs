@@ -5756,7 +5756,20 @@ impl App {
         result
     }
 
-    pub(crate) fn ensure_session(&mut self) -> bool {
+    /// Store the current session if it is not stored yet, so that it has an id.
+    ///
+    /// The stored session is a new row in the session's folder, or in the App's
+    /// folder when it has none, with the model and backend of its project. The
+    /// draft and the attachments stay in the prompt; they are not stored.
+    ///
+    /// A frontend may call it only while no session is entered
+    /// ([`Self::enter_session`]): it is the current session that is stored.
+    ///
+    /// # Returns
+    ///
+    /// Whether the session has an id now. `false` when it could not be stored;
+    /// the status line and the transcript then say why.
+    pub fn ensure_session(&mut self) -> bool {
         if self.session.session_id.is_some() {
             return true;
         }

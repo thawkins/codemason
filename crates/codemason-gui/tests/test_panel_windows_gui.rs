@@ -11,7 +11,7 @@ use std::time::Duration;
 use codemason_app_core::workflow_editor::Selection;
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_gui::dock::{PaneId, default_layout, load_dock};
-use codemason_gui::panel_windows::{PanelWindows, TearOff, viewport_id};
+use codemason_gui::panel_windows::{PanelWindows, viewport_id};
 use codemason_gui::panels::diff::CLOSE_DIFF;
 use codemason_gui::panels::workflow_editor::{ADD_AGENT, NAME_LABEL, STEPS_LABEL, settings};
 use codemason_gui::shell::PROMPT_LABEL;
@@ -492,9 +492,9 @@ fn a_window_opens_at_the_pointer_or_beside_the_main_one() {
         pass(&ctx, rects);
         let mut windows = PanelWindows::default();
         let pane = PaneId::Diff;
-        windows.open(&ctx, TearOff { pane, pointer });
+        windows.open(&ctx, &pane.into(), pointer);
         let builder = |windows: &PanelWindows| {
-            let builder = windows.builder(pane, "Diff", &app_frame());
+            let builder = windows.builder(&pane.into(), "Diff", &app_frame());
             builder.expect("it is open")
         };
         let first = builder(&windows);

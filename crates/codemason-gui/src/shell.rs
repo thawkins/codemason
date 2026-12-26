@@ -35,7 +35,8 @@
 //! The other actions the dock returns (moves, resizes, tab switches,
 //! floats) are applied to the layout. A pane that has a window of its own
 //! ([`crate::panel_windows`]) is out of the layout until that is closed, and is
-//! drawn there in the main window's pass (the private module `panel_windows`).
+//! drawn there (the private module `panel_windows`). A session can have one too,
+//! with its transcript and prompt (`session_windows`).
 //! With a layout file
 //! ([`Shell::with_layout_file`]) the layout and the hidden panes' places
 //! are loaded at start ([`dock::load_dock`]), and every
@@ -61,6 +62,7 @@ mod dock_view;
 mod input;
 mod overlays;
 mod panel_windows;
+mod session_windows;
 mod shared;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,7 +83,7 @@ use crate::dialogs;
 use crate::dock::{self, HiddenPanes, PaneId};
 use crate::keys::{KeyRouter, default_keymap};
 use crate::palette::Palette;
-use crate::panel_windows::PanelWindows;
+use crate::panel_windows::{PanelWindows, WindowKey};
 use crate::panels::messages::MessagesView;
 use crate::panels::prompt::PromptInput;
 use crate::panels::sessions::SessionsView;
@@ -95,6 +97,7 @@ use crate::ribbon::{RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 use dock_view::tab_click_keys;
 use panel_windows::ClosedWindow;
+use session_windows::SessionWindow;
 pub use shared::SharedShell;
 
 pub use crate::panels::prompt::PROMPT_LABEL;
@@ -137,8 +140,10 @@ pub struct Shell {
     /// The pane whose window, if it was moved to one, comes to the front of the
     /// others when the dock is drawn next.
     raised: Option<PaneId>,
-    /// The panes that have a window of their own.
+    /// The panes and sessions that have a window of their own.
     windows: PanelWindows,
+    /// What the windows of the sessions have beside the App, by session id.
+    session_windows: BTreeMap<String, SessionWindow>,
     /// The tab of the left column whose window was closed, until its panel is
     /// turned on.
     came_back: Option<PaneId>,
@@ -150,8 +155,8 @@ pub struct Shell {
     window_actions: Vec<String>,
     /// The panel windows that were closed, until the same time.
     closed_windows: Vec<ClosedWindow>,
-    /// The panes whose windows go away in this frame of the main window.
-    removed_windows: Vec<PaneId>,
+    /// What was shown in the windows that go away in this frame of the main one.
+    removed_windows: Vec<WindowKey>,
     /// Whether [`Self::logic`] has run since the last frame of the main window. In
     /// the pass of a panel window that means that the desktop does not draw it.
     awaits_frame: bool,
@@ -248,6 +253,7 @@ impl Shell {
             left_tab_shown: None,
             raised: None,
             windows: PanelWindows::default(),
+            session_windows: BTreeMap::new(),
             came_back: None,
             workflow_call: None,
             window_actions: Vec::new(),
@@ -648,7 +654,7 @@ impl Shell {
             self.run_service_command(ui.ctx(), command);
         }
         // Also while the run is hidden, and before a click on it counts.
-        if !self.windows.contains(PaneId::Workflow) {
+        if !self.windows.has_pane(PaneId::Workflow) {
             crate::panels::workflow::follow_pointer(ui.ctx());
         }
         let mut sessions_rect = None;
@@ -824,7 +830,7 @@ impl Shell {
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
         // The workflow editor's keys, while it has the keyboard, before a text
         // field, the prompt or the App can take them.
-        if !self.windows.contains(PaneId::Workflow) {
+        if !self.windows.has_pane(PaneId::Workflow) {
             crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         }
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.

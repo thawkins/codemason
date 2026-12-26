@@ -20,7 +20,7 @@ use crate::window_slot::window_slot;
 pub const FIELD_PADDING: f32 = space::SM;
 
 /// The most of the window's height the prompt field may take, as a share.
-const FIELD_MAX_SHARE: f32 = 0.5;
+pub(crate) const FIELD_MAX_SHARE: f32 = 0.5;
 
 /// Space between the transcript page's sides and its content, in points;
 /// the page has none above or below, so its content is level with the top
