@@ -118,7 +118,8 @@ pub fn is_in_front(app: &App) -> bool {
 }
 
 /// Whether the question in front has not been drawn yet. What was typed until now
-/// was typed without seeing it, so it still belongs to the prompt.
+/// was typed without seeing it, so it still belongs to the prompt. It is drawn in
+/// the main window, also when the prompt is that of another one.
 ///
 /// # Arguments
 ///
@@ -126,7 +127,7 @@ pub fn is_in_front(app: &App) -> bool {
 /// * `app` - the App whose dialogs are read.
 #[must_use]
 pub(crate) fn has_just_come_up(ctx: &egui::Context, app: &App) -> bool {
-    is_in_front(app) && answer_guard::shown(ctx, slot()).is_none()
+    is_in_front(app) && answer_guard::shown_in_main(ctx, slot()).is_none()
 }
 
 /// Drop the presses of Enter, Space and Escape that come from a key that is held

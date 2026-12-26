@@ -88,7 +88,8 @@ fn close(ctx: &egui::Context) {
     }
     ctx.data_mut(|data| data.remove::<Shown>(shown_id()));
     if !crate::panels::workflow_tab::keyboard::waits_for_keyboard(ctx) {
-        ctx.memory_mut(|m| m.request_focus(prompt_id()));
+        let prompt = prompt_id(ctx);
+        ctx.memory_mut(|m| m.request_focus(prompt));
     }
     ctx.request_repaint();
 }
@@ -116,7 +117,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             let key = key.clone();
             ctx.data_mut(|data| data.insert_temp(shown_id(), Shown { key, since: time }));
             // What is typed now is not for the draft behind the dialog.
-            ctx.memory_mut(|m| m.surrender_focus(prompt_id()));
+            let prompt = prompt_id(ctx);
+            ctx.memory_mut(|m| m.surrender_focus(prompt));
             time
         }
     };

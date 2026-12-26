@@ -1,9 +1,9 @@
-//! The panels that are shown in windows of their own.
+//! The panels and sessions that are shown in windows of their own.
 //!
 //! [`PanelWindows`] is the list of them, with what each needs to open: its id,
 //! its size and the place where it opens. The shell draws them
-//! (`crate::shell`), each in frames of its own, and keeps the pane out of the
-//! dock meanwhile.
+//! (`crate::shell`), each in frames of its own. It keeps a pane out of the dock
+//! meanwhile, and shows a note ([`OWN_WINDOW_NOTE`]) in the place of a session.
 //!
 //! Dependencies: `egui` (viewports), `craft-window` (who draws the frame),
 //! [`crate::dock`] for the panes and [`crate::main_thread`] for the
@@ -20,14 +20,29 @@ use crate::main_thread::window_viewport;
 /// Said over a window while a dialog of the main one waits for an answer.
 pub const WAITING: &str = "Waiting for an answer in the main window";
 
+/// Said in the main window in the place of a session that has its own window.
+pub const OWN_WINDOW_NOTE: &str = "This session is open in its own window";
+
+/// The button beside [`OWN_WINDOW_NOTE`] that raises the window.
+pub const SHOW_WINDOW: &str = "Show window";
+
+/// The button beside [`OWN_WINDOW_NOTE`] that closes the window.
+pub const BRING_BACK: &str = "Bring it back";
+
 /// The first size of a window with a workflow or a diff, in points.
 const LARGE: Vec2 = Vec2::new(900.0, 700.0);
 
 /// The first size of the other windows, in points.
 const SMALL: Vec2 = Vec2::new(480.0, 640.0);
 
-/// The least size of a window, in points.
+/// The least size of the window of a pane, in points.
 const LEAST: Vec2 = Vec2::new(320.0, 240.0);
+
+/// The first size of the window of a session, in points.
+const SESSION: Vec2 = Vec2::new(720.0, 800.0);
+
+/// The least size of the window of a session, in points.
+const LEAST_SESSION: Vec2 = Vec2::new(420.0, 320.0);
 
 /// How long a window has to get the focus, in seconds, before it asks for
 /// attention instead. Not every desktop lets a program give a window the focus.
@@ -45,10 +60,31 @@ pub struct TearOff {
     pub pointer: Option<Pos2>,
 }
 
+/// What a window shows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum WindowKey {
+    /// A pane that has left the dock.
+    Panel(PaneId),
+    /// The session with this id, with its transcript and prompt.
+    Session(String),
+}
+
+impl From<PaneId> for WindowKey {
+    fn from(pane: PaneId) -> Self {
+        Self::Panel(pane)
+    }
+}
+
+impl From<&Self> for WindowKey {
+    fn from(key: &Self) -> Self {
+        key.clone()
+    }
+}
+
 /// One open window.
 #[derive(Debug, Clone)]
 struct PanelWindow {
-    pane: PaneId,
+    key: WindowKey,
     /// The title it has on the desktop; `None` until it is open.
     title: Option<String>,
     /// Where it opens on the screen; `None` leaves that to the desktop. Never
@@ -73,14 +109,24 @@ pub struct PanelWindows {
 }
 
 impl PanelWindows {
-    /// Whether `pane` has a window.
+    /// Whether `key` has a window.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - the pane or session in question.
+    #[must_use]
+    pub fn contains(&self, key: &WindowKey) -> bool {
+        self.windows.iter().any(|window| window.key == *key)
+    }
+
+    /// [`Self::contains`] for a pane.
     ///
     /// # Arguments
     ///
     /// * `pane` - the pane in question.
     #[must_use]
-    pub fn contains(&self, pane: PaneId) -> bool {
-        self.windows.iter().any(|window| window.pane == pane)
+    pub fn has_pane(&self, pane: PaneId) -> bool {
+        self.contains(&pane.into())
     }
 
     /// Open a window, or raise it when it is open.
@@ -88,11 +134,12 @@ impl PanelWindows {
     /// # Arguments
     ///
     /// * `ctx` - the context that all windows share.
-    /// * `tear` - the pane, and where the window opens.
-    pub fn open(&mut self, ctx: &egui::Context, tear: TearOff) {
-        let TearOff { pane, pointer } = tear;
-        if self.contains(pane) {
-            self.raise(ctx, pane);
+    /// * `key` - what the window shows.
+    /// * `pointer` - where the pointer let go of its tab, in the main window's
+    ///   points, if it was dragged off.
+    pub fn open(&mut self, ctx: &egui::Context, key: &WindowKey, pointer: Option<Pos2>) {
+        if self.contains(key) {
+            self.raise(ctx, key);
             return;
         }
         let position = ctx.input_for(ViewportId::ROOT, |i| {
@@ -104,35 +151,35 @@ impl PanelWindows {
             at_pointer.or_else(|| main.outer_rect.map(|main| main.min + BESIDE))
         });
         self.windows.push(PanelWindow {
-            pane,
+            key: key.clone(),
             title: None,
             position,
         });
     }
 
-    /// Bring the window of `pane` to the front, if it has one.
+    /// Bring the window of `key` to the front, if it has one.
     ///
     /// # Arguments
     ///
     /// * `ctx` - the context that all windows share.
-    /// * `pane` - the pane.
-    pub fn raise(&mut self, ctx: &egui::Context, pane: PaneId) {
-        if self.is_open(pane) {
-            self.raise_window(ctx, viewport_id(pane));
+    /// * `key` - what the window shows.
+    pub fn raise(&mut self, ctx: &egui::Context, key: &WindowKey) {
+        if self.is_open(key) {
+            self.raise_window(ctx, viewport_id(key));
         }
     }
 
-    /// Let the window of `pane` ask for attention, unless it has the focus. It
+    /// Let the window of `key` ask for attention, unless it has the focus. It
     /// does not come to the front, and stays minimized: nobody has asked for it.
     ///
     /// # Arguments
     ///
     /// * `ctx` - the context that all windows share.
-    /// * `pane` - the pane.
-    pub fn call_for(&mut self, ctx: &egui::Context, pane: PaneId) {
-        let window = viewport_id(pane);
+    /// * `key` - what the window shows.
+    pub fn call_for(&mut self, ctx: &egui::Context, key: &WindowKey) {
+        let window = viewport_id(key);
         // One that may still get the focus asks by itself.
-        if !self.is_open(pane) || self.raised.iter().any(|raised| raised.window == window) {
+        if !self.is_open(key) || self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
         let check_at = self.now(ctx);
@@ -222,26 +269,26 @@ impl PanelWindows {
         self.open_ids().any(|window| is_focused(ctx, window))
     }
 
-    /// Forget the window of `pane`. It closes with the next frame of the main window.
+    /// Forget the window of `key`. It closes with the next frame of the main window.
     ///
     /// # Arguments
     ///
-    /// * `pane` - the pane.
-    pub fn remove(&mut self, pane: PaneId) {
-        self.windows.retain(|window| window.pane != pane);
-        let id = viewport_id(pane);
+    /// * `key` - what the window shows.
+    pub fn remove(&mut self, key: &WindowKey) {
+        self.windows.retain(|window| window.key != *key);
+        let id = viewport_id(key);
         self.raised.retain(|raised| raised.window != id);
     }
 
-    /// Note that the main window's frame opens the window of `pane`, or keeps it
+    /// Note that the main window's frame opens the window of `key`, or keeps it
     /// open, with this title.
     ///
     /// # Arguments
     ///
-    /// * `pane` - the pane.
+    /// * `key` - what the window shows.
     /// * `title` - the title of the window.
-    pub fn note_open(&mut self, pane: PaneId, title: &str) {
-        if let Some(window) = self.windows.iter_mut().find(|window| window.pane == pane) {
+    pub fn note_open(&mut self, key: &WindowKey, title: &str) {
+        if let Some(window) = self.windows.iter_mut().find(|window| window.key == *key) {
             window.title = Some(title.to_string());
         }
     }
@@ -253,22 +300,22 @@ impl PanelWindows {
     /// # Arguments
     ///
     /// * `ctx` - the context that all windows share.
-    /// * `pane` - the pane.
+    /// * `key` - what the window shows.
     /// * `title` - the title of the window.
-    pub fn retitle(&mut self, ctx: &egui::Context, pane: PaneId, title: &str) {
+    pub fn retitle(&mut self, ctx: &egui::Context, key: &WindowKey, title: &str) {
         let mut windows = self.windows.iter_mut();
-        if let Some(window) = windows.find(|window| window.pane == pane)
+        if let Some(window) = windows.find(|window| window.key == *key)
             && window.title.as_deref().is_some_and(|last| last != title)
         {
             window.title = Some(title.to_string());
             let command = ViewportCommand::Title(title.to_string());
-            ctx.send_viewport_cmd_to(viewport_id(pane), command);
+            ctx.send_viewport_cmd_to(viewport_id(key), command);
         }
     }
 
-    /// Whether the window of `pane` is open by now.
-    fn is_open(&self, pane: PaneId) -> bool {
-        let id = viewport_id(pane);
+    /// Whether the window of `key` is open by now.
+    fn is_open(&self, key: &WindowKey) -> bool {
+        let id = viewport_id(key);
         self.open_ids().any(|open| open == id)
     }
 
@@ -280,7 +327,7 @@ impl PanelWindows {
     /// The ids, in the order in which their windows were opened.
     pub fn open_ids(&self) -> impl Iterator<Item = ViewportId> {
         let open = self.windows.iter().filter(|window| window.title.is_some());
-        open.map(|window| viewport_id(window.pane))
+        open.map(|window| viewport_id(&window.key))
     }
 
     /// Whether a window waits for the main one to open it.
@@ -300,33 +347,50 @@ impl PanelWindows {
     /// The panes, in the order in which their windows were opened.
     #[must_use]
     pub fn panes(&self) -> Vec<PaneId> {
-        self.windows.iter().map(|window| window.pane).collect()
+        let panes = self.windows.iter().filter_map(|window| match window.key {
+            WindowKey::Panel(pane) => Some(pane),
+            WindowKey::Session(_) => None,
+        });
+        panes.collect()
     }
 
-    /// What the window of `pane` is opened with. It must be the same in every
+    /// What the windows show.
+    ///
+    /// # Returns
+    ///
+    /// The keys, in the order in which the windows were opened.
+    #[must_use]
+    pub fn keys(&self) -> Vec<WindowKey> {
+        self.windows
+            .iter()
+            .map(|window| window.key.clone())
+            .collect()
+    }
+
+    /// What the window of `key` is opened with. It must be the same in every
     /// frame, apart from the title: egui carries out what changes.
     ///
     /// # Arguments
     ///
-    /// * `pane` - the pane.
+    /// * `key` - what the window shows.
     /// * `title` - the title of the window.
     /// * `frame` - who draws the window's frame, as for the main window.
     ///
     /// # Returns
     ///
-    /// The builder, or `None` when the pane has no window.
+    /// The builder, or `None` when there is no such window.
     #[must_use]
-    pub fn builder(&self, pane: PaneId, title: &str, frame: &Frame) -> Option<ViewportBuilder> {
-        let window = self.windows.iter().find(|window| window.pane == pane)?;
-        let size = if matches!(pane, PaneId::Workflow | PaneId::Diff) {
-            LARGE
-        } else {
-            SMALL
+    pub fn builder(&self, key: &WindowKey, title: &str, frame: &Frame) -> Option<ViewportBuilder> {
+        let window = self.windows.iter().find(|window| window.key == *key)?;
+        let (size, least) = match key {
+            WindowKey::Panel(PaneId::Workflow | PaneId::Diff) => (LARGE, LEAST),
+            WindowKey::Panel(_) => (SMALL, LEAST),
+            WindowKey::Session(_) => (SESSION, LEAST_SESSION),
         };
         let mut builder = window_viewport()
             .with_title(title)
             .with_inner_size(size)
-            .with_min_inner_size(LEAST);
+            .with_min_inner_size(least);
         if let Some(position) = window.position {
             builder = builder.with_position(position);
         }
@@ -334,18 +398,18 @@ impl PanelWindows {
     }
 }
 
-/// The id of the window of `pane`.
+/// The id of the window of `key`.
 ///
 /// # Arguments
 ///
-/// * `pane` - the pane.
+/// * `key` - what the window shows: a [`WindowKey`] or a pane.
 ///
 /// # Returns
 ///
-/// The same id every time the pane gets a window.
+/// The same id every time the pane or session gets a window.
 #[must_use]
-pub fn viewport_id(pane: PaneId) -> ViewportId {
-    ViewportId::from_hash_of(("codemason_panel_window", pane))
+pub fn viewport_id(key: impl Into<WindowKey>) -> ViewportId {
+    ViewportId::from_hash_of(("codemason_panel_window", key.into()))
 }
 
 /// Whether `window` had the focus of the desktop when it was drawn last.
@@ -377,7 +441,7 @@ impl Counts {
     }
 }
 
-/// Forget what a closed window of the same pane has left, if the window being drawn
+/// Forget what a closed window of the same key has left, if the window being drawn
 /// has just opened: its keyboard focus, which egui would give to this one, and its
 /// records ([`frame_nr`]). Call it in every pass before anything reads them.
 ///

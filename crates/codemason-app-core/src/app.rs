@@ -59,6 +59,10 @@ mod plugin;
 pub(crate) use self::plugin::toggle_plugin_enabled;
 pub use models::model_part_from_selected_model;
 pub use plugin::marketplace_mutation_target;
+mod command_place;
+pub use self::command_place::{
+    CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
+};
 mod project_delete;
 mod project_services;
 pub(crate) mod projects;
@@ -81,6 +85,8 @@ pub use self::store_cache::{
 mod session_ops;
 mod session_registry;
 mod session_view;
+mod session_windows;
+pub use self::session_windows::EnteredSession;
 pub(crate) mod sessions;
 mod side_panels;
 pub use self::session_ops::PERMISSION_ANSWER_DELAY;

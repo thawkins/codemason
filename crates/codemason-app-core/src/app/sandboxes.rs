@@ -552,7 +552,9 @@ impl App {
                     status,
                 } => {
                     self.report_to_origin(origin.as_deref(), &text);
-                    self.status = status;
+                    self.show_job_status(origin.as_deref(), "sandboxes", |app| {
+                        app.status = status;
+                    });
                 }
             }
         }
