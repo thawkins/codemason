@@ -1,9 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/CodeMason%20Logo-png/Primary%20lockup%20%E2%80%94%20dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/CodeMason%20Logo-png/Primary%20lockup%20%E2%80%94%20light.png">
-    <img alt="CodeMason - Rust-native AI coding agent" src="assets/branding/CodeMason%20Logo-png/Primary%20lockup%20%E2%80%94%20dark.png" width="720">
-  </picture>
+  <img alt="The codemason window with its About dialog: the CodeMason logo and the version" src="assets/screens/codemason-gui-about.png">
 </p>
 
 <p align="center">
@@ -13,8 +9,6 @@
   <a href="docs/howtos/">How-tos</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
-
-![The codemason window: sessions on the left, a conversation with an inline diff on the right](assets/screens/codemason-gui-main.png)
 
 codemason reads, writes and tests code with the model you choose, cloud or
 local. You work in a native desktop window; the same agent also runs from the
@@ -43,6 +37,10 @@ command line, as an HTTP server and inside your editor.
   custom agents and scheduled automations.
 
 ## Screenshots
+
+![The codemason window: sessions on the left, a conversation with an inline diff on the right](assets/screens/codemason-gui-main.png)
+
+**The main window** - sessions by project, and a conversation with its changes inline
 
 | | |
 | --- | --- |

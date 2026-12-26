@@ -196,13 +196,18 @@ fn picture(name: &str, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let shell = Shell::new(app).with_sources(events, logs, runtime.handle().clone());
+    let about = name == "about";
     let mut harness = Harness::builder()
         .with_size(SIZE)
         .with_pixels_per_point(2.0)
         .allow_missing_glyphs()
-        .with_context_setup(|ctx| {
+        .with_context_setup(move |ctx| {
             // As the app's window does it (`main_thread`).
             codemason_gui::fonts::install(ctx, craft_ui::fonts::SystemFonts::AfterCraft);
+            // The dialog is state of the window, not of the App.
+            if about {
+                codemason_gui::dialogs::about::open(ctx);
+            }
         })
         .wgpu()
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
@@ -222,6 +227,12 @@ fn picture(name: &str, set_up: impl FnOnce(&mut App), is_ready: fn(&App) -> bool
     std::fs::create_dir_all(&folder).expect("folder");
     let path = folder.join(format!("codemason-gui-{name}.png"));
     image.save(&path).expect("the picture is written");
+}
+
+/// The picture at the top of README.md: the About dialog over the window.
+#[test]
+fn test_picture_readme_about() {
+    picture("about", |_| {}, |_| true);
 }
 
 #[test]
