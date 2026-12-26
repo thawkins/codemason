@@ -1704,8 +1704,9 @@ impl App {
         let reported = self.session.cut_off_message.take();
         let cut_off = match reason {
             FinishReason::Length | FinishReason::Truncation => Some(CutOff::ReplyLength),
+            FinishReason::ContentFilter => Some(CutOff::Blocked),
             FinishReason::Cancelled => None,
-            FinishReason::Stop | FinishReason::ToolUse | FinishReason::ContentFilter => reported
+            FinishReason::Stop | FinishReason::ToolUse => reported
                 .filter(|(id, _)| id == message_id)
                 .map(|(_, cause)| cause),
         };
@@ -1767,7 +1768,7 @@ impl App {
         // The task of a turn that was cut off is not known to be done either.
         if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled && !failed {
             match cut_off {
-                Some(cause) => self.report_cut_off_spec_impl(cause),
+                Some(cause) => self.report_cut_off_spec_impl(cause).await,
                 None => self.advance_spec_impl(),
             }
         }
@@ -5043,23 +5044,51 @@ impl App {
     }
 
     /// Say in the transcript that the spec run waits at its task, because
-    /// `cause` cut the turn off.
-    fn report_cut_off_spec_impl(&mut self, cause: CutOff) {
+    /// `cause` cut the turn off. The line names the tasks of the group that the
+    /// agent has not marked as completed.
+    async fn report_cut_off_spec_impl(&mut self, cause: CutOff) {
+        use codemason_specs::spec::{SpecId, TaskStatus};
+
         let Some(state) = self.session.spec_impl_state.as_ref() else {
             return;
         };
         let first = state.current_rank.saturating_sub(1);
         let group = state.runner.group_len(state.current_rank).max(1);
+        let mgr = codemason_specs::SpecManager::new(&state.specs_root);
+        // A spec that cannot be read says nothing about its tasks: they count as
+        // open here, and the next good turn reports the failure and ends the run.
+        let tasks = match SpecId::new(&state.spec_id) {
+            Some(id) => mgr
+                .read_spec(&id)
+                .await
+                .map_or_else(|_| vec![], |s| s.tasks),
+            None => vec![],
+        };
+        let is = |id: &str, status| tasks.iter().any(|t| t.id == id && t.status == status);
         let ids = state.task_ids.iter().skip(first).take(group);
-        let ids: Vec<&str> = ids.map(String::as_str).collect();
+        let open: Vec<&str> = ids
+            .map(String::as_str)
+            .filter(|id| !is(id, TaskStatus::Completed))
+            .collect();
+        let at = if open.is_empty() {
+            String::new()
+        } else {
+            format!(" at **{}**", open.join(", "))
+        };
+        // The driver ends the run at a blocked task.
+        let next = match open.iter().find(|id| is(id, TaskStatus::Blocked)) {
+            Some(id) => {
+                format!("**{id}** is marked as blocked, so the run stops after your next prompt.")
+            }
+            None => "Send a prompt to continue the run.".to_string(),
+        };
         let why = match cause {
             CutOff::StepLimit => "the turn reached its limit of steps",
             CutOff::ReplyLength => "the reply was cut off",
+            CutOff::Blocked => "the reply was blocked or refused",
         };
         self.append_assistant_text(&format!(
-            "From: /spec impl\n\n[warn] Paused at **{}**: {why}. \
-             Send a prompt to continue the run.",
-            ids.join(", "),
+            "From: /spec impl\n\n[warn] Paused{at}: {why}. {next}"
         ));
     }
 

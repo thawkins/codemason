@@ -4470,11 +4470,13 @@ implementation (`codemason_specs::converge`).
   rest and advances past the group. Without the flag every group is one task.
   A turn that failed (`Event::TurnFailed` before its `MessageEnd`) changes no
   task: the run stays at the group, and the next good turn takes it up again.
-  So does a turn that was cut off: its `MessageEnd` has the reason `Length` or
-  `Truncation`, or `Event::TurnCutOff` came before it (a local turn at its step
-  limit, an ACP `max_tokens` or `max_turn_requests`). The session has not failed
-  by that; the transcript names the tasks and the cause. A task that the agent
-  marked before the cut keeps its status.
+  So does a turn that was cut off or whose reply was blocked: its `MessageEnd`
+  has the reason `Length`, `Truncation` or `ContentFilter`, or
+  `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
+  `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
+  by that; the transcript names the tasks that are still open and one cause. A
+  task that the agent marked before the cut keeps its status; if it is marked
+  `blocked`, the transcript says that the run stops there after the next prompt.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
   Alternatives considered, Rationale per decision) and a runnable
   `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer
@@ -6144,10 +6146,10 @@ Autopilot ends when:
 - The user sends `/autopilot off` or `Esc`.
 
 While a `/spec impl` run of the session is paused (its last turn failed, was
-stopped or was cut off), autopilot sends no continuation, and one that was
-pending is dropped. It stays on, and its time limit still counts. The next good
-turn, from a prompt that the user typed or queued, takes up the run, and
-autopilot with it.
+stopped or was cut off, or its reply was blocked), autopilot sends no
+continuation, and one that was pending is dropped. It stays on, and its time
+limit still counts. The next good turn, from a prompt that the user typed or
+queued, takes up the run, and autopilot with it.
 
 ### 16.4.1 `new_agent` parameter contract
 

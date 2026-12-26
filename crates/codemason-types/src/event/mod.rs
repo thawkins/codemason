@@ -70,7 +70,7 @@ impl FinishReason {
     }
 }
 
-/// What cut a turn off before its agent was done.
+/// What ended a turn before its agent was done.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CutOff {
@@ -78,15 +78,20 @@ pub enum CutOff {
     StepLimit,
     /// The reply grew longer than it may be, or its stream just stopped.
     ReplyLength,
+    /// The content filter of the provider stopped the reply, or the agent
+    /// refused to go on.
+    Blocked,
 }
 
 impl CutOff {
-    /// The stable label in the HTTP event stream (`step_limit`, `reply_length`).
+    /// The stable label in the HTTP event stream (`step_limit`, `reply_length`,
+    /// `blocked`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::StepLimit => "step_limit",
             Self::ReplyLength => "reply_length",
+            Self::Blocked => "blocked",
         }
     }
 
@@ -96,6 +101,7 @@ impl CutOff {
         match label {
             "step_limit" => Some(Self::StepLimit),
             "reply_length" => Some(Self::ReplyLength),
+            "blocked" => Some(Self::Blocked),
             _ => None,
         }
     }
@@ -431,8 +437,10 @@ pub enum Event {
     /// A turn at its step limit ends with the reason of its last step,
     /// [`FinishReason::ToolUse`], and so does one that ends with
     /// `agent_complete`. A turn that an ACP agent ended has the reason
-    /// [`FinishReason::Stop`], whatever the agent said. The reasons [`FinishReason::Length`] and
-    /// [`FinishReason::Truncation`] speak for themselves and have no such event.
+    /// [`FinishReason::Stop`], whatever the agent said. The reasons
+    /// [`FinishReason::Length`], [`FinishReason::Truncation`] and
+    /// [`FinishReason::ContentFilter`] speak for themselves and need no such
+    /// event.
     TurnCutOff {
         /// Session whose turn was cut off.
         session_id: String,

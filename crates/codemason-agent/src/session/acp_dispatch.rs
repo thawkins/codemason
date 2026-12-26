@@ -297,6 +297,7 @@ fn cut_off_for(stop_reason: &str) -> Option<CutOff> {
     match stop_reason {
         "max_turn_requests" => Some(CutOff::StepLimit),
         "max_tokens" => Some(CutOff::ReplyLength),
+        "refusal" => Some(CutOff::Blocked),
         _ => None,
     }
 }

@@ -136,12 +136,28 @@ async fn autopilot_leaves_a_run_after_a_cut_off_acp_turn_alone() {
     Box::pin(leaves_alone(&[Fault::AcpSteps, Fault::AcpLength])).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn autopilot_leaves_a_run_after_a_blocked_reply_alone() {
+    Box::pin(leaves_alone(&[
+        Fault::Blocked,
+        Fault::RemoteBlocked,
+        Fault::AcpRefuses,
+    ]))
+    .await;
+}
+
 /// The run goes on with the prompt of the user, and once it is done autopilot
 /// takes up its work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn autopilot_goes_on_after_the_user_has_continued_the_run() {
     let mut wrong = Vec::new();
-    for fault in [Fault::Client, Fault::Remote, Fault::Acp, Fault::Steps] {
+    for fault in [
+        Fault::Client,
+        Fault::Remote,
+        Fault::Acp,
+        Fault::Steps,
+        Fault::Blocked,
+    ] {
         for parallel in [false, true] {
             let mut run = Box::pin(on_autopilot(fault, parallel)).await;
             run.dispatch();

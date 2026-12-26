@@ -635,6 +635,7 @@ async fn a_turn_that_was_cut_off_on_the_remote_server_was_cut_off_here() {
     for (cause, expected) in [
         ("step_limit", Some(CutOff::StepLimit)),
         ("reply_length", Some(CutOff::ReplyLength)),
+        ("blocked", Some(CutOff::Blocked)),
         ("a cause of a later version", None),
     ] {
         let body = format!(
@@ -648,6 +649,33 @@ async fn a_turn_that_was_cut_off_on_the_remote_server_was_cut_off_here() {
         assert!(!turn_failed(&events), "{cause}: it has not failed");
         handle.abort();
     }
+}
+
+/// An ACP agent that refuses says so in an event. The reason of the end stays,
+/// so a sub-agent that is one has the status that it always had.
+#[tokio::test]
+async fn an_acp_agent_that_refuses_is_blocked_and_ends_as_before() {
+    let refuses = ACP_HANGING_AGENT.replace(
+        "    else:",
+        "        send({\"id\": req[\"id\"], \"result\": {\"stopReason\": \"refusal\"}})\n    else:",
+    );
+    let script = write_script("rad_refusing_agent.py", &refuses);
+    let agent = AgentInfo::new("general", "General");
+    let events = events_of_turn(acp_config("general", &script), agent).await;
+    assert_eq!(cut_off(&events), Some(CutOff::Blocked));
+    assert!(!turn_failed(&events), "it has not failed");
+    let stop =
+        |e: &Event| matches!(e, Event::MessageEnd { reason, .. } if *reason == FinishReason::Stop);
+    assert!(events.iter().any(stop), "{events:?}");
+
+    let processor = Arc::new(make_processor(acp_config("general", &script)));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let parent = new_session(&processor, dir.path());
+    let bus = Arc::clone(&processor.event_bus);
+    let manager = AgentManager::new(bus, Arc::clone(&processor), 4, 300);
+    let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
+    let entry = run.await.expect("it ends").entry;
+    assert_eq!(entry.status, TaskStatus::Completed);
 }
 
 /// An ACP agent that answers the handshake, starts to reply and then hangs.

@@ -428,8 +428,9 @@ pub struct SessionView {
     /// The message whose `MessageEnd` will close a turn that was cut off, and
     /// what cut it off.
     pub(crate) cut_off_message: Option<(String, CutOff)>,
-    /// The last turn that ended was cut off, so a `/spec impl` run of this
-    /// session waits for the user. It is no failure of the session.
+    /// The last turn that ended was cut off or its reply was blocked, so a
+    /// `/spec impl` run of this session waits for the user. It is no failure of
+    /// the session.
     pub(crate) cut_off: bool,
     // ---- M6: per-session working directory ----
     /// The directory this session works in (`sessions.directory`). Empty

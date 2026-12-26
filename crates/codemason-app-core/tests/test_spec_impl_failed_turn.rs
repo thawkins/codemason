@@ -49,14 +49,20 @@ pub enum Fault {
     Length,
     /// The reply of the model stops without a word why.
     Silent,
+    /// The content filter of the provider stops the reply.
+    Blocked,
     /// As [`Self::Steps`], on a remote server.
     RemoteSteps,
     /// As [`Self::Length`], on a remote server.
     RemoteLength,
+    /// As [`Self::Blocked`], on a remote server.
+    RemoteBlocked,
     /// As [`Self::Steps`], by an external ACP agent.
     AcpSteps,
     /// As [`Self::Length`], by an external ACP agent.
     AcpLength,
+    /// The external ACP agent refuses to go on.
+    AcpRefuses,
     /// The model says with `agent_complete` that it is done.
     Completes,
     /// Nothing is wrong.
@@ -116,6 +122,12 @@ impl LlmClient for Answers {
                 text("partial"),
                 StreamEvent::Finish {
                     reason: LlmFinishReason::Length,
+                },
+            ],
+            Some(Fault::Blocked) => vec![
+                text("partial"),
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::ContentFilter,
                 },
             ],
             Some(Fault::Silent) => vec![text("partial")],
@@ -209,9 +221,10 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
         | Fault::Steps
         | Fault::Length
         | Fault::Silent
+        | Fault::Blocked
         | Fault::Completes
         | Fault::None => {}
-        Fault::Remote | Fault::RemoteSteps | Fault::RemoteLength => {
+        Fault::Remote | Fault::RemoteSteps | Fault::RemoteLength | Fault::RemoteBlocked => {
             let url = url.map_or_else(
                 || {
                     // Reserved and released, so nothing listens there.
@@ -228,7 +241,7 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
                 ..BackendConfig::default()
             }));
         }
-        Fault::Acp | Fault::AcpHangs | Fault::AcpSteps | Fault::AcpLength => {
+        Fault::Acp | Fault::AcpHangs | Fault::AcpSteps | Fault::AcpLength | Fault::AcpRefuses => {
             let command = if fault == Fault::Acp {
                 "/nonexistent/acp-agent"
             } else {
@@ -238,6 +251,7 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
             match fault {
                 Fault::AcpSteps => args.push("max_turn_requests".to_string()),
                 Fault::AcpLength => args.push("max_tokens".to_string()),
+                Fault::AcpRefuses => args.push("refusal".to_string()),
                 _ => {}
             }
             let agent = |id: &str| AcpAgentConfig {
@@ -275,6 +289,10 @@ async fn cut_off_server(fault: Fault) -> Option<String> {
         Fault::RemoteLength => {
             "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\
              event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"length\"}\n\n"
+        }
+        Fault::RemoteBlocked => {
+            "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\
+             event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"content_filter\"}\n\n"
         }
         _ => return None,
     };

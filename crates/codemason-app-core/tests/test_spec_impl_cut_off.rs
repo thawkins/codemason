@@ -1,19 +1,22 @@
 //! A turn that was cut off, by its limit of steps or by the length of the
-//! reply, never completes a task of a `/spec impl` run: the run is paused at the
-//! task until the user goes on.
+//! reply, or whose reply was blocked or refused, never completes a task of a
+//! `/spec impl` run: the run is paused at the task until the user goes on.
 //!
 //! The turns go through a real processor, see `test_spec_impl_failed_turn`.
 #![allow(clippy::await_holding_lock, clippy::future_not_send)]
 
-use codemason_agent::event::{Event, FinishReason};
+use std::panic::AssertUnwindSafe;
+
+use codemason_agent::event::{CutOff, Event, FinishReason};
 use codemason_app_core::session_map::Work;
 use codemason_types::Role;
+use futures::FutureExt;
 
-use crate::test_session_map::{ALL, fresh, session};
+use crate::test_session_map::{ALL, fresh, session, turn_ends, turn_starts};
 use crate::test_spec_impl_failed_turn::{Fault, Run};
 
 /// Every way in which a turn is cut off, with what the transcript says of it.
-const CUTS: [(Fault, &str); 7] = [
+const CUTS: [(Fault, &str); 10] = [
     (Fault::Steps, STEPS),
     (Fault::Length, LENGTH),
     (Fault::Silent, LENGTH),
@@ -21,9 +24,33 @@ const CUTS: [(Fault, &str); 7] = [
     (Fault::RemoteLength, LENGTH),
     (Fault::AcpSteps, STEPS),
     (Fault::AcpLength, LENGTH),
+    (Fault::Blocked, BLOCKED),
+    (Fault::RemoteBlocked, BLOCKED),
+    (Fault::AcpRefuses, BLOCKED),
 ];
 const STEPS: &str = "reached its limit of steps";
 const LENGTH: &str = "reply was cut off";
+const BLOCKED: &str = "reply was blocked or refused";
+/// What the transcript says when a prompt continues the run.
+const GO_ON: &str = "Send a prompt to continue the run.";
+
+/// Runs `check` on each of `cases`, and reports every case that failed.
+async fn each<T: std::fmt::Debug>(cases: impl IntoIterator<Item = T>, check: impl AsyncFn(&T)) {
+    let mut failed = Vec::new();
+    for case in cases {
+        let check = AssertUnwindSafe(Box::pin(check(&case)));
+        if check.catch_unwind().await.is_err() {
+            failed.push(case);
+        }
+    }
+    assert!(failed.is_empty(), "failed, see above: {failed:#?}");
+}
+
+/// Every pair of a turn that is cut off and whether it runs a group.
+fn cuts_and_groups() -> impl Iterator<Item = (Fault, bool)> {
+    let faults = CUTS.into_iter().map(|(fault, _)| fault);
+    faults.flat_map(|fault| [(fault, false), (fault, true)])
+}
 
 /// Runs the current task of a run whose turns are cut off by `fault`.
 async fn cut_off(fault: Fault, parallel: bool, in_background: bool) -> Run {
@@ -61,20 +88,24 @@ fn agent_marks(run: &Run, status: &str) -> String {
 }
 
 async fn pauses(fault: Fault, cause: &str) {
-    for parallel in [false, true] {
-        for in_background in [false, true] {
-            let case = format!("{fault:?}, parallel: {parallel}, in background: {in_background}");
-            let plan = Box::pin(Run::new(Fault::None, parallel)).await.plan();
-            let mut run = Box::pin(cut_off(fault, parallel, in_background)).await;
-            run.assert_paused(&plan, &case);
-            let reports = reports(&run);
-            assert_eq!(reports.len(), 1, "{case}: {reports:?}");
-            let tasks = if parallel { "T-001, T-002" } else { "T-002" };
-            for part in [tasks, cause, "Send a prompt to continue the run."] {
-                assert!(reports[0].contains(part), "{case}: {part}: {reports:?}");
-            }
+    let cases = [(false, false), (false, true), (true, false), (true, true)];
+    each(cases, async |&(parallel, in_background)| {
+        let case = format!("{fault:?}, parallel: {parallel}, in background: {in_background}");
+        let plan = Box::pin(Run::new(Fault::None, parallel)).await.plan();
+        let mut run = Box::pin(cut_off(fault, parallel, in_background)).await;
+        run.assert_paused(&plan, &case);
+        let reports = reports(&run);
+        assert_eq!(reports.len(), 1, "{case}: {reports:?}");
+        let tasks = if parallel { "T-001, T-002" } else { "T-002" };
+        for part in [tasks, cause, "Send a prompt to continue the run."] {
+            assert!(reports[0].contains(part), "{case}: {part}: {reports:?}");
         }
-    }
+        for other in [STEPS, LENGTH, BLOCKED] {
+            let named = reports[0].contains(other);
+            assert_eq!(named, other == cause, "{case}: {other}: {reports:?}");
+        }
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -112,11 +143,81 @@ async fn a_cut_off_acp_reply_never_completes_a_spec_task() {
     pauses(Fault::AcpLength, LENGTH).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocked_reply_never_completes_a_spec_task() {
+    pauses(Fault::Blocked, BLOCKED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocked_remote_reply_never_completes_a_spec_task() {
+    pauses(Fault::RemoteBlocked, BLOCKED).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusal_of_an_acp_agent_never_completes_a_spec_task() {
+    pauses(Fault::AcpRefuses, BLOCKED).await;
+}
+
+/// The last reply that the step limit allows can be a blocked one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocked_reply_at_the_step_limit_names_one_cause() {
+    let mut run = Box::pin(Run::new(Fault::None, false)).await;
+    let plan = run.plan();
+    turn_starts(&mut run.app, "s").await;
+    let limit = Event::TurnCutOff {
+        session_id: "s".to_string(),
+        message_id: "m-1".to_string(),
+        cause: CutOff::StepLimit,
+    };
+    run.app.handle_event(limit).await;
+    turn_ends(&mut run.app, "s", FinishReason::ContentFilter).await;
+    assert_eq!(run.plan(), plan);
+    assert_eq!(run.prompts(), 0, "no other task is sent");
+    let reports = reports(&run);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains(BLOCKED), "{reports:?}");
+    assert!(!reports[0].contains(STEPS), "{reports:?}");
+}
+
+/// The line names the tasks that are not completed, and says that a prompt
+/// continues the run only where it does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_line_of_a_pause_goes_by_the_marks_of_the_agent() {
+    let marks = [
+        ("completed", false, "Paused: ", true),
+        ("completed", true, "Paused at **T-001**: ", true),
+        ("blocked", false, "Paused at **T-002**: ", false),
+        ("blocked", true, "Paused at **T-001, T-002**: ", false),
+        ("in_progress", true, "Paused at **T-001, T-002**: ", true),
+    ];
+    let cases = marks
+        .into_iter()
+        .flat_map(|mark| [false, true].map(|in_background| (mark, in_background)));
+    each(cases, async |&(mark, in_background)| {
+        let (status, parallel, start, goes_on) = mark;
+        let mut run = Box::pin(Run::new(Fault::Length, parallel)).await;
+        run.dispatch();
+        let marked = agent_marks(&run, status);
+        if in_background {
+            run.app.switch_to_session("other").expect("leave it");
+        }
+        run.settle().await;
+        run.assert_paused(&marked, status);
+        let reports = reports(&run);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert!(reports[0].contains(start), "{start}: {reports:?}");
+        assert_eq!(reports[0].contains(GO_ON), goes_on, "{reports:?}");
+        let blocked = reports[0].contains("**T-002** is marked as blocked");
+        assert_eq!(blocked, !goes_on, "{reports:?}");
+    })
+    .await;
+}
+
 /// The reason alone does not tell a turn at its step limit, nor one of an ACP
 /// agent that was cut off, from one that ended well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_reason_with_which_each_turn_ends() {
-    for (fault, expected) in [
+    let cases = [
         (Fault::Steps, FinishReason::ToolUse),
         (Fault::Completes, FinishReason::ToolUse),
         (Fault::Length, FinishReason::Length),
@@ -125,8 +226,12 @@ async fn the_reason_with_which_each_turn_ends() {
         (Fault::RemoteLength, FinishReason::Length),
         (Fault::AcpSteps, FinishReason::Stop),
         (Fault::AcpLength, FinishReason::Stop),
-    ] {
-        let mut run = Box::pin(Run::new(fault, false)).await;
+        (Fault::Blocked, FinishReason::ContentFilter),
+        (Fault::RemoteBlocked, FinishReason::ContentFilter),
+        (Fault::AcpRefuses, FinishReason::Stop),
+    ];
+    each(cases, async |(fault, expected)| {
+        let mut run = Box::pin(Run::new(*fault, false)).await;
         run.app.session.spec_impl_state = None;
         run.dispatch_prompt("go");
         let end = async {
@@ -138,14 +243,15 @@ async fn the_reason_with_which_each_turn_ends() {
         };
         let limit = std::time::Duration::from_secs(60);
         let reason = tokio::time::timeout(limit, end).await.expect("it ends");
-        assert_eq!(reason, expected, "{fault:?}");
-    }
+        assert_eq!(reason, *expected, "{fault:?}");
+    })
+    .await;
 }
 
 /// The step limit reports an error, as it always did; nothing else fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_off_turn_is_no_failure_of_the_session() {
-    for (fault, _) in CUTS {
+    each(CUTS, async |&(fault, _)| {
         let reports_error = matches!(fault, Fault::Steps | Fault::RemoteSteps);
         let expected = if reports_error {
             Work::Failed
@@ -155,34 +261,34 @@ async fn a_cut_off_turn_is_no_failure_of_the_session() {
         let mut run = Box::pin(cut_off(fault, false, false)).await;
         let map = fresh(&mut run.app, ALL);
         assert_eq!(session(&map, "s").work, expected, "{fault:?}");
-    }
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_off_spec_run_can_be_continued() {
-    for (fault, _) in CUTS {
-        for parallel in [false, true] {
-            let case = format!("{fault:?}, parallel: {parallel}");
-            let mut run = Box::pin(cut_off(fault, parallel, false)).await;
-            assert_eq!(run.prompts(), 1, "{case}: it waits");
-            run.go_on().await;
-            let plan = run.plan();
-            let done = if parallel { 3 } else { 2 };
-            assert_eq!(
-                plan.matches("| completed (").count(),
-                done,
-                "{case}: {plan}"
-            );
-            assert!(run.app.session.spec_impl_state.is_none(), "{case}");
-            assert_eq!(run.prompts(), 3, "{case}: the group, `go on`, task 3");
-        }
-    }
+    each(cuts_and_groups(), async |&(fault, parallel)| {
+        let case = format!("{fault:?}, parallel: {parallel}");
+        let mut run = Box::pin(cut_off(fault, parallel, false)).await;
+        assert_eq!(run.prompts(), 1, "{case}: it waits");
+        run.go_on().await;
+        let plan = run.plan();
+        let done = if parallel { 3 } else { 2 };
+        assert_eq!(
+            plan.matches("| completed (").count(),
+            done,
+            "{case}: {plan}"
+        );
+        assert!(run.app.session.spec_impl_state.is_none(), "{case}");
+        assert_eq!(run.prompts(), 3, "{case}: the group, `go on`, task 3");
+    })
+    .await;
 }
 
 /// A cut-off does not undo what the agent did before it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_task_the_agent_completed_before_the_cut_stays_completed() {
-    for (fault, _) in CUTS {
+    each(CUTS, async |&(fault, _)| {
         let mut run = Box::pin(Run::new(fault, false)).await;
         run.dispatch();
         let marked = agent_marks(&run, "completed");
@@ -200,12 +306,13 @@ async fn a_task_the_agent_completed_before_the_cut_stays_completed() {
         assert_eq!(prompts.len(), 3, "{fault:?}: task 2, `go on`, task 3");
         assert!(prompts[2].contains("T-003"), "{fault:?}: {}", prompts[2]);
         assert!(run.app.session.spec_impl_state.is_none(), "{fault:?}");
-    }
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_task_the_agent_blocked_before_the_cut_stays_blocked() {
-    for (fault, _) in CUTS {
+    each(CUTS, async |&(fault, _)| {
         let mut run = Box::pin(Run::new(fault, false)).await;
         run.dispatch();
         let marked = agent_marks(&run, "blocked");
@@ -217,5 +324,6 @@ async fn a_task_the_agent_blocked_before_the_cut_stays_blocked() {
         assert_eq!(run.plan(), marked, "{fault:?}");
         assert!(run.app.session.spec_impl_state.is_none(), "{fault:?}");
         assert_eq!(run.prompts(), 2, "{fault:?}: task 2, `go on`");
-    }
+    })
+    .await;
 }

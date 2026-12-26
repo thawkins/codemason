@@ -317,6 +317,12 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
+- `/spec impl` no longer marks a task as completed when the reply was blocked by the content
+  filter of the provider or refused by an external ACP agent. The run pauses at the task and
+  says why, as it does for a turn that was cut off. The `turn_cut_off` event has the new
+  cause `blocked` for a refusal of an ACP agent. The line in the transcript names only the
+  tasks that are still open, and no longer says that a prompt continues the run when a task
+  is marked as `blocked`.
 - Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
   waits for your prompt; after that autopilot works as before. It stays on during the pause,
   and its time limit still counts.
