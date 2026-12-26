@@ -24,7 +24,11 @@ use codemason_app_core::app::research_schedule::{
 use codemason_app_core::research_progress::{SessionPhase, StepStatus};
 use codemason_config::{Capabilities, Cost};
 use codemason_research::recipe::{Alternative, Better, Property, plan_problem};
-use codemason_research::{MAX_ALTERNATIVES, RecipeGate, RecipePlan, ResearchKind, ReviewDecision};
+use codemason_research::run_claim::ItemRunClaim;
+use codemason_research::{
+    MAX_ALTERNATIVES, RecipeGate, RecipePlan, ResearchKind, ResearchManager, ResearchStatus,
+    ReviewDecision,
+};
 use codemason_types::{ThinkingConfig, ThinkingLevel};
 use tokio::task::JoinHandle;
 
@@ -660,6 +664,95 @@ async fn test_a_job_update_publishes_an_alert_of_its_folder() {
     });
     let alert = alert.expect("an alert");
     assert_eq!(alert.directory.as_deref(), Some(dir.path()));
+}
+
+/// A web search that never answers.
+struct Silent;
+
+#[async_trait::async_trait]
+impl Tool for Silent {
+    fn name(&self) -> &'static str {
+        "websearch"
+    }
+
+    fn description(&self) -> &'static str {
+        "never answers"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "web"
+    }
+
+    async fn execute(&self, _: serde_json::Value, _: &ToolContext) -> anyhow::Result<ToolOutput> {
+        std::future::pending().await
+    }
+}
+
+/// The engine drops the update of a run it has lost. The item gets its status
+/// back before another run can claim it, and nothing is told about the run.
+#[tokio::test]
+async fn test_a_dropped_job_update_leaves_its_item_as_it_was() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let app = offline_app(&dir.path().join("elsewhere"));
+    let registry = &app.session_processor.tool_registry;
+    registry.register(Arc::new(Silent));
+    let root = dir.path().join("research");
+    std::fs::create_dir_all(root.join("models")).expect("item dir");
+    let report = "---\nname: models\ntitle: \"AI models\"\ntopic: \"AI models\"\ntype: report\n\
+         status: complete\ncreated: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n\
+         invocation: \"/research create models models\"\n---\n\n# AI models\n";
+    std::fs::write(root.join("models/RESEARCH-2026-12-01.md"), report).expect("report");
+    let job = Job {
+        id: "research-models".to_string(),
+        agent: Some(RESEARCH_AGENT.to_string()),
+        prompt: "/research update models --notify-always".to_string(),
+        directory: dir.path().to_path_buf(),
+        kind: JobKind::App {
+            reset_session: true,
+            stateful: false,
+        },
+    };
+    let manager = ResearchManager::new(&root);
+    let status = async || manager.show("models").await.map(|item| item.status).ok();
+    let mut events = app.event_bus.subscribe();
+    let mut work = ResearchUpdates::new(app.session_processor.clone())
+        .prepare(&job)
+        .expect("free");
+
+    let in_progress = async {
+        while status().await != Some(ResearchStatus::InProgress) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        ended = &mut work => panic!("the update ended: {ended:?}"),
+        waited = tokio::time::timeout(Duration::from_secs(30), in_progress) => {
+            waited.expect("the item is in progress");
+        }
+    }
+    drop(work);
+
+    let claimed = async {
+        loop {
+            if let Some(claim) = ItemRunClaim::try_claim(&root, "models") {
+                break claim;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let _claim = tokio::time::timeout(Duration::from_secs(30), claimed)
+        .await
+        .expect("the claim is released");
+    assert_eq!(status().await, Some(ResearchStatus::Complete));
+    let alert = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+        Event::AgentNotice { message, .. } => ResearchAlert::from_notice(&message),
+        _ => None,
+    });
+    assert_eq!(alert, None);
 }
 
 /// A tracker keeps its list. The card says so where it is always visible, and not

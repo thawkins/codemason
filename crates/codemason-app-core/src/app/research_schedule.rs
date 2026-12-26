@@ -44,6 +44,7 @@ use codemason_research::recipe::compare::{
 use codemason_research::recipe::track::read_update_counts;
 use codemason_research::{
     AgeSpan, AgeUnit, ResearchIo, ResearchItem, ResearchManager, ResearchName, ResearchRunRequest,
+    RunCancel,
 };
 use serde::{Deserialize, Serialize};
 
@@ -562,6 +563,8 @@ pub struct ScheduleDeps {
     event_bus: Arc<codemason_agent::event::EventBus>,
     storage: Arc<codemason_storage::Storage>,
     config: Arc<codemason_config::Config>,
+    /// Stops the research run; `None` for a run that nothing stops.
+    cancel: Option<RunCancel>,
 }
 
 impl std::fmt::Debug for ScheduleDeps {
@@ -587,7 +590,16 @@ impl ScheduleDeps {
             event_bus: processor.event_bus.clone(),
             storage: processor.session_manager.storage().clone(),
             config: processor.load_config_for(working_dir),
+            cancel: None,
         }
+    }
+
+    /// Lets `cancel` stop the research run, which then puts its item back as
+    /// it was.
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: RunCancel) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     /// Publish `alert` for the App to show.
@@ -651,7 +663,7 @@ pub async fn run_scheduled_update(
     )
     .ok()
     .and_then(|agent| agent.model.clone());
-    let session = codemason_agent::research_adapter::build_research_session(
+    let mut session = codemason_agent::research_adapter::build_research_session(
         &deps.tool_registry,
         manager.clone(),
         name.to_string(),
@@ -664,6 +676,9 @@ pub async fn run_scheduled_update(
         Some(name),
         config.web.max_queries,
     );
+    if let Some(cancel) = &deps.cancel {
+        session = session.with_cancel(cancel.clone());
+    }
     let outcome = session
         .run(
             name,

@@ -22,7 +22,12 @@ pub trait JobHandler: Send + Sync {
     fn agent(&self) -> &str;
 
     /// Reserves what `job` needs. Nothing is done until the future is polled,
-    /// and dropping it releases everything.
+    /// and dropping it before that releases everything at once. Dropping it
+    /// later stops the work; what it reserved is released once the work is
+    /// tidied up, which may be after the drop.
+    ///
+    /// An alert that the work publishes goes out before the engine stores the
+    /// outcome, so a run lost since its last heartbeat can still show one.
     ///
     /// # Errors
     ///
