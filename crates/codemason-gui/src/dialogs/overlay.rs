@@ -75,6 +75,8 @@ impl Overlay {
     fn closer_of_bound(self) -> Option<fn(&egui::Context)> {
         match self {
             Self::Swarm => Some(swarm::close),
+            // It reports to the session. A pass that runs already has its own dialog.
+            Self::Cleanup => Some(cleanup::close),
             Self::SpecCreate => Some(spec_create::close),
             Self::SpecImplement => Some(spec_implement::close),
             Self::ResearchCreate => Some(research_create::close),
@@ -86,7 +88,6 @@ impl Overlay {
             Self::ReviewIt => Some(review_it::close),
             Self::About
             | Self::CodeIndex
-            | Self::Cleanup
             | Self::CleanupProgress
             | Self::ResearchPlan
             | Self::DiffView

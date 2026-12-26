@@ -9,17 +9,19 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use codemason_app_core::app::cleanup::CleanupReport;
 use codemason_app_core::app::research_review::PendingReview;
 use codemason_app_core::app::research_review_edit::{Property, RecipePlan, ResearchKind};
 use codemason_app_core::app::{
     App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, ModelLoadingState,
     ModelPickerEntry, PERMISSION_ANSWER_DELAY, PendingForceCleanup, PendingQuestion,
-    PlanApprovalState, ProviderSetupStep, ProviderSource, QuestionRequest, QueuedInput,
-    RollbackOfferState,
+    PlanApprovalState, PluginStoreBrowser, ProviderSetupStep, ProviderSource, QuestionRequest,
+    QueuedInput, RollbackOfferState,
 };
 use codemason_app_core::research_progress::ResearchProgress;
 use codemason_app_core::sessions_sidebar_state;
 use codemason_config::permission::PermissionRequest;
+use codemason_connectors::CatalogueBrowser;
 use codemason_gui::dialogs::about::{self, ABOUT_TITLE};
 use codemason_gui::dialogs::confirm::{
     CONFIRM, FORCE_CLEANUP_TITLE, NOTICE_OK, QUIT_CONFIRM_TITLE, ROLLBACK_TITLE,
@@ -35,11 +37,13 @@ use codemason_gui::dialogs::research_view::{FIND_LABEL, RESEARCH_VIEW_TITLE};
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::dialogs::swarm::{self, SWARM_TITLE};
 use codemason_gui::dialogs::{ActiveDialog, active, app_dialog, session_question};
+use codemason_gui::dialogs::{cleanup, cleanup_progress};
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{WAITING, WindowKey, viewport_id};
 use codemason_gui::panels::plan_widget::REJECT;
 use codemason_gui::panels::question_widget::{DISMISS, SELECT_OPTION};
 use codemason_gui::panels::research_widget::REVIEW_LIST_LABEL;
+use codemason_plugins::StoreKind;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
@@ -891,7 +895,7 @@ fn a_dialog_that_a_key_opens_gets_what_follows() {
 /// The dialogs that act on the current session or its folder close with their home.
 #[test]
 fn a_dialog_bound_to_its_session_closes_with_the_home() {
-    let (mut rig, [.., c], windows) = rig_with_windows();
+    let (mut rig, [a, b, c], windows) = rig_with_windows();
     rig.type_text("draft of c");
     let model = |rig: &Rig| view(rig, &c, |it| it.selected_model.clone());
     let before = model(&rig);
@@ -906,10 +910,50 @@ fn a_dialog_bound_to_its_session_closes_with_the_home() {
     assert!(rig.app().history_picker.is_some());
     rig.close_window(&windows[1]);
     assert!(rig.app().history_picker.is_none());
+    // The stores install into the project of the session.
+    for (id, is_connectors) in [(&a, true), (&b, false)] {
+        let window = rig.tear_off_session(id);
+        rig.act(|app| {
+            app.with_entered_session(id, |app| {
+                if is_connectors {
+                    app.connector_store = Some(CatalogueBrowser::new("typed", false));
+                } else {
+                    let browser = PluginStoreBrowser::new(StoreKind::Codex, "typed", false);
+                    app.plugin_store = Some(browser);
+                }
+            });
+        });
+        rig.steps(3);
+        assert!(rig.app().has_app_dialog());
+        rig.close_window(&window);
+        assert!(!rig.app().has_app_dialog(), "connectors: {is_connectors}");
+    }
     // The main window has not come to the front for them.
     assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
     assert_eq!(model(&rig), before);
     assert_eq!(draft(&rig, &c), "draft of c");
+}
+
+/// The view of a teammate's output closes in the session that had chosen the teammate.
+#[test]
+fn closing_the_home_of_an_output_view_leaves_the_choice_of_another_session() {
+    let (mut rig, [a, _, c], windows) = rig_with_windows();
+    change(&mut rig, &c, |view| {
+        view.selected_agent_session_id = Some("mate of c".to_string());
+    });
+    rig.act(|app| {
+        app.with_entered_session(&a, |app| {
+            let mate = Some("mate of a".to_string());
+            app.open_output_view_team_member("t".into(), "m".into(), "Mate".into(), mate);
+        });
+    });
+    rig.steps(3);
+    let chosen = |rig: &Rig, id: &str| view(rig, id, |it| it.selected_agent_session_id.clone());
+    assert_eq!(chosen(&rig, &a).as_deref(), Some("mate of a"));
+    rig.close_window(&windows[0]);
+    assert!(rig.app().output_view.is_none());
+    assert_eq!(chosen(&rig, &a), None);
+    assert_eq!(chosen(&rig, &c).as_deref(), Some("mate of c"));
 }
 
 /// The project whose memory the question names, not the one that is selected.
@@ -994,6 +1038,24 @@ fn a_bound_dialog_closes_when_the_selection_changes_under_it() {
     assert!(main_has(&rig, SWARM_TITLE));
     select_new(&mut rig);
     assert!(!main_has(&rig, SWARM_TITLE));
+
+    // What to remove is chosen for the session that gets the report. A pass that runs
+    // already goes on.
+    cleanup::open_with(&rig.harness.ctx, Vec::new());
+    rig.steps(3);
+    assert!(cleanup::is_open(&rig.harness.ctx));
+    select_new(&mut rig);
+    assert!(!cleanup::is_open(&rig.harness.ctx));
+    let report = CleanupReport {
+        removed: Vec::new(),
+        skipped: Vec::new(),
+    };
+    cleanup_progress::finish(&rig.harness.ctx, report);
+    rig.steps(3);
+    select_new(&mut rig);
+    assert!(cleanup_progress::is_open(&rig.harness.ctx));
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    assert!(!cleanup_progress::is_open(&rig.harness.ctx));
 
     // One that is about the whole program stays.
     about::open(&rig.harness.ctx);

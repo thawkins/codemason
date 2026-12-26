@@ -479,7 +479,43 @@ impl Front {
             Some(ActiveDialog::Notice) => {
                 Some(format!("{}\n{}", app.notice_title, app.notice_message))
             }
-            _ => None,
+            None
+            | Some(ActiveDialog::QuitConfirm)
+            | Some(ActiveDialog::ConfigSavePicker)
+            | Some(ActiveDialog::Palette)
+            | Some(ActiveDialog::ThemeEditor)
+            | Some(ActiveDialog::ThemePicker)
+            | Some(ActiveDialog::HistoryPicker)
+            | Some(ActiveDialog::RowAction)
+            | Some(ActiveDialog::MemoryDelete)
+            | Some(ActiveDialog::RouterSave)
+            | Some(ActiveDialog::PluginStore)
+            | Some(ActiveDialog::ConnectorStore)
+            | Some(ActiveDialog::BackendPanel)
+            | Some(ActiveDialog::Sandboxes)
+            | Some(ActiveDialog::ContextMenu)
+            | Some(ActiveDialog::Shortcuts)
+            | Some(ActiveDialog::ModelPicker)
+            | Some(ActiveDialog::Router)
+            | Some(ActiveDialog::Provider)
+            | Some(ActiveDialog::McpDiscover)
+            | Some(ActiveDialog::PluginsList)
+            | Some(ActiveDialog::LoopSetup)
+            | Some(ActiveDialog::QueueClear)
+            | Some(ActiveDialog::MemoryClear)
+            | Some(ActiveDialog::DbPrune)
+            | Some(ActiveDialog::CompactPrune)
+            | Some(ActiveDialog::MergeItConfirm)
+            | Some(ActiveDialog::ForceCleanup)
+            | Some(ActiveDialog::Rollback)
+            | Some(ActiveDialog::WorkflowQuestion)
+            | Some(ActiveDialog::ResearchView)
+            | Some(ActiveDialog::MemoryView)
+            | Some(ActiveDialog::OutputView)
+            | Some(ActiveDialog::Properties)
+            | Some(ActiveDialog::SessionMenu)
+            | Some(ActiveDialog::NewSession)
+            | Some(ActiveDialog::Rename) => None,
         };
         let front = Self {
             dialog,

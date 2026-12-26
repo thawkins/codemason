@@ -129,7 +129,21 @@ impl App {
                 AppDialog::ModelPicker
             }
             ProviderSetupStep::SetupRouter { .. } => AppDialog::Router,
-            _ => AppDialog::Provider,
+            ProviderSetupStep::SelectProvider { .. }
+            | ProviderSetupStep::ClearCredentialConfirm { .. }
+            | ProviderSetupStep::EnterKey { .. }
+            | ProviderSetupStep::DeviceFlowPending { .. }
+            | ProviderSetupStep::OfferCodexImport { .. }
+            | ProviderSetupStep::SelectAzureResource { .. }
+            | ProviderSetupStep::LoadingModels { .. }
+            | ProviderSetupStep::SelectThinkingLevel { .. }
+            | ProviderSetupStep::Done { .. }
+            | ProviderSetupStep::SelectAgent { .. }
+            | ProviderSetupStep::SelectConfiguredProvider { .. }
+            | ProviderSetupStep::ShowProviderConfig { .. }
+            | ProviderSetupStep::ResetProvider { .. }
+            | ProviderSetupStep::GitLabSetup { .. }
+            | ProviderSetupStep::GitLabValidating { .. } => AppDialog::Provider,
         });
         let dialogs = [
             (AppDialog::QuitConfirm, self.quit_confirm_open),
@@ -197,6 +211,10 @@ impl App {
             }
             AppDialog::HistoryPicker => Some(|app| app.history_picker = None),
             AppDialog::RouterSave => Some(Self::cancel_pending_router_save),
+            // They install into the project of the session, and remove from it. One that
+            // runs already goes on, and reports to its session.
+            AppDialog::PluginStore => Some(Self::close_plugin_store),
+            AppDialog::ConnectorStore => Some(Self::close_connector_catalogue),
             AppDialog::BackendPanel => Some(Self::close_backend_panel),
             AppDialog::McpDiscover => Some(|app| app.mcp_discover = None),
             AppDialog::PluginsList => Some(|app| app.plugins_list = None),
@@ -206,8 +224,9 @@ impl App {
             AppDialog::CompactPrune => Some(Self::close_compact_prune_confirm),
             // Its actions run in the session, with its model.
             AppDialog::ResearchView => Some(|app| app.research_view = None),
-            // It looks for the teammate in the session.
-            AppDialog::OutputView => Some(Self::close_output_view),
+            // It looks for the teammate in the session, whose choice of one ends with it
+            // (`close_dialogs_of_other_sessions`).
+            AppDialog::OutputView => Some(|app| app.output_view = None),
             // The palette holds nothing of a session: what is chosen runs in the one that
             // its window shows then.
             AppDialog::Palette
@@ -217,8 +236,6 @@ impl App {
             | AppDialog::ThemePicker
             | AppDialog::RowAction
             | AppDialog::MemoryDelete
-            | AppDialog::PluginStore
-            | AppDialog::ConnectorStore
             | AppDialog::Sandboxes
             | AppDialog::Shortcuts
             | AppDialog::Notice
@@ -281,9 +298,13 @@ impl App {
         let selected = self.session.session_id.clone();
         self.note_dialog_sessions(selected.as_deref());
         let mut others = Vec::new();
+        let mut output_session = None;
         for (dialog, session) in &mut self.session_windows.dialog_sessions.0 {
             if session.as_deref() != shown {
                 others.push(*dialog);
+                if *dialog == Noted::App(AppDialog::OutputView) {
+                    output_session.clone_from(session);
+                }
                 // One that stays open is no longer that session's.
                 *session = shown.map(str::to_string);
             }
@@ -297,6 +318,9 @@ impl App {
             {
                 close(self);
             }
+        }
+        if let Some(view) = output_session.and_then(|id| self.open_view_mut(&id)) {
+            view.selected_agent_session_id = None;
         }
         others.contains(&Noted::Frontend)
     }

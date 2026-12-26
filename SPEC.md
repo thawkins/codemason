@@ -3649,9 +3649,10 @@ window for a person yet. Design:
   its session is shown, and that window asks for attention but takes no focus; while a
   dialog is open, a queued command waits.
 - **Dialogs bound to a session.** A dialog that acts on the current session or its folder
-  (such as the model picker, `/memory clear` or the swarm dialog) is open only
-  while its window shows the session it was opened for. When the home closes, or another
-  session is selected under it, it closes and does nothing. It moves to the main window if
+  (such as the model picker, `/memory clear`, the plugin and connector stores, which install
+  into its project, or the swarm dialog) is open only while its window shows the session it
+  was opened for. When the home closes, or another session is selected under it, it closes
+  and does nothing. It moves to the main window if
   that shows the same session. The others, such as the question before quitting, move there
   always; so does the palette, whose choice runs in the session that its window shows
   then. `App::closer_of_bound` and `Overlay::closer_of_bound` say which are bound.
