@@ -9,21 +9,61 @@ use egui::ViewportId;
 
 use super::Shell;
 use super::actions::pane_to_tear_off;
+use crate::dialogs;
 use crate::dock::PaneId;
 
+/// How the windows have called for the main one since it was drawn last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum MainCall {
+    /// Not at all.
+    #[default]
+    None,
+    /// It has asked for attention.
+    Attention,
+    /// It was brought to the front.
+    Raised,
+}
+
 impl Shell {
+    /// Do what the queues of the sessions have asked the main window for. That is
+    /// later than the person wrote it, and they can be typing anywhere by now: the
+    /// main window changes, but it only asks for attention and takes no keyboard.
+    pub(super) fn run_queued_main_requests(&mut self, ctx: &egui::Context) {
+        let was_blocked = dialogs::blocks_panel_windows(ctx, &self.app);
+        self.runs_queued = true;
+        let has_run = self.run_main_requests(ctx);
+        self.runs_queued = false;
+        if !has_run {
+            return;
+        }
+        // Now, as perhaps no window is drawn that would do it.
+        self.windows.follow_raised(ctx);
+        if !was_blocked && dialogs::blocks_panel_windows(ctx, &self.app) {
+            // Called for already, so the dialog does not raise it either.
+            self.blocked_windows = true;
+        }
+    }
+
     /// Do in the main window what the windows of the sessions have asked it for.
     /// Call it when no session is entered. It needs no frame of the main window,
     /// which the desktop does not draw while it is minimized.
-    pub(super) fn run_main_requests(&mut self, ctx: &egui::Context) {
+    ///
+    /// # Returns
+    ///
+    /// Whether there was anything to do.
+    pub(super) fn run_main_requests(&mut self, ctx: &egui::Context) -> bool {
         let Some(runtime) = self.runtime() else {
-            return;
+            return false;
         };
         let selected = self.app.session.session_id.clone();
         let requests = self.app.take_main_requests();
         if requests.is_empty() {
-            return;
+            return false;
         }
+        let had_dialog = dialogs::is_in_front(ctx, &self.app);
+        // The rest of the word would be typed in the next session. This one still
+        // is the selected one.
+        self.prompt.stop_composing_in_main(ctx, &mut self.app);
         for request in requests {
             let outcome = runtime.block_on(self.app.run_main_request(request));
             // What it leaves to the shell names no session, so it is followed
@@ -33,12 +73,12 @@ impl Shell {
                 self.raise_main_from_window(ctx);
             }
         }
-        if self.app.session.session_id != selected {
-            // It was typed for the session that was selected before.
-            self.waiting_for_tab.clear();
-            self.prompt.drop_deferred();
-        }
+        // What was typed until the next frame is for the session that was selected
+        // before, and not for a question that nobody has seen.
+        self.drops_typed |= self.app.session.session_id != selected
+            || (!had_dialog && dialogs::is_in_front(ctx, &self.app));
         ctx.request_repaint_of(ViewportId::ROOT);
+        true
     }
 
     /// Bring to the front what a request for the main window has left to the shell.

@@ -72,7 +72,7 @@ impl Shell {
         self.forget_settled_answers(ctx);
         self.awaits_frame = true;
         // Those of the queues, which go on without a key in any window.
-        self.run_main_requests(ctx);
+        self.run_queued_main_requests(ctx);
         self.wake_panel_windows(ctx);
         clipboard::forward_copies(ctx);
         if let Some(geometry) = self.geometry.as_mut() {

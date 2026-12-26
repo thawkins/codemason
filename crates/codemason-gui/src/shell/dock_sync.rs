@@ -110,7 +110,7 @@ impl Shell {
         if self.app.sidebar.focused && self.app.sidebar.visible {
             return;
         }
-        if request.gets_keyboard {
+        if request.gets_keyboard && !self.runs_queued {
             self.raise_main_from_window(ctx);
             self.in_main_window(ctx, workflow_tab::keyboard::give_up);
             return;
@@ -130,17 +130,22 @@ impl Shell {
     /// Bring the workflow to the front if something has asked for it.
     pub(super) fn follow_workflow_request(&mut self, ctx: &egui::Context) {
         if let Some(request) = self.app.take_workflow_tab_request() {
-            if request.gets_keyboard || !self.windows.has_pane(PaneId::Workflow) {
+            let gets_keyboard = request.gets_keyboard && !self.runs_queued;
+            if gets_keyboard || !self.windows.has_pane(PaneId::Workflow) {
                 self.bring_to_front(ctx, PaneId::Workflow);
             } else if self.app.workflow_question().is_some() {
                 // Work that a person has started ends with it, perhaps after they
                 // went to another program. It is asked in the main window.
-                self.windows.raise_main(ctx);
+                if self.runs_queued {
+                    self.raise_main_from_window(ctx);
+                } else {
+                    self.windows.raise_main(ctx);
+                }
             } else if !dialogs::blocks_panel_windows(ctx, &self.app) {
                 // It came up by itself: the person may be typing elsewhere.
                 self.windows.call_for(ctx, &PaneId::Workflow.into());
             }
-            if request.gets_keyboard {
+            if gets_keyboard {
                 if !self.windows.has_pane(PaneId::Workflow) {
                     self.raise_main_from_window(ctx);
                 }

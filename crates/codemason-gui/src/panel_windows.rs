@@ -177,9 +177,24 @@ impl PanelWindows {
     /// * `ctx` - the context that all windows share.
     /// * `key` - what the window shows.
     pub fn call_for(&mut self, ctx: &egui::Context, key: &WindowKey) {
-        let window = viewport_id(key);
+        if self.is_open(key) {
+            self.call_for_window(ctx, viewport_id(key));
+        }
+    }
+
+    /// [`Self::call_for`] for the main window.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    pub fn call_for_main(&mut self, ctx: &egui::Context) {
+        self.call_for_window(ctx, ViewportId::ROOT);
+    }
+
+    /// Let `window` ask for attention, unless it has the focus.
+    fn call_for_window(&mut self, ctx: &egui::Context, window: ViewportId) {
         // One that may still get the focus asks by itself.
-        if !self.is_open(key) || self.raised.iter().any(|raised| raised.window == window) {
+        if self.raised.iter().any(|raised| raised.window == window) {
             return;
         }
         let check_at = self.now(ctx);

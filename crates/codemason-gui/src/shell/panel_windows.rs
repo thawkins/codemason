@@ -21,6 +21,7 @@ use egui::{Align2, Event, Sense, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::Shell;
 use super::input::KeysFrom;
+use super::main_requests::MainCall;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::dock_tabs;
@@ -193,13 +194,21 @@ impl Shell {
 
     /// Bring the main window to the front when a person is working in another
     /// one, because what they asked for is there. While the desktop does not draw
-    /// it, that happens once.
+    /// it, that happens once. For a queue it only asks for attention, wherever the
+    /// person is working.
     pub(super) fn raise_main_from_window(&mut self, ctx: &egui::Context) {
-        if !self.windows.has_focus(ctx) || (self.awaits_frame && self.has_called_main) {
+        if self.runs_queued {
+            if self.main_call_state == MainCall::None {
+                self.main_call_state = MainCall::Attention;
+                self.windows.call_for_main(ctx);
+            }
             return;
         }
-        self.has_called_main = true;
-        self.windows.raise_main(ctx);
+        let is_raised = self.awaits_frame && self.main_call_state == MainCall::Raised;
+        if self.windows.has_focus(ctx) && !is_raised {
+            self.main_call_state = MainCall::Raised;
+            self.windows.raise_main(ctx);
+        }
     }
 
     /// Bring the window of `pane` to the front, if it has one. While a dialog
@@ -209,7 +218,14 @@ impl Shell {
         if !self.windows.has_pane(pane) {
             return;
         }
-        if dialogs::blocks_panel_windows(ctx, &self.app) {
+        let is_blocked = dialogs::blocks_panel_windows(ctx, &self.app);
+        if self.runs_queued {
+            if is_blocked {
+                self.raise_main_from_window(ctx);
+            } else {
+                self.windows.call_for(ctx, &pane.into());
+            }
+        } else if is_blocked {
             self.windows.raise_main(ctx);
         } else {
             self.windows.raise(ctx, &pane.into());
@@ -375,6 +391,7 @@ impl Shell {
             // Also when it was called before and is not drawn yet: this waits for
             // an answer.
             if self.windows.has_focus(ctx) {
+                self.main_call_state = MainCall::Raised;
                 self.windows.raise_main(ctx);
             }
             self.windows.raise_main_instead(ctx);

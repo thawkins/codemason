@@ -82,7 +82,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::dialogs;
 use crate::dock::{self, HiddenPanes, PaneId};
-use crate::keys::{KeyRouter, default_keymap};
+use crate::keys::{KeyRouter, default_keymap, take_keyboard_input};
 use crate::palette::Palette;
 use crate::panel_windows::{PanelWindows, WindowKey};
 use crate::panels::messages::MessagesView;
@@ -98,6 +98,7 @@ use crate::ribbon::{RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 pub use background::wake_after;
 use dock_view::tab_click_keys;
+use main_requests::MainCall;
 use panel_windows::ClosedWindow;
 use session_windows::SessionWindow;
 pub use shared::SharedShell;
@@ -164,8 +165,13 @@ pub struct Shell {
     /// Whether [`Self::logic`] has run since the last frame of the main window. In
     /// the pass of a panel window that means that the desktop does not draw it.
     awaits_frame: bool,
-    /// Whether the panel windows have called for the main one since then.
-    has_called_main: bool,
+    /// How the other windows have called for the main one since then.
+    main_call_state: MainCall,
+    /// Whether the main window does now what a queue has asked it for.
+    runs_queued: bool,
+    /// Whether the next frame of the main window forgets what was typed in it
+    /// before: another session was selected meanwhile, or a question has come up.
+    drops_typed: bool,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
     /// Puts the floating pane window that is being dragged back where it was.
@@ -265,7 +271,9 @@ impl Shell {
             closed_windows: Vec::new(),
             removed_windows: Vec::new(),
             awaits_frame: false,
-            has_called_main: false,
+            main_call_state: MainCall::None,
+            runs_queued: false,
+            drops_typed: false,
             blocked_windows: false,
             window_drag: None,
             close_keys: Vec::new(),
@@ -783,7 +791,12 @@ impl Shell {
         let _context = runtime.as_ref().map(Handle::enter);
         crate::label_selection::install(ui.ctx());
         self.awaits_frame = false;
-        self.has_called_main = false;
+        self.main_call_state = MainCall::None;
+        // Before anything reads it.
+        if std::mem::take(&mut self.drops_typed) {
+            self.drop_waiting_input(ui.ctx());
+            ui.input_mut(|input| drop(take_keyboard_input(input)));
+        }
         self.follow_panel_windows(ui.ctx());
         // Before anything puts input of an earlier frame back. Keys act only
         // inside a frame, so a dialog that came up between two was opened by an

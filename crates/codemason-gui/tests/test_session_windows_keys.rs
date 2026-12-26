@@ -21,7 +21,7 @@ use codemason_gui::panels::prompt::{PROMPT_LABEL, SLASH_LABEL};
 use codemason_gui::panels::queue::QUEUE_MENU_LABEL;
 use craft_ui::docking::PanelState;
 use egui::accesskit::Role;
-use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
+use egui::{Event, ImeEvent, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::Queryable;
 use rig::{CTRL, Rig, change, draft, open_sessions, press, rig, select, selected, view};
 
@@ -124,7 +124,7 @@ fn enter_sends_in_its_own_session() {
         })
     };
     assert_eq!([&a, &b, &c].map(has_it), [true, false, false]);
-    assert_eq!((draft(&rig, &a), draft(&rig, &c)).0, "");
+    assert_eq!(draft(&rig, &a), "");
     assert_eq!(draft(&rig, &c), "draft of c");
     assert_eq!(selected(&rig), Some(c));
 }
@@ -421,6 +421,10 @@ fn alt_2_leaves_the_keyboard_of_the_window_alone() {
     assert!(!has_main_prompt_focus(&rig));
     rig.type_in(&window, "typed");
     assert_eq!(draft(&rig, &a), "typed");
+    // Another session is selected: now its prompt has it.
+    rig.press_in(&window, CTRL, Key::ArrowDown);
+    assert_ne!(selected(&rig).as_ref(), Some(&a));
+    assert!(has_main_prompt_focus(&rig));
 }
 
 /// Its queue goes on without a key in any window, and while the desktop draws
@@ -453,6 +457,8 @@ fn a_queued_command_runs_while_no_window_is_drawn() {
     assert_eq!(selected(&rig), Some(b));
     // The person works in another program.
     assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
+    let asked = commands.iter().filter(|it| **it == ATTENTION).count();
+    assert_eq!(asked, 1, "{commands:?}");
 }
 
 /// What was typed for one session is not sent to the one that is selected then.
@@ -477,4 +483,181 @@ fn a_held_back_key_does_not_act_on_the_next_session() {
     assert_eq!(draft(&rig, &b), "draft of b");
     assert_eq!(view(&rig, &b, |view| view.messages.len()), before);
     assert_eq!(draft(&rig, &c), "/verbosity high");
+}
+
+/// The same for what comes in the frame in which a queued command selects it, as
+/// the logic of a frame runs before its keys are read.
+#[test]
+fn what_is_typed_in_the_frame_of_a_queued_switch_does_not_act_on_the_next_session() {
+    let mut wrong = Vec::new();
+    for event in [
+        press(Modifiers::NONE, Key::Enter),
+        Event::Text("typed".to_string()),
+        Event::Paste("pasted".to_string()),
+        Event::Ime(ImeEvent::Commit("composed".to_string())),
+    ] {
+        let (mut rig, [a, b, c], _) = rig_with_window();
+        let_them_send(&mut rig, [&a, &c, &b]);
+        rig.type_text("draft of b");
+        select(&mut rig, &c);
+        assert!(has_main_prompt_focus(&rig));
+        let before = view(&rig, &b, |view| view.messages.len());
+
+        rig.run_in_window(&a, &[&format!("/session switch {b}")]);
+        rig.harness.input_mut().events.push(event.clone());
+        rig.steps(3);
+        assert_eq!(selected(&rig).as_ref(), Some(&b));
+        let sent = view(&rig, &b, |view| view.messages.len()) - before;
+        // What comes later is for the session that is shown.
+        let changed = draft(&rig, &b);
+        rig.type_text("!");
+        if (changed.as_str(), sent) != ("draft of b", 0) || draft(&rig, &b) != "draft of b!" {
+            wrong.push((event, changed, sent));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Nobody has seen the question yet.
+#[test]
+fn a_key_in_the_frame_of_a_queued_command_does_not_answer_its_dialog() {
+    let (mut rig, [a, ..], _) = rig_with_window();
+    rig.run_in_window(&a, &[&format!("/session delete {a}")]);
+    let events = &mut rig.harness.input_mut().events;
+    events.push(press(Modifiers::NONE, Key::Enter));
+    rig.steps(3);
+    assert!(rig.app().row_action_confirm_open());
+}
+
+/// A word that is being composed stays out of both sessions.
+#[test]
+fn a_composed_word_is_not_split_over_two_sessions() {
+    for is_queued in [true, false] {
+        let (mut rig, [a, b, c], window) = rig_with_window();
+        rig.type_text("x");
+        rig.harness.event(Event::Ime(ImeEvent::Preedit {
+            text: "ka".to_string(),
+            active_range_chars: None,
+        }));
+        rig.steps(2);
+        assert_eq!(draft(&rig, &c), "xka");
+
+        let command = format!("/session switch {b}");
+        if is_queued {
+            rig.run_in_window(&a, &[&command]);
+        } else {
+            let id = viewport_id(&window);
+            rig.windows.push(id, Event::Text(command));
+            rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+            rig.windows.push(id, press(Modifiers::NONE, Key::Enter));
+            rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+        }
+        rig.harness.step();
+        assert_eq!(selected(&rig).as_ref(), Some(&b), "queued: {is_queued}");
+        assert_eq!(draft(&rig, &c), "x", "queued: {is_queued}");
+        // The input method is told, so that it does not go on with the word.
+        let ime = rig.harness.output().platform_output.ime.as_ref();
+        assert!(ime.is_some_and(|ime| ime.should_interrupt_composition));
+        rig.steps(2);
+        assert_eq!(draft(&rig, &b), "", "queued: {is_queued}");
+    }
+}
+
+// ------------------------------------------------------------ later than asked
+
+/// The person goes on typing where they are. [`session_switch_changes_the_main_window`]
+/// is the other case: what they ask for just now is raised.
+#[test]
+fn a_queued_command_asks_for_attention_and_takes_no_focus() {
+    // A command, and the panel with a window of its own that shows the result.
+    for (command, pane) in [
+        ("/session switch", None),
+        ("/log", None),
+        ("/log", Some(PaneId::Log)),
+        ("/workflow view", None),
+        ("/workflow view", Some(PaneId::Workflow)),
+        ("/session delete", None),
+    ] {
+        let (mut rig, [a, b, _], window) = rig_with_window();
+        if let Some(pane) = pane {
+            rig.tear_off(pane);
+            rig.windows.set_focused(viewport_id(pane), false);
+        }
+        let id = viewport_id(&window);
+        rig.windows.set_focused(id, true);
+        rig.steps(5);
+        let shown_in = pane.map_or(ViewportId::ROOT, viewport_id);
+        for window in [ViewportId::ROOT, shown_in, id] {
+            rig.windows.commands(window);
+        }
+        let line = match command {
+            "/session switch" => format!("{command} {b}"),
+            "/session delete" => format!("{command} {a}"),
+            _ => command.to_string(),
+        };
+        rig.run_in_window(&a, &[&line]);
+        rig.steps(5);
+        for window in [ViewportId::ROOT, shown_in] {
+            let commands = rig.windows.commands(window);
+            let what = format!("{line}, {pane:?}: {commands:?}");
+            assert!(!commands.contains(&ViewportCommand::Focus), "{what}");
+            let asked = commands.iter().filter(|it| **it == ATTENTION).count();
+            assert_eq!(asked, usize::from(window == shown_in), "{what}");
+            if window == shown_in {
+                // Without a pane it is the main one, which is read already.
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_queued_command_does_not_call_for_a_main_window_with_the_focus() {
+    let (mut rig, [a, b, _], window) = rig_with_window();
+    rig.windows.set_focused(viewport_id(&window), false);
+    let root = rig.harness.input_mut().viewports.get_mut(&ViewportId::ROOT);
+    root.expect("the main window").focused = Some(true);
+    rig.steps(2);
+    rig.windows.commands(ViewportId::ROOT);
+    rig.run_in_window(&a, &[&format!("/session switch {b}")]);
+    rig.steps(5);
+    assert_eq!(selected(&rig), Some(b));
+    let commands = rig.windows.commands(ViewportId::ROOT);
+    assert!(!commands.contains(&ATTENTION), "{commands:?}");
+    assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
+}
+
+/// Two queued commands call for a minimized main window once. What the person
+/// asks for after that still raises it.
+#[test]
+fn a_command_raises_the_main_window_that_a_queued_one_only_called_for() {
+    let (mut rig, [a, ..], window) = rig_with_window();
+    rig.wait_without_main();
+    rig.windows.commands(ViewportId::ROOT);
+    for command in ["/log", "/task"] {
+        rig.run_in_window(&a, &[command]);
+        rig.wait_without_main();
+    }
+    let commands = rig.windows.commands(ViewportId::ROOT);
+    let asked = commands.iter().filter(|it| **it == ATTENTION).count();
+    assert_eq!(asked, 1, "{commands:?}");
+    assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
+    send_without_main(&mut rig, &window, "/log");
+    assert_eq!(count_in_main(&rig, &ViewportCommand::Focus), 1);
+}
+
+#[test]
+fn a_command_does_not_call_again_after_a_dialog() {
+    let (mut rig, _, window) = rig_with_window();
+    rig.wait_without_main();
+    rig.windows.commands(ViewportId::ROOT);
+    for is_open in [true, false] {
+        rig.act(|app| app.show_shortcuts = is_open);
+        rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+        rig.wait_without_main();
+    }
+    assert_eq!(count_in_main(&rig, &ViewportCommand::Focus), 1);
+    send_without_main(&mut rig, &window, "/log");
+    assert!(rig.app().show_log);
+    assert_eq!(count_in_main(&rig, &ViewportCommand::Focus), 0);
 }
