@@ -7,7 +7,7 @@
 //! until `next_due` is in the future).
 //!
 //! This test exercises the full flow from schedule expression -> parsed
-//! schedule -> `CronEvent` construction, verifying that:
+//! schedule, verifying that:
 //!
 //! - `start_at` preserves the original past timestamp (not advanced).
 //! - `next_due` is advanced to a strictly future time.
@@ -17,7 +17,7 @@
 
 use chrono::{Duration, Utc};
 
-use codemason_types::{CronEvent, CronForm, parse_schedule};
+use codemason_types::{CronForm, parse_schedule};
 
 // ------------------------------------------------��----------------
 // Parser-level: next_due is strictly in the future
@@ -165,40 +165,26 @@ fn test_from_past_large_gap_within_one_interval() {
 }
 
 // -----------------------------------------------------------------
-// Full CronEvent construction from past-start schedule
+// The whole parsed result of a past-start schedule
 // ----------------------------------------------��------------------
 
-/// Construct a `CronEvent` from a `from <past> every <d>` schedule and verify
-/// all fields including the advanced `next_due`.
+/// Verify every field parsed from a `from <past> every <d>` schedule,
+/// including the advanced `next_due`.
 #[test]
-fn test_from_past_cron_event_next_due_advanced() {
+fn test_from_past_every_field_of_the_parsed_schedule() {
     let now = Utc::now();
     let past_start = now - Duration::hours(3);
     let expr = format!("from {} every 1h", past_start.to_rfc3339());
     let parsed = parse_schedule(&expr, now).unwrap();
 
-    let event = CronEvent::new(
-        "evt-from-past".to_string(),
-        "coder".to_string(),
-        "Build and test".to_string(),
-        parsed.schedule,
-        expr.clone(),
-        parsed.next_due,
-    );
-
-    assert_eq!(event.id, "evt-from-past");
-    assert_eq!(event.agent_type, "coder");
-    assert_eq!(event.prompt, "Build and test");
-    assert_eq!(event.schedule_raw, expr);
-    assert!(event.enabled);
-    assert!(event.next_due > now, "event.next_due must be in the future");
+    assert!(parsed.next_due > now, "next_due must be in the future");
     assert_eq!(
-        event.schedule.start_at,
+        parsed.schedule.start_at,
         Some(past_start),
         "start_at must preserve the original past timestamp"
     );
-    assert_eq!(event.schedule.duration_secs, Some(3600));
-    assert_eq!(event.schedule.form, CronForm::RepeatFrom);
+    assert_eq!(parsed.schedule.duration_secs, Some(3600));
+    assert_eq!(parsed.schedule.form, CronForm::RepeatFrom);
 }
 
 // ------------------------------��----------------------------------

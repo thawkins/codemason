@@ -58,7 +58,7 @@ server and ACP modes are headless too and are unchanged.
 | `--new`                              | Start a fresh session instead of reopening the last ones |
 
 `cdmn session resume <id>` opens the GUI on a stored session. The background
-services (cron, automation, code index, spec manager) start as before.
+services (scheduled jobs, code index, spec manager) start as before.
 
 ### Example
 

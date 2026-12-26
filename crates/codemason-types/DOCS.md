@@ -29,7 +29,7 @@ Dev-dependencies: tokio (full), serial_test, tempfile.
 ### Modules
 
 - **activity** — Activity-log event schema: immutable, self-describing execution facts (model messages, tool calls, results, permissions, checkpoints, terminations).
-- **cron** — Cron scheduling types and parsers for the agent cron system.
+- **cron** — The schedule grammar of scheduled jobs: types and parsers.
 - **error** — Structured error enum (`CodemasonError`) for all core operations.
 - **event** — Event streaming infrastructure: `EventBus` (Tokio broadcast) and `Event` lifecycle enum.
 - **html** — HTML tag-stripping helper (`strip_tags`).
@@ -58,7 +58,6 @@ Dev-dependencies: tokio (full), serial_test, tempfile.
 - **Principal** (enum) — Who made a permission decision (Operator, Policy).
 - **RunStatus** (enum) — Lifecycle state of a run.
 - **TerminationReason** (enum) — Why a run terminated.
-- **CronEvent** (struct) — A scheduled agent run.
 - **CronForm** (enum) — The three schedule forms (OneShot, RepeatFrom, RepeatNow).
 - **CronSchedule** (struct) — A schedule capturing one of the three forms.
 - **ParsedSchedule** (struct) / **ScheduleParseError** (enum) — Schedule parsing.

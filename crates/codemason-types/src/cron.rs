@@ -1,12 +1,6 @@
-//! Cron scheduling types for the agent cron system.
+//! The schedule grammar of scheduled jobs.
 //!
-//! This module defines the core data types used by the agent cron system
-//! (spec `agentchron`). A [`CronEvent`] represents a scheduled agent run
-//! with a designated agent type and initial prompt. Events can be one-shot
-//! (fire once at a specified timestamp) or repeating (fire on a recurring
-//! interval).
-//!
-//! The schedule is described by a [`CronSchedule`], which captures one of
+//! A job runs once at a given time or repeats. The schedule is described by a [`CronSchedule`], which captures one of
 //! three forms:
 //!
 //! - `OneShot` - fire once at a specific timestamp.
@@ -246,7 +240,7 @@ pub fn parse_duration(s: &str) -> Result<i64, DurationParseError> {
     Ok(total)
 }
 
-/// The scheduling form of a [`CronEvent`].
+/// The scheduling form of a [`CronSchedule`].
 ///
 /// Maps directly to the three schedule grammar forms defined in the spec:
 ///
@@ -529,77 +523,6 @@ impl CronSchedule {
     }
 }
 
-/// A scheduled agent run.
-///
-/// Combines an agent type, an initial prompt, and a [`CronSchedule`]. The
-/// scheduler evaluates the `next_due` timestamp and fires the event when it
-/// has passed. Events persist in SQLite via the `Storage` layer (FR-001) and
-/// carry the full state described in FR-002.
-///
-/// # Fields
-///
-/// - `id` - unique event identifier (e.g. `cron-<timestamp>-<rand>`).
-/// - `agent_type` - built-in or custom agent name to run.
-/// - `prompt` - the initial prompt passed to the agent.
-/// - `schedule` - the parsed schedule (form, start, duration).
-/// - `schedule_raw` - the original schedule expression string (e.g.
-///   `every 30m`), preserved for display and `/cron list`.
-/// - `enabled` - whether the scheduler should fire this event. `false`
-///   means the scheduler skips it and logs `"skipped"` (FR-007).
-/// - `next_due` - the computed timestamp of the next execution.
-/// - `created_at` - when the event was created.
-/// - `last_fired` - when the event last fired, or `None` if never.
-/// - `reset_session` - whether each run restarts the event's session from an
-///   empty history (`true`, the default) or continues the one its last run left.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CronEvent {
-    /// Unique event identifier.
-    pub id: String,
-    /// Built-in or custom agent name to run when this event fires.
-    pub agent_type: String,
-    /// The initial prompt passed to the spawned agent.
-    pub prompt: String,
-    /// The parsed schedule.
-    pub schedule: CronSchedule,
-    /// The original schedule expression string, for display.
-    pub schedule_raw: String,
-    /// Whether the scheduler should fire this event.
-    pub enabled: bool,
-    /// The computed timestamp of the next execution.
-    pub next_due: DateTime<Utc>,
-    /// When the event was created.
-    pub created_at: DateTime<Utc>,
-    /// When the event last fired, or `None` if it has never fired.
-    pub last_fired: Option<DateTime<Utc>>,
-    /// Whether this event runs in stateful loop mode (FR-004).
-    ///
-    /// When `true`, the scheduler maintains a cross-run state file and
-    /// parses `<loop-state>` / `<inbox>` output protocol tags from the
-    /// sub-agent's response.
-    #[serde(default)]
-    pub stateful: bool,
-    /// Whether each run restarts the event's session from an empty history.
-    ///
-    /// A schedule's runs share one session (titled with the event id), so the
-    /// choice is what that session's history means. `true` (the default) is a
-    /// fresh start on every run: the previous transcript is deleted before the
-    /// run is spawned, so it is neither context the run pays for nor a
-    /// transcript the reader has to read past. `false` keeps the history: each
-    /// run continues the conversation its predecessor left, which is what a job
-    /// that builds on its own earlier findings wants, at the cost of a session
-    /// that grows with every run.
-    #[serde(default = "reset_session_default")]
-    pub reset_session: bool,
-}
-
-/// The default for [`CronEvent::reset_session`]: restart the session each run.
-///
-/// Spelled as a function so an event stored before the option existed keeps the
-/// behaviour it was created with - a fresh history per run.
-const fn reset_session_default() -> bool {
-    true
-}
-
 /// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
 pub const CRON_ID_MAX_LEN: usize = 64;
 
@@ -619,43 +542,6 @@ pub fn valid_cron_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
-impl CronEvent {
-    /// Create a new cron event with the given fields, computing `created_at`
-    /// as the current time and `last_fired` as `None`.
-    ///
-    /// # Arguments
-    ///
-    /// - `id` - unique event identifier.
-    /// - `agent_type` - agent name to run.
-    /// - `prompt` - initial prompt.
-    /// - `schedule` - parsed schedule.
-    /// - `schedule_raw` - raw schedule expression string.
-    /// - `next_due` - computed next-due timestamp.
-    #[must_use]
-    pub fn new(
-        id: String,
-        agent_type: String,
-        prompt: String,
-        schedule: CronSchedule,
-        schedule_raw: String,
-        next_due: DateTime<Utc>,
-    ) -> Self {
-        Self {
-            id,
-            agent_type,
-            prompt,
-            schedule,
-            schedule_raw,
-            enabled: true,
-            next_due,
-            created_at: Utc::now(),
-            last_fired: None,
-            stateful: false,
-            reset_session: reset_session_default(),
-        }
-    }
 }
 
 /// An error produced by [`parse_schedule`].

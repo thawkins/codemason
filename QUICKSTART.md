@@ -2454,7 +2454,7 @@ In the GUI, use the viewer's **Export** button or the List row menu's
 
 Re-run a research item on a schedule and get an alert when something changed:
 the findings of a report, the values, alternatives or ranking of a comparison, or
-the items of a tracker, with its new newsletter (runs while the app is open):
+the items of a tracker, with its new newsletter (runs while the app or `cdmn serve` is open):
 
 ```text
 /research schedule tokio-io weekly
@@ -2792,7 +2792,8 @@ wins over the one stored here.
 ## Cron Scheduling
 
 Codemason supports scheduling agent runs with a cron-like system. Use the
-`/cron` slash command to add, remove, list, and view scheduled events.
+`/cron` slash command to add, remove, list, and view scheduled jobs. A job
+belongs to the project you add it in.
 
 ### Schedule Forms
 
@@ -2865,65 +2866,35 @@ so the wait under each card counts down on its own (`in 5m30s`, then `overdue
 `last run` line, and the run's own session in the Sessions pane - without the
 pointer being moved to force a redraw.
 
-Everything the dialog changes is stored in the cron table, so events and their
+Everything the dialog changes is stored in the database, so jobs and their
 state survive a restart.
 
 ### How It Works
 
-A background scheduler runs while the GUI session is active, ticking every
-30 seconds. When an event's `next_due` time has passed, the scheduler
-spawns a background agent run of the configured agent type with the
-configured prompt, in the event's own session (`kind = 'cron'`, titled with the
-event id, with no parent), so a scheduled run is listed in the Sessions pane
-like any other, with a clock before its title so it is told apart from a session
-you made.
-
-An event has **one** session, and whether each run restarts it is the event's
-own option. By default it does: the previous run's history is deleted (every
-message, plus the cached conversation the next request would otherwise carry)
-before the new run is spawned, so the hour's job comes round in the row it has
-always been in rather than opening a row per run and paying for last hour's
-transcript in its requests. An event created to keep the history instead
-(`/cron add --keep-session`, or the dialog's **Restart the session before each
-run** box unticked) hands each run the transcript its predecessor left, which is
-what a job that builds on its own earlier findings wants - at the cost of a
-session that grows with every run. A session in which a run is
-still executing is left alone - that transcript is being written - and the fire
-reports why instead of overwriting it. That holds for a keep-session event too:
-its session belongs to the run while the run is going, so **Run now** while it
-runs is refused rather than opening a second turn in the same transcript. The
-same session is the one the row's history reset is published for, so a session
-you have open is emptied **before** the new run's output arrives in it rather
-than left showing the transcript that was just deleted. For repeating events,
-`next_due` is advanced by one duration interval. For one-shot events, the event
-is marked as fired.
-
-Which session an event owns is its own record, not its title: renaming the
-session in the Sessions pane is safe and does not hand the schedule to another
-run (nor another run's session to it).
-
-A repeating event does not start a second concurrent run while its previous one
-is still executing: that cycle is skipped (and logged as `skipped`). "Still
-executing" means the run is actually going - a finished, failed, cancelled,
-timed-out or paused run frees the event at the next tick, so a schedule cannot
-be wedged by a run that has ended or been parked.
-
-The scheduler started the run, not the session it runs in, so a scheduled run is
-the session's own work rather than a sub-agent of it. That is why its session can
-be deleted while the run executes: the delete stops the run (the cancel is
-cooperative, so the delete does not wait for it) instead of refusing - and it does
-that whether the session is closed or open in front of you, closing the view as it
-goes. A session with a running *sub-agent* or teammate is still refused, because
-that work has its own row and its own stop.
-
-Every execution is logged as a JSONL line to
-`<working_dir>/log/cron-<timestamp>.jsonl`, recording the event id,
-agent type, prompt, outcome (`"success"`, `"error"`, or `"skipped"`),
-and timestamp.
-
-Disabled events are skipped with a `"skipped"` outcome. Past-start
-timestamps for `from <ts> every <d>` are advanced by whole duration
-intervals until `next_due` is in the future.
+- A job runs in the project it was added in, whatever project is open.
+- Jobs run while the app or `cdmn serve` is open, also with no window. Due jobs
+  are looked for every `automation.scheduler_tick_secs` (default 30). With several
+  processes open, each due time starts one run.
+- A time that passed while nothing was open is made up for by one run at the next
+  start.
+- A job keeps **one** session, listed in the Sessions pane with a clock. By
+  default each run starts it empty. With `--keep-session`, or with the dialog's
+  **Restart the session before each run** box unticked, each run continues it, and
+  it grows. If you delete or archive the session, the next run opens a new one.
+  Renaming it is safe. Deleting it while a run is going stops that run.
+- The run uses the agents, the model and the backend of the job's project. A
+  missing folder or unknown agent ends the run as `error`, and the job stays.
+- A scheduled run is skipped while the previous one is still going, also when that
+  run was interrupted and waits to be resumed. A one-shot then stays due and
+  starts after it. **Run now** is refused meanwhile.
+- To stop a job, pause or delete it. A paused repeating job skips the times that
+  pass, and resuming does not start it at once. A one-shot that has run, or whose
+  time passed while it was paused, cannot be resumed: add it again with a new time.
+- `/cron log [name]` shows the 100 newest runs: start, job, what started it,
+  outcome and the reason of a failed or skipped one. The reply is in the job's
+  session.
+- `cdmn session export-archive` includes a session's jobs; `cdmn session import`
+  leaves them out.
 
 ## Trigger Rules
 

@@ -252,10 +252,7 @@ impl App {
     pub(super) fn report_closed_session_error(&mut self, id: &str, error: &str) {
         let line = format!("agent error: {error}");
         match self.storage.session_kind(id) {
-            Ok(
-                Some(SessionKind::Interactive | SessionKind::Cron | SessionKind::Scheduled) | None,
-            )
-            | Err(_) => {
+            Ok(Some(SessionKind::Interactive | SessionKind::Scheduled) | None) | Err(_) => {
                 // As for an open session: a summary to read, the full text in
                 // the log.
                 let summary = format!("[warn] {}", summarise_error(error));

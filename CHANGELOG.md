@@ -216,6 +216,22 @@
 
 ### Changed
 
+- **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
+  made with `/cron`, the Cron dialog, the `cron_*` tools or `/research schedule`,
+  and their sessions, scheduled research updates included, and `/cron log` no longer
+  shows their earlier runs. **They are not carried over: create them again.** Close
+  every running codemason (app, `cdmn serve`) before you start the new version. Log
+  and loop-state files stay on disk, and `log/cron-*.jsonl` is no longer written.
+- Jobs made in the app run on the same engine as automations. Each runs in the
+  project it was added in, under the app and under `cdmn serve`, also with no window
+  open. A due time starts one run however many of them are open, and a time missed
+  while none was is made up for by one run. A job name is unique over all projects.
+- A job whose run was interrupted and waits to be resumed now skips its next
+  scheduled time. It used to start a new run.
+- To stop a job, pause it. A paused repeating job does not start when resumed, and a
+  one-shot that has run or whose time has passed must be added again.
+- `/cron log` shows for each run when it started, what started it, how it ended and
+  why it failed or was skipped.
 - HTTP: `POST /auto/{id}` and `POST /automation/{id}/run` answer `200` instead of `202`
   when a run has started. The OpenAPI document now names the four fields they send:
   `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.

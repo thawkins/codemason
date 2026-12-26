@@ -690,8 +690,10 @@ to `export/UPDATE-<edition>.<ext>` instead.
 
 Re-runs the item's recorded command on a schedule, as `/research update`
 does. `<when>` is `daily`, `weekly`, `monthly` or any cron schedule such as
-`every 2d`. The schedule is a cron event named `research-<name>`, so the Cron
-dialog and `/cron` list, pause and run it like any other.
+`every 2d`. The schedule is a scheduled job named `research-<name>`, so the Cron
+dialog and `/cron` list, pause and run it like any other. It belongs to the open
+project. When two projects have an item of the same name, only one of them can
+schedule it; the other is told which folder has it.
 
 After each run the new report is compared with the previous one. When
 findings changed, the summary is written to
@@ -712,8 +714,10 @@ between runs, because the days in between are then not searched.
 /research unschedule rust-async
 ```
 
-Scheduling an item again replaces its schedule. Runs fire only while the app
-is open. In the GUI, the List row menu's **Schedule updates...** opens a form
+Scheduling an item again replaces its schedule. Runs happen while the app or
+`cdmn serve` is open, in the project that made the schedule. `cdmn serve` shows
+no alert: `/cron log research-<name>` tells what the run found, and the
+`CHANGES` file or newsletter is written as usual. In the GUI, the List row menu's **Schedule updates...** opens a form
 with Daily / Weekly / Monthly and an "Only notify when something changes"
 box; a scheduled row shows its next run under its status and offers
 **Remove schedule**.

@@ -863,7 +863,7 @@ per-project state lives in `.codemason/`. Start with
   sections, cross-references and references index. Beyond a run: site filters
   (`--site`, `--exclude-site`, `--prefer-sites`), export to PDF, DOCX, HTML,
   BibTeX and RIS (`/research export`), scheduled updates with change alerts
-  (`/research schedule`), questions answered from an item's own sources
+  (`/research schedule`, run by the app or `cdmn serve`), questions answered from an item's own sources
   (`/research ask`), plan review before searching (`--review-plan`),
   collections with shared instructions, pinned sources and tags
   (`/research collection`, `--collection`, `--tag`) and extraction tables with

@@ -14,6 +14,10 @@ config. Jobs run while the app or `cdmn serve` is open.
   of the request is put into the prompt.
 - You can also start any job by hand.
 
+The jobs you create with `/cron` are not automations: see the `/cron` page.
+`scheduler_tick_secs` sets how often both kinds are looked for, and
+`enabled: false` switches off automations only.
+
 Each run works in its own new session, in the job's folder. If that folder has a
 `.codemason/codemason.json`, the run uses the agents and model from it. These sessions
 are not listed in the Sessions pane. Every run is kept in the run history.

@@ -68,7 +68,7 @@ pub use activity::{
     TerminationReason,
 };
 pub use cron::{
-    CRON_ID_MAX_LEN, CronEvent, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
+    CRON_ID_MAX_LEN, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
     ScheduleParseError, parse_duration, parse_schedule, valid_cron_id,
 };
 pub use error::CodemasonError;

@@ -455,3 +455,82 @@ fn a_version_30_database_gets_the_table() {
     );
     assert!(storage.insert_app_job(&job("tides", "every 1h")).unwrap());
 }
+
+#[test]
+fn an_unknown_or_deleted_job_is_none() {
+    let storage = with_job("every 1h");
+    assert_eq!(storage.app_job("does-not-exist").unwrap(), None);
+    assert!(storage.delete_app_job("tides").unwrap());
+    assert_eq!(storage.app_job("tides").unwrap(), None);
+}
+
+#[test]
+fn jobs_are_listed_by_due_time_with_every_field() {
+    let storage = Storage::open_in_memory().unwrap();
+    let mut late = job("a-late", "every 1h");
+    late.next_due = at(300);
+    let mut early = job("c-early", "at 5pm");
+    early.next_due = at(100);
+    let mut middle = job("b-middle", "from 5pm every 1mo");
+    middle.next_due = at(200);
+    middle.agent = "coder".into();
+    middle.reset_session = false;
+    for job in [&late, &early, &middle] {
+        assert!(storage.insert_app_job(job).unwrap());
+    }
+    assert_eq!(storage.list_app_jobs().unwrap(), [early, middle, late]);
+}
+
+#[test]
+fn a_prompt_is_stored_unchanged() {
+    let storage = Storage::open_in_memory().unwrap();
+    let special = "Run \"tests\" with\nnewlines\tand tabs \u{2014} caf\u{e9} na\u{ef}ve";
+    for (id, prompt) in [
+        ("special", special.to_string()),
+        ("long", "x".repeat(10_240)),
+    ] {
+        let mut job = job(id, "every 1h");
+        job.prompt = prompt;
+        assert!(storage.insert_app_job(&job).unwrap());
+        assert_eq!(storage.app_job(id).unwrap(), Some(job));
+    }
+}
+
+#[test]
+fn a_claim_and_a_pause_leave_the_other_fields() {
+    let storage = with_job("every 1h");
+    let mut expected = stored(&storage);
+    let run = run("r1", RunTrigger::Schedule);
+    assert_eq!(
+        claim_due(&storage, &run, at(0), Some(at(3600))),
+        ClaimOutcome::Started
+    );
+    expected.next_due = at(3600);
+    expected.last_fired = Some(at(1));
+    assert_eq!(stored(&storage), expected);
+
+    for enabled in [false, true] {
+        assert!(storage.set_app_job_enabled("tides", enabled, None).unwrap());
+        expected.enabled = enabled;
+        assert_eq!(stored(&storage), expected);
+    }
+}
+
+#[test]
+fn a_renamed_session_stays_with_its_job() {
+    let storage = Storage::open_in_memory().unwrap();
+    for id in ["nightly", "digest"] {
+        assert!(storage.insert_app_job(&job(id, "every 1h")).unwrap());
+    }
+    storage
+        .create_session_with("run", "/work", None, SessionKind::Scheduled)
+        .unwrap();
+    storage.update_session("run", "nightly").unwrap();
+    assert!(storage.set_app_job_session("nightly", "run").unwrap());
+
+    // Named after the other job now.
+    storage.update_session("run", "digest").unwrap();
+    let session_of = |id| storage.open_app_job_session(id).unwrap();
+    assert_eq!(session_of("nightly").as_deref(), Some("run"));
+    assert_eq!(session_of("digest"), None);
+}

@@ -709,8 +709,7 @@ async fn an_error_for_a_closed_session_is_kept() {
 
 /// What started a sub-agent, teammate or workflow reports its failure. Nobody
 /// opens the session of a scheduled run or a skill, so its error is logged
-/// only; the session of a cron run or an app job is one a person can open, and
-/// shows it.
+/// only; the session of an app job is one a person can open, and shows it.
 #[tokio::test]
 async fn an_error_of_an_agent_session_is_not_kept() {
     let (mut app, a, _b) = app_in_a().await;
@@ -720,7 +719,6 @@ async fn an_error_of_an_agent_session_is_not_kept() {
         (SessionKind::Workflow, 0, 0),
         (SessionKind::Skill, 1, 0),
         (SessionKind::ScheduledRun, 1, 0),
-        (SessionKind::Cron, 1, 1),
         (SessionKind::Scheduled, 1, 1),
         (SessionKind::Interactive, 1, 1),
     ] {
