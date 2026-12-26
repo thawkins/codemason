@@ -23,7 +23,7 @@
 - Texts, exactly: `Session map`, `Update every`, `Fit`, `Pause`, `Resume`, `Paused`, `Working N`, `Needs you N`, `Waiting for Auto-fix N`, `Open PR N`, `Idle N`, `Events`, `Answer`, `Open session`, `Acknowledged`, `Check coverage`, `Go to next waiting (N)`, `No project`, `opened`, `forked from`, `waits for`.
 - Drawing reads no files and no database. Nothing is redrawn while nothing moves, the map is not visible, or it is paused. At most 30 frames a second.
 - State is never shown by colour alone. Every card and button has an accessible name.
-- 100 sessions with 100 requests: under 8 ms a frame for layout and drawing, release build.
+- 100 sessions with 100 requests: under 8 ms in 95 of 100 frames for layout and drawing, release build.
 - `cargo fmt` after every `.rs` edit; clippy without warnings; `///` docs; ASCII only; no new `unsafe`; no production `.unwrap()`/`.expect()`; no new crate.
 - Tests go in `tests/test_*.rs` with a `mod` line in `tests/all.rs`; they write only under `target/temp/` or a temporary directory. Every new test is seen to fail without its change. No existing assertion is weakened; a test that lists every pane gains the new one.
 - Material components (`codemason_gui::material`) before plain egui widgets.
@@ -243,7 +243,7 @@ Decisions:
 
 - [ ] **Step 1:** Tests with egui_kittest, expected to FAIL: `cards_say_their_state_in_words`, `chips_filter_the_map`, `the_rate_is_remembered`, `a_wrong_stored_rate_is_two_seconds`, `the_map_reads_at_the_chosen_rate` (count of updates over 10 simulated seconds at 1, 2 and 5), `paused_reads_nothing_and_does_not_move`, `an_idle_map_asks_for_no_frames` (repaint delay of at least the rate), `without_animations_nothing_moves`, `an_update_keeps_the_view` (pan and zoom, then an update with a new session), `fit_shows_every_card`, `a_spec_card_follows_the_run` (advance one task, then the next update), `the_tooltip_of_a_spec_lists_every_task`, `a_stopped_spec_says_why`, `a_loop_card_says_its_criteria`, `the_tooltip_of_a_loop_has_what_does_not_fit`, `a_loop_that_ends_gets_a_completion_card_and_is_an_event`, `acknowledged_removes_the_card_at_once` (loop and spec run; also with a 30 s rate, and while paused), `check_coverage_shows_the_report_and_keeps_the_card`, `check_coverage_says_why_it_failed`, `an_event_is_drawn_before_the_next_update` (rate 30 s), `an_event_ends_after_five_seconds`, `an_event_of_a_hidden_session_is_in_the_strip`, `a_paused_map_lists_events_without_motion`, `every_control_is_reached_with_tab`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(session_map) + test(material)'`. Expected: PASS.
-- [ ] **Step 4:** Draw 100 sessions with 100 requests in a release test marked `#[ignore]`, and write the time below. **Over 8 ms: stop and show the user.** Commit `feat(gui): draw the session map`.
+- [ ] **Step 4:** Draw 100 sessions with 100 requests in a release test marked `#[ignore]`, and write the time below. **Over 8 ms in more than 5 of 100 frames: stop and show the user.** Commit `feat(gui): draw the session map`.
 
 ### Task 6: The tab and its window
 

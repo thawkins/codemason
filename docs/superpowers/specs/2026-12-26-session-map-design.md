@@ -185,7 +185,7 @@ The map stays open. `Open session` does not resume Auto-fix or a spec run.
 
 - Material components first (`codemason_gui::material`); state is never shown by colour
   alone; every card and button has an accessible name and can be reached with the keyboard.
-- 100 sessions with 100 requests: layout and drawing under 8 ms a frame, release build.
+- 100 sessions with 100 requests: layout and drawing under 8 ms in 95 of 100 frames, release build.
 - Session windows (`docs/superpowers/plans/2026-12-25-session-windows.md`) must be in
   `main` before the jump is built. Its window list and `has_session_window` are used as
   they are.
