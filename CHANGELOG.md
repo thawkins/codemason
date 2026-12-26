@@ -317,6 +317,9 @@
   number of steps or by the length of the reply. The run pauses at the task and says why in
   the transcript; a prompt continues it. The HTTP event stream has a new `turn_cut_off`
   event for a turn whose `message_end` does not give that reason.
+- Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
+  waits for your prompt; after that autopilot works as before. It stays on during the pause,
+  and its time limit still counts.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
   no longer reports an error. `/resume` continues it.
 - What a command reports goes to the session it was started in, also when you selected

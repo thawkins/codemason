@@ -6143,6 +6143,12 @@ Autopilot ends when:
 - A safety limit is reached.
 - The user sends `/autopilot off` or `Esc`.
 
+While a `/spec impl` run of the session is paused (its last turn failed, was
+stopped or was cut off), autopilot sends no continuation, and one that was
+pending is dropped. It stays on, and its time limit still counts. The next good
+turn, from a prompt that the user typed or queued, takes up the run, and
+autopilot with it.
+
 ### 16.4.1 `new_agent` parameter contract
 
 `new_agent` spawns a sub-agent with a bounded task. The sub-agent MUST finish

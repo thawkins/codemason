@@ -371,6 +371,12 @@ impl Run {
 
     /// The user types `go on` in the focused session, and all is well again.
     pub async fn go_on(&mut self) {
+        self.type_go_on().await;
+        self.settle().await;
+    }
+
+    /// [`Self::go_on`], but the turn has only been sent.
+    pub async fn type_go_on(&mut self) {
         self.configure(Fault::None);
         self.app.configured_provider = Some(ConfiguredProvider {
             id: "ollama".to_string(),
@@ -384,7 +390,6 @@ impl Run {
         self.app.session.input_cursor = 5;
         let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
         self.app.handle_key_event(enter).await;
-        self.settle().await;
     }
 
     /// Hands the app every event until no turn of `s` runs and none came for a
@@ -403,7 +408,7 @@ impl Run {
 
     /// Hands the app every event until the turn of `s` has started to reply,
     /// then stops it, and returns the notices that came until it had ended.
-    async fn stop_while_it_replies(&mut self) -> Vec<String> {
+    pub async fn stop_while_it_replies(&mut self) -> Vec<String> {
         let wait = Duration::from_secs(60);
         loop {
             let event = tokio::time::timeout(wait, self.bus.recv()).await;

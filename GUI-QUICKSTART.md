@@ -361,6 +361,9 @@ it applies a default 1800-second (`--max-time`) limit — a stray keystroke cann
 start an unbounded run. Use `/autopilot on` with no flags when you want a run
 with no time limit. Pressing `Alt+O` again stops the run.
 
+While a `/spec impl` run is paused, autopilot stays on but sends nothing: your next
+prompt continues the run, and autopilot with it.
+
 The status bar shows an `AUTO` chip while autopilot runs; clicking it runs
 `/autopilot off`.
 

@@ -26,7 +26,7 @@ use crate::app::session_ops::recover_poisoned;
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
-use crate::session_map::Outcome;
+use crate::session_map::{Outcome, spec_is_paused};
 use crate::text_utils::truncate_str;
 use codemason_research::RecipeEvent;
 
@@ -1798,8 +1798,10 @@ impl App {
                 self.status = "autopilot: time limit reached".to_string();
                 self.append_assistant_text(" **Autopilot stopped** - time limit reached.");
                 self.push_log_no_agent(LogLevel::Warn, "autopilot stopped: time limit".to_string());
-            } else {
-                // Schedule a continuation on the next render tick
+            } else if !spec_is_paused(&self.session) {
+                // Schedule a continuation on the next render tick. A paused
+                // `/spec impl` run waits for the user, and the turn that takes
+                // it up again schedules the next continuation.
                 self.session.autopilot_pending_continue = Some(
                                 "Continue working on the task. When fully done, call agent_complete with a summary.".to_string()
                             );
@@ -4954,7 +4956,9 @@ impl App {
     /// busy, when autopilot is disabled, or when the task was already marked
     /// as completed by the agent (TaskCompleted consumed before or after us).
     /// It waits while the prompt that a failed compaction gave back is in the
-    /// input, and leaves what is in the input there.
+    /// input, and leaves what is in the input there. A message that was pending
+    /// when the `/spec impl` run of the session paused is dropped: only a
+    /// prompt of the user takes that run up again.
     pub fn poll_autopilot_continue(&mut self) {
         if self.session.autopilot_continued_this_wake {
             return;
@@ -4974,6 +4978,7 @@ impl App {
         if !self.session.autopilot_enabled
             || self.session.is_processing
             || self.session.cancel_flag.is_some()
+            || spec_is_paused(&self.session)
         {
             self.session.autopilot_pending_continue = None;
             return;
