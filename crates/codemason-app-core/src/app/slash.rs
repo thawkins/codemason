@@ -3795,7 +3795,7 @@ impl App {
                     self.session.input = draft;
                     self.set_cursor_char_index_clamped(usize::MAX);
                 }
-                self.frontend_action = Some("prompt.editor".to_string());
+                self.frontend_actions.push_back("prompt.editor".to_string());
                 return;
             }
             // -- /name ------------------------------------------------------
@@ -5297,7 +5297,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
         match sub.as_str() {
             "" => {
                 // `/log` (no args) toggles the log panel (backwards compat).
-                self.show_log = !self.show_log;
+                self.show_log = self.toggle_shows(self.show_log);
                 if self.show_log {
                     // Entering log mode: dismiss the other side panels so only
                     // one occupies the side column (FR-012).
@@ -5369,7 +5369,7 @@ Usage: `/log [clear subagents|panics|research|editlog|logwindow|help]`",
     fn slash_task(&mut self, args: &str) {
         if args.is_empty() {
             // `/task` (no args) toggles the Tasks side panel.
-            self.show_tasks_panel = !self.show_tasks_panel;
+            self.show_tasks_panel = self.toggle_shows(self.show_tasks_panel);
             if self.show_tasks_panel {
                 // Force a cache refresh on the next render so the
                 // panel shows current data when first shown.
@@ -7680,7 +7680,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 // `/log` and `/task` slash aliases. The textual
                 // `/memory show` output is still appended to the chat
                 // so users get both the transcript and the live panel.
-                self.show_memory = !self.show_memory;
+                self.show_memory = self.toggle_shows(self.show_memory);
                 if self.show_memory {
                     // Entering Memory mode: dismiss the other side
                     // panels so only one occupies the side column

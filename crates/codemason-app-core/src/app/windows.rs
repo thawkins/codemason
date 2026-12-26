@@ -8,6 +8,7 @@
 //!   [`App::row_action_confirm_accept`] / [`App::row_action_confirm_cancel`]
 //!   answer it (spec `agentui` T-009, FR-069).
 
+use super::command_place::MainOutcome;
 use super::state::{
     App, PendingRowAction, ROW_ACTION_CONFIRM_NO, ROW_ACTION_CONFIRM_YES, RowAction,
 };
@@ -33,6 +34,7 @@ impl App {
     /// the user answers `Yes`. The selection resets to `No` every time it opens
     /// so a stray `Enter` cannot confirm the action by accident (FR-069).
     pub fn open_row_action(&mut self, action: RowAction) {
+        self.note_main_outcome(MainOutcome::Shown);
         self.row_action_confirm = Some(PendingRowAction {
             action,
             selected: ROW_ACTION_CONFIRM_NO,

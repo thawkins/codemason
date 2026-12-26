@@ -3906,7 +3906,7 @@ pub struct App {
     pub request_counts: Arc<codemason_agent::project::requests::PullRequestCounts>,
     /// Sessions whose worktrees were created on a background task and are
     /// waiting to be focused (spec `projects`).
-    pub pending_project_sessions:
+    pub(super) pending_project_sessions:
         Arc<std::sync::Mutex<Vec<crate::app::projects::PendingProjectSession>>>,
     /// The finished branch check of the last **Wrap it** press, waiting for
     /// [`App::poll_wrap_it_result`] to apply it (see [`crate::app::wrap_it`]).
@@ -4030,6 +4030,8 @@ pub struct App {
     /// What the windows of sessions have asked the main window to do
     /// ([`App::take_main_requests`]).
     pub(super) main_requests: Vec<super::command_place::MainRequest>,
+    /// What the one of them that is being carried out has done so far.
+    pub(super) main_outcome: Option<super::command_place::MainOutcome>,
     /// Latest quota usage percentage from provider rate-limit headers (0.0-100.0).
     /// `None` if the provider has not returned rate-limit information yet.
     pub quota_percent: Option<f32>,
@@ -4629,8 +4631,9 @@ pub struct App {
     pub theme_editor: Option<ThemeEditorState>,
     /// The command palette, while it is open.
     pub palette: Option<crate::palette::PaletteState>,
-    /// An action a palette row asked the frontend to run.
-    pub frontend_action: Option<String>,
+    /// The actions that the frontend has been asked to run, oldest first
+    /// ([`App::take_frontend_action`]).
+    pub(crate) frontend_actions: std::collections::VecDeque<String>,
     /// Active config-save picker dialog (`/config list`), if any.
     pub config_save_picker: Option<ConfigSavePickerState>,
     /// Custom agent definitions loaded from disk at startup.

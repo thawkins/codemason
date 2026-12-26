@@ -179,9 +179,10 @@ impl App {
         }
     }
 
-    /// The action a palette row asked the frontend to run, if any.
+    /// The next action that a palette row, a command or the window of a session
+    /// asked the frontend to run, if any.
     pub fn take_frontend_action(&mut self) -> Option<String> {
-        self.frontend_action.take()
+        self.frontend_actions.pop_front()
     }
 
     /// Serve a key while the palette is open: Up/Down move the highlight,
@@ -236,7 +237,7 @@ impl App {
                         let _ = Box::pin(self.handle_key(key)).await; // INTENTIONAL: the outcome is the App's own
                     }
                     None if Box::pin(self.run_action(name)).await => {}
-                    None => self.frontend_action = Some(name.to_string()),
+                    None => self.frontend_actions.push_back(name.to_string()),
                 },
                 None => {}
             },

@@ -59,6 +59,8 @@ impl ProjectServices {
 /// that are not parked with the code index.
 #[must_use]
 pub(super) struct LentServices {
+    /// The project whose services were lent.
+    root: PathBuf,
     spec_manager: Option<Arc<codemason_specs::SpecManager>>,
     code_index_busy: bool,
 }
@@ -173,13 +175,7 @@ impl App {
     ///
     /// * `old_directory` - the working directory before the focus change.
     pub(crate) fn switch_project_services(&mut self, old_directory: &Path) {
-        // What is loaded can be another project's than the main window's,
-        // while a command runs, and must be parked under that one.
-        let old_root = self
-            .session_windows
-            .lent_project
-            .take()
-            .unwrap_or_else(|| root_of(old_directory));
+        let old_root = root_of(old_directory);
         let new_root = root_of(&self.cwd_path);
         self.follow_plugin_directory();
         if old_root == new_root {
@@ -236,8 +232,9 @@ impl App {
         self.exchange_code_index(main_root, &root);
         self.session_processor.open_plugin_host(&self.cwd_path);
         let specs = self.specs_of_cwd();
-        self.session_windows.lent_project = Some(root);
+        self.session_windows.lent_project = Some(root.clone());
         Some(LentServices {
+            root,
             spec_manager: self.spec_manager.replace(specs),
             code_index_busy,
         })
@@ -253,12 +250,11 @@ impl App {
         let Some(lent) = lent else {
             return;
         };
-        // A selection that was made meanwhile has loaded the services already.
-        let Some(root) = self.session_windows.lent_project.take() else {
-            return;
-        };
+        // Still those that were lent: a selection that was made meanwhile takes
+        // effect when the window is left (`App::after_focus_change`).
+        self.session_windows.lent_project = None;
         let main_root = root_of(self.main_directory());
-        self.exchange_code_index(root, &main_root);
+        self.exchange_code_index(lent.root, &main_root);
         self.spec_manager = lent.spec_manager;
         self.code_index_busy = lent.code_index_busy;
         // The panel lists the main window's project.

@@ -24,6 +24,7 @@ use codemason_agent::event::Event;
 use codemason_agent::message::{Message, Role};
 use codemason_agent::project::worktree::{delete_branch, remove_worktree};
 
+use super::command_place::MainOutcome;
 use super::helpers::short_session_id;
 use super::project_services::root_of;
 use super::session_ops::recover_poisoned;
@@ -849,6 +850,10 @@ impl App {
             self.poll_autopilot_continue();
             if self.in_session_window() {
                 self.adopt_running_plugin_commands();
+            }
+            // A prompt goes on without a window too: it waited for a command
+            // that the main window has run since.
+            if self.in_session_window() || !self.next_queued_is_command() {
                 self.resume_queue_after_focus().await;
             }
             self.resume_queue_after_compaction().await;
@@ -1337,10 +1342,17 @@ impl App {
         self.park_session(previous);
         self.after_focus_change();
         self.announce_session_startup();
+        self.show_selected_transcript();
+        Ok(())
+    }
+
+    /// Bring the transcript of the session that a person has just selected to
+    /// the front ([`App::take_transcript_request`]).
+    pub(super) const fn show_selected_transcript(&mut self) {
         self.transcript_request = Some(TranscriptRequest {
             gets_keyboard: true,
         });
-        Ok(())
+        self.note_main_outcome(MainOutcome::Shown);
     }
 
     /// Focuses the session with id `session_id` (FR-12) for a person, who then
@@ -1359,9 +1371,7 @@ impl App {
     /// Returns a message when the session does not exist or cannot be loaded.
     pub fn switch_to_session(&mut self, session_id: &str) -> Result<(), String> {
         self.focus_session(session_id)?;
-        self.transcript_request = Some(TranscriptRequest {
-            gets_keyboard: true,
-        });
+        self.show_selected_transcript();
         Ok(())
     }
 
@@ -2956,9 +2966,13 @@ impl App {
             "unarchive" => self.unarchive_session_query(rest),
             "new" => self.session_new_command(rest),
             "switch" if rest.is_empty() => Err("usage: /session switch <id-or-title>".to_string()),
-            "switch" => self
-                .resolve_session_query(rest)
-                .and_then(|id| self.switch_to_session(&id)),
+            "switch" => self.resolve_session_query(rest).and_then(|id| {
+                if self.runs_for_a_window() && self.is_current_session(&id) {
+                    self.status = "session: this window shows it already".to_string();
+                    return Ok(());
+                }
+                self.switch_to_session(&id)
+            }),
             "close" => self.close_focused_session(),
             "unread" => self
                 .session_or_focused(rest)
@@ -2979,8 +2993,12 @@ impl App {
                 "unknown subcommand `{other}` (/session help lists them)"
             )),
         };
-        if let Err(message) = result {
-            self.status = format!("[warn] session: {message}");
+        match result {
+            Ok(()) if matches!(sub, "close" | "archive") => {
+                self.note_main_outcome(MainOutcome::Done);
+            }
+            Ok(()) => {}
+            Err(message) => self.status = format!("[warn] session: {message}"),
         }
         self.sidebar.dirty = true;
     }

@@ -197,6 +197,7 @@ impl App {
             status_snapshot: String::new(),
             in_background_swap: false,
             main_requests: Vec::new(),
+            main_outcome: None,
             session_windows: Box::new(super::session_windows::SessionWindows::new(
                 cwd_path.clone(),
             )),
@@ -353,7 +354,7 @@ impl App {
             theme_picker: None,
             theme_editor: None,
             palette: None,
-            frontend_action: None,
+            frontend_actions: std::collections::VecDeque::new(),
             config_save_picker: None,
             custom_agent_defs: custom_defs,
             custom_agent_diagnostics: all_diagnostics,

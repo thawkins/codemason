@@ -21,6 +21,7 @@ use codemason_agent::workflow::{
 use codemason_storage::CancelOutcome;
 
 use super::App;
+use super::command_place::MainOutcome;
 use crate::app::state::LogLevel;
 use crate::workflow_pane::{
     ActionResult, EndedAction, PaneRead, RunView, RunningAction, WorkflowPaneAction,
@@ -37,6 +38,7 @@ impl App {
     /// * `run` - the run to show, by its id or enough of its start to be
     ///   unique; `None` for the newest run of the focused session's folder.
     pub fn open_workflow_pane(&mut self, run: Option<String>) {
+        self.note_main_outcome(MainOutcome::Shown);
         self.workflow_pane.shown = true;
         self.workflow_pane.raise = true;
         // What was asked for last is what is shown.

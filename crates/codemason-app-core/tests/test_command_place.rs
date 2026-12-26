@@ -6,9 +6,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use codemason_app_core::app::{
-    App, CommandPlace, MainOutcome, PLACED_COMMANDS, PlacedCommand, SLASH_COMMANDS,
+    App, CommandPlace, FileMenuState, MainOutcome, PLACED_COMMANDS, PlacedCommand, SLASH_COMMANDS,
+    SelectionPane, SessionView, SlashMenuState, TextSelection,
 };
 use codemason_app_core::shortcuts::{action_catalog, action_place};
+use codemason_storage::SessionKind;
 
 use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
 
@@ -55,20 +57,69 @@ fn placed(name: &str) -> &'static PlacedCommand {
 
 /// The subcommands that the first `match` after `function` in `source` has an
 /// arm for.
+///
+/// The arms are found by the indentation that rustfmt gives all of them; a
+/// string in the code of an arm is further in.
 fn arms(source: &str, function: &str) -> BTreeSet<String> {
     let body = source.split_once(function).expect("the function").1;
     let body = body.split_once("other =>").expect("the last arm").0;
-    body.lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('"') || line.starts_with("| \""))
-        .filter_map(|line| line.split_once("=>"))
-        .flat_map(|(pattern, _)| {
-            let names = pattern.split(" if ").next().unwrap_or_default();
-            names.split('"').skip(1).step_by(2)
-        })
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect()
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let starts_arm = |line: &str| line.trim_start().starts_with('"');
+    let of_arms = body.lines().find(|line| starts_arm(line)).map(indent);
+    let mut names = BTreeSet::new();
+    let mut in_pattern = false;
+    for line in body.lines() {
+        in_pattern |= starts_arm(line) && Some(indent(line)) == of_arms;
+        if !in_pattern {
+            continue;
+        }
+        let (pattern, code) = line
+            .split_once("=>")
+            .map_or((line, None), |(pattern, code)| (pattern, Some(code)));
+        let before_guard = format!(" {}", pattern.trim());
+        let before_guard = before_guard.split(" if ").next().unwrap_or_default();
+        names.extend(
+            before_guard
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_string),
+        );
+        in_pattern = code.is_none();
+    }
+    names.remove("");
+    names
+}
+
+/// As rustfmt writes patterns that are too long for one line.
+#[test]
+fn a_wrapped_pattern_is_read_as_a_whole() {
+    let source = r#"
+fn handle(sub: &str) {
+    match sub {
+        "" | "list" => list(),
+        "first"
+        | "second"
+        | "third" => {
+            say(
+                "not an arm",
+            );
+        }
+        "fourth"
+            if rest == "guard" =>
+        {
+            run()
+        }
+        "fifth" if rest == "guard" => run(),
+        other => unknown(other),
+    }
+}
+"#;
+    let expected = ["fifth", "first", "fourth", "list", "second", "third"];
+    assert_eq!(
+        arms(source, "fn handle("),
+        expected.map(str::to_string).into()
+    );
 }
 
 /// Run `line` in the window of `id`, then what it asks the main window for.
@@ -475,9 +526,17 @@ async fn the_keys_of_the_panels_act_in_the_main_window() {
             assert_eq!(shown(&app), 1, "{action}");
             assert_eq!(selected(&app), ids[1]);
 
-            // As if it was typed there: the second one closes the panel.
+            // It is not typed there: a person who cannot see that the panel is
+            // shown already does not mean to hide it.
+            app.switch_to_session(&ids[0]).expect("select");
             ask(&mut app).await;
-            assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Done]);
+            assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Shown]);
+            assert_eq!(shown(&app), 1, "{action}");
+            assert_eq!(selected(&app), ids[1], "{action}");
+
+            // In the main window the key hides it.
+            let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::ALT);
+            app.handle_key_event(key).await;
             assert_eq!(shown(&app), 0, "{action}");
         }
     }
@@ -541,8 +600,11 @@ async fn the_session_list_opens_in_the_main_window() {
     app.leave_session(entered);
     assert_eq!(view(&app, &ids[1]).input, "van");
 
+    // From a window it is never hidden, only by the key in the main window.
     press_in_window(&mut app, &ids[1], alt_s.0, alt_s.1).await;
-    assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Done]);
+    assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Shown]);
+    assert!(app.sidebar.visible && app.sidebar.focused);
+    app.handle_key_event(KeyEvent::new(alt_s.0, alt_s.1)).await;
     assert!(!app.sidebar.visible);
 }
 
@@ -606,4 +668,370 @@ async fn other_commands_and_the_main_window_ask_for_nothing() {
     app.execute_slash_command("/session new").await;
     assert_eq!(open(&app).len(), 3);
     assert!(app.take_main_requests().is_empty());
+}
+
+/// The parked sessions, the one `Alt+R` selects first.
+fn parked(app: &App) -> Vec<Option<String>> {
+    app.background
+        .iter()
+        .map(|view| view.session_id.clone())
+        .collect()
+}
+
+/// A git repository with one commit.
+fn repository(root: &Path) -> std::path::PathBuf {
+    let dir = root.join("repo");
+    std::fs::create_dir_all(&dir).expect("repo");
+    std::fs::write(dir.join("README.md"), "fixture\n").expect("write");
+    for args in [
+        &["init", "--quiet", "--initial-branch=main"][..],
+        &["add", "README.md"],
+        &["commit", "--quiet", "-m", "initial"],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    }
+    dir.canonicalize().expect("canonical")
+}
+
+/// Wait until the worktrees that are being made are done.
+async fn branch_sessions(app: &mut App, done: impl Fn(&App) -> bool) {
+    for _ in 0..1000 {
+        app.poll_pending_project_sessions();
+        if done(app) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no session and no failure; status: {}", app.status);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn a_branch_session_from_a_window_takes_its_model_and_agent() {
+    let _env = crate::global_env_lock();
+    let root = crate::scratch_tempdir("place-branch-");
+    let (one, repo) = (project(root.path(), "one"), repository(root.path()));
+    let (mut app, ids) = app_in(&[&one, &repo]);
+    let real_root = root.path().canonicalize().expect("root");
+    support::allow_session_root(&app, &real_root);
+    app.worktree_root = Some(real_root.join("trees"));
+    app.open_session_window(&ids[1]).expect("window");
+    app.session.selected_model = Some("model-of-the-main-window".to_string());
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    app.session.selected_model = Some("model-of-the-window".to_string());
+    app.session.selected_model_ctx_window = Some(4321);
+    app.session.agent_name = "agent-of-the-window".to_string();
+    app.leave_session(entered);
+
+    let outcomes = run_in_window(&mut app, &ids[1], "/session new --branch topic").await;
+    assert_eq!(outcomes, [MainOutcome::Unchanged]);
+    assert_eq!(selected(&app), ids[0]);
+    let message = window_status(&mut app, &ids[1]);
+    assert!(message.contains("`topic`"), "it has started: {message}");
+    assert_eq!(app.status, "ready");
+
+    branch_sessions(&mut app, |app| open(app).len() == 3).await;
+    assert!(!ids.contains(&selected(&app).to_string()));
+    let model = app.session.selected_model.as_deref();
+    assert_eq!(model, Some("model-of-the-window"));
+    assert_eq!(app.session.selected_model_ctx_window, Some(4321));
+    assert_eq!(app.session.agent_name, "agent-of-the-window");
+    assert!(app.session.directory.starts_with(real_root.join("trees")));
+
+    // The branch is taken now: the window that asks is told, and nobody else.
+    app.switch_to_session(&ids[0]).expect("select");
+    app.status = "of the main window".to_string();
+    run_in_window(&mut app, &ids[1], "/session new --branch topic").await;
+    let mut message = String::new();
+    for _ in 0..1000 {
+        app.poll_pending_project_sessions();
+        assert_eq!(app.status, "of the main window");
+        message = window_status(&mut app, &ids[1]);
+        if message.starts_with("[warn] session: ") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(message.contains("already exists"), "{message}");
+}
+
+/// What is asked for is on screen already, but the person who asks does not
+/// look at the main window.
+#[tokio::test]
+async fn selecting_the_selected_session_shows_the_main_window() {
+    let root = crate::scratch_tempdir("place-same-");
+    for from_palette in [false, true] {
+        let (mut app, ids) = two_windows_app(root.path(), 2);
+        app.take_transcript_request();
+        let entered = app.enter_session(&ids[1]).expect("enter");
+        if from_palette {
+            app.run_palette_entry(&format!("session:{}", ids[0])).await;
+        } else {
+            let line = format!("/session switch {}", ids[0]);
+            app.execute_slash_command(&line).await;
+        }
+        app.leave_session(entered);
+        assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Shown]);
+        assert_eq!(selected(&app), ids[0]);
+        assert!(app.take_transcript_request().is_some(), "{from_palette}");
+    }
+}
+
+/// What an earlier request has opened is not what a later one has done.
+#[tokio::test]
+async fn a_failing_request_after_one_that_opened_something_is_reported() {
+    let root = crate::scratch_tempdir("place-pending-");
+    for first in ["/workflow view", "window.log", "picker.session"] {
+        let (mut app, ids) = two_windows_app(root.path(), 2);
+        let entered = app.enter_session(&ids[1]).expect("enter");
+        if first.starts_with('/') {
+            app.execute_slash_command(first).await;
+        } else {
+            assert!(app.run_action(first).await);
+        }
+        app.execute_slash_command("/session switch no-such").await;
+        app.leave_session(entered);
+        let outcomes = run_main_requests(&mut app).await;
+        let expected = [MainOutcome::Shown, MainOutcome::Unchanged];
+        assert_eq!(outcomes, expected, "{first}");
+        let message = window_status(&mut app, &ids[1]);
+        assert!(message.contains("no session matches"), "{first}: {message}");
+    }
+}
+
+#[tokio::test]
+async fn two_actions_of_the_frontend_are_both_done() {
+    let root = crate::scratch_tempdir("place-two-");
+    let (mut app, ids) = two_windows_app(root.path(), 2);
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    assert!(app.run_action("window.log").await);
+    assert!(app.run_action("window.tasks").await);
+    app.leave_session(entered);
+    assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Shown; 2]);
+    assert_eq!(app.take_frontend_action().as_deref(), Some("window.log"));
+    assert_eq!(app.take_frontend_action().as_deref(), Some("window.tasks"));
+    assert_eq!(app.take_frontend_action(), None);
+}
+
+/// A panel, a question or a palette that is open for another session is shown
+/// for this one.
+#[tokio::test]
+async fn what_is_open_already_is_shown_for_the_session_of_the_window() {
+    let root = crate::scratch_tempdir("place-open-");
+    type IsShown = fn(&App) -> bool;
+    let panels: [(&str, IsShown); 3] = [
+        ("/log", |app| app.show_log),
+        ("/task", |app| app.show_tasks_panel),
+        ("/memory show", |app| app.show_memory),
+    ];
+    for (line, is_shown) in panels {
+        let (mut app, ids) = two_windows_app(root.path(), 2);
+        app.show_log = false;
+        app.execute_slash_command(line).await;
+        assert!(is_shown(&app), "{line}");
+        let outcomes = run_in_window(&mut app, &ids[1], line).await;
+        assert_eq!(outcomes, [MainOutcome::Shown], "{line}");
+        assert!(is_shown(&app), "{line}");
+        assert_eq!(selected(&app), ids[1], "{line}");
+        // In the main window it is a toggle.
+        app.execute_slash_command(line).await;
+        assert!(!is_shown(&app), "{line}");
+    }
+
+    let (mut app, ids) = two_windows_app(root.path(), 3);
+    app.request_delete_session(&ids[2]).expect("ask");
+    let line = format!("/session delete {}", ids[1]);
+    let outcomes = run_in_window(&mut app, &ids[1], &line).await;
+    assert_eq!(outcomes, [MainOutcome::Shown]);
+    assert_eq!(selected(&app), ids[0]);
+
+    app.open_palette();
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    assert!(app.run_action("picker.session").await);
+    app.leave_session(entered);
+    assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Shown]);
+}
+
+/// An app whose main window shows a sub-agent that has finished, or a session
+/// that is not stored yet, with a half written prompt; and a window for the
+/// session with the returned id.
+fn app_with_a_passing_session(dir: &Path, is_stored: bool) -> (Box<App>, String) {
+    let (mut app, ids) = app_in(&[dir, dir]);
+    if is_stored {
+        app.storage
+            .create_session_with(
+                "finished-child",
+                &dir.to_string_lossy(),
+                Some(&ids[1]),
+                SessionKind::Subagent,
+            )
+            .expect("store");
+        app.switch_to_session("finished-child").expect("select");
+    } else {
+        app.session.session_id = None;
+    }
+    app.open_session_window(&ids[1]).expect("window");
+    let view: &mut SessionView = &mut app.session;
+    view.input = "half a prompt".to_string();
+    view.input_cursor = 4;
+    view.scroll_offset = 7;
+    view.pending_attachments = vec!["picture.png".into()];
+    view.input_queue.push_back(queued("later"));
+    app.take_transcript_request();
+    let id = ids[1].clone();
+    (app, id)
+}
+
+fn assert_view_is_whole(app: &App, id: Option<&str>) {
+    let view = &app.session;
+    assert_eq!(view.session_id.as_deref(), id);
+    assert_eq!(view.input, "half a prompt");
+    assert_eq!(view.input_cursor, 4);
+    assert_eq!(view.scroll_offset, 7);
+    assert_eq!(view.pending_attachments.len(), 1);
+    assert_eq!(view.input_queue.len(), 1);
+}
+
+#[tokio::test]
+async fn a_command_of_a_window_keeps_what_the_main_window_shows() {
+    let root = crate::scratch_tempdir("place-keep-");
+    let dir = project(root.path(), "one");
+    for is_stored in [true, false] {
+        let shown = is_stored.then_some("finished-child");
+        for (line, outcome) in [
+            ("/session switch no-such", MainOutcome::Unchanged),
+            ("/workflow run no-such", MainOutcome::Unchanged),
+            ("/session close", MainOutcome::Done),
+        ] {
+            let (mut app, id) = app_with_a_passing_session(&dir, is_stored);
+            let outcomes = run_in_window(&mut app, &id, line).await;
+            assert_eq!(outcomes, [outcome], "{line}");
+            assert_view_is_whole(&app, shown);
+        }
+    }
+
+    // It is dropped as before when another session is selected instead.
+    let (mut app, id) = app_with_a_passing_session(&dir, true);
+    assert_eq!(
+        run_in_window(&mut app, &id, "/log").await,
+        [MainOutcome::Shown]
+    );
+    assert_eq!(selected(&app), id);
+    assert!(!open(&app).contains(&"finished-child".to_string()));
+}
+
+/// Ruling R2: not even a menu or the order of the sessions is changed.
+#[tokio::test]
+async fn an_unchanged_main_window_keeps_its_menus_and_order() {
+    let root = crate::scratch_tempdir("place-menus-");
+    for (line, outcome) in [
+        ("/session switch no-such", MainOutcome::Unchanged),
+        ("/workflow run no-such", MainOutcome::Unchanged),
+        ("/session close", MainOutcome::Done),
+    ] {
+        let (mut app, ids) = two_windows_app(root.path(), 4);
+        app.slash_menu = Some(SlashMenuState {
+            matches: Vec::new(),
+            selected: 0,
+            filter: "mo".to_string(),
+        });
+        app.file_menu = Some(FileMenuState {
+            matches: Vec::new(),
+            selected: 0,
+            scroll_offset: 0,
+            query: "main".to_string(),
+            current_dir: None,
+        });
+        app.text_selection = Some(TextSelection {
+            pane: SelectionPane::Messages,
+            anchor: (1, 2),
+            endpoint: (3, 4),
+        });
+        let mut order = parked(&app);
+        assert_ne!(order[0].as_ref(), Some(&ids[1]), "it would not be seen");
+        assert_eq!(run_in_window(&mut app, &ids[1], line).await, [outcome]);
+        if outcome == MainOutcome::Done {
+            order.retain(|id| id.as_ref() != Some(&ids[1]));
+        }
+        assert_eq!(parked(&app), order, "{line}");
+        assert_eq!(selected(&app), ids[0]);
+        assert!(app.slash_menu.is_some_and(|menu| menu.filter == "mo"));
+        assert!(app.file_menu.is_some_and(|menu| menu.query == "main"));
+        assert!(app.text_selection.is_some());
+    }
+
+    // After a selection, `Alt+R` leads back to what the main window showed.
+    let (mut app, ids) = two_windows_app(root.path(), 4);
+    let line = format!("/session switch {}", ids[2]);
+    run_in_window(&mut app, &ids[1], &line).await;
+    assert_eq!(selected(&app), ids[2]);
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT))
+        .await;
+    assert_eq!(selected(&app), ids[0]);
+}
+
+/// The main window can show the same words already.
+#[tokio::test]
+async fn a_message_reaches_the_window_whatever_the_main_window_says() {
+    let root = crate::scratch_tempdir("place-words-");
+    let (mut app, ids) = two_windows_app(root.path(), 2);
+    let words = "[warn] session: no session matches `no-such`";
+    app.status = words.to_string();
+    run_in_window(&mut app, &ids[1], "/session switch no-such").await;
+    assert_eq!(app.status, words);
+    assert_eq!(window_status(&mut app, &ids[1]), words);
+}
+
+#[tokio::test]
+async fn switching_to_the_session_of_the_window_says_so() {
+    let root = crate::scratch_tempdir("place-own-");
+    let (mut app, ids) = two_windows_app(root.path(), 2);
+    let line = format!("/session switch {}", ids[1]);
+    let outcomes = run_in_window(&mut app, &ids[1], &line).await;
+    assert_eq!(outcomes, [MainOutcome::Unchanged]);
+    assert_eq!(selected(&app), ids[0]);
+    let message = window_status(&mut app, &ids[1]);
+    assert!(message.contains("this window"), "{message}");
+}
+
+#[tokio::test]
+async fn a_queue_goes_on_after_its_window_was_closed() {
+    let root = crate::scratch_tempdir("place-gone-");
+    let (mut app, ids) = two_windows_app(root.path(), 2);
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    app.session.is_processing = true;
+    for line in ["/session switch no-such", "go on", "/about"] {
+        app.session.input_queue.push_back(queued(line));
+    }
+    app.leave_session(entered);
+    app.handle_event(turn_ends(&ids[1])).await;
+    assert_eq!(view(&app, &ids[1]).input_queue.len(), 2);
+    app.close_session_window(&ids[1]);
+
+    assert_eq!(run_main_requests(&mut app).await, [MainOutcome::Unchanged]);
+    let text = transcript(view(&app, &ids[1]));
+    assert!(text.contains("no session matches `no-such`"), "{text}");
+    assert!(view(&app, &ids[1]).unread);
+    assert_eq!(selected(&app), ids[0]);
+    assert_eq!(app.status, "ready");
+
+    one_pass(&mut app).await;
+    let parked = view(&app, &ids[1]);
+    assert!(transcript(parked).contains("go on"), "the prompt is sent");
+    assert_eq!(
+        parked.input_queue.len(),
+        1,
+        "a command waits to be selected"
+    );
 }

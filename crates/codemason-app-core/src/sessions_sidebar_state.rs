@@ -1788,18 +1788,16 @@ fn cycle_session(app: &mut App, forward: bool) {
     }
 }
 
-/// Shows and focuses, focuses, or hides the sidebar (`Alt+S`, FR-10).
+/// Shows and focuses, focuses, or hides the sidebar (`Alt+S`, FR-10). A key
+/// from the window of a session never hides it.
 pub fn toggle(app: &mut App) {
-    let state = &mut app.sidebar;
-    if !state.visible {
-        state.visible = true;
-        state.focused = true;
-    } else if !state.focused {
-        state.focused = true;
-    } else {
+    let is_in_front = app.sidebar.visible && app.sidebar.focused;
+    if !app.toggle_shows(is_in_front) {
         hide(app);
         return;
     }
+    app.sidebar.visible = true;
+    app.sidebar.focused = true;
     app.sidebar.save(&app.storage);
 }
 

@@ -4029,13 +4029,7 @@ impl App {
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
-            if self.in_background_swap
-                && self
-                    .session
-                    .input_queue
-                    .front()
-                    .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
-            {
+            if self.in_background_swap && self.next_queued_is_command() {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4055,6 +4049,14 @@ impl App {
                 return;
             }
         }
+    }
+
+    /// Whether the next queued entry is a slash command that a person typed.
+    pub(super) fn next_queued_is_command(&self) -> bool {
+        self.session
+            .input_queue
+            .front()
+            .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
     }
 
     /// Resume a queue drain that stopped at a slash command while the focused

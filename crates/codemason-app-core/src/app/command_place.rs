@@ -234,7 +234,7 @@ enum MainAction {
     Command(String),
     /// Run the catalog action with this id.
     Action(String),
-    /// Show or hide the panel that this action of a key toggles.
+    /// Show the panel that this action of a key toggles.
     Panel(InputAction),
     /// Do what this key of the session list does.
     SessionKey(SessionKey),
@@ -264,14 +264,15 @@ impl MainRequest {
 /// What came of a [`MainRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainOutcome {
-    /// The main window shows something new for the person who asked: another
-    /// session, a panel or a question.
+    /// The main window shows what was asked for: another session, a panel or a
+    /// question. It may have shown it before, unseen by the person who asked.
     Shown,
     /// It was done, and there is nothing to look at: the session of the window
-    /// was closed, or a panel was hidden.
+    /// was closed.
     Done,
-    /// Nothing was changed. What there is to say about it is in the window that
-    /// asked.
+    /// The main window is as it was. What there is to say, such as why nothing
+    /// was done, is in the window that asked, or in the transcript of its
+    /// session when that window is closed.
     Unchanged,
 }
 
@@ -285,11 +286,21 @@ pub(super) struct Draft {
 }
 
 /// The status line, and when it goes back to "ready".
-#[derive(Debug, Clone)]
-struct StatusLine {
+#[derive(Debug, Clone, Default)]
+pub(super) struct StatusLine {
     text: String,
     set_at: Option<Instant>,
     snapshot: String,
+}
+
+impl StatusLine {
+    /// `text`, until something else takes its place.
+    pub(super) fn lasting(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
 }
 
 impl App {
@@ -343,9 +354,10 @@ impl App {
     /// no session is entered.
     ///
     /// A command is run for the session of the window: that one is selected
-    /// first, so a new session gets its model, agent and folder. When the
-    /// command then selects no other session, or opens no panel and changes
-    /// nothing, the session that was selected before is selected again.
+    /// first, so a new session gets its model, agent and folder. Unless the
+    /// command then selects another session or opens a panel, the main window
+    /// goes back to what it showed, with its menus and the order of the parked
+    /// sessions.
     ///
     /// # Arguments
     ///
@@ -361,70 +373,161 @@ impl App {
             place,
             action,
         } = request;
+        // One that was closed since must not be opened again by it.
+        if is_about_session && !self.is_open_session(&session) {
+            tracing::debug!(%session, "the session of a request is closed");
+            return MainOutcome::Unchanged;
+        }
+        // No id until it is stored.
         let previous = self.session.session_id.clone();
-        let status = self.status_line();
+        let order: Vec<Option<String>> = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .map(|view| view.session_id.clone())
+            .collect();
         let transcript_request = self.transcript_request;
+        let menus = (
+            self.slash_menu.clone(),
+            self.file_menu.clone(),
+            self.context_menu.clone(),
+            self.text_selection.clone(),
+            self.scrollbar_drag,
+        );
         // Being selected for a command is not being read.
         let marks = [Some(session.clone()), previous.clone()].map(|id| {
             let view = self.open_view(id.as_deref()?)?;
             Some((id?, view.unread, view.errored))
         });
+        // Empty, so that whatever is there afterwards is what the action says.
+        let status = self.status_line();
+        self.set_status_line(StatusLine::default());
+
+        self.main_outcome = Some(MainOutcome::Unchanged);
         if is_about_session {
-            // One that was closed since must not be opened again by it.
-            if !self.is_open_session(&session) {
-                tracing::debug!(%session, "the session of a request is closed");
-                return MainOutcome::Unchanged;
-            }
-            if let Err(e) = self.focus_session(&session) {
-                tracing::warn!(error = %e, %session, "could not select the session of a window");
-                return MainOutcome::Unchanged;
-            }
+            self.select_open_view(Some(&session));
         }
-
-        let panels = self.main_panels();
-        let found = self.status.clone();
         self.run_main_action(action).await;
-        let message = (self.status != found).then(|| self.status_line());
+        let outcome = self.main_outcome.take().unwrap_or(MainOutcome::Unchanged);
 
-        let now = self.main_panels();
-        let opened = self.is_workflow_tab_wanted()
-            || self.frontend_action.is_some()
-            || panels.iter().zip(now).any(|(before, now)| now && !before);
-        let selects = place == CommandPlace::Selects;
-        let shown = opened || (selects && self.session.session_id != previous);
+        // The session of the window is no answer to a command that selects.
         let stayed = is_about_session && self.is_current_session(&session);
-        let outcome = match (stayed && selects, shown) {
-            // The session of the window is no answer to what was asked.
-            (true, _) if !opened => MainOutcome::Unchanged,
-            (_, true) => MainOutcome::Shown,
-            _ if panels != now || !self.is_open_session(&session) => MainOutcome::Done,
-            _ => MainOutcome::Unchanged,
-        };
-
-        let unchanged = outcome == MainOutcome::Unchanged;
-        let goes_back = stayed && (selects || unchanged) && previous.as_ref() != Some(&session);
-        if goes_back
-            && let Some(previous) = &previous
-            && let Err(e) = self.focus_session(previous)
+        if outcome == MainOutcome::Unchanged || (stayed && place == CommandPlace::Selects) {
+            self.select_open_view(previous.as_deref());
+        }
+        let is_left = self.session.session_id != previous;
+        if is_left {
+            self.leave_previous_view(previous.as_deref());
+        } else if is_about_session
+            && (outcome != MainOutcome::Shown || place == CommandPlace::Selects)
         {
-            tracing::warn!(error = %e, session = %previous, "could not select it again");
+            // Not after a panel was opened: that can have ended a selection in
+            // the panel whose place it took.
+            (
+                self.slash_menu,
+                self.file_menu,
+                self.context_menu,
+                self.text_selection,
+                self.scrollbar_drag,
+            ) = menus;
         }
-        if unchanged {
-            // `/session switch` to the session of the window itself makes one.
-            self.transcript_request = transcript_request;
-        }
-        if unchanged && self.has_session_window(&session) {
-            if let Some(message) = message {
-                self.with_open_session(&session, |app| app.set_status_line(message));
+        self.background.sort_as(&order);
+        self.persist_open_sessions();
+
+        let message = Some(self.status_line()).filter(|line| !line.text.is_empty());
+        self.set_status_line(status);
+        match (outcome, message) {
+            (MainOutcome::Unchanged, message) => {
+                self.transcript_request = transcript_request;
+                if let Some(message) = message {
+                    self.tell_session(&session, message);
+                }
             }
-            self.set_status_line(status);
-        } else if goes_back {
-            self.set_status_line(status);
+            (MainOutcome::Shown | MainOutcome::Done, Some(message)) => {
+                self.set_status_line(message);
+            }
+            (MainOutcome::Shown | MainOutcome::Done, None) => {
+                if is_left {
+                    self.refresh_progress_status();
+                }
+            }
         }
         for (id, unread, errored) in marks.into_iter().flatten() {
             self.keep_marks(&id, unread, errored);
         }
         outcome
+    }
+
+    /// Say what the action of a [`MainRequest`] did; without one, nothing. An
+    /// action that says nothing has changed nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `outcome` - what came of it.
+    pub(crate) const fn note_main_outcome(&mut self, outcome: MainOutcome) {
+        if self.runs_for_a_window() {
+            self.main_outcome = Some(outcome);
+        }
+    }
+
+    /// Whether what runs now was asked for in the window of a session.
+    pub(super) const fn runs_for_a_window(&self) -> bool {
+        self.main_outcome.is_some()
+    }
+
+    /// Whether a key or command that toggles a panel is to show it. One from
+    /// the window of a session always does: who gives it there does not look at
+    /// the panel.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_shown` - whether the panel is shown now.
+    pub(crate) const fn toggle_shows(&mut self, is_shown: bool) -> bool {
+        self.note_main_outcome(MainOutcome::Shown);
+        self.runs_for_a_window() || !is_shown
+    }
+
+    /// Make the open session `id` the selected one, and keep the view of the one
+    /// that was, whatever it is worth, because it may be selected again. `None`
+    /// is one that is not stored yet.
+    fn select_open_view(&mut self, id: Option<&str>) {
+        if self.session.session_id.as_deref() == id {
+            return;
+        }
+        let index = self
+            .background
+            .iter()
+            .position(|view| view.session_id.as_deref() == id);
+        let Some(view) = index.and_then(|index| self.background.remove(index)) else {
+            return;
+        };
+        let left = std::mem::replace(&mut self.session, view);
+        self.background.insert_front(left);
+        self.after_focus_change();
+    }
+
+    /// Park the session `id`, which the main window has left for another one, as
+    /// every selection does. That drops a view that is not worth keeping.
+    fn leave_previous_view(&mut self, id: Option<&str>) {
+        let index = self
+            .background
+            .iter()
+            .position(|view| view.session_id.as_deref() == id);
+        if let Some(view) = index.and_then(|index| self.background.remove(index)) {
+            self.park_session(view);
+            self.release_unused_projects();
+        }
+    }
+
+    /// Show `line` where the person who asked in the session `id` sees it: in
+    /// its window, on the main window's status line when it is selected, else in
+    /// its transcript.
+    pub(super) fn tell_session(&mut self, id: &str, line: StatusLine) {
+        if self.has_session_window(id) {
+            self.with_open_session(id, |app| app.set_status_line(line));
+        } else if self.is_current_session(id) {
+            self.set_status_line(line);
+        } else {
+            self.report_to_session(id, &line.text);
+        }
     }
 
     /// Carry out `action` with the right session selected.
@@ -440,8 +543,10 @@ impl App {
                 self.return_draft(draft);
             }
             MainAction::Action(id) => {
+                // Each of them opens something.
+                self.note_main_outcome(MainOutcome::Shown);
                 if !Box::pin(self.run_action(&id)).await {
-                    self.frontend_action = Some(id);
+                    self.frontend_actions.push_back(id);
                 }
             }
             MainAction::Panel(toggle) => Box::pin(self.run_panel_toggle(toggle)).await,
@@ -482,7 +587,7 @@ impl App {
             && self.ask_main(action_place(id), || MainAction::Action(id.to_string()))
     }
 
-    /// Ask the main window to toggle a panel; as [`Self::ask_for_command`].
+    /// Ask the main window to show a panel; as [`Self::ask_for_command`].
     ///
     /// # Returns
     ///
@@ -567,22 +672,6 @@ impl App {
         }
     }
 
-    /// What of the main window a request can open or hide, besides what the
-    /// frontend is asked for.
-    fn main_panels(&self) -> [bool; 9] {
-        [
-            self.show_log,
-            self.show_tasks_panel,
-            self.show_memory,
-            self.show_context_panel,
-            self.show_autofix_panel,
-            self.sidebar.visible,
-            self.sidebar.focused,
-            self.palette.is_some(),
-            self.row_action_confirm_open(),
-        ]
-    }
-
     fn status_line(&self) -> StatusLine {
         StatusLine {
             text: self.status.clone(),
@@ -591,7 +680,7 @@ impl App {
         }
     }
 
-    fn set_status_line(&mut self, line: StatusLine) {
+    pub(super) fn set_status_line(&mut self, line: StatusLine) {
         self.status = line.text;
         self.status_set_at = line.set_at;
         self.status_snapshot = line.snapshot;
