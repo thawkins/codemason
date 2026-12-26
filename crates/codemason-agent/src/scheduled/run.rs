@@ -7,8 +7,11 @@
 //! read. A force-killed task reads as failed while its agent may still work;
 //! without the setting its next command would run on the host.
 //!
+//! The work of a handler has no session and no agent. It is polled while the
+//! heartbeat goes on beside it.
+//!
 //! An engine that finds its run ended by another one has lost it: it cancels
-//! the agent and writes, stores and sends nothing.
+//! the agent, or drops the handler's work, and writes, stores and sends nothing.
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -25,7 +28,7 @@ use futures::FutureExt;
 
 use super::backend::{SessionBackendGuard, backend_descriptor, stored_label};
 use super::notify::notify;
-use super::{FinishedRun, Job, JobEngine, JobKind, StartedRun, app_run};
+use super::{FinishedRun, Job, JobEngine, JobKind, Prepared, StartedRun, app_run};
 use crate::agent::resolve_agent_with_customs_and_model;
 use crate::session::processor::SessionProcessor;
 use crate::task::{
@@ -44,6 +47,8 @@ pub(super) struct OpenedSession {
 enum Ending {
     /// The agent gave its full reply.
     Success(String),
+    /// A handler did its work, with this to record.
+    Handled(Option<String>),
     /// The agent was cancelled.
     Cancelled,
     /// There is no usable reply, for this reason.
@@ -54,8 +59,8 @@ enum Ending {
     Unanswered(anyhow::Error),
 }
 
-/// Runs the agent of a recorded run, then stores the outcome, tells the job's
-/// targets and prunes its history.
+/// Runs the agent of a recorded run, or the work `handled` of its handler, then
+/// stores the outcome, tells the job's targets and prunes its history.
 ///
 /// # Errors
 ///
@@ -64,6 +69,7 @@ enum Ending {
 pub(super) async fn execute(
     engine: Arc<JobEngine>,
     started: StartedRun,
+    handled: Option<Prepared>,
     patience: Option<Duration>,
 ) -> anyhow::Result<FinishedRun> {
     let mut run = started.run.clone();
@@ -71,8 +77,16 @@ pub(super) async fn execute(
     // Held out here so that a panic in `work` does not remove the setting while
     // the agent still works.
     let mut backend = None;
-    let working = work(&engine, &started, patience, &mut run, &mut backend);
-    let worked = AssertUnwindSafe(working).catch_unwind().await;
+    let worked = match handled {
+        Some(prepared) => {
+            let working = work_handled(&engine, job, &run.id, prepared);
+            AssertUnwindSafe(working).catch_unwind().await
+        }
+        None => {
+            let working = work(&engine, &started, patience, &mut run, &mut backend);
+            AssertUnwindSafe(working).catch_unwind().await
+        }
+    };
     let ending = match worked {
         Ok(ending) => ending,
         Err(_) => recover(&engine, &run).await,
@@ -92,6 +106,10 @@ pub(super) async fn execute(
                 }
             };
             (RunOutcome::Success, None, output, Some(reply))
+        }
+        Ending::Handled(detail) => {
+            let detail = detail.map(|detail| redact_secrets(&detail));
+            (RunOutcome::Success, detail, None, None)
         }
         Ending::Cancelled => (RunOutcome::Cancelled, None, session, None),
         Ending::Failed(reason) => {
@@ -139,12 +157,8 @@ async fn work(
 ) -> Ending {
     let job = &started.job;
     let folder = job.directory.as_path();
-    if !folder.is_absolute() {
-        let folder = folder.display();
-        return Ending::Failed(format!("folder `{folder}` is not an absolute path"));
-    }
-    if !folder.is_dir() {
-        return Ending::Failed(format!("folder `{}` does not exist", folder.display()));
+    if let Some(reason) = unusable_folder(folder) {
+        return Ending::Failed(reason);
     }
     let processor = &engine.processor;
     let config = processor.load_config_for(folder);
@@ -264,6 +278,49 @@ async fn work(
         | TaskStatus::Running
         | TaskStatus::Suspended
         | TaskStatus::Terminating => Ending::Failed(failure_reason(&entry)),
+    }
+}
+
+/// Why no run can work in `folder`, if none can.
+fn unusable_folder(folder: &Path) -> Option<String> {
+    let shown = folder.display();
+    if !folder.is_absolute() {
+        return Some(format!("folder `{shown}` is not an absolute path"));
+    }
+    (!folder.is_dir()).then(|| format!("folder `{shown}` does not exist"))
+}
+
+/// Polls the work of the handler of run `run_id` until it ends, reporting the
+/// run as alive. A lost run's work is dropped, not waited for.
+async fn work_handled(engine: &JobEngine, job: &Job, run_id: &str, prepared: Prepared) -> Ending {
+    if let Some(reason) = unusable_folder(&job.directory) {
+        return Ending::Failed(reason);
+    }
+    let work = match prepared {
+        Ok(work) => work,
+        Err(reason) => return Ending::Failed(reason),
+    };
+    tokio::select! {
+        done = work => match done {
+            Ok(detail) => Ending::Handled(detail),
+            Err(reason) => Ending::Failed(reason),
+        },
+        // Beside the work, which a slow database must not hold up.
+        () = beat_until_lost(engine, run_id) => Ending::Lost,
+    }
+}
+
+/// Reports the run as alive at every heartbeat; returns once it is lost.
+async fn beat_until_lost(engine: &JobEngine, run_id: &str) {
+    loop {
+        tokio::time::sleep(engine.timing.heartbeat).await;
+        match beat(engine, run_id, false).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                tracing::warn!(run = %run_id, error = %e, "scheduled run: heartbeat failed");
+            }
+        }
     }
 }
 

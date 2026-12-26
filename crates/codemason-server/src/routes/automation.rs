@@ -232,6 +232,7 @@ fn refused_start(error: StartError) -> Response {
             StatusCode::CONFLICT,
             format!("automation `{id}` is already running"),
         ),
+        StartError::Refused(reason) => (StatusCode::CONFLICT, reason),
         StartError::Storage(e) => {
             return internal_error_response("automation run", e).into_response();
         }

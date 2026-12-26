@@ -5,7 +5,8 @@
 //! A Material snackbar at the bottom centre of the window, like the run-cost
 //! banner: it names the item and what changed, and its [`VIEW_CHANGES`] action
 //! opens the written `CHANGES-<date>.md`, or a tracker's newsletter, in the
-//! research viewer. It waits while the run-cost banner is up, because both use
+//! research viewer. The alert of an item of another project names its folder
+//! and only offers [`DISMISS`]. It waits while the run-cost banner is up, because both use
 //! the same place on screen, and stays until it is acted on or dismissed.
 //!
 //! Dependencies: `codemason-app-core`, `egui`, and this crate's Material
@@ -21,6 +22,9 @@ pub const ALERT_LABEL: &str = "Research update";
 
 /// The action that opens the change summary.
 pub const VIEW_CHANGES: &str = "View changes";
+
+/// The action of an alert whose item belongs to another project.
+pub const DISMISS: &str = "Dismiss";
 
 /// Draw the alert while the App has one.
 ///
@@ -40,17 +44,18 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         return false;
     };
     let palette = palette_for(app, ctx);
-    let opened = snackbar(
+    let here = alert.is_of(&app.cwd_path);
+    let acted = snackbar(
         ctx,
         &palette,
         egui::Id::unique("codemason_research_alert"),
         ALERT_LABEL,
-        &alert.message(),
-        Some(VIEW_CHANGES),
+        &alert.message(&app.cwd_path),
+        Some(if here { VIEW_CHANGES } else { DISMISS }),
     );
-    if opened {
+    if acted {
         app.research_alert = None;
-        if let Some(path) = &alert.changes_path {
+        if let Some(path) = alert.changes_path.as_ref().filter(|_| here) {
             app.research_open_deck_from_menu(&alert.name, path);
         }
     }

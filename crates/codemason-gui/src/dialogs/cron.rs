@@ -755,8 +755,7 @@ fn card_ui(
                 };
                 badge(ui, palette, tone, label);
                 // A research schedule re-runs `/research update`, not an agent.
-                if row.agent_type == codemason_app_core::app::research_schedule::RESEARCH_CRON_AGENT
-                {
+                if row.agent_type == codemason_agent::scheduled::handler::RESEARCH_AGENT {
                     badge(ui, palette, BadgeTone::Secondary, RESEARCH_BADGE);
                 }
             });
@@ -791,10 +790,7 @@ fn card_ui(
         let research_item =
             codemason_app_core::app::research_schedule::parse_research_cron_prompt(&row.prompt)
                 .map(|(name, _)| name)
-                .filter(|_| {
-                    row.agent_type
-                        == codemason_app_core::app::research_schedule::RESEARCH_CRON_AGENT
-                });
+                .filter(|_| row.agent_type == codemason_agent::scheduled::handler::RESEARCH_AGENT);
         let preview = match &research_item {
             Some(name) => format!("Updates research/{name}"),
             None => prompt_summary(&row.prompt),

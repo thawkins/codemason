@@ -198,7 +198,7 @@ async fn test_cron_tick_research_event_runs_update_not_agent() {
     let past = chrono::Utc::now() - chrono::Duration::hours(1);
     let event = CronEvent::new(
         "research-missing-item".to_string(),
-        crate::app::research_schedule::RESEARCH_CRON_AGENT.to_string(),
+        codemason_agent::scheduled::handler::RESEARCH_AGENT.to_string(),
         crate::app::research_schedule::research_cron_prompt("missing-item", false),
         CronSchedule::repeat_from(past, 86_400),
         "every 1d".to_string(),
@@ -250,7 +250,7 @@ async fn test_cron_tick_research_event_skips_while_running() {
     let past = now - chrono::Duration::hours(1);
     let event = CronEvent::new(
         "research-busy".to_string(),
-        crate::app::research_schedule::RESEARCH_CRON_AGENT.to_string(),
+        codemason_agent::scheduled::handler::RESEARCH_AGENT.to_string(),
         crate::app::research_schedule::research_cron_prompt("busy", false),
         CronSchedule::repeat_from(past, 86_400),
         "every 1d".to_string(),

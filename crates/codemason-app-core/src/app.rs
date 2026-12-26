@@ -92,6 +92,7 @@ pub mod research_ask;
 pub mod research_collection;
 pub mod research_documents;
 pub mod research_extract;
+pub mod research_job;
 pub mod research_menu;
 pub mod research_plan;
 pub mod research_review;

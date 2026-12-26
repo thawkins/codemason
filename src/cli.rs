@@ -2885,6 +2885,7 @@ async fn run_automation(
             (format!("no enabled automation `{id}`"), CliExit::usage())
         }
         Err(e @ StartError::AlreadyRunning(_)) => (e.to_string(), CliExit::failure()),
+        Err(e @ StartError::Refused(_)) => (e.to_string(), CliExit::failure()),
         Err(StartError::Storage(e)) => (format!("{e:#}"), CliExit::failure()),
     };
     let reason = sanitize_terminal(&reason);

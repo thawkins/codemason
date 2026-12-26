@@ -7,9 +7,10 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
+use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_app_core::app::research_schedule::{
-    BeforeRun, NOTIFY_ALWAYS_FLAG, RESEARCH_ALERT_PREFIX, RESEARCH_CRON_AGENT, ResearchAlert,
-    changes_file, diff_findings, form_span_warning, parse_research_cron_prompt, research_cron_id,
+    BeforeRun, NOTIFY_ALWAYS_FLAG, RESEARCH_ALERT_PREFIX, ResearchAlert, changes_file,
+    diff_findings, form_span_warning, parse_research_cron_prompt, research_cron_id,
     research_cron_prompt, schedule_for, schedule_preview, span_warning,
 };
 use codemason_research::ResearchName;
@@ -95,6 +96,7 @@ fn test_research_alert_notice_round_trips() {
         changed: 3,
         changes_path: Some("research/ai-tools/CHANGES-2026-12-14.md".into()),
         summary: None,
+        directory: None,
     };
     assert_eq!(ResearchAlert::from_notice(&alert.to_notice()), Some(alert));
     assert_eq!(ResearchAlert::from_notice("plain notice"), None);
@@ -108,6 +110,7 @@ async fn test_research_alert_event_sets_the_app_alert_whatever_the_session() {
         changed: 2,
         changes_path: None,
         summary: None,
+        directory: None,
     };
     app.handle_event(Event::AgentNotice {
         session_id: String::new(),
@@ -139,7 +142,7 @@ fn test_research_schedule_creates_a_research_cron_event() {
         .get_cron_event("research-ai-tools")
         .expect("read")
         .expect("stored");
-    assert_eq!(row.agent_type, RESEARCH_CRON_AGENT);
+    assert_eq!(row.agent_type, RESEARCH_AGENT);
     assert_eq!(row.prompt, "/research update ai-tools");
     assert_eq!(row.schedule_raw, "every 7d");
     let schedules = app.research_schedules();
@@ -238,6 +241,30 @@ fn test_research_schedule_preview() {
     );
     assert!(schedule_preview("sometimes").is_err());
     assert!(schedule_preview("").is_err());
+}
+
+#[test]
+fn an_alert_of_another_project_names_its_folder() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    std::fs::create_dir_all(&a).expect("a");
+    std::fs::create_dir_all(&b).expect("b");
+    let alert = ResearchAlert {
+        name: "tides".to_string(),
+        changed: 1,
+        changes_path: Some(a.join("research/tides/CHANGES-2026-12-26.md")),
+        summary: None,
+        directory: Some(a.clone()),
+    };
+    let line = "Scheduled update of tides: 1 item changed";
+
+    assert_eq!(alert.message(&a), line);
+    assert!(alert.is_of(&a));
+    // However the open folder is spelled.
+    assert!(alert.is_of(&b.join("..").join("a")));
+    assert_eq!(alert.message(&b), format!("{line} (in {})", a.display()));
+    assert!(!alert.is_of(&b));
+    assert_eq!(ResearchAlert::from_notice(&alert.to_notice()), Some(alert));
 }
 
 // ---------------------------------------------------------------------------
@@ -339,7 +366,7 @@ async fn test_tracker_schedule_alerts_with_newsletter_counts() {
     assert_eq!(alert.summary.as_deref(), Some(counts));
     assert_eq!(alert.changed, 7);
     let message = format!("Scheduled update of ai-tools: {counts}");
-    assert_eq!(alert.message(), message);
+    assert_eq!(alert.message(Path::new("/open")), message);
     assert_eq!(ResearchAlert::from_notice(&alert.to_notice()), Some(alert));
     assert_eq!(item.changes(), None);
 }
@@ -376,7 +403,7 @@ async fn test_first_tracker_run_alerts_only_with_notify_always() {
     let alert = alert.expect("read").expect("an alert");
     assert_eq!(alert.changes_path, Some(report));
     assert_eq!(
-        alert.message(),
+        alert.message(Path::new("/open")),
         "Scheduled update of ai-tools: Now tracking 12 items"
     );
 }
@@ -421,7 +448,7 @@ async fn test_unreadable_last_comparison_is_told() {
     let path = item.comparison("26,000 GBP", [8, 6]);
     let alert = before.alert(Some(&path), None, false).await;
     let alert = alert.expect("read").expect("an alert");
-    let message = alert.message();
+    let message = alert.message(Path::new("/open"));
     assert!(message.contains("could not be read"), "{message}");
     let text = item.changes().expect("written");
     assert!(text.contains("could not be read"), "{text}");
@@ -437,7 +464,7 @@ async fn test_report_schedule_still_writes_changes() {
     let alert = before.alert(None, None, false).await;
     let alert = alert.expect("read").expect("an alert");
     assert_eq!(
-        alert.message(),
+        alert.message(Path::new("/open")),
         "Scheduled update of ai-tools: 1 item changed"
     );
     assert!(file_name(&alert.changes_path.expect("a path")).starts_with("CHANGES-"));
@@ -455,7 +482,11 @@ fn test_notice_of_an_older_version_still_decodes() {
     );
     let alert = ResearchAlert::from_notice(&notice).expect("decoded");
     assert_eq!(alert.summary, None);
-    assert!(alert.message().ends_with("3 items changed"));
+    assert!(
+        alert
+            .message(Path::new("/open"))
+            .ends_with("3 items changed")
+    );
 }
 
 // ---------------------------------------------------------------------------

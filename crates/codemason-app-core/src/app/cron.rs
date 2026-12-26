@@ -252,7 +252,7 @@ async fn cron_tick(
                 for event in &events {
                     // A research schedule runs `/research update`, not an
                     // agent, and keeps its own no-double-fire record.
-                    if event.agent_type == crate::app::research_schedule::RESEARCH_CRON_AGENT {
+                    if event.agent_type == codemason_agent::scheduled::handler::RESEARCH_AGENT {
                         fire_research_event(
                             storage,
                             session_processor,
@@ -571,13 +571,13 @@ async fn fire_cron_event(
 /// task removes it when it ends.
 const RESEARCH_RUN_MARKER: &str = "research-update";
 
-/// Fire a due research schedule (`agent_type` [`RESEARCH_CRON_AGENT`]).
+/// Fire a due research schedule (`agent_type` [`RESEARCH_AGENT`]).
 ///
 /// Skips the cycle while the previous update of the same event is still
 /// running, otherwise starts [`start_research_schedule_run`] and advances (or,
 /// for a one-shot, disables) the event exactly as an agent event is.
 ///
-/// [`RESEARCH_CRON_AGENT`]: crate::app::research_schedule::RESEARCH_CRON_AGENT
+/// [`RESEARCH_AGENT`]: codemason_agent::scheduled::handler::RESEARCH_AGENT
 fn fire_research_event(
     storage: &Storage,
     session_processor: &codemason_agent::session::processor::SessionProcessor,
@@ -686,7 +686,7 @@ pub(crate) fn start_research_schedule_run(
             events.remove(&event.id);
         }
         let (outcome, detail) = match &result {
-            Ok(Some(alert)) => (CronOutcome::Success, Some(alert.message())),
+            Ok(Some(alert)) => (CronOutcome::Success, Some(alert.message(&working_dir))),
             Ok(None) => (
                 CronOutcome::Success,
                 Some("no findings changed".to_string()),
@@ -1540,7 +1540,7 @@ impl App {
             Err(e) => return Err(format!("failed to read `{id}`: {e}")),
         };
         // A research schedule runs its update directly, not as an agent.
-        if event.agent_type == crate::app::research_schedule::RESEARCH_CRON_AGENT {
+        if event.agent_type == codemason_agent::scheduled::handler::RESEARCH_AGENT {
             start_research_schedule_run(&self.session_processor, &self.cwd_path, &event, None)?;
             self.push_log_no_agent(
                 LogLevel::Info,

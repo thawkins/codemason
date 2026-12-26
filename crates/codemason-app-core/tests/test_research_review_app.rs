@@ -10,12 +10,17 @@ use std::time::{Duration, Instant};
 use codemason_agent::event::Event;
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::provider::{ModelInfo, Provider};
+use codemason_agent::scheduled::handler::{JobHandler, RESEARCH_AGENT};
+use codemason_agent::scheduled::{Job, JobKind};
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput};
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_job::ResearchUpdates;
 use codemason_app_core::app::research_review::{
     PendingReview, RESEARCH_REVIEW_NOTICE, REVIEW_TIME,
 };
-use codemason_app_core::app::research_schedule::{ScheduleDeps, run_scheduled_update};
+use codemason_app_core::app::research_schedule::{
+    ResearchAlert, ScheduleDeps, run_scheduled_update,
+};
 use codemason_app_core::research_progress::{SessionPhase, StepStatus};
 use codemason_config::{Capabilities, Cost};
 use codemason_research::recipe::{Alternative, Better, Property, plan_problem};
@@ -612,6 +617,49 @@ async fn test_scheduled_runs_never_wait_for_a_review() {
         app.handle_event(event).await;
     }
     assert_eq!(waiting(&app), [""; 0]);
+}
+
+/// The job handler runs the same update. It tells the alert's line as the
+/// outcome, and publishes the alert with the folder of the job.
+#[tokio::test]
+async fn test_a_job_update_publishes_an_alert_of_its_folder() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let app = offline_app(&dir.path().join("elsewhere"));
+    let item = dir.path().join("research/models");
+    std::fs::create_dir_all(&item).expect("item dir");
+    let report = "---\nname: models\ntitle: \"AI models\"\ntopic: \"AI models\"\ntype: report\n\
+         status: draft\ncreated: 2026-12-01T09:00:00Z\nmodified: 2026-12-01T09:00:00Z\n\
+         invocation: \"/research create models models\"\n---\n\n# AI models\n";
+    std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    let job = Job {
+        id: "research-models".to_string(),
+        agent: Some(RESEARCH_AGENT.to_string()),
+        prompt: "/research update models --notify-always".to_string(),
+        directory: dir.path().to_path_buf(),
+        kind: JobKind::App {
+            reset_session: true,
+            stateful: false,
+        },
+    };
+    let mut events = app.event_bus.subscribe();
+    let work = ResearchUpdates::new(app.session_processor.clone())
+        .prepare(&job)
+        .expect("free");
+
+    let ended = tokio::time::timeout(Duration::from_secs(60), work).await;
+    let line = ended
+        .expect("it ends")
+        .expect("it succeeds")
+        .expect("a line");
+
+    assert!(line.starts_with("Scheduled update of models: "), "{line}");
+    assert!(!line.contains(" (in "), "{line}");
+    let alert = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+        Event::AgentNotice { message, .. } => ResearchAlert::from_notice(&message),
+        _ => None,
+    });
+    let alert = alert.expect("an alert");
+    assert_eq!(alert.directory.as_deref(), Some(dir.path()));
 }
 
 /// A tracker keeps its list. The card says so where it is always visible, and not

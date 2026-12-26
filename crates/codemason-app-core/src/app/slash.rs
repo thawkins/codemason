@@ -1471,6 +1471,10 @@ impl App {
                         format!("[warn] `{id}` is already running, so no second run was started."),
                         "automation: already running".to_string(),
                     ),
+                    Err(StartError::Refused(reason)) => (
+                        format!("[warn] {reason}"),
+                        "automation: refused".to_string(),
+                    ),
                     Err(StartError::Storage(e)) => (
                         format!("[warn] Failed to enqueue run: {e}"),
                         "automation: error".to_string(),

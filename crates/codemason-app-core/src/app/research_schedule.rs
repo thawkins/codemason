@@ -3,7 +3,7 @@
 //! A research schedule is an ordinary cron event (the `cron_events` table, the
 //! scheduler in [`crate::app::cron`], the Cron dialog), so the schedule
 //! grammar, pausing, Run now and logging all come from the cron system. What
-//! marks it as research is the reserved agent name [`RESEARCH_CRON_AGENT`]:
+//! marks it as research is the reserved agent name [`RESEARCH_AGENT`]:
 //! the event's prompt is the command it runs, `/research update <name>`,
 //! optionally followed by [`NOTIFY_ALWAYS_FLAG`]. Using the existing columns
 //! means no database migration.
@@ -35,6 +35,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use codemason_agent::scheduled::handler::RESEARCH_AGENT;
 use codemason_research::deck::{DeckElement, ItemStatus, diff_reports};
 use codemason_research::recipe::ResearchKind;
 use codemason_research::recipe::compare::{
@@ -47,9 +48,6 @@ use codemason_research::{
 use serde::{Deserialize, Serialize};
 
 use super::research_menu::{read_frontmatter_block, report_path};
-
-/// The agent name that marks a cron event as a research schedule.
-pub const RESEARCH_CRON_AGENT: &str = "research";
 
 /// Prompt suffix asking for an alert even when no finding changed.
 pub const NOTIFY_ALWAYS_FLAG: &str = "--notify-always";
@@ -273,20 +271,38 @@ pub struct ResearchAlert {
     /// `changed`. A notice from an older version has none.
     #[serde(default)]
     pub summary: Option<String>,
+    /// The folder of the project the item belongs to. An alert of the
+    /// scheduler of this app, which works in the open folder, has none.
+    #[serde(default)]
+    pub directory: Option<PathBuf>,
 }
 
 impl ResearchAlert {
-    /// The line the snackbar and the log show.
+    /// The line the snackbar and the log show while the project in `open` is
+    /// open. It names the folder of an item of another project.
     #[must_use]
-    pub fn message(&self) -> String {
-        if let Some(summary) = &self.summary {
-            return format!("Scheduled update of {}: {summary}", self.name);
+    pub fn message(&self, open: &Path) -> String {
+        let found = match (&self.summary, self.changed) {
+            (Some(summary), _) => summary.clone(),
+            (None, 0) => "no findings changed".to_string(),
+            (None, 1) => "1 item changed".to_string(),
+            (None, n) => format!("{n} items changed"),
+        };
+        let line = format!("Scheduled update of {}: {found}", self.name);
+        match &self.directory {
+            Some(folder) if !self.is_of(open) => format!("{line} (in {})", folder.display()),
+            Some(_) | None => line,
         }
-        match self.changed {
-            0 => format!("Scheduled update of {}: no findings changed", self.name),
-            1 => format!("Scheduled update of {}: 1 item changed", self.name),
-            n => format!("Scheduled update of {}: {n} items changed", self.name),
-        }
+    }
+
+    /// Whether the item is one of the project in `open`, so that its changes
+    /// can be opened there.
+    #[must_use]
+    pub fn is_of(&self, open: &Path) -> bool {
+        let spelled = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+        self.directory
+            .as_deref()
+            .is_none_or(|folder| folder == open || spelled(folder) == spelled(open))
     }
 
     /// Encode the alert as an `AgentNotice` message.
@@ -490,6 +506,7 @@ impl BeforeRun {
             changed: changes.changed,
             changes_path: Some(path),
             summary,
+            directory: None,
         }))
     }
 
@@ -521,6 +538,7 @@ impl BeforeRun {
             changed,
             changes_path: Some(path),
             summary,
+            directory: None,
         }))
     }
 }
@@ -674,7 +692,7 @@ impl crate::app::App {
     /// Schedule `name` to be re-run, as `/research schedule` does.
     ///
     /// The schedule is a cron event named [`research_cron_id`] owned by
-    /// [`RESEARCH_CRON_AGENT`]; an existing schedule of the item is replaced.
+    /// [`RESEARCH_AGENT`]; an existing schedule of the item is replaced.
     ///
     /// # Arguments
     /// * `name` - the research item name.
@@ -708,7 +726,7 @@ impl crate::app::App {
         }
         let line = self.cron_add(
             &id,
-            RESEARCH_CRON_AGENT,
+            RESEARCH_AGENT,
             &schedule,
             &research_cron_prompt(name, notify_always),
             true,
@@ -757,7 +775,7 @@ impl crate::app::App {
             .list_cron_events()
             .unwrap_or_default()
             .into_iter()
-            .filter(|row| row.agent_type == RESEARCH_CRON_AGENT)
+            .filter(|row| row.agent_type == RESEARCH_AGENT)
             .filter_map(|row| {
                 let (name, _) = parse_research_cron_prompt(&row.prompt)?;
                 Some((name, crate::cron_panel::due_summary(&row, now, zone)))

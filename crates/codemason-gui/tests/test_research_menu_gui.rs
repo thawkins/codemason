@@ -1730,6 +1730,7 @@ fn test_research_alert_snackbar_opens_the_changes() {
         changed: 2,
         changes_path: Some(changes),
         summary: None,
+        directory: None,
     });
     harness.run();
     harness.get_by_label("Scheduled update of topic-a: 2 items changed");
@@ -1741,6 +1742,30 @@ fn test_research_alert_snackbar_opens_the_changes() {
         "the action dismisses the alert"
     );
     assert!(app.status.contains("topic-a"), "{}", app.status);
+}
+
+/// The alert of another project names it and cannot open anything here.
+#[test]
+fn test_research_alert_of_another_project_only_dismisses() {
+    use codemason_app_core::app::research_schedule::ResearchAlert;
+    use codemason_gui::dialogs::research_alert::{DISMISS, VIEW_CHANGES};
+    let scratch = Scratch::new("alert-elsewhere");
+    let other = scratch.dir.dir().join("other");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.state_mut().app_mut().research_alert = Some(ResearchAlert {
+        name: "topic-a".to_string(),
+        changed: 2,
+        changes_path: Some(other.join("research/topic-a/CHANGES-2026-12-14.md")),
+        summary: None,
+        directory: Some(other.clone()),
+    });
+    harness.run();
+    let line = "Scheduled update of topic-a: 2 items changed";
+    harness.get_by_label(&format!("{line} (in {})", other.display()));
+    assert!(harness.query_by_label(VIEW_CHANGES).is_none());
+    harness.get_by_label(DISMISS).click();
+    harness.run();
+    assert!(harness.state().app().research_alert.is_none());
 }
 
 /// Write two captured web sources for item `name`.

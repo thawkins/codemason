@@ -536,6 +536,9 @@ mod test_scheduled_backend;
 #[path = "test_scheduled_engine.rs"]
 mod test_scheduled_engine;
 
+#[path = "test_scheduled_handler.rs"]
+mod test_scheduled_handler;
+
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;
 

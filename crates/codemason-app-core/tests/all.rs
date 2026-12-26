@@ -549,6 +549,8 @@ mod test_research_documents;
 mod test_research_extract_app;
 #[path = "test_research_index.rs"]
 mod test_research_index;
+#[path = "test_research_job.rs"]
+mod test_research_job;
 #[path = "test_research_menu.rs"]
 mod test_research_menu;
 #[path = "test_research_plan_app.rs"]

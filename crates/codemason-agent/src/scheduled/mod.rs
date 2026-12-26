@@ -21,6 +21,9 @@
 //! time and its switch, so none of this applies to it: every engine sees the
 //! same job, and any of them may start it.
 //!
+//! A job of the app can also be work that is no agent turn, which a
+//! [`JobHandler`] of its process runs (see [`handler`]).
+//!
 //! A run is recorded in the database before its agent starts and is owned by
 //! the engine that recorded it. While the agent works the engine reports that
 //! it is alive; an engine that stopped doing so loses the run to the next one
@@ -32,6 +35,7 @@
 pub mod app_job;
 mod app_run;
 pub mod backend;
+pub mod handler;
 pub mod job;
 pub mod notify;
 mod run;
@@ -43,15 +47,17 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use codemason_config::{AutomationConfig, AutomationDefinition};
+use codemason_config::{AutomationConfig, AutomationDefinition, ExecutionBackendKind};
 use codemason_storage::{AppJobClaim, ClaimOutcome, RunOwner, Storage, TimerClaim};
 use codemason_types::cron::{ParsedSchedule, parse_schedule};
+use codemason_types::sanitize::redact_secrets;
 use codemason_types::{AppJob, JobSource, RunTrigger, ScheduledRun};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::session::processor::SessionProcessor;
 use app_run::ProjectBackend;
+use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 
 pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
 pub use job::{ConfigSource, Job, JobKind, service_config};
@@ -106,6 +112,9 @@ pub enum StartError {
     /// same folder, of a job of the app in any.
     #[error("`{0}` is already running")]
     AlreadyRunning(String),
+    /// What the job needs is not to be had now, for this reason.
+    #[error("{0}")]
+    Refused(String),
     /// The run could not be recorded.
     #[error(transparent)]
     Storage(#[from] anyhow::Error),
@@ -194,7 +203,12 @@ pub struct JobEngine {
     paused: Mutex<HashMap<TimerKey, PausedDue>>,
     /// The warnings already logged, so that a tick does not repeat them.
     warned: Mutex<HashSet<String>>,
+    /// The handlers, by the agent name of the jobs they run.
+    handlers: Mutex<HashMap<String, Arc<dyn JobHandler>>>,
 }
+
+/// What [`JobHandler::prepare`] gave for a run: its work, or why it cannot run.
+type Prepared = Result<HandlerRun, String>;
 
 /// A recorded run and what it needs to go on.
 struct StartedRun {
@@ -224,6 +238,16 @@ impl StartedRun {
             run: new_run(&job, trigger, def.backend_label().to_string()),
             job,
         }
+    }
+
+    /// Prepares a run of a job of the app that a handler does. Such a run has
+    /// no session and works on this computer.
+    fn of_handled_job(config: AutomationConfig, job: &AppJob, trigger: RunTrigger) -> Self {
+        let backend = ProjectBackend {
+            setting: None,
+            label: ExecutionBackendKind::Local.as_str().to_string(),
+        };
+        Self::of_app_job(config, job, backend, trigger)
     }
 
     /// Prepares a run of a job of the app, whose project has `backend`. The run
@@ -274,7 +298,15 @@ impl JobEngine {
             schedules: Mutex::default(),
             paused: Mutex::default(),
             warned: Mutex::default(),
+            handlers: Mutex::default(),
         })
+    }
+
+    /// Lets `handler` run the jobs of the app that have its agent name. Call it
+    /// before [`Self::start`].
+    pub fn register(&self, handler: Arc<dyn JobHandler>) {
+        let agent = handler.agent().to_string();
+        self.handlers.lock().insert(agent, handler);
     }
 
     /// Starts the loop that runs due jobs: it ticks at once and then every
@@ -390,7 +422,7 @@ impl JobEngine {
         folder: &Path,
     ) -> Result<ScheduledRun, StartError> {
         let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
-        Ok(self.run_in_background(started))
+        Ok(self.run_in_background(started, None))
     }
 
     /// Starts job `id` for a webhook request, whose body `payload` is put into
@@ -409,7 +441,7 @@ impl JobEngine {
         let started = self
             .start_run(id, folder, RunTrigger::Webhook, payload)
             .await?;
-        Ok(self.run_in_background(started))
+        Ok(self.run_in_background(started, None))
     }
 
     /// Starts job `id` by hand, as [`Self::run_manual`], and waits for its end.
@@ -430,7 +462,7 @@ impl JobEngine {
         // A task of its own: a caller that stops waiting must not take the
         // watch, and with it the backend setting, away from a busy agent.
         let patience = Some(self.timing.stale);
-        let finished = tokio::spawn(run::execute(Arc::clone(self), started, patience))
+        let finished = tokio::spawn(run::execute(Arc::clone(self), started, None, patience))
             .await
             .context("the run was dropped")??;
         Ok(finished)
@@ -449,9 +481,26 @@ impl JobEngine {
             .storage_op(move |s| s.app_job(&job_id))
             .await?
             .ok_or_else(|| StartError::UnknownJob(id.to_string()))?;
-        let backend = app_run::project_backend(&self.processor, &job).await?;
-        let started = StartedRun::of_app_job(self.config(), &job, backend, RunTrigger::Manual);
-        Ok(self.run_in_background(self.record_start(started).await?))
+        let handler = self.handler_for(&job.agent);
+        if handler.is_none() && job.agent == RESEARCH_AGENT {
+            return Err(StartError::Refused(format!(
+                "`{id}` is a research update, which this process cannot run"
+            )));
+        }
+        let Some(handler) = handler else {
+            let backend = app_run::project_backend(&self.processor, &job).await?;
+            let started = StartedRun::of_app_job(self.config(), &job, backend, RunTrigger::Manual);
+            let started = self.record_start(started).await?;
+            return Ok(self.run_in_background(started, None));
+        };
+        let started = StartedRun::of_handled_job(self.config(), &job, RunTrigger::Manual);
+        // Before the record, so that a refusal leaves none. A refused record
+        // drops the work, which releases what it holds.
+        let work = handler
+            .prepare(&started.job)
+            .map_err(|reason| StartError::Refused(redact_secrets(&reason)))?;
+        let started = self.record_start(started).await?;
+        Ok(self.run_in_background(started, Some(Ok(work))))
     }
 
     /// The `limit` newest runs of the config job `id`, newest first.
@@ -632,14 +681,27 @@ impl JobEngine {
             }
             return Ok(());
         }
-        let backend = app_run::project_backend(&self.processor, job).await?;
+        let handler = self.handler_for(&job.agent);
+        // Left to an engine that can run it.
+        if handler.is_none() && job.agent == RESEARCH_AGENT {
+            return Ok(());
+        }
+        let trigger = RunTrigger::Schedule;
+        let mut started = match handler {
+            Some(_) => StartedRun::of_handled_job(config.clone(), job, trigger),
+            None => {
+                let backend = app_run::project_backend(&self.processor, job).await?;
+                StartedRun::of_app_job(config.clone(), job, backend, trigger)
+            }
+        };
         if stopped() {
             return Ok(());
         }
-        let mut started =
-            StartedRun::of_app_job(config.clone(), job, backend, RunTrigger::Schedule);
         // As in `tick_job`: the claim recognises a skipped run by it.
         started.run.started_at = now;
+        // Before the claim, so that the work is there once the run is. A
+        // failure ends the run that the claim records.
+        let prepared = handler.map(|handler| handler.prepare(&started.job));
         let run = started.run.clone();
         let claimed = self
             .record(move |s, owner| {
@@ -653,7 +715,7 @@ impl JobEngine {
             .await?;
         match claimed {
             ClaimOutcome::Started => {
-                self.run_in_background(started);
+                self.run_in_background(started, prepared);
             }
             ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
         }
@@ -745,7 +807,7 @@ impl JobEngine {
             .await?;
         match claimed {
             ClaimOutcome::Started => {
-                self.run_in_background(started);
+                self.run_in_background(started, None);
             }
             // The skipped run is in the history; the other engine has the job.
             ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
@@ -788,11 +850,21 @@ impl JobEngine {
         }
     }
 
+    /// The handler of the jobs of the app with agent name `agent`.
+    fn handler_for(&self, agent: &str) -> Option<Arc<dyn JobHandler>> {
+        self.handlers.lock().get(agent).cloned()
+    }
+
     /// Lets a recorded run go on in a task of its own and returns its record.
-    fn run_in_background(self: &Arc<Self>, started: StartedRun) -> ScheduledRun {
+    /// `handled` is the work of a run that a handler does.
+    fn run_in_background(
+        self: &Arc<Self>,
+        started: StartedRun,
+        handled: Option<Prepared>,
+    ) -> ScheduledRun {
         let run = started.run.clone();
         // Without a limit it goes on until the outcome is stored.
-        tokio::spawn(run::execute(Arc::clone(self), started, None));
+        tokio::spawn(run::execute(Arc::clone(self), started, handled, None));
         run
     }
 }
