@@ -412,8 +412,12 @@ async fn the_menu_offers_what_the_project_has() {
     for id in &ids {
         app.open_session_window(id).expect("window");
     }
-    for dir in &dirs {
-        std::fs::remove_dir_all(dir).expect("delete the project");
+    // All that a menu could read again. Not the whole folder: the app has the
+    // code index in it open, and Windows deletes no open file.
+    for (dir, name) in dirs.iter().zip(["one", "two"]) {
+        std::fs::remove_dir_all(dir.join(".codemason/commands")).expect("commands");
+        std::fs::remove_dir_all(dir.join(".git")).expect(".git");
+        std::fs::remove_file(dir.join(format!("file-{name}.txt"))).expect("file");
     }
 
     // Twice, so that each comes back from being put aside.
