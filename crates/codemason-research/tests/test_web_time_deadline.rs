@@ -145,7 +145,9 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
                 hit("https://slow.example"),
             ],
         }),
-        Arc::new(MixedFetch { fast: fast_urls }),
+        Arc::new(StallingFetch {
+            fast: MixedFetch { fast: fast_urls },
+        }),
     );
 
     let tmp = crate::test_temp_dir().unwrap();
@@ -165,7 +167,7 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
         .run(
             "web-deadline-partial",
             "Partial",
-            &web_only_cfg(Some(1), "Rust async runtime"),
+            &web_only_cfg(Some(FAST_PAGE_DEADLINE.as_secs()), "Rust async runtime"),
             observer.clone(),
         )
         .await
