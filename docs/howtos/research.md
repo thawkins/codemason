@@ -693,7 +693,8 @@ does. `<when>` is `daily`, `weekly`, `monthly` or any cron schedule such as
 `every 2d`. The schedule is a scheduled job named `research-<name>`, so the Cron
 dialog and `/cron` list, pause and run it like any other. It belongs to the open
 project. When two projects have an item of the same name, only one of them can
-schedule it; the other is told which folder has it.
+schedule it; the other is told which folder has it. **Delete project** in the
+project menu deletes the schedule with the project; the reports stay.
 
 After each run the new report is compared with the previous one. When
 findings changed, the summary is written to

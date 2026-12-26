@@ -793,7 +793,7 @@ fn project_labels(groups: &[ProjectSessions]) -> HashMap<String, String> {
 }
 
 /// Display title for a session: its stored title, or `untitled <id tail>`.
-fn display_title(id: &str, title: &str) -> String {
+pub(crate) fn display_title(id: &str, title: &str) -> String {
     if title.is_empty() {
         let tail: String = id
             .chars()

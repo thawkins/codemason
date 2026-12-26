@@ -38,6 +38,10 @@ paused repeating job skips the times that pass, and `/cron enable` does not star
 it at once. A one-shot that has run, or whose time passed while it was paused,
 cannot be enabled: add it again with a new time.
 
+**Delete project** in the project menu of the sidebar deletes the jobs of the
+project too, paused ones included, and lists them before it does. It is refused
+while one of them is running. Their runs stay in `/cron log`.
+
 `cdmn session export-archive` includes the jobs of a session.
 `cdmn session import` leaves them out.
 

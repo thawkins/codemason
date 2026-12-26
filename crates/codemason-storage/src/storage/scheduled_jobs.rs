@@ -9,10 +9,11 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use codemason_types::{AppJob, ScheduledRun};
-use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use codemason_types::{AppJob, JobSource, ScheduledRun};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::Storage;
+use super::project_store::known_project_id_on;
 use super::scheduled::{ClaimOutcome, RunOwner, record_claimed_run, required_time, time_column};
 
 /// Column list for [`job_from_row`].
@@ -112,6 +113,82 @@ impl Storage {
             .query_map(params![session_id], job_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(jobs)
+    }
+
+    /// The jobs of project `project_id`, paused ones and research updates
+    /// included, the next due first.
+    ///
+    /// A job belongs to the project of its session. One without a stored
+    /// session belongs to the project its folder is in, which is where its next
+    /// run would open one. This neither records a project nor takes one out of
+    /// the archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a query fails or a stored time cannot be read.
+    pub fn list_app_jobs_of_project(&self, project_id: &str) -> Result<Vec<AppJob>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {JOB_COLUMNS}, (SELECT project_id FROM sessions \
+                 WHERE sessions.id = scheduled_jobs.session_id AND project_id != '') AS owner \
+             FROM scheduled_jobs ORDER BY next_due, id"
+        ))?;
+        let jobs = stmt
+            .query_map([], |row| Ok((job_from_row(row)?, row.get("owner")?)))?
+            .collect::<rusqlite::Result<Vec<(AppJob, Option<String>)>>>()?;
+        let mut of_project = Vec::new();
+        for (job, owner) in jobs {
+            let owner = match owner {
+                Some(id) => Some(id),
+                None => known_project_id_on(&conn, &job.directory)?,
+            };
+            if owner.as_deref() == Some(project_id) {
+                of_project.push(job);
+            }
+        }
+        Ok(of_project)
+    }
+
+    /// The first job of `ids` that is running now, in this process or another,
+    /// as seen by `owner`. A suspended run does not count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn running_app_job(&self, ids: &[String], owner: RunOwner<'_>) -> Result<Option<String>> {
+        let conn = lock_conn_read!(self)?;
+        running_job_on(&conn, &serde_json::to_string(ids)?, owner)
+    }
+
+    /// Deletes the jobs `ids`, keeping their runs, unless one of them is
+    /// running (see [`Self::running_app_job`]).
+    ///
+    /// One transaction, so no engine can start one of them in between.
+    ///
+    /// # Returns
+    ///
+    /// The job that is running, and then nothing was deleted; else `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails; nothing is deleted then.
+    pub fn delete_idle_app_jobs(
+        &self,
+        ids: &[String],
+        owner: RunOwner<'_>,
+    ) -> Result<Option<String>> {
+        let ids = serde_json::to_string(ids)?;
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let running = running_job_on(&tx, &ids, owner)?;
+        if running.is_none() {
+            tx.execute(
+                "DELETE FROM scheduled_jobs WHERE id IN (SELECT value FROM json_each(?1))",
+                params![ids],
+            )?;
+            tx.commit()?;
+        }
+        Ok(running)
     }
 
     /// Deletes the job `id`, keeping its runs. Returns `false` if there is no
@@ -287,6 +364,26 @@ impl Storage {
             .collect::<std::result::Result<_, _>>()?;
         Ok(ids)
     }
+}
+
+/// The first job of the JSON array `ids` with a run that has not ended, is not
+/// suspended and belongs to `owner` or has a recent heartbeat.
+fn running_job_on(conn: &Connection, ids: &str, owner: RunOwner<'_>) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT job_id FROM scheduled_runs \
+             WHERE source = ?1 AND job_id IN (SELECT value FROM json_each(?2)) \
+             AND ended_at IS NULL AND suspended = 0 AND (owner = ?3 OR heartbeat_ms >= ?4) \
+             ORDER BY started_at LIMIT 1",
+            params![
+                JobSource::App.as_str(),
+                ids,
+                owner.token,
+                owner.stale_before_ms
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Maps a row selected as [`JOB_COLUMNS`].

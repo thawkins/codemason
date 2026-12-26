@@ -109,6 +109,24 @@ fn worktree_project_id_on(conn: &Connection, root: &str) -> Result<Option<String
     }
 }
 
+/// The project that work in `directory` belongs to: the one that owns the
+/// session worktree it is in, else the one rooted at its work tree root,
+/// archived ones included. Unlike [`project_id_for_directory_on`] it changes
+/// nothing, and is `None` when that project is not on record.
+pub(super) fn known_project_id_on(conn: &Connection, directory: &str) -> Result<Option<String>> {
+    let root = crate::project::project_root(directory);
+    if let Some(id) = worktree_project_id_on(conn, &root)? {
+        return Ok(Some(id));
+    }
+    Ok(conn
+        .query_row(
+            "SELECT id FROM projects WHERE worktree = ?1",
+            params![root],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 impl Storage {
     /// Returns the project rooted at `worktree`, creating it if needed.
     ///
@@ -374,15 +392,10 @@ impl Storage {
     /// Returns an error if a query fails.
     pub fn new_session_backend(&self, directory: &str) -> Result<Option<String>> {
         let conn = lock_conn_read!(self)?;
-        let root = crate::project::project_root(directory);
-        let (column, key) = match worktree_project_id_on(&conn, &root)? {
-            Some(id) => ("id", id),
-            None => ("worktree", root),
-        };
         let backend = conn
             .query_row(
-                &format!("SELECT execution_backend FROM projects WHERE {column} = ?1"),
-                params![key],
+                "SELECT execution_backend FROM projects WHERE id = ?1",
+                params![known_project_id_on(&conn, directory)?],
                 |r| r.get::<_, Option<String>>(0),
             )
             .optional()?

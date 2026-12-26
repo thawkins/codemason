@@ -2795,7 +2795,8 @@ wins over the one stored here.
 
 Codemason supports scheduling agent runs with a cron-like system. Use the
 `/cron` slash command to add, remove, list, and view scheduled jobs. A job
-belongs to the project you add it in.
+belongs to the project you add it in, and **Delete project** in the project menu
+deletes it with the project.
 
 ### Schedule Forms
 

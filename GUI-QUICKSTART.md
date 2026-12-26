@@ -1460,9 +1460,13 @@ Collapse all/Expand all (`C`/`E`), Archive all (`A`) and Delete
 project (`D`). Greyed items cannot run right now.
 
 Delete project asks first, and asks a second time when the project has active
-sessions, because they are deleted with it. Cancel at either question keeps
-everything. The project's folder stays on disk. Stop running sessions first; the
-only project in the list cannot be deleted.
+sessions, because they are deleted with it. The dialog lists by name everything
+that is deleted: the sessions, archived ones too, and the project's scheduled
+runs, paused ones too. If something is added while it is open, it shows the new
+list and asks again. Cancel at either question keeps everything. The project's
+folder, the worktrees of its sessions and the history in `/cron log` stay. Stop
+running sessions and scheduled runs first; the only project in the list cannot
+be deleted.
 
 New session (`N`) and New session on branch (`B`) open the **New session**
 dialog: one field, already holding a fresh random name such as

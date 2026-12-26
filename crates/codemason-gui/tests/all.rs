@@ -27,6 +27,9 @@ pub mod frame;
 #[path = "screenshots.rs"]
 pub mod screenshots;
 #[cfg(feature = "screenshots")]
+#[path = "test_screenshots_delete_project.rs"]
+mod test_screenshots_delete_project;
+#[cfg(feature = "screenshots")]
 #[path = "test_screenshots_readme.rs"]
 mod test_screenshots_readme;
 #[cfg(feature = "screenshots")]
@@ -413,6 +416,8 @@ mod test_plugin_store_category_acceptance_gui;
 mod test_plugin_store_failure_gui;
 #[path = "test_plugins_list_panel_gui.rs"]
 mod test_plugins_list_panel_gui;
+#[path = "test_project_delete_gui.rs"]
+mod test_project_delete_gui;
 #[path = "test_project_menu_gui.rs"]
 mod test_project_menu_gui;
 #[path = "test_render_cost_scaling_gui.rs"]

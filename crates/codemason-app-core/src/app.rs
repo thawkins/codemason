@@ -59,6 +59,7 @@ pub(crate) use self::plugin::toggle_plugin_enabled;
 pub use models::model_part_from_selected_model;
 pub use plugin::marketplace_mutation_target;
 mod project_delete;
+pub use project_delete::{JobToDelete, ProjectContents, SessionToDelete};
 mod project_services;
 pub(crate) mod projects;
 pub mod prompt;

@@ -1,0 +1,171 @@
+//! The dialog of `Delete project`: the list of what is deleted, that it scrolls
+//! while the question and its answers stay, and what a click answers.
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::sync::Arc;
+
+use codemason_app_core::app::{App, JobToDelete, ProjectContents, RowAction, SessionToDelete};
+use codemason_app_core::log_channel::tui_log_channel;
+use codemason_gui::Shell;
+use codemason_gui::dialogs::confirm::{CANCEL, DELETED_LABEL, KEPT_HINT};
+use codemason_gui::keys::default_keymap;
+use craft_keymap::Platform;
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+/// The smallest window the app allows.
+const SMALLEST: egui::Vec2 = egui::vec2(640.0, 420.0);
+
+const QUESTION: &str = "Delete project?";
+
+fn session(name: &str, below: usize) -> SessionToDelete {
+    SessionToDelete {
+        id: format!("id of {name}"),
+        name: name.to_string(),
+        below: (0..below).map(|n| format!("{name}-{n}")).collect(),
+    }
+}
+
+fn job(id: &str, schedule: &str, is_paused: bool) -> JobToDelete {
+    JobToDelete {
+        id: id.to_string(),
+        schedule: schedule.to_string(),
+        is_paused,
+    }
+}
+
+/// A window of `size` that asks about a project with `contents`.
+fn asking(
+    size: egui::Vec2,
+    contents: ProjectContents,
+) -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app: App = {
+        let _enter = runtime.enter();
+        let mut app = support::make_app();
+        app.open_row_action(RowAction::DeleteProject {
+            project_id: "p".to_string(),
+            name: "parcels".to_string(),
+            contents: Arc::new(contents),
+            asks_sessions: false,
+            round: 0,
+        });
+        app
+    };
+    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (_logs_tx, logs) = tui_log_channel(16);
+    let shell = Shell::new(app)
+        .with_keymap(default_keymap(Platform::Linux))
+        .with_sources(events, logs, runtime.handle().clone());
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
+    harness.run_steps(4);
+    (runtime, harness)
+}
+
+/// The names of the items in the dialog's list, in order.
+fn items(harness: &Harness<'static, Shell>, list: &str) -> Vec<String> {
+    let list = harness.get_by_role_and_label(Role::List, list);
+    list.query_all_by_role(Role::ListItem)
+        .map(|item| item.accesskit_node().label().unwrap_or_default())
+        .collect()
+}
+
+#[test]
+fn every_group_lists_its_entries_by_name() {
+    let contents = ProjectContents {
+        active: vec![session("Fix the tides", 2), session("**bold** `x`", 0)],
+        archived: vec![session("Old plan", 1)],
+        config_runs: vec![session("untitled 1234abcd", 0)],
+        other: vec![session("helper", 0)],
+        jobs: vec![
+            job("nightly", "every 1d", false),
+            job("weekly", "every 7d", true),
+        ],
+    };
+    let (_runtime, harness) = asking(egui::vec2(1000.0, 800.0), contents);
+
+    for (group, entries) in [
+        (
+            "Active sessions (2)",
+            &["Fix the tides  2 sub-sessions", "**bold** `x`"][..],
+        ),
+        ("Archived sessions (1)", &["Old plan  1 sub-session"]),
+        ("Sessions of config jobs (1)", &["untitled 1234abcd"]),
+        ("Other sessions (1)", &["helper"]),
+        (
+            "Scheduled runs (2)",
+            &["nightly  every 1d", "weekly  paused, every 7d"],
+        ),
+    ] {
+        assert_eq!(items(&harness, group), entries, "{group}");
+    }
+    assert_eq!(items(&harness, DELETED_LABEL).len(), 7);
+    harness.get_by_label(KEPT_HINT);
+}
+
+#[test]
+fn a_group_without_entries_is_left_out() {
+    let contents = ProjectContents {
+        jobs: vec![job("nightly", "every 1d", false)],
+        ..ProjectContents::default()
+    };
+    let (_runtime, harness) = asking(egui::vec2(1000.0, 800.0), contents);
+
+    assert_eq!(items(&harness, DELETED_LABEL), ["nightly  every 1d"]);
+    let list = harness.get_by_role_and_label(Role::List, DELETED_LABEL);
+    assert_eq!(list.query_all_by_role(Role::List).count(), 1);
+
+    let (_runtime, harness) = asking(egui::vec2(1000.0, 800.0), ProjectContents::default());
+    assert!(harness.query_by_label(DELETED_LABEL).is_none());
+    harness.get_by_role_and_label(Role::Dialog, QUESTION);
+}
+
+#[test]
+fn a_long_list_scrolls_between_the_question_and_its_answers() {
+    let long = "a name that is much too long for the width of this dialog ".repeat(4);
+    let mut active: Vec<_> = (0..60).map(|n| session(&format!("work {n}"), 0)).collect();
+    active.push(session(long.trim(), 3));
+    let contents = ProjectContents {
+        active,
+        jobs: vec![job("nightly", "every 1d", false)],
+        ..ProjectContents::default()
+    };
+    let (_runtime, mut harness) = asking(SMALLEST, contents);
+    assert_eq!(items(&harness, DELETED_LABEL).len(), 62, "all are listed");
+
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+    let fixed = |harness: &Harness<'static, Shell>| {
+        let dialog = harness.get_by_role_and_label(Role::Dialog, QUESTION);
+        assert!(window.contains_rect(dialog.rect()), "{:?}", dialog.rect());
+        let text = dialog.get_by_label_contains("parcels is removed").rect();
+        let [delete, cancel] = ["Delete", CANCEL].map(|label| {
+            let button = dialog.get_by_role_and_label(Role::Button, label);
+            button.rect()
+        });
+        for rect in [text, delete, cancel] {
+            assert!(dialog.rect().contains_rect(rect), "{rect:?}");
+        }
+        (text, delete, cancel)
+    };
+    let before = fixed(&harness);
+    let row = |harness: &Harness<'static, Shell>, label: &str| {
+        harness.get_by_role_and_label(Role::ListItem, label).rect()
+    };
+    let room = before.0.bottom()..before.1.top();
+    assert!(room.contains(&row(&harness, "work 0").center().y));
+    assert!(!room.contains(&row(&harness, "nightly  every 1d").center().y));
+
+    let last = harness.get_by_role_and_label(Role::ListItem, "nightly  every 1d");
+    last.scroll_to_me();
+    harness.run_steps(30);
+
+    assert!(room.contains(&row(&harness, "nightly  every 1d").center().y));
+    assert!(!room.contains(&row(&harness, "work 0").center().y));
+    assert_eq!(fixed(&harness), before, "only the list moves");
+}

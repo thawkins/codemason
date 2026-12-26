@@ -25,8 +25,8 @@ use codemason_app_core::app::{
     App, BackendPanelRow, BackendPanelState, ConfigSavePickerState, DeleteWorktree,
     HistoryPickerState, McpDiscoverState, MemoryViewState, ModelPickerEntry, OutputViewLineCache,
     OutputViewState, OutputViewTarget, PendingForceCleanup, PendingMemoryDelete, PendingRowAction,
-    PluginStoreBrowser, PluginsListState, ProviderSetupStep, ProviderSource, ROW_ACTION_CONFIRM_NO,
-    RollbackOfferState, RowAction,
+    PluginStoreBrowser, PluginsListState, ProjectContents, ProviderSetupStep, ProviderSource,
+    ROW_ACTION_CONFIRM_NO, RollbackOfferState, RowAction, SessionToDelete,
 };
 use codemason_app_core::geometry::Area;
 use codemason_app_core::input_field::InputField;
@@ -810,9 +810,16 @@ fn open_project_delete(app: &mut App) -> String {
     app.open_row_action(RowAction::DeleteProject {
         project_id: project.id.clone(),
         name: "gone".to_string(),
-        active: 1,
-        inactive: 0,
+        contents: std::sync::Arc::new(ProjectContents {
+            active: vec![SessionToDelete {
+                id: "gone-1".to_string(),
+                name: "gone-1".to_string(),
+                below: Vec::new(),
+            }],
+            ..ProjectContents::default()
+        }),
         asks_sessions: false,
+        round: 0,
     });
     project.id
 }

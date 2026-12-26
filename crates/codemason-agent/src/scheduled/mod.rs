@@ -329,6 +329,13 @@ impl JobEngine {
         self.tick_until(now, || false).await;
     }
 
+    /// This engine as the owner of its runs at this moment, for a caller that
+    /// asks the storage which runs are alive.
+    #[must_use]
+    pub fn run_owner(&self) -> RunOwner<'_> {
+        run_owner(&self.token, self.timing.stale)
+    }
+
     /// Every configured job, with the timer and live state of this process's
     /// folder.
     ///

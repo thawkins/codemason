@@ -40,15 +40,16 @@
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
-use codemason_app_core::app::{App, RowAction};
+use codemason_app_core::app::{App, ProjectContents, RowAction};
 use codemason_app_core::input_event::{Key, KeyInput};
 
 use super::{
-    action_row, answer_guard, is_multiple_click, material_actions, material_hint, material_modal,
-    material_modal_closable, plain, question_actions,
+    Headline, action_row, answer_guard, is_multiple_click, material_actions, material_hint,
+    material_modal, material_modal_closable, material_modal_framed, plain, question_actions,
 };
 use crate::material::button::ButtonKind;
 use crate::material::dialog::dialog_body;
+use crate::material::list::{DENSE_HEIGHT, dense_detail_item, dense_group_heading};
 use crate::metrics::space;
 use crate::palette::Palette;
 
@@ -794,6 +795,71 @@ pub fn show_memory_delete(ctx: &egui::Context, app: &mut App) -> bool {
 /// deleted session's checkout and the branch it has checked out.
 pub const DELETE_WORKTREE: &str = "Delete its worktree and branch too";
 
+/// The accessible name of the list of what a project delete removes.
+pub const DELETED_LABEL: &str = "What is deleted";
+
+/// The line under that list: what stays.
+pub const KEPT_HINT: &str = "Kept: the project's folder, the worktrees of its sessions and the \
+                             run history in /cron log";
+
+/// Space beside the rows of the list, in points.
+const LIST_INDENT: f32 = space::SM;
+
+/// Draw the list of everything that goes with a project, in groups named with
+/// their number. A group without entries is left out. It scrolls in the room
+/// that is left.
+fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContents) {
+    let sessions = [
+        ("Active sessions", &contents.active),
+        ("Archived sessions", &contents.archived),
+        ("Sessions of config jobs", &contents.config_runs),
+        ("Other sessions", &contents.other),
+    ]
+    .map(|(heading, sessions)| {
+        let rows = sessions.iter().map(|session| {
+            let detail = match session.below.len() {
+                0 => String::new(),
+                1 => "1 sub-session".to_string(),
+                n => format!("{n} sub-sessions"),
+            };
+            (session.name.as_str(), detail)
+        });
+        (heading, rows.collect::<Vec<_>>())
+    });
+    let jobs = contents.jobs.iter().map(|job| {
+        // First, so that a long schedule never cuts it off.
+        let state = if job.is_paused { "paused, " } else { "" };
+        (job.id.as_str(), format!("{state}{}", job.schedule))
+    });
+    let groups = sessions
+        .into_iter()
+        .chain([("Scheduled runs", jobs.collect())]);
+    let list = ui.scope(|ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("row_action_deleted")
+            .auto_shrink([false, true])
+            .min_scrolled_height(2.0 * DENSE_HEIGHT)
+            .max_height(ui.available_height())
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (heading, rows) in groups.filter(|(_, rows)| !rows.is_empty()) {
+                    let heading = format!("{heading} ({})", rows.len());
+                    let group = ui.scope(|ui| {
+                        dense_group_heading(ui, palette, LIST_INDENT, &heading);
+                        for (name, detail) in &rows {
+                            dense_detail_item(ui, palette, 2.0 * LIST_INDENT, name, detail);
+                        }
+                    });
+                    group.response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::List, true, &heading)
+                    });
+                }
+            });
+    });
+    list.response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::List, true, DELETED_LABEL));
+}
+
 /// Draw the destructive row-action confirmation (`App::row_action_confirm`)
 /// the Agents, Teams and Sessions panels arm: its title names the action,
 /// its body the target. No is selected when it opens; the action runs only
@@ -805,9 +871,10 @@ pub const DELETE_WORKTREE: &str = "Delete its worktree and branch too";
 /// the checkout and branch go too. The choice is a checkbox rather than a third
 /// button, so the two-option cursor and what Enter means do not change.
 ///
-/// A project delete can ask a second question in the same place, so a click
+/// A project delete can ask another question in the same place, so a click
 /// counts only when all of it was made with that question on the screen
-/// (`answer_guard`).
+/// (`answer_guard`). It also lists all that goes with the project; the list
+/// scrolls, and the question and its answers stay where they are.
 ///
 /// # Arguments
 ///
@@ -837,16 +904,44 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
     let worktree = app.row_action_worktree().cloned();
     let worktree_ticked = app.row_action_confirm_worktree();
     let question = match &action {
-        RowAction::DeleteProject {
-            active,
-            asks_sessions: true,
-            ..
-        } => 1 + *active as u64,
+        RowAction::DeleteProject { round, .. } => *round,
         _ => 0,
     };
     let slot = egui::Id::unique("codemason_row_action_question");
     let takes_clicks = answer_guard::draw(ctx, slot, question).takes_clicks;
     let palette = crate::palette::palette_for(app, ctx);
+    let answers = |ui: &mut egui::Ui| {
+        ui.add_space(space::LG);
+        two_option_actions(ui, &palette, (confirm, CANCEL), yes, takes_clicks);
+        ui.add_space(space::LG);
+        material_hint(
+            ui,
+            &palette,
+            codemason_app_core::app::ROW_ACTION_TOGGLE_HINT,
+        );
+    };
+    if let Some(contents) = action.project_contents().filter(|it| !it.is_empty()) {
+        material_modal_framed(
+            ctx,
+            &palette,
+            "codemason_row_action_dialog",
+            &title,
+            WIDTH,
+            Headline::Plain,
+            &mut (),
+            |ui, ()| {
+                dialog_body(ui, &palette, &body);
+                deletion_list(ui, &palette, contents);
+            },
+            |ui, ()| {
+                ui.add_space(space::SM);
+                material_hint(ui, &palette, KEPT_HINT);
+                answers(ui);
+                material_hint(ui, &palette, &outcome);
+            },
+        );
+        return true;
+    }
     material_modal(
         ctx,
         &palette,
@@ -874,14 +969,7 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
                     app.row_action_confirm_toggle_worktree();
                 }
             }
-            ui.add_space(space::LG);
-            two_option_actions(ui, &palette, (confirm, CANCEL), yes, takes_clicks);
-            ui.add_space(space::LG);
-            material_hint(
-                ui,
-                &palette,
-                codemason_app_core::app::ROW_ACTION_TOGGLE_HINT,
-            );
+            answers(ui);
             if worktree.is_some() {
                 material_hint(
                     ui,

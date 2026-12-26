@@ -242,8 +242,10 @@
   `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.
 - The project menu has **Delete project** instead of **Delete all sessions**. It asks
   first, and a second time when the project has active sessions, which are deleted with
-  it, as are its archived sessions. The project's folder stays on disk. It is refused
-  while one of the sessions is running, and for the only project in the list.
+  it, as are its archived sessions and its scheduled runs (`/cron`). The dialog lists
+  everything that is deleted by name. The project's folder, the worktrees of its sessions
+  and the history in `/cron log` stay. It is refused while one of the sessions or
+  scheduled runs is running, and for the only project in the list.
 - README.md is a short presentation of codemason with new screenshots of the current
   window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
   pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can

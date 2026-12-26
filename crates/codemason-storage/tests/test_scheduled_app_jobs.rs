@@ -9,7 +9,7 @@ use std::sync::Barrier;
 use chrono::{DateTime, Utc};
 use codemason_storage::{
     AppJob, AppJobClaim, ClaimOutcome, JobSource, RunOutcome, RunOwner, RunTrigger, SCHEMA_VERSION,
-    ScheduledRun, SessionKind, Storage, TimerClaim,
+    ScheduledRun, SessionCheckout, SessionKind, Storage, TimerClaim,
 };
 use codemason_types::message::Message;
 
@@ -618,4 +618,103 @@ fn a_renamed_session_stays_with_its_job() {
     let session_of = |id| storage.open_app_job_session(id).unwrap();
     assert_eq!(session_of("nightly").as_deref(), Some("run"));
     assert_eq!(session_of("digest"), None);
+}
+
+// ---------------------------------------------------------------------------
+// The jobs of a project
+// ---------------------------------------------------------------------------
+
+fn job_in(storage: &Storage, id: &str, directory: &str, session: Option<&str>) {
+    let mut job = job(id, "every 1h");
+    job.directory = directory.into();
+    job.session_id = session.map(Into::into);
+    assert!(storage.insert_app_job(&job).unwrap());
+}
+
+fn jobs_of(storage: &Storage, project: &str) -> Vec<String> {
+    let jobs = storage.list_app_jobs_of_project(project).unwrap();
+    jobs.into_iter().map(|job| job.id).collect()
+}
+
+#[test]
+fn the_jobs_of_a_project_are_those_of_its_sessions_and_folders() {
+    let storage = Storage::open_in_memory().unwrap();
+    let app = storage.ensure_project("/a/app").unwrap().id;
+    let other = storage.ensure_project("/a/app2").unwrap().id;
+    let checkout = SessionCheckout {
+        worktree: Some("/trees/feature".into()),
+        ..SessionCheckout::default()
+    };
+    storage
+        .create_session_in_project("branch", &app, "/trees/feature", &checkout)
+        .unwrap();
+    job_in(&storage, "folder", "/a/app", None);
+    job_in(&storage, "lost-session", "/a/app", Some("not-there"));
+    job_in(&storage, "prefix", "/a/app2", None);
+    job_in(&storage, "session", "/a/app2", Some("branch"));
+    job_in(&storage, "unknown", "/a", None);
+    job_in(&storage, "worktree", "/trees/feature", None);
+    storage.set_app_job_enabled("folder", false, None).unwrap();
+
+    let ids = ["folder", "lost-session", "session", "worktree"];
+    assert_eq!(jobs_of(&storage, &app), ids);
+    assert_eq!(jobs_of(&storage, &other), ["prefix"]);
+}
+
+#[test]
+fn listing_the_jobs_of_a_project_changes_no_project() {
+    let storage = Storage::open_in_memory().unwrap();
+    let gone = storage.ensure_project("/a/gone").unwrap().id;
+    storage.archive_project(&gone).unwrap();
+    job_in(&storage, "gone", "/a/gone", None);
+    job_in(&storage, "new", "/a/new", None);
+
+    assert_eq!(jobs_of(&storage, &gone), ["gone"]);
+
+    assert_eq!(storage.list_projects().unwrap(), []);
+    assert!(storage.get_project_by_worktree("/a/new").unwrap().is_none());
+}
+
+#[test]
+fn jobs_are_deleted_together_or_not_at_all() {
+    let storage = with_job("every 1h");
+    for id in ["idle", "kept"] {
+        job_in(&storage, id, "/work", None);
+    }
+    let ids = ["idle".to_string(), "tides".to_string()];
+    let delete = |seen_by| storage.delete_idle_app_jobs(&ids, seen_by).unwrap();
+    // A config job of the same name does not count.
+    let mut of_config = run("config", RunTrigger::Manual);
+    of_config.source = JobSource::Config;
+    assert!(storage.start_scheduled_run(&of_config, owner("a")).unwrap());
+    assert_eq!(storage.running_app_job(&ids, owner("b")).unwrap(), None);
+    let live = run("live", RunTrigger::Schedule);
+    assert!(storage.start_scheduled_run(&live, owner("a")).unwrap());
+
+    let running = Some("tides".to_string());
+    assert_eq!(storage.running_app_job(&ids, owner("b")).unwrap(), running);
+    assert_eq!(delete(owner("b")), running);
+    assert_eq!(storage.list_app_jobs().unwrap().len(), 3);
+
+    let later = RunOwner {
+        stale_before_ms: NOW + 1,
+        ..owner("b")
+    };
+    assert_eq!(storage.running_app_job(&ids, later).unwrap(), None);
+    // Its own runs are alive however old their heartbeat is.
+    let own = RunOwner {
+        token: "a",
+        ..later
+    };
+    assert_eq!(storage.running_app_job(&ids, own).unwrap(), running);
+    assert!(
+        storage
+            .heartbeat_scheduled_run("live", "a", NOW, true)
+            .unwrap()
+    );
+    assert_eq!(delete(owner("b")), None);
+    let left: Vec<_> = storage.list_app_jobs().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "kept");
+    assert_eq!(runs(&storage).len(), 1, "the history stays");
 }

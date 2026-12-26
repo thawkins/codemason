@@ -485,6 +485,8 @@ mod test_plugins_list_panel;
 mod test_project_base_model;
 #[path = "test_project_command.rs"]
 mod test_project_command;
+#[path = "test_project_delete.rs"]
+mod test_project_delete;
 #[path = "test_project_menu.rs"]
 mod test_project_menu;
 #[path = "test_project_services.rs"]

@@ -453,6 +453,65 @@ pub fn dense_item(
     )
 }
 
+/// Draw a compact row that is only read: the headline, cut at the detail, and
+/// the detail at the right edge, which takes at most half of the row.
+///
+/// The row reports [`Role::ListItem`] with both texts as its accessible name,
+/// and hovering shows them whole when one is cut.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the row fills its available width.
+/// * `palette` - the colours.
+/// * `indent` - space before the headline and after the detail, in points.
+/// * `headline` - the row's text.
+/// * `detail` - what is said about it; may be empty.
+///
+/// # Returns
+///
+/// The row's response; it takes no clicks.
+pub fn dense_detail_item(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    headline: &str,
+    detail: &str,
+) -> Response {
+    let size = Vec2::new(ui.available_width(), DENSE_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let name = if detail.is_empty() {
+        headline.to_owned()
+    } else {
+        format!("{headline}  {detail}")
+    };
+    response.widget_info(|| WidgetInfo::labeled(Role::ListItem, ui.is_enabled(), &name));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let content = content_colour(ui, palette, rgb(palette.m3.on_surface));
+    let variant = content_colour(ui, palette, rgb(palette.m3.on_surface_variant));
+    let row = rect.shrink2(Vec2::new(indent, 0.0));
+    let detail = elided_galley(ui, detail, row_font(), variant, row.width() / 2.0);
+    let detail_x = row.right() - detail.size().x;
+    let headline = elided_galley(
+        ui,
+        headline,
+        row_font(),
+        content,
+        detail_x - DENSE_GAP - row.left(),
+    );
+    let cut = headline.elided || detail.elided;
+    let top = |galley: &egui::Galley| row.center().y - galley.size().y / 2.0;
+    let at = egui::pos2(row.left(), top(&headline));
+    ui.painter().galley(at, headline, content);
+    let at = egui::pos2(detail_x, top(&detail));
+    ui.painter().galley(at, detail, variant);
+    if cut {
+        return response.on_hover_text(name);
+    }
+    response
+}
+
 /// Draw a compact group heading inside a [`dense_item`] list, e.g.
 /// `git - 19 tools` above the tools of that permission family.
 ///
