@@ -25,6 +25,7 @@ use std::sync::MutexGuard;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_app_core::app::App;
+use codemason_storage::SessionKind;
 
 #[path = "support/mod.rs"]
 mod support;
@@ -707,6 +708,40 @@ fn a_session_below_a_sandboxed_job_keeps_the_backend_of_the_job() {
     let text = last_text(&app);
     assert!(text.contains("`sandbox`"), "{text}");
     assert_eq!(active_ids(&app), ["sandbox"]);
+}
+
+#[tokio::test]
+async fn a_scheduled_jobs_session_keeps_the_backend_of_the_project() {
+    // Each run sets the session to the backend of the project again, so a
+    // switch would promise a sandbox that the next run removes.
+    let (_guard, _env, _temp) = enter_project(&format!("{{ {TWO_REMOTES} }}"));
+    let mut app = support::make_app();
+    let cwd = app.cwd_path.display().to_string();
+    app.storage
+        .create_session_with("job", &cwd, None, SessionKind::Scheduled)
+        .expect("create session");
+    app.switch_to_session("job").expect("focus session");
+
+    // Also with no backend of its own, where a switch would be the global one.
+    for own in [None, Some("local")] {
+        app.storage
+            .set_session_backend("job", own)
+            .expect("set backend");
+        for by_command in [false, true] {
+            if by_command {
+                app.execute_slash_command("/backend sandbox").await;
+            } else {
+                pick_in_panel(&mut app, "box");
+            }
+            let stored = app.storage.session_backend("job").expect("read");
+            assert_eq!(stored.as_deref(), own);
+            assert!(saved_config().get("execution_backend").is_none());
+            let text = last_text(&app);
+            assert!(text.contains("nothing was changed"), "{text}");
+            assert!(text.contains("`/project backend`"), "{text}");
+            assert_eq!(app.status, "backend: set by the project");
+        }
+    }
 }
 
 /// Every place that offers a backend accepts a configured cluster and says why an

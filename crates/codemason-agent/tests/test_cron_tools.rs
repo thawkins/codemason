@@ -8,6 +8,8 @@ use chrono::Utc;
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::{Tool, ToolContext, cron::*};
+use codemason_storage::RunOwner;
+use codemason_types::{JobSource, RunTrigger, ScheduledRun};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -159,6 +161,9 @@ async fn test_cron_add_invalid_schedule() {
         )
         .await;
     assert!(result.is_err(), "invalid schedule should fail");
+    let error = result.expect_err("refused").to_string();
+    let reason = error.strip_prefix("Failed to parse schedule 'nonsense': ");
+    assert!(reason.is_some_and(|reason| !reason.is_empty()), "{error}");
 }
 
 #[tokio::test]
@@ -472,6 +477,22 @@ async fn the_list_shows_no_config_job() {
     storage
         .set_scheduled_timer("config-job", "", "every 1h", due)
         .expect("timer of a config job");
+    let run = ScheduledRun::start(
+        "run-1".to_string(),
+        JobSource::Config,
+        "config-job".to_string(),
+        WD.to_string(),
+        RunTrigger::Schedule,
+        "local".to_string(),
+    );
+    let now_ms = due.timestamp_millis();
+    let owner = RunOwner {
+        token: "engine",
+        now_ms,
+        stale_before_ms: now_ms,
+    };
+    let started = storage.start_scheduled_run(&run, owner);
+    assert!(started.expect("run of a config job"));
     CronAddTool
         .execute(
             json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
@@ -485,6 +506,24 @@ async fn the_list_shows_no_config_job() {
     assert!(out.content.contains("`a`"), "{}", out.content);
     assert!(!out.content.contains("config-job"), "{}", out.content);
     assert_eq!(out.metadata.expect("metadata")["count"], json!(1));
+
+    // The other tools answer as for an id that nothing has.
+    let tools: [&dyn Tool; 3] = [&CronRemoveTool, &CronEnableTool, &CronDisableTool];
+    for tool in tools {
+        let mut answers = Vec::new();
+        for id in ["config-job", "no-such-job"] {
+            let out = tool.execute(json!({ "id": id }), &ctx).await;
+            let out = out.expect("an answer");
+            assert!(out.content.contains("not found"), "{}", out.content);
+            let metadata = out.metadata.expect("metadata").to_string();
+            answers.push((out.content.replace(id, "ID"), metadata.replace(id, "ID")));
+        }
+        assert_eq!(answers[0], answers[1], "{}", tool.name());
+    }
+    let timer = storage.scheduled_timer("config-job", "").expect("read");
+    assert!(timer.is_some_and(|timer| !timer.done));
+    let run = storage.get_scheduled_run("run-1").expect("read");
+    assert!(run.is_some_and(|run| !run.is_terminal()));
 }
 
 #[tokio::test]

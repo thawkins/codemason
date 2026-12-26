@@ -1,6 +1,6 @@
-//! Cron scheduler tools - LLM-callable equivalents of the `/cron` slash commands.
+//! Scheduled job tools - LLM-callable equivalents of the `/cron` slash commands.
 //!
-//! These tools give the model direct access to the cron scheduler so it can
+//! These tools give the model direct access to the scheduled jobs so it can
 //! create, list, remove, enable, and disable scheduled agent runs without
 //! going through the TUI slash-command surface.
 //!
@@ -143,7 +143,13 @@ impl Tool for CronAddTool {
             add_app_job(&storage, &new, Utc::now())
         })
         .await
-        .context("cron_add storage task join error")??;
+        .context("cron_add storage task join error")?
+        .map_err(|e| match e {
+            AppJobError::BadSchedule { text, reason } => {
+                anyhow::anyhow!("Failed to parse schedule '{text}': {reason}")
+            }
+            other => other.into(),
+        })?;
 
         let next_due = job.next_due.to_rfc3339();
         // FR-008: no byte-offset slicing; `truncate_bytes` steps back to a char
