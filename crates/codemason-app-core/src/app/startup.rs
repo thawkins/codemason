@@ -294,10 +294,10 @@ impl super::App {
     ///    and watched on a blocking thread, its result delivered to the App by
     ///    [`Self::poll_code_index_startup`] from housekeeping;
     /// 2. the spec manager over `<cwd>/specs`, on the App and the processor;
-    /// 3. the cron scheduler (FR-010, FR-017);
-    /// 4. the scheduled job engine (spec `openhands` FR-014), also with the
-    ///    service off, so that a config change applies at the next tick;
-    /// 5. the marketplace index prefetch ([`Self::prefetch_store_indexes`]):
+    /// 3. the scheduled job engine (spec `openhands` FR-014), which runs the
+    ///    jobs of the app and those of the config; also with the service off,
+    ///    so that a config change applies at the next tick;
+    /// 4. the marketplace index prefetch ([`Self::prefetch_store_indexes`]):
     ///    background fetches of the Codex and Claude plugin stores and, when
     ///    connectors are enabled, the connector catalogue into the in-memory
     ///    store cache, so the store browsers open without waiting.
@@ -333,11 +333,6 @@ impl super::App {
             .set(Arc::new(codemason_specs::SpecManager::new(&specs_root)));
         self.spec_manager = Some(Arc::new(codemason_specs::SpecManager::new(&specs_root)));
 
-        self.cron_scheduler = Some(super::cron::start_cron_scheduler(
-            Arc::clone(&self.storage),
-            Arc::clone(&self.session_processor),
-            cwd,
-        ));
         // MCP server notifications are drained on the housekeeping tick
         // (piegap FR-003); the app is their one consumer.
         self.mcp_notification_rx = self.session_processor.take_mcp_notification_receiver();

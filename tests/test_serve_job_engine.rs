@@ -119,7 +119,7 @@ impl Fixture {
 }
 
 /// A running server, killed when the test is done with it or panics.
-struct Server(Child);
+pub struct Server(pub Child);
 
 impl Drop for Server {
     fn drop(&mut self) {

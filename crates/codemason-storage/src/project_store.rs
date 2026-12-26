@@ -109,6 +109,24 @@ fn worktree_project_id_on(conn: &Connection, root: &str) -> Result<Option<String
     }
 }
 
+/// The project that work in `directory` belongs to: the one that owns the
+/// session worktree it is in, else the one rooted at its work tree root,
+/// archived ones included. Unlike [`project_id_for_directory_on`] it changes
+/// nothing, and is `None` when that project is not on record.
+pub(super) fn known_project_id_on(conn: &Connection, directory: &str) -> Result<Option<String>> {
+    let root = crate::project::project_root(directory);
+    if let Some(id) = worktree_project_id_on(conn, &root)? {
+        return Ok(Some(id));
+    }
+    Ok(conn
+        .query_row(
+            "SELECT id FROM projects WHERE worktree = ?1",
+            params![root],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 impl Storage {
     /// Returns the project rooted at `worktree`, creating it if needed.
     ///
@@ -346,6 +364,23 @@ impl Storage {
         Ok(())
     }
 
+    /// Gives session `id` the execution backend its project has now, as creating
+    /// the session does. Without a setting, or a project, that is the global one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn follow_project_backend(&self, id: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE sessions SET execution_backend = \
+             (SELECT p.execution_backend FROM projects p WHERE p.id = sessions.project_id) \
+             WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     /// The execution backend a session created in `directory` now would get
     /// from its project; `None` means the global one.
     ///
@@ -357,15 +392,10 @@ impl Storage {
     /// Returns an error if a query fails.
     pub fn new_session_backend(&self, directory: &str) -> Result<Option<String>> {
         let conn = lock_conn_read!(self)?;
-        let root = crate::project::project_root(directory);
-        let (column, key) = match worktree_project_id_on(&conn, &root)? {
-            Some(id) => ("id", id),
-            None => ("worktree", root),
-        };
         let backend = conn
             .query_row(
-                &format!("SELECT execution_backend FROM projects WHERE {column} = ?1"),
-                params![key],
+                "SELECT execution_backend FROM projects WHERE id = ?1",
+                params![known_project_id_on(&conn, directory)?],
                 |r| r.get::<_, Option<String>>(0),
             )
             .optional()?
@@ -834,6 +864,29 @@ impl Storage {
             .query_map(params![project_id], |r| r.get(0))?
             .collect::<std::result::Result<_, _>>()?;
         Ok(ids)
+    }
+
+    /// Whether the project has a workflow run's session that is not in `ids`:
+    /// one that stays when `ids` are deleted.
+    ///
+    /// # Arguments
+    ///
+    /// * `project_id` - the project.
+    /// * `ids` - the sessions to leave out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn has_workflow_sessions_besides(&self, project_id: &str, ids: &[String]) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let found = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions \
+             WHERE project_id = ?1 AND kind = 'workflow' \
+             AND id NOT IN (SELECT value FROM json_each(?2)))",
+            params![project_id, serde_json::to_string(ids)?],
+            |r| r.get(0),
+        )?;
+        Ok(found)
     }
 
     /// Lists a project's sessions, newest first.

@@ -1,7 +1,10 @@
 # Tools — Scheduling
 
-Scheduled agent runs (cron events): one-shot or recurring prompts executed by
-a named agent. New events are enabled by default.
+Scheduled jobs: one-shot or recurring prompts executed by a named agent. A new
+job belongs to the folder of the session that adds it and runs there, under the
+app or `cdmn serve`. It is enabled by default. A job that is still running, or
+waits to be resumed, skips its next time. Pause it to stop it; a one-shot whose
+time has passed must be added again.
 
 | Tool | Description |
 |------|-------------|
@@ -15,7 +18,7 @@ a named agent. New events are enabled by default.
 
 ## cron_add
 
-Create a cron event.
+Create a scheduled job.
 
 **Schedule grammar:**
 
@@ -31,10 +34,10 @@ Timestamps accept ISO-8601 (`2025-01-15T09:00:00Z`) or natural language
 
 | Argument | Type | Required | Description | Typical value |
 |----------|------|----------|-------------|---------------|
-| `id` | string | yes | Unique event name (primary key; duplicates fail) | `"daily-audit"` |
+| `id` | string | yes | Job name, unique over all projects (duplicates fail) | `"daily-audit"` |
 | `agent` | string | yes | Agent type to run | `"general"`, `"coder"` |
 | `schedule` | string | yes | Schedule expression per grammar above | `"every 1h"` |
-| `prompt` | string | yes | Prompt executed when the event fires | `"Run cargo clippy and report new warnings"` |
+| `prompt` | string | yes | Prompt executed when the job comes due | `"Run cargo clippy and report new warnings"` |
 
 **Example:**
 ```text
@@ -45,19 +48,19 @@ cron_add id="nightly-test" agent="general" schedule="every 1d" prompt="Run cargo
 
 ## cron_remove / cron_enable / cron_disable
 
-Delete an event permanently, or toggle whether the scheduler fires it.
+Delete a job, or pause and resume it.
 
 **Arguments**
 
 | Argument | Type | Required | Description |
 |----------|------|----------|-------------|
-| `id` | string | yes | Event identifier |
+| `id` | string | yes | Job name |
 
 ---
 
 ## cron_list
 
-List all cron events with id, agent, schedule, enabled status, next-due
+List all scheduled jobs with id, agent, schedule, enabled status, next-due
 timestamp, and prompt preview. No arguments required.
 
 **Example:**

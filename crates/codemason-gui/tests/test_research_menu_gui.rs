@@ -1663,10 +1663,10 @@ fn test_research_list_schedule_form_creates_a_schedule() {
         .state()
         .app()
         .storage
-        .get_cron_event("research-topic-a")
+        .app_job("research-topic-a")
         .expect("read")
         .expect("the form stored a schedule");
-    assert_eq!(row.schedule_raw, "every 7d");
+    assert_eq!(row.schedule, "every 7d");
     assert_eq!(row.prompt, "/research update topic-a --notify-always");
     open_list(&mut harness);
     harness
@@ -1711,8 +1711,8 @@ fn test_research_schedule_form_warns_about_unsearched_days() {
     harness.get_by_label(CONFIRM_LABEL).click();
     harness.run();
     let row = &harness.state().app().storage;
-    let row = row.get_cron_event("research-topic-a").expect("read");
-    assert_eq!(row.expect("stored").schedule_raw, "every 30d");
+    let row = row.app_job("research-topic-a").expect("read");
+    assert_eq!(row.expect("stored").schedule, "every 30d");
 }
 
 /// Gap G3: a scheduled update's change alert is a snackbar whose View changes
@@ -1730,6 +1730,7 @@ fn test_research_alert_snackbar_opens_the_changes() {
         changed: 2,
         changes_path: Some(changes),
         summary: None,
+        directory: None,
     });
     harness.run();
     harness.get_by_label("Scheduled update of topic-a: 2 items changed");
@@ -1741,6 +1742,30 @@ fn test_research_alert_snackbar_opens_the_changes() {
         "the action dismisses the alert"
     );
     assert!(app.status.contains("topic-a"), "{}", app.status);
+}
+
+/// The alert of another project names it and cannot open anything here.
+#[test]
+fn test_research_alert_of_another_project_only_dismisses() {
+    use codemason_app_core::app::research_schedule::ResearchAlert;
+    use codemason_gui::dialogs::research_alert::{DISMISS, VIEW_CHANGES};
+    let scratch = Scratch::new("alert-elsewhere");
+    let other = scratch.dir.dir().join("other");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.state_mut().app_mut().research_alert = Some(ResearchAlert {
+        name: "topic-a".to_string(),
+        changed: 2,
+        changes_path: Some(other.join("research/topic-a/CHANGES-2026-12-14.md")),
+        summary: None,
+        directory: Some(other.clone()),
+    });
+    harness.run();
+    let line = "Scheduled update of topic-a: 2 items changed";
+    harness.get_by_label(&format!("{line} (in {})", other.display()));
+    assert!(harness.query_by_label(VIEW_CHANGES).is_none());
+    harness.get_by_label(DISMISS).click();
+    harness.run();
+    assert!(harness.state().app().research_alert.is_none());
 }
 
 /// Write two captured web sources for item `name`.
@@ -2268,10 +2293,10 @@ fn test_research_list_schedule_form_takes_a_custom_expression() {
         .state()
         .app()
         .storage
-        .get_cron_event("research-topic-a")
+        .app_job("research-topic-a")
         .expect("read")
         .expect("the form stored a schedule");
-    assert_eq!(row.schedule_raw, "every 12h");
+    assert_eq!(row.schedule, "every 12h");
 }
 
 /// Gap G6: the collection editor's pinned sources are an editable list: a
@@ -2751,8 +2776,8 @@ fn test_research_card_schedule_opens_the_schedule_form() {
     harness.get_by_label(CONFIRM_LABEL).click();
     harness.run();
     let storage = &harness.state().app().storage;
-    let row = storage.get_cron_event("research-topic-a").expect("read");
-    assert_eq!(row.expect("a schedule").schedule_raw, "every 7d");
+    let row = storage.app_job("research-topic-a").expect("read");
+    assert_eq!(row.expect("a schedule").schedule, "every 7d");
 }
 
 /// Press `button` and check that it starts the file manager on `folder`. What

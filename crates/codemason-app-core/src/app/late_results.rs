@@ -281,14 +281,14 @@ impl App {
 
     /// Report the error that ended a turn of a session that is not open.
     ///
-    /// A session a person can open (a cron run's too) shows it later. Nobody
-    /// opens the session of a scheduled run or a skill, so its error is only
-    /// logged. The failure of a sub-agent, teammate or workflow is reported by
+    /// A session a person can open (that of an app job too) shows it
+    /// later. Nobody opens the session of a scheduled run or a skill, so its
+    /// error is only logged. The failure of a sub-agent, teammate or workflow is reported by
     /// what started it.
     pub(super) fn report_closed_session_error(&mut self, id: &str, error: &str) {
         let line = format!("agent error: {error}");
         match self.storage.session_kind(id) {
-            Ok(Some(SessionKind::Interactive | SessionKind::Cron) | None) | Err(_) => {
+            Ok(Some(SessionKind::Interactive | SessionKind::Scheduled) | None) | Err(_) => {
                 // As for an open session: a summary to read, the full text in
                 // the log.
                 let summary = format!("[warn] {}", summarise_error(error));

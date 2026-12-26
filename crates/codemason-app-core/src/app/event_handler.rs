@@ -2123,7 +2123,7 @@ impl App {
             tracing::warn!("undecodable research alert notice");
             return;
         };
-        let line = alert.message();
+        let line = alert.message(&self.cwd_path);
         self.push_log_no_agent(LogLevel::Info, line.clone());
         self.status = line;
         self.research_alert = Some(alert);

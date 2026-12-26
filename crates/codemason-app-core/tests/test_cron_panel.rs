@@ -12,25 +12,32 @@ use codemason_app_core::cron_panel::{
     local_start, local_zone, nonexistent_start_message, prompt_summary, schedule_problem,
     schedule_summary, session_behaviour, session_summary, valid_cron_id,
 };
-use codemason_storage::CronEventRow;
+use codemason_types::AppJob;
+
+/// The instant `text`.
+fn at(text: &str) -> DateTime<Utc> {
+    text.parse().expect("a valid instant")
+}
 
 /// A stored row: `every 30m` by default, due `due` and never run.
-fn row(due: &str) -> CronEventRow {
-    CronEventRow {
-        id: "nightly".to_string(),
-        agent_type: "general".to_string(),
-        prompt: "Run the tests".to_string(),
-        schedule_form: "repeat_now".to_string(),
-        start_at: None,
-        duration_secs: Some(1_800),
-        schedule_raw: "every 30m".to_string(),
-        enabled: true,
-        next_due: due.to_string(),
-        created_at: "2026-01-01T00:00:00+00:00".to_string(),
-        last_fired: None,
-        stateful: false,
-        reset_session: true,
+fn row(due: &str) -> AppJob {
+    AppJob {
+        next_due: at(due),
+        ..scheduled("every 30m")
     }
+}
+
+/// A stored row with the schedule `schedule`.
+fn scheduled(schedule: &str) -> AppJob {
+    AppJob::new(
+        "nightly".to_string(),
+        "general".to_string(),
+        "Run the tests".to_string(),
+        "/work".to_string(),
+        schedule,
+        at("2026-01-01T00:00:00Z"),
+    )
+    .expect("a valid schedule")
 }
 
 /// An instant in the tests' own clock, well away from the real one.
@@ -154,12 +161,10 @@ fn test_schedule_problem_names_the_reason_it_refuses() {
 
 #[test]
 fn test_schedule_summary_describes_the_stored_form() {
-    let mut repeating = row("2026-01-02T09:30:00+00:00");
+    let repeating = row("2026-01-02T09:30:00+00:00");
     assert_eq!(schedule_summary(&repeating, hour_east()), "every 30m");
 
-    repeating.schedule_form = "one_shot".to_string();
-    repeating.start_at = Some("2026-01-02T09:30:00+00:00".to_string());
-    repeating.duration_secs = None;
+    let repeating = scheduled("at 2026-01-02T09:30:00Z");
     // The stored instant is UTC; the words are the reader's clock, at the offset
     // they are drawn in. Both are the same moment.
     assert_eq!(
@@ -171,12 +176,18 @@ fn test_schedule_summary_describes_the_stored_form() {
         "at 2026-01-02T09:30:00+00:00"
     );
 
-    repeating.schedule_form = "repeat_from".to_string();
-    repeating.duration_secs = Some(3_600);
+    let repeating = scheduled("from 2026-01-02T09:30:00Z every 1h");
     assert_eq!(
         schedule_summary(&repeating, hour_east()),
         "every 1h from 2026-01-02T10:30:00+01:00"
     );
+
+    // A row that a newer version wrote is still named.
+    let unreadable = AppJob {
+        schedule: "on tuesdays".to_string(),
+        ..repeating
+    };
+    assert_eq!(schedule_summary(&unreadable, hour_east()), "on tuesdays");
 }
 
 #[test]
@@ -217,7 +228,7 @@ fn test_last_run_summary_narrates_never_and_last() {
     assert_eq!(last_run_summary(&fresh, hour_east()), NEVER_RUN);
 
     let mut fired = fresh;
-    fired.last_fired = Some("2026-01-02T08:30:00+00:00".to_string());
+    fired.last_fired = Some(at("2026-01-02T08:30:00+00:00"));
     assert_eq!(
         last_run_summary(&fired, hour_east()),
         "last run 2026-01-02 09:30 +01:00"
@@ -228,15 +239,10 @@ fn test_last_run_summary_narrates_never_and_last() {
 fn test_card_zone_follows_the_next_due_instant() {
     // The card is drawn in the zone of the instant it is counting down to, so a
     // run across a daylight-saving change reads at the wall clock it will fire
-    // at - and a damaged row still falls back to a zone rather than failing.
+    // at.
     let due = row("2026-01-02T14:30:00+00:00");
-    let due_at = DateTime::parse_from_rfc3339("2026-01-02T14:30:00+00:00")
-        .expect("a valid instant")
-        .with_timezone(&Utc);
-    assert_eq!(card_zone(&due, now()), local_zone(due_at));
-
-    let damaged = row("not a time");
-    assert_eq!(card_zone(&damaged, now()), local_zone(now()));
+    let due_at = at("2026-01-02T14:30:00+00:00");
+    assert_eq!(card_zone(&due), local_zone(due_at));
 }
 
 #[test]

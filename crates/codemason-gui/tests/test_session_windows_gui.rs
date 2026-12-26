@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::Message;
 use codemason_app_core::app::{
     App, ConfiguredProvider, MessageOrigin, PendingQuestion, ProviderSource, QuestionRequest,
-    QueuedInput, SessionView,
+    QueuedInput, RowAction, SessionView,
 };
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::about;
@@ -26,6 +26,7 @@ use codemason_gui::panel_windows::{
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::question_widget::{ANSWER_LABEL, held_state_for_test};
 use codemason_gui::panels::status_bar::session_status_ui;
+use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, ViewportCommand, pos2, vec2};
 
 use egui_kittest::kittest::Queryable;
@@ -426,6 +427,67 @@ fn a_deleted_session_closes_its_window() {
         );
         assert_eq!(open_windows(&rig), 0);
         assert!(!main_shows(&rig, OWN_WINDOW_NOTE) && main_shows(&rig, PROMPT_LABEL));
+    }
+}
+
+/// Whether the main window asks about deleting a project.
+fn is_asked(rig: &Rig) -> bool {
+    let dialog = (Role::Dialog, "Delete project?");
+    let mut dialogs = rig.harness.query_all_by_role_and_label(dialog.0, dialog.1);
+    dialogs.next().is_some()
+}
+
+/// The question is asked in the main window, where the sessions list is, and the
+/// window of the deleted session is gone with its project.
+#[test]
+fn a_deleted_project_closes_the_windows_of_its_sessions() {
+    for is_selected in [false, true] {
+        let mut rig = rig();
+        let folders = ["gone", "other"].map(|name| {
+            let folder = rig.dir.path().join(name);
+            std::fs::create_dir_all(folder.join(".git")).expect("checkout");
+            folder.canonicalize().expect("folder")
+        });
+        let [id, other] = folders.each_ref().map(|folder| {
+            let mut id = None;
+            rig.act(|app| {
+                app.open_new_session_in(folder.clone()).expect("session");
+                id = app.session.session_id.clone();
+            });
+            id.expect("id")
+        });
+        let window = rig.tear_off_session(&id);
+        select(&mut rig, if is_selected { &id } else { &other });
+        let project = rig.app().storage.session_project_id(&id).expect("read");
+        let project = project.expect("a project");
+        rig.act(|app| {
+            app.open_row_action(RowAction::DeleteProject {
+                project_id: project.clone(),
+                name: "gone".to_string(),
+                contents: Arc::default(),
+                asks_sessions: false,
+                round: 0,
+            });
+        });
+        rig.steps(5);
+        assert!(is_asked(&rig));
+        // The other window only says that the main one waits.
+        rig.press_in(&window, Modifiers::NONE, Key::ArrowLeft);
+        rig.press_in(&window, Modifiers::NONE, Key::Enter);
+        assert!(is_asked(&rig));
+        for _ in 0..2 {
+            rig.press_with(Modifiers::NONE, Key::ArrowLeft);
+            rig.press_with(Modifiers::NONE, Key::Enter);
+        }
+        rig.steps(5);
+
+        assert_eq!(open_windows(&rig), 0, "{}", rig.app().status);
+        assert_eq!(selected(&rig), Some(other));
+        assert!(!main_shows(&rig, OWN_WINDOW_NOTE) && main_shows(&rig, PROMPT_LABEL));
+        let storage = Arc::clone(&rig.app().storage);
+        assert!(storage.get_session(&id).expect("read").is_none());
+        let listed = storage.list_projects().expect("projects");
+        assert!(!listed.iter().any(|it| it.id == project));
     }
 }
 

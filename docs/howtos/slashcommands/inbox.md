@@ -1,13 +1,16 @@
 # /inbox
 
-> Triage inbox findings left by stateful cron jobs
+> Triage inbox findings left by stateful scheduled jobs
 
 ## Overview
 
-The inbox collects findings from stateful cron jobs that use the `<inbox>` tag
-protocol. Findings are stored in a global JSONL file shared across all
-sessions, so a scheduled nightly job can leave a note that any later session
-can read, claim, and act on.
+The inbox collects findings from stateful scheduled jobs that use the `<inbox>`
+tag protocol. Findings are stored in `log/inbox/inbox.jsonl` in the job's project
+folder, shared by all sessions of that project, so a nightly job can leave a note
+that a later session there can read, claim, and act on. `/inbox` shows the inbox
+of the open project.
+
+No command or tool creates a stateful job today.
 
 Entries move through statuses: pending entries can be claimed (picked up for
 work) or dismissed (dropped without action). `clear` empties the inbox.
@@ -78,5 +81,5 @@ Statuses land in the status bar (`inbox: list`, `inbox: claimed`, and so on).
 
 ## Related
 
-- `/cron`  -  scheduled runs that write inbox findings
+- `/cron`  -  the scheduled jobs
 - `/task`  -  move a claimed finding into the session task list
