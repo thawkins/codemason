@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::App;
+use super::session_view::SessionView;
 use super::session_windows::Screen;
 
 /// The files that windows have asked the research viewer for, each with the session
@@ -89,25 +90,11 @@ impl App {
         self.session_windows.dialog_opener = Some(opener);
     }
 
-    /// Whether the next queued command waits until the open dialog is closed. It
-    /// could open one itself, and that would take the place of the other one, in the
-    /// window of another session.
-    pub(super) fn queue_waits_for_dialog(&mut self) -> bool {
-        let waits = !self.session_windows.is_empty()
-            && self.next_queued_is_command()
-            && self.is_dialog_open();
-        self.session_windows.queue_waits_for_dialog |= waits;
-        waits
-    }
-
-    /// Whether a queue can go on now that waited for a dialog to close.
-    pub(super) fn has_queue_after_dialog(&self) -> bool {
-        self.session_windows.queue_waits_for_dialog && !self.is_dialog_open()
-    }
-
-    /// Every queue is looked at now: those that still wait say so again.
-    pub(super) fn forget_queue_waits(&mut self) {
-        self.session_windows.queue_waits_for_dialog = false;
+    /// Whether the next queued command of `view` waits until the open dialog is
+    /// closed. It could open one itself, and that would take the place of the other
+    /// one, in the window of another session.
+    pub(super) fn queue_waits_for_dialog(&self, view: &SessionView) -> bool {
+        !self.session_windows.is_empty() && view.next_queued_is_command() && self.is_dialog_open()
     }
 
     /// Whether a dialog of the App or of the frontend is open.

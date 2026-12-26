@@ -9,10 +9,11 @@ mod support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use codemason_app_core::app::{
-    App, ConfiguredProvider, MessageOrigin, PERMISSION_ANSWER_DELAY, ProviderSource, QueuedInput,
-    SessionView, add_to_history_for_tests,
+    App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, PERMISSION_ANSWER_DELAY,
+    ProviderSource, QueuedInput, SessionView, add_to_history_for_tests,
 };
 use codemason_app_core::workflow_editor::Edit;
 use codemason_config::permission::PermissionRequest;
@@ -463,6 +464,101 @@ fn a_queued_command_runs_while_no_window_is_drawn() {
     assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
     let asked = commands.iter().filter(|it| **it == ATTENTION).count();
     assert_eq!(asked, 1, "{commands:?}");
+}
+
+/// Lets nothing but the queues ask for a pass: no cursor blinks, and nobody looks for
+/// pull requests. A pass has just run, so that only a wake can bring the next one.
+fn settle(rig: &mut Rig) {
+    let ctx = rig.harness.ctx.clone();
+    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    rig.app_mut().sidebar.visible = false;
+    rig.step_until("nothing runs", |app| !app.has_pending_work());
+    while rig.wait_hidden() > 0 {}
+    rig.app_mut().jobs_last_poll = Instant::now();
+}
+
+/// Lets time pass, for the clock too, without a frame of any window until the session
+/// `id` has sent "hello". Nothing but the wakes that the app asks for runs its queue.
+#[track_caller]
+fn wait_for_hello(rig: &mut Rig, id: &str, what: &str) {
+    for _ in 0..20 {
+        rig.wait_hidden();
+        let is_sent = view(rig, id, |view| {
+            let mut messages = view.messages.iter();
+            view.input_queue.is_empty() && messages.any(|it| it.text_content() == "hello")
+        });
+        if is_sent {
+            return;
+        }
+        std::thread::sleep(HOUSEKEEPING_INTERVAL);
+    }
+    panic!("{what}: the queue waits, and the app asks for no wake");
+}
+
+/// The main window runs a command after the pass that has looked at the queue, so
+/// something must ask for the next one.
+#[test]
+fn a_prompt_behind_a_command_for_the_main_window_is_sent() {
+    for is_switch in [false, true] {
+        let (mut rig, [a, b, c], _) = rig_with_window();
+        let_them_send(&mut rig, [&a, &b, &c]);
+        settle(&mut rig);
+        let command = if is_switch {
+            format!("/session switch {b}")
+        } else {
+            "/log".to_string()
+        };
+        rig.act(|app| {
+            let view = parked(app, &a);
+            view.is_processing = true;
+            view.input_queue.push_back(queued(&command));
+            view.input_queue.push_back(queued("hello"));
+        });
+        let ends = codemason_agent::event::Event::MessageEnd {
+            session_id: a.clone(),
+            message_id: "m".to_string(),
+            reason: codemason_agent::event::FinishReason::Stop,
+        };
+        rig.agent.send(ends).expect("the window listens");
+        // As the bridge of the events does.
+        rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+        wait_for_hello(&mut rig, &a, &command);
+        // The log is that of the session that asked.
+        assert_eq!(selected(&rig), Some(if is_switch { b } else { a }));
+        assert_eq!(rig.app().show_log, !is_switch);
+    }
+}
+
+/// A command of a session that nothing shows waits until something does, which is no
+/// matter of a pass either.
+#[test]
+fn the_queue_of_a_session_goes_on_once_it_is_shown() {
+    for gets_window in [false, true] {
+        let (mut rig, [a, b, c], _) = rig_with_window();
+        let_them_send(&mut rig, [&a, &b, &c]);
+        settle(&mut rig);
+        rig.act(|app| {
+            let view = parked(app, &b);
+            view.input_queue.push_back(queued("/verbosity high"));
+            view.input_queue.push_back(queued("hello"));
+            // As when its turn has ended.
+            view.queue_awaits_focus = true;
+        });
+        rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+        rig.wait_hidden();
+        assert_eq!(rig.wait_hidden(), 0, "it waits, and asks for nothing");
+        rig.app_mut().jobs_last_poll = Instant::now();
+        if gets_window {
+            rig.tear_off_session(&b);
+        } else {
+            select(&mut rig, &b);
+        }
+        wait_for_hello(
+            &mut rig,
+            &b,
+            if gets_window { "window" } else { "selected" },
+        );
+    }
 }
 
 /// What was typed for one session is not sent to the one that is selected then.

@@ -56,7 +56,6 @@ impl App {
         // arrives, not on the housekeeping cadence.
         self.poll_code_index_startup();
         if self.run_housekeeping_if_due() {
-            self.forget_queue_waits();
             // Stream /new scaffold progress and surface the finished summary.
             self.poll_newproj_result();
 

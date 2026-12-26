@@ -35,6 +35,7 @@ use crate::app::state::{
     image_mime_type, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
+use crate::app::session_view::SessionView;
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 
 // Helpers
@@ -4007,12 +4008,7 @@ impl App {
         loop {
             let next_pending = self.session.queue_next_pending;
             self.session.queue_next_pending = false;
-            if self.session.session_id.is_none()
-                || self.session.is_processing
-                || self.session.compact_in_progress
-                || self.session.auto_compact_in_progress
-                || self.session.pending_send_after_compact.is_some()
-            {
+            if self.session.is_queue_held() {
                 // FR-030: a `Next` that cannot dispatch yet stays pending and is
                 // retried at the next safe turn boundary instead of being lost.
                 self.session.queue_next_pending = next_pending;
@@ -4035,7 +4031,7 @@ impl App {
             // What was written after a command that the main window runs goes
             // after it: `/session close` must not close over a turn that the next
             // entry has started.
-            if self.waits_for_main_window() {
+            if self.waits_for_main_window(&self.session) {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4043,12 +4039,12 @@ impl App {
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
-            if self.in_background_swap && self.next_queued_is_command() {
+            if self.in_background_swap && self.session.next_queued_is_command() {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
             }
-            if self.queue_waits_for_dialog() {
+            if self.queue_waits_for_dialog(&self.session) {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4072,12 +4068,24 @@ impl App {
         }
     }
 
-    /// Whether the next queued entry is a slash command that a person typed.
-    pub(super) fn next_queued_is_command(&self) -> bool {
-        self.session
-            .input_queue
-            .front()
-            .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
+    /// Whether the next housekeeping pass gets the queue of `view` going, which
+    /// [`Self::advance_input_queue`] has left for something that is over now: a
+    /// request to the main window, an open dialog, or that nothing showed the
+    /// session. Those end after the pass or between two, so the frontend has to be
+    /// told that one is needed. It asks what that function asks: a queue that would
+    /// stop there again must not keep the app awake.
+    pub(super) fn queue_can_go_on(&self, view: &SessionView) -> bool {
+        let id = view.session_id.as_deref();
+        let is_shown = || {
+            id == self.session.session_id.as_deref()
+                || id.is_some_and(|id| self.has_session_window(id))
+        };
+        view.queue_awaits_focus
+            && !view.is_queue_held()
+            && (view.queue_next_pending || !view.returned_prompt_waits())
+            && !self.waits_for_main_window(view)
+            && (!view.next_queued_is_command() || is_shown())
+            && !self.queue_waits_for_dialog(view)
     }
 
     /// Resume a queue drain that stopped at a slash command while the focused

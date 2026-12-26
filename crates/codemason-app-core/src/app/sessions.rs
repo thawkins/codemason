@@ -853,7 +853,7 @@ impl App {
             }
             // A prompt goes on without a window too: it waited for a command
             // that the main window has run since.
-            if self.in_session_window() || !self.next_queued_is_command() {
+            if self.in_session_window() || !self.session.next_queued_is_command() {
                 self.resume_queue_after_focus().await;
             }
             self.resume_queue_after_compaction().await;

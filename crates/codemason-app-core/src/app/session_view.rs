@@ -31,7 +31,7 @@ use codemason_agent::permission::PermissionRequest;
 use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
 
 use super::state::{
-    ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup,
+    ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup, MessageOrigin,
     PendingForceCleanup, PendingQuestion, PlanApprovalState, QueuedInput, RoleMode,
     RollbackOfferState, SETTLED_PLANS_MAX, SETTLED_QUESTIONS_MAX, SettledPlan, SettledQuestion,
     SettledSpec, SpecImplState,
@@ -458,6 +458,23 @@ impl SessionView {
     #[must_use]
     pub fn returned_prompt_waits(&self) -> bool {
         self.queue_awaits_prompt && !self.input.trim().is_empty()
+    }
+
+    /// Whether a turn or a compaction keeps the queue from going on. The end of
+    /// either comes back for it. A view that is no session yet has no queue.
+    pub(super) fn is_queue_held(&self) -> bool {
+        self.session_id.is_none()
+            || self.is_processing
+            || self.compact_in_progress
+            || self.auto_compact_in_progress
+            || self.pending_send_after_compact.is_some()
+    }
+
+    /// Whether the next queued entry is a slash command that a person typed.
+    pub(super) fn next_queued_is_command(&self) -> bool {
+        self.input_queue
+            .front()
+            .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
     }
 
     /// Creates the view for a session that has not been created or resumed

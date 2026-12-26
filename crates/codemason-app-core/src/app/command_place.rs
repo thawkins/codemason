@@ -17,6 +17,7 @@
 use std::time::Instant;
 
 use super::App;
+use super::session_view::SessionView;
 use crate::input::InputAction;
 use crate::sessions_sidebar_state::{self, SessionKey};
 use crate::shortcuts::{action, action_place};
@@ -655,11 +656,11 @@ impl App {
         true
     }
 
-    /// Whether the main window has yet to do something for the current session.
-    pub(super) fn waits_for_main_window(&self) -> bool {
+    /// Whether the main window has yet to do something for the session of `view`.
+    pub(super) fn waits_for_main_window(&self, view: &SessionView) -> bool {
         self.main_requests
             .iter()
-            .any(|request| self.is_current_session(&request.session))
+            .any(|request| view.session_id.as_ref() == Some(&request.session))
     }
 
     /// Put the prompt of the current session aside.

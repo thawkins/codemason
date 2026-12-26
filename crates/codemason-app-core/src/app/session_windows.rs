@@ -189,8 +189,6 @@ pub(super) struct SessionWindows {
     pub(super) dialog_sessions: DialogSessions,
     /// Whether the frontend shows a dialog that the App does not know.
     pub(super) has_frontend_dialog: bool,
-    /// Whether a queued command waits for a dialog to close.
-    pub(super) queue_waits_for_dialog: bool,
     /// Who has asked for the research files that are being read.
     pub(super) research_askers: ResearchAskers,
 }
@@ -209,7 +207,6 @@ impl SessionWindows {
             dialog_opener: None,
             dialog_sessions: DialogSessions::default(),
             has_frontend_dialog: false,
-            queue_waits_for_dialog: false,
             research_askers: ResearchAskers::default(),
         }
     }
