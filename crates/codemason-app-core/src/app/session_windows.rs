@@ -262,7 +262,11 @@ impl App {
     ///
     /// Reads what its prompt will offer (skills, commands, agents, files) and
     /// its git branch, so that drawing and typing in the window read nothing.
-    /// Does nothing when it has a window.
+    /// Does nothing when it has a window. The window of the GUI is opened by
+    /// `Shell::tear_off_session`, which calls this.
+    ///
+    /// No code may open such a window for a person before permission requests, main
+    /// requests and files work there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///

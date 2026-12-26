@@ -351,7 +351,8 @@ impl App {
     }
 
     /// Do in the main window what a session window has asked for. Call it when
-    /// no session is entered.
+    /// no session is entered: otherwise nothing is done or changed, because the
+    /// current session is not the selected one, and the request is lost.
     ///
     /// A command is run for the session of the window: that one is selected
     /// first, so a new session gets its model, agent and folder. Unless the
@@ -367,6 +368,13 @@ impl App {
     ///
     /// Whether the main window has something to show, or nothing was changed.
     pub async fn run_main_request(&mut self, request: MainRequest) -> MainOutcome {
+        if self.is_swapped_in() {
+            tracing::warn!(
+                session = %request.session,
+                "a request for the main window is dropped: a session is entered"
+            );
+            return MainOutcome::Unchanged;
+        }
         let is_about_session = request.is_about_session();
         let MainRequest {
             session,

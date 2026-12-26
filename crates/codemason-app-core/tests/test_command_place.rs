@@ -399,6 +399,38 @@ async fn a_request_of_a_closed_session_is_dropped() {
 }
 
 /// The question is in the main window, which goes on showing its session.
+/// The selection would be that of the window, so nothing is done.
+#[tokio::test]
+async fn a_request_is_not_run_while_a_session_is_entered() {
+    let root = crate::scratch_tempdir("place-entered-");
+    let (mut app, ids) = two_windows_app(root.path(), 3);
+    app.open_session_window(&ids[2]).expect("window");
+    app.show_log = false;
+    let order = parked(&app);
+    let asking = app.enter_session(&ids[1]).expect("enter");
+    assert!(app.run_action("window.log").await);
+    app.execute_slash_command("/log").await;
+    app.leave_session(asking);
+    let requests = app.take_main_requests();
+    assert_eq!(requests.len(), 2);
+
+    // Another window is being drawn.
+    let entered = app.enter_session(&ids[2]).expect("enter");
+    let status = app.status.clone();
+    for request in requests {
+        let outcome = app.run_main_request(request).await;
+        assert_eq!(outcome, MainOutcome::Unchanged);
+        assert_eq!(selected(&app), ids[2], "still entered");
+        assert_eq!(app.status, status);
+    }
+    app.leave_session(entered);
+    assert!(app.take_main_requests().is_empty(), "nothing asks again");
+    assert_eq!(app.take_frontend_action(), None);
+    assert_eq!(selected(&app), ids[0]);
+    assert_eq!(parked(&app), order);
+    assert!(!app.show_log);
+}
+
 #[tokio::test]
 async fn deleting_from_a_window_asks_in_the_main_window() {
     let root = crate::scratch_tempdir("place-delete-");

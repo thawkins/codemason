@@ -254,6 +254,21 @@ fn show_window_raises_it() {
     assert!(main_shows(&rig, OWN_WINDOW_NOTE));
 }
 
+/// The App alone can say that a session has a window.
+#[test]
+fn show_window_opens_one_that_the_shell_does_not_have() {
+    let mut rig = rig();
+    let [_, id] = open_sessions(&mut rig, ["a", "b"]);
+    rig.act(|app| app.open_session_window(&id).expect("open"));
+    rig.steps(3);
+    assert_eq!(open_windows(&rig), 0);
+    rig.harness.get_by_label(SHOW_WINDOW).click();
+    rig.steps(5);
+    assert_eq!(open_windows(&rig), 1);
+    let window = viewport_id(WindowKey::Session(id));
+    assert!(rig.windows.has_label(window, "message of b"));
+}
+
 #[test]
 fn bring_it_back_closes_it() {
     let (mut rig, id, _) = rig_with_window();

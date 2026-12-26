@@ -75,7 +75,7 @@ impl SessionWindow {
 /// What a person chose beside the note that a session is in its own window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NoteChoice {
-    /// Raise the window.
+    /// Raise the window, or open it if only the App has it.
     Show,
     /// Close the window.
     BringBack,
@@ -86,6 +86,9 @@ impl Shell {
     /// has. Which session is selected does not change.
     ///
     /// The status line says so when the session is not open.
+    ///
+    /// No code may open such a window for a person before permission requests, main
+    /// requests and files work there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///
@@ -115,6 +118,9 @@ impl Shell {
     /// has. One that is not stored yet is stored first, as a window needs its id.
     /// If that fails, no window opens, the status line says why, and the draft
     /// stays where it is.
+    ///
+    /// No code may open such a window for a person before permission requests, main
+    /// requests and files work there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///
@@ -315,7 +321,9 @@ impl Shell {
             return;
         };
         match choice {
-            NoteChoice::Show => self.windows.raise(ctx, &WindowKey::Session(id)),
+            // The App can list a window that the shell does not have yet. It is
+            // opened then.
+            NoteChoice::Show => self.tear_off_session(ctx, &id, None),
             NoteChoice::BringBack => self.bring_session_back(ctx, &id),
         }
     }

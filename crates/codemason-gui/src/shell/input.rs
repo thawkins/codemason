@@ -105,9 +105,12 @@ impl Shell {
         // has the keyboard to itself, and when the prompt is in another window. A
         // dialog and the session list still get all keys. The focus does not tell
         // who does: it is `Modal` during a compaction too, which has no dialog, so
-        // that the keys would go on to the prompt.
+        // that the keys would go on to the prompt. The menu and the list of the
+        // queue take the keys, but `active` does not name them.
         let has_prompt = !crate::panels::prompt::is_in_own_window(ctx, &self.app);
         let is_taken = dialogs::active(&self.app).is_some()
+            || self.app.queue_menu_open
+            || self.app.queue_show_open
             || (self.app.sidebar.focused && self.app.sidebar.visible);
         let keeps_draft =
             !is_taken && (!has_prompt || crate::panels::keyboard_owner::holds_all_keys(ctx));
