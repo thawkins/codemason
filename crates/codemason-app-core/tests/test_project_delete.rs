@@ -119,6 +119,17 @@ impl Rig {
         });
     }
 
+    /// Configures these Kubernetes entries: id and `keep_workspace_days`.
+    fn clusters(&self, entries: &[(&str, u32)]) {
+        let entry = |(id, days): &(&str, u32)| {
+            json!({"id": id, "kind": "kubernetes", "image": "alpine", "kubernetes": {
+                "context": "c", "namespace": "n", "keep_workspace_days": days,
+            }})
+        };
+        let entries: Vec<_> = entries.iter().map(entry).collect();
+        self.configure(json!({ "backends": entries }), None);
+    }
+
     /// Stores the backend of a session.
     fn backend(&self, id: &str, backend: &str) {
         let stored = self.app.storage.set_session_backend(id, Some(backend));
@@ -392,6 +403,113 @@ async fn files_on_kubernetes_are_said_to_be_deleted() {
     assert!(!rig.is_listed(&rig.gone), "{}", rig.app.status);
 }
 
+/// The cleanup goes by the backend that made a workspace, not by the one its
+/// session has now, so files of a session that was moved off go too.
+#[tokio::test]
+async fn files_left_on_kubernetes_are_said_to_be_deleted() {
+    const NOW_THERE: &str =
+        "Workspace files of 1 session on Kubernetes are deleted too, after 7 days";
+    let left = |when: &str| {
+        Some(format!(
+            "Any files left on Kubernetes are deleted too, {when}"
+        ))
+    };
+    let on_dev = [("work", "dev")];
+    let moved = [("work", "local")];
+    let cases: [(&str, &[(&str, u32)], &[(&str, &str)], &[&str], _); 8] = [
+        ("no entry", &[], &moved, &[], None),
+        ("no session", &[("dev", 7)], &[], &[], None),
+        ("all are there", &[("dev", 7)], &on_dev, &[NOW_THERE], None),
+        (
+            "moved off",
+            &[("dev", 7)],
+            &moved,
+            &[],
+            left("after 7 days"),
+        ),
+        ("one day", &[("dev", 1)], &moved, &[], left("after 1 day")),
+        ("at once", &[("dev", 0)], &moved, &[], left("at once")),
+        (
+            "one of two is there",
+            &[("dev", 7)],
+            &[("work", "dev"), ("other", "local")],
+            &[NOW_THERE],
+            left("after 7 days"),
+        ),
+        (
+            "two entries",
+            &[("dev", 7), ("now", 0)],
+            &moved,
+            &[],
+            left("at once or after 7 days"),
+        ),
+    ];
+    for (what, clusters, sessions, now_there, expected) in cases {
+        let mut rig = Rig::new();
+        rig.clusters(clusters);
+        // Something is listed in every case.
+        rig.job("nightly", &rig.folder("gone"), |_| {});
+        for (id, backend) in sessions {
+            rig.session(id, None);
+            rig.backend(id, backend);
+        }
+
+        rig.ask().await;
+
+        assert_eq!(rig.contents().workspace_lines(), now_there, "{what}");
+        assert_eq!(rig.contents().left_line(), expected, "{what}");
+    }
+}
+
+/// The workspace belongs to the session at the top, which stays.
+#[tokio::test]
+async fn a_session_below_one_that_stays_left_no_files() {
+    let mut rig = Rig::new();
+    rig.clusters(&[("dev", 7)]);
+    rig.session("here", None);
+    let storage = Arc::clone(&rig.app.storage);
+    let made =
+        storage.create_session_with("top", &rig.folder("kept"), None, SessionKind::Interactive);
+    made.expect("session");
+    let conn = storage.conn_lock_for_test();
+    let moved = conn.expect("lock").execute(
+        "UPDATE sessions SET parent_id = 'top' WHERE id = 'here'",
+        [],
+    );
+    assert_eq!(moved.expect("move"), 1);
+
+    rig.ask().await;
+
+    assert_eq!(rig.contents().sessions().count(), 1);
+    assert_eq!(rig.contents().left_line(), None);
+}
+
+#[tokio::test]
+async fn a_new_line_about_files_left_on_kubernetes_is_asked_about() {
+    let mut rig = Rig::new();
+    rig.clusters(&[("dev", 7)]);
+    rig.session("work", None);
+    rig.backend("work", "dev");
+    rig.ask().await;
+    assert_eq!(rig.contents().left_line(), None);
+
+    rig.backend("work", "local");
+    rig.agree().await;
+    let line = rig.contents().left_line().expect("a line");
+    assert!(line.ends_with("after 7 days"), "{line}");
+
+    rig.clusters(&[("dev", 1)]);
+    rig.agree().await;
+    let line = rig.contents().left_line().expect("a line");
+    assert!(line.ends_with("after 1 day"), "{line}");
+    assert!(rig.has_session("work"));
+
+    // One line less is no news.
+    rig.clusters(&[]);
+    rig.agree().await;
+    assert!(!rig.is_listed(&rig.gone), "{}", rig.app.status);
+}
+
 /// The default config has no cluster, so the question would hide the files.
 #[tokio::test]
 async fn a_config_that_cannot_be_read_refuses_the_deletion() {
@@ -451,6 +569,40 @@ async fn the_kept_line_names_only_what_the_project_has() {
     rig.agree().await;
     assert!(!rig.is_listed(&rig.gone), "{}", rig.app.status);
     assert!(rig.has_session("stays") && !rig.has_session("goes"));
+}
+
+/// `/cron log` lists the app's jobs only, `/automation runs` those of the config.
+#[tokio::test]
+async fn the_kept_history_is_named_where_it_is_shown() {
+    for (has_app_job, has_config_run, expected) in [
+        (true, false, " and the run history in /cron log"),
+        (false, true, " and the run history in /automation runs"),
+        (
+            true,
+            true,
+            ", the run history in /automation runs and the run history in /cron log",
+        ),
+    ] {
+        let mut rig = Rig::new();
+        let gone = rig.folder("gone");
+        rig.configure(json!({}), None);
+        if has_app_job {
+            rig.job("nightly", &gone, |_| {});
+        }
+        if has_config_run {
+            let kind = SessionKind::ScheduledRun;
+            let made = rig
+                .app
+                .storage
+                .create_session_with("job-run", &gone, None, kind);
+            made.expect("session");
+        }
+        rig.ask().await;
+        assert_eq!(
+            rig.contents().kept_line(),
+            format!("Kept: the project's folder{expected}")
+        );
+    }
 }
 
 #[tokio::test]
@@ -565,7 +717,7 @@ async fn a_live_run_of_a_config_job_refuses_the_deletion() {
 
     rig.agree().await;
 
-    let refused = "scheduled run `sweep` is running; stop it or wait until it ends";
+    let refused = "scheduled run `sweep` is running; wait until it ends";
     assert!(rig.app.status.contains(refused), "{}", rig.app.status);
     assert!(rig.has_session("job-run") && rig.is_listed(&rig.gone));
     assert_eq!(rig.jobs(), ["nightly"]);

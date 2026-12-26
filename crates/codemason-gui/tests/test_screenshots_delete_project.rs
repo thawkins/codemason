@@ -53,15 +53,18 @@ fn test_picture_delete_project() {
             job("dependency-check", "every 7d", true),
         ],
         kept: [
+            "the run history in /automation runs",
             "the run history in /cron log",
             "the worktrees of its sessions",
         ]
         .into(),
+        left_days: [].into(),
     };
     let on_host = Arc::new(contents.clone());
     for it in &mut contents.active[..2] {
         it.workspace_days = Some(7);
     }
+    contents.left_days = [7].into();
     let on_kubernetes = Arc::new(contents);
     for (contents, size, theme, suffix) in [
         (&on_host, NORMAL, Theme::Dark, ""),

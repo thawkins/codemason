@@ -152,6 +152,7 @@ impl Storage {
     /// The first job that is running now, in this process or another, as seen by
     /// `owner`: one of the app's jobs `ids`, or any job, also one of the config,
     /// whose run works in one of `sessions`. A suspended run does not count.
+    /// Returned with its source, as only a job of the app can be stopped by hand.
     ///
     /// # Errors
     ///
@@ -161,7 +162,7 @@ impl Storage {
         ids: &[String],
         sessions: &[String],
         owner: RunOwner<'_>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(JobSource, String)>> {
         let conn = lock_conn_read!(self)?;
         running_job_on(&conn, ids, sessions, owner)
     }
@@ -173,7 +174,8 @@ impl Storage {
     ///
     /// # Returns
     ///
-    /// The job that is running, and then nothing was deleted; else `None`.
+    /// The job that is running and its source, and then nothing was deleted; else
+    /// `None`.
     ///
     /// # Errors
     ///
@@ -183,7 +185,7 @@ impl Storage {
         ids: &[String],
         sessions: &[String],
         owner: RunOwner<'_>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(JobSource, String)>> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let running = running_job_on(&tx, ids, sessions, owner)?;
@@ -380,10 +382,10 @@ fn running_job_on(
     ids: &[String],
     sessions: &[String],
     owner: RunOwner<'_>,
-) -> Result<Option<String>> {
+) -> Result<Option<(JobSource, String)>> {
     Ok(conn
         .query_row(
-            "SELECT job_id FROM scheduled_runs \
+            "SELECT source, job_id FROM scheduled_runs \
              WHERE ((source = ?1 AND job_id IN (SELECT value FROM json_each(?2))) \
                  OR session_id IN (SELECT value FROM json_each(?5))) \
              AND ended_at IS NULL AND suspended = 0 AND (owner = ?3 OR heartbeat_ms >= ?4) \
@@ -395,7 +397,10 @@ fn running_job_on(
                 owner.stale_before_ms,
                 serde_json::to_string(sessions)?
             ],
-            |row| row.get(0),
+            |row| {
+                let source: String = row.get(0)?;
+                Ok((JobSource::from_label(&source), row.get(1)?))
+            },
         )
         .optional()?)
 }

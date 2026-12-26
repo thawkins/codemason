@@ -995,7 +995,11 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
             },
             |ui, scrolls| {
                 ui.add_space(space::SM);
-                for line in contents.workspace_lines() {
+                for line in contents
+                    .workspace_lines()
+                    .into_iter()
+                    .chain(contents.left_line())
+                {
                     text_line(ui, &palette, &line);
                 }
                 material_hint(ui, &palette, &contents.kept_line());

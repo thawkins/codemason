@@ -1465,15 +1465,17 @@ that is deleted: the sessions, archived ones too, and the project's scheduled
 runs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
 added or changed while it is open, it shows the new list and asks again. Cancel at
 either question keeps everything. The last lines say what stays, such as the
-project's folder, the worktrees of its sessions, its workflow sessions and the
-history in `/cron log`.
+project's folder, the worktrees of its sessions, its workflow sessions and the run
+history (in `/cron log`, for config jobs in `/automation runs <id>`).
 
 **Files of sessions on Kubernetes are deleted too**, 7 days later unless you set
-another time. The dialog says for how many sessions. Push or copy out what you want
-to keep first ([sandbox-backends.md](docs/howtos/sandbox-backends.md), section 6.5).
+another time. The dialog says for how many sessions. That includes files a session
+left there before you moved it to another backend: the dialog has a line about them
+when a Kubernetes backend is configured and a session is not on it now. Push or copy
+out what you want to keep first ([sandbox-backends.md](docs/howtos/sandbox-backends.md), section 6.5).
 
-Stop running sessions and scheduled runs first; the only project in the list cannot
-be deleted.
+Stop running sessions and scheduled runs first, and wait until a running config job
+ends; the only project in the list cannot be deleted.
 
 New session (`N`) and New session on branch (`B`) open the **New session**
 dialog: one field, already holding a fresh random name such as

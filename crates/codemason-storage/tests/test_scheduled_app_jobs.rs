@@ -690,7 +690,7 @@ fn a_job_that_runs_in_a_session_keeps_the_jobs() {
     let bound = storage.set_scheduled_run_session("config", "a", "work");
     assert!(bound.unwrap());
 
-    let sweep = Some("sweep".to_string());
+    let sweep = Some((JobSource::Config, "sweep".to_string()));
     assert_eq!(running(&sessions), sweep);
     assert_eq!(running(&sessions[1..]), None);
     let delete = || {
@@ -723,7 +723,7 @@ fn jobs_are_deleted_together_or_not_at_all() {
     let live = run("live", RunTrigger::Schedule);
     assert!(storage.start_scheduled_run(&live, owner("a")).unwrap());
 
-    let running = Some("tides".to_string());
+    let running = Some((JobSource::App, "tides".to_string()));
     assert_eq!(storage.running_job(&ids, &[], owner("b")).unwrap(), running);
     assert_eq!(delete(owner("b")), running);
     assert_eq!(storage.list_app_jobs().unwrap().len(), 3);

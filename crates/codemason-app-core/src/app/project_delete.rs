@@ -20,9 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use codemason_agent::backend::hosted::inventory::{cleanup_limits, hosted_backends};
+use codemason_agent::backend::hosted::inventory::{HostedBackend, cleanup_limits, hosted_backends};
 use codemason_config::{Config, ExecutionBackendKind, job_backend};
-use codemason_storage::SessionKind;
+use codemason_storage::{JobSource, SessionKind};
 
 use super::state::{App, RowAction};
 use crate::cron_panel::{card_zone, schedule_summary};
@@ -70,6 +70,10 @@ pub struct ProjectContents {
     pub jobs: Vec<JobToDelete>,
     /// What this project has that stays besides its folder, in words.
     pub kept: BTreeSet<&'static str>,
+    /// For the Kubernetes entries of the config that one of its sessions is not
+    /// on now: after how many days files it left there are deleted. Whether
+    /// there are any, only the cluster knows.
+    pub left_days: BTreeSet<u64>,
 }
 
 impl ProjectContents {
@@ -96,14 +100,24 @@ impl ProjectContents {
         }
         let line = |(days, count)| {
             let sessions = if count == 1 { "session" } else { "sessions" };
-            let when = match days {
-                0 => "at once".to_string(),
-                1 => "after 1 day".to_string(),
-                n => format!("after {n} days"),
-            };
+            let when = after(days);
             format!("Workspace files of {count} {sessions} on Kubernetes are deleted too, {when}")
         };
         by_days.into_iter().map(line).collect()
+    }
+
+    /// The line about files that sessions may have left on Kubernetes when they
+    /// were moved off it; `None` when no session can have.
+    #[must_use]
+    pub fn left_line(&self) -> Option<String> {
+        if self.left_days.is_empty() {
+            return None;
+        }
+        let when: Vec<_> = self.left_days.iter().copied().map(after).collect();
+        Some(format!(
+            "Any files left on Kubernetes are deleted too, {}",
+            when.join(" or ")
+        ))
     }
 
     /// The line that says what stays.
@@ -136,15 +150,35 @@ impl ProjectContents {
             || self.sessions().any(|it| {
                 it.workspace_days.is_some() && days.get(&it.id) != Some(&it.workspace_days)
             })
+            || !self.left_days.is_subset(&shown.left_days)
             || self.jobs.iter().any(|job| !shown.jobs.contains(job))
     }
 }
 
+/// When something is deleted that goes after `days`, in words.
+fn after(days: u64) -> String {
+    match days {
+        0 => "at once".to_string(),
+        1 => "after 1 day".to_string(),
+        n => format!("after {n} days"),
+    }
+}
+
+/// After how many days the cleanup deletes the files of a deleted session, by
+/// the id of the backend that made them. The limits as the cleanup reads them,
+/// also for two entries with one id.
+fn cleanup_days(hosted: &[HostedBackend]) -> BTreeMap<String, u64> {
+    let limits = cleanup_limits(hosted).into_iter();
+    limits
+        .map(|(id, limits)| (id, limits.keep.as_secs() / 86_400))
+        .collect()
+}
+
 /// What becomes of the files of a deleted session that are not in its folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Elsewhere {
-    /// They are deleted after so many days.
-    DeletedAfter(u64),
+    /// They are on this hosted backend, and deleted after so many days.
+    DeletedAfter(String, u64),
     /// This stays, in words.
     Kept(&'static str),
 }
@@ -167,20 +201,23 @@ impl Elsewhere {
                 "the copies of its sessions on the remote server",
             )),
             ExecutionBackendKind::Kubernetes => {
-                // The limits as the cleanup reads them, also for two entries
-                // with one id.
                 let hosted = hosted_backends(config);
                 let selected = hosted.iter().find(|backend| backend.selected)?;
-                let keep = cleanup_limits(&hosted).get(&selected.id)?.keep;
-                Some(Self::DeletedAfter(keep.as_secs() / 86_400))
+                let days = *cleanup_days(&hosted).get(&selected.id)?;
+                Some(Self::DeletedAfter(selected.id.clone(), days))
             }
         }
     }
 }
 
 /// The refusal while job `id` runs.
-fn running_job(id: &str) -> String {
-    format!("scheduled run `{id}` is running; stop it or wait until it ends")
+fn running_job((source, id): &(JobSource, String)) -> String {
+    let what_to_do = match source {
+        JobSource::App => "stop it or wait until it ends",
+        // Nothing stops the run of a config job by hand.
+        JobSource::Config => "wait until it ends",
+    };
+    format!("scheduled run `{id}` is running; {what_to_do}")
 }
 
 impl App {
@@ -263,8 +300,8 @@ impl App {
             .storage
             .delete_idle_app_jobs(&jobs, &deleted, self.job_engine.run_owner())
             .map_err(|e| e.to_string())?;
-        if let Some(id) = running {
-            return Err(running_job(&id));
+        if let Some(job) = running {
+            return Err(running_job(&job));
         }
         self.delete_sessions_by_id(&sessions)
             .and_then(|()| {
@@ -299,8 +336,8 @@ impl App {
         let ids: Vec<String> = jobs.iter().map(|job| job.id.clone()).collect();
         let deleted: Vec<String> = trees.iter().flat_map(|(_, tree)| tree.clone()).collect();
         let running = storage.running_job(&ids, &deleted, self.job_engine.run_owner());
-        if let Some(id) = running.map_err(text)? {
-            return Err(running_job(&id));
+        if let Some(job) = running.map_err(text)? {
+            return Err(running_job(&job));
         }
         let mut contents = ProjectContents {
             jobs: jobs
@@ -327,9 +364,10 @@ impl App {
             }
         }
         rows.sort_by(|(a, _), (b, _)| b.updated_at.cmp(&a.updated_at));
-        let mut elsewhere = self.files_elsewhere()?;
+        let (clusters, mut elsewhere) = self.files_elsewhere()?;
         for (row, tree) in rows {
-            let workspace_days = self.note_files(&tree, &mut elsewhere, &mut contents.kept)?;
+            let workspace_days =
+                self.note_files(&tree, &clusters, &mut elsewhere, &mut contents)?;
             let kind = storage.session_kind(&row.id).map_err(text)?;
             let group = if listed.contains(&row.id) {
                 &mut contents.active
@@ -348,8 +386,11 @@ impl App {
                 workspace_days,
             });
         }
-        if !contents.jobs.is_empty() || !contents.config_runs.is_empty() {
+        if !contents.jobs.is_empty() {
             contents.kept.insert("the run history in /cron log");
+        }
+        if !contents.config_runs.is_empty() {
+            contents.kept.insert("the run history in /automation runs");
         }
         let has_workflows = storage.has_workflow_sessions_besides(project_id, &deleted);
         if has_workflows.map_err(text)? {
@@ -359,58 +400,81 @@ impl App {
     }
 
     /// Looks up what becomes of the files of a session that is deleted with the
-    /// ones below it, `tree`, and adds to `kept` what stays of them.
+    /// ones below it, `tree`, and adds to `contents` what stays of them, and
+    /// after how many days those go that it may have left on another one of
+    /// `clusters`.
     ///
     /// Returns after how many days its workspace on Kubernetes is deleted, if it
     /// has one.
     fn note_files(
         &self,
         tree: &[String],
+        clusters: &BTreeMap<String, u64>,
         elsewhere: &mut impl FnMut(&str) -> Option<Elsewhere>,
-        kept: &mut BTreeSet<&'static str>,
+        contents: &mut ProjectContents,
     ) -> Result<Option<u64>, String> {
         let text = |e: anyhow::Error| e.to_string();
-        let mut days = Vec::new();
+        let mut now_on = BTreeMap::new();
         for id in tree {
             let checkout = self.storage.session_checkout(id).map_err(text)?;
             if checkout.is_some_and(|it| it.worktree.is_some()) {
-                kept.insert("the worktrees of its sessions");
+                contents.kept.insert("the worktrees of its sessions");
             }
             match elsewhere(id) {
-                Some(Elsewhere::DeletedAfter(after)) => days.push(after),
+                Some(Elsewhere::DeletedAfter(cluster, days)) => {
+                    now_on.insert(cluster, days);
+                }
                 Some(Elsewhere::Kept(what)) => {
-                    kept.insert(what);
+                    contents.kept.insert(what);
                 }
                 None => {}
             }
         }
-        let (Some(first), Some(days)) = (tree.first(), days.into_iter().min()) else {
+        let Some(first) = tree.first() else {
             return Ok(None);
         };
         // All of a tree share the workspace of the session at its top. That one
         // stays when it is in another project.
         let top = self.storage.root_session_id(first).map_err(text)?;
-        Ok((top == *first).then_some(days))
+        if top != *first {
+            return Ok(None);
+        }
+        // The cleanup goes by the backend that made a workspace. Which ones a
+        // session was on before is not stored, so each may have files of it.
+        let others = clusters.iter().filter(|(id, _)| !now_on.contains_key(*id));
+        contents.left_days.extend(others.map(|(_, days)| *days));
+        Ok(now_on.into_values().min())
     }
 
-    /// Looks up [`Elsewhere`] by the id of a session, with what is stored and
-    /// configured now.
+    /// The configured clusters as [`cleanup_days`], and a lookup of [`Elsewhere`]
+    /// by the id of a session, with what is stored and configured now.
     ///
     /// Refuses while the config cannot be read: the default one has no cluster,
     /// so the question would hide that files are deleted there.
-    fn files_elsewhere(&self) -> Result<impl FnMut(&str) -> Option<Elsewhere> + use<>, String> {
+    fn files_elsewhere(
+        &self,
+    ) -> Result<
+        (
+            BTreeMap<String, u64>,
+            impl FnMut(&str) -> Option<Elsewhere> + use<>,
+        ),
+        String,
+    > {
         let config = self.session_processor.load_config_in_force();
         let config =
             config.map_err(|e| format!("cannot tell which files would be deleted: {e:#}"))?;
         let stored = self.storage.session_backends().map_err(|e| e.to_string())?;
+        let clusters = cleanup_days(&hosted_backends(&config));
         // Asked for every session, and there are only a few backends.
         let mut known = HashMap::<Option<String>, Option<Elsewhere>>::new();
-        Ok(move |id: &str| {
+        let lookup = move |id: &str| {
             let stored = stored.get(id).cloned();
-            *known
+            known
                 .entry(stored)
                 .or_insert_with_key(|stored| Elsewhere::of(&config, stored.as_deref()))
-        })
+                .clone()
+        };
+        Ok((clusters, lookup))
     }
 
     /// Whether the focused view works in the project.

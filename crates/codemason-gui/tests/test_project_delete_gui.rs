@@ -106,6 +106,7 @@ fn every_group_lists_its_entries_by_name() {
             job("weekly", "every 7d", true),
         ],
         kept: ["the run history in /cron log"].into(),
+        left_days: [].into(),
     };
     let (_runtime, harness) = asking(egui::vec2(1000.0, 800.0), contents);
 
@@ -198,6 +199,7 @@ fn a_long_list_scrolls_between_the_question_and_its_answers() {
 fn files_that_are_deleted_on_kubernetes_are_in_sight() {
     let mut contents = ProjectContents {
         active: (0..30).map(|n| session(&format!("work {n}"), 0)).collect(),
+        left_days: [7].into(),
         ..ProjectContents::default()
     };
     for it in &mut contents.active[..2] {
@@ -209,12 +211,17 @@ fn files_that_are_deleted_on_kubernetes_are_in_sight() {
         let (_runtime, harness) = window(SMALLEST, |app| app.open_row_action(asked));
         for text in [
             "Workspace files of 2 sessions on Kubernetes are deleted too, after 7 days",
+            "Any files left on Kubernetes are deleted too, after 7 days",
             "Kept: the project's folder",
             CANCEL,
         ] {
             let rect = harness.get_by_label(text).rect();
             assert!(window_rect.contains_rect(rect), "{text}: {rect:?}");
         }
+        // The list needs the room: the line that may not apply takes one row.
+        let [left, kept] = ["Any files left on Kubernetes", "Kept:"]
+            .map(|text| harness.get_by_label_contains(text).rect().height());
+        assert!(left < 1.5 * kept, "{left} for one row of {kept}");
     }
 }
 
