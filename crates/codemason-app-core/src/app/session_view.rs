@@ -416,6 +416,10 @@ pub struct SessionView {
     /// `true` when a run failed while this session was in the background
     /// and the user has not focused it since (FR-04).
     pub errored: bool,
+    /// Whether the last turn that reported failed, whether or not the user has
+    /// looked since. [`Self::last_turn_failed`] is what to ask: a turn that is
+    /// on its way has not reported yet.
+    pub(crate) turn_failed: bool,
     // ---- M6: per-session working directory ----
     /// The directory this session works in (`sessions.directory`). Empty
     /// until the session is created or loaded; focusing the session makes it
@@ -580,6 +584,7 @@ impl SessionView {
             pending_forcecleanup: None,
             unread: false,
             errored: false,
+            turn_failed: false,
             directory: std::path::PathBuf::new(),
             tool_list_views: HashMap::new(),
         }
@@ -628,6 +633,17 @@ impl SessionView {
         {
             self.swarm_state = None;
         }
+    }
+
+    /// Whether a turn runs, or has been sent and has yet to report its start.
+    pub(crate) fn turn_in_flight(&self) -> bool {
+        self.is_processing || self.cancel_flag.is_some()
+    }
+
+    /// Whether the last turn failed and no other has been started since,
+    /// looked at or not. A turn the user stopped has not failed.
+    pub(crate) fn last_turn_failed(&self) -> bool {
+        self.turn_failed && !self.turn_in_flight()
     }
 
     /// Returns what this session needs from the user right now.
@@ -757,6 +773,7 @@ impl std::fmt::Debug for SessionView {
             .field("swarm_active", &self.swarm_state.is_some())
             .field("unread", &self.unread)
             .field("errored", &self.errored)
+            .field("turn_failed", &self.turn_failed)
             .field("directory", &self.directory)
             .finish_non_exhaustive()
     }

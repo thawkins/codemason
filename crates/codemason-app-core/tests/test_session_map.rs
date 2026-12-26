@@ -7,15 +7,19 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use crate::term_events::CrosstermAppExt;
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
+use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::permission::PermissionRequest;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_agent::team::{MemberStatus, TeamMember, TeamStore};
 use codemason_app_core::app::{
-    App, CompletedTaskRow, PendingQuestion, PlanApprovalState, QuestionRequest, SessionView,
-    SpecImplState,
+    App, CompletedTaskRow, ConfiguredProvider, PendingQuestion, PlanApprovalState, ProviderSource,
+    QuestionRequest, QueuedInput, RowAction, SessionView, SpecImplState,
 };
 use codemason_app_core::message_blocks::SpecTaskState;
 use codemason_app_core::session_map::{
@@ -129,6 +133,37 @@ fn edit(app: &mut App, id: &str, change: impl FnOnce(&mut SessionView)) {
     view.session_id = Some(id.to_string());
     change(&mut view);
     app.background.insert_front(view);
+}
+
+async fn turn_starts(app: &mut App, id: &str) {
+    app.handle_event(Event::MessageStart {
+        session_id: id.to_string(),
+        message_id: "m-1".to_string(),
+    })
+    .await;
+}
+
+async fn turn_ends(app: &mut App, id: &str, reason: FinishReason) {
+    app.handle_event(Event::MessageEnd {
+        session_id: id.to_string(),
+        message_id: "m-1".to_string(),
+        reason,
+    })
+    .await;
+}
+
+async fn error(app: &mut App, id: &str, text: &str) {
+    app.handle_event(Event::AgentError {
+        session_id: id.to_string(),
+        error: text.to_string(),
+    })
+    .await;
+}
+
+/// Runs a turn of session `id`, which has to be open, that fails.
+async fn turn_fails(app: &mut App, id: &str) {
+    turn_starts(app, id).await;
+    error(app, id, "the model is gone").await;
 }
 
 fn question(session: &str) -> PendingQuestion {
@@ -349,7 +384,8 @@ async fn each_state_of_a_session() {
     app.storage
         .set_session_unread("unread", true)
         .expect("unread");
-    edit(&mut app, "failed", |view| view.errored = true);
+    edit(&mut app, "failed", |_| {});
+    turn_fails(&mut app, "failed").await;
     app.active_tasks
         .push(task("team", "sub-1", "explore", TaskStatus::Suspended));
     app.active_tasks
@@ -817,10 +853,115 @@ async fn filters_choose_sessions() {
 #[tokio::test]
 async fn failed_is_always_shown() {
     let (_temp, mut app) = app_with(&["failed", "idle"]);
-    edit(&mut app, "failed", |view| view.errored = true);
+    edit(&mut app, "failed", |_| {});
+    turn_fails(&mut app, "failed").await;
     let map = fresh(&mut app, NONE);
     assert_eq!(shown(&map), ["failed"]);
     assert_eq!(map.counts.idle, 1, "a failed session is not idle");
+}
+
+#[tokio::test]
+async fn a_failed_turn_in_the_focused_session_stays_failed_until_the_next() {
+    let (_temp, mut app) = app_with(&["s"]);
+    app.session.session_id = Some("s".to_string());
+    turn_fails(&mut app, "s").await;
+    let map = fresh(&mut app, NONE);
+    assert_eq!(shown(&map), ["s"], "it is always shown");
+    assert_eq!(session(&map, "s").work, Work::Failed);
+    // Some failures are followed by the end of the message.
+    turn_ends(&mut app, "s", FinishReason::Stop).await;
+    assert_eq!(session(&fresh(&mut app, ALL), "s").work, Work::Failed);
+
+    turn_starts(&mut app, "s").await;
+    assert_eq!(session(&fresh(&mut app, ALL), "s").work, Work::Working);
+    turn_ends(&mut app, "s", FinishReason::Stop).await;
+    assert_eq!(session(&fresh(&mut app, ALL), "s").work, Work::Idle);
+}
+
+#[tokio::test]
+async fn a_background_failure_stays_failed_when_opened() {
+    let (_temp, mut app) = app_with(&["s"]);
+    edit(&mut app, "s", |_| {});
+    turn_fails(&mut app, "s").await;
+    app.switch_to_session("s").expect("open it");
+    assert_eq!(app.session.session_id.as_deref(), Some("s"));
+    let map = fresh(&mut app, NONE);
+    assert_eq!(shown(&map), ["s"]);
+    assert_eq!(session(&map, "s").work, Work::Failed);
+}
+
+#[tokio::test]
+async fn a_dispatched_prompt_ends_the_failure_before_the_turn_reports() {
+    // A turn is on its way before its `MessageStart`: for `!command`, for as
+    // long as the command runs.
+    for queued in [false, true] {
+        let (_temp, mut app) = app_with(&["s"]);
+        app.session.session_id = Some("s".to_string());
+        turn_starts(&mut app, "s").await;
+        if queued {
+            app.session.input_queue.push_back(QueuedInput {
+                text: "go on".to_string(),
+                image_paths: Vec::new(),
+                origin: Default::default(),
+            });
+        }
+        error(&mut app, "s", "the model is gone").await;
+        if !queued {
+            assert_eq!(session(&fresh(&mut app, ALL), "s").work, Work::Failed);
+            app.configured_provider = Some(ConfiguredProvider {
+                id: "test".to_string(),
+                name: "test".to_string(),
+                source: ProviderSource::Database,
+            });
+            app.session.selected_model = Some("test/model".to_string());
+            app.session.input = "go on".to_string();
+            app.session.input_cursor = 5;
+            app.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+                .await;
+        }
+        assert_eq!(app.session.last_prompt, "go on", "queued: {queued}");
+        let map = fresh(&mut app, ALL);
+        assert_ne!(session(&map, "s").work, Work::Failed, "queued: {queued}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_was_reset_is_not_failed() {
+    let (_temp, mut app) = app_with(&["s"]);
+    edit(&mut app, "s", |_| {});
+    turn_fails(&mut app, "s").await;
+    app.open_row_action(RowAction::ResetSession {
+        session_id: "s".to_string(),
+        title: "s".to_string(),
+        messages: 1,
+    });
+    app.row_action_confirm_accept();
+    let map = fresh(&mut app, ALL);
+    assert_eq!(session(&map, "s").work, Work::Idle, "its turns are gone");
+}
+
+#[tokio::test]
+async fn a_turn_the_user_stopped_is_not_failed() {
+    let (_temp, mut app) = app_with(&["s"]);
+    app.session.session_id = Some("s".to_string());
+    turn_starts(&mut app, "s").await;
+    app.session.cancel_flag = Some(Arc::new(AtomicBool::new(true)));
+    // What was cut off can still report an error before the end.
+    error(&mut app, "s", "connection closed").await;
+    turn_ends(&mut app, "s", FinishReason::Cancelled).await;
+    assert_eq!(session(&fresh(&mut app, ALL), "s").work, Work::Idle);
+}
+
+#[tokio::test]
+async fn a_report_that_ends_no_turn_is_not_a_failure() {
+    // `/update` reports with the same event, also when all is well.
+    let (_temp, mut app) = app_with(&["focused", "parked"]);
+    app.session.session_id = Some("focused".to_string());
+    edit(&mut app, "parked", |_| {});
+    for id in ["focused", "parked"] {
+        error(&mut app, id, "[ok] codemason is up to date").await;
+        assert_eq!(session(&fresh(&mut app, ALL), id).work, Work::Idle, "{id}");
+    }
 }
 
 #[tokio::test]
@@ -1095,25 +1236,54 @@ async fn a_spec_run_shows_each_task() {
     }
 }
 
+/// Asserts that the spec run of `s` is paused and waits, once.
+fn assert_spec_waits(app: &mut App, case: &str) {
+    let map = fresh(app, ALL);
+    let run = session(&map, "s").spec_run.as_ref().expect("run card");
+    assert_eq!(run.state, SpecRunState::Paused, "{case}");
+    let wait = Waiting::SpecRun {
+        session_id: "s".to_string(),
+    };
+    assert_eq!(map.waiting, [wait], "{case}");
+    assert_eq!(map.counts.needs_you, 1, "{case}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_halted_spec_run_waits() {
-    for failed in [false, true] {
-        let (temp, mut app) = app_with(&["s"]);
-        run_spec(&mut app, "s", temp.path(), false).await;
-        edit(&mut app, "s", |view| {
-            view.is_processing = false;
-            view.errored = failed;
-            view.agent_halted = !failed;
-        });
-        let map = fresh(&mut app, ALL);
-        let run = session(&map, "s").spec_run.as_ref().expect("run card");
-        assert_eq!(run.state, SpecRunState::Paused, "failed: {failed}");
-        let wait = Waiting::SpecRun {
-            session_id: "s".to_string(),
-        };
-        assert_eq!(map.waiting, [wait], "failed: {failed}");
-        assert_eq!(map.counts.needs_you, 1);
-    }
+    let (temp, mut app) = app_with(&["s"]);
+    run_spec(&mut app, "s", temp.path(), false).await;
+    turn_ends(&mut app, "s", FinishReason::Cancelled).await;
+    assert_spec_waits(&mut app, "halted");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spec_run_that_failed_in_the_background_waits_when_opened() {
+    let (temp, mut app) = app_with(&["s"]);
+    run_spec(&mut app, "s", temp.path(), false).await;
+    error(&mut app, "s", "the model is gone").await;
+    assert_spec_waits(&mut app, "in the background");
+    app.switch_to_session("s").expect("open it");
+    assert_eq!(app.session.session_id.as_deref(), Some("s"));
+    assert_spec_waits(&mut app, "opened");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spec_run_that_failed_in_the_focused_session_waits() {
+    let (temp, mut app) = app_with(&["s"]);
+    run_spec(&mut app, "s", temp.path(), false).await;
+    app.switch_to_session("s").expect("open it");
+    let map = fresh(&mut app, ALL);
+    let run = session(&map, "s").spec_run.as_ref().expect("run card");
+    assert_eq!(run.state, SpecRunState::Running);
+
+    error(&mut app, "s", "the model is gone").await;
+    assert_spec_waits(&mut app, "focused");
+    // The next turn takes the run up again.
+    turn_starts(&mut app, "s").await;
+    let map = fresh(&mut app, ALL);
+    let run = session(&map, "s").spec_run.as_ref().expect("run card");
+    assert_eq!(run.state, SpecRunState::Running);
+    assert_eq!(map.waiting, []);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

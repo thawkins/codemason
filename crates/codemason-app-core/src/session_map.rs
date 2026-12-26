@@ -383,7 +383,7 @@ impl App {
             }
             if let Some(id) = &view.session_id
                 && view.spec_impl_state.is_some()
-                && spec_is_paused(self, view, id)
+                && spec_is_paused(view)
             {
                 present.push((ClockKey::SpecRun(id.clone()), Work::Paused));
             }
@@ -553,7 +553,7 @@ fn session_work(app: &App, id: &str) -> Work {
     let view = view_of(app, id);
     if view.is_some_and(|v| v.is_processing) {
         Work::Working
-    } else if view.is_some_and(|v| v.errored) {
+    } else if view.is_some_and(SessionView::last_turn_failed) {
         Work::Failed
     } else if app.sidebar.watching_sessions.contains(id) {
         Work::WaitsForAutofix
@@ -581,7 +581,7 @@ fn spec_run(app: &App, id: &str) -> Option<MapSpec> {
         spec_id: run.spec_id.clone(),
         specs_root: run.specs_root.clone(),
         tasks: run.task_rows(),
-        state: if spec_is_paused(app, view, id) {
+        state: if spec_is_paused(view) {
             SpecRunState::Paused
         } else {
             SpecRunState::Running
@@ -589,10 +589,10 @@ fn spec_run(app: &App, id: &str) -> Option<MapSpec> {
     })
 }
 
-/// Whether the live spec run of session `id`, open in `view`, has to be taken
-/// up again by the user.
-fn spec_is_paused(app: &App, view: &SessionView, id: &str) -> bool {
-    view.agent_halted || session_work(app, id) == Work::Failed
+/// Whether the live spec run of the session in `view` has to be taken up again
+/// by the user.
+fn spec_is_paused(view: &SessionView) -> bool {
+    view.agent_halted || view.last_turn_failed()
 }
 
 /// Reads the running loops. A run that changes them holds a lock for a moment;

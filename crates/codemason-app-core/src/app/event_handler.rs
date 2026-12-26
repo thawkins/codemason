@@ -1,7 +1,7 @@
 //! Event bus event handling for the TUI and GUI.
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::team::{self, Mailbox, MailboxMessage, MessageType, TeamMember, TeamStore};
 use codemason_agent::{
@@ -1632,6 +1632,8 @@ impl App {
     /// Handle [`Event::MessageStart`] for the focused session.
     fn on_message_start(&mut self, message_id: &str) {
         self.session.is_processing = true;
+        // Every turn reports its start here, whoever sent it.
+        self.session.turn_failed = false;
         // Only a turn that autopilot is still driving may clear the
         // completion latch. `agent_complete` switches autopilot off and
         // sets the latch from inside the tool phase, but the loop keeps
@@ -2301,6 +2303,12 @@ impl App {
 
     /// Handle [`Event::AgentError`] for the focused session.
     async fn on_agent_error(&mut self, error: &str) {
+        // Without a turn in flight this reports something else (`/update`), or
+        // the same failure again.
+        if self.session.turn_in_flight() {
+            let cancel = self.session.cancel_flag.as_ref();
+            self.session.turn_failed = !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
+        }
         self.session.is_processing = false;
         self.session.cancel_flag = None;
         self.session.agent_halted = false;

@@ -2288,6 +2288,7 @@ impl App {
         self.session.last_input_tokens = 0;
         self.session.unread = false;
         self.session.errored = false;
+        self.session.turn_failed = false;
         self.reset_message_cache();
     }
 
