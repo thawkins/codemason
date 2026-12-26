@@ -10312,8 +10312,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
         let working_dir = self.cwd_path.clone();
+        let event_bus = self.event_bus.clone();
+        let fork_flag = skill.is_forked().then(|| flag.clone());
 
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             match codemason_agent::skill::invoke::invoke_skill(
                 &skill,
                 &args_owned,
@@ -10369,9 +10371,17 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     // A skill the user asked for did not run: that is a visible
                     // failure, not debug detail.
                     tracing::warn!(error = %e, "Failed to invoke skill");
+                    // No turn starts, so this is what lets the queue go on.
+                    event_bus.publish(codemason_agent::event::Event::AgentError {
+                        session_id: sid,
+                        error: format!("skill failed: {e}"),
+                    });
                 }
             }
         });
+        if let Some(flag) = fork_flag {
+            self.session.forked_skill = Some((task, flag));
+        }
         true
     }
 

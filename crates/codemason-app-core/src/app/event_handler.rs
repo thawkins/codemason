@@ -1648,6 +1648,7 @@ impl App {
         self.session.is_processing = true;
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
+        self.session.error_ended_turn = false;
         // Only a turn that autopilot is still driving may clear the
         // completion latch. `agent_complete` switches autopilot off and
         // sets the latch from inside the tool phase, but the loop keeps
@@ -1695,9 +1696,15 @@ impl App {
             self.session.force_new_message = true;
             return;
         }
-        self.session.is_processing = false;
-        self.session.cancel_flag = None;
         let failed = self.session.failed_message.take().as_deref() == Some(message_id);
+        // The error of a failed turn comes before this end of it, and has let the
+        // queue go on: a turn that is in flight by now is the next one.
+        let ended = std::mem::take(&mut self.session.error_ended_turn);
+        let next_in_flight = failed && ended && self.session.turn_in_flight();
+        if !next_in_flight {
+            self.session.is_processing = false;
+            self.session.cancel_flag = None;
+        }
         if failed {
             self.session.turn_failed = true;
         }
@@ -1820,7 +1827,9 @@ impl App {
         // precisely so the oldest entry can run, so it forces the drain at
         // the very boundary its own cancel opened - otherwise the deferred
         // run would never fire on the cancelled path.
-        if *reason != FinishReason::Cancelled || self.session.queue_next_pending {
+        if !next_in_flight
+            && (*reason != FinishReason::Cancelled || self.session.queue_next_pending)
+        {
             self.advance_input_queue().await;
         }
     }
@@ -2344,6 +2353,7 @@ impl App {
             let cancel = self.session.cancel_flag.as_ref();
             let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
             self.session.turn_failed = !stopped;
+            self.session.error_ended_turn = true;
             // A `/spec impl` run is paused by either, so that the queue below
             // sends no wake-up of Auto-fix.
             self.session.agent_halted = stopped;
@@ -5033,17 +5043,17 @@ impl App {
             format!("spec: implementing {spec_id} - task {rank}/{total}")
         };
 
-        let event_bus = self.event_bus.clone();
-        let sid = session_id;
-        tokio::spawn(async move {
-            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
-                tracing::warn!(error = %e, "spec: implementation failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec implementation failed: {e}"),
-                });
-            }
-        });
+        // Exactly one error: a second one would end the turn that the queue has
+        // started after the first.
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            session_id,
+            prompt,
+            agent,
+            flag,
+            "spec implementation",
+        ));
     }
 
     /// Say in the transcript that the spec run waits at its task, because

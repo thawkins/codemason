@@ -337,3 +337,149 @@ async fn auto_fix_without_a_paused_run_is_unchanged() {
         assert!(queued(&run).is_empty(), "no run, before: {before}");
     }
 }
+
+/// Adds the skill `name` to the project of `run`, `forked` or in the session.
+fn add_skill(run: &Run, name: &str, forked: bool) {
+    let folder = run.app.cwd_path.join(".agents/skills").join(name);
+    std::fs::create_dir_all(&folder).expect("skill folder");
+    let fork = if forked { "context: fork\n" } else { "" };
+    let pack = format!("---\nname: {name}\ndescription: A pack.\n{fork}---\n\nSay done.\n");
+    std::fs::write(folder.join("SKILL.md"), pack).expect("skill");
+}
+
+/// A queued command that starts a turn ends the drain: neither the wake-up that
+/// it went past nor the prompt behind it starts another turn beside it. Both go
+/// out later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_command_that_starts_a_turn_runs_alone() {
+    let mut wrong = Vec::new();
+    for (command, first, forked) in [
+        ("/tiny", "/tiny", false),
+        ("/forked", "/forked", true),
+        ("/resume", "interrupted", false),
+    ] {
+        let stops = command == "/resume";
+        let fault = if stops {
+            Fault::AcpHangs
+        } else {
+            Fault::Client
+        };
+        let mut run = Box::pin(watched(fault)).await;
+        add_skill(&run, "tiny", false);
+        add_skill(&run, "forked", true);
+        run.dispatch();
+        wake(&mut run, "wake").await;
+        if stops {
+            run.stop_while_it_replies().await;
+        }
+        queue_prompt(&mut run, command);
+        queue_prompt(&mut run, "later");
+        // The next error drains the queue, and all is well again.
+        let error = if stops {
+            Event::AgentError {
+                session_id: "s".to_string(),
+                error: "update failed".to_string(),
+            }
+        } else {
+            loop {
+                let event = run.bus.recv().await.expect("an event");
+                if matches!(event, Event::AgentError { .. }) {
+                    break event;
+                }
+                run.app.handle_event(event).await;
+            }
+        };
+        run.configure(Fault::None);
+        run.app.handle_event(error).await;
+
+        let (now, waiting) = (sent(&run), queued(&run));
+        if now.len() != 1 || !now[0].contains(first) || waiting != ["wake", "later"] {
+            wrong.push(format!("{command}, at once: {now:?}, {waiting:?}"));
+        }
+        // Until the queue is empty, or nothing has come for five seconds.
+        let mut quiet = 0;
+        while quiet < 10 && !(queued(&run).is_empty() && run.view().cancel_flag.is_none()) {
+            let wait = std::time::Duration::from_millis(500);
+            quiet += 1;
+            if let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
+                run.app.handle_event(event.expect("an event")).await;
+                quiet = 0;
+            }
+            poll(&mut run).await;
+        }
+        // A skill in a session of its own does not take the paused run up again.
+        let rest: &[&str] = if forked {
+            &["later", "task", "wake"]
+        } else {
+            &["task", "wake", "later"]
+        };
+        if sent(&run)[1..] != *rest || !queued(&run).is_empty() {
+            wrong.push(format!(
+                "{command}, later: {:?}, {:?}",
+                sent(&run),
+                queued(&run)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// `Next` in the menu stops a turn of the run only for an entry that can go out
+/// then: the pause that follows would hold the wake-ups back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_does_not_stop_a_spec_turn_for_a_wake_up() {
+    let mut wrong = Vec::new();
+    // Is there a run, a prompt of the user, and is the turn stopped?
+    for (runs, prompt, stops) in [
+        (true, false, false),
+        (true, true, true),
+        (false, false, true),
+    ] {
+        let mut run = Box::pin(watched(Fault::AcpHangs)).await;
+        run.dispatch();
+        if !runs {
+            run.app.session.spec_impl_state = None;
+        }
+        wake(&mut run, "wake").await;
+        if prompt {
+            queue_prompt(&mut run, "go on");
+        }
+        next(&mut run, true).await;
+        let flag = run.view().cancel_flag.as_ref().expect("a turn runs");
+        let stopped = flag.load(Ordering::Relaxed);
+        let pending = run.view().queue_next_pending;
+        let says = run.app.status.contains("only Auto-fix wake-ups");
+        if stopped != stops || pending != stops || says == stops {
+            wrong.push(format!(
+                "run: {runs}, prompt: {prompt}: stopped: {stopped}, pending: {pending}, {}",
+                run.app.status
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A skill that cannot start has no turn whose end would send the entries
+/// behind it. On this runtime its task runs only once the test waits, so the
+/// file is gone by then.
+#[tokio::test]
+async fn the_queue_goes_on_after_a_skill_that_cannot_start() {
+    let mut run = watched(Fault::None).await;
+    run.app.session.is_processing = false;
+    add_skill(&run, "tiny", false);
+    queue_prompt(&mut run, "/tiny");
+    queue_prompt(&mut run, "later");
+    run.app.advance_input_queue().await;
+    assert_eq!(queued(&run), ["later"]);
+    let packs = run.app.cwd_path.join(".agents");
+    std::fs::remove_dir_all(packs).expect("remove it");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !queued(&run).is_empty() && tokio::time::Instant::now() < deadline {
+        let wait = std::time::Duration::from_millis(500);
+        if let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
+            run.app.handle_event(event.expect("an event")).await;
+        }
+    }
+    assert_eq!(queued(&run), [] as [&str; 0]);
+    assert_eq!(run.view().last_prompt, "later");
+}

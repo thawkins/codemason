@@ -1,6 +1,6 @@
 //! Session, team, and miscellaneous operations for the TUI and GUI.
 use std::collections::BTreeSet;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LockResult, MutexGuard};
 
 use crate::context_items::{self, bytes_to_tokens};
@@ -53,6 +53,10 @@ pub const PERMISSION_ANSWER_DELAY: std::time::Duration = std::time::Duration::fr
 /// The status when `Next` finds only entries that wait for the spec run.
 pub(super) const NEXT_WAITS_FOR_SPEC: &str =
     "queue: Auto-fix waits until the paused spec run goes on";
+
+/// What `Next` says when it leaves a turn of a `/spec impl` run alone.
+const NEXT_KEEPS_SPEC_TURN: &str =
+    "queue: only Auto-fix wake-ups are waiting - the spec run goes on";
 
 /// The answer published when the user declines to answer a question (spec
 /// `userquestion` FR-011).
@@ -4045,8 +4049,10 @@ impl App {
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
             // so it ends the drain; a synchronous slash command leaves the boundary
-            // free and the loop continues with the next queued entry.
-            if self.dispatch_queued_input(entry).await {
+            // free and the loop continues with the next queued entry. A command that
+            // starts a turn (a skill, `/resume`) has only set `cancel_flag` by now,
+            // which the guard above does not read, so it ends the drain here.
+            if self.dispatch_queued_input(entry).await || self.session.turn_in_flight() {
                 return;
             }
         }
@@ -4095,6 +4101,15 @@ impl App {
     ///
     /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
+        let ended = |skill: &mut (tokio::task::JoinHandle<()>, _)| skill.0.is_finished();
+        if let Some((_, flag)) = self.session.forked_skill.take_if(ended) {
+            let current = self.session.cancel_flag.as_ref();
+            if current.is_some_and(|current| Arc::ptr_eq(current, &flag)) {
+                self.session.cancel_flag = None;
+                // As after a turn, the queue stays when the user stopped it.
+                self.session.queue_awaits_drain |= !flag.load(Ordering::Relaxed);
+            }
+        }
         if self.session.queue_awaits_prompt && !self.session.returned_prompt_waits() {
             self.session.queue_awaits_prompt = false;
             self.session.queue_awaits_drain = true;
@@ -4272,6 +4287,17 @@ impl App {
                 LogLevel::Warn,
                 "queue: Next deferred - compaction owns the turn (FR-030)".to_string(),
             );
+            self.close_queue_menu();
+            return;
+        }
+        // The pause that follows a stopped spec turn holds the wake-ups back, so
+        // with nothing else to send the turn goes on.
+        let mut queue = self.session.input_queue.iter();
+        if self.session.is_processing
+            && self.session.spec_impl_state.is_some()
+            && queue.all(|entry| entry.origin == MessageOrigin::Autofix)
+        {
+            self.status = NEXT_KEEPS_SPEC_TURN.to_string();
             self.close_queue_menu();
             return;
         }

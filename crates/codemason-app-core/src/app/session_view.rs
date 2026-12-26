@@ -129,6 +129,10 @@ pub struct SessionView {
     /// housekeeping pass resumes the queue, so an entry queued behind a `/compact` is not stranded
     /// until some unrelated turn finishes (compaction emits no `MessageEnd`).
     pub queue_awaits_drain: bool,
+    /// A skill that runs in a session of its own, and the `cancel_flag` it was
+    /// started with. No event of this session tells its end, so the
+    /// housekeeping pass looks for it and frees the boundary for the queue.
+    pub(crate) forked_skill: Option<(tokio::task::JoinHandle<()>, Arc<AtomicBool>)>,
     /// The prompt of a failed automatic compaction went back into the input,
     /// and the queue was written after it. Read through
     /// [`Self::returned_prompt_waits`]; it ends when the person sends a
@@ -425,6 +429,8 @@ pub struct SessionView {
     /// [`Self::turn_failed`] cannot say so while the turn runs: a turn can
     /// survive an error it reported.
     pub(crate) failed_message: Option<String>,
+    /// An `AgentError` has ended a turn whose `MessageEnd` is yet to come.
+    pub(crate) error_ended_turn: bool,
     /// The message whose `MessageEnd` will close a turn that was cut off, and
     /// what cut it off.
     pub(crate) cut_off_message: Option<(String, CutOff)>,
@@ -512,6 +518,7 @@ impl SessionView {
             queue_next_pending: false,
             queue_awaits_focus: false,
             queue_awaits_drain: false,
+            forked_skill: None,
             queue_awaits_prompt: false,
             wrap_it_default_branch: None,
             pending_send_after_compact: None,
@@ -598,6 +605,7 @@ impl SessionView {
             errored: false,
             turn_failed: false,
             failed_message: None,
+            error_ended_turn: false,
             cut_off_message: None,
             cut_off: false,
             directory: std::path::PathBuf::new(),
