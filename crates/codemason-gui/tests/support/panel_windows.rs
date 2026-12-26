@@ -44,7 +44,7 @@ pub const CTRL: Modifiers = Modifiers {
 };
 
 /// The seconds from one frame of the harness to the next.
-const STEP: f64 = 0.25;
+pub const STEP: f64 = 0.25;
 
 /// A running window over a project folder of its own.
 pub struct Rig {

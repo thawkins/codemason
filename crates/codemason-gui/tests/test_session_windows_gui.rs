@@ -494,6 +494,35 @@ fn an_idle_window_asks_for_no_redraw() {
 }
 
 #[test]
+fn an_app_with_four_idle_windows_draws_nothing() {
+    let mut rig = rig();
+    // The cursor of the window with the keyboard blinks.
+    let ctx = rig.harness.ctx.clone();
+    ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    // It looks for new pull requests every 20 seconds while it is shown.
+    rig.app_mut().sidebar.visible = false;
+    let ids = open_sessions(&mut rig, ["a", "b", "c", "d", "e"]);
+    change(&mut rig, ids.each_ref(), |view, id| {
+        view.messages = support::session_windows::transcript(id, 1000);
+    });
+    let windows = ids[..4].iter().map(|id| rig.tear_off_session(id));
+    let windows: Vec<_> = windows.map(viewport_id).collect();
+    rig.step_until("nothing runs", |app| !app.has_pending_work());
+    rig.steps(20);
+    let frames = |rig: &Rig| -> Vec<usize> {
+        let windows = windows.iter().map(|window| rig.windows.frames(*window));
+        windows.collect()
+    };
+    let before = frames(&rig);
+    for round in 0..30 {
+        // The work of the main window did not run, so that asked for no frame either.
+        assert_eq!(rig.wait_hidden(), 0, "round {round}");
+        rig.wait_without_main();
+    }
+    assert_eq!(frames(&rig), before);
+}
+
+#[test]
 fn nothing_stays_entered() {
     let mut rig = rig();
     let [a, b] = open_sessions(&mut rig, ["a", "b"]);
