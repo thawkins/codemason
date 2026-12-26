@@ -398,7 +398,6 @@ async fn a_request_of_a_closed_session_is_dropped() {
     assert!(!app.show_log);
 }
 
-/// The question is in the main window, which goes on showing its session.
 /// The selection would be that of the window, so nothing is done.
 #[tokio::test]
 async fn a_request_is_not_run_while_a_session_is_entered() {
@@ -431,6 +430,7 @@ async fn a_request_is_not_run_while_a_session_is_entered() {
     assert!(!app.show_log);
 }
 
+/// The question is in the main window, which goes on showing its session.
 #[tokio::test]
 async fn deleting_from_a_window_asks_in_the_main_window() {
     let root = crate::scratch_tempdir("place-delete-");
