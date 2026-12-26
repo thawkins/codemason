@@ -3303,13 +3303,15 @@ cdmn workflow run build-and-review goal="add a --version flag"   # in a shell
 `run` first lists the agents and commands it will use. The run continues until
 it ends or reaches the approval. In a shell it then exits with code 3.
 
-**4. Approve or reject** (only you can; there is no timeout). A terminal is
-required, which stops scripts and ordinary agent commands; it is not a security
-boundary against a program that deliberately uses or imitates your terminal.
+**4. Approve or reject** (only you can; there is no timeout). In a shell this
+needs a terminal that you opened yourself: `approve` and `reject` refuse in
+scripts, in an agent's shell, and usually in a terminal opened from codemason.
+This is not a security boundary against a program that detaches itself from
+codemason on purpose.
 
 ```
 /workflow approve <run>           # in the app
-cdmn workflow approve <run>       # in a real terminal
+cdmn workflow approve <run>       # in a terminal you opened
 cdmn workflow reject <run> "needs tests"
 ```
 

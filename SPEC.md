@@ -8435,10 +8435,13 @@ Closing the application interrupts its runs.
   not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
-  input or output is not a terminal, which an agent's shell never has. There is
-  no timeout. The terminal rule stops scripts and ordinary agent commands; it
-  is not a security boundary against a program that deliberately uses or
-  imitates your terminal.
+  input or output is not a terminal, and when codemason is among the programs
+  that started them (the parent process, its parent, and so on). The second rule
+  covers an agent's shell that borrows your terminal or makes its own. It also
+  covers a terminal window that is a child process of codemason, as most opened
+  with "Open in" are: use the app or a terminal you opened yourself. There is no
+  timeout. These rules are not a security boundary: a program that detaches
+  itself from codemason first, or edits the session database, gets past them.
 
 ### 19H.6 Storage, ownership and recovery
 
