@@ -381,6 +381,19 @@ pub enum Event {
         /// Human-readable error description.
         error: String,
     },
+    /// The turn that the next [`Self::MessageEnd`] with this message id closes
+    /// has failed: it did no work, or did not finish it.
+    ///
+    /// Neither neighbour says so. An [`Self::AgentError`] can also report
+    /// something that the turn survives (a tool that hangs), and the reason of
+    /// the `MessageEnd` of a failed turn is [`FinishReason::Stop`]. A turn that
+    /// fails without a `MessageEnd` reports only the `AgentError`.
+    TurnFailed {
+        /// Session whose turn failed.
+        session_id: String,
+        /// The id that the closing `MessageEnd` carries.
+        message_id: String,
+    },
     /// A local service (e.g. a keyless local provider's runtime) failed to
     /// start within the configured timeout.
     ///
@@ -1507,6 +1520,7 @@ impl Event {
             Self::AgentNotice { .. } => "AgentNotice",
             Self::AutofixTrigger { .. } => "AutofixTrigger",
             Self::AgentError { .. } => "AgentError",
+            Self::TurnFailed { .. } => "TurnFailed",
             Self::ServiceStartError { .. } => "ServiceStartError",
             Self::McpStatusChanged { .. } => "McpStatusChanged",
             Self::McpServerEnabledChanged { .. } => "McpServerEnabledChanged",
@@ -1605,6 +1619,7 @@ impl Event {
             | Self::AgentNotice { session_id, .. }
             | Self::AutofixTrigger { session_id, .. }
             | Self::AgentError { session_id, .. }
+            | Self::TurnFailed { session_id, .. }
             | Self::ServiceStartError { session_id, .. }
             | Self::TokenUsage { session_id, .. }
             | Self::RunCostSummary { session_id, .. }

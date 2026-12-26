@@ -537,6 +537,78 @@ async fn no_dispatch_when_local_and_unbound() {
 }
 
 // ---------------------------------------------------------------------------
+// A failed turn says so before it ends
+// ---------------------------------------------------------------------------
+
+/// Whether `events` say of the turn that they end that it failed: once, and
+/// right before the `MessageEnd` with the same message id.
+fn turn_failed(events: &[Event]) -> bool {
+    let ends: Vec<usize> = (0..events.len())
+        .filter(|&i| matches!(events[i], Event::MessageEnd { .. }))
+        .collect();
+    assert_eq!(ends.len(), 1, "one end: {events:?}");
+    let failures = events
+        .iter()
+        .filter(|e| matches!(e, Event::TurnFailed { .. }))
+        .count();
+    if failures == 0 {
+        return false;
+    }
+    assert_eq!(failures, 1, "said once: {events:?}");
+    let Event::MessageEnd { message_id, .. } = &events[ends[0]] else {
+        unreachable!("filtered above");
+    };
+    assert!(
+        matches!(&events[ends[0] - 1], Event::TurnFailed { message_id: id, .. } if id == message_id),
+        "right before its end: {events:?}"
+    );
+    true
+}
+
+/// Runs one turn of `agent` under `config` and returns what it published.
+async fn events_of_turn(config: CodemasonConfig, agent: AgentInfo) -> Vec<Event> {
+    let processor = make_processor(config);
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let mut rx = processor.event_bus.subscribe();
+    let cancel = Arc::new(AtomicBool::new(false));
+    // The events are what is looked at.
+    let _ = processor
+        .process_message(&session_id, "go", &agent, cancel)
+        .await;
+    drain(&mut rx)
+}
+
+#[tokio::test]
+async fn every_failed_dispatch_says_that_the_turn_failed() {
+    let general = || AgentInfo::new("general", "General");
+    // No model: the client of a local turn cannot be made.
+    let events = events_of_turn(CodemasonConfig::default(), general()).await;
+    assert!(turn_failed(&events), "client");
+    let events = events_of_turn(remote_config(&uid(), &dead_url()), general()).await;
+    assert!(turn_failed(&events), "remote");
+    let script = write_script("rad_fail_agent.py", "import sys\nsys.exit(7)\n");
+    let agent = AgentInfo::new("rad-acp-fail", "Rad ACP");
+    let events = events_of_turn(acp_config("rad-acp-fail", &script), agent).await;
+    assert!(turn_failed(&events), "ACP");
+}
+
+/// The relay itself works; it is the server's own turn that fails.
+#[tokio::test]
+async fn a_turn_that_failed_on_the_remote_server_has_failed_here() {
+    let failed = "event: agent_error\ndata: {\"error\":\"no client\"}\n\n\
+                  event: turn_failed\ndata: {\"message_id\":\"m1\"}\n\n\
+                  event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
+    for (body, expected) in [(failed, true), (REMOTE_ALL_UPDATES, false)] {
+        let (url, handle) = start_mock_server(body.to_string()).await;
+        let agent = AgentInfo::new("general", "General");
+        let events = events_of_turn(remote_config(&uid(), &url), agent).await;
+        assert_eq!(turn_failed(&events), expected, "{body}");
+        handle.abort();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // ACP agent turn
 // ---------------------------------------------------------------------------
 

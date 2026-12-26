@@ -256,6 +256,7 @@ impl SessionProcessor {
                     session_id: session_id.to_string(),
                     error: detail,
                 });
+                self.publish_turn_failed(session_id, &assistant_msg_id);
                 self.publish_dispatch_turn_end(
                     session_id,
                     assistant_msg_id,

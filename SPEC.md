@@ -4468,6 +4468,8 @@ implementation (`codemason_specs::converge`).
   and `wait_agents`. The driver derives the group from its runner snapshot:
   when the turn ends it stops on any blocked group task, auto-completes the
   rest and advances past the group. Without the flag every group is one task.
+  A turn that failed (`Event::TurnFailed` before its `MessageEnd`) changes no
+  task: the run stays at the group, and the next good turn takes it up again.
 - **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
   Alternatives considered, Rationale per decision) and a runnable
   `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer
@@ -7687,7 +7689,8 @@ that mirrors the remote stream onto the local bus lives in
   `tool_call_start`/`tool_call_end`, `tool_result`, `agent_notice`,
   `permission_requested`, and `question_requested` render exactly like a local turn
   (FR-021). The assistant placeholder is persisted and updated with the mirrored
-  text, so a remote turn is resumable like any other.
+  text, so a remote turn is resumable like any other. A `turn_failed` frame marks
+  the local turn as failed too.
 - **Auth and descriptor (FR-004, FR-030).** A `remote` descriptor carries `url`
   (base URL) and `api_key`; the key is sent as a bearer token on every request and
   is redacted from diagnostics. `Config::effective_backend_config()` resolves both

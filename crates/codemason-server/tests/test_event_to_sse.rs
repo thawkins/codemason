@@ -345,6 +345,17 @@ fn test_agent_error() {
     assert_eq!(v["error"], "model timeout");
 }
 
+#[test]
+fn test_turn_failed() {
+    let (name, v) = parse_data(&Event::TurnFailed {
+        session_id: "s1".into(),
+        message_id: "m1".into(),
+    });
+    assert_eq!(name, "turn_failed");
+    assert_eq!(v["session_id"], "s1");
+    assert_eq!(v["message_id"], "m1");
+}
+
 // -- Infrastructure events (no session_id) --------------------------------
 
 #[test]

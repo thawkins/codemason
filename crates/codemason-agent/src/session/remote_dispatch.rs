@@ -41,7 +41,7 @@ pub fn remote_backend_for_config(config: &codemason_config::Config) -> Option<Ba
 /// Every event is re-published under the **local** session id, because the TUI
 /// filters on it; the remote session id is an implementation detail of the
 /// transport. `MessageEnd` is handled by the caller, which knows the assistant
-/// placeholder id, so it is a no-op here.
+/// placeholder id, so it is a no-op here, and so is `TurnFailed`.
 fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
     match update {
         RemoteUpdate::SessionCreated => {}
@@ -152,7 +152,7 @@ fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
                 ),
             });
         }
-        RemoteUpdate::MessageEnd { .. } => {}
+        RemoteUpdate::TurnFailed | RemoteUpdate::MessageEnd { .. } => {}
         RemoteUpdate::Other { .. } => {}
     }
 }
@@ -408,8 +408,12 @@ impl SessionProcessor {
         .await;
 
         // 4. Persist the final assistant message (the mirrored text).
+        let mut failed_there = false;
         let (text, reason, failure): (String, FinishReason, Option<RemoteError>) = match outcome {
-            Ok(outcome) => (outcome.text, finish_reason_for(&outcome.stop_reason), None),
+            Ok(outcome) => {
+                failed_there = outcome.failed;
+                (outcome.text, finish_reason_for(&outcome.stop_reason), None)
+            }
             Err(error) => (String::new(), FinishReason::Stop, Some(error)),
         };
         let mut assistant_msg = Message::new(
@@ -424,7 +428,12 @@ impl SessionProcessor {
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
             None => {
-                let termination = if matches!(reason, FinishReason::Cancelled) {
+                // The server has reported why, and that was mirrored; the end
+                // published here has an id of this computer.
+                if failed_there {
+                    self.publish_turn_failed(session_id, &assistant_msg_id);
+                }
+                let termination = if failed_there || matches!(reason, FinishReason::Cancelled) {
                     codemason_types::activity::TerminationReason::Interrupted
                 } else {
                     codemason_types::activity::TerminationReason::Completed
@@ -488,6 +497,7 @@ impl SessionProcessor {
             session_id: session_id.to_string(),
             error: describe(&backend_error, display_name),
         });
+        self.publish_turn_failed(session_id, assistant_msg_id);
         self.publish_dispatch_turn_end(
             session_id,
             assistant_msg_id.to_string(),

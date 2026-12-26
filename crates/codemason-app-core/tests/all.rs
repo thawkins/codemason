@@ -671,6 +671,8 @@ mod test_slash_team_create_leader;
 mod test_slash_teams_deep;
 #[path = "test_slash_tools.rs"]
 mod test_slash_tools;
+#[path = "test_spec_impl_failed_turn.rs"]
+mod test_spec_impl_failed_turn;
 #[path = "test_spec_impl_parallel.rs"]
 mod test_spec_impl_parallel;
 #[path = "test_spec_jtbd.rs"]

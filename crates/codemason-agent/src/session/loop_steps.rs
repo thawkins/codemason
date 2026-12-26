@@ -40,7 +40,7 @@ const MAX_TOOL_CALL_ARGS_BYTES: usize = 1024 * 1024;
 const TRUNCATED_ARGS_SENTINEL: &str = "\" __args_truncated__";
 
 use crate::agent::AgentInfo;
-use crate::event::{Event, EventBus, FinishReason};
+use crate::event::{Event, FinishReason};
 use crate::llm::{ChatContent, ChatMessage, ChatRequest, StreamEvent, ToolDefinition};
 use crate::session::history::{
     PendingToolCall, estimate_request_bytes_with_tool_bytes, history_to_chat_messages,
@@ -207,8 +207,8 @@ impl SessionProcessor {
     /// client for the turn. Also loads the config once (PERF-001), wraps it in
     /// `Arc` (PERF-009), and resolves the working directory + team context.
     ///
-    /// On any failure this publishes an `AgentError` + `MessageEnd` event via
-    /// `publish_error` and returns `Err`.
+    /// On any failure this ends the turn on the event bus with
+    /// [`Self::publish_turn_error`] and returns `Err`.
     pub(crate) async fn prepare_client(
         &self,
         session_id: &str,
@@ -216,18 +216,6 @@ impl SessionProcessor {
         agent: &AgentInfo,
         cancel_flag: &std::sync::atomic::AtomicBool,
     ) -> Result<TurnClient> {
-        let publish_error = |bus: &EventBus, sid: &str, msg_id: &str, err: &str| {
-            bus.publish(Event::AgentError {
-                session_id: sid.to_string(),
-                error: err.to_string(),
-            });
-            bus.publish(Event::MessageEnd {
-                session_id: sid.to_string(),
-                message_id: msg_id.to_string(),
-                reason: FinishReason::Stop,
-            });
-        };
-
         // PERF-001 / P-2: load the config once for the whole turn. The
         // `load_config_cached` helper caches the resolved config keyed by
         // the mtimes of every contributing file, so a session whose config
@@ -260,7 +248,7 @@ impl SessionProcessor {
                 m.clone()
             } else {
                 let err = format!("Agent '{}' has no model configured", agent.name);
-                publish_error(&self.event_bus, session_id, user_msg_id, &err);
+                self.publish_turn_error(session_id, user_msg_id, &err);
                 bail!("{err}");
             }
         };
@@ -270,7 +258,7 @@ impl SessionProcessor {
                 Some(p) => p,
                 None => {
                     let err = format!("Provider '{}' not found", model_ref.provider_id);
-                    publish_error(&self.event_bus, session_id, user_msg_id, &err);
+                    self.publish_turn_error(session_id, user_msg_id, &err);
                     bail!("{err}");
                 }
             }
@@ -281,7 +269,7 @@ impl SessionProcessor {
                 Ok(k) => k,
                 Err(e) => {
                     let err = e.to_string();
-                    publish_error(&self.event_bus, session_id, user_msg_id, &err);
+                    self.publish_turn_error(session_id, user_msg_id, &err);
                     return Err(e);
                 }
             }
@@ -410,7 +398,7 @@ impl SessionProcessor {
                     }
                     Err(e) => {
                         let err = e.to_string();
-                        publish_error(&self.event_bus, session_id, user_msg_id, &err);
+                        self.publish_turn_error(session_id, user_msg_id, &err);
                         return Err(e);
                     }
                 }
@@ -458,7 +446,7 @@ impl SessionProcessor {
             match self.session_config_for(&cfg, session_id).await {
                 Ok(config) => config,
                 Err(e) => {
-                    publish_error(&self.event_bus, session_id, user_msg_id, &format!("{e:#}"));
+                    self.publish_turn_error(session_id, user_msg_id, &format!("{e:#}"));
                     return Err(e);
                 }
             };

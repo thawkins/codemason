@@ -420,6 +420,10 @@ pub struct SessionView {
     /// looked since. [`Self::last_turn_failed`] is what to ask: a turn that is
     /// on its way has not reported yet.
     pub(crate) turn_failed: bool,
+    /// The message whose `MessageEnd` will close a turn that failed.
+    /// [`Self::turn_failed`] cannot say so while the turn runs: a turn can
+    /// survive an error it reported.
+    pub(crate) failed_message: Option<String>,
     // ---- M6: per-session working directory ----
     /// The directory this session works in (`sessions.directory`). Empty
     /// until the session is created or loaded; focusing the session makes it
@@ -585,6 +589,7 @@ impl SessionView {
             unread: false,
             errored: false,
             turn_failed: false,
+            failed_message: None,
             directory: std::path::PathBuf::new(),
             tool_list_views: HashMap::new(),
         }
@@ -774,6 +779,7 @@ impl std::fmt::Debug for SessionView {
             .field("unread", &self.unread)
             .field("errored", &self.errored)
             .field("turn_failed", &self.turn_failed)
+            .field("failed_message", &self.failed_message)
             .field("directory", &self.directory)
             .finish_non_exhaustive()
     }

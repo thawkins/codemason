@@ -501,6 +501,12 @@ impl App {
                 ref session_id,
                 ref error,
             } => self.report_closed_session_error(session_id, error),
+            Event::TurnFailed {
+                ref session_id,
+                ref message_id,
+            } if self.is_current_session(session_id) => {
+                self.session.failed_message = Some(message_id.clone());
+            }
             Event::TokenUsage {
                 ref session_id,
                 input_tokens,
@@ -1684,6 +1690,10 @@ impl App {
         }
         self.session.is_processing = false;
         self.session.cancel_flag = None;
+        let failed = self.session.failed_message.take().as_deref() == Some(message_id);
+        if failed {
+            self.session.turn_failed = true;
+        }
         if *reason == FinishReason::Cancelled {
             self.session.agent_halted = true;
             self.status = "halted - /resume to continue".to_string();
@@ -1736,8 +1746,9 @@ impl App {
         // /spec impl sequential driver: after each agent turn ends,
         // check the just-run task's status and dispatch the next task
         // (or finish the run). Skip when the turn was cancelled so the
-        // user can resume manually with `/spec impl`.
-        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled {
+        // user can resume manually with `/spec impl`, and when it failed:
+        // its task is not done, and the next one would fail the same way.
+        if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled && !failed {
             self.advance_spec_impl();
         }
 

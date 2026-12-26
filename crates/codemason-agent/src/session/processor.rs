@@ -5996,14 +5996,29 @@ impl SessionProcessor {
         .await;
     }
 
-    /// Publish the `AgentError` + terminal `MessageEnd` pair for a turn whose
-    /// setup failed before the loop could run, so the UI leaves the processing
-    /// state instead of waiting for a message end that never comes.
+    /// Say that the turn whose `MessageEnd` is published next has failed.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session of the turn.
+    /// * `message_id` - the id that the `MessageEnd` will carry.
+    pub(crate) fn publish_turn_failed(&self, session_id: &str, message_id: &str) {
+        self.event_bus.publish(Event::TurnFailed {
+            session_id: session_id.to_string(),
+            message_id: message_id.to_string(),
+        });
+    }
+
+    /// Publish the `AgentError`, the `TurnFailed` and the terminal `MessageEnd`
+    /// of a turn whose setup failed before the loop could run, so the UI leaves
+    /// the processing state instead of waiting for a message end that never
+    /// comes, and does not take that end for a success.
     pub(crate) fn publish_turn_error(&self, session_id: &str, message_id: &str, error: &str) {
         self.event_bus.publish(Event::AgentError {
             session_id: session_id.to_string(),
             error: error.to_string(),
         });
+        self.publish_turn_failed(session_id, message_id);
         self.event_bus.publish(Event::MessageEnd {
             session_id: session_id.to_string(),
             message_id: message_id.to_string(),

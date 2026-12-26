@@ -308,6 +308,11 @@
 
 ### Fixed
 
+- `/spec impl` no longer marks a task as completed when its turn failed because the model
+  client could not be created, or the remote backend or the ACP agent failed. It did so for
+  every task that was left and then reported the spec as implemented, with no work done.
+  The run now stays at its task until you go on. The HTTP event stream has a new
+  `turn_failed` event before the `message_end` of such a turn.
 - What a command reports goes to the session it was started in, also when you selected
   another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
   `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents

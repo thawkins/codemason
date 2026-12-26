@@ -291,6 +291,8 @@ pub enum RemoteUpdate {
         /// The error text.
         error: String,
     },
+    /// The remote turn has failed (`turn_failed`); its `message_end` follows.
+    TurnFailed,
     /// The remote turn's assistant message ended (`message_end`).
     MessageEnd {
         /// Remote message id.
@@ -337,6 +339,8 @@ pub struct RemoteTurnOutcome {
     /// The terminal reason label (`stop`, `cancelled`, ...); empty if the stream
     /// ended without a `message_end`.
     pub stop_reason: String,
+    /// Whether the server said that the turn failed (`turn_failed`).
+    pub failed: bool,
     /// How many streamed updates were delivered during the turn.
     pub updates: usize,
 }
@@ -932,6 +936,10 @@ pub async fn relay_turn(
                                 true
                             }
                         }
+                        RemoteUpdate::TurnFailed => {
+                            outcome.failed = true;
+                            false
+                        }
                         _ => false,
                     };
                     outcome.updates += 1;
@@ -1113,6 +1121,7 @@ fn decode_update(name: &str, data: &str) -> RemoteUpdate {
         "agent_error" => RemoteUpdate::AgentError {
             error: string("error"),
         },
+        "turn_failed" => RemoteUpdate::TurnFailed,
         "message_end" => RemoteUpdate::MessageEnd {
             message_id: string("message_id"),
             reason: string("reason"),
