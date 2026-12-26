@@ -440,6 +440,11 @@ that session, on Kubernetes for 60 seconds - and the tool is **never** run on th
 instead. The error text always names the backend and states plainly "the tool was not
 executed on the host".
 
+This rule is about the tools the agent calls. A command that **you** type with a leading
+`!`, such as `! git status`, always runs on your own computer, whatever backend the
+session uses. It does not see the files in the sandbox. To run a command in the sandbox,
+ask the agent to run it.
+
 ---
 
 ## 4. Configuration Reference
@@ -744,6 +749,7 @@ Sandboxes dialog names each permission that is missing.
 
 - The same tools as in a Docker or Podman container run here (see 3.5). Every other
   tool is refused, never run on your computer.
+- A command that you type with `!` always runs on your own computer (see 3.8).
 - The first tool call creates the sandbox and waits up to 300 seconds for it. If it
   does not start, the call fails with the cluster's reason. The same failure is
   repeated to that session for 60 seconds, then the next call tries again.
@@ -783,7 +789,8 @@ copying out the files you want to keep.
 
 `/sandboxes`, or `S` in the `/backend` panel, opens a dialog that lists the sandboxes
 of a backend. It shows their state and which session each belongs to, and can stop or
-delete them. The text forms cover every configured cluster:
+delete them. The list stays empty until the agent of a session first runs a tool on that
+backend. The text forms cover every configured cluster:
 
 | Form | Description |
 | ---- | ----------- |

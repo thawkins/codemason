@@ -313,6 +313,13 @@
   making one of its own. A terminal opened from codemason is usually refused too: decide
   in the app, or in a terminal you opened yourself. A program that detaches itself from
   codemason on purpose still gets past this.
+- A double click no longer answers a question it has just brought up. The second click
+  could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
+  It applies to deleting a session, agent, memory, scheduled run or research, clearing the
+  memory, the queue or a stored credential, pruning, forced team cleanup, rolling back and
+  discarding a memory edit.
+- The empty Sandboxes dialog says when a session gets a sandbox, and no longer says that
+  there are none when those of another installation are only hidden.
 - The Context panel, its tab and the status bar show the window of the model you picked.
   For a model that is not in the built-in list, such as a discovered one, they could show
   the window of the agent's default model or of the model picked before. When the size is
