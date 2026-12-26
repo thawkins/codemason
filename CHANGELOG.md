@@ -4,6 +4,11 @@
 
 ### Added
 
+- Claude Code project setup for contributors, in `.claude/`: a hook that runs `rustfmt`
+  on each edited `.rs` file, a hook that blocks hand edits to `Cargo.lock` and `.env`
+  files and `git checkout` used to rewind files, a `/guards` skill that runs the format,
+  guard and clippy checks for a branch, and a `/push-remote` skill for the documented
+  push and release steps. The hooks need `python3` and `jq`.
 - Kubernetes backend: a session's tools can run in a pod on a cluster you name, with a
   volume that keeps its files. Set `context` and `namespace` in the new `kubernetes`
   block of a `backends` entry and select it with `/backend`, for a project or for a
