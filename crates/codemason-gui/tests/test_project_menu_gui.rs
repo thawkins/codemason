@@ -195,23 +195,212 @@ async fn test_project_menu_archive_all_archives_listed_sessions() {
     );
 }
 
+/// Stores session `id` in `project`. Named by project, not by folder: the
+/// fixture folders lie inside this repository, whose project a session created
+/// by folder would join.
+fn session_in(app: &App, id: &str, project: &str) {
+    let dir = app
+        .storage
+        .get_project(project)
+        .expect("get")
+        .expect("row")
+        .worktree;
+    app.storage
+        .create_session_in_project(
+            id,
+            project,
+            &dir,
+            &codemason_storage::SessionCheckout::default(),
+        )
+        .expect("create");
+}
+
+/// Whether project `id` is still in the project list.
+fn is_listed(app: &App, id: &str) -> bool {
+    app.storage
+        .list_projects()
+        .expect("projects")
+        .iter()
+        .any(|p| p.id == id)
+}
+
+/// Moves the open confirmation from Cancel to Delete and answers it.
+async fn answer_delete(app: &mut App) {
+    app.handle_key_event(key(KeyCode::Left)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+}
+
+/// The title and body of the open confirmation.
+fn question(app: &App) -> (String, String) {
+    let action = &app.row_action_confirm.as_ref().expect("asks").action;
+    (action.title().trim().to_string(), action.body())
+}
+
 #[tokio::test]
-async fn test_project_menu_delete_all_asks_once_and_yes_deletes() {
+async fn test_project_menu_delete_project_replaces_delete_all_sessions() {
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let project = project_of(&mut app, &a);
+    open_project_menu(&mut app, &project).await;
+
+    let menu = app.sidebar.menu.as_ref().expect("menu");
+    let labels: Vec<&str> = menu.items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels.contains(&"Delete project"), "{labels:?}");
+    assert!(
+        !labels.iter().any(|l| l.starts_with("Delete all")),
+        "{labels:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_project_menu_delete_empty_project_asks_once_and_keeps_the_folder() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let other = second_project(&mut app, "delete_empty");
+    let folder = app
+        .storage
+        .get_project(&other)
+        .expect("get")
+        .expect("row")
+        .worktree;
+    open_project_menu(&mut app, &other).await;
+
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+
+    assert!(!app.row_action_confirm_is_yes(), "the default is Cancel");
+    let (title, body) = question(&app);
+    assert_eq!(title, "Delete project?");
+    assert!(body.contains("delete_empty"), "{body}");
+    assert!(body.contains("folder"), "{body}");
+    assert!(is_listed(&app, &other), "nothing happens before the answer");
+
+    answer_delete(&mut app).await;
+
+    assert!(!app.row_action_confirm_open(), "no sessions, no second box");
+    assert!(!is_listed(&app, &other), "{}", app.status);
+    assert!(std::path::Path::new(&folder).is_dir(), "the folder is kept");
+}
+
+#[tokio::test]
+async fn test_project_menu_delete_project_cancelled_at_first_question() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let other = second_project(&mut app, "delete_cancelled");
+    open_project_menu(&mut app, &other).await;
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(!app.row_action_confirm_open());
+    assert!(is_listed(&app, &other));
+}
+
+#[tokio::test]
+async fn test_project_menu_delete_project_with_sessions_asks_again_and_no_keeps_all() {
     let (mut app, a, b) = app_with_sidebar().await;
+    let project = project_of(&mut app, &a);
+    second_project(&mut app, "delete_declined_other");
+    open_project_menu(&mut app, &project).await;
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+
+    answer_delete(&mut app).await;
+
+    assert!(app.row_action_confirm_open(), "asks about the sessions");
+    assert!(!app.row_action_confirm_is_yes(), "the default is Cancel");
+    let (title, _) = question(&app);
+    assert_eq!(title, "Delete its 2 active sessions too?");
+
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(!app.row_action_confirm_open());
+    assert!(is_listed(&app, &project));
+    for id in [&a, &b] {
+        assert!(app.storage.get_session(id).expect("get").is_some(), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn test_project_menu_delete_open_project_deletes_every_session() {
+    let (mut app, a, b) = app_with_sidebar().await;
+    let project = project_of(&mut app, &a);
+    // Neither is listed under the heading, and both belong to the project.
+    app.storage.set_session_pinned(&a, true).expect("pin");
+    let directory = app.storage.get_session(&a).expect("get").expect("row");
+    app.storage
+        .create_session("archived-one", &directory.directory)
+        .expect("create");
+    app.storage
+        .archive_session("archived-one")
+        .expect("archive");
+    // A run of a scheduled job is listed nowhere.
+    app.storage
+        .create_session_with(
+            "job-run",
+            &directory.directory,
+            None,
+            codemason_storage::storage::SessionKind::ScheduledRun,
+        )
+        .expect("create");
+    let other = second_project(&mut app, "delete_open_other");
+    let landing = "landing-session";
+    session_in(&app, landing, &other);
+    app.sidebar.dirty = true;
+    open_project_menu(&mut app, &project).await;
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+    answer_delete(&mut app).await;
+    let (title, _) = question(&app);
+    assert_eq!(title, "Delete its 2 active sessions too?");
+
+    answer_delete(&mut app).await;
+
+    for id in [a.as_str(), b.as_str(), "archived-one", "job-run"] {
+        assert!(app.storage.get_session(id).expect("get").is_none(), "{id}");
+    }
+    assert!(!is_listed(&app, &project), "{}", app.status);
+    assert_eq!(app.session.session_id.as_deref(), Some(landing));
+    draw_effects(&mut app);
+    assert!(!is_listed(&app, &project), "drawing does not bring it back");
+}
+
+#[tokio::test]
+async fn test_project_menu_delete_project_asks_again_for_a_session_started_meanwhile() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let other = second_project(&mut app, "delete_race");
+    open_project_menu(&mut app, &other).await;
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+    session_in(&app, "late", &other);
+
+    answer_delete(&mut app).await;
+
+    let (title, _) = question(&app);
+    assert_eq!(title, "Delete its 1 active session too?");
+    assert!(app.storage.get_session("late").expect("get").is_some());
+}
+
+#[tokio::test]
+async fn test_project_menu_delete_only_project_is_refused() {
+    let (mut app, a, _b) = app_with_sidebar().await;
     let project = project_of(&mut app, &a);
     open_project_menu(&mut app, &project).await;
 
     app.handle_key_event(key(KeyCode::Char('d'))).await;
 
-    assert!(app.row_action_confirm_open(), "Delete all asks first");
-    assert!(!app.row_action_confirm_is_yes(), "the default answer is No");
-    draw_effects(&mut app);
+    assert!(!app.row_action_confirm_open());
+    assert!(app.status.contains("only project"), "{}", app.status);
+    assert!(is_listed(&app, &project));
+}
 
-    app.handle_key_event(key(KeyCode::Left)).await;
-    app.handle_key_event(key(KeyCode::Enter)).await;
+#[tokio::test]
+async fn test_project_menu_delete_project_with_a_running_session_is_refused() {
+    let (mut app, a, b) = app_with_sidebar().await;
+    let project = project_of(&mut app, &a);
+    second_project(&mut app, "delete_running_other");
+    app.session.is_processing = true;
+    open_project_menu(&mut app, &project).await;
 
+    app.handle_key_event(key(KeyCode::Char('d'))).await;
+
+    assert!(!app.row_action_confirm_open());
+    assert!(app.status.contains("running"), "{}", app.status);
     for id in [&a, &b] {
-        assert!(app.storage.get_session(id).expect("get").is_none(), "{id}");
+        assert!(app.storage.get_session(id).expect("get").is_some(), "{id}");
     }
 }
 

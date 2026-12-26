@@ -1466,8 +1466,8 @@ worktree also gets a `Terminal` entry that opens a terminal there, with a
 startup bash comment naming the branch (or the project root and branch for an
 isolated worktree). Right-click a
 project heading for the project menu (New session, Open in, Rename project,
-Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete all
-sessions); with several sessions selected (`v` or `Ctrl`+click), the menu
+Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete
+project, which keeps the project's folder); with several sessions selected (`v` or `Ctrl`+click), the menu
 on one of them acts on all of them.
 
 ### Auto-fix for pull and merge requests

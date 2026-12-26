@@ -63,6 +63,7 @@ mod command_place;
 pub use self::command_place::{
     CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
 };
+mod project_delete;
 mod project_services;
 pub(crate) mod projects;
 pub mod prompt;

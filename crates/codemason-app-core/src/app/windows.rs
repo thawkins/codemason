@@ -134,6 +134,17 @@ impl App {
                 let result = self.delete_sessions_by_id(&session_ids);
                 crate::sessions_sidebar_state::report(self, result);
             }
+            RowAction::DeleteProject {
+                project_id,
+                name,
+                active,
+                asks_sessions,
+                ..
+            } => {
+                let agreed = if asks_sessions { active } else { 0 };
+                let result = self.confirm_delete_project(&project_id, &name, agreed);
+                crate::sessions_sidebar_state::report(self, result);
+            }
             RowAction::ResetSession { session_id, .. } => {
                 let result = self.reset_session_by_id(&session_id);
                 crate::sessions_sidebar_state::report(self, result);
