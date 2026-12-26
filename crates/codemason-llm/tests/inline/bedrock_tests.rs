@@ -854,3 +854,95 @@ async fn test_bedrock_anthropic_signature_delta_reaches_the_loop() {
         "the signature is not reasoning text, so it never joins the buffer"
     );
 }
+
+/// The finish reasons and the text of one reply, as `(finishes, text)`.
+fn finishes_and_text(events: &[StreamEvent]) -> (Vec<FinishReason>, String) {
+    let mut finishes = Vec::new();
+    let mut reply = String::new();
+    for event in events {
+        match event {
+            StreamEvent::Finish { reason } => finishes.push(reason.clone()),
+            StreamEvent::TextDelta { text } => reply.push_str(text),
+            _ => {}
+        }
+    }
+    (finishes, reply)
+}
+
+/// A refusal of Claude through `InvokeModel` is recorded as a filtered reply,
+/// and the text that came before it is kept.
+#[tokio::test]
+async fn test_bedrock_anthropic_refusal_is_a_filtered_reply() {
+    let mut wrong = Vec::new();
+    for (stop_reason, expected) in [
+        ("refusal", FinishReason::ContentFilter),
+        ("end_turn", FinishReason::Stop),
+        ("stop_sequence", FinishReason::Stop),
+        ("max_tokens", FinishReason::Length),
+        ("tool_use", FinishReason::ToolUse),
+    ] {
+        let sse = format!(
+            "event: content_block_delta\n\
+             data: {{\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"Part\"}}}}\n\n\
+             event: message_delta\n\
+             data: {{\"delta\":{{\"stop_reason\":\"{stop_reason}\"}}}}\n\n"
+        );
+        let client = BedrockAnthropicClient {
+            credentials: sample_creds(),
+            base_url: spawn_bedrock_stream(sse).await,
+            model_id: "anthropic.claude-sonnet-4-20250514-v1:0".to_string(),
+            http: crate::provider::http_client::create_streaming_http_client(),
+        };
+        let events: Vec<StreamEvent> = client
+            .chat(converse_request())
+            .await
+            .expect("chat")
+            .collect()
+            .await;
+        let got = finishes_and_text(&events);
+        if got != (vec![expected], "Part".to_string()) {
+            wrong.push(format!("{stop_reason}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Converse reports a refusal of Claude as `content_filtered`, and a guardrail
+/// that stepped in as `guardrail_intervened`. Both are filtered replies, and
+/// the text that came before is kept.
+#[tokio::test]
+async fn test_converse_filtered_reply_is_recorded_as_filtered() {
+    let mut wrong = Vec::new();
+    for (stop_reason, expected) in [
+        ("content_filtered", FinishReason::ContentFilter),
+        ("guardrail_intervened", FinishReason::ContentFilter),
+        ("end_turn", FinishReason::Stop),
+        ("stop_sequence", FinishReason::Stop),
+        ("max_tokens", FinishReason::Length),
+        ("tool_use", FinishReason::ToolUse),
+    ] {
+        let sse = format!(
+            "event: contentBlockDelta\n\
+             data: {{\"delta\":{{\"text\":\"Part\"}}}}\n\n\
+             event: messageStop\n\
+             data: {{\"stopReason\":\"{stop_reason}\"}}\n\n"
+        );
+        let client = BedrockConverseClient {
+            credentials: sample_creds(),
+            base_url: spawn_bedrock_stream(sse).await,
+            model_id: "amazon.nova-pro-v1:0".to_string(),
+            http: crate::provider::http_client::create_streaming_http_client(),
+        };
+        let events: Vec<StreamEvent> = client
+            .chat(converse_request())
+            .await
+            .expect("chat")
+            .collect()
+            .await;
+        let got = finishes_and_text(&events);
+        if got != (vec![expected], "Part".to_string()) {
+            wrong.push(format!("{stop_reason}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -1228,8 +1228,16 @@ the picture is silently lost.
 - **Incomplete replies.** A Responses `response.incomplete` frame (and a
   `response.completed` whose `response.status` is `incomplete`) ends the stream
   with `length`, or with `content_filter` when its `incomplete_details.reason`
-  is `content_filter`; the session loop names either cut in its notice
-  (`publish_turn_end` notices `length`, `truncation` and `content_filter`), so a
+  is `content_filter`. Other providers report a refused or blocked reply with a
+  stop reason that becomes `content_filter` too: Claude's `refusal` (Anthropic,
+  and Bedrock `InvokeModel`), Bedrock Converse's `content_filtered` and
+  `guardrail_intervened`, and Gemini's `SAFETY`, `RECITATION`, `LANGUAGE`,
+  `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_SAFETY`,
+  `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION` and `ESCALATION`, and its
+  `promptFeedback.blockReason` for a blocked prompt. The text received before the
+  block is kept, and the request is not resent. The session loop names either cut
+  in its notice (`publish_turn_end` notices `length`, `truncation` and
+  `content_filter`), so a
   reply is never presented as a clean stop. An incomplete frame yields the
   `Usage` counters it reports, so a cut reply's input-token anchor is still
   written. A cut that carried no text and no tool call is resent once - while

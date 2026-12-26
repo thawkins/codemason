@@ -389,3 +389,88 @@ fn test_gemini_build_request_body_non_data_image_url_becomes_text() {
         "[Image: https://example.com/pic.png]"
     );
 }
+
+/// The finish reasons and the text of the reply that `body` gives.
+async fn gemini_finishes_and_text(body: String) -> (Vec<FinishReason>, String) {
+    let client = GeminiClient::new("k", &spawn_gemini_body(body).await);
+    let events: Vec<StreamEvent> = client
+        .chat(gemini_request())
+        .await
+        .expect("chat")
+        .collect()
+        .await;
+    let mut finishes = Vec::new();
+    let mut reply = String::new();
+    for event in events {
+        match event {
+            StreamEvent::Finish { reason } => finishes.push(reason),
+            StreamEvent::TextDelta { text } => reply.push_str(&text),
+            _ => {}
+        }
+    }
+    (finishes, reply)
+}
+
+/// Every reason of Gemini that means "blocked" is a filtered reply, and the
+/// text that came before it is kept. The other reasons keep their mapping.
+#[tokio::test]
+async fn test_gemini_blocked_reply_is_recorded_as_filtered() {
+    let mut wrong = Vec::new();
+    for (finish_reason, expected) in [
+        ("SAFETY", FinishReason::ContentFilter),
+        ("RECITATION", FinishReason::ContentFilter),
+        ("LANGUAGE", FinishReason::ContentFilter),
+        ("BLOCKLIST", FinishReason::ContentFilter),
+        ("PROHIBITED_CONTENT", FinishReason::ContentFilter),
+        ("SPII", FinishReason::ContentFilter),
+        ("IMAGE_SAFETY", FinishReason::ContentFilter),
+        ("IMAGE_PROHIBITED_CONTENT", FinishReason::ContentFilter),
+        ("IMAGE_RECITATION", FinishReason::ContentFilter),
+        ("ESCALATION", FinishReason::ContentFilter),
+        ("STOP", FinishReason::Stop),
+        ("OTHER", FinishReason::Stop),
+        ("MALFORMED_FUNCTION_CALL", FinishReason::Stop),
+        ("MAX_TOKENS", FinishReason::Length),
+    ] {
+        let got = gemini_finishes_and_text(format!(
+            "{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"text\":\"Part\"}}]}},\
+             \"finishReason\":\"{finish_reason}\"}}]}}\n"
+        ))
+        .await;
+        if got != (vec![expected], "Part".to_string()) {
+            wrong.push(format!("{finish_reason}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Gemini answers a blocked prompt with a `blockReason` and no candidate. That
+/// is a filtered reply too, not a stream that broke off.
+#[tokio::test]
+async fn test_gemini_blocked_prompt_is_recorded_as_filtered() {
+    let mut wrong = Vec::new();
+    for block_reason in [
+        "SAFETY",
+        "OTHER",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "IMAGE_SAFETY",
+    ] {
+        let got = gemini_finishes_and_text(format!(
+            "{{\"promptFeedback\":{{\"blockReason\":\"{block_reason}\"}}}}\n"
+        ))
+        .await;
+        if got != (vec![FinishReason::ContentFilter], String::new()) {
+            wrong.push(format!("{block_reason}: {got:?}"));
+        }
+    }
+    let ratings_only = gemini_finishes_and_text(
+        "{\"candidates\":[{\"finishReason\":\"STOP\"}]}\n{\"promptFeedback\":{\"safetyRatings\":[]}}\n"
+            .to_string(),
+    )
+    .await;
+    if ratings_only != (vec![FinishReason::Stop], String::new()) {
+        wrong.push(format!("no blockReason: {ratings_only:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

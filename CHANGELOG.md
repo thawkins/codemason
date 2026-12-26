@@ -323,6 +323,11 @@
   cause `blocked` for a refusal of an ACP agent. The line in the transcript names only the
   tasks that are still open, and no longer says that a prompt continues the run when a task
   is marked as `blocked`.
+- A reply that Claude refused, that an Amazon Bedrock filter or guardrail stopped, or that
+  Gemini blocked for any of its reasons is recorded as `content_filter`, not as a normal end.
+  The session says that the reply may be incomplete, a `/spec impl` run pauses, the report of
+  a sub-agent is marked as truncated, and a workflow step or a scheduled job fails instead of
+  using the reply. The text received before the block is kept.
 - Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
   waits for your prompt; after that autopilot works as before. It stays on during the pause,
   and its time limit still counts.

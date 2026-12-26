@@ -675,6 +675,7 @@ impl LlmClient for BedrockAnthropicClient {
                                     let reason = match stop_reason {
                                         "tool_use" => FinishReason::ToolUse,
                                         "max_tokens" => FinishReason::Length,
+                                        "refusal" => FinishReason::ContentFilter,
                                         _ => FinishReason::Stop,
                                     };
                                     yield StreamEvent::Finish { reason };
@@ -1000,6 +1001,11 @@ impl LlmClient for BedrockConverseClient {
                                     let reason = match stop_reason {
                                         "tool_use" => FinishReason::ToolUse,
                                         "max_tokens" => FinishReason::Length,
+                                        // Converse reports a refusal of Claude as
+                                        // `content_filtered`.
+                                        "content_filtered" | "guardrail_intervened" => {
+                                            FinishReason::ContentFilter
+                                        }
                                         _ => FinishReason::Stop,
                                     };
                                     yield StreamEvent::Finish { reason };
