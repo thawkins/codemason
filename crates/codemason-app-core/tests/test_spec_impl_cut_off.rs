@@ -213,6 +213,30 @@ async fn the_line_of_a_pause_goes_by_the_marks_of_the_agent() {
     .await;
 }
 
+/// Without its files nothing is known of the tasks: the line names them all,
+/// and the next good turn ends the run and says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_whose_spec_cannot_be_read_names_every_task() {
+    let mut run = Box::pin(Run::new(Fault::Length, true)).await;
+    run.dispatch();
+    let spec = run.plan.parent().expect("the folder of the spec");
+    std::fs::remove_dir_all(spec).expect("remove the spec");
+    run.settle().await;
+    let paused = reports(&run);
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    for part in ["Paused at **T-001, T-002**: ", LENGTH, GO_ON] {
+        assert!(paused[0].contains(part), "{part}: {paused:?}");
+    }
+    assert!(run.view().spec_impl_state.is_some(), "the run stays");
+    assert_eq!(run.prompts(), 1, "no other task is sent");
+
+    run.go_on().await;
+    assert!(run.view().spec_impl_state.is_none(), "the run ends");
+    let ended = reports(&run);
+    assert_eq!(ended.len(), 2, "{ended:?}");
+    assert!(ended[1].contains("Failed to read spec"), "{ended:?}");
+}
+
 /// The reason alone does not tell a turn at its step limit, nor one of an ACP
 /// agent that was cut off, from one that ended well.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
