@@ -6,33 +6,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use codemason_agent::event::{Event, FinishReason};
+use codemason_agent::event::Event;
 use codemason_agent::plugin::PluginCommand;
 use codemason_app_core::app::{
-    self, App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, PERMISSION_ANSWER_DELAY,
-    ProviderSource, QUESTION_COUNTDOWN_TICK, QueuedInput, SessionView, StoreProbeReport,
-    WebsearchReport,
+    self, App, PERMISSION_ANSWER_DELAY, QUESTION_COUNTDOWN_TICK, StoreProbeReport, WebsearchReport,
 };
 use codemason_storage::SessionKind;
 
-use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
+use crate::term_events::KeyCode;
 
 #[path = "support/mod.rs"]
 mod support;
+#[path = "window_support/mod.rs"]
+mod window_support;
 
-/// A project folder with one user command, `/only-<name>`, and one file.
-fn project(root: &Path, name: &str) -> PathBuf {
-    let dir = root.join(name);
-    std::fs::create_dir_all(dir.join(".git")).expect(".git");
-    std::fs::create_dir_all(dir.join(".codemason/commands")).expect("commands");
-    std::fs::write(
-        dir.join(format!(".codemason/commands/only-{name}.md")),
-        "Do it.\n",
-    )
-    .expect("command");
-    std::fs::write(dir.join(format!("file-{name}.txt")), "x").expect("file");
-    dir.canonicalize().expect("project")
-}
+use window_support::{
+    app_in, one_pass, open, press, project, queued, run_main_requests, sorted, transcript,
+    turn_ends, type_text, view,
+};
 
 /// [`project`] with a code index and a git branch called `branch-<name>`.
 fn indexed_project(root: &Path, name: &str) -> PathBuf {
@@ -58,77 +49,10 @@ fn indexed_project(root: &Path, name: &str) -> PathBuf {
     dir
 }
 
-/// An app with one session for each of `folders`, the first one selected, and
-/// their ids. Boxed, because the futures of these tests would be large.
-fn app_in(folders: &[&Path]) -> (Box<App>, Vec<String>) {
-    let mut app = Box::new(support::make_app());
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "test".to_string(),
-        name: "test".to_string(),
-        source: ProviderSource::Database,
-    });
-    // No provider has it, so a turn that starts sends nothing.
-    app.session.selected_model = Some("unregistered-test-model".to_string());
-    let ids: Vec<String> = folders
-        .iter()
-        .map(|folder| {
-            app.open_new_session_in(folder.to_path_buf())
-                .expect("session");
-            app.session.session_id.clone().expect("id")
-        })
-        .collect();
-    app.switch_to_session(&ids[0]).expect("select the first");
-    app.status = "ready".to_string();
-    (app, ids)
-}
-
 /// Stop the watchers of the code indexes.
 fn shut_down(mut app: Box<App>) {
     app.stop_project_services();
     drop(app.code_index_watch_session.take());
-}
-
-/// The open session `id`, selected or parked.
-fn view<'a>(app: &'a App, id: &str) -> &'a SessionView {
-    std::iter::once(&app.session)
-        .chain(app.background.iter())
-        .find(|view| view.session_id.as_deref() == Some(id))
-        .expect("the session is open")
-}
-
-/// Every open session's id, sorted.
-fn open(app: &App) -> Vec<String> {
-    let mut ids: Vec<_> = std::iter::once(&app.session)
-        .chain(app.background.iter())
-        .map(|view| view.session_id.clone().expect("id"))
-        .collect();
-    ids.sort();
-    ids
-}
-
-fn sorted(ids: &[String]) -> Vec<String> {
-    let mut ids = ids.to_vec();
-    ids.sort();
-    ids
-}
-
-fn transcript(view: &SessionView) -> String {
-    view.messages
-        .iter()
-        .map(|message| message.text_content())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-async fn press(app: &mut App, code: KeyCode) {
-    app.handle_key_event(KeyEvent::new(code, KeyModifiers::NONE))
-        .await;
-}
-
-async fn type_text(app: &mut App, text: &str) {
-    for c in text.chars() {
-        press(app, KeyCode::Char(c)).await;
-    }
 }
 
 /// The commands that the open `/` menu lists.
@@ -142,23 +66,6 @@ fn offered(app: &App) -> Vec<String> {
         .collect()
 }
 
-fn queued(text: &str) -> QueuedInput {
-    QueuedInput {
-        text: text.to_string(),
-        image_paths: Vec::new(),
-        origin: MessageOrigin::User,
-    }
-}
-
-/// One housekeeping pass, also right after another one.
-async fn one_pass(app: &mut App) {
-    app.jobs_last_poll = Instant::now()
-        .checked_sub(HOUSEKEEPING_INTERVAL)
-        .expect("the clock is past the interval");
-    let processor = Arc::clone(&app.session_processor);
-    app.housekeeping(&processor).await;
-}
-
 fn ask_permission(id: &str, request: &str) -> Event {
     Event::PermissionRequested {
         session_id: id.to_string(),
@@ -168,14 +75,6 @@ fn ask_permission(id: &str, request: &str) -> Event {
         options: Vec::new(),
         tool_call: None,
         timeout_secs: None,
-    }
-}
-
-fn turn_ends(id: &str) -> Event {
-    Event::MessageEnd {
-        session_id: id.to_string(),
-        message_id: "m".to_string(),
-        reason: FinishReason::Stop,
     }
 }
 
@@ -393,11 +292,13 @@ async fn a_selection_change_while_entered_keeps_the_projects_apart() {
     assert_eq!(app.session.session_id.as_ref(), Some(c));
     assert_project(&app, &dirs[2], "c", &dirs[2]);
 
-    // By a command, which has A's services loaded meanwhile.
+    // By a command, which the main window runs for A.
     let entered = app.enter_session(a).expect("enter");
     app.execute_slash_command(&format!("/session switch {}", ids[0]))
         .await;
     app.leave_session(entered);
+    run_main_requests(&mut app).await;
+    assert_eq!(app.session.session_id.as_ref(), Some(&ids[0]));
     assert_project(&app, &dirs[0], "b", &dirs[0]);
 
     // A late result selects nothing.
@@ -700,6 +601,7 @@ async fn a_queued_switch_moves_no_draft() {
         }
 
         app.handle_event(turn_ends(&ids[0])).await;
+        run_main_requests(&mut app).await;
 
         assert_eq!(app.session.session_id.as_ref(), Some(&ids[1]));
         assert_eq!(app.session.input, "draft of the second");
@@ -1291,6 +1193,7 @@ async fn a_queued_switch_does_not_hide_the_end_of_the_turn() {
     app.leave_session(entered);
 
     app.handle_event(turn_ends(&ids[1])).await;
+    run_main_requests(&mut app).await;
 
     assert_eq!(app.session.session_id.as_ref(), Some(&ids[2]));
     assert!(view(&app, &ids[1]).unread);

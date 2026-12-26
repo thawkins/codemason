@@ -588,6 +588,10 @@ impl App {
     /// trailing invariant check and transition log are skipped), otherwise
     /// [`KeyRoute::NotHandled`].
     async fn apply_input_action(&mut self, action: InputAction) -> KeyRoute {
+        let action = match self.ask_for_panel(action) {
+            Ok(()) => return KeyRoute::NotHandled,
+            Err(action) => action,
+        };
         match action {
             InputAction::BangCommand(text) => return self.submit_bang_command(text),
             InputAction::SendMessage(text) => return self.submit_message(text),
@@ -919,6 +923,12 @@ impl App {
             InputAction::FocusPrevTeammate => self.cycle_focused_teammate(false),
         }
         KeyRoute::NotHandled
+    }
+
+    /// Toggle a panel for the window of a session that asked for it, as its key
+    /// does in the main window.
+    pub(super) async fn run_panel_toggle(&mut self, toggle: InputAction) {
+        let _route = self.apply_input_action(toggle).await;
     }
 
     /// Run a submitted `!` bang command, creating the session first when

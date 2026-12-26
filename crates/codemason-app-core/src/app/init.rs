@@ -196,6 +196,7 @@ impl App {
             research_review_desk: Default::default(),
             status_snapshot: String::new(),
             in_background_swap: false,
+            main_requests: Vec::new(),
             session_windows: Box::new(super::session_windows::SessionWindows::new(
                 cwd_path.clone(),
             )),

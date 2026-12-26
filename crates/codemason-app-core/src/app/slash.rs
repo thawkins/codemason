@@ -3482,8 +3482,12 @@ impl App {
     /// is still pending).
     ///
     /// A command of a session window runs with the services of its session's
-    /// project.
+    /// project. One that shows its result in the main window becomes a request
+    /// to that instead ([`App::take_main_requests`]).
     pub async fn execute_slash_command(&mut self, raw: &str) {
+        if self.ask_for_command(raw) {
+            return;
+        }
         let lent = self.lend_services();
         self.run_slash_command(raw).await;
         self.return_services(lent);

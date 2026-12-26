@@ -14,7 +14,9 @@
 //! [`App::run_action`]; one neither knows is left for the frontend
 //! ([`App::take_frontend_action`]). A slash command that takes arguments is
 //! put in the prompt for the user to finish; one that takes none runs. A
-//! theme, agent or session is switched to.
+//! theme, agent or session is switched to. In the window of a session, what
+//! selects another session or opens a panel is left to the main window
+//! ([`App::take_main_requests`]).
 //!
 //! Depends on [`crate::fuzzy`], [`crate::shortcuts`] and the App.
 
@@ -255,7 +257,9 @@ impl App {
             }
             "agent" => Box::pin(self.run_palette_slash(format!("/agent {name}"))).await,
             "session" => {
-                if let Err(err) = self.switch_to_session(name) {
+                if !self.ask_for_selection(name)
+                    && let Err(err) = self.switch_to_session(name)
+                {
                     self.status = err;
                 }
             }

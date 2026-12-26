@@ -4018,6 +4018,14 @@ impl App {
             if !next_pending && self.session.input_queue.is_empty() {
                 return;
             }
+            // What was written after a command that the main window runs goes
+            // after it: `/session close` must not close over a turn that the next
+            // entry has started.
+            if self.waits_for_main_window() {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
@@ -4198,10 +4206,7 @@ impl App {
         // queued entry must not clear or replace the draft the user is typing.
         // Snapshot it and restore it once the entry has been handed to the
         // (asynchronous) dispatch path, for the automatic drain and `Next` alike.
-        let session_id = self.session.session_id.clone();
-        let saved_input = std::mem::take(&mut self.session.input);
-        let saved_cursor = self.session.input_cursor;
-        let saved_anchor = self.session.kb_select_anchor;
+        let draft = self.take_draft();
         // FR-003: the entry was added to history when it was queued.
         self.suppress_next_history_entry = true;
         // Only the user's own text can be a slash command: an Auto-fix prompt
@@ -4215,15 +4220,7 @@ impl App {
         };
         self.suppress_next_history_entry = false;
         // The command may have selected another session, whose own draft stays.
-        let drafted_in = match session_id {
-            Some(id) => self.open_view_mut(&id),
-            None => Some(&mut self.session),
-        };
-        if let Some(view) = drafted_in {
-            view.input = saved_input;
-            view.input_cursor = saved_cursor;
-            view.kb_select_anchor = saved_anchor;
-        }
+        self.return_draft(draft);
         started_turn
     }
 
@@ -6738,9 +6735,13 @@ impl App {
     ///
     /// # Returns
     ///
-    /// `true` when the action was run here; `false` for an action the
-    /// frontend runs, or an unknown id.
+    /// `true` when the action was run here, or the window of a session has left
+    /// it to the main one ([`Self::take_main_requests`]); `false` for an action
+    /// the frontend runs, or an unknown id.
     pub async fn run_action(&mut self, id: &str) -> bool {
+        if self.ask_for_action(id) {
+            return true;
+        }
         match id {
             "help.shortcuts" => {
                 self.show_shortcuts = true;

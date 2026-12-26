@@ -4027,6 +4027,9 @@ pub struct App {
     pub in_background_swap: bool,
     /// The sessions with a window of their own. Boxed to keep `App` small.
     pub(super) session_windows: Box<super::session_windows::SessionWindows>,
+    /// What the windows of sessions have asked the main window to do
+    /// ([`App::take_main_requests`]).
+    pub(super) main_requests: Vec<super::command_place::MainRequest>,
     /// Latest quota usage percentage from provider rate-limit headers (0.0-100.0).
     /// `None` if the provider has not returned rate-limit information yet.
     pub quota_percent: Option<f32>,

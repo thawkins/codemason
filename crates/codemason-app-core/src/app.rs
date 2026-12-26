@@ -59,6 +59,10 @@ mod plugin;
 pub(crate) use self::plugin::toggle_plugin_enabled;
 pub use models::model_part_from_selected_model;
 pub use plugin::marketplace_mutation_target;
+mod command_place;
+pub use self::command_place::{
+    CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
+};
 mod project_services;
 pub(crate) mod projects;
 pub mod prompt;

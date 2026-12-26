@@ -519,7 +519,7 @@ impl App {
     }
 
     /// Whether a session is current for its window.
-    pub(super) fn in_session_window(&self) -> bool {
+    pub(crate) fn in_session_window(&self) -> bool {
         matches!(self.session_windows.screen, Screen::Window(_))
     }
 

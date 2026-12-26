@@ -697,6 +697,20 @@ EXEMPTIONS: tuple[Exemption, ...] = (
         "slash-command trigger `/bash` in the TUI's command table",
     ),
     Exemption(
+        "crates/codemason-app-core/src/app/command_place.rs",
+        ("bash",),
+        'whole("bash", Session),',
+        1,
+        "the place of the slash command `/bash`",
+    ),
+    Exemption(
+        "crates/codemason-app-core/src/app/command_place.rs",
+        ("edit",),
+        '("edit", Panel),',
+        1,
+        "the place of the /workflow edit subcommand, which opens the workflow editor",
+    ),
+    Exemption(
         "crates/codemason-app-core/src/app/slash.rs",
         ("bash",),
         '"bash" => {',

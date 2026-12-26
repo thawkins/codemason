@@ -193,6 +193,8 @@ mod test_codeindex_toggle_safety;
 mod test_codexauth_e2e;
 #[path = "test_command_catalog.rs"]
 mod test_command_catalog;
+#[path = "test_command_place.rs"]
+mod test_command_place;
 #[path = "test_compaction_result.rs"]
 mod test_compaction_result;
 #[path = "test_completer_stream_error.rs"]
