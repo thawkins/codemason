@@ -67,9 +67,12 @@ fn sent(run: &Run) -> Vec<String> {
         .filter(|m| m.role == Role::User)
         .skip(1)
         .map(|m| m.text_content())
-        .map(|text| match text.contains("T-003") {
-            true => "task".to_string(),
-            false => text,
+        .map(|text| {
+            if text.contains("T-003") {
+                "task".to_string()
+            } else {
+                text
+            }
         })
         .collect()
 }
@@ -316,7 +319,7 @@ async fn auto_fix_without_a_paused_run_is_unchanged() {
     assert!(run.view().spec_impl_state.is_some());
     wake(&mut run, "wake").await;
     assert_eq!(run.prompts(), 1, "a run that is not paused");
-    assert!(queued(&run).is_empty());
+    assert_eq!(queued(&run), [] as [&str; 0]);
     drop(run);
 
     for before in [false, true] {
