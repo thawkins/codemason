@@ -216,6 +216,10 @@
 
 ### Changed
 
+- README.md is a short presentation of codemason with new screenshots of the current
+  window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
+  pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
+  be made again after a change of the window.
 - A `Workflow` or `Diff` tab that is let go outside the window opens in a window of its
   own. It used to float inside the main window; hold `Ctrl` (`Cmd` on macOS) while you
   let go inside to float it.
@@ -344,7 +348,10 @@
 - `/prompt` and the Context panel show the prompt of the session's own backend. For a
   session with a backend of its own they described the general setting, such as your
   project folder while the tools ran in a sandbox. When that backend is no longer
-  usable, `/prompt` says so.
+  usable, `/prompt` says so. While no session is open, such as after one could not be
+  created or loaded, the panel uses the backend of the project.
+- The window no longer draws two frames at once when background work falls due while it is
+  being drawn. It wakes a millisecond later instead.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an

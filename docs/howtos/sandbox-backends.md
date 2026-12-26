@@ -359,7 +359,9 @@ invocation:
   your project folder, says that it starts empty, and leaves out the list of project
   files and the git status. The rules in `AGENTS.md` and the README stay in. `/prompt`
   and the Context panel describe the prompt of the current session, so they follow the
-  session's own backend. If that backend is no longer usable, `/prompt` says so.
+  session's own backend. If that backend is no longer usable, `/prompt` says so. While
+  no session is open, such as after one could not be created or loaded, the panel uses
+  the backend of the project.
 
 - **The `workspace` field.** A `BackendConfig.workspace` that is an **absolute
   path** overrides the container-side mount point; a relative value such as `"."`

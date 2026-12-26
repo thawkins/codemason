@@ -29,9 +29,9 @@ cp target/release/cdmn ~/.local/bin/
 cdmn --version    # or: cdmn -V
 ```
 
-Build requirements, the incremental-build setting and expected build cost are in
-[README.md - From source](README.md#from-source); [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) records the
-measured numbers.
+Incremental compilation is off for the whole workspace (`.cargo/config.toml`), because
+the `sccache` wrapper cannot cache its output, so expect full rebuilds;
+[`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) records what they cost in time and disk space.
 
 ---
 

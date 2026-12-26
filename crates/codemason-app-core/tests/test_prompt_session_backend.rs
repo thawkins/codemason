@@ -67,9 +67,33 @@ async fn context_sizes_are_those_of_the_session() {
     let mut app = app_on(folder.path(), "docker");
     let sandbox = app.system_prompt_token_count();
     assert!(sandbox > local, "{sandbox} is not above {local}");
+    assert_panel_shows(&mut app, sandbox).await;
+}
+
+#[tokio::test]
+async fn context_sizes_before_the_first_message_are_those_of_the_project() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let mut app = app_on(folder.path(), "local");
+    let local = app.system_prompt_token_count();
+    app.session.session_id = None;
+    let project = app
+        .storage
+        .project_for_directory(&app.cwd)
+        .expect("project");
+    app.storage
+        .set_project_backend(&project.id, Some("docker"))
+        .expect("set backend");
+
+    let sandbox = app.system_prompt_token_count();
+    assert!(sandbox > local, "{sandbox} is not above {local}");
+    assert_panel_shows(&mut app, sandbox).await;
+}
+
+/// Both ways the panel gets its sizes give `tokens` for the system prompt.
+async fn assert_panel_shows(app: &mut App, tokens: u64) {
     assert_eq!(
         app.context_partition_snapshot().system_prompt_tokens,
-        sandbox
+        tokens
     );
 
     // The panel itself reads a snapshot made in the background.
@@ -82,6 +106,10 @@ async fn context_sizes_are_those_of_the_session() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    let shown = app.session.context_snapshot_cache.expect("a snapshot");
-    assert_eq!(shown.system_prompt_tokens, sandbox);
+    let shown = app
+        .session
+        .context_snapshot_cache
+        .as_ref()
+        .expect("a snapshot");
+    assert_eq!(shown.system_prompt_tokens, tokens);
 }

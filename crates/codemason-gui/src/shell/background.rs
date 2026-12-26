@@ -5,6 +5,7 @@
 //! runtime and [`crate::platform`] for the clipboard, the files and the window.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use codemason_app_core::app::LogLevel;
 use tokio::runtime::Handle;
@@ -17,6 +18,24 @@ use crate::platform::files;
 /// Most log records moved into the app per frame, so a burst cannot stall
 /// a frame (the terminal frontend uses the same limit).
 const LOG_DRAIN_LIMIT: usize = 50;
+
+/// The shortest wait [`wake_after`] asks for.
+const SHORTEST_WAIT: Duration = Duration::from_millis(1);
+
+/// Ask for a frame of the window `id` in `wait`, when timed work is due there.
+///
+/// Work can fall due between the check that found it was not and this call, so
+/// `wait` can be zero. egui takes zero as "something changed on screen" and
+/// draws two frames at once; the work needs one, so it waits a moment instead.
+///
+/// # Arguments
+///
+/// * `ctx` - the context of any window of the app.
+/// * `id` - the window to wake.
+/// * `wait` - how long until the work is due.
+pub fn wake_after(ctx: &egui::Context, id: egui::ViewportId, wait: Duration) {
+    ctx.request_repaint_after_for(wait.max(SHORTEST_WAIT), id);
+}
 
 impl Shell {
     /// The work that must go on whether or not the window is shown: drain
@@ -161,7 +180,8 @@ impl Shell {
             self.app.next_periodic_due()
         };
         if let Some(due) = due {
-            ctx.request_repaint_after(due.saturating_duration_since(std::time::Instant::now()));
+            let wait = due.saturating_duration_since(std::time::Instant::now());
+            wake_after(ctx, ctx.viewport_id(), wait);
         }
     }
 
@@ -173,7 +193,7 @@ impl Shell {
     fn poll_timers(&mut self, ctx: &egui::Context) {
         self.app.poll_timers();
         if let Some(due) = self.app.next_timer_due() {
-            ctx.request_repaint_after(due);
+            wake_after(ctx, ctx.viewport_id(), due);
         }
     }
 

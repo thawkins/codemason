@@ -95,6 +95,29 @@ pub fn session_config(
     let stored = storage
         .session_backend(session_id)
         .context("the execution backend of the session could not be read")?;
+    with_stored_backend(cfg, stored)
+}
+
+/// `cfg` as a session created in `directory` now would use it: with the backend
+/// of the project there. See [`session_config`] for a session that exists.
+///
+/// # Errors
+///
+/// Returns an error when the backend of the project cannot be read or is not
+/// usable any more.
+pub fn new_session_config(
+    cfg: &Arc<Config>,
+    storage: &crate::storage::Storage,
+    directory: &str,
+) -> anyhow::Result<Arc<Config>> {
+    let stored = storage
+        .new_session_backend(directory)
+        .context("the execution backend of the project could not be read")?;
+    with_stored_backend(cfg, stored)
+}
+
+/// `cfg` with the `stored` backend of a session, if it has one.
+fn with_stored_backend(cfg: &Arc<Config>, stored: Option<String>) -> anyhow::Result<Arc<Config>> {
     let Some(label) = stored else {
         return Ok(Arc::clone(cfg));
     };

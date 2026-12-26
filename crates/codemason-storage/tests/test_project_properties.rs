@@ -121,3 +121,51 @@ fn test_project_properties_session_backends_lists_only_own_backends() {
         "global sessions are absent"
     );
 }
+
+#[test]
+fn test_project_properties_new_session_backend_is_what_a_session_then_gets() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let project = storage
+        .ensure_project("/nonexistent/props_new")
+        .expect("project");
+    let worktree = "/nonexistent/trees/props_new_checkout";
+    let checkout = SessionCheckout {
+        worktree: Some(worktree.to_string()),
+        ..SessionCheckout::default()
+    };
+    storage
+        .create_session_in_project("owner", &project.id, worktree, &checkout)
+        .expect("session");
+    let next = |dir: &str| storage.new_session_backend(dir).expect("backend");
+    assert_eq!(next(&project.worktree), None, "the global one");
+
+    storage
+        .set_project_backend(&project.id, Some("docker"))
+        .expect("set");
+    for (id, dir) in [("root", project.worktree.as_str()), ("tree", worktree)] {
+        assert_eq!(next(dir).as_deref(), Some("docker"), "{dir}");
+        storage.create_session(id, dir).expect("create");
+        assert_eq!(storage.session_backend(id).expect("read"), next(dir));
+    }
+}
+
+#[test]
+fn test_project_properties_new_session_backend_changes_no_project() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let project = storage
+        .ensure_project("/nonexistent/props_archived")
+        .expect("project");
+    storage.archive_project(&project.id).expect("archive");
+
+    for dir in [project.worktree.as_str(), "/nonexistent/props_unknown"] {
+        assert_eq!(storage.new_session_backend(dir).expect("read"), None);
+    }
+
+    let row = storage
+        .get_project(&project.id)
+        .expect("read")
+        .expect("project");
+    assert!(row.archived_at.is_some(), "still archived");
+    let unknown = storage.get_project_by_worktree("/nonexistent/props_unknown");
+    assert!(unknown.expect("read").is_none(), "not recorded");
+}

@@ -95,6 +95,7 @@ use crate::platform::menu::{self, MenuAction};
 use crate::platform::window::WindowGeometry;
 use crate::ribbon::{RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
+pub use background::wake_after;
 use dock_view::tab_click_keys;
 use panel_windows::ClosedWindow;
 use session_windows::SessionWindow;
