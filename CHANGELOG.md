@@ -213,6 +213,8 @@
   sessions: `docs/howtos/initiatives.md` covers setting one up, tracking it and
   closing it. The tool reference now shows that a checkpoint names a milestone by
   its id (`ms-1`), not by its title.
+- A script for a demo video: `docs/video/demo-video-script.md` has the voice-over, the
+  screen actions and the preparation for each scene.
 
 ### Changed
 
