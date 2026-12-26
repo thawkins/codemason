@@ -1336,29 +1336,9 @@ impl App {
             self.report_invalid_spec_id(&spec_id);
             return std::ops::ControlFlow::Break(());
         };
-        let rt = tokio::runtime::Handle::current();
-        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
-        let result: Result<String, String> = tokio::task::block_in_place(|| {
-            rt.block_on(async {
-                let spec = match mgr.read_spec(&id).await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        return Err(format!("failed to read {}: {}", spec_id, e));
-                    }
-                };
-                // Rendering lives in `Spec::coverage_report`
-                // (codemason-specs) so this arm and the
-                // `spec_coverage` agent tool always agree on
-                // format and status symbols.
-                Ok(format!(
-                    "From: /spec coverage\n\n{}",
-                    spec.coverage_report()
-                ))
-            })
-        });
-        match result {
-            Ok(output) => {
-                self.append_assistant_text(&output);
+        match crate::session_map::read_coverage(&mgr, &id) {
+            Ok(report) => {
+                self.append_assistant_text(&format!("From: /spec coverage\n\n{report}"));
                 self.status = "spec: coverage complete".to_string();
             }
             Err(e) => {

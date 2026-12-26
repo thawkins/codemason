@@ -17,7 +17,7 @@ use crate::app::state::{
     App, BgTaskView, DeviceFlowKind, LlmRequestStat, LogLevel, ModelDownloadState,
     ModelLoadingState, OutputViewLineCache, OutputViewState, OutputViewTarget, PendingQuestion,
     PlanApprovalState, ProviderSetupStep, QuestionRequest, ResearchViewState, RollbackOfferState,
-    TeamSection,
+    SpecOutcome, TeamSection,
 };
 
 // Helpers
@@ -26,6 +26,7 @@ use crate::app::session_ops::recover_poisoned;
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
+use crate::session_map::Outcome;
 use crate::text_utils::truncate_str;
 use codemason_research::RecipeEvent;
 
@@ -5009,7 +5010,7 @@ impl App {
     pub fn advance_spec_impl(&mut self) {
         use codemason_specs::SpecManager;
 
-        let Some(state) = self.session.spec_impl_state.clone() else {
+        let Some(mut state) = self.session.spec_impl_state.clone() else {
             return;
         };
         let rt = tokio::runtime::Handle::current();
@@ -5017,7 +5018,8 @@ impl App {
         let sid = match codemason_specs::spec::SpecId::new(&state.spec_id) {
             Some(id) => id,
             None => {
-                self.session.spec_impl_state = None;
+                let why = format!("invalid spec ID `{}`", state.spec_id);
+                self.end_spec_impl(&state, SpecOutcome::Stopped(why));
                 self.append_assistant_text(&format!(
                     "From: /spec impl\n\n[warn] Invalid spec ID `{}` - run stopped.",
                     state.spec_id,
@@ -5032,7 +5034,8 @@ impl App {
         let spec = match spec {
             Ok(s) => s,
             Err(e) => {
-                self.session.spec_impl_state = None;
+                let why = format!("the spec could not be read: {e}");
+                self.end_spec_impl(&state, SpecOutcome::Stopped(why));
                 self.append_assistant_text(&format!(
                     "From: /spec impl\n\n[warn] Failed to read spec `{}` after task {}: {}",
                     state.spec_id, state.current_rank, e,
@@ -5074,15 +5077,16 @@ impl App {
         // `agent_complete`), but don't update the spec task status.
         if let Some(current_task_id) = blocked {
             let anchor = self.session.spec_anchor.take();
-            self.session.spec_impl_state = None;
+            let outcome = SpecOutcome::Stopped(format!(
+                "task `{}` is blocked; re-run `/spec impl {}` to resume",
+                current_task_id, state.spec_id,
+            ));
+            self.end_spec_impl(&state, outcome.clone());
             self.session.spec_settled = Some(crate::app::SettledSpec {
                 spec_id: state.spec_id.clone(),
                 done: state.current_rank.saturating_sub(1),
                 total: state.total,
-                outcome: crate::app::SpecOutcome::Stopped(format!(
-                    "task `{}` is blocked; re-run `/spec impl {}` to resume",
-                    current_task_id, state.spec_id,
-                )),
+                outcome,
                 anchor,
             });
             self.push_log_no_agent(
@@ -5096,13 +5100,20 @@ impl App {
         // so the PLAN.md reflects reality and the run can continue.
         let mut spec = spec;
         for task_id in &unfinished {
-            if !self.auto_complete_spec_task(&mgr, &rt, &mut spec, task_id) {
+            if !self.auto_complete_spec_task(&state, &mgr, &rt, &mut spec, task_id) {
                 return;
             }
         }
 
         // Task completed - advance to the next task or finish the run.
+        if let Some(id) = self.session.session_id.clone() {
+            let tasks = group_ids.join(", ");
+            let text = format!("{tasks} done ({last_rank} of {})", state.total);
+            self.note_event(&id, None, "spec", text, Outcome::Notice);
+        }
         let next_rank = last_rank + 1;
+        // How a run that ends from here on stands: this group is done.
+        state.current_rank = next_rank;
         if next_rank > state.total {
             self.finish_spec_impl(&state, &mgr, &rt, spec);
             return;
@@ -5119,7 +5130,8 @@ impl App {
         let prompt = match state.runner.task_prompt(next_rank) {
             Some(p) => p,
             None => {
-                self.session.spec_impl_state = None;
+                let why = format!("no task at rank {next_rank}");
+                self.end_spec_impl(&state, SpecOutcome::Stopped(why));
                 self.append_assistant_text(&format!(
                     "From: /spec impl\n\n[warn] No task at rank {} - run stopped.",
                     next_rank,
@@ -5155,6 +5167,7 @@ impl App {
     /// shown.
     fn auto_complete_spec_task(
         &mut self,
+        state: &crate::app::state::SpecImplState,
         mgr: &codemason_specs::SpecManager,
         rt: &tokio::runtime::Handle,
         spec: &mut codemason_specs::spec::Spec,
@@ -5171,7 +5184,8 @@ impl App {
                 .await
             })
         }) {
-            self.session.spec_impl_state = None;
+            let why = format!("task `{current_task_id}` could not be marked as completed: {e}");
+            self.end_spec_impl(state, SpecOutcome::Stopped(why));
             self.append_assistant_text(&format!(
                 "From: /spec impl\n\n[warn] Failed to auto-complete task **{}**: {e}",
                 current_task_id,
@@ -5200,7 +5214,6 @@ impl App {
         use codemason_specs::spec::SpecStatus;
 
         // All tasks done - transition the spec to `implemented`.
-        self.session.spec_impl_state = None;
         // Capture the status before transitioning: `transition` mutates
         // the in-memory spec before its disk write, so a failed write
         // must not be read back as success.
@@ -5218,7 +5231,7 @@ impl App {
         };
         let (outcome, status_line) = match transition_result {
             Some(Ok(())) => (
-                crate::app::SpecOutcome::Implemented,
+                SpecOutcome::Implemented,
                 format!("spec: {} implemented", state.spec_id),
             ),
             Some(Err(e)) => {
@@ -5227,7 +5240,7 @@ impl App {
                     format!("spec impl: failed to transition to implemented: {e}"),
                 );
                 (
-                    crate::app::SpecOutcome::Stopped(format!(
+                    SpecOutcome::Stopped(format!(
                         "every task completed, but the spec status could not be set to \
                          `implemented`: {e} (SPEC.md still says `{}`)",
                         prior_status.as_str()
@@ -5236,7 +5249,7 @@ impl App {
                 )
             }
             None => (
-                crate::app::SpecOutcome::LeftAs(format!(
+                SpecOutcome::LeftAs(format!(
                     "every task completed; the spec status is left as `{}` (only an \
                      `in_progress` spec moves to `implemented`)",
                     prior_status.as_str()
@@ -5244,6 +5257,7 @@ impl App {
                 format!("spec: {} tasks complete", state.spec_id),
             ),
         };
+        self.end_spec_impl(state, outcome.clone());
         // One settled card in place of the progress card and the per-task
         // chatter, rather than another message restating the run.
         let anchor = self.session.spec_anchor.take();

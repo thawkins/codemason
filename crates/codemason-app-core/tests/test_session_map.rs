@@ -37,7 +37,7 @@ mod support;
 const HOST: &str = "github.com";
 const REPO: &str = "acme/app";
 /// Every group on.
-const ALL: Filters = Filters {
+pub const ALL: Filters = Filters {
     working: true,
     needs_you: true,
     waits_for_autofix: true,
@@ -54,7 +54,7 @@ const NONE: Filters = Filters {
 };
 
 /// An app in a scratch project of its own, with `sessions` in `/work/app`.
-fn app_with(sessions: &[&str]) -> (tempfile::TempDir, App) {
+pub fn app_with(sessions: &[&str]) -> (tempfile::TempDir, App) {
     let temp = crate::test_temp_dir().expect("scratch dir");
     let mut app = support::make_app();
     std::fs::create_dir_all(temp.path().join(".codemason")).expect("project dir");
@@ -70,12 +70,12 @@ fn app_with(sessions: &[&str]) -> (tempfile::TempDir, App) {
 }
 
 /// A snapshot after a fresh read of storage.
-fn fresh(app: &mut App, filters: Filters) -> Snapshot {
+pub fn fresh(app: &mut App, filters: Filters) -> Snapshot {
     app.sidebar.dirty = true;
     snapshot(app, filters)
 }
 
-fn session<'a>(map: &'a Snapshot, id: &str) -> &'a MapSession {
+pub fn session<'a>(map: &'a Snapshot, id: &str) -> &'a MapSession {
     map.projects
         .iter()
         .flat_map(|p| &p.sessions)
@@ -118,7 +118,7 @@ fn asks(id: &str) -> Waiting {
 }
 
 /// Changes the view of session `id`, opened in the background if it is not.
-fn edit(app: &mut App, id: &str, change: impl FnOnce(&mut SessionView)) {
+pub fn edit(app: &mut App, id: &str, change: impl FnOnce(&mut SessionView)) {
     let open = app
         .background
         .position(id)
@@ -135,7 +135,7 @@ fn edit(app: &mut App, id: &str, change: impl FnOnce(&mut SessionView)) {
     app.background.insert_front(view);
 }
 
-async fn turn_starts(app: &mut App, id: &str) {
+pub async fn turn_starts(app: &mut App, id: &str) {
     app.handle_event(Event::MessageStart {
         session_id: id.to_string(),
         message_id: "m-1".to_string(),
@@ -143,7 +143,7 @@ async fn turn_starts(app: &mut App, id: &str) {
     .await;
 }
 
-async fn turn_ends(app: &mut App, id: &str, reason: FinishReason) {
+pub async fn turn_ends(app: &mut App, id: &str, reason: FinishReason) {
     app.handle_event(Event::MessageEnd {
         session_id: id.to_string(),
         message_id: "m-1".to_string(),
@@ -161,12 +161,12 @@ async fn error(app: &mut App, id: &str, text: &str) {
 }
 
 /// Runs a turn of session `id`, which has to be open, that fails.
-async fn turn_fails(app: &mut App, id: &str) {
+pub async fn turn_fails(app: &mut App, id: &str) {
     turn_starts(app, id).await;
     error(app, id, "the model is gone").await;
 }
 
-fn question(session: &str) -> PendingQuestion {
+pub fn question(session: &str) -> PendingQuestion {
     PendingQuestion::new(QuestionRequest {
         id: format!("q-{session}"),
         session_id: session.to_string(),
@@ -206,7 +206,7 @@ fn bind_in(app: &App, session: &str, repo: &str, number: u64, head: &str) -> Ses
     request
 }
 
-fn bind(app: &App, session: &str, number: u64, head: &str) -> SessionRequest {
+pub fn bind(app: &App, session: &str, number: u64, head: &str) -> SessionRequest {
     bind_in(app, session, REPO, number, head)
 }
 
@@ -220,7 +220,7 @@ fn target(app: &App, number: u64, base: &str) {
 }
 
 /// Turns Auto-fix on for `request`, last polled with `status`.
-fn watch(app: &App, request: &SessionRequest, status: &str) {
+pub fn watch(app: &App, request: &SessionRequest, status: &str) {
     assert!(
         app.storage
             .set_session_autofix(&request.session_id, true)
@@ -314,7 +314,7 @@ fn add_team(
 
 /// Gives session `id`, open in the background, a spec run on task 2 of 3, of
 /// which the first two form a parallel group when `parallel`.
-async fn run_spec(app: &mut App, id: &str, root: &Path, parallel: bool) -> PathBuf {
+pub async fn run_spec(app: &mut App, id: &str, root: &Path, parallel: bool) -> PathBuf {
     let specs_root = root.join("specs");
     let dir = specs_root.join("sample");
     std::fs::create_dir_all(&dir).expect("spec dir");

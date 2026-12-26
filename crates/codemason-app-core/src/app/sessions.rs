@@ -595,6 +595,23 @@ impl App {
             self.handle_autofix_trigger(session_id, kind, summary, prompt, request);
             return;
         }
+        // The end of a loop stays on the session map, whether or not its
+        // session is open; the handler below tells the session itself.
+        if let Event::LoopTerminated {
+            session_id,
+            status,
+            iterations,
+            verification,
+            reason,
+        } = &event
+        {
+            let end = crate::session_map::LoopEnd {
+                status: status.clone(),
+                verification: verification.clone(),
+                reason: reason.clone(),
+            };
+            self.end_loop(session_id, *iterations, end);
+        }
         // Team and sub-agent lifecycle changes the Sessions pane's team rows.
         if matches!(
             event,

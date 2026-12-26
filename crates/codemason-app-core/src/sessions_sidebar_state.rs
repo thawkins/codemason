@@ -724,6 +724,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
         Ok(forks) => app.sidebar.session_forks = forks,
         Err(e) => tracing::warn!(error = %e, "session sidebar: fork sources not read"),
     }
+    app.read_run_ends();
     let config = match codemason_agent::Config::load_for(&app.cwd_path) {
         Ok(config) => {
             app.sidebar.default_backend = config.effective_execution_backend();

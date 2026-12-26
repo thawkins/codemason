@@ -5,8 +5,8 @@
 //! [`snapshot`] builds a [`Snapshot`] from what the sidebar caches and from the
 //! open sessions in memory. It reads storage only through the sidebar's own
 //! refresh, so drawing a snapshot costs no read at all. [`SessionMapState`] is
-//! what has to outlive a snapshot: since when each session works or waits, and
-//! the loops as last seen.
+//! what has to outlive a snapshot: since when each session works or waits, the
+//! loops as last seen, the ended runs and the events.
 //!
 //! Dependencies: [`crate::sessions_sidebar_state`] for the cached sessions,
 //! requests and agent rows, [`crate::agent_rows`] for what waits on the user,
@@ -20,18 +20,25 @@ use std::time::Instant;
 use codemason_agent::session::loop_state::LoopSpec;
 use codemason_agent::task::TaskStatus;
 use codemason_agent::team::MemberStatus;
-use codemason_storage::{ProjectSessions, RequestKey};
+use codemason_storage::{ProjectSessions, RequestKey, RunKind};
+use serde::{Deserialize, Serialize};
 
 use crate::agent_rows::{PendingKind, awaits_user, pending_kind, view_of};
-use crate::app::{App, SessionView, SpecOutcome};
+use crate::app::{App, SessionView, SpecImplState, SpecOutcome};
 use crate::message_blocks::SpecTaskRow;
 use crate::sessions_sidebar_state::{
     LeaderState, SidebarRow, agent_depth, display_title, leader_label, ordered_projects,
     project_labels, refresh_if_dirty, session_agents,
 };
 
+mod ends;
+mod events;
 mod requests;
 
+use ends::RunEnds;
+pub(crate) use ends::read_coverage;
+pub(crate) use events::autofix_text;
+pub use events::{MapEvent, MapEvents, Outcome};
 use requests::{OpenRequests, key_of, open_requests};
 
 /// Name of the box for sessions whose project record is gone.
@@ -142,7 +149,7 @@ pub struct MapSession {
 
 /// The `/loop` of a session: its [`LoopSpec`] with the budgets that apply, and
 /// its progress.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapLoop {
     /// The goal, the check, the limits and the budgets.
     pub spec: Arc<LoopSpec>,
@@ -155,7 +162,7 @@ pub struct MapLoop {
 }
 
 /// How a loop ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoopEnd {
     /// The status, as in `Event::LoopTerminated`.
     pub status: String,
@@ -188,7 +195,7 @@ impl MapLoop {
 }
 
 /// The `/spec impl` run of a session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapSpec {
     /// The spec it implements.
     pub spec_id: String,
@@ -200,8 +207,20 @@ pub struct MapSpec {
     pub state: SpecRunState,
 }
 
+impl MapSpec {
+    /// The card of `run`, which stands at `state`.
+    fn of(run: &SpecImplState, state: SpecRunState) -> Self {
+        Self {
+            spec_id: run.spec_id.clone(),
+            specs_root: run.specs_root.clone(),
+            tasks: run.task_rows(),
+            state,
+        }
+    }
+}
+
 /// Where a `/spec impl` run stands.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpecRunState {
     /// It works on a task.
     Running,
@@ -348,10 +367,24 @@ impl From<&Waiting> for ClockKey {
 /// What the session map keeps between two snapshots.
 #[derive(Debug, Default)]
 pub struct SessionMapState {
+    /// What happened since the app was started.
+    pub events: MapEvents,
     /// The present state of everything that works or waits, and since when.
     clock: HashMap<ClockKey, (Work, Instant)>,
     /// The running loops by session, as last seen.
     loops: HashMap<String, MapLoop>,
+    /// Loops that no longer run and whose end was not reported yet.
+    past_loops: HashMap<String, MapLoop>,
+    /// The ended runs that wait to be acknowledged.
+    run_ends: RunEnds,
+}
+
+impl SessionMapState {
+    /// Takes out the loop of session `id` as last seen.
+    fn take_loop(&mut self, id: &str) -> Option<MapLoop> {
+        let past = self.past_loops.remove(id);
+        self.loops.remove(id).or(past)
+    }
 }
 
 impl App {
@@ -371,10 +404,14 @@ impl App {
         self.session_map.clock.get(&key).map(|(_, since)| *since)
     }
 
-    /// Notes when a session, run or request entered its present state. Reads
-    /// only what is in memory, so it runs with the map closed too: the longest
-    /// wait has to be known when the map opens.
+    /// Notes when a session, run or request entered its present state, and
+    /// what the running loops are. A new run takes the end of the last one
+    /// away. Reads only what is in memory, so it runs with the map closed too:
+    /// the longest wait has to be known when the map opens, and a loop when it
+    /// ends.
     pub(crate) fn update_work_clock(&mut self) {
+        update_loops(self);
+        self.drop_replaced_ends();
         let mut present: Vec<(ClockKey, Work)> = Vec::new();
         for view in std::iter::once(&self.session).chain(self.background.iter()) {
             let asking = view
@@ -396,15 +433,30 @@ impl App {
             present.push((ClockKey::Request(key.clone()), Work::Paused));
         }
 
+        for (id, kind) in self.session_map.run_ends.keys() {
+            present.push(match kind {
+                RunKind::Loop => (ClockKey::LoopEnd(id.clone()), Work::LoopEnded),
+                RunKind::Spec => (ClockKey::SpecRun(id.clone()), Work::SpecEnded),
+            });
+            present.push((ClockKey::Session(id.clone()), session_work(self, id)));
+        }
+
         let now = Instant::now();
         let before = std::mem::take(&mut self.session_map.clock);
+        let ends = &self.session_map.run_ends;
         self.session_map.clock = present
             .into_iter()
             .map(|(key, work)| {
-                let since = match before.get(&key) {
+                let ended = match &key {
+                    ClockKey::Session(id) | ClockKey::SpecRun(id) | ClockKey::LoopEnd(id) => {
+                        ends.since(id, work)
+                    }
+                    ClockKey::Request(_) => None,
+                };
+                let since = ended.unwrap_or_else(|| match before.get(&key) {
                     Some((was, since)) if *was == work => *since,
                     Some(_) | None => now,
-                };
+                });
                 (key, (work, since))
             })
             .collect();
@@ -427,7 +479,6 @@ impl App {
 pub fn snapshot(app: &mut App, filters: Filters) -> Snapshot {
     refresh_if_dirty(app);
     app.update_work_clock();
-    update_loops(app);
     let app = &*app;
 
     let requests = OpenRequests::read(app);
@@ -539,7 +590,7 @@ fn map_session(app: &App, id: &str, title: &str) -> MapSession {
         work: session_work(app, id),
         since: app.work_since(id),
         forked_from: app.sidebar.session_forks.get(id).cloned(),
-        loop_run: app.session_map.loops.get(id).cloned(),
+        loop_run: loop_run(app, id).cloned(),
         spec_run: spec_run(app, id),
         agents: session_agents(app, id)
             .iter()
@@ -557,6 +608,10 @@ fn session_work(app: &App, id: &str) -> Work {
     let view = view_of(app, id);
     if view.is_some_and(|v| v.is_processing) {
         Work::Working
+    } else if app.session_map.run_ends.spec_run(id).is_some() {
+        Work::SpecEnded
+    } else if app.session_map.run_ends.loop_run(id).is_some() {
+        Work::LoopEnded
     } else if view.is_some_and(SessionView::last_turn_failed) {
         Work::Failed
     } else if app.sidebar.watching_sessions.contains(id) {
@@ -577,20 +632,29 @@ const fn needs(kind: PendingKind) -> Work {
     }
 }
 
-/// The live `/spec impl` run of session `id`.
+/// The loop of session `id`: the running one, else the ended one.
+fn loop_run<'a>(app: &'a App, id: &str) -> Option<&'a MapLoop> {
+    let running = app.session_map.loops.get(id);
+    running.or_else(|| app.session_map.run_ends.loop_run(id))
+}
+
+/// The `/spec impl` run of session `id`: the live one, else the ended one.
 fn spec_run(app: &App, id: &str) -> Option<MapSpec> {
+    let Some((view, run)) = live_spec(app, id) else {
+        return app.session_map.run_ends.spec_run(id).cloned();
+    };
+    let state = if spec_is_paused(view) {
+        SpecRunState::Paused
+    } else {
+        SpecRunState::Running
+    };
+    Some(MapSpec::of(run, state))
+}
+
+/// The live `/spec impl` run of session `id` and the view that has it.
+fn live_spec<'a>(app: &'a App, id: &str) -> Option<(&'a SessionView, &'a SpecImplState)> {
     let view = view_of(app, id)?;
-    let run = view.spec_impl_state.as_ref()?;
-    Some(MapSpec {
-        spec_id: run.spec_id.clone(),
-        specs_root: run.specs_root.clone(),
-        tasks: run.task_rows(),
-        state: if spec_is_paused(view) {
-            SpecRunState::Paused
-        } else {
-            SpecRunState::Running
-        },
-    })
+    Some((view, view.spec_impl_state.as_ref()?))
 }
 
 /// Whether the live spec run of the session in `view` has to be taken up again
@@ -599,7 +663,8 @@ fn spec_is_paused(view: &SessionView) -> bool {
     view.agent_halted || view.last_turn_failed()
 }
 
-/// Reads the running loops. A run that changes them holds a lock for a moment;
+/// Reads the running loops, and remembers one that has stopped until its end is
+/// reported. A run that changes them holds a lock for a moment;
 /// then the loops stay as last seen, so that no card flickers.
 fn update_loops(app: &mut App) {
     let processor = &app.session_processor;
@@ -609,7 +674,7 @@ fn update_loops(app: &mut App) {
     ) else {
         return;
     };
-    let loops = trackers
+    let loops: HashMap<String, MapLoop> = trackers
         .iter()
         .filter_map(|(id, tracker)| {
             let run = MapLoop {
@@ -621,7 +686,12 @@ fn update_loops(app: &mut App) {
             Some((id.clone(), run))
         })
         .collect();
-    app.session_map.loops = loops;
+    drop((trackers, specs));
+    let state = &mut app.session_map;
+    let before = std::mem::replace(&mut state.loops, loops);
+    state.past_loops.extend(before);
+    let running = &state.loops;
+    state.past_loops.retain(|id, _| !running.contains_key(id));
 }
 
 /// The card of the agent in `row`; `None` for a row that is not an agent's.
@@ -749,16 +819,17 @@ fn waits_of(app: &App, session: &MapSession) -> Vec<Waiting> {
             id: agent.session_id.clone().unwrap_or_else(session_id),
         });
     }
-    // A run whose session asks something goes on with the answer, so the
-    // person is sent there once, for the question.
+    // A paused run whose session asks something goes on with the answer, so the
+    // person is sent there once, for the question. An ended one still waits.
     let run_waits = session
         .spec_run
         .as_ref()
         .is_some_and(|run| match run.state {
             SpecRunState::Running => false,
-            SpecRunState::Paused | SpecRunState::Stopped(_) | SpecRunState::Finished(_) => true,
+            SpecRunState::Paused => !asks,
+            SpecRunState::Stopped(_) | SpecRunState::Finished(_) => true,
         });
-    if run_waits && !asks {
+    if run_waits {
         waits.push(Waiting::SpecRun {
             session_id: session_id(),
         });

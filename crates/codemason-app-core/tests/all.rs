@@ -871,6 +871,8 @@ mod test_quit_confirmation;
 mod test_sandboxes_command;
 #[path = "test_session_map.rs"]
 mod test_session_map;
+#[path = "test_session_map_events.rs"]
+mod test_session_map_events;
 #[path = "test_slash_mid_turn.rs"]
 mod test_slash_mid_turn;
 #[path = "test_subagent_tooltip_model.rs"]

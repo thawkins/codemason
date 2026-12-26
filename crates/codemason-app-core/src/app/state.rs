@@ -5078,7 +5078,7 @@ impl SpecImplState {
 }
 
 /// How a `/spec impl` run ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpecOutcome {
     /// Every task completed and the spec moved to `implemented`.
     Implemented,
