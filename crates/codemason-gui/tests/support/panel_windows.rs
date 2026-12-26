@@ -106,6 +106,9 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
         app.cwd = folder.display().to_string();
         app.log_window_path = Some(folder.join("log.log"));
         app.sidebar.visible = true;
+        // The sidebar's sweep is due by the real clock, but the frames of a test go
+        // by a faster one: until it has run, it would wake the windows every time.
+        app.last_request_sweep = Some(Instant::now() + Duration::from_secs(3600));
         app.diff_pane
             .open(vec![file_diff("a.rs", "old\n", "new\n")], 0);
         app
