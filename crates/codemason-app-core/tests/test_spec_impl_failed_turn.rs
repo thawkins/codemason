@@ -20,7 +20,7 @@ use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent}
 use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_agent::session::processor::CachedConfig;
 use codemason_app_core::app::{App, ConfiguredProvider, ProviderSource};
-use codemason_app_core::session_map::{SpecRunState, Waiting};
+use codemason_app_core::session_map::{SpecRunState, Waiting, Work};
 use codemason_config::{
     AcpAgentConfig, AcpConfig, BackendConfig, Capabilities, Config, Cost, ExecutionBackend,
 };
@@ -41,6 +41,8 @@ enum Fault {
     Remote,
     /// The external ACP agent cannot be started.
     Acp,
+    /// The external ACP agent hangs until the user stops it.
+    AcpHangs,
     /// Nothing is wrong.
     None,
 }
@@ -126,6 +128,24 @@ impl Provider for Scripted {
     }
 }
 
+/// An ACP agent that answers the handshake, starts to reply and then hangs.
+const HANGING_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["method"] == "session/prompt":
+        send({"method": "session/update", "params": {"sessionId": "s-1", "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "partial"}}}})
+    else:
+        send({"id": req["id"], "result": {"protocolVersion": 1, "sessionId": "s-1"}})
+"#;
+
 /// The config under which a turn has `fault`.
 fn config(fault: Fault) -> Config {
     let mut config = Config::default();
@@ -143,20 +163,27 @@ fn config(fault: Fault) -> Config {
                 ..BackendConfig::default()
             }));
         }
-        Fault::Acp => {
-            let agent = AcpAgentConfig {
-                id: "general".to_string(),
+        Fault::Acp | Fault::AcpHangs => {
+            let (command, args) = if fault == Fault::Acp {
+                ("/nonexistent/acp-agent", Vec::new())
+            } else {
+                ("python3", ["-c", HANGING_AGENT].map(String::from).to_vec())
+            };
+            let agent = |id: &str| AcpAgentConfig {
+                id: id.to_string(),
                 name: None,
                 enabled: true,
-                command: "/nonexistent/acp-agent".to_string(),
-                args: Vec::new(),
+                command: command.to_string(),
+                args: args.clone(),
                 env: HashMap::new(),
                 cwd: None,
                 turn_timeout_secs: 30,
                 system_prompt: None,
             };
             config.acp = Some(AcpConfig {
-                agents: HashMap::from([(agent.id.clone(), agent)]),
+                agents: ["general", "explore"]
+                    .map(|id| (id.to_string(), agent(id)))
+                    .into(),
                 ..AcpConfig::default()
             });
         }
@@ -241,6 +268,31 @@ impl Run {
                 Err(_) => return,
             }
         }
+    }
+
+    /// Hands the app every event until the turn of `s` has started to reply,
+    /// then stops it, and returns the notices that came until it had ended.
+    async fn stop_while_it_replies(&mut self) -> Vec<String> {
+        let wait = Duration::from_secs(60);
+        loop {
+            let event = tokio::time::timeout(wait, self.bus.recv()).await;
+            let event = event.expect("the agent replies").expect("an event");
+            let replies = matches!(event, Event::TextDelta { .. });
+            self.app.handle_event(event).await;
+            if replies {
+                break;
+            }
+        }
+        let mut notices = self.app.event_bus.subscribe();
+        let flag = self.view().cancel_flag.as_ref().expect("a turn runs");
+        flag.store(true, Ordering::Relaxed);
+        self.settle().await;
+        std::iter::from_fn(|| notices.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::AgentNotice { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The view of `s`, focused or not.
@@ -416,4 +468,87 @@ async fn a_failed_turn_that_was_being_stopped_is_paused() {
 fn stop(app: &mut App) {
     let flag = app.session.cancel_flag.as_ref().expect("a turn runs");
     flag.store(true, Ordering::Relaxed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_acp_turn_pauses_the_spec_run_and_has_not_failed() {
+    for parallel in [false, true] {
+        for in_background in [false, true] {
+            let mut run = Box::pin(Run::new(Fault::AcpHangs, parallel)).await;
+            let plan = run.plan();
+            run.dispatch();
+            if in_background {
+                run.app.switch_to_session("other").expect("leave it");
+            }
+            run.stop_while_it_replies().await;
+            let case = format!("parallel: {parallel}, in background: {in_background}");
+            let map = fresh(&mut run.app, ALL);
+            assert_ne!(session(&map, "s").work, Work::Failed, "{case}");
+            run.assert_paused(&plan, &case);
+            assert!(run.view().agent_halted, "{case}: halted, as when stopped");
+        }
+    }
+}
+
+/// `/spec add` writes the plan anew in a second turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_spec_add_sends_no_second_turn() {
+    let mut run = Box::pin(Run::new(Fault::AcpHangs, false)).await;
+    run.app.session.spec_impl_state = None;
+    let add = "/spec add sample another feature";
+    run.app.execute_slash_command(add).await;
+    run.stop_while_it_replies().await;
+    let stored = run.app.storage.get_messages("s").expect("messages");
+    let prompts = stored.iter().filter(|m| m.role == Role::User).count();
+    assert_eq!(prompts, 1, "the user stopped it");
+}
+
+/// Sets the GitLab instance of the process, and forgets it when dropped.
+struct GitLab;
+
+impl GitLab {
+    /// The caller holds the lock of the environment.
+    #[allow(unsafe_code)]
+    fn at(url: &str) -> Self {
+        // SAFETY: the caller's lock keeps every other test off the environment.
+        unsafe {
+            std::env::set_var("GITLAB_URL", url);
+            std::env::set_var("GITLAB_TOKEN", "test-token");
+        }
+        Self
+    }
+}
+
+impl Drop for GitLab {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: as in `at`; it is dropped before the lock is released.
+        unsafe {
+            std::env::remove_var("GITLAB_URL");
+            std::env::remove_var("GITLAB_TOKEN");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_reverse_reports_no_prompt() {
+    let mut run = Box::pin(Run::new(Fault::AcpHangs, false)).await;
+    run.app.session.spec_impl_state = None;
+    // Every request gets an empty project.
+    let server = axum::Router::new().fallback(|| async { axum::Json(serde_json::json!({})) });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+    let listener = listener.expect("port");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let server = tokio::spawn(async move { axum::serve(listener, server).await });
+    // env-isolation: `Run` holds the crate's lock.
+    let _gitlab = GitLab::at(&url);
+    let args = "gitlab:group/project --create copy";
+    codemason_app_core::app::reverse_command_for_tests(&mut run.app, args);
+    let notices = run.stop_while_it_replies().await;
+    server.abort();
+    let done: Vec<_> = notices
+        .iter()
+        .filter(|notice| notice.starts_with("reverse: "))
+        .collect();
+    assert!(done.is_empty(), "the user stopped it: {done:?}");
 }

@@ -1719,6 +1719,7 @@ impl App {
                     // `read` and `Edit` tools directly to insert new
                     // requirements into SPEC.md and new task rows
                     // into PLAN.md. No post-processing needed.
+                    let stopped = flag.clone();
                     let phase1_result =
                         processor.process_message(&sid, &prompt, &agent, flag).await;
                     if let Err(e) = phase1_result {
@@ -1727,6 +1728,11 @@ impl App {
                             session_id: sid,
                             error: format!("spec add generation failed: {e}"),
                         });
+                        return;
+                    }
+                    // A turn that the user stopped is no error, but nothing
+                    // may follow it.
+                    if stopped.load(Ordering::Relaxed) {
                         return;
                     }
 

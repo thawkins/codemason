@@ -166,7 +166,8 @@ impl SessionProcessor {
     /// final assistant text and publishes `MessageEnd`. A relay failure (non-zero
     /// exit, malformed frame, JSON-RPC error, or timeout) is surfaced as an
     /// `AgentError` and returned as an `Err`, failing the turn with no local
-    /// re-execution (FR-036).
+    /// re-execution (FR-036). A turn that the user stopped ends as cancelled and
+    /// returns its message with no text.
     ///
     /// # Errors
     ///
@@ -248,6 +249,19 @@ impl SessionProcessor {
                 // sub-agent task or forked skill reads its result from this
                 // message's text, so an empty message would lose the relayed
                 // answer.
+                Ok(assistant_msg)
+            }
+            // The user asked to stop: a cancellation, as on the local and the
+            // remote path, and not a failure.
+            Some(error) if error.is_cancelled() => {
+                self.publish_dispatch_turn_end(
+                    session_id,
+                    assistant_msg_id,
+                    FinishReason::Cancelled,
+                    run_id,
+                    codemason_types::activity::TerminationReason::Interrupted,
+                )
+                .await;
                 Ok(assistant_msg)
             }
             Some(error) => {

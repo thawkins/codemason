@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::{
     Json, Router,
@@ -39,6 +40,7 @@ use codemason_agent::scheduled::backend::{clear_session_backend, register_sessio
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
+use codemason_agent::task::{AgentManager, TaskStatus};
 use codemason_agent::tool::create_default_registry;
 use codemason_config::{
     AcpAgentConfig, AcpConfig, Config as CodemasonConfig, ExecutionBackend,
@@ -606,6 +608,111 @@ async fn a_turn_that_failed_on_the_remote_server_has_failed_here() {
         assert_eq!(turn_failed(&events), expected, "{body}");
         handle.abort();
     }
+}
+
+/// An ACP agent that answers the handshake, starts to reply and then hangs.
+const ACP_HANGING_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["method"] == "session/prompt":
+        send({"method": "session/update", "params": {"sessionId": "s-1", "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "partial"}}}})
+    else:
+        send({"id": req["id"], "result": {"protocolVersion": 1, "sessionId": "s-1"}})
+"#;
+
+/// Waits until a turn whose agent hangs has started to reply.
+async fn reply_starts(rx: &mut tokio::sync::broadcast::Receiver<Event>) {
+    let started = async { while !matches!(rx.recv().await, Ok(Event::TextDelta { .. })) {} };
+    tokio::time::timeout(Duration::from_secs(60), started)
+        .await
+        .expect("the agent starts to reply");
+}
+
+/// The user stopped it, so it is cancelled, as a local or a remote turn is.
+#[tokio::test]
+async fn a_stopped_acp_turn_is_cancelled_and_has_not_failed() {
+    let script = write_script("rad_stopped_agent.py", ACP_HANGING_AGENT);
+    let processor = make_processor(acp_config("rad-acp-stopped", &script));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("rad-acp-stopped", "Rad ACP Stopped");
+    let mut rx = processor.event_bus.subscribe();
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    let turn = processor.process_message(&session_id, "go", &agent, Arc::clone(&cancel));
+    let stop = async {
+        reply_starts(&mut rx).await;
+        cancel.store(true, Ordering::SeqCst);
+    };
+    let (result, ()) = tokio::join!(turn, stop);
+
+    let events = drain(&mut rx);
+    assert!(!turn_failed(&events), "it has not failed: {events:?}");
+    let errors = events
+        .iter()
+        .filter(|e| matches!(e, Event::AgentError { .. }))
+        .count();
+    assert_eq!(errors, 0, "nothing is reported as an error: {events:?}");
+    let cancelled = events.iter().any(|e| {
+        matches!(
+            e,
+            Event::MessageEnd {
+                reason: FinishReason::Cancelled,
+                ..
+            }
+        )
+    });
+    assert!(cancelled, "it ends as cancelled: {events:?}");
+    result.expect("a stopped turn is no error");
+    let last = processor.last_message_end_reason(&session_id);
+    assert_eq!(last, Some(FinishReason::Cancelled));
+}
+
+/// Workflow steps and scheduled jobs read the same status.
+#[tokio::test]
+async fn a_stopped_acp_sub_agent_is_cancelled_and_not_completed() {
+    let script = write_script("rad_stopped_sub_agent.py", ACP_HANGING_AGENT);
+    let processor = Arc::new(make_processor(acp_config("general", &script)));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let parent = new_session(&processor, dir.path());
+    let bus = Arc::clone(&processor.event_bus);
+    let manager = AgentManager::new(bus, Arc::clone(&processor), 4, 300);
+
+    let mut rx = processor.event_bus.subscribe();
+    let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
+    let stop = async {
+        reply_starts(&mut rx).await;
+        manager.cancel_all(&parent).await;
+    };
+    let (result, ()) = tokio::join!(run, stop);
+    let entry = result.expect("a stopped sub-agent is no error").entry;
+    assert_eq!(entry.status, TaskStatus::Cancelled);
+
+    let task = manager
+        .spawn_background(&parent, "general", "go", None, dir.path(), None)
+        .await
+        .expect("spawn");
+    reply_starts(&mut rx).await;
+    manager.cancel_agent(&task.id).await.expect("cancel");
+    let ended = async {
+        loop {
+            match rx.recv().await.expect("an event") {
+                Event::SubagentCancelled { task_id, .. } if task_id == task.id => return true,
+                Event::SubagentComplete { task_id, .. } if task_id == task.id => return false,
+                _ => {}
+            }
+        }
+    };
+    let cancelled = tokio::time::timeout(Duration::from_secs(60), ended).await;
+    assert!(cancelled.expect("it ends"), "it is not completed");
 }
 
 // ---------------------------------------------------------------------------

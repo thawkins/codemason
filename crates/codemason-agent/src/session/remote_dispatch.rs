@@ -481,8 +481,8 @@ impl SessionProcessor {
         }
     }
 
-    /// Publish the `AgentError` + terminal `MessageEnd` for a failed remote relay,
-    /// then return the backend error (FR-034).
+    /// Publish the `AgentError`, the `TurnFailed` and the terminal `MessageEnd` of
+    /// a failed remote relay, then return the backend error (FR-034).
     async fn fail_turn(
         &self,
         session_id: &str,

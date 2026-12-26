@@ -6,7 +6,7 @@
 //! synthetic creation prompt.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_agent::event::Event;
 use codemason_agent::github::{GitHubClient, build_reverse_prompt};
@@ -692,12 +692,17 @@ impl App {
             );
             let task = build_llm_task(&context, tech_for_spawn.as_deref());
 
+            let stopped = flag.clone();
             if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
                 tracing::warn!(error = %e, "reverse: LLM generation failed");
                 event_bus.publish(Event::AgentError {
                     session_id: sid.clone(),
                     error: format!("reverse: LLM generation failed: {e}"),
                 });
+                return;
+            }
+            // A turn that the user stopped is no error, but has no prompt either.
+            if stopped.load(Ordering::Relaxed) {
                 return;
             }
 

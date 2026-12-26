@@ -7959,6 +7959,8 @@ Failure handling is first-class (FR-036): a non-zero exit, a malformed stdout
 frame, a JSON-RPC error reply, or a silent subprocess that outlives its turn
 budget all fail the turn - the relay never blocks indefinitely. Configuration is
 the `acp.agents` registry plus an optional `acp.default_agent`.
+A turn that the user stops is not a failure (`AcpError::is_cancelled`): it ends as
+`cancelled` with no error, as a local or a remote turn does.
 
 ### 19E.2 ACP server on stdio (T-008; FR-022, FR-028)
 

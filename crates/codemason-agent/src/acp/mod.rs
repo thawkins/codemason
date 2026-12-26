@@ -102,6 +102,9 @@ pub struct AcpError {
     kind: AcpErrorKind,
     exit_code: Option<i32>,
     message: String,
+    /// The user stopped the turn. Its kind stays [`AcpErrorKind::Protocol`],
+    /// which callers of [`relay_turn`] rely on.
+    cancelled: bool,
 }
 
 impl AcpError {
@@ -113,6 +116,15 @@ impl AcpError {
             kind,
             exit_code: None,
             message: message.into(),
+            cancelled: false,
+        }
+    }
+
+    /// Build the error of a turn of `agent` that the user stopped.
+    fn turn_cancelled(agent: &str) -> Self {
+        Self {
+            cancelled: true,
+            ..Self::new(agent, AcpErrorKind::Protocol, "turn cancelled by user")
         }
     }
 
@@ -139,6 +151,12 @@ impl AcpError {
     #[must_use]
     pub const fn exit_code(&self) -> Option<i32> {
         self.exit_code
+    }
+
+    /// Whether the user stopped the turn, which is then no failure.
+    #[must_use]
+    pub const fn is_cancelled(&self) -> bool {
+        self.cancelled
     }
 
     /// The human-readable message.
@@ -568,7 +586,7 @@ impl AcpClient {
     /// Fails the turn (FR-036) when the agent replies with a JSON-RPC error,
     /// exits non-zero before completing, emits a malformed frame, or produces
     /// no terminal frame within the turn budget. A raised `cancel` abort is also
-    /// reported here.
+    /// reported here, as an error that [`AcpError::is_cancelled`].
     pub async fn prompt(
         &self,
         session_id: &str,
@@ -588,11 +606,7 @@ impl AcpClient {
         loop {
             if cancel.load(Ordering::Relaxed) {
                 self.kill().await;
-                return Err(AcpError::new(
-                    &self.agent_id,
-                    AcpErrorKind::Protocol,
-                    "turn cancelled by user",
-                ));
+                return Err(AcpError::turn_cancelled(&self.agent_id));
             }
 
             tokio::select! {
@@ -683,11 +697,7 @@ impl AcpClient {
                     // the top-of-loop check catches a flag already raised.
                     if cancel.load(Ordering::Relaxed) {
                         self.kill().await;
-                        return Err(AcpError::new(
-                            &self.agent_id,
-                            AcpErrorKind::Protocol,
-                            "turn cancelled by user",
-                        ));
+                        return Err(AcpError::turn_cancelled(&self.agent_id));
                     }
                 }
             }
