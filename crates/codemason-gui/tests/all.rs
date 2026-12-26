@@ -314,6 +314,8 @@ mod test_ribbon_overflow_gui;
 mod test_runtime_context;
 #[path = "test_sandboxes_dialog.rs"]
 mod test_sandboxes_dialog;
+#[path = "test_session_map_layout.rs"]
+mod test_session_map_layout;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
 #[path = "test_sessions_row_card.rs"]

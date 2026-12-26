@@ -4,6 +4,7 @@
 //! - [`prompt`] is the prompt editor ([`crate::dock::PaneId::Prompt`]).
 //! - [`queue`] is the input queue and its queue-control menu, drawn above
 //!   the prompt.
+//! - [`session_map`] is the map of all active sessions.
 //! - [`sessions`] is the sessions sidebar ([`crate::dock::PaneId::Sessions`]).
 //! - [`log`] is the log panel ([`crate::dock::PaneId::Log`]).
 //! - [`status_bar`] is the status bar along the bottom of the window.
@@ -47,6 +48,7 @@ pub mod queue;
 pub mod research_steps;
 pub mod research_widget;
 pub mod rows;
+pub mod session_map;
 pub mod sessions;
 pub mod spec_widget;
 pub mod status_bar;
