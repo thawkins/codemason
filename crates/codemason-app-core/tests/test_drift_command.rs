@@ -451,6 +451,8 @@ async fn test_status_shows_settings_counts_and_the_last_five_checks() {
         ],
         "{reply}"
     );
+    // The port of the server is random and can contain the number.
+    let reply = reply.replace(&address, "");
     assert!(!reply.contains("777"), "another session's check: {reply}");
     assert_eq!(hits.load(Ordering::SeqCst), 0, "the server is not asked");
 }
