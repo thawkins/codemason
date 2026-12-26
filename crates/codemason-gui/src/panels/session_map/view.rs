@@ -93,10 +93,11 @@ impl View {
     /// Everything on the map, with room around it, at a zoom of 1 at most.
     fn whole(&self, outer: Vec2) -> Rect {
         let map = Rect::from_min_size(Pos2::ZERO, self.layout.size);
-        Rect::from_center_size(
-            map.center(),
-            (map.size() + Vec2::splat(2.0 * MARGIN)).max(outer),
-        )
+        // With the proportions of the area, as `place` gets the zoom from the
+        // width alone.
+        let size = map.size() + Vec2::splat(2.0 * MARGIN);
+        let scale = (size / outer).max_elem().max(1.0);
+        Rect::from_center_size(map.center(), outer * scale)
     }
 
     /// Takes over a new `snapshot`. The view stays where it is; the cards slide.

@@ -69,8 +69,8 @@ const CLOCK_LAG: Duration = Duration::from_secs(1);
 struct Moment {
     /// By the map's own clock, which is that of the snapshots.
     now: Instant,
-    /// By egui's clock, in seconds: only for motion that repeats, since every
-    /// window has a clock of its own.
+    /// By egui's clock, in seconds: only for motion that repeats, since egui
+    /// does not promise that all windows have the same clock.
     time: f64,
     /// Whether anything may move: animations are on and the map is not paused.
     has_motion: bool,
@@ -87,8 +87,8 @@ struct Clock {
 
 impl Moment {
     /// The time of this frame. `now` goes on with egui's clock, so that a test
-    /// can set it, and never goes back when the map moves to another window,
-    /// whose egui time starts at 0.
+    /// can set it, and never goes back when the map moves to another window.
+    /// eframe gives all windows one start time, but this does not rely on it.
     fn of(ctx: &egui::Context, is_paused: bool) -> Self {
         let time = ctx.input(|i| i.time);
         let window = ctx.viewport_id();

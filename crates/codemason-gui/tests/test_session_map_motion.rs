@@ -12,7 +12,7 @@ use codemason_app_core::app::App;
 use codemason_app_core::session_map::{Counts, Outcome, RequestStatus, Snapshot, Work};
 use codemason_gui::palette::{Palette, rgb};
 use codemason_gui::panels::session_map::session_map_ui;
-use egui::{Color32, Event as Input, Pos2, Rect, Shape, Vec2, ViewportId, pos2, vec2};
+use egui::{Color32, Event as Input, Key, Pos2, Rect, Shape, Vec2, ViewportId, pos2, vec2};
 use egui_kittest::Harness;
 
 use crate::test_session_map_gui::{
@@ -44,7 +44,8 @@ fn move_to(harness: &mut Harness<'_, App>, window: ViewportId, time: f64) {
 }
 
 /// The ways to another window: the time in the first one, the second one, and
-/// the time there. A window that is opened again keeps its id, not its time.
+/// the time there. eframe gives all windows one start time; these are the cases
+/// in which egui's time would not go on.
 fn moves() -> [(f64, ViewportId, f64); 3] {
     let other = ViewportId::from_hash_of("other window");
     [
@@ -402,12 +403,100 @@ async fn counts_that_grow_do_not_move_the_map() {
     assert!(wrapped >= 2, "the chips wrap at one of these widths");
 }
 
+/// The names of `count` sessions.
+fn names(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("s{n}")).collect()
+}
+
+/// `count` sessions below each other, with that number of working ones on the
+/// chip.
+fn tall(count: usize, working: usize) -> Snapshot {
+    let ids = names(count);
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    Snapshot {
+        counts: Counts {
+            working,
+            idle: working,
+            ..Counts::default()
+        },
+        ..sessions(&ids)
+    }
+}
+
+/// A width at which the chips take another line for 10 sessions than for 9.
+const CHIPS_WRAP: f32 = 664.0;
+
+/// Pane widths at which the footer takes another line for `just now` than for
+/// `1 s ago`.
+const FOOTER_WRAPS: [f32; 3] = [416.0, 788.0, 792.0];
+
+#[tokio::test]
+async fn a_map_larger_than_the_pane_stays_put_when_text_wraps() {
+    // One that is too high at every width, and one that is only too wide.
+    let wide = || {
+        let requests = vec![request(1, "s0", RequestStatus::Open)];
+        map(vec![session("s0", Work::Idle)], requests)
+    };
+    let cases = FOOTER_WRAPS.map(|width| (width, tall(12, 9)));
+    for (width, map) in cases.into_iter().chain([(416.0, wide())]) {
+        let (_temp, mut app) = app_of(map);
+        app.set_session_map_rate(30);
+        app.session_map.read_at = Some(Instant::now() + Duration::from_secs(3));
+        let mut harness = harness_with(app, true, vec2(width, 700.0), STEP);
+        let card = place(&harness, "s0, idle");
+        assert!(card.width() < 249.0, "the map is larger: {card:?}");
+        let top = place(&harness, "Events").top();
+        let mut has_wrapped = false;
+        for _ in 0..(6.0 / STEP) as usize {
+            harness.step();
+            let now = place(&harness, "s0, idle");
+            let off = (now.min - card.min).length() + (now.max - card.max).length();
+            assert!(off < 0.1, "{width}: {card:?} to {now:?}");
+            has_wrapped |= (place(&harness, "Events").top() - top).abs() > 1.0;
+        }
+        assert!(has_wrapped, "{width}");
+    }
+}
+
+#[tokio::test]
+async fn a_view_that_went_to_a_card_keeps_its_zoom() {
+    let (_temp, app) = app_of(tall(12, 9));
+    let mut harness = harness_with(app, false, vec2(CHIPS_WRAP, 700.0), STEP);
+    update(&mut harness, tall(30, 9));
+    let last = "s29, idle";
+    let events = place(&harness, "Events").top();
+    let before = place(&harness, last);
+    assert!(before.top() > events, "out of view: {before:?}");
+    for _ in 0..60 {
+        harness.key_press(Key::Tab);
+        harness.run_steps(2);
+        if place(&harness, last).bottom() < events {
+            break;
+        }
+    }
+    let shown = place(&harness, last);
+    assert!(shown.bottom() < events, "it has come into view: {shown:?}");
+    let zoom = |harness: &Harness<'_, App>| place(harness, last).width();
+    assert!((zoom(&harness) - before.width()).abs() < 0.1);
+
+    let chip = place(&harness, "Idle 9").top();
+    update(&mut harness, tall(30, 10));
+    assert!(place(&harness, "Idle 10").top() > chip + 1.0, "it wraps");
+    let wrapped = place(&harness, last);
+    let off = (wrapped.min - shown.min).length() + (wrapped.max - shown.max).length();
+    assert!(off < 0.1, "{shown:?} to {wrapped:?}");
+    for size in [vec2(1200.0, 700.0), vec2(700.0, 900.0)] {
+        harness.set_size(size);
+        harness.run_steps(4);
+        let off = zoom(&harness) - before.width();
+        assert!(off.abs() < 0.1, "{size:?}: {off}");
+    }
+}
+
 #[tokio::test]
 async fn a_new_size_of_the_pane_fits_a_view_that_nobody_moved() {
-    let ids: Vec<String> = (0..12).map(|n| format!("s{n}")).collect();
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let show = |size| {
-        let (temp, app) = app_of(sessions(&ids));
+        let (temp, app) = app_of(tall(12, 0));
         (temp, harness_with(app, false, size, STEP))
     };
     let (small, large) = (vec2(700.0, 600.0), vec2(1300.0, 900.0));
