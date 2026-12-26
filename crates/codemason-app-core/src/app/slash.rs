@@ -4814,16 +4814,15 @@ Be concise but comprehensive. This will be injected into future agent sessions a
                 self.session.is_processing = true;
                 self.status = "init: analysing project...".to_string();
 
-                let event_bus = self.event_bus.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                        tracing::warn!(error = %e, "init: analysis failed");
-                        event_bus.publish(codemason_agent::event::Event::AgentError {
-                            session_id: sid,
-                            error: format!("init analysis failed: {e}"),
-                        });
-                    }
-                });
+                tokio::spawn(crate::app::command_turn::run_command_turn(
+                    processor,
+                    self.event_bus.clone(),
+                    sid,
+                    task,
+                    agent,
+                    flag,
+                    "init analysis",
+                ));
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -10313,7 +10312,8 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         self.session.cancel_flag = Some(flag.clone());
         let working_dir = self.cwd_path.clone();
         let event_bus = self.event_bus.clone();
-        let fork_flag = skill.is_forked().then(|| flag.clone());
+        let forked = skill.is_forked();
+        let fork_flag = forked.then(|| flag.clone());
 
         let task = tokio::spawn(async move {
             match codemason_agent::skill::invoke::invoke_skill(
@@ -10356,26 +10356,33 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     } else {
                         let message =
                             codemason_agent::skill::invoke::format_skill_message(&invocation);
-                        if let Err(e) = processor
-                            .process_message(&sid, &message, &agent, flag)
-                            .await
-                        {
-                            tracing::debug!(
-                                error = %e,
-                                "Failed to process skill message"
-                            );
-                        }
+                        crate::app::command_turn::run_command_turn(
+                            processor,
+                            event_bus,
+                            sid,
+                            message,
+                            Arc::unwrap_or_clone(agent),
+                            flag,
+                            "skill",
+                        )
+                        .await;
                     }
                 }
                 Err(e) => {
                     // A skill the user asked for did not run: that is a visible
                     // failure, not debug detail.
                     tracing::warn!(error = %e, "Failed to invoke skill");
-                    // No turn starts, so this is what lets the queue go on.
-                    event_bus.publish(codemason_agent::event::Event::AgentError {
-                        session_id: sid,
-                        error: format!("skill failed: {e}"),
-                    });
+                    // No turn starts, so this is what lets the queue go on. After
+                    // a forked skill the end of its task does that.
+                    let error = format!("skill failed: {e}");
+                    if forked {
+                        event_bus.publish(codemason_agent::event::Event::AgentNotice {
+                            session_id: sid,
+                            message: error,
+                        });
+                    } else {
+                        crate::app::command_turn::fail_unstarted_turn(&event_bus, sid, error);
+                    }
                 }
             }
         });

@@ -26,7 +26,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use super::session_view::SessionView;
+use super::session_view::{SessionView, TurnError};
 use super::{App, CacheSlot, CacheView, SlotData};
 
 /// Whether a job still holds `slot`, or `slot` holds a result
@@ -81,6 +81,7 @@ fn session_outstanding(view: &SessionView) -> bool {
         || view.swarm_autocomplete.is_some()
         || view.queue_awaits_drain
         || view.forked_skill.is_some()
+        || view.turn_error == TurnError::Running
         // Both wait for the prompt that a failed compaction gave back, however
         // long that is; once it is gone, the pass goes on with them.
         || ((view.autopilot_pending_continue.is_some() || view.queue_awaits_prompt)

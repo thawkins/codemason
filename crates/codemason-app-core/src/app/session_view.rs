@@ -38,6 +38,25 @@ use super::state::{
     SettledSpec, SpecImplState,
 };
 
+/// Which turn the events of a session belong to once an `AgentError` came.
+///
+/// An `AgentError` names no turn, and more events of its turn can follow: a
+/// second error, or a `MessageEnd` after a write to the database. What tells the
+/// turns apart is the `cancel_flag` that each of them holds until its events are
+/// out, and that each reports its `MessageStart` before anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnError {
+    /// No error came since the last start or end of a turn.
+    None,
+    /// The turn still holds its flag, so it goes on: its own `MessageEnd` ends
+    /// it, or else the housekeeping pass once the flag is free.
+    Running,
+    /// The error has ended the turn. All its events were out by then, so what
+    /// comes before the next `MessageStart` is of that turn and not of one that
+    /// was sent since.
+    Ended,
+}
+
 /// State owned by one open session.
 pub struct SessionView {
     /// Chat message history.
@@ -429,8 +448,8 @@ pub struct SessionView {
     /// [`Self::turn_failed`] cannot say so while the turn runs: a turn can
     /// survive an error it reported.
     pub(crate) failed_message: Option<String>,
-    /// An `AgentError` has ended a turn whose `MessageEnd` is yet to come.
-    pub(crate) error_ended_turn: bool,
+    /// What an `AgentError` meant for the turn it came in.
+    pub(crate) turn_error: TurnError,
     /// The message whose `MessageEnd` will close a turn that was cut off, and
     /// what cut it off.
     pub(crate) cut_off_message: Option<(String, CutOff)>,
@@ -605,7 +624,7 @@ impl SessionView {
             errored: false,
             turn_failed: false,
             failed_message: None,
-            error_ended_turn: false,
+            turn_error: TurnError::None,
             cut_off_message: None,
             cut_off: false,
             directory: std::path::PathBuf::new(),
@@ -661,6 +680,19 @@ impl SessionView {
     /// Whether a turn runs, or has been sent and has yet to report its start.
     pub(crate) fn turn_in_flight(&self) -> bool {
         self.is_processing || self.cancel_flag.is_some()
+    }
+
+    /// Whether the task of the turn that this session waits for is over: nothing
+    /// but this session holds its `cancel_flag`.
+    pub(crate) fn turn_task_is_over(&self) -> bool {
+        let flag = self.cancel_flag.as_ref();
+        flag.is_none_or(|flag| Arc::strong_count(flag) == 1)
+    }
+
+    /// Whether an event that ends a turn is of the one before the turn that was
+    /// sent last. See [`TurnError::Ended`].
+    pub(crate) fn end_is_of_an_old_turn(&self) -> bool {
+        self.turn_error == TurnError::Ended && self.turn_in_flight()
     }
 
     /// Whether the last turn failed and no other has been started since,

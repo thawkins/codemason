@@ -18,6 +18,7 @@ use codemason_tools_extended::archdoc::{
 use codemason_tools_extended::project_scaffold::{ScaffoldRequest, ScaffoldSummary};
 use codemason_tools_vcs::vcs_provider::{VcsProvider, parse_reverse_repo};
 
+use crate::app::command_turn::{fail_unstarted_turn, run_command_turn};
 use crate::app::state::{App, LogLevel};
 
 /// Parsed `/reverse` command arguments.
@@ -585,10 +586,11 @@ impl App {
                         Ok(c) => c,
                         Err(e) => {
                             tracing::warn!(error = %e, "reverse: GitHub client failed");
-                            event_bus.publish(Event::AgentError {
-                                session_id: sid_clone.clone(),
-                                error: format!("reverse: GitHub client failed: {e}"),
-                            });
+                            fail_unstarted_turn(
+                                &event_bus,
+                                sid_clone.clone(),
+                                format!("reverse: GitHub client failed: {e}"),
+                            );
                             return;
                         }
                     };
@@ -619,11 +621,12 @@ impl App {
                     let token = match &gitlab_token {
                         Some(t) => t.clone(),
                         None => {
-                            event_bus.publish(Event::AgentError {
-                                session_id: sid_clone.clone(),
-                                error: "reverse: No GitLab token configured. Run /gitlab setup."
+                            fail_unstarted_turn(
+                                &event_bus,
+                                sid_clone.clone(),
+                                "reverse: No GitLab token configured. Run /gitlab setup."
                                     .to_string(),
-                            });
+                            );
                             return;
                         }
                     };
@@ -651,10 +654,7 @@ impl App {
                             } else {
                                 format!("reverse: {repo_id_for_spawn}: {e}")
                             };
-                            event_bus.publish(Event::AgentError {
-                                session_id: sid_clone.clone(),
-                                error: msg,
-                            });
+                            fail_unstarted_turn(&event_bus, sid_clone.clone(), msg);
                             return;
                         }
                     };
@@ -693,12 +693,17 @@ impl App {
             let task = build_llm_task(&context, tech_for_spawn.as_deref());
 
             let stopped = flag.clone();
-            if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                tracing::warn!(error = %e, "reverse: LLM generation failed");
-                event_bus.publish(Event::AgentError {
-                    session_id: sid.clone(),
-                    error: format!("reverse: LLM generation failed: {e}"),
-                });
+            let done = run_command_turn(
+                processor,
+                event_bus.clone(),
+                sid.clone(),
+                task,
+                agent,
+                flag,
+                "reverse: LLM generation",
+            )
+            .await;
+            if !done {
                 return;
             }
             // A turn that the user stopped is no error, but has no prompt either.

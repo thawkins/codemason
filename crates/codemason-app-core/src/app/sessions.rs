@@ -27,7 +27,7 @@ use codemason_agent::project::worktree::{delete_branch, remove_worktree};
 use super::helpers::short_session_id;
 use super::project_services::root_of;
 use super::session_ops::recover_poisoned;
-use super::session_view::{Attention, SessionView};
+use super::session_view::{Attention, SessionView, TurnError};
 use super::state::App;
 use super::workflow_tab::TranscriptRequest;
 
@@ -777,6 +777,8 @@ impl App {
         let failed = matches!(event, Event::AgentError { .. });
         let saved = self.enter_background(index);
         let was_processing = self.session.is_processing;
+        // The user was told of the error of this turn when it came.
+        let told = self.session.turn_error == TurnError::Running;
         let was_waiting = self.session.attention() == Attention::Waiting;
         self.handle_focused_event(event).await;
         let finished = was_processing && !self.session.is_processing;
@@ -798,7 +800,7 @@ impl App {
             Some("waiting")
         } else if failed {
             Some("failed")
-        } else if finished {
+        } else if finished && !told {
             Some("finished")
         } else {
             None

@@ -549,16 +549,15 @@ impl App {
         self.session.is_processing = true;
         self.status = SpecCommand::build_create_status(&specname);
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                tracing::warn!(error = %e, "spec: generation failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec generation failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid,
+            task,
+            agent,
+            flag,
+            "spec generation",
+        ));
     }
 
     /// Run the `/spec` `SpecCommand::Jtbd` arm.
@@ -693,9 +692,16 @@ impl App {
         let spec_id_for_cleanup = spec_id.clone();
         let cancel_flag_for_check = flag.clone();
         tokio::spawn(async move {
-            let result = processor
-                .process_message(&sid, &task, &selected_agent, flag)
-                .await;
+            crate::app::command_turn::run_command_turn(
+                processor,
+                event_bus.clone(),
+                sid.clone(),
+                task,
+                selected_agent,
+                flag,
+                "spec jtbd analysis",
+            )
+            .await;
 
             // FR-014: if cancelled, remove partial JTBD.md and notify
             if cancel_flag_for_check.load(Ordering::Acquire) {
@@ -715,15 +721,6 @@ impl App {
                         "spec jtbd: cancelled - partial JTBD.md for `{}` removed",
                         spec_id_for_cleanup
                     ),
-                });
-                return;
-            }
-
-            if let Err(e) = result {
-                tracing::warn!(error = %e, "spec jtbd: analysis failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec jtbd analysis failed: {e}"),
                 });
             }
         });
@@ -1720,14 +1717,17 @@ impl App {
                     // requirements into SPEC.md and new task rows
                     // into PLAN.md. No post-processing needed.
                     let stopped = flag.clone();
-                    let phase1_result =
-                        processor.process_message(&sid, &prompt, &agent, flag).await;
-                    if let Err(e) = phase1_result {
-                        tracing::warn!(error = %e, "spec: add generation failed");
-                        event_bus.publish(codemason_agent::event::Event::AgentError {
-                            session_id: sid,
-                            error: format!("spec add generation failed: {e}"),
-                        });
+                    let done = crate::app::command_turn::run_command_turn(
+                        processor.clone(),
+                        event_bus.clone(),
+                        sid.clone(),
+                        prompt,
+                        agent.clone(),
+                        flag,
+                        "spec add generation",
+                    )
+                    .await;
+                    if !done {
                         return;
                     }
                     // A turn that the user stopped is no error, but nothing
@@ -1763,19 +1763,16 @@ impl App {
 
                     let update_prompt = SpecCommand::build_update_prompt(&spec_id_phase2, &plan_md);
                     let flag2 = Arc::new(AtomicBool::new(false));
-                    if let Err(e) = processor
-                        .process_message(&sid, &update_prompt, &agent, flag2)
-                        .await
-                    {
-                        tracing::warn!(
-                            error = %e,
-                            "spec: update generation failed after add"
-                        );
-                        event_bus.publish(codemason_agent::event::Event::AgentError {
-                            session_id: sid,
-                            error: format!("spec update generation failed after add: {e}"),
-                        });
-                    }
+                    crate::app::command_turn::run_command_turn(
+                        processor,
+                        event_bus,
+                        sid,
+                        update_prompt,
+                        agent,
+                        flag2,
+                        "spec update generation after add",
+                    )
+                    .await;
                 });
             }
             Err(e) => {
@@ -1866,16 +1863,15 @@ impl App {
         self.session.is_processing = true;
         self.status = SpecCommand::build_update_status(&spec_id);
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
-                tracing::warn!(error = %e, "spec: update generation failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec update generation failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid,
+            prompt,
+            agent,
+            flag,
+            "spec update generation",
+        ));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -1927,16 +1923,15 @@ impl App {
         self.session.is_processing = true;
         self.status = SpecCommand::build_specify_status(&specname);
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor.process_message(&sid, &task, &agent, flag).await {
-                tracing::warn!(error = %e, "spec: specify generation failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec specify generation failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid,
+            task,
+            agent,
+            flag,
+            "spec specify generation",
+        ));
     }
 
     /// Run the `/spec` `SpecCommand::Plan` arm.
@@ -2059,19 +2054,15 @@ impl App {
         self.session.is_processing = true;
         self.status = SpecCommand::build_plan_status(&spec_id);
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid_msg, &prompt, &agent, flag)
-                .await
-            {
-                tracing::warn!(error = %e, "spec: plan generation failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid_msg,
-                    error: format!("spec plan generation failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid_msg,
+            prompt,
+            agent,
+            flag,
+            "spec plan generation",
+        ));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -2430,19 +2421,15 @@ impl App {
         self.session.is_processing = true;
         self.status = format!("spec: reviewing {spec_id}");
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid_msg, &prompt, &agent, flag)
-                .await
-            {
-                tracing::warn!(error = %e, "spec: analyze review failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid_msg,
-                    error: format!("spec analyze review failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid_msg,
+            prompt,
+            agent,
+            flag,
+            "spec analyze review",
+        ));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -2521,19 +2508,15 @@ impl App {
         self.session.is_processing = true;
         self.status = format!("spec: converging {spec_id}");
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid_msg, &prompt, &agent, flag)
-                .await
-            {
-                tracing::warn!(error = %e, "spec: converge failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid_msg,
-                    error: format!("spec converge failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid_msg,
+            prompt,
+            agent,
+            flag,
+            "spec converge",
+        ));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -2629,19 +2612,15 @@ impl App {
         self.session.is_processing = true;
         self.status = format!("spec: writing checklist for {spec_id}");
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid_msg, &prompt, &agent, flag)
-                .await
-            {
-                tracing::warn!(error = %e, "spec: checklist failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid_msg,
-                    error: format!("spec checklist failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid_msg,
+            prompt,
+            agent,
+            flag,
+            "spec checklist",
+        ));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -2725,19 +2704,15 @@ impl App {
         self.session.is_processing = true;
         self.status = format!("spec: clarifying {spec_id}");
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid_msg, &prompt, &agent, flag)
-                .await
-            {
-                tracing::warn!(error = %e, "spec: clarify failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid_msg,
-                    error: format!("spec clarify failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid_msg,
+            prompt,
+            agent,
+            flag,
+            "spec clarify",
+        ));
         std::ops::ControlFlow::Continue(())
     }
 
@@ -2825,16 +2800,15 @@ impl App {
         self.session.is_processing = true;
         self.status = "spec: amending constitution".to_string();
 
-        let event_bus = self.event_bus.clone();
-        tokio::spawn(async move {
-            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
-                tracing::warn!(error = %e, "spec: constitution amendment failed");
-                event_bus.publish(codemason_agent::event::Event::AgentError {
-                    session_id: sid,
-                    error: format!("spec constitution amendment failed: {e}"),
-                });
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid,
+            prompt,
+            agent,
+            flag,
+            "spec constitution amendment",
+        ));
     }
 }
 

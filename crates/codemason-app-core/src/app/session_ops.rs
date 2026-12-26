@@ -41,6 +41,7 @@ use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 use crate::app::autofix::current_branch;
 use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
+use crate::app::session_view::TurnError;
 use crate::app::wrap_it::branch_is_protected;
 use crate::session_map::spec_is_paused;
 
@@ -4101,6 +4102,10 @@ impl App {
     ///
     /// Also run for every parked session, by [`App::poll_background_sessions`].
     pub async fn resume_queue_after_compaction(&mut self) {
+        // The turn of an error is over, and no `MessageEnd` of it was handled.
+        if self.session.turn_error == TurnError::Running && self.session.turn_task_is_over() {
+            self.end_turn_after_error().await;
+        }
         let ended = |skill: &mut (tokio::task::JoinHandle<()>, _)| skill.0.is_finished();
         if let Some((_, flag)) = self.session.forked_skill.take_if(ended) {
             let current = self.session.cancel_flag.as_ref();
@@ -4405,16 +4410,15 @@ impl App {
         let processor = self.session_processor.clone();
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
-        tokio::spawn(async move {
-            if let Err(e) = processor
-                .process_message(&sid, resume_text, &agent, flag)
-                .await
-            {
-                // Resume failures surface to the user through the status line,
-                // so they must be visible at the default log level too.
-                tracing::warn!(error = %e, "Failed to resume agent");
-            }
-        });
+        tokio::spawn(crate::app::command_turn::run_command_turn(
+            processor,
+            self.event_bus.clone(),
+            sid,
+            resume_text.to_string(),
+            agent,
+            flag,
+            "resume",
+        ));
         true
     }
 

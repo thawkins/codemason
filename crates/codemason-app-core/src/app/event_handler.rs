@@ -23,6 +23,7 @@ use crate::app::state::{
 // Helpers
 use crate::app::helpers::{hard_break_lines, short_id, short_session_id, summarise_error};
 use crate::app::session_ops::recover_poisoned;
+use crate::app::session_view::TurnError;
 // The header the transcript recognises a progress message by lives beside its
 // detector, so the writer and the reader of the line cannot drift apart.
 use crate::message_blocks::RESEARCH_PROGRESS_HEADER;
@@ -1648,7 +1649,7 @@ impl App {
         self.session.is_processing = true;
         // Every turn reports its start here, whoever sent it.
         self.session.turn_failed = false;
-        self.session.error_ended_turn = false;
+        self.session.turn_error = TurnError::None;
         // Only a turn that autopilot is still driving may clear the
         // completion latch. `agent_complete` switches autopilot off and
         // sets the latch from inside the tool phase, but the loop keeps
@@ -1697,10 +1698,10 @@ impl App {
             return;
         }
         let failed = self.session.failed_message.take().as_deref() == Some(message_id);
-        // The error of a failed turn comes before this end of it, and has let the
-        // queue go on: a turn that is in flight by now is the next one.
-        let ended = std::mem::take(&mut self.session.error_ended_turn);
-        let next_in_flight = failed && ended && self.session.turn_in_flight();
+        // The error of this turn has let the queue go on already. What is in
+        // flight is the next turn, so nothing here may end it or start another.
+        let next_in_flight = self.session.end_is_of_an_old_turn();
+        self.session.turn_error = TurnError::None;
         if !next_in_flight {
             self.session.is_processing = false;
             self.session.cancel_flag = None;
@@ -1735,7 +1736,7 @@ impl App {
         self.schedule_context_snapshot_refresh();
 
         // Handle pending plan delegation: switch agent and auto-send task
-        if let Some((task, context)) = self.session.pending_plan_task.take() {
+        if !next_in_flight && let Some((task, context)) = self.session.pending_plan_task.take() {
             self.execute_plan_delegation(session_id, task, context);
         }
 
@@ -1743,7 +1744,7 @@ impl App {
         // finishes generating the synthetic prompt, invoke
         // `/spec create <name> <generated-prompt>` using what the model
         // answered in this turn as the prompt text.
-        if let Some(spec_name) = self.session.pending_reverse_create.take() {
+        if !next_in_flight && let Some(spec_name) = self.session.pending_reverse_create.take() {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
             if *reason != FinishReason::Cancelled {
                 let answer = std::mem::take(&mut self.session.pending_reverse_answer);
@@ -1776,6 +1777,8 @@ impl App {
         if self.session.spec_impl_state.is_some() && *reason != FinishReason::Cancelled && !failed {
             match cut_off {
                 Some(cause) => self.report_cut_off_spec_impl(cause).await,
+                // The end of the turn in flight takes the run on.
+                None if next_in_flight => {}
                 None => self.advance_spec_impl(),
             }
         }
@@ -2349,17 +2352,20 @@ impl App {
     async fn on_agent_error(&mut self, error: &str) {
         // Without a turn in flight this reports something else (`/update`), or
         // the same failure again.
-        if self.session.turn_in_flight() {
+        let of_an_old_turn = self.session.end_is_of_an_old_turn();
+        // A turn that has started and holds its flag goes on after this.
+        let goes_on = self.session.is_processing && !self.session.turn_task_is_over();
+        if self.session.turn_in_flight() && !of_an_old_turn {
             let cancel = self.session.cancel_flag.as_ref();
             let stopped = cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
             self.session.turn_failed = !stopped;
-            self.session.error_ended_turn = true;
             // A `/spec impl` run is paused by either, so that the queue below
             // sends no wake-up of Auto-fix.
             self.session.agent_halted = stopped;
+            if goes_on {
+                self.session.turn_error = TurnError::Running;
+            }
         }
-        self.session.is_processing = false;
-        self.session.cancel_flag = None;
         // A compaction that runs goes on: this can be the report of anything
         // else in the session (`/update`), and only its own result ends it.
         // Full details go to the log panel only
@@ -2388,6 +2394,24 @@ impl App {
         // in the input, the oldest entry becomes the next user
         // turn via the shared asynchronous dispatch path; a failed turn
         // never discards the remaining entries.
+        if !of_an_old_turn && !goes_on {
+            self.end_turn_after_error().await;
+        }
+    }
+
+    /// End the turn that an `AgentError` came in, and let the queue go on.
+    pub(super) async fn end_turn_after_error(&mut self) {
+        // Not for a turn that was sent and has yet to start: it can still start.
+        if self.session.cancel_flag.is_some() && self.session.turn_task_is_over() {
+            self.session.turn_error = TurnError::Ended;
+            // Left pending, the chain would be taken for that of the next turn.
+            if let Some(spec_name) = self.session.pending_reverse_create.take() {
+                self.session.pending_reverse_create_folder = None;
+                self.report_reverse_without_answer(&spec_name);
+            }
+        }
+        self.session.is_processing = false;
+        self.session.cancel_flag = None;
         self.advance_input_queue().await;
     }
 
