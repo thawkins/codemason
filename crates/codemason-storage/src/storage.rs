@@ -7575,6 +7575,11 @@ impl Storage {
     /// Inserts a new durable initiative.
     ///
     /// `milestones` is serialised to JSON into `milestones_json`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `id` is taken, also by another project, or when the database
+    /// cannot be written.
     pub fn create_initiative(
         &self,
         id: &str,
@@ -7591,7 +7596,18 @@ impl Storage {
             "INSERT INTO initiatives (id, title, description, status, milestones_json, progress, project, session_id, created_at, updated_at)
              VALUES (?1, ?2, ?3, 'active', ?4, 0, ?5, ?6, ?7, ?7)",
             params![id, title, description, milestones_json, project, session_id, now],
-        )?;
+        )
+        .map_err(|e| {
+            // The id is the only thing this insert can clash on.
+            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+                anyhow::anyhow!(
+                    "Initiative id '{id}' is already in use. Ids are shared by all projects on \
+                     this computer. Choose a different id, for example with the project name in it."
+                )
+            } else {
+                e.into()
+            }
+        })?;
         Ok(())
     }
 

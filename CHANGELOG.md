@@ -312,6 +312,8 @@
 
 ### Fixed
 
+- Creating an initiative with an id that another project already uses says so and asks for
+  a different id. It showed a raw database error.
 - `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
   run in. An agent's shell could approve a waiting step by borrowing your terminal or by
   making one of its own. A terminal opened from codemason is usually refused too: decide
