@@ -71,8 +71,8 @@ pub fn empty_state_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     // menus for the new draft, so a menu opened for the old
                     // one cannot act on Enter.
                     app.input_edited(text.chars().count());
-                    ui.ctx()
-                        .memory_mut(|memory| memory.request_focus(super::prompt::prompt_id()));
+                    let prompt = super::prompt::prompt_id(ui.ctx());
+                    ui.ctx().memory_mut(|memory| memory.request_focus(prompt));
                 }
             }
         });

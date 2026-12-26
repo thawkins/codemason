@@ -687,6 +687,33 @@ async fn test_autofix_trigger_queues_for_busy_background_session() {
     );
 }
 
+/// A wake-up is shown in the window of its session, which is unread unless
+/// that window has the keyboard. The main window's line stays, also when the
+/// session is the selected one.
+#[tokio::test]
+async fn test_autofix_trigger_is_shown_in_the_window_of_its_session() {
+    for (parked, focused) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (mut app, a, b) = app_with_two_sessions().await;
+        let id = if parked { &a } else { &b };
+        watch(&app, id);
+        app.open_session_window(id).expect("window");
+        let entered = app.enter_session(id).expect("enter");
+        app.session.is_processing = true;
+        app.leave_session(entered);
+        app.note_focused_window(focused.then_some(id.as_str()));
+        app.status = "typing".to_string();
+
+        app.handle_event(trigger(id, "ci", "PR #12 auto-fix: CI failed", "Fix it."))
+            .await;
+
+        assert_eq!(app.status, "typing");
+        let entered = app.enter_session(id).expect("enter");
+        assert_eq!(app.status, "PR #12 auto-fix: CI failed");
+        assert_eq!(app.session.unread, !focused);
+        app.leave_session(entered);
+    }
+}
+
 #[tokio::test]
 async fn test_autofix_trigger_queues_for_busy_background_session_but_not_past_the_cap() {
     // A busy session takes the wake-up in its input queue, which is capped

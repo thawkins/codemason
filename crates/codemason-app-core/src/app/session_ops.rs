@@ -911,7 +911,7 @@ impl App {
         // closed also keeps non-TUI code paths that poll without a tokio reactor
         // (unit tests, headless flows) from reaching `spawn_blocking` needlessly.
         if self.session.context_refresh_inflight
-            || self.in_background_swap
+            || !self.selected_is_current()
             || !self.context_panel_open()
         {
             return;
@@ -1156,7 +1156,17 @@ impl App {
     /// validation, obfuscation detection, and user allow/deny lists) and the
     /// default 120-second timeout used by the regular `Bash` tool. This keeps
     /// bang commands (`! ...`) from bypassing codemason's shell protections.
+    ///
+    /// A command of a session window runs with the services of its session's
+    /// project.
     pub(crate) fn dispatch_bang_command(&mut self, raw: String) {
+        let lent = self.lend_services();
+        self.start_bang_command(raw);
+        self.return_services(lent);
+    }
+
+    /// [`Self::dispatch_bang_command`] with the right services loaded.
+    fn start_bang_command(&mut self, raw: String) {
         // Strip the leading `!` and trim surrounding whitespace.
         let command = raw.strip_prefix('!').unwrap_or(&raw).trim().to_string();
         if command.is_empty() {
@@ -3094,7 +3104,9 @@ impl App {
         } in reports
         {
             self.report_to_origin(origin_session.as_deref(), &report);
-            self.status = "plugins: store check complete".to_string();
+            self.show_job_status(origin_session.as_deref(), "plugins", |app| {
+                app.status = "plugins: store check complete".to_string();
+            });
         }
     }
 
@@ -4004,16 +4016,18 @@ impl App {
             if !next_pending && self.session.input_queue.is_empty() {
                 return;
             }
+            // What was written after a command that the main window runs goes
+            // after it: `/session close` must not close over a turn that the next
+            // entry has started.
+            if self.waits_for_main_window() {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
-            if self.in_background_swap
-                && self
-                    .session
-                    .input_queue
-                    .front()
-                    .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
-            {
+            if self.in_background_swap && self.next_queued_is_command() {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4033,6 +4047,14 @@ impl App {
                 return;
             }
         }
+    }
+
+    /// Whether the next queued entry is a slash command that a person typed.
+    pub(super) fn next_queued_is_command(&self) -> bool {
+        self.session
+            .input_queue
+            .front()
+            .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
     }
 
     /// Resume a queue drain that stopped at a slash command while the focused
@@ -4184,9 +4206,7 @@ impl App {
         // queued entry must not clear or replace the draft the user is typing.
         // Snapshot it and restore it once the entry has been handed to the
         // (asynchronous) dispatch path, for the automatic drain and `Next` alike.
-        let saved_input = std::mem::take(&mut self.session.input);
-        let saved_cursor = self.session.input_cursor;
-        let saved_anchor = self.session.kb_select_anchor;
+        let draft = self.take_draft();
         // FR-003: the entry was added to history when it was queued.
         self.suppress_next_history_entry = true;
         // Only the user's own text can be a slash command: an Auto-fix prompt
@@ -4199,9 +4219,8 @@ impl App {
             true
         };
         self.suppress_next_history_entry = false;
-        self.session.input = saved_input;
-        self.session.input_cursor = saved_cursor;
-        self.session.kb_select_anchor = saved_anchor;
+        // The command may have selected another session, whose own draft stays.
+        self.return_draft(draft);
         started_turn
     }
 
@@ -5505,13 +5524,17 @@ impl App {
                     "Finished /codeindex background task".to_string(),
                     &message,
                 );
-                self.status = status;
-                self.arm_status_expiry();
+                self.show_job_status(origin.as_deref(), "codeindex", |app| {
+                    app.status = status;
+                    app.arm_status_expiry();
+                });
             }
             Err(msg) => {
                 let text = format!("[err] {msg}");
                 self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
-                self.status = "[warn] codeindex: background task failed".to_string();
+                self.show_job_status(origin.as_deref(), "codeindex", |app| {
+                    app.status = "[warn] codeindex: background task failed".to_string();
+                });
             }
         }
     }
@@ -5572,8 +5595,11 @@ impl App {
             std::mem::take(&mut *guard)
         };
         for report in reports {
-            self.report_to_origin(report.origin_session.as_deref(), &report.report);
-            self.status = report.status.to_string();
+            let origin = report.origin_session.as_deref();
+            self.report_to_origin(origin, &report.report);
+            self.show_job_status(origin, "websearch", |app| {
+                app.status = report.status.to_string();
+            });
         }
     }
 
@@ -5730,7 +5756,20 @@ impl App {
         result
     }
 
-    pub(crate) fn ensure_session(&mut self) -> bool {
+    /// Store the current session if it is not stored yet, so that it has an id.
+    ///
+    /// The stored session is a new row in the session's folder, or in the App's
+    /// folder when it has none, with the model and backend of its project. The
+    /// draft and the attachments stay in the prompt; they are not stored.
+    ///
+    /// A frontend may call it only while no session is entered
+    /// ([`Self::enter_session`]): it is the current session that is stored.
+    ///
+    /// # Returns
+    ///
+    /// Whether the session has an id now. `false` when it could not be stored;
+    /// the status line and the transcript then say why.
+    pub fn ensure_session(&mut self) -> bool {
         if self.session.session_id.is_some() {
             return true;
         }
@@ -5912,6 +5951,18 @@ impl App {
     /// Load a session by id, replacing the current messages and updating the
     /// session_id mapping. Returns an error if the session cannot be found.
     pub fn load_session(&mut self, session_id: &str) -> anyhow::Result<()> {
+        let before = self.cwd_path.clone();
+        self.load_session_view(session_id)?;
+        if self.cwd_path != before {
+            self.follow_plugin_directory();
+        }
+        Ok(())
+    }
+
+    /// [`Self::load_session`] without what the menus offer in the session's
+    /// directory. For a focus change, which reads that with the project's
+    /// services.
+    pub(super) fn load_session_view(&mut self, session_id: &str) -> anyhow::Result<()> {
         let session = self
             .storage
             .get_session(session_id)?
@@ -5998,13 +6049,8 @@ impl App {
         // consumers (`cwd_path`, e.g. the research manager root) follow the
         // resumed session's directory.
         if !session.directory.is_empty() {
-            let directory = Self::expand_home_path(std::path::Path::new(&session.directory));
-            let moved = directory != self.cwd_path;
-            self.cwd_path = directory;
+            self.cwd_path = Self::expand_home_path(std::path::Path::new(&session.directory));
             self.cwd = Self::collapse_home_path(&self.cwd_path);
-            if moved {
-                self.follow_plugin_directory();
-            }
         }
         self.session.directory = self.cwd_path.clone();
 
@@ -6112,6 +6158,10 @@ impl App {
     /// opens it. A query typed with no browser open is fuzzy-matched against
     /// the cached project file list, which finds a file anywhere in the tree.
     pub fn update_file_menu(&mut self) {
+        if self.file_menu.is_none() {
+            // A menu that opens reads its folder again.
+            self.file_listing = None;
+        }
         let Some(active) = self.active_mention_span() else {
             self.file_menu = None;
             return;
@@ -6219,6 +6269,7 @@ impl App {
                     return false;
                 }
                 // Navigate into the directory instead of inserting it.
+                self.file_listing = None;
                 self.populate_directory_menu(&entry.path, None);
                 return false;
             } else {
@@ -6697,9 +6748,13 @@ impl App {
     ///
     /// # Returns
     ///
-    /// `true` when the action was run here; `false` for an action the
-    /// frontend runs, or an unknown id.
+    /// `true` when the action was run here, or the window of a session has left
+    /// it to the main one ([`Self::take_main_requests`]); `false` for an action
+    /// the frontend runs, or an unknown id.
     pub async fn run_action(&mut self, id: &str) -> bool {
+        if self.ask_for_action(id) {
+            return true;
+        }
         match id {
             "help.shortcuts" => {
                 self.show_shortcuts = true;

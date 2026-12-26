@@ -1363,14 +1363,14 @@ impl App {
             .github_login
             .take()
             .and_then(|login| login.origin_session);
-        if success {
+        let status = if success {
             self.report_outcome(
                     origin.as_deref(),
                     LogLevel::Info,
                     "GitHub authentication successful".to_string(),
                     "From: /github login\n[ok] GitHub authentication successful! Token saved to ~/.codemason/github_token.",
                 );
-            self.status = "GitHub authenticated".to_string();
+            "GitHub authenticated"
         } else {
             let msg = error
                 .clone()
@@ -1381,8 +1381,11 @@ impl App {
                 format!("GitHub login failed: {msg}"),
                 &format!("From: /github login\n[err] {msg}"),
             );
-            self.status = "GitHub login failed".to_string();
-        }
+            "GitHub login failed"
+        };
+        self.show_job_status(origin.as_deref(), "github", |app| {
+            app.status = status.to_string();
+        });
     }
 
     /// Handle [`Event::GitLabSetupComplete`] after the main dispatch.

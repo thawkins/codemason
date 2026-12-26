@@ -15,8 +15,12 @@
 //! with (`<leader> m`), from the `leader` and `leader_timeout_ms` config
 //! keys.
 //!
-//! Depends on [`crate::input_event`] (key presses) and `codemason-config`.
+//! [`action_place`] says in which window an action acts.
+//!
+//! Depends on [`crate::input_event`] (key presses), [`crate::app`] (the places)
+//! and `codemason-config`.
 
+use crate::app::CommandPlace;
 use crate::input_event::{Key, KeyInput, Modifiers};
 
 /// One action a frontend may bind to a key.
@@ -260,6 +264,33 @@ pub fn action_catalog() -> &'static [ActionSpec] {
 #[must_use]
 pub fn action(id: &str) -> Option<&'static ActionSpec> {
     ACTIONS.iter().find(|a| a.id == id)
+}
+
+/// In which window a keyboard or palette action acts when it is chosen in the
+/// window of a session.
+///
+/// [`CommandPlace::Selects`] is about the main window alone: the session of the
+/// window is not selected first.
+///
+/// # Arguments
+///
+/// * `id` - an id of [`action_catalog`].
+///
+/// # Returns
+///
+/// Its place; [`CommandPlace::Session`] for an unknown id.
+#[must_use]
+pub fn action_place(id: &str) -> CommandPlace {
+    match id {
+        // The list of the sessions takes the keyboard, to select one.
+        "session.new" | "picker.session" | "panel.sessions" => CommandPlace::Selects,
+        "panel.log" | "panel.tasks" | "panel.memory" | "panel.context" | "panel.autofix"
+        | "workflow.edit" | "workflow.view" | "view.workflow" | "window.workflow"
+        | "window.diff" | "window.context" | "window.autofix" | "window.log" | "window.tasks"
+        | "window.memory" => CommandPlace::Panel,
+        "mode.yolo" | "mode.edit_log" | "mode.gcf" | "app.quit" => CommandPlace::App,
+        _ => CommandPlace::Session,
+    }
 }
 
 /// All documented keybindings, in display order: (keys column, description

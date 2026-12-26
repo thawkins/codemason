@@ -14,7 +14,9 @@
 //! [`App::run_action`]; one neither knows is left for the frontend
 //! ([`App::take_frontend_action`]). A slash command that takes arguments is
 //! put in the prompt for the user to finish; one that takes none runs. A
-//! theme, agent or session is switched to.
+//! theme, agent or session is switched to. In the window of a session, what
+//! selects another session or opens a panel is left to the main window
+//! ([`App::take_main_requests`]).
 //!
 //! Depends on [`crate::fuzzy`], [`crate::shortcuts`] and the App.
 
@@ -177,9 +179,10 @@ impl App {
         }
     }
 
-    /// The action a palette row asked the frontend to run, if any.
+    /// The next action that a palette row, a command or the window of a session
+    /// asked the frontend to run, if any.
     pub fn take_frontend_action(&mut self) -> Option<String> {
-        self.frontend_action.take()
+        self.frontend_actions.pop_front()
     }
 
     /// Serve a key while the palette is open: Up/Down move the highlight,
@@ -234,7 +237,7 @@ impl App {
                         let _ = Box::pin(self.handle_key(key)).await; // INTENTIONAL: the outcome is the App's own
                     }
                     None if Box::pin(self.run_action(name)).await => {}
-                    None => self.frontend_action = Some(name.to_string()),
+                    None => self.frontend_actions.push_back(name.to_string()),
                 },
                 None => {}
             },
@@ -255,7 +258,9 @@ impl App {
             }
             "agent" => Box::pin(self.run_palette_slash(format!("/agent {name}"))).await,
             "session" => {
-                if let Err(err) = self.switch_to_session(name) {
+                if !self.ask_for_selection(name)
+                    && let Err(err) = self.switch_to_session(name)
+                {
                     self.status = err;
                 }
             }

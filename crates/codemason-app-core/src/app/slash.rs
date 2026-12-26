@@ -174,6 +174,16 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
 /// lets a handler return tens of megabytes, which would stall the window.
 const MAX_PLUGIN_COMMAND_OUTPUT: usize = 64 * 1024;
 
+/// The skills that the `/` menu offers in `directory`.
+pub(super) fn load_menu_skills(
+    directory: &std::path::Path,
+) -> codemason_agent::skill::SkillRegistry {
+    let skill_dirs = codemason_agent::Config::load_for(directory)
+        .map(|c| c.skill_dirs)
+        .unwrap_or_default();
+    codemason_agent::skill::SkillRegistry::load(directory, &skill_dirs)
+}
+
 impl App {
     /// Execute one validated `SpecCommand::GovCreate` through the T-012
     /// orchestration runner (FR-006, FR-011, FR-012, FR-013, FR-014, FR-019),
@@ -402,7 +412,6 @@ impl App {
             line.to_owned(),
             &format!("From: /spec govcreate\n\n{rendered}"),
         );
-        self.status = format!("spec govcreate: {status}");
         // T-014: drop the cancel handle so a stale run cannot be cancelled
         // after its terminal report has already landed. Recover a poisoned
         // lock the same way as the drain above.
@@ -415,7 +424,10 @@ impl App {
         }
         self.govcreate_progress_text = None;
         self.govcreate_progress_slug = None;
-        self.arm_status_expiry();
+        self.show_job_status(origin.as_deref(), "spec govcreate", |app| {
+            app.status = format!("spec govcreate: {status}");
+            app.arm_status_expiry();
+        });
     }
 
     /// Cancel the active `/spec govcreate` run (T-014, FR-019).
@@ -1171,7 +1183,11 @@ impl App {
             }
 
             let filter = filter.to_string();
-            self.adopt_running_plugin_commands();
+            // In a session window the housekeeping pass does this, because it
+            // looks for the project on the disk.
+            if !self.in_session_window() {
+                self.adopt_running_plugin_commands();
+            }
             let needle = filter.to_lowercase();
 
             // Collect builtin command matches
@@ -1200,13 +1216,9 @@ impl App {
             // is cached in `App` (loaded once at startup or first menu open),
             // so typing a `/` prefix does not re-run `current_dir()` +
             // `Config::load_for(&self.cwd_path)` + `SkillRegistry::load()` per keystroke.
-            let registry = self.cached_skill_registry.get_or_insert_with(|| {
-                let working_dir = self.cwd_path.clone();
-                let skill_dirs = codemason_agent::Config::load_for(&self.cwd_path)
-                    .map(|c| c.skill_dirs)
-                    .unwrap_or_default();
-                codemason_agent::skill::SkillRegistry::load(&working_dir, &skill_dirs)
-            });
+            let registry = self
+                .cached_skill_registry
+                .get_or_insert_with(|| load_menu_skills(&self.cwd_path));
             for skill in registry.list_user_invocable() {
                 let desc = skill
                     .description
@@ -3468,7 +3480,21 @@ impl App {
     /// command in input history, dispatches to the inner implementation, and
     /// emits a "Finished" log entry once complete (unless a background task
     /// is still pending).
+    ///
+    /// A command of a session window runs with the services of its session's
+    /// project. One that shows its result in the main window becomes a request
+    /// to that instead ([`App::take_main_requests`]).
     pub async fn execute_slash_command(&mut self, raw: &str) {
+        if self.ask_for_command(raw) {
+            return;
+        }
+        let lent = self.lend_services();
+        self.run_slash_command(raw).await;
+        self.return_services(lent);
+    }
+
+    /// [`Self::execute_slash_command`] with the right services loaded.
+    async fn run_slash_command(&mut self, raw: &str) {
         // Top-level wrapper: single entry and single exit. Log invocation and
         // call the inner implementation which may return early. On return,
         // log completion and number of assistant output lines added.
@@ -3769,7 +3795,7 @@ impl App {
                     self.session.input = draft;
                     self.set_cursor_char_index_clamped(usize::MAX);
                 }
-                self.frontend_action = Some("prompt.editor".to_string());
+                self.frontend_actions.push_back("prompt.editor".to_string());
                 return;
             }
             // -- /name ------------------------------------------------------
@@ -5271,7 +5297,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
         match sub.as_str() {
             "" => {
                 // `/log` (no args) toggles the log panel (backwards compat).
-                self.show_log = !self.show_log;
+                self.show_log = self.toggle_shows(self.show_log);
                 if self.show_log {
                     // Entering log mode: dismiss the other side panels so only
                     // one occupies the side column (FR-012).
@@ -5343,7 +5369,7 @@ Usage: `/log [clear subagents|panics|research|editlog|logwindow|help]`",
     fn slash_task(&mut self, args: &str) {
         if args.is_empty() {
             // `/task` (no args) toggles the Tasks side panel.
-            self.show_tasks_panel = !self.show_tasks_panel;
+            self.show_tasks_panel = self.toggle_shows(self.show_tasks_panel);
             if self.show_tasks_panel {
                 // Force a cache refresh on the next render so the
                 // panel shows current data when first shown.
@@ -5815,15 +5841,19 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
         // -- reload skills --------------------------------------------------
         if do_skills {
             // Skills are loaded on-demand from disk each time they are needed;
-            // there is no persistent cache to clear.  Just confirm to the user.
+            // only the list of the `/` menu is kept.
+            self.cached_skill_registry = None;
             report.push_str(
-                "[ok] Skills will be reloaded from disk on next use (no cache to clear)\n",
+                "[ok] Skills reloaded - the `/` menu lists them anew, and each use reads the \
+                 skill from disk\n",
             );
             self.push_log_no_agent(
                 LogLevel::Info,
                 "reload skills: confirmed (on-demand)".to_string(),
             );
         }
+
+        self.reload_window_menus();
 
         if !matches!(sub, "all" | "agents" | "config" | "mcp" | "skills") {
             report.push_str(&format!(
@@ -7360,6 +7390,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 Ok(()) => {
                     // The sidebar (and the window title) show the new name.
                     self.sidebar.dirty = true;
+                    self.refresh_window_titles();
                     self.push_log_no_agent(LogLevel::Info, "Session name cleared".to_string());
                 }
                 Err(e) => {
@@ -7377,6 +7408,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 Ok(()) => {
                     // The sidebar (and the window title) show the new name.
                     self.sidebar.dirty = true;
+                    self.refresh_window_titles();
                     self.push_log_no_agent(
                         LogLevel::Info,
                         format!("Session name set to '{}'", name),
@@ -7648,7 +7680,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 // `/log` and `/task` slash aliases. The textual
                 // `/memory show` output is still appended to the chat
                 // so users get both the transcript and the live panel.
-                self.show_memory = !self.show_memory;
+                self.show_memory = self.toggle_shows(self.show_memory);
                 if self.show_memory {
                     // Entering Memory mode: dismiss the other side
                     // panels so only one occupies the side column

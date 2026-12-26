@@ -47,6 +47,7 @@
 use codemason_app_core::app::{App, UiCommand};
 use codemason_app_core::styled::ThemeColor;
 use codemason_config::i18n::{MessageKey, t};
+use codemason_types::strutil::format_mmss;
 use egui::{Color32, RichText, Role, WidgetInfo};
 
 use crate::icons::Icon;
@@ -57,6 +58,7 @@ use crate::material::feedback::plain_tooltip;
 use crate::palette::Palette;
 use crate::panels::context::context_used_percent;
 use crate::styled_text::drawable;
+use crate::window_slot::window_slot;
 
 /// Accessible label of the status bar.
 pub const STATUS_BAR_LABEL: &str = "Status bar";
@@ -337,6 +339,42 @@ pub fn status_line_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
     ui.add(egui::Label::new(rich).truncate());
 }
 
+/// The status line of the window of a session: its state with the time a turn has
+/// run, or what the last command said, and at the right the model and the folder.
+///
+/// # Arguments
+///
+/// * `ui` - the ui of the bottom of the window.
+/// * `app` - the App, with the session of the window as the current one.
+/// * `palette` - the colours to draw with.
+pub fn session_status_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
+    ui.horizontal(|ui| {
+        // Half of the line for these two, so that the state can be read.
+        let most = ui.available_width() / 4.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let model = app.provider_model_label();
+            for text in std::iter::once(app.cwd.clone()).chain(model) {
+                ui.scope(|ui| {
+                    ui.set_max_width(most);
+                    let text = RichText::new(text).color(palette.muted);
+                    ui.add(egui::Label::new(text).truncate());
+                });
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if app.session.is_processing
+                    && let Some(start) = app.session.prompt_start_time
+                {
+                    let time = format_mmss(start.elapsed().as_secs());
+                    item(ui, time, palette.muted, false);
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                status_line_ui(ui, app, palette);
+            });
+        });
+    });
+}
+
 /// How wide the turn's progress line needs, at most `max`: the spinner while a
 /// turn is running, then the status text.
 ///
@@ -422,8 +460,8 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
         // are going, in any session, and a click takes the reader to the run.
         let chip = chip_dense(ui, palette, ChipKind::Assist, None, &research.label);
         if plain_tooltip(chip, palette, &research.label).clicked() {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(research_jump_id(), research.clone()));
+            let slot = research_jump_id(ui.ctx());
+            ui.ctx().data_mut(|d| d.insert_temp(slot, research.clone()));
         }
         if research.label.contains(':') {
             // The web phase's countdown is in the label: tick it.
@@ -695,8 +733,8 @@ pub fn research_chip(app: &App, now: std::time::Instant) -> Option<ResearchChip>
 }
 
 /// The egui memory slot of a research chip click not yet carried out.
-fn research_jump_id() -> egui::Id {
-    egui::Id::unique("status_bar_research_jump")
+fn research_jump_id(ctx: &egui::Context) -> egui::Id {
+    window_slot(ctx, egui::Id::unique("status_bar_research_jump"))
 }
 
 /// Draw the status bar into `ui`.
@@ -731,10 +769,8 @@ pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Opt
     bar.widget_info(|| WidgetInfo::labeled(Role::Status, true, STATUS_BAR_LABEL));
     // A research chip click (R-39): focus the session that owns the run, then
     // scroll its transcript to the run's card.
-    if let Some(jump) = ui
-        .ctx()
-        .data_mut(|d| d.remove_temp::<ResearchChip>(research_jump_id()))
-    {
+    let slot = research_jump_id(ui.ctx());
+    if let Some(jump) = ui.ctx().data_mut(|d| d.remove_temp::<ResearchChip>(slot)) {
         let session = jump.session_id.as_deref();
         match session.map_or(Ok(()), |session| app.switch_to_session(session)) {
             Ok(()) => {

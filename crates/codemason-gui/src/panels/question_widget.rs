@@ -96,7 +96,7 @@
 //! Dependencies: `egui`, [`crate::material`], [`crate::metrics`] and
 //! [`crate::palette`].
 
-use codemason_app_core::app::QuestionOutcome;
+use codemason_app_core::app::{PendingQuestion, QuestionOutcome};
 use codemason_types::strutil::format_mmss;
 use egui::{CornerRadius, Id, RichText, WidgetInfo};
 
@@ -109,6 +109,7 @@ use crate::material::paint_focus_ring;
 use crate::material::text_field::{outlined_secret_field_with_id, outlined_text_field_with_id};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::window_slot::window_slot;
 
 /// The card's kicker line: it tells the reader, and a screen reader, that the
 /// agent is waiting for an answer (FR-006).
@@ -291,34 +292,53 @@ fn held_id() -> Id {
     Id::unique("question_widget_held")
 }
 
-/// Drop the editing state of every question that is no longer pending in
-/// any session, focused or parked.
+/// Drop the editing state of the questions of one session that are no longer
+/// pending. That of the other sessions stays: each is drawn in a window of its
+/// own, which knows only its own questions, and an answer that is half written
+/// there must not be lost.
 ///
-/// Runs every frame, apart from drawing: a question that settles or expires
-/// while its card is scrolled off-screen, or while its session is parked, is
-/// never drawn as a widget or a settled card again, so cleanup tied to
-/// drawing would leave its draft - a credential, for a secret question - in
-/// memory for the life of the process (audit GU-02).
+/// Runs apart from drawing the questions (`reconcile_all`): a
+/// question that settles or expires while its card is scrolled off-screen, or
+/// while its session is parked, is never drawn as a widget or a settled card
+/// again, so cleanup tied to drawing would leave its draft - a credential, for a
+/// secret question - in memory for the life of the process (audit GU-02).
 ///
 /// # Arguments
 ///
 /// * `ctx` - the context whose memory holds the state.
-/// * `app` - the App whose sessions' pending questions are kept.
-pub fn reconcile(ctx: &egui::Context, app: &codemason_app_core::app::App) {
+/// * `session` - the id of the session that is drawn, as [`pending_ui`] gets it.
+/// * `pending` - its pending questions, whose state is kept.
+pub fn reconcile(ctx: &egui::Context, session: &str, pending: &[PendingQuestion]) {
     let held = ctx.data(|d| d.get_temp::<Vec<(String, String)>>(held_id()));
     let Some(held) = held else {
         return;
     };
-    let pending = |request_id: &str| {
-        std::iter::once(&app.session)
-            .chain(app.background.iter())
-            .any(|view| view.questions.iter().any(|q| q.id() == request_id))
-    };
-    let (kept, over): (Vec<_>, Vec<_>) = held.into_iter().partition(|(_, id)| pending(id));
+    let (kept, over): (Vec<_>, Vec<_>) = held.into_iter().partition(|(asking, request_id)| {
+        asking != session || pending.iter().any(|q| q.id() == request_id)
+    });
     for (session, request_id) in &over {
         forget(ctx, session, request_id);
     }
     ctx.data_mut(|d| d.insert_temp(held_id(), kept));
+}
+
+/// [`reconcile`] for every session with stored state, also one that is parked,
+/// behind another tab or closed, and so never drawn again. The shell calls it in
+/// every wake, drawn or not.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the state.
+/// * `pending` - the pending questions of a session, by its id as
+///   [`pending_ui`] gets it; none for a session that is not open.
+pub(crate) fn reconcile_all<'a>(
+    ctx: &egui::Context,
+    pending: impl Fn(&str) -> &'a [PendingQuestion],
+) {
+    let held = ctx.data(|d| d.get_temp::<Vec<(String, String)>>(held_id()));
+    for (session, _) in held.into_iter().flatten() {
+        reconcile(ctx, &session, pending(&session));
+    }
 }
 
 /// Drop one question's editing state from egui memory: its selection and
@@ -376,15 +396,19 @@ fn answer_field_id(session: &str, request_id: &str) -> Id {
 
 /// The temporary-memory id of the widget's keyboard-focus record.
 ///
-/// One record for the whole transcript rather than one per question, because
-/// the question the answer must go to is the one whose control held the focus,
-/// which the record names by its request id.
+/// One record for the whole transcript of a window rather than one per
+/// question, because the question the answer must go to is the one whose control
+/// held the focus, which the record names by its request id.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
 ///
 /// # Returns
 ///
 /// The id [`holds_keyboard`] reads and the renderers write.
-fn focus_id() -> Id {
-    Id::unique("question_widget_controls")
+fn focus_id(ctx: &egui::Context) -> Id {
+    window_slot(ctx, Id::unique("question_widget_controls"))
 }
 
 /// The `Tab` stops the widget's controls had on the frame that last drew them.
@@ -416,7 +440,8 @@ impl ControlFocus {
     ///
     /// This frame's record, to add this draw's controls to.
     fn current(ctx: &egui::Context, frame: u64) -> Self {
-        ctx.data(|d| d.get_temp::<Self>(focus_id()))
+        let slot = focus_id(ctx);
+        ctx.data(|d| d.get_temp::<Self>(slot))
             .filter(|record| record.frame == frame)
             .unwrap_or(Self {
                 frame,
@@ -472,7 +497,8 @@ impl ControlFocus {
 #[must_use]
 pub fn holds_keyboard(ctx: &egui::Context) -> Option<String> {
     let focused = ctx.memory(|m| m.focused())?;
-    let record = ctx.data(|d| d.get_temp::<ControlFocus>(focus_id()))?;
+    let slot = focus_id(ctx);
+    let record = ctx.data(|d| d.get_temp::<ControlFocus>(slot))?;
     record.owner_of(focused).map(str::to_string)
 }
 
@@ -597,7 +623,8 @@ pub fn pending_ui(
             }
         });
     }
-    ui.ctx().data_mut(|d| d.insert_temp(focus_id(), focus));
+    let slot = focus_id(ui.ctx());
+    ui.ctx().data_mut(|d| d.insert_temp(slot, focus));
     choice.map(|choice| QuestionAction {
         request_id: block.request_id.to_string(),
         choice,
