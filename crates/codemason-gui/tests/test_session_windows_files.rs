@@ -443,7 +443,7 @@ fn a_dropped_image_is_attached() {
     rig.drop_on_main(&all);
     rig.steps(3);
     assert_eq!(count(&rig), [(1, 2), (0, 0), (1, 2)]);
-    assert_eq!(attached(&rig, &c), [picture.clone()]);
+    assert_eq!(attached(&rig, &c), [picture]);
 
     // Each one that cannot be attached is named in the log, as after the `+` menu.
     rig.drop_on_main(&[Path::new("gone.png")]);
