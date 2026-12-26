@@ -3220,7 +3220,7 @@ curl -s -X POST http://127.0.0.1:3000/auto/on-issue \
   -H "Authorization: Bearer $ON_ISSUE_WEBHOOK_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"issue":"42","title":"fix login"}'
-# → 202 {"run_id":"...","job_id":"on-issue","trigger":"webhook","backend":"local"}
+# → 200 {"run_id":"...","job_id":"on-issue","trigger":"webhook","backend":"local"}
 
 # Inspect run history (bearer-authenticated)
 curl -s http://127.0.0.1:3000/automation/runs/on-issue \

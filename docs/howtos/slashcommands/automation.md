@@ -89,7 +89,7 @@ A job with one time (`at ...`) runs once overall, with or without `directory`.
 
 Any other value, such as a typo, fails every run of that job before a tool runs. The
 run never moves to this computer. Its outcome is `error`, and the history and the log
-name the value. A webhook sender still gets `202`, because the run is accepted before
+name the value. A webhook sender still gets `200`, because the run is accepted before
 its backend is resolved.
 
 Good to know:
@@ -199,7 +199,7 @@ and for a schedule that cannot be read.
 | `GET` | `/automation/runs/<id>` | bearer | List the job's 100 newest runs |
 | `POST` | `/automation/<id>/run` | bearer | Start a run. `409` while a scheduled or manual run of the job is going in that folder, `404` for an unknown job or one that is off. |
 
-Both `POST` routes answer `202` with `run_id`, `job_id`, `trigger` and `backend` as
+Both `POST` routes answer `200` with `run_id`, `job_id`, `trigger` and `backend` as
 soon as the run has started. They answer `503` (the webhook: `401`) when the whole
 block is off.
 

@@ -216,6 +216,9 @@
 
 ### Changed
 
+- HTTP: `POST /auto/{id}` and `POST /automation/{id}/run` answer `200` instead of `202`
+  when a run has started. The OpenAPI document now names the four fields they send:
+  `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.
 - A `Workflow` or `Diff` tab that is let go outside the window opens in a window of its
   own. It used to float inside the main window; hold `Ctrl` (`Cmd` on macOS) while you
   let go inside to float it.
@@ -304,6 +307,8 @@
 
 ### Fixed
 
+- Research: `/research search` finds an edit that was made in the same instant in which
+  the index was written.
 - What a command reports goes to the session it was started in, also when you selected
   another one meanwhile. It applies to `/new`, `/spec govcreate`, `/bench run`,
   `/websearch`, `/codeindex`, `/github login`, plugin and connector installs, sub-agents
