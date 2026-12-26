@@ -845,8 +845,7 @@ pub fn show_row_action(ctx: &egui::Context, app: &mut App) -> bool {
         _ => 0,
     };
     let slot = egui::Id::unique("codemason_row_action_question");
-    let guard = answer_guard::draw(ctx, slot, question);
-    let takes_clicks = question == 0 || guard.takes_clicks;
+    let takes_clicks = answer_guard::draw(ctx, slot, question).takes_clicks;
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
         ctx,
