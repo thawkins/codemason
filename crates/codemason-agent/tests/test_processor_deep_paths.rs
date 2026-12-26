@@ -5,15 +5,14 @@
 //! This file copies the scripted-provider harness pattern from
 //! `test_loop_steps_harness.rs` / `test_processor_more_paths.rs` (an external
 //! `tests/` crate cannot call the `pub(crate)` loop-step methods, so every path
-//! is driven through the public `process_message` / `process_user_message` /
-//! `announce_instruction_files` entry points) and targets branches the existing suites
+//! is driven through the public `process_message` / `process_user_message`
+//! entry points) and targets branches the existing suites
 //! (`test_processor_loop_paths.rs`, `test_processor_more_paths.rs`,
 //! `test_loop_*`) do not reach:
 //!
 //! - the `max_steps <= 1` empty tool surface and the `step > max_steps`
 //!   "Reached maximum steps" guard;
 //! - `prepare_client` provider-not-found inside an active loop;
-//! - `announce_instruction_files` with no instruction files;
 //! - a blocking `on_session_end` Stop hook feeding guidance back to the model,
 //!   bounded by `MAX_STOP_CONTINUATIONS`;
 //! - automatic `in_progress` -> `completed` spec task completion after a write
@@ -473,37 +472,6 @@ async fn test_provider_not_found_fails_turn_and_loop() -> Result<()> {
     assert!(
         !processor.loop_active(&session.id).await,
         "the fatal provider stage terminates the loop"
-    );
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Instruction-file announcement
-// ---------------------------------------------------------------------------
-
-/// `announce_instruction_files` publishes the discovery summary and makes no
-/// model request when no instruction files are discovered.
-#[tokio::test]
-async fn test_announce_instruction_files_no_instruction_files() -> Result<()> {
-    let event_bus = Arc::new(EventBus::new(4096));
-    let mut rx = event_bus.subscribe();
-    let (processor, working_dir, captured, _dir) = make_plain(
-        event_bus.clone(),
-        vec![ScriptedReply::Text("unused".into())],
-    )?;
-    // No AGENTS.md in the session directory.
-    let session = processor
-        .session_manager
-        .create_session(working_dir)
-        .expect("session created");
-
-    processor
-        .announce_instruction_files(&session.id)
-        .expect("announcement succeeds");
-    assert_eq!(captured_count(&captured), 0, "no model request");
-    assert!(
-        collect_events(&mut rx).agent_notice,
-        "the discovery summary is published"
     );
     Ok(())
 }

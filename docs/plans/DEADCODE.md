@@ -165,8 +165,8 @@ Progress:
     2026-12-15). Startup expires runs older than
     `storage.retention.activity_days` (default 30) while
     `storage.retention.enabled` is set, the same opt-in as messages.
-    `run_last_activity` is still unused: the expiry finds stale runs in one
-    query and never needed it.
+    `run_last_activity`: deleted (2026-12-26). The expiry finds stale runs
+    in one query and never needed it.
   - `delete_initiative`: deleted (owner decision 2026-12-24). The
     `initiative` tool ends a goal with `close`, which keeps its history;
     nothing ever deleted one.
@@ -330,8 +330,8 @@ Progress:
     MCP client's `NotificationForwarder` and delivers them to the focused
     session (SPEC.md section 16C).
   - Unwired subsystems: `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
-    goal persistence, per the `/goal test` note), and
-    `file_ops::ConcurrentFileReader`.
+    goal persistence, per the `/goal test` note).
+    `file_ops::ConcurrentFileReader`: deleted (owner decision 2026-12-26).
   - Hooks: resolved, wired. `fire_turn_start_hooks` and
     `fire_turn_end_hooks` now run for every agent-loop step, and
     `fire_compaction_hooks` runs after `/compact`, pre-send and overflow
@@ -350,7 +350,9 @@ Progress:
     code-index guidance) are keyed by their inputs. The cached spec section
     was in use but went stale; it is now rendered every turn.
   - `SessionProcessor::announce_instruction_files` (#38) and
-    `history::detect_incomplete_file_task` are never called.
+    `history::detect_incomplete_file_task`: deleted (owner decision
+    2026-12-26). The app already logs which instruction file was loaded at
+    startup (`App::poll_startup_notices`).
   - `SnapshotRepo::forget_turn` (drop a turn's git ref): resolved, wired
     (owner decision 2026-12-24). Nothing ever removed an `/undo` snapshot;
     startup now expires those older than `storage.retention.snapshot_days`.

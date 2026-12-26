@@ -6011,40 +6011,6 @@ impl SessionProcessor {
         });
     }
 
-    /// Announce the project instruction files (`AGENTS.md` and friends) that
-    /// apply to a session.
-    ///
-    /// Publishes an [`Event::AgentNotice`] listing the discovered files, so the
-    /// user can see which guidelines were loaded. No model call is made: the
-    /// files already reach the model through the system prompt (#38).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the session lookup fails.
-    pub fn announce_instruction_files(&self, session_id: &str) -> Result<()> {
-        // Resolve working directory.
-        let working_dir = self.session_manager.get_session(session_id)?.map_or_else(
-            || std::env::current_dir().unwrap_or_default(),
-            |s| s.directory,
-        );
-
-        // Collect instruction files with discovery info for logging
-        let (_, discovery) = crate::agent::collect_agents_md_content_with_discovery(&working_dir);
-
-        // Log discovery info to tracing and emit AgentNotice event
-        let discovery_msg = discovery.format_summary();
-        tracing::info!(
-            session_id = %session_id,
-            "{}",
-            discovery_msg
-        );
-        self.event_bus.publish(Event::AgentNotice {
-            session_id: session_id.to_string(),
-            message: discovery_msg.clone(),
-        });
-        Ok(())
-    }
-
     /// Resolve the security-analyzer LLM client for a turn (FR-006).
     ///
     /// Returns `None` when the analyzer is disabled (or the section is absent),

@@ -680,6 +680,11 @@
   it; a finished initiative is closed, which keeps its history.
 - Removed the unused parts of the system-prompt cache from `codemason-agent`.
   Nothing in the app called them, so prompts are unchanged.
+- Removed four unused helpers: `SessionProcessor::announce_instruction_files`,
+  `history::detect_incomplete_file_task` and `file_ops::ConcurrentFileReader`
+  from `codemason-agent`, with its `num_cpus` dependency, and
+  `ActivityLog::run_last_activity` from `codemason-storage`. Nothing in the app
+  called them, so nothing behaves differently.
 
 ### Security
 
