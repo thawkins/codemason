@@ -8477,9 +8477,13 @@ Closing the application interrupts its runs.
   that started them (the parent process, its parent, and so on). The second rule
   covers an agent's shell that borrows your terminal or makes its own. It also
   covers a terminal window that is a child process of codemason, as most opened
-  with "Open in" are: use the app or a terminal you opened yourself. There is no
+  with "Open in" are: use the app or a terminal you opened yourself. On Unix they
+  also refuse outside the terminal's foreground job, which covers a command that
+  an agent's shell left in the background: it has lost its parents, but an
+  agent's shell is never in the foreground of your terminal. There is no
   timeout. These rules are not a security boundary: a program that detaches
-  itself from codemason first, or edits the session database, gets past them.
+  itself from codemason and makes its own terminal, or edits the session
+  database, gets past them.
 
 ### 19H.6 Storage, ownership and recovery
 
@@ -8497,7 +8501,9 @@ its steps. `status`, `runs` and `cancel` work from any folder.
 Run status: `running`, `waiting` (only approvals remain; nothing is held in
 memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
 run and writes a heartbeat every 2 seconds. After Ctrl+C in `cdmn workflow`
-the run can be resumed at once (exit code 130). After a crash, a killed
+the run can be resumed at once (exit code 130). The commands of the steps do not
+get the Ctrl+C themselves, so none is stored as failed because of it; the runner
+stops them. A second Ctrl+C exits at once and kills the running commands. After a crash, a killed
 process or closing the app, which does not release its runs, it shows as
 `interrupted` once the heartbeat is 60 seconds old, so `resume` works about a
 minute later. `resume` repeats the unfinished steps,

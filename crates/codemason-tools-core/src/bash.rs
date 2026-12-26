@@ -16,9 +16,11 @@
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -1011,15 +1013,13 @@ async fn validate_bash_syntax(cmd: &str) -> Result<()> {
         ),
     };
 
-    let result = tokio::time::timeout(
-        SYNTAX_CHECK_TIMEOUT,
-        Command::new(program)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await;
+    let mut check = Command::new(program);
+    check
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    shield_from_ctrl_c(check.as_std_mut());
+    let result = tokio::time::timeout(SYNTAX_CHECK_TIMEOUT, check.output()).await;
 
     match result {
         Ok(Ok(output)) => {
@@ -1309,7 +1309,41 @@ fn build_shell_command(shell: &ShellType, wrapper: &str, working_dir: &std::path
     // consuming CPU / holding locks after the timeout fires.
     #[cfg(unix)]
     cmd.process_group(0);
+    shield_from_ctrl_c(cmd.as_std_mut());
     cmd
+}
+
+/// Whether this process handles Ctrl+C, see [`handle_ctrl_c_here`].
+static CTRL_C_IS_HANDLED: AtomicBool = AtomicBool::new(false);
+
+/// Keep Ctrl+C from the commands that start from now on, for a process that
+/// handles it and stops them itself.
+///
+/// A terminal sends Ctrl+C to all its programs, so a command could end before
+/// this process has seen it, and look like one that failed. In a process that
+/// does not handle Ctrl+C the commands must get it: nothing else ends them.
+pub fn handle_ctrl_c_here() {
+    CTRL_C_IS_HANDLED.store(true, Ordering::Relaxed);
+}
+
+/// Keep Ctrl+C from the program that `cmd` starts, and from what that starts,
+/// if this process handles it (see [`handle_ctrl_c_here`]).
+///
+/// # Arguments
+///
+/// * `cmd` - a command that is not started yet.
+pub fn shield_from_ctrl_c(cmd: &mut std::process::Command) {
+    if !CTRL_C_IS_HANDLED.load(Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    #[cfg(windows)]
+    {
+        // Such a group ignores Ctrl+C.
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+        std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NEW_PROCESS_GROUP);
+    }
 }
 
 /// SIGKILL every process in the process group whose leader is `pgid`.
@@ -1560,6 +1594,7 @@ async fn run_with_output(mut cmd: Command, capture: Arc<SharedCapture>) -> Resul
     };
     let child = running.child.insert(cmd.spawn()?);
     let child_pid = child.id();
+    running_commands().extend(child_pid);
     // Record the process-group id in the shared capture (not a thread-local:
     // tokio may resume this future and the timeout handler on different
     // worker threads, so the value must cross threads).
@@ -1597,7 +1632,7 @@ async fn run_with_output(mut cmd: Command, capture: Arc<SharedCapture>) -> Resul
         }));
     }
 
-    let status = child.wait().await?;
+    let status = wait_and_forget(child).await?;
 
     // Bounded drain window: give the readers a moment to flush any output that
     // was still in flight when the child exited. If a grandchild inherited the
@@ -1647,14 +1682,56 @@ struct KillTreeOnDrop {
 impl Drop for KillTreeOnDrop {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take()
-            && child.id().is_some()
-            && !start_kill_tree(&mut child, self.limit)
+            && let Some(pid) = child.id()
         {
-            // INTENTIONAL: without a thread the child is dropped, and so killed
-            let _ = std::thread::Builder::new()
-                .name("taskkill-wait".to_string())
-                .spawn(move || wait_for_taskkill(|| child.try_wait()));
+            let is_killed = start_kill_tree(&mut child, self.limit);
+            running_commands().remove(&pid);
+            if !is_killed {
+                // INTENTIONAL: without a thread the child is dropped, and so killed
+                let _ = std::thread::Builder::new()
+                    .name("taskkill-wait".to_string())
+                    .spawn(move || wait_for_taskkill(|| child.try_wait()));
+            }
         }
+    }
+}
+
+/// The pids of the foreground commands that were not waited for yet, for
+/// [`kill_running_commands`]. A pid in here cannot belong to another process.
+fn running_commands() -> MutexGuard<'static, BTreeSet<u32>> {
+    static RUNNING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Wait for `child` and take it out of [`running_commands`] under one lock: its
+/// pid is free once it was waited for.
+async fn wait_and_forget(
+    child: &mut tokio::process::Child,
+) -> std::io::Result<std::process::ExitStatus> {
+    let pid = child.id();
+    std::future::poll_fn(|cx| {
+        let mut running = running_commands();
+        let status = std::pin::pin!(child.wait()).poll(cx);
+        if let (true, Some(pid)) = (status.is_ready(), pid) {
+            running.remove(&pid);
+        }
+        status
+    })
+    .await
+}
+
+/// Kill the foreground commands of this process and every program they
+/// started, for a process that is about to exit without unwinding: nothing is
+/// dropped then, which is what kills them otherwise. Best effort.
+///
+/// # Arguments
+///
+/// * `limit` - how long this may block. Only Windows needs time, and its
+///   `taskkill` goes on after this process has exited.
+pub fn kill_running_commands(limit: std::time::Duration) {
+    let deadline = Instant::now() + limit;
+    for pid in running_commands().iter() {
+        kill_descendants(*pid, deadline.saturating_duration_since(Instant::now()));
     }
 }
 

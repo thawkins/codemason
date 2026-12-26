@@ -317,8 +317,14 @@
 - `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
   run in. An agent's shell could approve a waiting step by borrowing your terminal or by
   making one of its own. A terminal opened from codemason is usually refused too: decide
-  in the app, or in a terminal you opened yourself. A program that detaches itself from
-  codemason on purpose still gets past this.
+  in the app, or in a terminal you opened yourself. On Linux and macOS they also refuse
+  outside the foreground of the terminal, which stops a command that an agent's shell left
+  in the background. A program that detaches itself from codemason and makes a terminal of
+  its own still gets past this (#299).
+- A second Ctrl+C in `cdmn workflow` also ends the programs of the running command step.
+  They went on after codemason had exited (#308).
+- Windows: Ctrl+C in `cdmn workflow` no longer reaches the programs of a step, which could
+  store the step as failed instead of interrupted (#307).
 - A double click no longer answers a question it has just brought up. The second click
   could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the

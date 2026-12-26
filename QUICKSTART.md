@@ -3306,6 +3306,7 @@ it ends or reaches the approval. In a shell it then exits with code 3.
 **4. Approve or reject** (only you can; there is no timeout). In a shell this
 needs a terminal that you opened yourself: `approve` and `reject` refuse in
 scripts, in an agent's shell, and usually in a terminal opened from codemason.
+On Linux and macOS they must also run in the foreground of that terminal.
 This is not a security boundary against a program that detaches itself from
 codemason on purpose.
 
