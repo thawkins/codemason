@@ -40,7 +40,7 @@
 
 ## Pull request A
 
-### Task 1: Store the target branch and the source of a fork
+### Task 1: Store target branches, fork sources and ends of runs
 
 **Files:** Modify `crates/codemason-storage/src/storage.rs`, `crates/codemason-agent/src/project/requests.rs`; test `crates/codemason-storage/tests/test_session_request_history.rs`, `tests/test_session_delete_fork.rs`, `tests/test_schema_version_fast_path.rs`, `crates/codemason-agent/tests/test_request_problems.rs`.
 
@@ -54,7 +54,18 @@ impl Storage {
     pub fn request_bases(&self) -> Result<HashMap<RequestKey, String>>;
     /// Fork id to the id of the session it was copied from, for sessions not archived.
     pub fn session_forks(&self) -> Result<HashMap<String, String>>;
+    /// Keeps how the last run of `kind` in a session ended, in place of an earlier one.
+    pub fn set_run_end(&self, end: &RunEnd) -> Result<()>;
+    /// Every kept end, oldest first, for sessions not archived.
+    pub fn run_ends(&self) -> Result<Vec<RunEnd>>;
+    /// Rows removed.
+    pub fn delete_run_end(&self, session_id: &str, kind: RunKind) -> Result<usize>;
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RunKind { Loop, Spec }
+/// `data` is JSON that only app-core reads. `ended_at` is Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEnd { pub session_id: String, pub kind: RunKind, pub data: String, pub ended_at: i64 }
 // RequestInfo
 /// Target branch; empty when the forge did not say.
 pub target_branch: String,
@@ -62,12 +73,13 @@ pub target_branch: String,
 
 Decisions:
 - Columns `session_request_history.base_branch TEXT` and `sessions.forked_from TEXT`, added by the column probe of `migrate`. `SCHEMA_VERSION` takes the next free number at the time of merging (31 today), with the usual paragraph.
+- Table `session_run_ends(session_id, kind, data, ended_at)`, primary key `(session_id, kind)`, `kind` as `loop` or `spec`. Deleting a session deletes its rows, in the way the other tables of a session do it. A row with an unknown `kind` is skipped.
 - `SessionRequest` does not change: about 30 places build it, and `request_diff_stats` sets the precedent for a map beside it.
 - `RequestInfo` reads `base.ref` (GitHub) and `target_branch` (GitLab). `refresh_request_history_with` stores it for every request it reads, so a retargeted request is corrected.
 - `fork_session` writes the source. `parent_id` stays `NULL`: it means "sub-agent of", and deleting a parent deletes its children.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `a_request_keeps_its_target_branch` (set, read, retarget, empty changes nothing), `a_fork_knows_its_source`, `deleting_the_source_keeps_the_fork`, `a_version_30_database_gains_the_map_columns` (built as `test_version_21_database_gains_the_autofix_columns_it_lacks` does), `the_target_branch_is_read_from_both_forges`, `a_history_refresh_stores_the_target_branch`.
-- [ ] **Step 2:** Implement. **Step 3:** Run `timeout 1500 cargo nextest run -p codemason-storage -p codemason-agent -E 'test(request) + test(fork) + test(schema)'`. Expected: PASS. Commit `feat: store the target branch of a request and the source of a fork`.
+- [ ] **Step 1:** Tests, expected to FAIL: `a_request_keeps_its_target_branch` (set, read, retarget, empty changes nothing), `a_fork_knows_its_source`, `deleting_the_source_keeps_the_fork`, `a_version_30_database_gains_the_map_columns` (built as `test_version_21_database_gains_the_autofix_columns_it_lacks` does), `the_target_branch_is_read_from_both_forges`, `a_history_refresh_stores_the_target_branch`, `a_run_end_is_kept_until_deleted` (after reopening the file; one per kind; a second replaces the first), `deleting_a_session_deletes_its_run_ends`.
+- [ ] **Step 2:** Implement. **Step 3:** Run `timeout 1500 cargo nextest run -p codemason-storage -p codemason-agent -E 'test(request) + test(fork) + test(schema) + test(run_end)'`. Expected: PASS. Commit `feat: store target branches, fork sources and ends of runs`.
 
 ### Task 2: The snapshot
 
@@ -166,11 +178,13 @@ impl MapEvents { pub fn push(&mut self, event: MapEvent); pub fn iter(&self) -> 
 
 Decisions: recorded in `handle_autofix_trigger`, after its two checks for stale triggers and with what it then did, so that the map never shows a wake-up that was not delivered as one that was. `text` comes from `kind_reason` for `ci`, `conflict` and `review`; the others get `ready to merge`, `Auto-fix paused`, `merged` or `closed` (from the summary's state), `Auto-merge failed`; an unknown kind shows the summary. `LoopTerminated` becomes an event of kind `loop` in `handle_event`, for background sessions too, with the texts of the spec chosen by its `status`. No event is stored in the database.
 
-Ended loops: the processor drops spec and tracker before it publishes `LoopTerminated`, so the completion card is made from the last loop that `SessionMapState` remembers for the session, with the steps of the event. The clock in `housekeeping` must therefore remember a running loop whether or not the map is open; a loop that ended before it was seen still gets a card, with an empty goal left out. Kept in `SessionMapState::ended_loops` by session id until `App::acknowledge_loop(&mut self, session_id: &str)` or a new loop in that session; not by opening the session, nor by a turn.
+Ends of runs, both kinds: written with `Storage::set_run_end` when they happen, read back with the sidebar's other storage reads (`refresh_storage_if_dirty`) into `SessionMapState::run_ends`, which the snapshot uses. `data` is a serde form of `MapLoop` or `MapSpec`. If the write fails, the card is shown from memory and a warning is logged; if the delete of an acknowledgement fails, the card stays and the status line says so. A row that cannot be parsed gives no card and a warning, and stops nothing else. After a restart `since` is worked out from `ended_at`.
 
-Spec runs: `advance_spec_impl` clears the run in six places, and four of them (invalid id, unreadable spec, no task at the rank, failed write) leave no `SettledSpec`. All six go through one new `App::end_spec_impl(&SpecImplState, SpecOutcome)`, which clears the live state and pushes the event; the messages in the transcript and the settled cards stay as they are. It also keeps the `MapSpec`, stopped or finished, in `SessionMapState::ended_specs`, by session id, until `App::acknowledge_spec(&mut self, session_id: &str)` or a new run in that session; not by opening the session, nor by a turn. Each advance pushes `T-006 done (6 of 14)`, one event for a parallel group.
+Ended loops: the processor drops spec and tracker before it publishes `LoopTerminated`, so the completion card is made from the last loop that `SessionMapState` remembers for the session, with the steps of the event. The clock in `housekeeping` must therefore remember a running loop whether or not the map is open; a loop that ended before it was seen still gets a card, with an empty goal left out. Kept by session id until `App::acknowledge_loop(&mut self, session_id: &str)` or a new loop in that session; not by opening the session, nor by a turn.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `an_ended_loop_waits_until_acknowledged` (each status; opening the session and a turn keep it), `a_new_loop_replaces_the_ended_one`, `a_loop_never_seen_still_gets_a_card`, `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_waits` (`SpecEnded` in the snapshot, one `Waiting::SpecRun`), `an_ended_spec_run_stays_until_acknowledged` (stopped and finished; opening the session and a turn keep it), `a_new_spec_run_replaces_the_ended_one`, `the_newest_is_first_and_fifty_are_kept`.
+Spec runs: `advance_spec_impl` clears the run in six places, and four of them (invalid id, unreadable spec, no task at the rank, failed write) leave no `SettledSpec`. All six go through one new `App::end_spec_impl(&SpecImplState, SpecOutcome)`, which clears the live state and pushes the event; the messages in the transcript and the settled cards stay as they are. It also keeps the `MapSpec`, stopped or finished, by session id, until `App::acknowledge_spec(&mut self, session_id: &str)` or a new run in that session; not by opening the session, nor by a turn. Each advance pushes `T-006 done (6 of 14)`, one event for a parallel group.
+
+- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `an_ended_loop_waits_until_acknowledged` (each status; opening the session and a turn keep it), `a_new_loop_replaces_the_ended_one`, `a_loop_never_seen_still_gets_a_card`, `ended_runs_survive_a_restart` (a second `App` on the same database shows both cards; acknowledged there, a third shows none), `a_broken_stored_end_is_skipped`, `a_failed_acknowledgement_keeps_the_card`, `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_waits` (`SpecEnded` in the snapshot, one `Waiting::SpecRun`), `an_ended_spec_run_stays_until_acknowledged` (stopped and finished; opening the session and a turn keep it), `a_new_spec_run_replaces_the_ended_one`, `the_newest_is_first_and_fifty_are_kept`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(session_map) + test(autofix) + test(spec)'`. Expected: PASS. Commit `feat: record Auto-fix events for the session map`.
 
 ### Task 4: The layout

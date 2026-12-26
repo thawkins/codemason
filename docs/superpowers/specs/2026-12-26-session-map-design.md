@@ -92,7 +92,9 @@ goal reached`, `Loop finished: budget used up`, `Loop stopped` or `Loop failed`,
 the steps, and the result of the check or the reason. It has the button `Acknowledged`,
 which takes the card away and does nothing else. Until then the session says `needs you:
 loop finished` and counts as waiting. The card also goes when a new loop starts in that
-session; opening the session does not remove it. It does not outlive the app.
+session; opening the session does not remove it. It is stored, so it is still there after a
+restart, until it is acknowledged or the session is deleted. A loop that is still running
+when CodeMason is closed has not ended and leaves no card.
 
 **Spec runs.** A session that runs `/spec impl` says `working on a spec` and has a run card
 like that of a loop:
@@ -108,8 +110,8 @@ When the run ends, the card becomes a completion card, as for a loop: `Spec fini
 alone), or `Spec stopped: <name>` with `stopped at T-007` and the reason. It has the button
 `Acknowledged`, which takes the card away and does nothing else. Until then the session says
 `needs you: spec finished` or `needs you: spec stopped` and counts as waiting. The card also
-goes when a new run starts in that session; opening the session does not remove it. It does
-not outlive the app.
+goes when a new run starts in that session; opening the session does not remove it. It is
+stored in the same way as that of a loop.
 
 Done means what it means in the transcript's own progress card: the task's turn ended
 without the agent reporting it as blocked. The map does not check the code.
