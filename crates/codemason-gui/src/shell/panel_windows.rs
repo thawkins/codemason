@@ -364,7 +364,7 @@ impl Shell {
         } else if self.app.has_pending_work() {
             let due = self.app.housekeeping_due_at();
             let wait = due.saturating_duration_since(std::time::Instant::now());
-            ctx.request_repaint_after_for(wait, ViewportId::ROOT);
+            super::wake_after(&ctx, ViewportId::ROOT, wait);
         }
     }
 

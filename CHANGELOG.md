@@ -350,6 +350,8 @@
   project folder while the tools ran in a sandbox. When that backend is no longer
   usable, `/prompt` says so. While no session is open, such as after one could not be
   created or loaded, the panel uses the backend of the project.
+- The window no longer draws two frames at once when background work falls due while it is
+  being drawn. It wakes a millisecond later instead.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an
