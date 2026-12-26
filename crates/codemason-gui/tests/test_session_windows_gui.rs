@@ -17,6 +17,7 @@ use codemason_app_core::app::{
     QueuedInput, SessionView,
 };
 use codemason_config::permission::PermissionRequest;
+use codemason_gui::dialogs::about;
 use codemason_gui::dialogs::context_menu::CONTEXT_MENU_LABEL;
 use codemason_gui::dock::PaneId;
 use codemason_gui::panel_windows::{
@@ -311,6 +312,39 @@ fn typing_beside_the_note_goes_nowhere() {
         rig.press_with(Modifiers::NONE, key);
         assert_eq!(state(&rig), expected, "{key:?}");
     }
+
+    // Tab goes to the buttons of the note. In the prompt it changes the agent.
+    let agent = |rig: &Rig| view(rig, &id, |view| view.agent_name.clone());
+    let before = agent(&rig);
+    rig.press_with(Modifiers::NONE, Key::Tab);
+    assert_eq!(agent(&rig), before, "Tab");
+
+    // A compaction locks the prompt without a dialog that would take the keys.
+    rig.act(|app| app.session.compact_in_progress = true);
+    rig.type_text("nowhere");
+    assert_eq!(state(&rig), expected, "typed during a compaction");
+    let plain = [Key::Backspace, Key::Delete, Key::ArrowUp, Key::Enter];
+    let plain = plain.map(|key| (Modifiers::NONE, key));
+    let with_ctrl = [Key::U, Key::W, Key::K].map(|key| (CTRL, key));
+    for (modifiers, key) in plain.into_iter().chain(with_ctrl) {
+        rig.press_with(modifiers, key);
+        assert_eq!(state(&rig), expected, "{key:?} during a compaction");
+    }
+    // A dialog in front still gets its keys. The question cannot be asked about a
+    // session that is busy, but the session can become busy while it is open.
+    rig.act(|app| {
+        app.session.compact_in_progress = false;
+        app.request_delete_session(&id).expect("ask");
+        app.session.compact_in_progress = true;
+    });
+    rig.steps(3);
+    assert!(rig.app().row_action_confirm.is_some());
+    // "No" is selected.
+    rig.press_with(Modifiers::NONE, Key::Enter);
+    assert!(rig.app().row_action_confirm.is_none());
+    assert_eq!(state(&rig), expected);
+    rig.act(|app| app.session.compact_in_progress = false);
+    rig.steps(3);
 
     // The menu of the queue belongs to the prompt too, and would take all keys.
     rig.press_with(Modifiers::ALT, Key::Q);
@@ -609,6 +643,34 @@ fn the_menu_of_a_window_acts_on_its_prompt() {
     rig.press_in(&window, Modifiers::NONE, Key::Escape);
     assert!(!rig.windows.has_label(id, CONTEXT_MENU_LABEL));
     assert!(!cancel.load(Ordering::Relaxed));
+}
+
+#[test]
+fn no_transcript_menu_opens_under_an_overlay() {
+    let mut rig = rig();
+    open_sessions(&mut rig, ["a", "b"]);
+    let at = rig.harness.get_by_label("message of b").rect().center();
+    // The harness draws a frame for each event, so the pointer is there before.
+    rig.harness.event(Event::PointerMoved(at));
+    rig.steps(1);
+    let right_click = |rig: &mut Rig| {
+        for pressed in [true, false] {
+            let event = button(at, PointerButton::Secondary, pressed);
+            rig.harness.event(event);
+            rig.steps(1);
+        }
+    };
+    right_click(&mut rig);
+    assert!(rig.app().context_menu.is_some(), "without an overlay");
+    rig.press_with(Modifiers::NONE, Key::Escape);
+    assert!(rig.app().context_menu.is_none());
+
+    // The press comes in the frame after the one that has opened the overlay.
+    about::open(&rig.harness.ctx);
+    rig.steps(1);
+    right_click(&mut rig);
+    assert!(about::is_open(&rig.harness.ctx));
+    assert!(rig.app().context_menu.is_none(), "under the overlay");
 }
 
 /// A session that waits for a permission is not answered from its window, which

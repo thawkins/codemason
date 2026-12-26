@@ -239,7 +239,7 @@ impl WindowTranscript {
     /// the end of a pass. A modal that this pass has just opened is not among them,
     /// because egui takes it over only after this hook: for one frame a
     /// right-press under a new dialog still counts as one on the transcript. The
-    /// shell opens no menu then, as the dialog locks the prompt.
+    /// shell opens no menu while a dialog or an overlay is open.
     fn note_layers(&mut self, ctx: &egui::Context) {
         self.layer_at = self.area.and_then(|(layer, _)| {
             ctx.memory(|m| {

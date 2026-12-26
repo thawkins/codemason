@@ -103,10 +103,14 @@ impl Shell {
         }
         // No key may change a draft that the person does not look at: when a pane
         // has the keyboard to itself, and when the prompt is in another window. A
-        // dialog still gets all keys, as the focus is `Modal` then.
+        // dialog and the session list still get all keys. The focus does not tell
+        // who does: it is `Modal` during a compaction too, which has no dialog, so
+        // that the keys would go on to the prompt.
         let has_prompt = !crate::panels::prompt::is_in_own_window(ctx, &self.app);
-        let keeps_draft = matches!(focus, Focus::Widget { .. })
-            && (!has_prompt || crate::panels::keyboard_owner::holds_all_keys(ctx));
+        let is_taken = dialogs::active(&self.app).is_some()
+            || (self.app.sidebar.focused && self.app.sidebar.visible);
+        let keeps_draft =
+            !is_taken && (!has_prompt || crate::panels::keyboard_owner::holds_all_keys(ctx));
         let from = if keeps_draft {
             KeysFrom::MainWithoutPrompt
         } else {

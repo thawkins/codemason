@@ -310,8 +310,9 @@ pub(super) fn messages_body(
     let right_click = ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary));
     // `contains_pointer`, not `hovered`: the transcript's selectable text
     // sits on top of its hover-only node.
-    if (kept_click || (right_click && transcript.contains_pointer())) && !dialogs::locks_prompt(app)
-    {
+    // The overlays do not lock the prompt.
+    let is_covered = dialogs::locks_prompt(app) || dialogs::overlay_open(ui.ctx());
+    if (kept_click || (right_click && transcript.contains_pointer())) && !is_covered {
         let message = messages.message_at_pointer().map(str::to_string);
         dialogs::context_menu::open_transcript(ui.ctx(), app, message);
     }
