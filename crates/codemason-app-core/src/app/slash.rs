@@ -3795,7 +3795,7 @@ impl App {
                     self.session.input = draft;
                     self.set_cursor_char_index_clamped(usize::MAX);
                 }
-                self.frontend_actions.push_back("prompt.editor".to_string());
+                self.ask_frontend("prompt.editor".to_string());
                 return;
             }
             // -- /name ------------------------------------------------------

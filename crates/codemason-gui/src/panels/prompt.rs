@@ -970,7 +970,7 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
     if attach_menu_open(ui.ctx())
         && let Some(button) = attach_button.as_ref()
     {
-        attach_menu(ui, button.rect, &palette);
+        attach_menu(ui, app, button.rect, &palette);
     } else if attach_menu_open(ui.ctx()) {
         // The button was not drawn this frame (another pane took the prompt's
         // place); close the menu rather than leave it floating with no anchor.
@@ -1108,10 +1108,11 @@ fn apply_editor_output(
 ///
 /// * `ui` - the ui the prompt was drawn in (the menu is drawn in a foreground
 ///   `Area`, so it is not clipped by the pane).
+/// * `app` - the App, whose current session gets what is chosen.
 /// * `anchor` - the `+` button's rectangle; the menu's bottom-left sits at its
 ///   top-left, so it opens upwards from the dock's bottom edge.
 /// * `palette` - the colours.
-fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
+fn attach_menu(ui: &mut egui::Ui, app: &App, anchor: egui::Rect, palette: &Palette) {
     let ctx = ui.ctx().clone();
     // Above the button: the prompt sits on the dock's bottom edge, so a menu
     // below it would open off screen.
@@ -1142,7 +1143,7 @@ fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
         });
     let mut close = chosen.is_some();
     if let Some(intent) = chosen {
-        files::request(&ctx, intent);
+        files::request(&ctx, app, intent);
     } else {
         // A press anywhere outside the menu closes it. Esc is taken earlier,
         // in `prepare`, so it cannot also stop the running turn.

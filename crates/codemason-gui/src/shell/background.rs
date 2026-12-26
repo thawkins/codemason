@@ -1,19 +1,19 @@
 //! The work that goes on whether or not the window is drawn: draining events
-//! and logs, housekeeping, timers, the answers of file dialogs and quitting.
+//! and logs, housekeeping, timers and quitting. The answers of the file dialogs are
+//! in `super::file_answers`.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the App, `tokio` for the
-//! runtime and [`crate::platform`] for the clipboard, the files and the window.
+//! runtime and [`crate::platform`] for the clipboard and the window.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use codemason_app_core::app::LogLevel;
+use codemason_app_core::app::{LogLevel, OriginPlace};
 use tokio::runtime::Handle;
 
 use super::Shell;
 use crate::panels::question_widget;
 use crate::platform::clipboard;
-use crate::platform::files;
 
 /// Most log records moved into the app per frame, so a burst cannot stall
 /// a frame (the terminal frontend uses the same limit).
@@ -72,6 +72,7 @@ impl Shell {
         self.apply_file_answers(ctx);
         self.housekeeping(ctx);
         self.poll_timers(ctx);
+        self.start_requested_editor(ctx);
         self.external_edit.poll(ctx, &mut self.app);
         self.forget_settled_answers(ctx);
         self.awaits_frame = true;
@@ -214,33 +215,22 @@ impl Shell {
         }
     }
 
-    /// Run what the answered file dialogs ask for (`files::apply_answer`):
-    /// stage the chosen images, or run `/project add` / `/session new` with
-    /// the chosen folder. The dialogs wake the window through `ctx` when
-    /// they answer. Without attached sources there is no runtime, so the
-    /// answers wait.
-    fn apply_file_answers(&mut self, ctx: &egui::Context) {
-        self.files.bind(ctx);
-        // A panel asked for a dialog while drawing (the prompt's `+` menu), so
-        // it is queued here, where the window's dialogs live.
-        for intent in files::take_requested(ctx) {
-            let start = &self.app.cwd_path;
-            let start = (!start.as_os_str().is_empty()).then_some(start.as_path());
-            self.files.ask(intent, start);
+    /// Open the external editor for the sessions whose queue has asked for it with
+    /// `/editor`, whatever is selected. Nothing needs a frame of a window for that.
+    fn start_requested_editor(&mut self, ctx: &egui::Context) {
+        while let Some(asker) = self.app.take_editor_request() {
+            let editor = &mut self.external_edit;
+            let status = self.app.with_origin(&asker, |app| {
+                editor.start(ctx, app);
+                app.status.clone()
+            });
+            // No window shows the status line of a parked session.
+            if let Some(status) = status
+                && self.app.place_of_origin(&asker) == OriginPlace::Parked
+            {
+                self.app.status = status;
+            }
         }
-        let Some(sources) = self.sources.as_ref() else {
-            return;
-        };
-        let answers = self.files.take_answers();
-        if answers.is_empty() {
-            return;
-        }
-        for (intent, answer) in answers {
-            sources
-                .runtime
-                .block_on(files::apply_answer(ctx, &mut self.app, intent, answer));
-        }
-        ctx.request_repaint();
     }
 
     /// Move pending agent events and log records into the [`App`].

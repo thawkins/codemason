@@ -60,6 +60,7 @@ mod background;
 mod dialog_home;
 mod dock_sync;
 mod dock_view;
+mod file_answers;
 mod input;
 mod main_requests;
 mod overlays;
@@ -99,6 +100,7 @@ use crate::ribbon::{RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 pub use background::wake_after;
 use dock_view::tab_click_keys;
+use file_answers::FileAnswer;
 use main_requests::MainCall;
 use panel_windows::{ClosedWindow, waiting_note};
 use session_windows::SessionWindow;
@@ -198,6 +200,8 @@ pub struct Shell {
     theme: ThemeApplier,
     /// The native file dialogs the ribbon queues.
     files: FileDialogs,
+    /// What was chosen in them, until its session can take it.
+    file_answers: Vec<FileAnswer>,
     /// app-core's exit steps have run (once, whichever path quit).
     quit_finished: bool,
     /// Arm app-core's exit safety net when quitting (the real window only;
@@ -295,6 +299,7 @@ impl Shell {
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
             files: FileDialogs::new(),
+            file_answers: Vec::new(),
             quit_finished: false,
             force_exit: false,
             quit_mcp_timeout: codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT,

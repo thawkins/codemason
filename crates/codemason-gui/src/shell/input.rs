@@ -12,7 +12,7 @@ use crate::dialogs::{self, Front};
 use crate::dock::PaneId;
 use crate::keys::Focus;
 use crate::palette::Palette;
-use crate::platform::clipboard;
+use crate::platform::{clipboard, files};
 
 /// The window whose keys are sent to the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +156,7 @@ impl Shell {
     pub(super) fn prepare_prompt(&mut self, ctx: &egui::Context) -> Focus {
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ctx, &mut self.app);
+        files::attach_dropped_files(ctx, &mut self.app);
         // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
         // `Event::Paste`.
         clipboard::request_paste_for_shift_chord(ctx);
@@ -314,10 +315,13 @@ fn is_focus_move(event: &egui::Event) -> bool {
     )
 }
 
-/// Forget the keys and the clicks of this frame of the window being drawn.
+/// Forget what was typed, clicked and dropped in this frame of the window being drawn,
+/// and the item that was chosen in its context menu in the last one.
 pub(super) fn drop_typed_and_clicked(ctx: &egui::Context) {
+    dialogs::context_menu::drop_pending(ctx);
     ctx.input_mut(|input| {
         drop(crate::keys::take_keyboard_input(input));
+        input.raw.dropped_files.clear();
         input.events.retain(|event| {
             !matches!(
                 event,

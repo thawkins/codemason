@@ -1031,7 +1031,7 @@ fn external_editor_key(app: &App, key: KeyInput) -> KeyResult {
     // While the prompt is out in an external editor (`/editor`) nothing may
     // edit or submit it: the editor's result replaces it. Esc still stops a
     // running agent; the confirmation dialogs above keep their keys.
-    if app.external_editor_open {
+    if app.is_prompt_in_editor() {
         return KeyResult::Done(
             (key.key == Key::Esc && app.session.is_processing && app.esc_stops_turn)
                 .then_some(InputAction::CancelAgent),

@@ -1930,7 +1930,7 @@ impl App {
             || self.palette.is_some()
             || self.context_menu.is_some()
             || self.show_shortcuts
-            || self.external_editor_open
+            || self.is_prompt_in_editor()
             || self.session.compact_in_progress
             || self.session.auto_compact_in_progress
             || self.session.pending_send_after_compact.is_some()

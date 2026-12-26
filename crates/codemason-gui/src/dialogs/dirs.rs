@@ -259,7 +259,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
         // The native picker is the shell's: this queues a request for the
         // folder, and its answer adds the root (the dialog stays open and is
         // refreshed once the answer lands).
-        files::request(ctx, FileIntent::AddRoot);
+        files::request(ctx, app, FileIntent::AddRoot);
     }
     if close || headline_closed || modal.should_close() {
         ctx.data_mut(|d| d.remove::<State>(state_id()));

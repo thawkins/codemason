@@ -64,7 +64,7 @@ impl Shell {
     }
 
     /// Whether the window of `key` is open and stays so.
-    fn is_there(&self, key: &WindowKey) -> bool {
+    pub(super) fn is_there(&self, key: &WindowKey) -> bool {
         let is_closed = self.closed_windows.iter().any(|it| it.key == *key);
         let has_session = match key {
             WindowKey::Session(id) => self.app.has_session_window(id),

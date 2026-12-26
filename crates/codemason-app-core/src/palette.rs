@@ -20,7 +20,7 @@
 //!
 //! Depends on [`crate::fuzzy`], [`crate::shortcuts`] and the App.
 
-use crate::app::App;
+use crate::app::{App, SessionOrigin};
 use crate::fuzzy::fuzzy_rank;
 use crate::input_event::{Key, KeyInput};
 use crate::shortcuts::action_catalog;
@@ -182,7 +182,23 @@ impl App {
     /// The next action that a palette row, a command or the window of a session
     /// asked the frontend to run, if any.
     pub fn take_frontend_action(&mut self) -> Option<String> {
-        self.frontend_actions.pop_front()
+        self.frontend_actions.pop_front().map(|(action, _)| action)
+    }
+
+    /// The session that asked next for `/editor`, if any did between two frames, such
+    /// as with a queued command. Its request is taken out of the frontend's actions,
+    /// which are for the window that takes them.
+    pub fn take_editor_request(&mut self) -> Option<SessionOrigin> {
+        let mut actions = self.frontend_actions.iter();
+        let index = actions.position(|(action, _)| action == "prompt.editor")?;
+        let (_, origin) = self.frontend_actions.remove(index)?;
+        Some(origin)
+    }
+
+    /// Ask the frontend to run `action` for the current session.
+    pub(crate) fn ask_frontend(&mut self, action: String) {
+        let origin = self.session_origin();
+        self.frontend_actions.push_back((action, origin));
     }
 
     /// Serve a key while the palette is open: Up/Down move the highlight,
@@ -237,7 +253,7 @@ impl App {
                         let _ = Box::pin(self.handle_key(key)).await; // INTENTIONAL: the outcome is the App's own
                     }
                     None if Box::pin(self.run_action(name)).await => {}
-                    None => self.frontend_actions.push_back(name.to_string()),
+                    None => self.ask_frontend(name.to_string()),
                 },
                 None => {}
             },

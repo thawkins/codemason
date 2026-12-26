@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::message::Message;
@@ -39,6 +39,8 @@ use super::state::{
 
 /// State owned by one open session.
 pub struct SessionView {
+    /// Tells this view from every other one, also before its session has an id.
+    pub(super) serial: u64,
     /// Chat message history.
     pub messages: Vec<Message>,
     /// Scroll offset for the message view (lines from bottom).
@@ -473,7 +475,9 @@ impl SessionView {
     /// and `active_backend` is empty; the caller sets the session's model and
     /// backend (see `App::new`).
     pub fn new(agent_name: String, agent_info: AgentInfo, current_agent_index: usize) -> Self {
+        static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
         Self {
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
             messages: Vec::new(),
             scroll_offset: 0,
             force_new_message: false,

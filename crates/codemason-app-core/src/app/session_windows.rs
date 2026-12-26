@@ -289,9 +289,6 @@ impl App {
     /// Does nothing when it has a window. The window of the GUI is opened by
     /// `Shell::tear_off_session`, which calls this.
     ///
-    /// No code may open such a window for a person before files work
-    /// there (SPEC.md, section 6.1e).
-    ///
     /// # Arguments
     ///
     /// * `id` - full session id.

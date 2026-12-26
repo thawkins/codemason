@@ -13,7 +13,7 @@
 //! | [`FileIntent::NewProjectDir`] | Folder | `/session new <path>` (`App::new_session_in_dir`, its path branch), the directory `/new` then scaffolds into |
 //! | [`FileIntent::AddRoot`] | Folder | `/dirs add roots <path> --global` (`App::add_allowed_root`) |
 //!
-//! [`apply_answer`] hands a chosen path to the same app-core action the typed
+//! A chosen path goes to the same app-core action the typed
 //! path reaches (`App::attach_image_path`, `App::attach_file_path`,
 //! `App::attach_folder_path`, `App::new_session_in_dir`, `App::add_project`,
 //! `App::add_allowed_root`), so the two frontends cannot drift. No folder is
@@ -32,16 +32,25 @@
 //! ([`FileDialogs::take_answers`]). The dialog wakes the window when it
 //! answers, through the context bound with [`FileDialogs::bind`].
 //!
+//! A [`FileRequest`] names the session that asked, because another one can be
+//! selected before the dialog answers. The shell hands the answer to that one.
+//!
+//! Files that are dropped on a window ([`attach_dropped_files`]) are attached as
+//! the `+` menu attaches them.
+//!
 //! Dependencies: `craft-dialogs` (queued native dialogs over `rfd`),
 //! `egui` (the repaint wake), `eframe` (the parent
 //! window), `codemason-app-core` (the
 //! actions the answers run) and `tracing`.
 
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use codemason_app_core::app::{App, LogLevel};
+use codemason_app_core::app::{App, LogLevel, OriginPlace, SessionOrigin};
 use craft_dialogs::{Answer, Dialogs, FileDialog, Override};
+
+use crate::dialogs;
 
 /// The extensions the attach dialog offers: the ones app-core accepts as
 /// images (`is_image_path`).
@@ -106,15 +115,44 @@ impl FileIntent {
     }
 }
 
+/// A file dialog that a person has asked for.
+#[derive(Clone, Debug)]
+pub struct FileRequest {
+    /// What the chosen path is for.
+    pub intent: FileIntent,
+    /// The session of the window where they asked.
+    pub asker: SessionOrigin,
+    /// The folder of that session, in which the dialog opens.
+    start: Option<PathBuf>,
+}
+
+impl FileRequest {
+    /// The dialog of `intent` for the current session of `app`.
+    ///
+    /// # Arguments
+    ///
+    /// * `app` - the App, with the session of the window that asks as the current one.
+    /// * `intent` - what the chosen path is for.
+    #[must_use]
+    pub fn new(app: &App, intent: FileIntent) -> Self {
+        let start = &app.cwd_path;
+        Self {
+            intent,
+            asker: app.session_origin(),
+            start: (!start.as_os_str().is_empty()).then(|| start.clone()),
+        }
+    }
+}
+
 /// The egui memory slot of the dialogs a panel asked for this frame.
 fn requested_id() -> egui::Id {
     egui::Id::unique("codemason_file_dialog_requests")
 }
 
-/// Ask the window to show a file dialog of `intent`.
+/// Ask the window to show a file dialog of `intent` for the current session.
 ///
 /// A panel draws without owning the window's [`FileDialogs`], so it cannot
-/// queue one itself: it records the intent here and the shell opens it after
+/// queue one itself: it records the request here and the shell opens it after
 /// drawing ([`take_requested`]), exactly as the ribbon's own items do. The
 /// prompt's `+` menu asks this way, so its two entries run the same dialogs and
 /// the same app-core actions as the ribbon's **Insert > Images**.
@@ -122,13 +160,16 @@ fn requested_id() -> egui::Id {
 /// # Arguments
 ///
 /// * `ctx` - the frame's context.
+/// * `app` - the App, with the session of the window being drawn.
 /// * `intent` - what the chosen path is for.
-pub fn request(ctx: &egui::Context, intent: FileIntent) {
+pub fn request(ctx: &egui::Context, app: &App, intent: FileIntent) {
+    let request = FileRequest::new(app, intent);
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Vec<FileIntent>>(requested_id())
-            .push(intent);
+        d.get_temp_mut_or_default::<Vec<FileRequest>>(requested_id())
+            .push(request);
     });
-    ctx.request_repaint();
+    // The work of the main window opens it, whichever window has asked.
+    ctx.request_repaint_of(egui::ViewportId::ROOT);
 }
 
 /// Take the dialogs the panels asked for this frame, in order.
@@ -139,16 +180,18 @@ pub fn request(ctx: &egui::Context, intent: FileIntent) {
 ///
 /// # Returns
 ///
-/// The intents in the order they were asked for; the queue is left empty.
-pub fn take_requested(ctx: &egui::Context) -> Vec<FileIntent> {
-    ctx.data_mut(|d| d.remove_temp::<Vec<FileIntent>>(requested_id()))
+/// The requests in the order they were made; the queue is left empty.
+pub fn take_requested(ctx: &egui::Context) -> Vec<FileRequest> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<FileRequest>>(requested_id()))
         .unwrap_or_default()
 }
 
 /// The window's file dialogs: the queued requests, the one on screen and
 /// the answers not yet taken, plus the context their answers wake.
 pub struct FileDialogs {
-    dialogs: Dialogs<FileIntent>,
+    /// The requests that were not shown yet.
+    waiting: VecDeque<FileRequest>,
+    dialogs: Dialogs<FileRequest>,
     ctx: Arc<OnceLock<egui::Context>>,
 }
 
@@ -156,7 +199,7 @@ impl std::fmt::Debug for FileDialogs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FileDialogs")
             .field("open", &self.dialogs.is_open())
-            .field("queued", &self.dialogs.queued())
+            .field("queued", &self.waiting.len())
             .finish_non_exhaustive()
     }
 }
@@ -183,7 +226,11 @@ impl FileDialogs {
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
         }));
-        Self { dialogs, ctx }
+        Self {
+            waiting: VecDeque::new(),
+            dialogs,
+            ctx,
+        }
     }
 
     /// Wake `ctx` when a dialog answers. Only the first context is kept.
@@ -196,15 +243,14 @@ impl FileDialogs {
         let _ = self.ctx.set(ctx.clone()); // INTENTIONAL: already bound to this window
     }
 
-    /// Queue the dialog of `intent`; it shows at the next
+    /// Queue the dialog of `request`; it shows at the next
     /// [`Self::show_pending`] once earlier ones have answered.
     ///
     /// # Arguments
     ///
-    /// * `intent` - what the chosen path is for.
-    /// * `start` - the folder the dialog opens in, when there is one.
-    pub fn ask(&mut self, intent: FileIntent, start: Option<&Path>) {
-        self.dialogs.ask(intent.dialog(start), intent);
+    /// * `request` - what the chosen path is for, and which session asks.
+    pub fn ask(&mut self, request: FileRequest) {
+        self.waiting.push_back(request);
     }
 
     /// Show the next queued dialog unless one is open. Called at the end of
@@ -215,15 +261,39 @@ impl FileDialogs {
     /// * `parent` - the window the dialog belongs to, or `None` (a harness
     ///   with no native window).
     pub fn show_pending(&mut self, parent: Option<&eframe::Frame>) {
-        self.dialogs.show_pending(parent);
+        if self.dialogs.is_open() {
+            return;
+        }
+        if let Some(request) = self.waiting.pop_front() {
+            let dialog = request.intent.dialog(request.start.as_deref());
+            self.dialogs.ask(dialog, request);
+            self.dialogs.show_pending(parent);
+        }
+    }
+
+    /// Show the next queued dialog if the window of a session asks for it. It does
+    /// not wait for a frame of the main window, which the desktop does not draw
+    /// while it is minimized, and does not belong to it either. eframe does not say
+    /// which native window is that of the session, so the dialog has no parent.
+    ///
+    /// # Arguments
+    ///
+    /// * `app` - the App, which knows where the session is.
+    pub fn show_pending_of_windows(&mut self, app: &App) {
+        let next = self.waiting.front();
+        let is_of_window = next
+            .is_some_and(|next| matches!(app.place_of_origin(&next.asker), OriginPlace::Window(_)));
+        if is_of_window {
+            self.show_pending(None);
+        }
     }
 
     /// The answers that came in since the last call, in the order asked.
     ///
     /// # Returns
     ///
-    /// Each answer with the intent it was asked for.
-    pub fn take_answers(&mut self) -> Vec<(FileIntent, Answer)> {
+    /// Each answer with the request it is for.
+    pub fn take_answers(&mut self) -> Vec<(FileRequest, Answer)> {
         self.dialogs.take_answers()
     }
 
@@ -248,101 +318,133 @@ impl FileDialogs {
     }
 }
 
-/// Run what a dialog's answer asks for.
-///
-/// - [`Answer::Paths`]: [`FileIntent::Attach`] stages each image with
-///   `App::attach_image_path`; [`FileIntent::AttachFiles`] stages each file
-///   with `App::attach_file_path`; [`FileIntent::AttachFolder`] mentions the
-///   folder with `App::attach_folder_path`; [`FileIntent::AddRoot`] adds the
-///   folder to the permitted roots with `App::add_allowed_root` and refreshes
-///   the open Dirs dialog;
-///   [`FileIntent::OpenProject`] and [`FileIntent::NewProjectDir`] run the
-///   action at once when [`App::session_path_permitted`] says the launch
-///   directory or a configured root already permits the folder, and otherwise
-///   open the trust-folder confirmation, which adds the root and then runs the
-///   action ([`run_trusted`]) only once the user trusts the folder.
-/// - [`Answer::Cancelled`]: nothing changes.
-/// - [`Answer::Unavailable`]: no dialog could be shown; logged as a warning.
+/// The paths that were chosen in a dialog.
 ///
 /// # Arguments
 ///
-/// * `ctx` - the frame's context, for the trust-folder confirmation and the
-///   Dirs dialog refresh.
-/// * `app` - the application the answer acts on.
-/// * `intent` - what the dialog was asked for.
-/// * `answer` - how it ended.
-pub async fn apply_answer(ctx: &egui::Context, app: &mut App, intent: FileIntent, answer: Answer) {
-    let paths = match answer {
-        Answer::Paths(paths) => paths,
+/// * `app` - the App, whose log says that no dialog could be shown.
+/// * `answer` - how the dialog ended.
+///
+/// # Returns
+///
+/// `None` when nothing was chosen: a cancelled dialog changes nothing.
+pub fn chosen_paths(app: &mut App, answer: Answer) -> Option<Vec<PathBuf>> {
+    match answer {
+        Answer::Paths(paths) => (!paths.is_empty()).then_some(paths),
         // A file dialog never answers with a message-box button.
-        Answer::Cancelled | Answer::Message(_) => return,
+        Answer::Cancelled | Answer::Message(_) => None,
         Answer::Unavailable(why) => {
             app.push_log(
                 LogLevel::Warn,
                 format!("[files] the file dialog could not be shown: {why}"),
                 None,
             );
-            return;
+            None
         }
-    };
-    let Some(first) = paths.first() else {
-        return;
-    };
-    match intent {
-        FileIntent::Attach => {
-            for path in &paths {
+    }
+}
+
+/// Attach the chosen `paths` to the next message of the current session.
+///
+/// - [`FileIntent::Attach`] stages each image with `App::attach_image_path`.
+/// - [`FileIntent::AttachFiles`] stages each file with `App::attach_file_path`.
+/// - [`FileIntent::AttachFolder`] mentions the folder with
+///   `App::attach_folder_path`.
+///
+/// The other intents attach nothing.
+///
+/// # Arguments
+///
+/// * `app` - the App, with the session that asked as the current one.
+/// * `intent` - what the paths were chosen for.
+/// * `paths` - the chosen paths.
+pub fn attach(app: &mut App, intent: FileIntent, paths: &[PathBuf]) {
+    for path in paths {
+        match intent {
+            FileIntent::Attach => {
                 app.attach_image_path(path);
             }
-        }
-        FileIntent::AttachFiles => {
             // One entry point for both kinds: an image is staged as an image
             // part, anything else is mentioned as an `@` reference, so the model
             // is given the file either way.
-            for path in &paths {
+            FileIntent::AttachFiles => {
                 app.attach_file_path(path);
             }
-        }
-        FileIntent::AttachFolder => {
-            app.attach_folder_path(first);
-        }
-        FileIntent::AddRoot => {
-            // The same effect as `/dirs add roots <path> --global`: saved into
-            // the user-global config and available at once.
-            let root = first.display().to_string();
-            match app.add_allowed_root(&root) {
-                Ok(()) => {
-                    app.status = "dirs: add".to_string();
-                    crate::dialogs::dirs::refresh(ctx, app);
-                }
-                Err(message) => {
-                    app.push_log(
-                        LogLevel::Warn,
-                        format!("[dirs] could not add `{root}`: {message}"),
-                        None,
-                    );
-                    app.status = format!("dirs: {message}");
-                    crate::dialogs::dirs::set_error(ctx, message);
-                }
+            FileIntent::AttachFolder => {
+                app.attach_folder_path(path);
             }
+            FileIntent::OpenProject | FileIntent::NewProjectDir | FileIntent::AddRoot => {}
         }
-        FileIntent::OpenProject | FileIntent::NewProjectDir => {
-            // A folder the launch directory or a configured root already permits
-            // needs no trust: run it at once. Only a folder outside every
-            // permitted root is asked about, so trusting it adds a root that is
-            // not already covered.
-            if app.session_path_permitted(first) {
-                run_trusted(app, intent, first);
-            } else {
-                crate::dialogs::trust_folder::open(ctx, first, intent);
-            }
+    }
+}
+
+/// Attach the files that were dropped on the window being drawn to the next message
+/// of its session, as the prompt's `+` menu does: a folder by its name, any other
+/// file as [`FileIntent::AttachFiles`].
+///
+/// The whole window takes them, as the desktop does not say where they were dropped.
+/// Nothing is attached under a dialog, nor in the main window while the prompt of the
+/// selected session is in another one. A drop is no key, so it does not matter which
+/// pane has the keyboard.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, in the pass of that window.
+/// * `app` - the App, with the session of that window as the current one.
+pub fn attach_dropped_files(ctx: &egui::Context, app: &mut App) {
+    let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+    if dropped.is_empty()
+        || dialogs::locks_prompt(app)
+        || dialogs::is_in_front(ctx, app)
+        || dialogs::blocks_other_windows(ctx, app)
+        || dialogs::workflow_editor::is_in_front(app)
+        || crate::panels::prompt::is_in_own_window(ctx, app)
+    {
+        return;
+    }
+    for file in dropped {
+        let path = file.path();
+        let intent = if path.is_dir() {
+            FileIntent::AttachFolder
+        } else {
+            FileIntent::AttachFiles
+        };
+        attach(app, intent, &[path.to_path_buf()]);
+    }
+}
+
+/// Add the chosen folder to the permitted roots, as `/dirs add roots <path> --global`
+/// does: it is saved in the user-global config and available at once. The open Dirs
+/// dialog shows it, or why it was refused.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `app` - the App whose roots change.
+/// * `folder` - the chosen folder.
+pub fn add_root(ctx: &egui::Context, app: &mut App, folder: &Path) {
+    let root = folder.display().to_string();
+    match app.add_allowed_root(&root) {
+        Ok(()) => {
+            app.status = "dirs: add".to_string();
+            dialogs::dirs::refresh(ctx, app);
+        }
+        Err(message) => {
+            app.push_log(
+                LogLevel::Warn,
+                format!("[dirs] could not add `{root}`: {message}"),
+                None,
+            );
+            app.status = format!("dirs: {message}");
+            dialogs::dirs::set_error(ctx, message);
         }
     }
 }
 
 /// Run the File-tab action a trusted folder was chosen for.
 ///
-/// Called by the window once the trust-folder confirmation has saved the folder
-/// as a permitted root. The path is taken as a [`Path`], never as command text,
+/// Called for a folder that is permitted, or once the trust-folder confirmation has
+/// saved it as a permitted root. The path is taken as a [`Path`], never as command text,
 /// so a name with spaces, quotes or a leading `--` is the folder it names.
 ///
 /// # Arguments

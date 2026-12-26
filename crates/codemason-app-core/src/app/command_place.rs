@@ -560,7 +560,7 @@ impl App {
                 // Each of them opens something.
                 self.note_main_outcome(MainOutcome::Shown);
                 if !Box::pin(self.run_action(&id)).await {
-                    self.frontend_actions.push_back(id);
+                    self.ask_frontend(id);
                 }
             }
             MainAction::Panel(toggle) => Box::pin(self.run_panel_toggle(toggle)).await,

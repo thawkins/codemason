@@ -12,6 +12,7 @@ use super::Shell;
 use crate::dialogs;
 use crate::dock::PaneId;
 use crate::panel_windows::TearOff;
+use crate::platform::files::FileRequest;
 use crate::platform::menu::MenuAction;
 use crate::ribbon::RibbonAction;
 
@@ -49,9 +50,7 @@ impl Shell {
     pub(super) fn run_ribbon_action(&mut self, ctx: &egui::Context, action: RibbonAction) {
         let menu_action = match action {
             RibbonAction::Files(intent) => {
-                let start = &self.app.cwd_path;
-                let start = (!start.as_os_str().is_empty()).then_some(start.as_path());
-                self.files.ask(intent, start);
+                self.files.ask(FileRequest::new(&self.app, intent));
                 return;
             }
             RibbonAction::Menu(menu_action) => menu_action,

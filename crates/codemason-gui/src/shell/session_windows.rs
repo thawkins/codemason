@@ -90,9 +90,6 @@ impl Shell {
     ///
     /// The status line says so when the session is not open.
     ///
-    /// No code may open such a window for a person before files work
-    /// there (SPEC.md, section 6.1e).
-    ///
     /// # Arguments
     ///
     /// * `ctx` - the context of the main window.
@@ -121,9 +118,6 @@ impl Shell {
     /// has. One that is not stored yet is stored first, as a window needs its id.
     /// If that fails, no window opens, the status line says why, and the draft
     /// stays where it is.
-    ///
-    /// No code may open such a window for a person before files work
-    /// there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///
@@ -209,8 +203,10 @@ impl Shell {
         let waiting = is_blocked.then(|| self.waiting_text());
         let has_input = ctx.input(|i| {
             let mut events = i.events.iter();
-            events
-                .any(|it| is_typed(it) || matches!(it, Event::PointerButton { pressed: true, .. }))
+            !i.raw.dropped_files.is_empty()
+                || events.any(|it| {
+                    is_typed(it) || matches!(it, Event::PointerButton { pressed: true, .. })
+                })
         });
         if has_input && !is_blocked {
             // As a press outside the session list does in the main window. The list
@@ -222,12 +218,16 @@ impl Shell {
         let window = self.session_windows.get(id);
         let drawn = window.and_then(|window| window.drawn_front.clone());
         let had_dialog = dialogs::blocks_other_windows(&ctx, &self.app);
+        let selected = self.app.session.session_id.clone();
         let drawn = self.in_session(id, |shell| {
             shell.entered_session_ui(ui, title, palette, waiting.as_deref(), drawn)
         });
         if let Some(window) = self.session_windows.get_mut(id) {
             window.drawn_front = drawn.flatten();
         }
+        // A folder that was trusted here can have a new session, which is selected. What
+        // is typed in the main window until its next frame was for the one before.
+        self.drops_input |= self.app.session.session_id != selected;
         // What this pass has opened is in this window, as is seen here.
         drop(self.app.take_dialog_opener());
         if !had_dialog && dialogs::blocks_other_windows(&ctx, &self.app) {
@@ -353,6 +353,10 @@ impl Shell {
             // It is here, not in the main window.
             let prompt = prompt_id(ctx);
             ctx.memory_mut(|m| m.request_focus(prompt));
+            return;
+        }
+        if action == "prompt.editor" {
+            self.external_edit.start(ctx, &mut self.app);
             return;
         }
         let is_done = self.sources.as_ref().is_some_and(|sources| {

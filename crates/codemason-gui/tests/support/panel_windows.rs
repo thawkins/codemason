@@ -89,6 +89,15 @@ pub fn rig_with(layout: &Layout<PaneId>) -> Rig {
 
 /// A window over the project, the layout and the keys (`keys.json`) in `dir`.
 pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
+    rig_with_shell(dir, frame, |shell| shell)
+}
+
+/// [`rig_over`] with what `finish` does to the shell before its first frame.
+pub fn rig_with_shell(
+    dir: tempfile::TempDir,
+    frame: Frame,
+    finish: impl FnOnce(Shell) -> Shell,
+) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let config = support::scratch_global_config("{}");
     let workflows = dir.path().join(".codemason/workflows");
@@ -122,6 +131,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
         .with_keymap(keymap)
         .with_title_bar(frame)
         .with_sources(events, logs, runtime.handle().clone());
+    let shell = finish(shell);
     let mut harness = Harness::builder()
         .with_size(vec2(1400.0, 900.0))
         .allow_missing_glyphs()
@@ -285,6 +295,12 @@ impl Rig {
     pub fn close_window(&mut self, window: impl Into<WindowKey>) {
         self.windows.ask_to_close(viewport_id(window));
         self.steps(5);
+    }
+
+    /// Drops the files at `paths` on the main window, in one go.
+    pub fn drop_on_main(&mut self, paths: &[&Path]) {
+        let files = support::windows::dropped(paths);
+        self.harness.input_mut().dropped_files.extend(files);
     }
 
     pub fn click_in(&mut self, window: impl Into<WindowKey>, label: &str) {

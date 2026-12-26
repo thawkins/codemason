@@ -10,16 +10,42 @@
 //! Dependencies: `egui` (the immediate viewport renderer and a plugin that
 //! sees every pass's output) and `egui_kittest` (queries on a window's tree).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::accesskit::Role;
 use egui::mutex::Mutex;
-use egui::{Event, OrderedViewportIdMap, RawInput, ViewportCommand, ViewportId, ViewportInfo};
+use egui::{
+    DroppedFileHandle, Event, OrderedViewportIdMap, RawInput, ViewportCommand, ViewportId,
+    ViewportInfo,
+};
 use egui_kittest::Node;
 use egui_kittest::kittest::{Queryable, State as Tree};
 
 /// The size of a window whose builder gives none.
 const DEFAULT_SIZE: egui::Vec2 = egui::Vec2::new(800.0, 600.0);
+
+/// A file as the desktop drops it on a window.
+#[derive(Debug)]
+struct FakeFile(PathBuf);
+
+impl egui::DroppedFile for FakeFile {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|err| err.to_string())
+    }
+}
+
+/// The files at `paths`, for the input of a window.
+pub fn dropped(paths: &[&Path]) -> Vec<DroppedFileHandle> {
+    let files = paths.iter().map(|path| FakeFile(path.to_path_buf()));
+    files
+        .map(|file| Arc::new(file) as DroppedFileHandle)
+        .collect()
+}
 
 /// Draws every other viewport as a window of its own, with its own input.
 ///
@@ -66,6 +92,8 @@ struct Window {
     position: Option<egui::Pos2>,
     /// The events of its next input.
     events: Vec<Event>,
+    /// The files that its next input says were dropped on it.
+    dropped: Vec<DroppedFileHandle>,
     /// What was drawn last; `None` until it is drawn for the first time.
     drawn: Option<Drawn>,
     /// How often it was drawn.
@@ -91,6 +119,7 @@ impl Window {
             },
             position: None,
             events: Vec::new(),
+            dropped: Vec::new(),
             drawn: None,
             frames: 0,
         }
@@ -193,7 +222,9 @@ impl FakeWindows {
             let is_waiting = {
                 let windows = self.windows.lock();
                 let has_input = windows.open.get(&id).is_none_or(|window| {
-                    !window.events.is_empty() || !window.info.events.is_empty()
+                    !window.events.is_empty()
+                        || !window.info.events.is_empty()
+                        || !window.dropped.is_empty()
                 });
                 let is_open = windows.deferred.contains_key(&id);
                 let is_due = self.take_due(id);
@@ -262,6 +293,12 @@ impl FakeWindows {
     #[track_caller]
     pub fn push(&self, id: ViewportId, event: Event) {
         self.with(id, |window| window.events.push(event));
+    }
+
+    /// Drop the files at `paths` on window `id`, in one go.
+    #[track_caller]
+    pub fn drop_files(&self, id: ViewportId, paths: &[&Path]) {
+        self.with(id, |window| window.dropped.extend(dropped(paths)));
     }
 
     /// Press and release the primary button in the middle of the one node with
@@ -468,6 +505,7 @@ fn next_input(
     window.position = builder.position;
     window.info.native_pixels_per_point = main.native_pixels_per_point;
     let events = std::mem::take(&mut window.events);
+    let dropped_files = std::mem::take(&mut window.dropped);
     let focused = window.info.focused.unwrap_or_default();
 
     let mut viewports: egui::ViewportIdMap<ViewportInfo> = windows
@@ -490,6 +528,7 @@ fn next_input(
         time: Some(time),
         predicted_dt,
         events,
+        dropped_files,
         focused,
         ..RawInput::default()
     }

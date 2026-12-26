@@ -316,6 +316,8 @@ mod test_runtime_context;
 mod test_sandboxes_dialog;
 #[path = "test_session_windows_dialogs.rs"]
 mod test_session_windows_dialogs;
+#[path = "test_session_windows_files.rs"]
+mod test_session_windows_files;
 #[path = "test_session_windows_gui.rs"]
 mod test_session_windows_gui;
 #[path = "test_session_windows_keys.rs"]

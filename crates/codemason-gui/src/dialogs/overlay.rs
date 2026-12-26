@@ -86,6 +86,8 @@ impl Overlay {
             Self::Template => Some(template::close),
             Self::WrapIt => Some(wrap_it::close),
             Self::ReviewIt => Some(review_it::close),
+            // The project is opened for the session that has chosen the folder.
+            Self::TrustFolder => Some(trust_folder::close),
             Self::About
             | Self::CodeIndex
             | Self::CleanupProgress
@@ -97,7 +99,6 @@ impl Overlay {
             | Self::Websearch
             | Self::WebsearchTest
             | Self::Dirs
-            | Self::TrustFolder
             | Self::WorkflowCancel => None,
         }
     }
