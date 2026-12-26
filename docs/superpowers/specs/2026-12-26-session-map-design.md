@@ -113,6 +113,11 @@ alone), or `Spec stopped: <name>` with `stopped at T-007` and the reason. It has
 goes when a new run starts in that session; opening the session does not remove it. It is
 stored in the same way as that of a loop.
 
+Beside it is the button `Check coverage`. It shows the report of `/spec coverage` (which
+requirement is covered by which finished task) in a dialog over the map. The card stays, no
+agent runs, and nothing is written to the session. When the spec cannot be read, the dialog
+says why.
+
 Done means what it means in the transcript's own progress card: the task's turn ended
 without the agent reporting it as blocked. The map does not check the code.
 
