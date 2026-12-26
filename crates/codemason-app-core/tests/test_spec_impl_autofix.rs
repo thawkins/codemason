@@ -1202,3 +1202,93 @@ async fn a_forked_skill_that_cannot_start_marks_its_session() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A client of the server that `/webapi enable` starts can send a message to an
+/// open session. The app has no flag of such a turn. It ends once too: one queued
+/// prompt goes out after it, and Stop reaches that one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_of_a_web_client_ends_once_for_the_queue() {
+    let mut wrong = Vec::new();
+    for fault in [Fault::Client, Fault::Remote, Fault::Length, Fault::None] {
+        for waiting in [&[][..], &["later"][..]] {
+            let mut run = Box::pin(idle(fault)).await;
+            let processor = run.app.session_processor.clone();
+            let mut agent = run.app.session.agent_info.clone();
+            agent.model = codemason_agent::agent::ModelRef::split_slash("ollama/scripted");
+            tokio::spawn(async move {
+                let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let turn = processor.process_message("s", "from a client", &agent, flag);
+                turn.await.is_ok()
+            });
+            until(&mut run, |e| matches!(e, Event::MessageStart { .. })).await;
+            queue_prompt(&mut run, "go on");
+            for text in waiting {
+                queue_prompt(&mut run, text);
+            }
+            Box::pin(then_hang(&mut run)).await;
+            let found = Box::pin(runs_alone(&mut run, "go on", waiting)).await;
+            let case = format!("{fault:?}, waiting: {waiting:?}");
+            wrong.extend(found.iter().map(|w| format!("{case}: {w}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// What is remembered of a turn without a flag ends with the start of the next
+/// one: the failed end of that one is its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_failed_end_after_a_start_is_of_the_turn_that_started() {
+    let mut run = idle(Fault::AcpHangs).await;
+    drop(turn_with_two_prompts(&mut run));
+    run.app.session.cancel_flag = None;
+    report(&mut run, "no client").await;
+    assert_eq!(queued(&run), ["later"]);
+    let (session_id, message_id) = ("s".to_string(), "old".to_string());
+    let start = Event::MessageStart {
+        session_id: session_id.clone(),
+        message_id: message_id.clone(),
+    };
+    run.app.handle_event(start).await;
+    let failed = Event::TurnFailed {
+        session_id,
+        message_id,
+    };
+    run.app.handle_event(failed).await;
+    end_well(&mut run).await;
+    assert_eq!(run.view().last_prompt, "later");
+    assert_eq!(queued(&run), [] as [&str; 0]);
+}
+
+/// The first turn of `/spec add` fails while its task still holds its flag, so
+/// its `MessageEnd` ends it. The user is told what is left, but not after a stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spec_add_that_a_failed_end_ends_says_what_is_left() {
+    let mut wrong = Vec::new();
+    for fault in [Fault::Client, Fault::Remote] {
+        for (held, stopped) in [(true, false), (true, true), (false, true)] {
+            let mut run = Box::pin(idle(fault)).await;
+            let add = "/spec add sample another feature";
+            run.app.execute_slash_command(add).await;
+            let flag = run.view().cancel_flag.clone().expect("a turn runs");
+            let mut events = Vec::new();
+            let wait = std::time::Duration::from_millis(700);
+            while let Ok(event) = tokio::time::timeout(wait, run.bus.recv()).await {
+                events.push(event.expect("an event"));
+            }
+            flag.store(stopped, Ordering::Relaxed);
+            let flag = held.then_some(flag);
+            for event in events {
+                run.app.handle_event(event).await;
+            }
+            drop(flag);
+            Box::pin(settle(&mut run)).await;
+            let said = transcript(&run).matches("`/spec update sample`").count();
+            if said != usize::from(!stopped) {
+                wrong.push(format!(
+                    "{fault:?}, held: {held}, stopped: {stopped}: said {said} times"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

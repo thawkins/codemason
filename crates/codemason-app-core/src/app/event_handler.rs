@@ -1680,6 +1680,15 @@ impl App {
         ));
     }
 
+    /// Say that the second turn of `/spec add` does not follow the first one,
+    /// because that reported an error.
+    fn report_spec_add_without_update(&mut self, spec_id: &str) {
+        self.on_report_block(&format!(
+            "From: /spec add\n\n[warn] The turn reported an error, so the plan was not \
+             written anew. `/spec update {spec_id}` does that."
+        ));
+    }
+
     /// Handle [`Event::MessageEnd`] for the focused session.
     async fn on_message_end(&mut self, session_id: &str, message_id: &str, reason: &FinishReason) {
         // The "init" message_id is used exclusively by the AGENTS.md
@@ -1702,7 +1711,10 @@ impl App {
         let failed = self.session.failed_message.take().as_deref() == Some(message_id);
         // The error of this turn has let the queue go on already. What is in
         // flight is the next turn, so nothing here may end it or start another.
-        let next_in_flight = self.session.end_is_of_an_old_turn();
+        let next_in_flight = self.session.end_is_of_an_old_turn()
+            || (failed
+                && self.session.turn_error == TurnError::EndedWithoutFlag
+                && self.session.turn_in_flight());
         self.session.turn_error = TurnError::None;
         let mut stopped = *reason == FinishReason::Cancelled;
         if !next_in_flight {
@@ -1749,9 +1761,12 @@ impl App {
         if !self.session.turn_in_flight()
             && let Some(update) = self.session.pending_spec_add_update.take()
             && !stopped
-            && !failed
         {
-            self.start_spec_add_update(session_id, update).await;
+            if failed {
+                self.report_spec_add_without_update(&update.spec_id);
+            } else {
+                self.start_spec_add_update(session_id, update).await;
+            }
         }
 
         // FR-012: /spec reverse --create <name> chaining - after the LLM
@@ -2418,15 +2433,18 @@ impl App {
     /// End the turn that an `AgentError` came in, and let the queue go on.
     pub(super) async fn end_turn_after_error(&mut self) {
         // Not for a turn that was sent and has yet to start: it can still start.
-        if self.session.cancel_flag.is_some() && self.session.turn_task_is_over() {
+        if self.session.cancel_flag.is_none() && self.session.is_processing {
+            self.session.turn_error = TurnError::EndedWithoutFlag;
+        } else if let Some(flag) = self.session.cancel_flag.as_ref()
+            && self.session.turn_task_is_over()
+        {
+            let stopped = flag.load(Ordering::Relaxed);
             self.session.turn_error = TurnError::Ended;
             // Left pending, a chain would be taken for that of the next turn.
-            if let Some(update) = self.session.pending_spec_add_update.take() {
-                self.on_report_block(&format!(
-                    "From: /spec add\n\n[warn] The turn reported an error, so the plan was not \
-                     written anew. `/spec update {}` does that.",
-                    update.spec_id
-                ));
+            if let Some(update) = self.session.pending_spec_add_update.take()
+                && !stopped
+            {
+                self.report_spec_add_without_update(&update.spec_id);
             }
             if let Some(spec_name) = self.session.pending_reverse_create.take() {
                 self.session.pending_reverse_create_folder = None;

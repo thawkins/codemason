@@ -55,6 +55,10 @@ pub enum TurnError {
     /// comes before the next `MessageStart` is of that turn and not of one that
     /// was sent since.
     Ended,
+    /// The error has ended a turn that this session holds no flag of: a client of
+    /// the web API started it. Its events may still be on their way, so before
+    /// the next `MessageStart` a `MessageEnd` that says it failed is of that turn.
+    EndedWithoutFlag,
 }
 
 /// The second turn of `/spec add`: it writes the plan of the spec anew, once the

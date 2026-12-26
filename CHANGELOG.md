@@ -343,6 +343,8 @@
 - `/spec add` starts its second turn, which writes the plan anew, as soon as the first one has
   ended. Queued messages wait for it and Stop reaches it. If an error ended the first turn,
   the session names the `/spec update` that is left to do.
+- A message that a client of the web API sent to an open session and that failed no longer
+  lets two queued messages run at the same time, and Stop reaches the one that was sent.
 - `Next` in the queue menu no longer stops a running `/spec impl` turn when only Auto-fix
   wake-ups are queued. The turn goes on and the status bar says why.
 - Stopping a turn of an external ACP agent ends it as cancelled, like any other turn, and
