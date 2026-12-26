@@ -412,7 +412,6 @@ impl App {
             line.to_owned(),
             &format!("From: /spec govcreate\n\n{rendered}"),
         );
-        self.status = format!("spec govcreate: {status}");
         // T-014: drop the cancel handle so a stale run cannot be cancelled
         // after its terminal report has already landed. Recover a poisoned
         // lock the same way as the drain above.
@@ -425,7 +424,10 @@ impl App {
         }
         self.govcreate_progress_text = None;
         self.govcreate_progress_slug = None;
-        self.arm_status_expiry();
+        self.show_job_status(origin.as_deref(), "spec govcreate", |app| {
+            app.status = format!("spec govcreate: {status}");
+            app.arm_status_expiry();
+        });
     }
 
     /// Cancel the active `/spec govcreate` run (T-014, FR-019).
@@ -5838,7 +5840,8 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             // only the list of the `/` menu is kept.
             self.cached_skill_registry = None;
             report.push_str(
-                "[ok] Skills will be reloaded from disk on next use (no cache to clear)\n",
+                "[ok] Skills reloaded - the `/` menu lists them anew, and each use reads the \
+                 skill from disk\n",
             );
             self.push_log_no_agent(
                 LogLevel::Info,
@@ -7383,6 +7386,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 Ok(()) => {
                     // The sidebar (and the window title) show the new name.
                     self.sidebar.dirty = true;
+                    self.refresh_window_titles();
                     self.push_log_no_agent(LogLevel::Info, "Session name cleared".to_string());
                 }
                 Err(e) => {
@@ -7400,6 +7404,7 @@ Changes are persisted immediately to `.codemason/codemason.json` and take effect
                 Ok(()) => {
                     // The sidebar (and the window title) show the new name.
                     self.sidebar.dirty = true;
+                    self.refresh_window_titles();
                     self.push_log_no_agent(
                         LogLevel::Info,
                         format!("Session name set to '{}'", name),

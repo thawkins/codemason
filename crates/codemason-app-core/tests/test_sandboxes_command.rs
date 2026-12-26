@@ -377,6 +377,32 @@ async fn rows_show_local_titles() {
     assert_eq!(panel(&app).visible_rows().count(), 4);
 }
 
+/// The window that ran the command waits for it, not the main one.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_answer_ends_the_status_of_its_window() {
+    let storage = storage();
+    let host = all(&storage);
+    let Setup { mut app, _env, .. } = setup(storage, &host);
+    app.open_session_window(OPEN).expect("window");
+    app.status = "main".to_string();
+    let entered = app.enter_session(OPEN).expect("enter");
+    app.execute_slash_command("/sandboxes list").await;
+    let working = app.status.clone();
+    let before = app.session.messages.len();
+    app.leave_session(entered);
+    until(&mut app, "the answer", |app| {
+        app.session.messages.len() > before
+    })
+    .await;
+    assert_eq!(app.status, "main");
+    let entered = app.enter_session(OPEN).expect("enter");
+    assert_ne!(app.status, working);
+    assert!(app.status.starts_with("sandboxes: "), "{}", app.status);
+    assert!(app.status_set_at.is_some(), "it expires");
+    app.leave_session(entered);
+}
+
 /// Titles and reasons come from people and clusters.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]

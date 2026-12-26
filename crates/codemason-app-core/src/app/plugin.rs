@@ -432,19 +432,23 @@ impl crate::app::App {
     ///
     /// The menus change together, because they are kept for the session windows
     /// under the directory they belong to.
-    ///
-    /// # Returns
-    ///
-    /// The diagnostics of the custom agents, when they were read again.
-    pub(crate) fn follow_plugin_directory(&mut self) -> Vec<String> {
+    pub(crate) fn follow_plugin_directory(&mut self) {
         self.session_processor.open_plugin_host(&self.cwd_path);
         if self.follow_window_menus() {
-            return Vec::new();
+            return;
         }
         self.cached_skill_registry = None;
         self.resolve_plugin_commands();
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
-        self.reload_custom_agents()
+        let diagnostics = self.reload_custom_agents();
+        self.log_agent_diagnostics(&diagnostics);
+    }
+
+    /// Logs why custom agents were skipped or renamed.
+    pub(crate) fn log_agent_diagnostics(&mut self, diagnostics: &[String]) {
+        for diagnostic in diagnostics {
+            self.push_log_no_agent(crate::app::LogLevel::Warn, format!("[agents] {diagnostic}"));
+        }
     }
 
     /// Re-reads the focused project's plugin commands from the installed plugins

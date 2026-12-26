@@ -22,7 +22,7 @@ use std::sync::Arc;
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::agent::custom::CustomAgentDef;
 
-use super::state::{App, LogLevel};
+use super::state::App;
 
 /// A parked project's code index and its file watcher.
 #[derive(Default)]
@@ -181,15 +181,12 @@ impl App {
             .take()
             .unwrap_or_else(|| root_of(old_directory));
         let new_root = root_of(&self.cwd_path);
-        let diagnostics = self.follow_plugin_directory();
+        self.follow_plugin_directory();
         if old_root == new_root {
             return;
         }
         self.exchange_code_index(old_root, &new_root);
         self.spec_manager = Some(self.specs_of_cwd());
-        for diagnostic in diagnostics {
-            self.push_log_no_agent(LogLevel::Warn, format!("[agents] {diagnostic}"));
-        }
     }
 
     /// Parks the loaded code index as that of `old_root` and loads the one of

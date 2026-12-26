@@ -10,7 +10,8 @@ use codemason_agent::event::{Event, FinishReason};
 use codemason_agent::plugin::PluginCommand;
 use codemason_app_core::app::{
     self, App, ConfiguredProvider, HOUSEKEEPING_INTERVAL, MessageOrigin, PERMISSION_ANSWER_DELAY,
-    ProviderSource, QUESTION_COUNTDOWN_TICK, QueuedInput, SessionView,
+    ProviderSource, QUESTION_COUNTDOWN_TICK, QueuedInput, SessionView, StoreProbeReport,
+    WebsearchReport,
 };
 use codemason_storage::SessionKind;
 
@@ -707,12 +708,8 @@ async fn a_queued_switch_moves_no_draft() {
     }
 }
 
-#[tokio::test]
-async fn a_focused_window_is_read() {
-    let root = crate::scratch_tempdir("windows-read-");
-    let dir = project(root.path(), "one");
-    let log = root.path().join("hook.log");
-    let (mut app, ids) = app_in(&[&dir, &dir]);
+/// Lets the notification hook write `<kind>|<session>` lines to `log`.
+fn log_notifications(app: &App, log: &Path) {
     let mut config = codemason_config::Config::default();
     config.hooks = vec![serde_json::json!({
         "trigger": "on_notification",
@@ -728,6 +725,33 @@ async fn a_focused_window_is_read() {
             env_overrides_present: false,
             load_error: None,
         });
+}
+
+/// The lines of [`log_notifications`] once one names `kind`. The hooks run in
+/// the background.
+async fn notifications(log: &Path, kind: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut lines = String::new();
+    while Instant::now() < deadline && !lines.contains(kind) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        lines = std::fs::read_to_string(log).unwrap_or_default();
+    }
+    lines
+}
+
+/// Whether the session list marks `id` unread after a restart.
+fn stored_unread(app: &App, id: &str) -> bool {
+    let unread = app.storage.unread_session_ids().expect("unread sessions");
+    unread.contains(id)
+}
+
+#[tokio::test]
+async fn a_focused_window_is_read() {
+    let root = crate::scratch_tempdir("windows-read-");
+    let dir = project(root.path(), "one");
+    let log = root.path().join("hook.log");
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    log_notifications(&app, &log);
     for id in &ids {
         app.open_session_window(id).expect("window");
     }
@@ -747,18 +771,13 @@ async fn a_focused_window_is_read() {
     app.note_focused_window(None);
     finish(&mut app, &ids[1]).await;
     assert!(view(&app, &ids[1]).unread, "nobody looked at it");
+    assert!(stored_unread(&app, &ids[1]));
     app.note_focused_window(Some(&ids[1]));
     assert!(!view(&app, &ids[1]).unread, "it is read now");
-    let row = app.storage.get_session(&ids[1]).expect("read");
-    assert!(row.is_some());
+    assert!(!stored_unread(&app, &ids[1]), "also in the storage");
 
-    // The hooks run in the background; only the unfocused turn has any.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut lines = String::new();
-    while Instant::now() < deadline && !lines.contains("finished") {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        lines = std::fs::read_to_string(&log).unwrap_or_default();
-    }
+    // Only the turn that ended out of focus has a notification.
+    let lines = notifications(&log, "finished").await;
     assert_eq!(lines.lines().count(), 1, "{lines}");
     assert!(lines.contains(&ids[1]));
 }
@@ -864,7 +883,7 @@ async fn a_result_for_a_session_on_screen_is_read() {
     assert_eq!(app.session.session_id.as_ref(), Some(&ids[0]));
 
     for (id, unread) in ids.iter().zip([false, false, true]) {
-        *app.websearch_test_result.lock().expect("slot") = vec![app::WebsearchReport {
+        *app.websearch_test_result.lock().expect("slot") = vec![WebsearchReport {
             origin_session: Some(id.clone()),
             status: "done",
             report: "late".to_string(),
@@ -915,4 +934,469 @@ async fn entering_reads_nothing() {
         assert_project(&app, &dirs[0], "one", &dirs[0]);
     }
     shut_down(app);
+}
+
+/// A timer of a window whose session is gone would wake the GUI at once, for
+/// good, because no poll clears it any more.
+#[tokio::test]
+async fn a_closed_session_leaves_no_timer() {
+    let root = crate::scratch_tempdir("windows-gone-");
+    let dir = project(root.path(), "one");
+    let arm = |app: &mut App, id: &str| {
+        app.open_session_window(id).expect("window");
+        let entered = app.enter_session(id).expect("enter");
+        app.status = "done".to_string();
+        app.arm_status_expiry();
+        app.leave_session(entered);
+        assert!(app.next_timer_due().is_some());
+    };
+    let delete = |app: &mut App, id: &str| {
+        app.request_delete_session(id).expect("confirmation");
+        app.row_action_confirm_accept();
+        assert!(!open(app).contains(&id.to_string()), "{}", app.status);
+        app.status = "main".to_string();
+        app.status_set_at = None;
+    };
+
+    // The selected session is closed in the main window.
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    arm(&mut app, &ids[0]);
+    app.close_focused_session().expect("close");
+    assert_eq!(app.next_timer_due(), None, "closed");
+
+    // It is closed in its own window.
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    arm(&mut app, &ids[1]);
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    app.close_focused_session().expect("close");
+    app.leave_session(entered);
+    assert_eq!(app.next_timer_due(), None, "closed in its window");
+
+    // It is deleted from the session list.
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    arm(&mut app, &ids[1]);
+    delete(&mut app, &ids[1]);
+    assert_eq!(app.next_timer_due(), None, "deleted");
+
+    // It is deleted while it is entered, and while another one is.
+    for at in [1, 2] {
+        let (mut app, ids) = app_in(&[&dir, &dir, &dir]);
+        arm(&mut app, &ids[1]);
+        app.open_session_window(&ids[2]).expect("window");
+        let entered = app.enter_session(&ids[at]).expect("enter");
+        delete(&mut app, &ids[1]);
+        app.leave_session(entered);
+        assert_eq!(app.next_timer_due(), None, "deleted inside {at}");
+        assert_eq!(app.session.session_id.as_ref(), Some(&ids[0]));
+        assert_eq!(open(&app), sorted(&[ids[0].clone(), ids[2].clone()]));
+        assert_eq!(app.session_windows(), [ids[2].clone()]);
+    }
+
+    // Its view goes in any other way while another session is entered.
+    let (mut app, ids) = app_in(&[&dir, &dir, &dir]);
+    arm(&mut app, &ids[1]);
+    app.open_session_window(&ids[2]).expect("window");
+    let entered = app.enter_session(&ids[2]).expect("enter");
+    let at = app.background.position(&ids[1]).expect("parked");
+    app.background.remove(at);
+    app.leave_session(entered);
+    assert_eq!(app.next_timer_due(), None, "gone");
+}
+
+/// The end of a job, delivered as its worker does, and the status it shows.
+type EndOfJob = (&'static str, fn(&mut App, &str), &'static str);
+
+const ENDS_OF_JOBS: [EndOfJob; 11] = [
+    (
+        "[wait] codeindex: reindexing...",
+        |app, id| {
+            app.code_index_origin_session = Some(id.to_string());
+            *app.code_index_bg_result.lock().expect("slot") =
+                Some(Ok(("text".to_string(), "codeindex: done".to_string())));
+            app.poll_codeindex_bg_result();
+        },
+        "codeindex: done",
+    ),
+    (
+        "[wait] codeindex: building graph...",
+        |app, id| {
+            app.code_index_origin_session = Some(id.to_string());
+            *app.code_index_bg_result.lock().expect("slot") = Some(Err("broken".to_string()));
+            app.poll_codeindex_bg_result();
+        },
+        "[warn] codeindex: background task failed",
+    ),
+    (
+        "[wait] new: scaffolding demo...",
+        |app, id| {
+            app.newproj_origin_session = Some(id.to_string());
+            *app.newproj_result.lock().expect("slot") = Some(Ok(Default::default()));
+            app.poll_newproj_result();
+        },
+        "new: scaffolded",
+    ),
+    (
+        "[wait] new: scaffolding demo...",
+        |app, id| {
+            app.newproj_origin_session = Some(id.to_string());
+            *app.newproj_result.lock().expect("slot") = Some(Err("broken".to_string()));
+            app.poll_newproj_result();
+        },
+        "new: emission failed",
+    ),
+    (
+        "[wait] bench: running...",
+        |app, id| {
+            app.active_bench_task_id = Some("bench-1".to_string());
+            app.bench_origin_session = Some(id.to_string());
+            *app.bench_result.lock().expect("slot") = Some(Ok(codemason_bench::BenchRunOutcome {
+                message: "text".to_string(),
+                workbook_paths: Vec::new(),
+                summaries: Vec::new(),
+            }));
+            app.poll_pending_bench();
+        },
+        "bench: done",
+    ),
+    (
+        "[wait] bench: running...",
+        |app, id| {
+            app.active_bench_task_id = Some("bench-1".to_string());
+            app.bench_origin_session = Some(id.to_string());
+            *app.bench_result.lock().expect("slot") = Some(Err("broken".to_string()));
+            app.poll_pending_bench();
+        },
+        "[warn] bench failed: broken",
+    ),
+    (
+        "[wait] bench: cancellation requested",
+        |app, id| {
+            app.active_bench_task_id = Some("bench-1".to_string());
+            app.active_bench_started_at = Some(chrono::Utc::now() - chrono::Duration::hours(2));
+            app.bench_origin_session = Some(id.to_string());
+            app.poll_pending_bench();
+        },
+        "bench: timed out",
+    ),
+    (
+        "websearch: testing engines...",
+        |app, id| {
+            let report = WebsearchReport {
+                origin_session: Some(id.to_string()),
+                status: "websearch: engine test complete",
+                report: "text".to_string(),
+            };
+            app.websearch_test_result.lock().expect("slot").push(report);
+            app.poll_websearch_test_result();
+        },
+        "websearch: engine test complete",
+    ),
+    (
+        "ready",
+        |app, id| {
+            let report = StoreProbeReport {
+                origin_session: Some(id.to_string()),
+                report: "text".to_string(),
+            };
+            app.plugin_store_probe_result
+                .lock()
+                .expect("slot")
+                .push(report);
+            app.poll_plugin_store_probe_result();
+        },
+        "plugins: store check complete",
+    ),
+    (
+        "ready",
+        |app, id| {
+            use codemason_tools_extended::archdoc::{GovCreateOutcome, GovCreateRunReport};
+            app.govcreate_origin_session = Some(id.to_string());
+            *app.govcreate_result.lock().expect("slot") = Some(GovCreateRunReport {
+                completed: Vec::new(),
+                outcome: GovCreateOutcome::StageFailed {
+                    stage: "extract",
+                    cause: "broken".to_string(),
+                },
+            });
+            app.poll_govcreate_result();
+        },
+        "spec govcreate: failed",
+    ),
+    (
+        "[wait] spawn: launching explore ...",
+        |app, id| {
+            // The hook records the current session as the one that asked.
+            app::with_open_session_for_tests(app, id, |app| {
+                app::seed_spawn_outcome_for_tests(app, Err("broken".to_string()));
+            })
+            .expect("open");
+            app::poll_spawn_result_for_tests(app);
+        },
+        "[warn] spawn failed: broken",
+    ),
+];
+
+#[tokio::test]
+async fn the_end_of_a_job_is_shown_in_the_window_that_started_it() {
+    let root = crate::scratch_tempdir("windows-jobs-");
+    let dir = project(root.path(), "one");
+    for (running, deliver, ended) in ENDS_OF_JOBS {
+        // The job was started in the window, of a parked or the selected one.
+        for at in [0, 1] {
+            let (mut app, ids) = app_in(&[&dir, &dir]);
+            app.open_session_window(&ids[at]).expect("window");
+            let entered = app.enter_session(&ids[at]).expect("enter");
+            app.status = running.to_string();
+            app.leave_session(entered);
+            app.status = "main".to_string();
+            deliver(&mut app, &ids[at]);
+            assert_eq!(app.status, "main", "{ended}");
+            assert!(app.status_set_at.is_none(), "{ended}: no timer here");
+            let entered = app.enter_session(&ids[at]).expect("enter");
+            assert_eq!(app.status, ended);
+            let expires = !ended.starts_with("[warn]");
+            assert_eq!(app.status_set_at.is_some(), expires, "{ended}");
+            app.leave_session(entered);
+        }
+
+        // Without a window it is the main window's, whoever is selected.
+        for at in [0, 1] {
+            let (mut app, ids) = app_in(&[&dir, &dir]);
+            app.status = running.to_string();
+            deliver(&mut app, &ids[at]);
+            assert_eq!(app.status, ended);
+        }
+
+        // The window was opened after the job had been started in the main
+        // window, which must not wait for good.
+        if running.starts_with("[wait]") {
+            let (mut app, ids) = app_in(&[&dir, &dir]);
+            app.open_session_window(&ids[1]).expect("window");
+            app.status = running.to_string();
+            deliver(&mut app, &ids[1]);
+            assert_eq!(app.status, "ready", "{ended}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_a_login_is_shown_in_the_window_that_started_it() {
+    let root = crate::scratch_tempdir("windows-login-");
+    let dir = project(root.path(), "one");
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    app.open_session_window(&ids[1]).expect("window");
+    app.status = "main".to_string();
+    app.github_login = Some(app::GithubLogin {
+        origin_session: Some(ids[1].clone()),
+        user_code: "ABCD-1234".to_string(),
+        verification_uri: "https://example.invalid/device".to_string(),
+        expires_at: Instant::now() + Duration::from_mins(15),
+    });
+    app.handle_event(Event::GithubDeviceFlowComplete {
+        success: false,
+        error: Some("denied".to_string()),
+    })
+    .await;
+    assert_eq!(app.status, "main");
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    assert_eq!(app.status, "GitHub login failed");
+    app.leave_session(entered);
+}
+
+/// The rows of the open `@` menu.
+fn listed(app: &App) -> Vec<String> {
+    let menu = app.file_menu.as_ref().expect("the file menu is open");
+    menu.matches.iter().map(|e| e.display.clone()).collect()
+}
+
+/// Typing in the open `@` browser filters what was read when the folder was
+/// entered.
+async fn browse(app: &mut App, dir: &Path) {
+    std::fs::create_dir(dir.join("sub")).expect("sub");
+    std::fs::write(dir.join("sub/old.txt"), "x").expect("file");
+    app.session.input.clear();
+    app.session.input_cursor = 0;
+    type_text(app, "@").await;
+    assert_eq!(listed(app), ["file-one.txt", "sub/"]);
+
+    // The project's folder: also after a search in the whole project.
+    std::fs::write(dir.join("new.txt"), "x").expect("file");
+    type_text(app, "f").await;
+    press(app, KeyCode::Backspace).await;
+    assert_eq!(listed(app), ["file-one.txt", "sub/"], "read at opening");
+
+    // A folder in it.
+    app.file_menu.as_mut().expect("open").selected = 1;
+    press(app, KeyCode::Enter).await;
+    let of_sub = |app: &App| listed(app).split_off(2);
+    assert_eq!(of_sub(app), ["sub/old.txt"]);
+    std::fs::write(dir.join("sub/new.txt"), "x").expect("file");
+    std::fs::remove_file(dir.join("sub/old.txt")).expect("remove");
+    type_text(app, "t").await;
+    assert_eq!(of_sub(app), ["sub/old.txt"], "read when it was entered");
+    type_text(app, "zz").await;
+    assert!(of_sub(app).is_empty(), "the listing is filtered");
+    for _ in 0..3 {
+        press(app, KeyCode::Backspace).await;
+    }
+    assert_eq!(of_sub(app), ["sub/old.txt"]);
+
+    // Back in the project's folder, which is entered again.
+    app.file_menu.as_mut().expect("open").selected = 1;
+    press(app, KeyCode::Enter).await;
+    assert_eq!(listed(app), ["file-one.txt", "new.txt", "sub/"]);
+
+    // Closed and opened again.
+    std::fs::remove_file(dir.join("new.txt")).expect("remove");
+    press(app, KeyCode::Esc).await;
+    press(app, KeyCode::Backspace).await;
+    type_text(app, "@").await;
+    assert_eq!(listed(app), ["file-one.txt", "sub/"]);
+    app.file_menu.as_mut().expect("open").selected = 1;
+    press(app, KeyCode::Enter).await;
+    assert_eq!(of_sub(app), ["sub/new.txt"]);
+}
+
+#[tokio::test]
+async fn the_file_menu_reads_a_folder_once() {
+    for in_window in [false, true] {
+        let root = crate::scratch_tempdir("windows-browse-");
+        let dir = project(root.path(), "one");
+        let (mut app, ids) = app_in(&[&dir, &dir]);
+        if in_window {
+            app.open_session_window(&ids[1]).expect("window");
+            let entered = app.enter_session(&ids[1]).expect("enter");
+            browse(&mut app, &dir).await;
+            app.leave_session(entered);
+        } else {
+            browse(&mut app, &dir).await;
+        }
+    }
+}
+
+/// The turn of a window ends and its queue selects another session: nobody
+/// looked at the window, so it is unread and the person is told.
+#[tokio::test]
+async fn a_queued_switch_does_not_hide_the_end_of_the_turn() {
+    let root = crate::scratch_tempdir("windows-switch-end-");
+    let dir = project(root.path(), "one");
+    let log = root.path().join("hook.log");
+    let (mut app, ids) = app_in(&[&dir, &dir, &dir]);
+    log_notifications(&app, &log);
+    app.open_session_window(&ids[1]).expect("window");
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    app.session.is_processing = true;
+    let command = format!("/session switch {}", ids[2]);
+    app.session.input_queue.push_back(queued(&command));
+    app.leave_session(entered);
+
+    app.handle_event(turn_ends(&ids[1])).await;
+
+    assert_eq!(app.session.session_id.as_ref(), Some(&ids[2]));
+    assert!(view(&app, &ids[1]).unread);
+    assert!(stored_unread(&app, &ids[1]));
+    assert!(!app.session.unread);
+    let lines = notifications(&log, "finished").await;
+    assert_eq!(lines.trim(), format!("finished|{}", ids[1]));
+}
+
+/// Broken agent files are named in the log once for each time they are read,
+/// also when only the folder changes and not the project.
+#[tokio::test]
+async fn broken_agents_are_logged_when_they_are_read() {
+    let root = crate::scratch_tempdir("windows-agents-");
+    let one = project(root.path(), "one");
+    let two = project(root.path(), "two");
+    let sub = one.join("sub");
+    for (dir, name) in [(&sub, "of-sub"), (&two, "of-two")] {
+        let agents = dir.join(".codemason/agents");
+        std::fs::create_dir_all(&agents).expect("agents");
+        std::fs::write(agents.join(format!("{name}.md")), "no frontmatter").expect("agent");
+    }
+    let logged = |app: &App, name: &str| {
+        let lines = app.log_entries.iter();
+        lines.filter(|line| line.message.contains(name)).count()
+    };
+
+    // The same project, another folder.
+    let (mut app, ids) = app_in(&[&one, &one]);
+    app.storage
+        .create_session("in-sub", &sub.to_string_lossy())
+        .expect("store");
+    app.switch_to_session("in-sub").expect("open it");
+    assert_eq!(logged(&app, "of-sub"), 1);
+    // A session of another project that was not open is read once, too.
+    app.storage
+        .create_session("in-two", &two.to_string_lossy())
+        .expect("store");
+    app.switch_to_session("in-two").expect("open it");
+    assert_eq!(logged(&app, "of-two"), 1);
+
+    // For a window they are read when it opens, and not again on a switch.
+    let (mut app, _) = app_in(&[&one, &two]);
+    let before = logged(&app, "of-two");
+    let id = app
+        .background
+        .iter()
+        .next()
+        .and_then(|v| v.session_id.clone());
+    let id = id.expect("the session in two");
+    app.open_session_window(&id).expect("window");
+    assert_eq!(logged(&app, "of-two"), before + 1);
+    app.switch_to_session(&id).expect("select");
+    assert_eq!(logged(&app, "of-two"), before + 1);
+    drop(ids);
+}
+
+/// The GUI asks for the title in every frame, also while the session list
+/// waits to be read again.
+#[tokio::test]
+async fn a_window_title_is_not_read_for_each_frame() {
+    let root = crate::scratch_tempdir("windows-title-read-");
+    let dir = project(root.path(), "one");
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    app.open_session_window(&ids[1]).expect("window");
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    app.execute_slash_command("/name Fix login").await;
+    app.leave_session(entered);
+    assert_eq!(app.session_window_title(&ids[1]), "codemason - Fix login");
+
+    app.sidebar.dirty = true;
+    app.storage
+        .update_session(&ids[1], "Changed elsewhere")
+        .expect("store");
+    assert_eq!(app.session_window_title(&ids[1]), "codemason - Fix login");
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);
+    assert_eq!(
+        app.session_window_title(&ids[1]),
+        "codemason - Changed elsewhere"
+    );
+}
+
+/// The first prompt gives a session its title, and its window too.
+#[tokio::test]
+async fn a_window_shows_the_title_of_the_first_prompt() {
+    let root = crate::scratch_tempdir("windows-title-first-");
+    let dir = project(root.path(), "one");
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    app.open_session_window(&ids[1]).expect("window");
+    let entered = app.enter_session(&ids[1]).expect("enter");
+    let message = codemason_agent::message::Message::user_text(&ids[1], "Fix login");
+    app.session.messages.push(message);
+    app.leave_session(entered);
+    app.handle_event(turn_ends(&ids[1])).await;
+    assert_eq!(app.session_window_title(&ids[1]), "codemason - Fix login");
+}
+
+/// `/reload skills` says what it did: the list of the `/` menu is read again.
+#[tokio::test]
+async fn reload_skills_does_not_deny_the_list_it_cleared() {
+    let root = crate::scratch_tempdir("windows-reload-text-");
+    let dir = project(root.path(), "one");
+    let (mut app, _) = app_in(&[&dir]);
+    type_text(&mut app, "/").await;
+    app.execute_slash_command("/reload skills").await;
+    let text = transcript(&app.session);
+    assert!(text.contains("[ok] Skills"), "{text}");
+    assert!(!text.contains("no cache"), "{text}");
 }

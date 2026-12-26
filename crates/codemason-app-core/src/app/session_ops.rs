@@ -3106,7 +3106,9 @@ impl App {
         } in reports
         {
             self.report_to_origin(origin_session.as_deref(), &report);
-            self.status = "plugins: store check complete".to_string();
+            self.show_job_status(origin_session.as_deref(), "plugins", |app| {
+                app.status = "plugins: store check complete".to_string();
+            });
         }
     }
 
@@ -5525,13 +5527,17 @@ impl App {
                     "Finished /codeindex background task".to_string(),
                     &message,
                 );
-                self.status = status;
-                self.arm_status_expiry();
+                self.show_job_status(origin.as_deref(), "codeindex", |app| {
+                    app.status = status;
+                    app.arm_status_expiry();
+                });
             }
             Err(msg) => {
                 let text = format!("[err] {msg}");
                 self.report_outcome(origin.as_deref(), LogLevel::Error, msg, &text);
-                self.status = "[warn] codeindex: background task failed".to_string();
+                self.show_job_status(origin.as_deref(), "codeindex", |app| {
+                    app.status = "[warn] codeindex: background task failed".to_string();
+                });
             }
         }
     }
@@ -5592,8 +5598,11 @@ impl App {
             std::mem::take(&mut *guard)
         };
         for report in reports {
-            self.report_to_origin(report.origin_session.as_deref(), &report.report);
-            self.status = report.status.to_string();
+            let origin = report.origin_session.as_deref();
+            self.report_to_origin(origin, &report.report);
+            self.show_job_status(origin, "websearch", |app| {
+                app.status = report.status.to_string();
+            });
         }
     }
 
@@ -5932,10 +5941,18 @@ impl App {
     /// Load a session by id, replacing the current messages and updating the
     /// session_id mapping. Returns an error if the session cannot be found.
     pub fn load_session(&mut self, session_id: &str) -> anyhow::Result<()> {
-        // A window from before the session was closed is not opened again.
-        if !self.is_open_session(session_id) {
-            self.forget_session_window(session_id);
+        let before = self.cwd_path.clone();
+        self.load_session_view(session_id)?;
+        if self.cwd_path != before {
+            self.follow_plugin_directory();
         }
+        Ok(())
+    }
+
+    /// [`Self::load_session`] without what the menus offer in the session's
+    /// directory. For a focus change, which reads that with the project's
+    /// services.
+    pub(super) fn load_session_view(&mut self, session_id: &str) -> anyhow::Result<()> {
         let session = self
             .storage
             .get_session(session_id)?
@@ -6022,14 +6039,8 @@ impl App {
         // consumers (`cwd_path`, e.g. the research manager root) follow the
         // resumed session's directory.
         if !session.directory.is_empty() {
-            let directory = Self::expand_home_path(std::path::Path::new(&session.directory));
-            let moved = directory != self.cwd_path;
-            self.cwd_path = directory;
+            self.cwd_path = Self::expand_home_path(std::path::Path::new(&session.directory));
             self.cwd = Self::collapse_home_path(&self.cwd_path);
-            if moved {
-                // `/agents` shows the diagnostics; a switch also logs them.
-                self.follow_plugin_directory();
-            }
         }
         self.session.directory = self.cwd_path.clone();
 
@@ -6137,6 +6148,10 @@ impl App {
     /// opens it. A query typed with no browser open is fuzzy-matched against
     /// the cached project file list, which finds a file anywhere in the tree.
     pub fn update_file_menu(&mut self) {
+        if self.file_menu.is_none() {
+            // A menu that opens reads its folder again.
+            self.file_listing = None;
+        }
         let Some(active) = self.active_mention_span() else {
             self.file_menu = None;
             return;
@@ -6244,6 +6259,7 @@ impl App {
                     return false;
                 }
                 // Navigate into the directory instead of inserting it.
+                self.file_listing = None;
                 self.populate_directory_menu(&entry.path, None);
                 return false;
             } else {

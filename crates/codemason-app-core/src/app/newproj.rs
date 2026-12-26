@@ -301,7 +301,7 @@ impl App {
         // session is focused) cannot recreate it.
         self.newproj_progress_text = None;
         self.newproj_origin_session = None;
-        match outcome {
+        let status = match outcome {
             Ok((summary, stack_note)) => {
                 let mut text = format!("From: /new\n\n{summary}");
                 text.push_str(&stack_note);
@@ -311,7 +311,7 @@ impl App {
                     "new: scaffold complete".to_owned(),
                     &text,
                 );
-                self.status = "new: scaffolded".to_string();
+                "new: scaffolded"
             }
             Err(err) => {
                 self.report_outcome(
@@ -320,12 +320,15 @@ impl App {
                     "new: scaffold failed".to_owned(),
                     &format!("From: /new\n\n[err] **{err}**"),
                 );
-                self.status = "new: emission failed".to_string();
+                "new: emission failed"
             }
-        }
+        };
         // Arm the status auto-expiry timer so the terminal status
         // transitions back to "ready" after the grace period.
-        self.arm_status_expiry();
+        self.show_job_status(origin.as_deref(), "new", |app| {
+            app.status = status.to_string();
+            app.arm_status_expiry();
+        });
     }
 
     /// Replace the active scaffold progress message in place with the

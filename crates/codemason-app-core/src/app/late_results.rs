@@ -62,11 +62,16 @@ impl App {
     /// window state that `f` leaves behind there. For a parked one they are
     /// dropped, so a caller that wants a status line sets it afterwards.
     ///
-    /// `f` may select another session, but a result that arrives late does not
-    /// change what a person has selected: the selected session, the menus and
-    /// the services of its project are put back. `f` may also close or delete
-    /// sessions, even the one it runs in. If it deletes the selected session,
-    /// the one it left current is selected.
+    /// `f` may select another session, but a result that arrives late for one
+    /// that is parked or has a window does not change what a person has
+    /// selected: the selected session, the menus and the services of its
+    /// project are put back. `f` may also close or delete sessions, even the
+    /// one it runs in. If it deletes the selected session, the one it left
+    /// current is selected.
+    ///
+    /// When `id` is current already - the selected session without a window -
+    /// there is nothing to put back: `f` just runs, and what it selects stays
+    /// selected.
     ///
     /// # Arguments
     ///
@@ -153,6 +158,37 @@ impl App {
                 self.report_to_closed_session(id, level, text, text.trim().to_string());
             }
             None => self.push_log_no_agent(level, text.trim().to_string()),
+        }
+    }
+
+    /// Show how far a background job is, or how it ended, on the status line of
+    /// the window that started it; on the main window's when that session has
+    /// none. In a window a final status expires, as that of a command.
+    ///
+    /// A `[wait]` line of the job in any other window goes, because nothing
+    /// else would end it: the job may have been started in the main window
+    /// before its session got one, or cancelled from another session.
+    ///
+    /// # Arguments
+    ///
+    /// * `origin` - the session recorded when the job started.
+    /// * `job` - the word after `[wait]` in the job's status lines.
+    /// * `show` - sets the status line, and its timer in the main window.
+    pub(super) fn show_job_status(
+        &mut self,
+        origin: Option<&str>,
+        job: &str,
+        show: impl FnOnce(&mut Self),
+    ) {
+        self.end_wait_lines(&format!("[wait] {job}:"));
+        match origin.filter(|id| self.has_session_window(id) && self.is_open_session(id)) {
+            Some(id) => {
+                self.with_open_session(id, |app| {
+                    show(app);
+                    app.arm_status_expiry();
+                });
+            }
+            None => show(self),
         }
     }
 

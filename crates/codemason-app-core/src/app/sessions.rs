@@ -697,7 +697,10 @@ impl App {
         match self.storage.get_session(session_id) {
             Ok(Some(row)) if row.title.is_empty() => {
                 match self.storage.update_session(session_id, &title) {
-                    Ok(()) => self.sidebar.dirty = true,
+                    Ok(()) => {
+                        self.sidebar.dirty = true;
+                        self.refresh_window_titles();
+                    }
                     Err(e) => tracing::warn!(error = %e, "failed to save session title"),
                 }
             }
@@ -755,23 +758,24 @@ impl App {
         let was_processing = self.session.is_processing;
         let was_waiting = self.session.attention() == Attention::Waiting;
         self.handle_focused_event(event).await;
-        // The end of a turn can run a queued command that closes the session
-        // or, in a window, selects another one.
-        if self.is_current_session(id) {
-            let finished = was_processing && !self.session.is_processing;
-            if finished && !is_read {
-                self.session.unread = true;
-                // Persisted so the mark survives a restart (SESSIONMENU FR-08).
-                if let Err(e) = self.storage.set_session_unread(id, true) {
-                    tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
-                }
+        // By id: the end of a turn can run a queued command that closes the
+        // session or, in a window, selects another one.
+        if let Some(view) = self.open_view_mut(id) {
+            let finished = was_processing && !view.is_processing;
+            let waits = !was_waiting && view.attention() == Attention::Waiting;
+            if !is_read {
+                view.unread |= finished;
+                view.errored |= failed;
             }
-            if failed && !is_read {
-                self.session.errored = true;
+            // Persisted so the mark survives a restart (SESSIONMENU FR-08).
+            if finished
+                && !is_read
+                && let Err(e) = self.storage.set_session_unread(id, true)
+            {
+                tracing::warn!(error = %e, session_id = %id, "could not mark session unread");
             }
             // FR-06: tell the user's notification hook when a session nobody
             // looks at starts waiting on them or finishes, and when one fails.
-            let waits = !was_waiting && self.session.attention() == Attention::Waiting;
             let kind = if waits && !is_read {
                 Some("waiting")
             } else if failed {
@@ -782,20 +786,21 @@ impl App {
                 None
             };
             if let Some(kind) = kind {
-                self.notify_attention(kind);
+                self.notify_attention(id, kind);
             }
         }
         self.swap_out(swapped, Selection::Follow);
     }
 
-    /// Fires `on_notification` hooks for the session in `self.session`
-    /// (FR-06). Called while the session is swapped in.
+    /// Fires `on_notification` hooks for the open session `session_id`
+    /// (FR-06).
     ///
     /// # Arguments
     ///
+    /// * `session_id` - full session id.
     /// * `kind` - `waiting`, `finished` or `failed`.
-    fn notify_attention(&self, kind: &str) {
-        let Some(session_id) = self.session.session_id.as_deref() else {
+    fn notify_attention(&self, session_id: &str, kind: &str) {
+        let Some(view) = self.open_view(session_id) else {
             return;
         };
         let title = self.session_title(session_id);
@@ -809,7 +814,7 @@ impl App {
             "failed" => format!("{name} failed"),
             _ => format!("{name} finished"),
         };
-        let directory = &self.session.directory;
+        let directory = &view.directory;
         let config = self.session_processor.load_config_for(directory);
         codemason_agent::hooks::fire_notification_hooks(
             &config, directory, session_id, kind, &message,
@@ -983,6 +988,7 @@ impl App {
     /// session, whose folder `cwd_path` does not name. Only the folder follows
     /// then, and the swap back does the rest (`App::swap_out`).
     pub(super) fn after_focus_change(&mut self) {
+        self.drop_closed_windows();
         if self.is_swapped_in() {
             self.sidebar.dirty = true;
             if self.session.directory.as_os_str().is_empty() {
@@ -1381,8 +1387,8 @@ impl App {
         let fresh = self.fresh_session_view();
         let previous = std::mem::replace(&mut self.session, fresh);
         let previous_cwd = (self.cwd_path.clone(), self.cwd.clone());
-        let loaded = self.load_session(session_id);
-        // `load_session` moves `cwd_path` itself; put it back so the focus
+        let loaded = self.load_session_view(session_id);
+        // `load_session_view` moves `cwd_path` itself; put it back so the focus
         // change below moves it and the project's services together.
         (self.cwd_path, self.cwd) = previous_cwd;
         if let Err(e) = loaded {
@@ -1555,6 +1561,7 @@ impl App {
             .update_session(id, title)
             .map_err(|e| e.to_string())?;
         self.sidebar.dirty = true;
+        self.refresh_window_titles();
         Ok(())
     }
 
@@ -1606,6 +1613,7 @@ impl App {
         wake_janitor();
         self.cancel_running_leaders_of(id);
         self.forget_session_step_state(id);
+        self.drop_closed_windows();
         self.persist_open_sessions();
         self.release_unused_projects();
         self.sidebar.dirty = true;
@@ -2750,6 +2758,7 @@ impl App {
             }
             self.forget_session_step_state(gone);
         }
+        self.drop_closed_windows();
         self.persist_open_sessions();
         self.release_unused_projects();
         self.sidebar.dirty = true;

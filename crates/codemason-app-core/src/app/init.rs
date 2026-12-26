@@ -221,6 +221,7 @@ impl App {
             slash_menu: None,
             cached_skill_registry: None,
             file_menu: None,
+            file_listing: None,
             file_menu_show_hidden: false,
             project_files_cache: None,
             project_files_cache_cwd: None,

@@ -33,8 +33,8 @@ use codemason_agent::user_command::UserCommand;
 
 use super::session_view::{Attention, SessionView};
 use super::state::{
-    App, ContextMenuState, FileMenuState, QUEUE_CLEAR_CONFIRM_NO, RunningPluginCommand,
-    SlashMenuState, TextSelection,
+    App, ContextMenuState, FileListing, FileMenuState, QUEUE_CLEAR_CONFIRM_NO,
+    RunningPluginCommand, SlashMenuState, TextSelection,
 };
 
 /// Most files the `@` menu of a project offers.
@@ -48,6 +48,7 @@ struct WindowState {
     status_snapshot: String,
     slash_menu: Option<SlashMenuState>,
     file_menu: Option<FileMenuState>,
+    file_listing: Option<FileListing>,
     context_menu: Option<ContextMenuState>,
     context_menu_message: Option<String>,
     text_selection: Option<TextSelection>,
@@ -71,6 +72,7 @@ impl WindowState {
             status_snapshot: String::new(),
             slash_menu: None,
             file_menu: None,
+            file_listing: None,
             context_menu: None,
             context_menu_message: None,
             text_selection: None,
@@ -325,6 +327,36 @@ impl App {
         windows.drop_unused_menus();
     }
 
+    /// Drop the windows whose session is not open any more. Nothing would
+    /// clear their timers, and they would keep the menus of their folder.
+    pub(super) fn drop_closed_windows(&mut self) {
+        let closed: Vec<String> = self
+            .session_windows
+            .windows
+            .iter()
+            .filter(|window| !self.is_open_session(&window.id))
+            .map(|window| window.id.clone())
+            .collect();
+        for id in closed {
+            self.forget_session_window(&id);
+        }
+    }
+
+    /// Set the status lines that begin with `wait` to "ready", in every window.
+    pub(super) fn end_wait_lines(&mut self, wait: &str) {
+        self.clear_resolved_status(wait);
+        let main = self.session_windows.main.as_mut();
+        let windows = self.session_windows.windows.iter_mut();
+        for state in windows
+            .map(|window| &mut window.state)
+            .chain(main.map(|main| &mut main.state))
+        {
+            if state.status.starts_with(wait) {
+                state.status = "ready".to_string();
+            }
+        }
+    }
+
     /// Whether the session `id` has a window of its own.
     ///
     /// # Arguments
@@ -420,13 +452,12 @@ impl App {
     /// for a person. The name is the one in the session list.
     #[must_use]
     pub fn session_window_title(&self, id: &str) -> String {
-        // The list is marked dirty by a renaming and read again before it is
-        // drawn, so the storage is asked at most once per change.
-        let title = match self.session_windows.window(id) {
-            Some(window) if !self.sidebar.dirty => window.title.clone(),
-            _ => self.session_title(id),
-        };
-        let name = crate::sessions_sidebar_state::display_title(id, &title);
+        // Not from the storage: this is asked for in every frame.
+        let title = self
+            .session_windows
+            .window(id)
+            .map_or("", |window| &window.title);
+        let name = crate::sessions_sidebar_state::display_title(id, title);
         let waits = self
             .open_view(id)
             .is_some_and(|view| view.attention() == Attention::Waiting);
@@ -437,8 +468,8 @@ impl App {
         }
     }
 
-    /// Read the titles of the windows' sessions again, when the session list
-    /// is.
+    /// Read the titles of the windows' sessions again: after one was changed
+    /// here, and when the session list is read, for a change from elsewhere.
     pub(crate) fn refresh_window_titles(&mut self) {
         let mut windows = std::mem::take(&mut self.session_windows.windows);
         for window in &mut windows {
@@ -448,7 +479,7 @@ impl App {
     }
 
     /// The view of the open session `id`.
-    fn open_view(&self, id: &str) -> Option<&SessionView> {
+    pub(super) fn open_view(&self, id: &str) -> Option<&SessionView> {
         std::iter::once(&self.session)
             .chain(self.background.iter())
             .find(|view| view.session_id.as_deref() == Some(id))
@@ -614,6 +645,7 @@ impl App {
             Left::Window(id) => self.show_screen(Screen::Window(id), None),
             Left::Hidden(state) => self.show_screen(Screen::Hidden, Some(state)),
         }
+        self.drop_closed_windows();
     }
 
     /// Move what the `App` shows now to where it is kept.
@@ -750,6 +782,7 @@ impl App {
             status_snapshot,
             slash_menu,
             file_menu,
+            file_listing,
             context_menu,
             context_menu_message,
             text_selection,
@@ -768,6 +801,7 @@ impl App {
         swap(&mut self.status_snapshot, status_snapshot);
         swap(&mut self.slash_menu, slash_menu);
         swap(&mut self.file_menu, file_menu);
+        swap(&mut self.file_listing, file_listing);
         swap(&mut self.context_menu, context_menu);
         swap(&mut self.context_menu_message, context_menu_message);
         swap(&mut self.text_selection, text_selection);
@@ -924,6 +958,16 @@ impl App {
             return;
         }
         let menus = self.load_project_menus(directory);
+        // Unchanged ones are in the log since they were read before.
+        let before = if shown {
+            Some(&self.custom_agent_diagnostics)
+        } else {
+            let kept = self.session_windows.menus.get(directory);
+            kept.map(|menus| &menus.agent_diagnostics)
+        };
+        if before != Some(&menus.agent_diagnostics) {
+            self.log_agent_diagnostics(&menus.agent_diagnostics);
+        }
         // The agent of a session is a place in this list.
         for view in std::iter::once(&mut self.session).chain(self.background.iter_mut()) {
             if view.directory == directory {

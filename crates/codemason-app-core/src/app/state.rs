@@ -1837,6 +1837,16 @@ pub struct FileMenuEntry {
 /// itself, where a typed query already searches every folder.
 pub const BACK_TO_FUZZY: &str = "<back to fuzzy>";
 
+/// What a folder held when a person entered it in the `@` browser.
+#[derive(Debug, Clone)]
+pub(super) struct FileListing {
+    /// The folder, absolute.
+    pub(super) directory: std::path::PathBuf,
+    /// Its entries by name, the hidden ones included; `None` when it could not
+    /// be found.
+    pub(super) entries: Option<Vec<FileMenuEntry>>,
+}
+
 /// State of the `@` file reference autocomplete menu.
 #[derive(Debug, Clone)]
 pub struct FileMenuState {
@@ -4083,6 +4093,8 @@ pub struct App {
     pub user_commands: Vec<codemason_agent::user_command::UserCommand>,
     /// File reference autocomplete menu, shown when `@` is typed.
     pub file_menu: Option<FileMenuState>,
+    /// What the open `@` browser shows, read once when its folder was entered.
+    pub(super) file_listing: Option<FileListing>,
     /// Optional spec manager for reading and updating specifications.
     /// Set when the user activates a spec via /spec activate.
     pub spec_manager: Option<Arc<codemason_specs::SpecManager>>,
