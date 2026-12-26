@@ -723,6 +723,33 @@ async fn every_way_a_spec_run_ends_is_an_event() {
             }
             (_, state) => panic!("{end:?}: {state:?}"),
         }
+
+        // What the transcript says: a message, or a settled card in its place.
+        let cause = texts[0]
+            .rsplit_once("read: ")
+            .or(texts[0].rsplit_once("completed: "));
+        let cause = cause.map_or("", |(_, cause)| cause);
+        let message = match end {
+            SpecEnd::InvalidId => Some("Invalid spec ID `Bad Name` - run stopped.".to_string()),
+            SpecEnd::Unreadable => Some(format!(
+                "Failed to read spec `sample` after task 2: {cause}"
+            )),
+            SpecEnd::FailedWrite => {
+                Some(format!("Failed to auto-complete task **T-002**: {cause}"))
+            }
+            SpecEnd::NoTaskAtRank => Some("No task at rank 4 - run stopped.".to_string()),
+            SpecEnd::Blocked | SpecEnd::Finished | SpecEnd::LeftAlone | SpecEnd::FailedStatus => {
+                None
+            }
+        };
+        let view = app.background.iter().next().expect("the session is open");
+        assert_eq!(view.spec_settled.is_some(), message.is_none(), "{end:?}");
+        let written: Vec<String> = view.messages.iter().map(|m| m.text_content()).collect();
+        let expected = message.map(|text| format!("From: /spec impl\n\n[warn] {text}"));
+        assert_eq!(written, Vec::from_iter(expected), "{end:?}");
+        if matches!(end, SpecEnd::Unreadable | SpecEnd::FailedWrite) {
+            assert!(!cause.is_empty(), "{end:?}: the message names the cause");
+        }
     }
 }
 
