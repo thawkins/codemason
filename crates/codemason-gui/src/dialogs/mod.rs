@@ -56,6 +56,7 @@ pub mod memory_edit;
 pub mod model_picker;
 pub mod new_session;
 pub mod output_view;
+mod overlay;
 pub mod palette;
 pub mod permission;
 pub mod pickers;
@@ -94,11 +95,12 @@ pub mod workflow_cancel;
 pub mod workflow_editor;
 pub mod wrap_it;
 
-use codemason_app_core::app::{App, ProviderSetupStep};
+use codemason_app_core::app::{App, AppDialog};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::new_session_dialog;
 use egui::Id;
 
+use self::overlay::Overlay;
 use crate::material::text_field;
 use crate::panels::prompt::prompt_id;
 use crate::window_slot::window_slot;
@@ -106,8 +108,14 @@ use crate::window_slot::window_slot;
 pub(crate) use answer_guard::is_multiple_click;
 
 /// The dialog the App's key handling serves now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// They are in the order in which `App::handle_key` serves them (`dispatch_key` in
+/// `input_handler.rs`, then `input::handle_key` in `input.rs`, which calls the
+/// sidebar's `handle_key` last): of several open ones, the least is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ActiveDialog {
+    /// The quit confirmation (`App::quit_confirm_open`).
+    QuitConfirm,
     /// The `/config list` save picker (`App::config_save_picker`).
     ConfigSavePicker,
     /// The command palette (`App::palette`).
@@ -118,6 +126,11 @@ pub enum ActiveDialog {
     ThemePicker,
     /// The input history picker (`App::history_picker`).
     HistoryPicker,
+    /// The destructive row-action confirmation (`App::row_action_confirm`).
+    RowAction,
+    /// The Memory panel's delete confirmation
+    /// (`App::pending_memory_delete`).
+    MemoryDelete,
     /// The router configuration save confirmation
     /// (`App::pending_router_save`).
     RouterSave,
@@ -133,15 +146,15 @@ pub enum ActiveDialog {
     ContextMenu,
     /// The `?` keyboard shortcuts panel (`App::show_shortcuts`).
     Shortcuts,
-    /// The provider setup flow (`App::provider_setup`), except its model
-    /// lists.
-    Provider,
     /// The model lists of the provider setup flow
     /// (`ProviderSetupStep::SelectModel` and `SelectRouterModel`).
     ModelPicker,
     /// The Model Router setup of the provider setup flow
     /// (`ProviderSetupStep::SetupRouter`).
     Router,
+    /// The provider setup flow (`App::provider_setup`), except its model
+    /// lists.
+    Provider,
     /// The `/mcp discover` dialog (`App::mcp_discover`).
     McpDiscover,
     /// The `/plugins list` dialog (`App::plugins_list`).
@@ -152,13 +165,18 @@ pub enum ActiveDialog {
     Permission,
     /// The single-button notice (`App::notice_open`).
     Notice,
-    /// The quit confirmation (`App::quit_confirm_open`).
-    QuitConfirm,
+    /// The `Clear the input queue?` confirmation
+    /// (`App::queue_clear_confirm_open`).
+    QueueClear,
+    /// The `/memory clear` confirmation (`App::memory_clear_confirm_open`).
+    MemoryClear,
     /// The `/db prune` confirmation (`App::db_prune_confirm_open`).
     DbPrune,
     /// The `/compact prune --all` confirmation
     /// (`App::compact_prune_confirm_open`).
     CompactPrune,
+    /// The **Merge it** confirmation (`App::merge_it_confirm`).
+    MergeItConfirm,
     /// The team force-cleanup confirmation
     /// (`session.pending_forcecleanup`).
     ForceCleanup,
@@ -166,11 +184,13 @@ pub enum ActiveDialog {
     Rollback,
     /// The question of the workflow editor (`App::workflow_question`).
     WorkflowQuestion,
-    /// The tool-output overlay (`App::output_view`).
-    OutputView,
     /// The research markdown viewer (`App::research_view`), which
     /// `/research open` and the List dialog's **View** open.
     ResearchView,
+    /// The full-memory view (`App::memory_view`).
+    MemoryView,
+    /// The tool-output overlay (`App::output_view`).
+    OutputView,
     /// The project properties dialog (`sidebar.properties`).
     Properties,
     /// The sidebar's session menu (`sidebar.menu`).
@@ -179,29 +199,53 @@ pub enum ActiveDialog {
     NewSession,
     /// The `Rename session` dialog (`sidebar.rename`).
     Rename,
-    /// The destructive row-action confirmation (`App::row_action_confirm`).
-    RowAction,
-    /// The Memory panel's delete confirmation
-    /// (`App::pending_memory_delete`).
-    MemoryDelete,
-    /// The `/memory clear` confirmation (`App::memory_clear_confirm_open`).
-    MemoryClear,
-    /// The `Clear the input queue?` confirmation
-    /// (`App::queue_clear_confirm_open`).
-    QueueClear,
-    /// The **Merge it** confirmation (`App::merge_it_confirm`).
-    MergeItConfirm,
-    /// The full-memory view (`App::memory_view`).
-    MemoryView,
+}
+
+impl From<AppDialog> for ActiveDialog {
+    fn from(dialog: AppDialog) -> Self {
+        match dialog {
+            AppDialog::QuitConfirm => Self::QuitConfirm,
+            AppDialog::ConfigSavePicker => Self::ConfigSavePicker,
+            AppDialog::Palette => Self::Palette,
+            AppDialog::ThemeEditor => Self::ThemeEditor,
+            AppDialog::ThemePicker => Self::ThemePicker,
+            AppDialog::HistoryPicker => Self::HistoryPicker,
+            AppDialog::RowAction => Self::RowAction,
+            AppDialog::MemoryDelete => Self::MemoryDelete,
+            AppDialog::RouterSave => Self::RouterSave,
+            AppDialog::PluginStore => Self::PluginStore,
+            AppDialog::ConnectorStore => Self::ConnectorStore,
+            AppDialog::BackendPanel => Self::BackendPanel,
+            AppDialog::Sandboxes => Self::Sandboxes,
+            AppDialog::Shortcuts => Self::Shortcuts,
+            AppDialog::ModelPicker => Self::ModelPicker,
+            AppDialog::Router => Self::Router,
+            AppDialog::Provider => Self::Provider,
+            AppDialog::McpDiscover => Self::McpDiscover,
+            AppDialog::PluginsList => Self::PluginsList,
+            AppDialog::LoopSetup => Self::LoopSetup,
+            AppDialog::Notice => Self::Notice,
+            AppDialog::MemoryClear => Self::MemoryClear,
+            AppDialog::DbPrune => Self::DbPrune,
+            AppDialog::CompactPrune => Self::CompactPrune,
+            AppDialog::MergeItConfirm => Self::MergeItConfirm,
+            AppDialog::WorkflowQuestion => Self::WorkflowQuestion,
+            AppDialog::ResearchView => Self::ResearchView,
+            AppDialog::MemoryView => Self::MemoryView,
+            AppDialog::OutputView => Self::OutputView,
+            AppDialog::Properties => Self::Properties,
+            AppDialog::NewSession => Self::NewSession,
+            AppDialog::Rename => Self::Rename,
+        }
+    }
 }
 
 /// Which dialog the App's key handling serves now, if this crate draws it.
 ///
-/// Follows the order of `App::handle_key` (`dispatch_key` in
-/// `input_handler.rs`, then `input::handle_key` in `input.rs`, which calls
-/// the sidebar's `handle_key` last): a modal state checked before a dialog
-/// takes its keys, so while one is set (drawn elsewhere or not ported yet)
-/// the dialogs below it are not drawn.
+/// It is made of [`app_dialog`], [`session_question`], the dialogs of the prompt
+/// being drawn and the menu of the session list, in the order of [`ActiveDialog`]: a
+/// modal state checked before a dialog takes its keys, so while one is set (drawn
+/// elsewhere or not ported yet) the dialogs below it are not drawn.
 ///
 /// # Arguments
 ///
@@ -212,138 +256,73 @@ pub enum ActiveDialog {
 /// The dialog to draw, or `None` when no drawn dialog has the keyboard.
 #[must_use]
 pub fn active(app: &App) -> Option<ActiveDialog> {
-    // The quit confirmation is the outermost modal: app-core serves it before
-    // every other state, so nothing else may be drawn as the dialog the
-    // keyboard reaches.
-    if app.quit_confirm_open {
-        return Some(ActiveDialog::QuitConfirm);
-    }
-    if app.config_save_picker.is_some() {
-        return Some(ActiveDialog::ConfigSavePicker);
-    }
-    if app.palette.is_some() {
-        return Some(ActiveDialog::Palette);
-    }
-    if app.theme_editor.is_some() {
-        return Some(ActiveDialog::ThemeEditor);
-    }
-    if app.theme_picker.is_some() {
-        return Some(ActiveDialog::ThemePicker);
-    }
-    if app.history_picker.is_some() {
-        return Some(ActiveDialog::HistoryPicker);
-    }
-    // `dispatch_key` serves the row-action confirmation before
-    // `input::handle_key`, which serves the memory delete first.
-    if app.row_action_confirm.is_some() {
-        return Some(ActiveDialog::RowAction);
-    }
-    if app.pending_memory_delete.is_some() {
-        return Some(ActiveDialog::MemoryDelete);
-    }
-    if app.pending_router_save.is_some() {
-        return Some(ActiveDialog::RouterSave);
-    }
-    if app.plugin_store.is_some() {
-        return Some(ActiveDialog::PluginStore);
-    }
-    if app.connector_store.is_some() {
-        return Some(ActiveDialog::ConnectorStore);
-    }
-    if app.backend_panel.is_some() {
-        return Some(ActiveDialog::BackendPanel);
-    }
-    if app.sandbox_panel.is_some() {
-        return Some(ActiveDialog::Sandboxes);
-    }
-    // The queue panel draws the queue entry panel and the queue menu.
-    if app.queue_show_open || app.queue_menu_open {
+    let menu = app.sidebar.menu.is_some();
+    let candidates = [
+        app_dialog(app),
+        session_question(app),
+        prompt_dialog(app),
+        menu.then_some(ActiveDialog::SessionMenu),
+    ];
+    let first = candidates.into_iter().flatten().min()?;
+    // The queue panel draws the queue entry panel and the queue menu, and the
+    // prompt the slash and file completion menus. Each takes the keys of what is
+    // served after it.
+    let has_queue = app.queue_show_open || app.queue_menu_open;
+    let has_completion = app.slash_menu.is_some() || app.file_menu.is_some();
+    let is_hidden = (has_queue && first > ActiveDialog::Sandboxes)
+        || (has_completion && first > ActiveDialog::WorkflowQuestion);
+    (!is_hidden).then_some(first)
+}
+
+/// The question of the current session: permission, rollback offer or force-cleanup.
+///
+/// # Arguments
+///
+/// * `app` - the App whose current session is read.
+///
+/// # Returns
+///
+/// The question to draw, or `None`, also when the session is asked in a window of
+/// its own and that is not the one being drawn.
+#[must_use]
+pub fn session_question(app: &App) -> Option<ActiveDialog> {
+    if app.is_shown_in_own_window() {
         return None;
-    }
-    if app.context_menu.is_some() {
-        return Some(ActiveDialog::ContextMenu);
-    }
-    if app.show_shortcuts {
-        return Some(ActiveDialog::Shortcuts);
-    }
-    if let Some(step) = app.provider_setup.as_ref() {
-        return Some(match step {
-            ProviderSetupStep::SelectModel { .. } | ProviderSetupStep::SelectRouterModel { .. } => {
-                ActiveDialog::ModelPicker
-            }
-            ProviderSetupStep::SetupRouter { .. } => ActiveDialog::Router,
-            _ => ActiveDialog::Provider,
-        });
-    }
-    if app.mcp_discover.is_some() {
-        return Some(ActiveDialog::McpDiscover);
-    }
-    if app.plugins_list.is_some() {
-        return Some(ActiveDialog::PluginsList);
-    }
-    if app.loop_setup.is_some() {
-        return Some(ActiveDialog::LoopSetup);
     }
     if !app.session.permission_queue.is_empty() {
         return Some(ActiveDialog::Permission);
     }
-    if app.notice_open {
-        return Some(ActiveDialog::Notice);
-    }
-    // The queue panel draws the queue clear confirm.
-    if app.queue_clear_confirm_open {
-        return Some(ActiveDialog::QueueClear);
-    }
-    if app.memory_clear_confirm_open {
-        return Some(ActiveDialog::MemoryClear);
-    }
-    if app.db_prune_confirm_open {
-        return Some(ActiveDialog::DbPrune);
-    }
-    if app.compact_prune_confirm_open {
-        return Some(ActiveDialog::CompactPrune);
-    }
-    // app-core serves this confirmation after the other two-option dialogs, and
-    // it is drawn in the same place in that order.
-    if app.merge_it_confirm_open() {
-        return Some(ActiveDialog::MergeItConfirm);
-    }
     if app.session.pending_forcecleanup.is_some() {
         return Some(ActiveDialog::ForceCleanup);
     }
-    if app.session.pending_rollback.is_some() {
-        return Some(ActiveDialog::Rollback);
+    app.session
+        .pending_rollback
+        .is_some()
+        .then_some(ActiveDialog::Rollback)
+}
+
+/// The dialog that belongs to the prompt being drawn, and stops no other window.
+fn prompt_dialog(app: &App) -> Option<ActiveDialog> {
+    if app.context_menu.is_some() {
+        return Some(ActiveDialog::ContextMenu);
     }
-    // The shell gives it the keys (`workflow_editor::is_in_front`).
-    if app.workflow_question().is_some() {
-        return Some(ActiveDialog::WorkflowQuestion);
-    }
-    // The prompt draws the slash and file completion menus.
-    if app.slash_menu.is_some() || app.file_menu.is_some() {
-        return None;
-    }
-    if app.research_view.is_some() {
-        return Some(ActiveDialog::ResearchView);
-    }
-    if app.memory_view.is_some() {
-        return Some(ActiveDialog::MemoryView);
-    }
-    if app.output_view.is_some() {
-        return Some(ActiveDialog::OutputView);
-    }
-    if app.sidebar.properties.is_some() {
-        return Some(ActiveDialog::Properties);
-    }
-    if app.sidebar.menu.is_some() {
-        return Some(ActiveDialog::SessionMenu);
-    }
-    if app.sidebar.new_session.is_some() {
-        return Some(ActiveDialog::NewSession);
-    }
-    if app.sidebar.rename.is_some() {
-        return Some(ActiveDialog::Rename);
-    }
-    None
+    app.queue_clear_confirm_open
+        .then_some(ActiveDialog::QueueClear)
+}
+
+/// The dialog that exists once in the app; the questions of a session do not hide it.
+/// The menu of the session list is none.
+///
+/// # Arguments
+///
+/// * `app` - the App whose modal state is read.
+///
+/// # Returns
+///
+/// The one that the App serves first, or `None` when none is open.
+#[must_use]
+pub fn app_dialog(app: &App) -> Option<ActiveDialog> {
+    app.open_dialogs().map(ActiveDialog::from).min()
 }
 
 /// Whether the prompt must give up the keyboard: an app-core modal locks
@@ -363,7 +342,13 @@ pub fn active(app: &App) -> Option<ActiveDialog> {
 /// `true` while the App, not the prompt, takes the keyboard.
 #[must_use]
 pub fn locks_prompt(app: &App) -> bool {
-    app.is_input_locked()
+    app.is_prompt_held() || covers_prompt(app)
+}
+
+/// [`locks_prompt`] without the locks that have nothing to answer
+/// (`App::is_prompt_held`), such as a compaction.
+pub(crate) fn covers_prompt(app: &App) -> bool {
+    app.has_dialog_over_prompt()
         || app.quit_confirm_open
         || app.sidebar.properties.is_some()
         || app.sidebar.menu.is_some()
@@ -375,16 +360,13 @@ pub fn locks_prompt(app: &App) -> bool {
         || app.compact_prune_confirm_open
 }
 
-/// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
-/// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the Research Create, Plan, Review and List dialogs, the Cron dialog, the
-/// diff overlay, the image view, the Template dialog, the Memory editor, the
-/// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation, the
-/// Web search settings or the question before a workflow run is cancelled.
+/// Whether an overlay dialog of the GUI's own is in front of the window being drawn:
+/// one that stops every window (`Overlay`), or the review of a research list, which
+/// is in the window of its session.
 ///
-/// Both the key router and the native-menu gate read this one list, so a
-/// new overlay cannot be added to one and missed by the other (the Template
-/// dialog was missing from both, audit GU-01/GU-06).
+/// Both the key router and the native-menu gate read this, so a new overlay cannot be
+/// added to one and missed by the other (the Template dialog was missing from both,
+/// audit GU-01/GU-06).
 ///
 /// # Arguments
 ///
@@ -395,30 +377,18 @@ pub fn locks_prompt(app: &App) -> bool {
 /// `true` while any of those overlays is open.
 #[must_use]
 pub fn overlay_open(ctx: &egui::Context) -> bool {
-    about::is_open(ctx)
-        || code_index::is_open(ctx)
-        || swarm::is_open(ctx)
-        || cleanup::is_open(ctx)
-        || cleanup_progress::is_open(ctx)
-        || spec_create::is_open(ctx)
-        || spec_implement::is_open(ctx)
-        || research_create::is_open(ctx)
-        || research_plan::is_open(ctx)
-        || research_review::is_open(ctx)
-        || research_list::is_open(ctx)
-        || cron::is_open(ctx)
-        || diff_view::is_open(ctx)
-        || image_view::shown(ctx).is_some()
-        || template::is_open(ctx)
-        || memory_edit::is_open(ctx)
-        || wrap_it::is_open(ctx)
-        || review_it::is_open(ctx)
-        || reviews::is_open(ctx)
-        || websearch::is_open(ctx)
-        || websearch_test::is_open(ctx)
-        || dirs::is_open(ctx)
-        || trust_folder::is_open(ctx)
-        || workflow_cancel::is_open(ctx)
+    has_app_overlay(ctx) || research_review::is_open(ctx)
+}
+
+/// Whether an overlay is open that stops every window but the one that shows it.
+pub(crate) fn has_app_overlay(ctx: &egui::Context) -> bool {
+    Overlay::open(ctx).next().is_some()
+}
+
+/// Close the open overlays that are bound to the session they were opened for, without
+/// doing anything.
+pub(crate) fn close_bound_overlays(ctx: &egui::Context) {
+    overlay::close_bound(ctx);
 }
 
 /// Whether a dialog of any kind is in front of the panes: one of app-core's
@@ -458,11 +428,12 @@ pub(crate) fn replaces_tab_menu(ctx: &egui::Context, app: &App) -> bool {
 }
 
 /// Whether what is in front of the main window also stops the panel windows
-/// ([`crate::panel_windows`]). A question about one session does not: the panels
-/// are not about it, and none of their keys answers it.
+/// ([`crate::panel_windows`]): a dialog that stops every window
+/// ([`blocks_other_windows`]).
 ///
-/// The menu and the list of the input queue stop them too. The queue pane draws
-/// those, so [`active`] does not name them, but they take every key.
+/// The menu and the list of the input queue, and the question whether to clear it,
+/// stop them too. The queue pane draws the first two, so [`active`] does not name
+/// them, but they take every key.
 ///
 /// # Arguments
 ///
@@ -474,53 +445,114 @@ pub(crate) fn replaces_tab_menu(ctx: &egui::Context, app: &App) -> bool {
 /// `true` while the panel windows can only be looked at.
 #[must_use]
 pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
-    if overlay_open(ctx) {
-        return true;
+    blocks_other_windows(ctx, app)
+        || app.queue_menu_open
+        || app.queue_show_open
+        || app.queue_clear_confirm_open
+}
+
+/// Whether a dialog is open that stops every window but the one that shows it. A
+/// question about one session does not: it is asked in the window of that session,
+/// and nothing in the others answers it. The menu of the session list is no dialog.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose memory holds the overlays' state.
+/// * `app` - the App whose dialog state is read.
+///
+/// # Returns
+///
+/// `true` while the other windows can only be looked at.
+#[must_use]
+pub fn blocks_other_windows(ctx: &egui::Context, app: &App) -> bool {
+    has_app_overlay(ctx) || app.has_app_dialog()
+}
+
+/// What is in front of the window being drawn, to tell whether a person has seen
+/// it: a key or a click that was made before that must not answer it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Front {
+    dialog: Option<ActiveDialog>,
+    /// Which permission is asked for, or what a notice says, as one follows another.
+    subject: Option<String>,
+    overlays: Vec<Overlay>,
+    /// Which research list is to be checked.
+    review: Option<String>,
+}
+
+impl Front {
+    /// What is in front now, or `None` when nothing is.
+    pub(crate) fn of(ctx: &egui::Context, app: &App) -> Option<Self> {
+        let dialog = active_here(ctx, app);
+        let subject = match dialog {
+            Some(ActiveDialog::Permission) => {
+                app.session.permission_queue.front().map(|it| it.id.clone())
+            }
+            Some(ActiveDialog::Notice) => {
+                Some(format!("{}\n{}", app.notice_title, app.notice_message))
+            }
+            None
+            | Some(ActiveDialog::QuitConfirm)
+            | Some(ActiveDialog::ConfigSavePicker)
+            | Some(ActiveDialog::Palette)
+            | Some(ActiveDialog::ThemeEditor)
+            | Some(ActiveDialog::ThemePicker)
+            | Some(ActiveDialog::HistoryPicker)
+            | Some(ActiveDialog::RowAction)
+            | Some(ActiveDialog::MemoryDelete)
+            | Some(ActiveDialog::RouterSave)
+            | Some(ActiveDialog::PluginStore)
+            | Some(ActiveDialog::ConnectorStore)
+            | Some(ActiveDialog::BackendPanel)
+            | Some(ActiveDialog::Sandboxes)
+            | Some(ActiveDialog::ContextMenu)
+            | Some(ActiveDialog::Shortcuts)
+            | Some(ActiveDialog::ModelPicker)
+            | Some(ActiveDialog::Router)
+            | Some(ActiveDialog::Provider)
+            | Some(ActiveDialog::McpDiscover)
+            | Some(ActiveDialog::PluginsList)
+            | Some(ActiveDialog::LoopSetup)
+            | Some(ActiveDialog::QueueClear)
+            | Some(ActiveDialog::MemoryClear)
+            | Some(ActiveDialog::DbPrune)
+            | Some(ActiveDialog::CompactPrune)
+            | Some(ActiveDialog::MergeItConfirm)
+            | Some(ActiveDialog::ForceCleanup)
+            | Some(ActiveDialog::Rollback)
+            | Some(ActiveDialog::WorkflowQuestion)
+            | Some(ActiveDialog::ResearchView)
+            | Some(ActiveDialog::MemoryView)
+            | Some(ActiveDialog::OutputView)
+            | Some(ActiveDialog::Properties)
+            | Some(ActiveDialog::SessionMenu)
+            | Some(ActiveDialog::NewSession)
+            | Some(ActiveDialog::Rename) => None,
+        };
+        let front = Self {
+            dialog,
+            subject,
+            overlays: Overlay::open(ctx).collect(),
+            review: research_review::shown(ctx),
+        };
+        let is_empty = dialog.is_none() && front.overlays.is_empty() && front.review.is_none();
+        (!is_empty).then_some(front)
     }
-    match active(app) {
-        None if app.queue_menu_open || app.queue_show_open => true,
-        None
-        | Some(ActiveDialog::ContextMenu)
-        | Some(ActiveDialog::Permission)
-        | Some(ActiveDialog::Rollback)
-        | Some(ActiveDialog::SessionMenu) => false,
-        Some(
-            ActiveDialog::ConfigSavePicker
-            | ActiveDialog::Palette
-            | ActiveDialog::ThemeEditor
-            | ActiveDialog::ThemePicker
-            | ActiveDialog::HistoryPicker
-            | ActiveDialog::RouterSave
-            | ActiveDialog::PluginStore
-            | ActiveDialog::ConnectorStore
-            | ActiveDialog::BackendPanel
-            | ActiveDialog::Sandboxes
-            | ActiveDialog::Shortcuts
-            | ActiveDialog::Provider
-            | ActiveDialog::ModelPicker
-            | ActiveDialog::Router
-            | ActiveDialog::McpDiscover
-            | ActiveDialog::PluginsList
-            | ActiveDialog::LoopSetup
-            | ActiveDialog::Notice
-            | ActiveDialog::QuitConfirm
-            | ActiveDialog::DbPrune
-            | ActiveDialog::CompactPrune
-            | ActiveDialog::ForceCleanup
-            | ActiveDialog::WorkflowQuestion
-            | ActiveDialog::OutputView
-            | ActiveDialog::ResearchView
-            | ActiveDialog::Properties
-            | ActiveDialog::NewSession
-            | ActiveDialog::Rename
-            | ActiveDialog::RowAction
-            | ActiveDialog::MemoryDelete
-            | ActiveDialog::MemoryClear
-            | ActiveDialog::QueueClear
-            | ActiveDialog::MergeItConfirm
-            | ActiveDialog::MemoryView,
-        ) => true,
+
+    /// Whether a question of the session is in front.
+    pub(crate) const fn is_question(&self) -> bool {
+        matches!(
+            self.dialog,
+            Some(ActiveDialog::Permission | ActiveDialog::ForceCleanup | ActiveDialog::Rollback)
+        )
     }
+}
+
+/// [`active`] for the window being drawn: the menu of the session list is only in
+/// the main one.
+fn active_here(ctx: &egui::Context, app: &App) -> Option<ActiveDialog> {
+    let is_main = ctx.viewport_id() == egui::ViewportId::ROOT;
+    active(app).filter(|it| is_main || *it != ActiveDialog::SessionMenu)
 }
 
 /// Draw the active dialog ([`active`]), if any.
@@ -534,7 +566,8 @@ pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
 ///
 /// `true` while a dialog is open.
 pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
-    let dialog = active(app);
+    let dialog = active_here(ctx, app);
+    let is_main = ctx.viewport_id() == egui::ViewportId::ROOT;
     // The editable value fields drawn from here on replace last frame's record,
     // which [`take_caret_presses`] reads while routing this frame's keys.
     crate::material::text_field::begin_value_frame(ctx);
@@ -583,14 +616,24 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     }
     ctx.data_mut(|d| d.insert_temp(open_slot, dialog.is_some()));
     // The model loading and download windows take no keys; they show
-    // whenever their state is set, as in the TUI.
-    progress::show(ctx, app);
-    // The run-cost banner is not a modal; it sits above everything.
-    banner::show(ctx, app);
+    // whenever their state is set, as in the TUI: once, so in the main window or
+    // in the one that shows the dialog.
+    if is_main || app_dialog(app).is_some() {
+        progress::show(ctx, app);
+    }
+    // The run-cost banner is not a modal; it sits above everything. It is about
+    // one session, so it is in the window of that.
+    if !app.is_shown_in_own_window() {
+        banner::show(ctx, app);
+    }
     // These wait: they would cover the question, or take a click meant for it.
-    if dialog != Some(ActiveDialog::WorkflowQuestion) {
+    // They come up by themselves, so they are in the main window.
+    if is_main && dialog != Some(ActiveDialog::WorkflowQuestion) {
         research_alert::show(ctx, app);
         research_plan::show(ctx, app);
+    }
+    // This one is about one session, so it is in the window of that.
+    if dialog != Some(ActiveDialog::WorkflowQuestion) {
         research_review::show(ctx, app);
     }
     match dialog {
@@ -657,7 +700,9 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
     // A text field's context menu takes Esc for itself, closing the menu without
     // closing the dialog behind it.
     text_field::close_menu_on_escape(ctx);
-    banner::prepare(ctx, app);
+    if !app.is_shown_in_own_window() {
+        banner::prepare(ctx, app);
+    }
     // A bound dialog field applies this frame's typing while the dialog is
     // drawn, which runs after the router, so a key press that follows an edit
     // would otherwise reach the App's copy of the field a frame early. Such a
@@ -1246,7 +1291,7 @@ fn modal_response<R>(
 ) -> (egui::ModalResponse<R>, bool) {
     use crate::material::dialog::{dialog_frame, dialog_headline, dialog_headline_close};
     let mut closed = false;
-    let modal = egui::Modal::new(Id::unique(id))
+    let modal = egui::Modal::new(window_slot(ctx, Id::unique(id)))
         .frame(dialog_frame(palette))
         .show(ctx, |ui| {
             // In a small window (or at a large zoom) the dialog keeps inside
@@ -1344,9 +1389,9 @@ pub(crate) fn material_modal_framed<S, R>(
     use crate::material::dialog::{
         dialog_frame, dialog_headline, dialog_headline_close, dialog_headline_close_left,
     };
-    let footer_id = Id::unique(id).with("footer_height");
+    let footer_id = window_slot(ctx, Id::unique(id)).with("footer_height");
     let mut closed = false;
-    let modal = egui::Modal::new(Id::unique(id))
+    let modal = egui::Modal::new(window_slot(ctx, Id::unique(id)))
         .frame(dialog_frame(palette))
         .show(ctx, |ui| {
             let window = ctx.content_rect();
@@ -1415,7 +1460,7 @@ pub(crate) fn material_modal_sized<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     use crate::material::dialog::dialog_frame;
-    egui::Modal::new(Id::unique(id))
+    egui::Modal::new(window_slot(ctx, Id::unique(id)))
         .frame(dialog_frame(palette))
         .show(ctx, |ui| {
             let window = ctx.content_rect();

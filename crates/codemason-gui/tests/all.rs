@@ -317,8 +317,14 @@ mod test_ribbon_overflow_gui;
 mod test_runtime_context;
 #[path = "test_sandboxes_dialog.rs"]
 mod test_sandboxes_dialog;
+#[path = "test_session_windows_dialogs.rs"]
+mod test_session_windows_dialogs;
+#[path = "test_session_windows_files.rs"]
+mod test_session_windows_files;
 #[path = "test_session_windows_gui.rs"]
 mod test_session_windows_gui;
+#[path = "test_session_windows_keys.rs"]
+mod test_session_windows_keys;
 #[path = "test_sessions_row_actions_gui.rs"]
 mod test_sessions_row_actions_gui;
 #[path = "test_sessions_row_card.rs"]

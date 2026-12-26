@@ -31,6 +31,8 @@ use codemason_agent::plugin::PluginCommand;
 use codemason_agent::skill::SkillRegistry;
 use codemason_agent::user_command::UserCommand;
 
+use super::app_dialog::DialogSessions;
+use super::dialog_opener::{DialogOpener, ResearchAskers};
 use super::session_view::{Attention, SessionView};
 use super::state::{
     App, ContextMenuState, FileListing, FileMenuState, QUEUE_CLEAR_CONFIRM_NO,
@@ -139,7 +141,7 @@ struct SessionWindow {
 
 /// What is on screen where the current session is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Screen {
+pub(super) enum Screen {
     /// The main window: the current session is the selected one.
     Main,
     /// The window of the session with this id.
@@ -170,7 +172,7 @@ pub(super) struct SessionWindows {
     windows: Vec<SessionWindow>,
     /// The session whose window has the keyboard.
     focused: Option<String>,
-    screen: Screen,
+    pub(super) screen: Screen,
     /// `Some` while another session than the selected one, or the window of
     /// the selected one, is current.
     main: Option<MainSide>,
@@ -181,6 +183,14 @@ pub(super) struct SessionWindows {
     /// The project whose services are loaded, while a command of another
     /// project than the main window's runs.
     pub(super) lent_project: Option<PathBuf>,
+    /// Where a dialog was opened, until the frontend takes it.
+    pub(super) dialog_opener: Option<DialogOpener>,
+    /// For which session each open dialog is.
+    pub(super) dialog_sessions: DialogSessions,
+    /// Whether the frontend shows a dialog that the App does not know.
+    pub(super) has_frontend_dialog: bool,
+    /// Who has asked for the research files that are being read.
+    pub(super) research_askers: ResearchAskers,
 }
 
 impl SessionWindows {
@@ -194,7 +204,16 @@ impl SessionWindows {
             menus_of: directory,
             menus: HashMap::new(),
             lent_project: None,
+            dialog_opener: None,
+            dialog_sessions: DialogSessions::default(),
+            has_frontend_dialog: false,
+            research_askers: ResearchAskers::default(),
         }
+    }
+
+    /// Whether no session has a window.
+    pub(super) const fn is_empty(&self) -> bool {
+        self.windows.is_empty()
     }
 
     fn window(&self, id: &str) -> Option<&SessionWindow> {
@@ -249,6 +268,8 @@ pub(super) struct SwappedIn {
     entered: String,
     previous: Option<String>,
     left: Left,
+    /// Whether a dialog was open that exists once in the App.
+    had_dialog: bool,
 }
 
 /// Proof that a window's session is current. Give it back to
@@ -264,9 +285,6 @@ impl App {
     /// its git branch, so that drawing and typing in the window read nothing.
     /// Does nothing when it has a window. The window of the GUI is opened by
     /// `Shell::tear_off_session`, which calls this.
-    ///
-    /// No code may open such a window for a person before permission requests, main
-    /// requests and files work there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///
@@ -296,6 +314,7 @@ impl App {
             place,
         });
         self.fill_window_menus(&directory, false);
+        self.restart_answer_delays(id);
         self.selected_window_changed(id);
         Ok(())
     }
@@ -312,6 +331,7 @@ impl App {
             return;
         }
         self.forget_session_window(id);
+        self.restart_answer_delays(id);
         if self.is_finished_subagent_session(id) {
             self.finished_subagent_views.push(id.to_string());
             if self.session_windows.main.is_none() {
@@ -319,6 +339,17 @@ impl App {
             }
         }
         self.selected_window_changed(id);
+    }
+
+    /// Count the answer delays of the session `id` from when its questions are drawn
+    /// next, which is in another window.
+    fn restart_answer_delays(&mut self, id: &str) {
+        if let Some(view) = self.open_view_mut(id) {
+            view.permission_front = None;
+            for question in &mut view.questions {
+                question.shown_at = None;
+            }
+        }
     }
 
     /// Drop the window of `id` and what was kept for it only.
@@ -347,7 +378,7 @@ impl App {
     }
 
     /// Set the status lines that begin with `wait` to "ready", in every window.
-    pub(super) fn end_wait_lines(&mut self, wait: &str) {
+    pub(crate) fn end_wait_lines(&mut self, wait: &str) {
         self.clear_resolved_status(wait);
         let main = self.session_windows.main.as_mut();
         let windows = self.session_windows.windows.iter_mut();
@@ -418,6 +449,29 @@ impl App {
         self.swap_out(entered.0, Selection::Follow);
     }
 
+    /// Do `act` while the session of a window is entered, and leave it again: it
+    /// cannot stay the current one by mistake.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - full session id.
+    /// * `act` - what to do.
+    ///
+    /// # Returns
+    ///
+    /// What `act` returned, or `None`, with nothing done, as for
+    /// [`Self::enter_session`].
+    pub fn with_entered_session<R>(
+        &mut self,
+        id: &str,
+        act: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let entered = self.enter_session(id)?;
+        let result = act(self);
+        self.leave_session(entered);
+        Some(result)
+    }
+
     /// Note which session's window has the keyboard. A session counts as read
     /// when its window gets it, and while it has it.
     ///
@@ -462,14 +516,23 @@ impl App {
             .window(id)
             .map_or("", |window| &window.title);
         let name = crate::sessions_sidebar_state::display_title(id, title);
-        let waits = self
-            .open_view(id)
-            .is_some_and(|view| view.attention() == Attention::Waiting);
-        if waits {
+        if self.waits_for_person(id) {
             format!("codemason - {name} (answer needed)")
         } else {
             format!("codemason - {name}")
         }
+    }
+
+    /// Whether something is asked in the window of the session `id`. More than
+    /// [`Attention::Waiting`], which is about what stops its turn.
+    fn waits_for_person(&self, id: &str) -> bool {
+        let is_asked = self.open_view(id).is_some_and(|view| {
+            view.attention() == Attention::Waiting
+                || view.pending_rollback.is_some()
+                || view.pending_forcecleanup.is_some()
+        });
+        let mut reviews = self.research_reviews.iter();
+        is_asked || reviews.any(|review| review.session_id.as_deref() == Some(id))
     }
 
     /// Read the titles of the windows' sessions again: after one was changed
@@ -595,6 +658,7 @@ impl App {
             Box::new((state, place))
         });
         let previous = self.session.session_id.clone();
+        self.note_dialog_sessions(previous.as_deref());
         let left = self.put_screen_aside();
         if let Some(index) = index {
             self.swap_with_background(index);
@@ -604,6 +668,7 @@ impl App {
             entered: id.to_string(),
             previous,
             left,
+            had_dialog: self.has_app_dialog(),
         })
     }
 
@@ -620,7 +685,11 @@ impl App {
             entered,
             previous,
             left,
+            had_dialog,
         } = swapped;
+        self.note_dialog_opener(had_dialog);
+        let current = self.session.session_id.clone();
+        self.note_dialog_sessions(current.as_deref());
         if selection == Selection::Follow
             && !self.is_current_session(&entered)
             && self.is_open_session(&entered)

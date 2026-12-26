@@ -58,10 +58,14 @@ mod plugin;
 pub(crate) use self::plugin::toggle_plugin_enabled;
 pub use models::model_part_from_selected_model;
 pub use plugin::marketplace_mutation_target;
+mod app_dialog;
 mod command_place;
+pub use self::app_dialog::AppDialog;
+mod dialog_opener;
 pub use self::command_place::{
     CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
 };
+pub use self::dialog_opener::DialogOpener;
 mod project_delete;
 pub use project_delete::{JobToDelete, ProjectContents, SessionToDelete};
 mod project_services;
@@ -84,6 +88,7 @@ pub use self::store_cache::{
     SlotData, StoreCache, StoreCacheKey,
 };
 mod session_ops;
+mod session_origin;
 mod session_registry;
 mod session_view;
 mod session_windows;
@@ -91,6 +96,7 @@ pub use self::session_windows::EnteredSession;
 pub(crate) mod sessions;
 mod side_panels;
 pub use self::session_ops::PERMISSION_ANSWER_DELAY;
+pub use self::session_origin::{OriginPlace, SessionOrigin};
 pub use self::session_registry::SessionRegistry;
 pub use self::session_view::{Attention, SessionView};
 pub use self::sessions::title_from_prompt;

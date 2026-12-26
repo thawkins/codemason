@@ -17,6 +17,7 @@
 use std::time::Instant;
 
 use super::App;
+use super::session_view::SessionView;
 use crate::input::InputAction;
 use crate::sessions_sidebar_state::{self, SessionKey};
 use crate::shortcuts::{action, action_place};
@@ -393,6 +394,7 @@ impl App {
             .map(|view| view.session_id.clone())
             .collect();
         let transcript_request = self.transcript_request;
+        let code_index_busy = self.code_index_busy;
         let menus = (
             self.slash_menu.clone(),
             self.file_menu.clone(),
@@ -422,6 +424,10 @@ impl App {
             self.select_open_view(previous.as_deref());
         }
         let is_left = self.session.session_id != previous;
+        if !is_left {
+            // Selecting the session of the window and going back has cleared it.
+            self.code_index_busy = code_index_busy;
+        }
         if is_left {
             self.leave_previous_view(previous.as_deref());
         } else if is_about_session
@@ -508,6 +514,7 @@ impl App {
             return;
         };
         let left = std::mem::replace(&mut self.session, view);
+        self.note_dialog_sessions(Some(left.session_id.as_deref().unwrap_or_default()));
         self.background.insert_front(left);
         self.after_focus_change();
     }
@@ -554,7 +561,7 @@ impl App {
                 // Each of them opens something.
                 self.note_main_outcome(MainOutcome::Shown);
                 if !Box::pin(self.run_action(&id)).await {
-                    self.frontend_actions.push_back(id);
+                    self.ask_frontend(id);
                 }
             }
             MainAction::Panel(toggle) => Box::pin(self.run_panel_toggle(toggle)).await,
@@ -649,11 +656,11 @@ impl App {
         true
     }
 
-    /// Whether the main window has yet to do something for the current session.
-    pub(super) fn waits_for_main_window(&self) -> bool {
+    /// Whether the main window has yet to do something for the session of `view`.
+    pub(super) fn waits_for_main_window(&self, view: &SessionView) -> bool {
         self.main_requests
             .iter()
-            .any(|request| self.is_current_session(&request.session))
+            .any(|request| view.session_id.as_ref() == Some(&request.session))
     }
 
     /// Put the prompt of the current session aside.

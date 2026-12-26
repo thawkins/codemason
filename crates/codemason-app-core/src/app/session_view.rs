@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use codemason_agent::agent::AgentInfo;
 use codemason_agent::message::Message;
@@ -31,7 +31,7 @@ use codemason_agent::permission::PermissionRequest;
 use codemason_agent::team::{SwarmState, TeamConfig, TeamMember};
 
 use super::state::{
-    ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup,
+    ContextPartitionSnapshot, InputRenderCache, LlmRequestStat, MessageLineGroup, MessageOrigin,
     PendingForceCleanup, PendingQuestion, PlanApprovalState, QueuedInput, RoleMode,
     RollbackOfferState, SETTLED_PLANS_MAX, SETTLED_QUESTIONS_MAX, SettledPlan, SettledQuestion,
     SettledSpec, SpecImplState,
@@ -39,6 +39,8 @@ use super::state::{
 
 /// State owned by one open session.
 pub struct SessionView {
+    /// Tells this view from every other one, also before its session has an id.
+    pub(super) serial: u64,
     /// Chat message history.
     pub messages: Vec<Message>,
     /// Scroll offset for the message view (lines from bottom).
@@ -262,8 +264,8 @@ pub struct SessionView {
     /// The front of the queue is the currently displayed dialog; subsequent
     /// requests are shown one-at-a-time as earlier ones are resolved.
     pub permission_queue: VecDeque<PermissionRequest>,
-    /// The front permission request's id and when it became the front, for
-    /// the answer guard (`App::permission_answerable`).
+    /// The id of the front permission request that was drawn last, and since when it
+    /// is on the screen, for the answer guard (`App::permission_answerable`).
     pub permission_front: Option<(String, std::time::Instant)>,
     /// Pending questions awaiting the user's answer, each carrying its own
     /// draft, selection and answer-delay stamp (spec `userquestion` FR-003).
@@ -458,6 +460,35 @@ impl SessionView {
         self.queue_awaits_prompt && !self.input.trim().is_empty()
     }
 
+    /// Whether a turn or a compaction keeps the queue from going on. The end of
+    /// either comes back for it. A view that is no session yet has no queue.
+    pub(super) fn is_queue_held(&self) -> bool {
+        self.session_id.is_none()
+            || self.is_processing
+            || self.compact_in_progress
+            || self.auto_compact_in_progress
+            || self.pending_send_after_compact.is_some()
+    }
+
+    /// Whether a turn was dispatched that has not ended. `is_processing` says so only
+    /// from its first event on.
+    ///
+    /// The job of a turn holds the cancel flag until it is over. So this also sees the
+    /// end of one that no event tells: a prompt that could not be stored, or a skill
+    /// that ran in a session of its own. The flag alone stays set after those.
+    pub(super) fn is_turn_dispatched(&self) -> bool {
+        self.cancel_flag
+            .as_ref()
+            .is_some_and(|flag| Arc::strong_count(flag) > 1)
+    }
+
+    /// Whether the next queued entry is a slash command that a person typed.
+    pub(super) fn next_queued_is_command(&self) -> bool {
+        self.input_queue
+            .front()
+            .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
+    }
+
     /// Creates the view for a session that has not been created or resumed
     /// yet: empty transcript and input, no session id, idle run state.
     ///
@@ -473,7 +504,9 @@ impl SessionView {
     /// and `active_backend` is empty; the caller sets the session's model and
     /// backend (see `App::new`).
     pub fn new(agent_name: String, agent_info: AgentInfo, current_agent_index: usize) -> Self {
+        static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
         Self {
+            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
             messages: Vec::new(),
             scroll_offset: 0,
             force_new_message: false,

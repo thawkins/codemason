@@ -1,6 +1,7 @@
 # Tear-off tabs and session windows
 
-Status: approved 2026-12-24. It builds on the two tabs of the
+Status: approved 2026-12-24. Parts 1 and 2 are built (`SPEC.md`, 6.1d and 6.1e); part 3
+is not. It builds on the two tabs of the
 [workflow editor](2026-12-23-workflow-editor-design.md).
 
 ## Intent
@@ -110,8 +111,9 @@ title is the title of the tab.
   what the project of that session has.
 - **Status line:** a short one: state, model, folder, and the messages that commands
   write there. A message appears in the window whose command wrote it.
-- **Questions:** permission requests, questions, plan approvals and rollback offers of
-  a session appear in its window and block only that window.
+- **Questions:** permission requests, questions, plan approvals, rollback offers,
+  force-cleanups and the lists of a research to be checked of a session appear in its
+  window and block only that window.
 - Work in one window does not disturb another: each keeps its own scroll position,
   text selection, draft and open menu.
 - When the session is deleted or closed, its window closes. A finished sub-agent's
@@ -125,10 +127,10 @@ differs is where the person sees the result. The rule is per subcommand:
 
 | Group | Examples | In a session window |
 | --- | --- | --- |
-| Works on the session or its project | `/clear`, `/compact`, `/cancel`, `/resume`, `/context`, `/model`, `/agent`, `/undo`, `/queue`, `/loop`, `/spec`, `/research`, `/team`, `/review`, `/project rename` | Same as in the main window |
+| Works on the session or its project | `/clear`, `/compact`, `/cancel`, `/resume`, `/context`, `/model`, `/agent`, `/undo`, `/queue`, `/loop`, `/spec`, `/research`, `/team`, `/review`, `/triggers`, `/project rename` | Same as in the main window |
 | Shows another session | `/session switch`, `/session new` and every other subcommand that selects a session | The main window changes and comes to the front. The window keeps its session |
-| Shows a panel or a workflow of the session | `/workflow view`, `/workflow edit`, and the shortcuts for `Tasks`, `Memory`, `Context` | The main window selects this session, so that the panel is about it, and the panel comes to the front, in the main window or its own |
-| Changes the whole app | `/theme`, `/config`, `/provider`, `/router`, `/mcp`, `/plugins`, `/connectors`, `/yolo`, `/security`, `/i18n`, `/verbosity`, `/thinking-display`, `/mouse`, `/websearch`, `/webapi`, `/alog`, `/editlog`, `/gcf`, `/db`, `/cron`, `/triggers`, `/update`, `/reload`, `/log`, `/quit` | Works at once for all windows |
+| Shows a panel or a workflow of the session | `/log`, `/memory`, `/task`, `/workflow view`, `/workflow edit`, and the shortcuts for `Tasks`, `Memory`, `Context` | The main window selects this session, so that the panel is about it, and the panel comes to the front, in the main window or its own |
+| Changes the whole app | `/theme`, `/config`, `/provider`, `/router`, `/mcp`, `/plugins`, `/connectors`, `/yolo`, `/security`, `/i18n`, `/verbosity`, `/thinking-display`, `/mouse`, `/websearch`, `/webapi`, `/alog`, `/editlog`, `/gcf`, `/db`, `/cron`, `/update`, `/reload`, `/quit` | Works at once for all windows |
 
 - The plan lists every command and subcommand with its group, and a test fails when one
   has no group.

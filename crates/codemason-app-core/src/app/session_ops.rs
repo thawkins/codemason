@@ -35,6 +35,7 @@ use crate::app::state::{
     image_mime_type, is_image_path, percent_decode_path, save_clipboard_image_to_temp,
 };
 
+use crate::app::session_view::SessionView;
 use crate::app::{CacheSlot, CacheView, SlotData, StoreCache, StoreCacheKey};
 
 // Helpers
@@ -43,7 +44,7 @@ use crate::app::check_it::stored_state_refusal;
 use crate::app::helpers::{MentionSpan, short_id, short_session_id};
 use crate::app::wrap_it::branch_is_protected;
 
-/// How long a permission request must have been the front of the queue
+/// How long a permission request must have been on the screen
 /// before `y`, `a` or `n` answers it (see `App::permission_answerable`).
 /// Longer than a double-click or a key repeat, shorter than reading the
 /// request.
@@ -1535,8 +1536,8 @@ impl App {
     /// since the last call, starting its answer delay
     /// ([`PERMISSION_ANSWER_DELAY`]).
     ///
-    /// Called when a request arrives, when one is answered or removed, and
-    /// by a frontend when it draws the dialog.
+    /// Only for a frontend, when it draws the dialog. A request that arrives in a
+    /// session that is not on the screen has not been seen by anyone.
     pub fn note_permission_front(&mut self) {
         let front = self.session.permission_queue.front().map(|r| r.id.clone());
         let noted = self.session.permission_front.as_ref().map(|(id, _)| id);
@@ -1547,7 +1548,7 @@ impl App {
     }
 
     /// Whether the front permission request may be answered now: it has
-    /// been the front for [`PERMISSION_ANSWER_DELAY`], so a quick second
+    /// been drawn for [`PERMISSION_ANSWER_DELAY`], so a quick second
     /// answer (a double `y`, a double-click) cannot grant the request that
     /// replaced an answered one before the user saw it.
     ///
@@ -1857,7 +1858,6 @@ impl App {
                 allowed,
                 decision,
             });
-        self.note_permission_front();
         if self.session.permission_queue.is_empty() {
             self.status_after_permissions(self.is_current_session(&req.session_id));
         }
@@ -1897,7 +1897,30 @@ impl App {
     /// awaiting review is not a lock for the same reason.
     #[doc(hidden)]
     pub fn is_input_locked(&self) -> bool {
-        !self.session.permission_queue.is_empty()
+        self.is_prompt_held() || self.has_dialog_over_prompt()
+    }
+
+    /// Whether the input field is locked with nothing to answer: its text is out in
+    /// the external editor, or a compaction runs. What is attached meanwhile is for
+    /// the next message.
+    #[must_use]
+    pub fn is_prompt_held(&self) -> bool {
+        self.is_prompt_in_editor()
+            || self.session.compact_in_progress
+            || self.session.auto_compact_in_progress
+            || self.session.pending_send_after_compact.is_some()
+    }
+
+    /// Whether an overlay that takes the keystrokes locks the input field
+    /// ([`Self::is_input_locked`]).
+    #[must_use]
+    pub fn has_dialog_over_prompt(&self) -> bool {
+        // The questions of the session are answered in its own window, if it has one.
+        let is_asked = !self.is_shown_in_own_window()
+            && (!self.session.permission_queue.is_empty()
+                || self.session.pending_forcecleanup.is_some()
+                || self.session.pending_rollback.is_some());
+        is_asked
             || self.provider_setup.is_some()
             || self.mcp_discover.is_some()
             || self.plugins_list.is_some()
@@ -1910,8 +1933,6 @@ impl App {
             // key while open, so no character may reach the input buffer
             // behind it either.
             || self.sidebar.rename.is_some()
-            || self.session.pending_forcecleanup.is_some()
-            || self.session.pending_rollback.is_some()
             || self.pending_memory_delete.is_some()
             || self.pending_router_save.is_some()
             // The destructive row-action confirmation dialog (spec `agentui`
@@ -1928,10 +1949,6 @@ impl App {
             || self.palette.is_some()
             || self.context_menu.is_some()
             || self.show_shortcuts
-            || self.external_editor_open
-            || self.session.compact_in_progress
-            || self.session.auto_compact_in_progress
-            || self.session.pending_send_after_compact.is_some()
             // The queue-control menu (ALT-Q) is a modal overlay that swallows
             // every keystroke, so it must never let a character reach the input
             // buffer (spec `inputqueue` FR-031). The per-key interception lives
@@ -3991,12 +4008,7 @@ impl App {
         loop {
             let next_pending = self.session.queue_next_pending;
             self.session.queue_next_pending = false;
-            if self.session.session_id.is_none()
-                || self.session.is_processing
-                || self.session.compact_in_progress
-                || self.session.auto_compact_in_progress
-                || self.session.pending_send_after_compact.is_some()
-            {
+            if self.session.is_queue_held() {
                 // FR-030: a `Next` that cannot dispatch yet stays pending and is
                 // retried at the next safe turn boundary instead of being lost.
                 self.session.queue_next_pending = next_pending;
@@ -4019,7 +4031,7 @@ impl App {
             // What was written after a command that the main window runs goes
             // after it: `/session close` must not close over a turn that the next
             // entry has started.
-            if self.waits_for_main_window() {
+            if self.waits_for_main_window(&self.session) {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4027,7 +4039,12 @@ impl App {
             // A slash command acts on the focused view and project (its menus,
             // pickers, command and agent lists), so a parked session's queued
             // command waits until that session is focused (audit AC3-04).
-            if self.in_background_swap && self.next_queued_is_command() {
+            if self.in_background_swap && self.session.next_queued_is_command() {
+                self.session.queue_next_pending = next_pending;
+                self.session.queue_awaits_focus = true;
+                return;
+            }
+            if self.queue_waits_for_dialog(&self.session) {
                 self.session.queue_next_pending = next_pending;
                 self.session.queue_awaits_focus = true;
                 return;
@@ -4035,35 +4052,55 @@ impl App {
             let Some(entry) = self.session.input_queue.pop_front() else {
                 return;
             };
+            let had_dialog = self.has_app_dialog();
+            let is_busy = self.dispatch_queued_input(entry).await;
+            self.note_dialog_opener(had_dialog);
             if next_pending {
                 // `Next` runs exactly one entry, so the drain ends here.
-                self.dispatch_queued_input(entry).await;
                 return;
             }
             // A plain message starts an asynchronous turn that sets `is_processing`,
             // so it ends the drain; a synchronous slash command leaves the boundary
             // free and the loop continues with the next queued entry.
-            if self.dispatch_queued_input(entry).await {
+            if is_busy {
                 return;
             }
         }
     }
 
-    /// Whether the next queued entry is a slash command that a person typed.
-    pub(super) fn next_queued_is_command(&self) -> bool {
-        self.session
-            .input_queue
-            .front()
-            .is_some_and(|e| e.origin == MessageOrigin::User && e.text.starts_with('/'))
+    /// Whether the next housekeeping pass gets the queue of `view` going, which
+    /// [`Self::advance_input_queue`] has left for something that is over now: a
+    /// request to the main window, an open dialog, or that nothing showed the
+    /// session. Those end after the pass or between two, so the frontend has to be
+    /// told that one is needed. It asks what that function asks: a queue that would
+    /// stop there again must not keep the app awake.
+    ///
+    /// Only a turn that was dispatched and has not started yet does keep it awake
+    /// ([`SessionView::is_turn_dispatched`]): it can end without an event, and then
+    /// nothing else would come back for the queue.
+    pub(super) fn queue_can_go_on(&self, view: &SessionView) -> bool {
+        let id = view.session_id.as_deref();
+        let is_shown = || {
+            id == self.session.session_id.as_deref()
+                || id.is_some_and(|id| self.has_session_window(id))
+        };
+        view.queue_awaits_focus
+            && !view.is_queue_held()
+            && (view.queue_next_pending || !view.returned_prompt_waits())
+            && !self.waits_for_main_window(view)
+            && (!view.next_queued_is_command() || is_shown())
+            && !self.queue_waits_for_dialog(view)
     }
 
     /// Resume a queue drain that stopped at a slash command while the focused
     /// session was parked (audit AC3-04). Called on every housekeeping pass;
     /// a no-op unless the drain is waiting for focus. The marker stays set
     /// until the drain gets past its boundary guards, so a compaction started
-    /// in between only postpones the command to a later pass.
+    /// in between only postpones the command to a later pass. So does a turn that
+    /// was dispatched and has not started yet: autopilot can start one just before
+    /// this, and a second one would run beside it.
     pub async fn resume_queue_after_focus(&mut self) {
-        if self.session.queue_awaits_focus {
+        if self.session.queue_awaits_focus && !self.session.is_turn_dispatched() {
             self.advance_input_queue().await;
         }
     }

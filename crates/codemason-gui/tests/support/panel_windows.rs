@@ -8,7 +8,8 @@ use std::cell::{Ref, RefMut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use codemason_app_core::app::App;
+use codemason_agent::message::Message;
+use codemason_app_core::app::{App, SessionView};
 use codemason_app_core::diff_view::file_diff;
 use codemason_app_core::workflow_editor::Document;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
@@ -43,7 +44,7 @@ pub const CTRL: Modifiers = Modifiers {
 };
 
 /// The seconds from one frame of the harness to the next.
-const STEP: f64 = 0.25;
+pub const STEP: f64 = 0.25;
 
 /// A running window over a project folder of its own.
 pub struct Rig {
@@ -51,6 +52,8 @@ pub struct Rig {
     pub harness: Harness<'static, SharedShell>,
     pub windows: FakeWindows,
     pub dir: tempfile::TempDir,
+    /// What the agent tells the window arrives here.
+    pub agent: tokio::sync::mpsc::UnboundedSender<codemason_agent::event::Event>,
     _config: support::ScratchGlobalConfig,
 }
 
@@ -86,6 +89,15 @@ pub fn rig_with(layout: &Layout<PaneId>) -> Rig {
 
 /// A window over the project, the layout and the keys (`keys.json`) in `dir`.
 pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
+    rig_with_shell(dir, frame, |shell| shell)
+}
+
+/// [`rig_over`] with what `finish` does to the shell before its first frame.
+pub fn rig_with_shell(
+    dir: tempfile::TempDir,
+    frame: Frame,
+    finish: impl FnOnce(Shell) -> Shell,
+) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let config = support::scratch_global_config("{}");
     let workflows = dir.path().join(".codemason/workflows");
@@ -110,7 +122,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
             .open(vec![file_diff("a.rs", "old\n", "new\n")], 0);
         app
     };
-    let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
+    let (agent, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let (keymap, problems) = load_keymap(Platform::Linux, &dir.path().join("keys.json"));
     assert_eq!(problems, [] as [String; 0]);
@@ -119,6 +131,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
         .with_keymap(keymap)
         .with_title_bar(frame)
         .with_sources(events, logs, runtime.handle().clone());
+    let shell = finish(shell);
     let mut harness = Harness::builder()
         .with_size(vec2(1400.0, 900.0))
         .allow_missing_glyphs()
@@ -134,6 +147,7 @@ pub fn rig_over(dir: tempfile::TempDir, frame: Frame) -> Rig {
         harness,
         windows,
         dir,
+        agent,
         _config: config,
     }
 }
@@ -167,6 +181,19 @@ impl Rig {
         self.steps(5);
     }
 
+    /// Runs `commands` one after the other in the window of the session `id`, as
+    /// when its queue goes on, and draws nothing yet.
+    pub fn run_in_window(&mut self, id: &str, commands: &[&str]) {
+        let mut shell = self.harness.state().shell().borrow_mut();
+        let app = shell.app_mut();
+        let entered = app.enter_session(id).expect("it has a window");
+        for command in commands {
+            self.runtime.block_on(app.execute_slash_command(command));
+        }
+        app.leave_session(entered);
+        self.harness.ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
     /// Does what a tab, a menu or a command asks the shell for.
     pub fn ask_shell(&mut self, ask: impl FnOnce(&mut Shell, &egui::Context)) {
         let ctx = self.harness.ctx.clone();
@@ -198,6 +225,16 @@ impl Rig {
             self.windows
                 .step_without_main(&self.harness.ctx, STEP, |ctx| shell.borrow_mut().logic(ctx));
         }
+    }
+
+    /// Lets a second pass in which the desktop draws no window at all, as while all
+    /// are minimized. Returns how often the logic of the main window ran.
+    pub fn wait_hidden(&mut self) -> usize {
+        let shell = self.harness.state().shell();
+        let logic = |ctx: &egui::Context| shell.borrow_mut().logic(ctx);
+        let steps = 0..4;
+        let ran = steps.filter(|_| self.windows.step_hidden(&self.harness.ctx, STEP, logic));
+        ran.count()
     }
 
     /// Draws frames until `done`.
@@ -270,6 +307,12 @@ impl Rig {
         self.steps(5);
     }
 
+    /// Drops the files at `paths` on the main window, in one go.
+    pub fn drop_on_main(&mut self, paths: &[&Path]) {
+        let files = support::windows::dropped(paths);
+        self.harness.input_mut().dropped_files.extend(files);
+    }
+
     pub fn click_in(&mut self, window: impl Into<WindowKey>, label: &str) {
         self.windows.click(viewport_id(window), label);
         self.steps(3);
@@ -338,4 +381,64 @@ pub fn press(modifiers: Modifiers, key: Key) -> Event {
         repeat: false,
         modifiers,
     }
+}
+
+/// Opens a session for each of `names`, each with one message `message of <name>`,
+/// and selects the last one.
+pub fn open_sessions<const N: usize>(rig: &mut Rig, names: [&str; N]) -> [String; N] {
+    let folder = rig.app().cwd_path.clone();
+    let ids = names.map(|name| {
+        let mut id = String::new();
+        rig.act(|app| {
+            app.open_new_session_in(folder.clone()).expect("session");
+            id = app.session.session_id.clone().expect("id");
+            let text = format!("message of {name}");
+            app.session.messages = vec![Message::user_text(&id, text)];
+        });
+        id
+    });
+    rig.steps(5);
+    ids
+}
+
+/// Selects the session `id`.
+pub fn select(rig: &mut Rig, id: &str) {
+    rig.act(|app| app.switch_to_session(id).expect("select"));
+    rig.steps(5);
+}
+
+/// Changes the open sessions `ids`, and selects the last one.
+pub fn change<const N: usize>(
+    rig: &mut Rig,
+    ids: [&String; N],
+    change: impl Fn(&mut SessionView, &str),
+) {
+    rig.act(|app| {
+        for id in ids {
+            app.switch_to_session(id).expect("select");
+            change(&mut app.session, id);
+        }
+    });
+    rig.steps(5);
+}
+
+/// The open session `id`, selected or not.
+pub fn view<R>(rig: &Rig, id: &str, read: impl FnOnce(&SessionView) -> R) -> R {
+    let app = rig.app();
+    let mut views = std::iter::once(&app.session).chain(app.background.iter());
+    read(
+        views
+            .find(|view| view.session_id.as_deref() == Some(id))
+            .expect("the session is open"),
+    )
+}
+
+/// What is typed and not sent in the session `id`.
+pub fn draft(rig: &Rig, id: &str) -> String {
+    view(rig, id, |view| view.input.clone())
+}
+
+/// The session that the main window works on.
+pub fn selected(rig: &Rig) -> Option<String> {
+    rig.app().session.session_id.clone()
 }

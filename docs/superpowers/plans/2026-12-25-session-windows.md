@@ -10,14 +10,15 @@
 
 **Spec:** [`docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`](../specs/2026-12-24-tear-off-tabs-design.md), "Part 2: session windows", "Which session a command works on", "How it is built", "Speed".
 
-## Two pull requests
+## Three pull requests
 
 | Pull request | Tasks | Useful by itself because |
 | --- | --- | --- |
 | A: results go to their own session | 1 to 4 | Today a late result can land in the wrong session, or be lost, when the person selects another one meanwhile |
-| B: session windows | 5 to 13 | The windows |
+| B: the inner part of session windows | 5 to 8 | Other work builds on it: the app can act for the session of a window |
+| C: session windows | 9 to 13 | The windows, which a person can open |
 
-B starts when A is merged. Task 2 can stop the work: see its last step.
+B starts when A is merged, and C when B is. Task 2 can stop the work: see its last step.
 
 ## Global Constraints
 
@@ -302,6 +303,8 @@ Decisions:
   - `an_idle_window_asks_for_no_redraw`: a repaint delay of at least one second.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui`. Expected: PASS. Commit `feat: a session can have a window of its own`.
 
+## Pull request C
+
 ### Task 9: Keys and commands in a session window
 
 **Files:** Modify `src/shell/session_windows.rs`, `src/shell/input.rs`, `src/shell/actions.rs`, `src/shell/panel_windows.rs`; test `tests/test_session_windows_keys.rs`.
@@ -369,8 +372,35 @@ Decisions:
 
 **Files:** Modify `benches/bench_session_windows.rs`, `SPEC.md` (section 6.1d), `GUI-QUICKSTART.md`, `QUICKSTART.md`, `CHANGELOG.md`, `docs/NEWUI.md`, and the spec's status line, its table of commands (`/triggers`, `/log`) and its list of questions (force-cleanup).
 
-- [ ] **Step 1:** Change the bench to the real `Shell` with four session windows. Expected: under 16 ms per frame. Write the figure below. If it is over, find the cause before anything else is changed.
-- [ ] **Step 2:** Write the documents. Run `python3 scripts/check-doc-links.py`. Expected: `doc links ok`.
+- [x] **Step 1:** Change the bench to the real `Shell` with four session windows. Expected: under 16 ms per frame. Write the figure below. If it is over, find the cause before anything else is changed.
+
+Measured 2026-12-27, release build, 11th Gen Intel Core i7-1165G7 @ 2.80GHz, three runs of 107 frames for each case, load average 0.2 to 3.5 around them. A frame is the main window, with a fifth session of 1,000 messages, and then every session window, with the swap of its session:
+
+| Session windows of 1,000 messages | Median | 95% | Slowest |
+| --- | --- | --- | --- |
+| None, the selected session streaming | 2.0 to 2.1 ms | 2.8 ms | 3.3 ms |
+| 1, streaming | 2.6 ms | 3.3 to 3.4 ms | 5.1 ms |
+| 4, one streaming | **4.2 to 4.3 ms** | 4.9 to 5.0 ms | **5.9 ms** |
+| 4, nothing changing | 3.5 ms | 3.7 to 3.8 ms | 4.1 ms |
+
+So the limit of 16 ms holds for a reply of an ordinary length: the streamed one is cut back once it has grown by 4,000 bytes (`STREAM_LIMIT`). It is rendered as a whole each time, at most every 33 ms, so the cost of a frame grows with it. With a reply of 32 to 36 KB, three more runs of 107 frames on the same computer, load average 1.2 to 2.7 around them:
+
+| Session windows, a reply of about 32 KB streaming | Median | 95% | Slowest |
+| --- | --- | --- | --- |
+| None, in the selected session | 13.2 to 13.5 ms | 14.8 to 15.6 ms | 19.8 ms |
+| 1 | 13.7 ms | 15.3 to 16.1 ms | 20.5 ms |
+| 4, in one of them | 15.5 to 15.6 ms | 16.9 to 17.3 ms | 21.9 ms |
+
+There the limit does not hold for the slower frames, also without any session window: about 11 ms are the long reply itself, and four windows add 2 to 2.5 ms, as they do with a short one. Nothing was changed for that. In the same runs the four rows above were 2.2, 2.7, 4.4 to 4.5 and 3.6 to 3.7 ms in the median, the slowest frame 6.7 ms.
+
+The figures contain the accessibility tree, which the harness needs and the app builds only for a screen reader. They leave out tessellation and painting. The transcripts alone (the cases of Task 2): 0.46 to 0.48, 1.03 to 1.08 and 0.75 to 0.79 ms.
+
+Measured beside it:
+
+- The copy of the layer list (`note_layers`): 0.13 microseconds in a pass, with one visible layer. It does not matter.
+- Opening a window, on the UI thread, once: 1.3 ms in the folder of the main window (git), 20 to 21 ms in another project of 10,000 files (at most 25 ms). With the first frame of the window: 6.4 and 26 ms. The files were in the cache of the system; a cold or a network disk was not measured.
+- An app at rest with four windows asks for no frame in a minute of egui's time (`an_app_with_four_idle_windows_draws_nothing`), with the session list hidden, no workflow run shown and without a blinking cursor. Otherwise windows in which nothing changes are redrawn, although the app is idle, so the global constraint is not met there: every frame of the main window redraws all session windows (`wake_panel_windows`), which is the 3.5 ms of the row "nothing changing". Such frames come twice a second while the cursor blinks in the main window, every 20 seconds while the session list is shown (it looks for pull requests), and every 3 seconds while the Workflow tab shows a run. In a session window with the keyboard, the cursor redraws only that window. This stays as it is.
+- [x] **Step 2:** Write the documents. Run `python3 scripts/check-doc-links.py`. Expected: `doc links ok`.
 - [ ] **Step 3:** Run, output to files in `target/temp/`: `cargo fmt --check`; clippy, rustdoc and the dead-code lint with the flags that CI uses; the `scripts/check-*` guards; `cargo test --workspace --doc`; `cargo nextest run --workspace --features codemason-tools-extended/test-ssrf-bypass --no-fail-fast`. Expected: all clean. Commit `docs: sessions in windows of their own`.
 - [ ] **Step 4:** By hand, by the user, on GNOME with Wayland, before the pull request:
   1. Tear three sessions off, put them on another monitor, and let two of them work at once. Is typing quick in the third?

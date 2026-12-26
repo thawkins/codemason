@@ -1,9 +1,10 @@
 //! Several session transcripts in windows of one `egui::Context`, for the
-//! bench `bench_session_windows` and the test `test_messages_windows`.
+//! bench `bench_session_windows` and the test `test_messages_windows`. The
+//! transcripts themselves are also those of the bench's whole `Shell`.
 //!
 //! Each window has a viewport of its own, so egui keeps a cache of laid-out
-//! text for each, as it does in the app. A window has an [`App`] of its own,
-//! because app-core has no public way to draw a parked session.
+//! text for each, as it does in the app. A window has an [`App`] of its own, so
+//! that a frame is only the transcripts, without a swap of sessions.
 //!
 //! Dependencies: `egui`, `codemason-app-core` and [`MessagesView`].
 
@@ -23,11 +24,11 @@ use egui::{RawInput, ViewportId, ViewportInfo};
 const WINDOW_SIZE: egui::Vec2 = egui::Vec2::new(720.0, 800.0);
 
 /// What the streamed reply grows by in one step: 40 characters.
-const DELTA: &str = "the reply goes on with **more** words. \n";
+pub const DELTA: &str = "the reply goes on with **more** words. \n";
 
 /// How far the streamed reply grows before it is cut back, in bytes, so that
 /// a long run of steps measures a reply of an ordinary length.
-const STREAM_LIMIT: usize = 4000;
+pub const STREAM_LIMIT: usize = 4000;
 
 /// One session and the view that draws it.
 struct SessionWindow {
@@ -173,7 +174,7 @@ fn reply(app: &App) -> &str {
 /// `count` messages of session `sid`: prompts, replies with a code block and
 /// replies with a tool call, in turn. The last one is a reply that ends in
 /// text.
-fn transcript(sid: &str, count: usize) -> Vec<Message> {
+pub fn transcript(sid: &str, count: usize) -> Vec<Message> {
     let text_reply = |i: usize| {
         Message::new(
             sid,

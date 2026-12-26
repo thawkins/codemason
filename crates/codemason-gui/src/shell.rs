@@ -57,9 +57,12 @@
 
 mod actions;
 mod background;
+mod dialog_home;
 mod dock_sync;
 mod dock_view;
+mod file_answers;
 mod input;
+mod main_requests;
 mod overlays;
 mod panel_windows;
 mod session_windows;
@@ -79,7 +82,7 @@ use craft_ui::docking::{Action, Layout};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::dialogs;
+use crate::dialogs::{self, Front};
 use crate::dock::{self, HiddenPanes, PaneId};
 use crate::keys::{KeyRouter, default_keymap};
 use crate::palette::Palette;
@@ -97,7 +100,9 @@ use crate::ribbon::{RibbonState, ribbon_ui, title_strip_ui};
 use crate::theme::ThemeApplier;
 pub use background::wake_after;
 use dock_view::tab_click_keys;
-use panel_windows::ClosedWindow;
+use file_answers::FileAnswer;
+use main_requests::MainCall;
+use panel_windows::{ClosedWindow, waiting_note};
 use session_windows::SessionWindow;
 pub use shared::SharedShell;
 
@@ -151,6 +156,8 @@ pub struct Shell {
     /// What to do about the keyboard of the workflow's window when that is drawn
     /// next: [`workflow_tab::keyboard`] acts on the window that is being drawn.
     workflow_call: Option<fn(&egui::Context, &mut App)>,
+    /// The same for the keyboard of the main window.
+    main_call: Option<fn(&egui::Context, &mut App)>,
     /// The actions without a key press that were asked for in a panel window.
     /// They run in the next frame of the main one.
     window_actions: Vec<String>,
@@ -161,10 +168,25 @@ pub struct Shell {
     /// Whether [`Self::logic`] has run since the last frame of the main window. In
     /// the pass of a panel window that means that the desktop does not draw it.
     awaits_frame: bool,
-    /// Whether the panel windows have called for the main one since then.
-    has_called_main: bool,
+    /// How the other windows have called for the main one since then.
+    main_call_state: MainCall,
+    /// Whether the main window does now what a queue has asked it for.
+    runs_queued: bool,
+    /// Whether the next frame of the main window forgets the keys and the clicks
+    /// that come with it: another session was selected meanwhile, or a question has
+    /// come up.
+    drops_input: bool,
     /// Whether a dialog stopped the panel windows at the end of the last frame.
     blocked_windows: bool,
+    /// The window that shows the dialog that is open, or `None` for the main one.
+    dialog_home: Option<WindowKey>,
+    /// What the main window has shown in front in its last frame.
+    drawn_front: Option<Front>,
+    /// Whether an overlay was open when the App was told last.
+    had_overlay: bool,
+    /// Whether the main window waited for the dialog of another one in its last
+    /// frame.
+    had_to_wait: bool,
     /// Puts the floating pane window that is being dragged back where it was.
     window_drag: Option<Action<PaneId>>,
     /// Toggle chords that close panes closed from the dock's chrome, run
@@ -178,6 +200,8 @@ pub struct Shell {
     theme: ThemeApplier,
     /// The native file dialogs the ribbon queues.
     files: FileDialogs,
+    /// What was chosen in them, until its session can take it.
+    file_answers: Vec<FileAnswer>,
     /// app-core's exit steps have run (once, whichever path quit).
     quit_finished: bool,
     /// Arm app-core's exit safety net when quitting (the real window only;
@@ -257,17 +281,25 @@ impl Shell {
             session_windows: BTreeMap::new(),
             came_back: None,
             workflow_call: None,
+            main_call: None,
             window_actions: Vec::new(),
             closed_windows: Vec::new(),
             removed_windows: Vec::new(),
             awaits_frame: false,
-            has_called_main: false,
+            main_call_state: MainCall::None,
+            runs_queued: false,
+            drops_input: false,
             blocked_windows: false,
+            dialog_home: None,
+            drawn_front: None,
+            had_overlay: false,
+            had_to_wait: false,
             window_drag: None,
             close_keys: Vec::new(),
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
             files: FileDialogs::new(),
+            file_answers: Vec::new(),
             quit_finished: false,
             force_exit: false,
             quit_mcp_timeout: codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT,
@@ -502,6 +534,7 @@ impl Shell {
     fn run_native_menu(&mut self, ctx: &egui::Context) {
         let modal = dialogs::locks_prompt(&self.app)
             || dialogs::overlay_open(ctx)
+            || self.waits_for_dialog(ctx, None)
             || crate::dock_tabs::open_menu(ctx).is_some();
         let Some((native, layout)) = self.native_menu.as_mut() else {
             return;
@@ -612,7 +645,8 @@ impl Shell {
         self.theme.sync(ui.ctx(), &tokens);
         self.sync_dock(ui.ctx());
         let palette = Palette::from_tokens(&tokens);
-        let menus_enabled = !dialogs::locks_prompt(&self.app);
+        let is_waiting = self.waits_for_dialog(ui.ctx(), None);
+        let menus_enabled = !is_waiting && !dialogs::locks_prompt(&self.app);
         let mut chosen = None;
         let title = self.window_title();
         let frame = &self.frame;
@@ -620,6 +654,10 @@ impl Shell {
             // The caption buttons stay usable while a modal asks.
             chosen = title_strip_ui(ui, &palette, &title, menus_enabled, frame);
         });
+        let area = ui.available_rect_before_wrap();
+        if is_waiting {
+            ui.disable();
+        }
         let was_collapsed = self.ribbon.collapsed;
         egui::Panel::top("ribbon").show(ui, |ui| {
             ui.add_enabled_ui(menus_enabled, |ui| {
@@ -665,25 +703,15 @@ impl Shell {
             self.show_tab_menu(ui.ctx(), &palette);
         });
         workflow_tab::keyboard::hold(ui, &self.app);
-        if self.app.palette.is_some() {
-            dialogs::palette::set_action_keys(ui.ctx(), self.keys.action_keys());
-        }
-        // The leader waits for its second key: after a moment, list the keys.
-        let now = ui.input(|i| i.time);
-        if let Some(waited) = self.keys.leader_waited(now) {
-            if waited >= dialogs::which_key::WHICH_KEY_DELAY {
-                dialogs::which_key::show(ui.ctx(), &palette, &self.keys.leader_entries());
+        self.drawn_front = self.front_of_main(ui.ctx());
+        if is_waiting {
+            let text = self.waiting_text();
+            if waiting_note(ui.ctx(), area, &palette, &text) {
+                self.raise_dialog_home(ui.ctx());
             }
-            // Wake to show the popup, and to end the wait at its timeout.
-            let next = if waited < dialogs::which_key::WHICH_KEY_DELAY {
-                dialogs::which_key::WHICH_KEY_DELAY - waited
-            } else {
-                (self.keys.leader_timeout() - waited).max(0.0) + 0.01
-            };
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(next));
+        } else {
+            self.show_dialogs(ui.ctx(), &palette);
         }
-        self.show_overlays(ui.ctx(), &palette);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
         }
@@ -692,7 +720,9 @@ impl Shell {
             craft_window::title_bar::sync_movable(ui.ctx(), &mut self.movable_applied);
         }
         self.unfocus_sidebar_on_press_outside(ui.ctx(), sessions_rect);
-        self.run_close_keys(ui.ctx());
+        if !is_waiting {
+            self.run_close_keys(ui.ctx());
+        }
         self.save_layout_when_due(ui.ctx());
     }
 
@@ -793,8 +823,29 @@ impl Shell {
         let _context = runtime.as_ref().map(Handle::enter);
         crate::label_selection::install(ui.ctx());
         self.awaits_frame = false;
-        self.has_called_main = false;
+        self.main_call_state = MainCall::None;
+        self.settle_dialog_home(ui.ctx());
+        let was_waiting = std::mem::take(&mut self.had_to_wait);
+        let front = self.front_of_main(ui.ctx());
+        // Before anything reads it.
+        if std::mem::take(&mut self.drops_input) || (was_waiting && front.is_some()) {
+            self.drop_frame_input(ui.ctx());
+        }
         self.follow_panel_windows(ui.ctx());
+        self.settle_dialog_home(ui.ctx());
+        let new_front = self.front_of_main(ui.ctx());
+        if new_front.is_some() && new_front != front {
+            // A window that has just closed has left its question here, or something
+            // that was asked for there has opened a dialog: nobody has seen it.
+            self.drop_frame_input(ui.ctx());
+        }
+        let is_waiting = self.waits_for_dialog(ui.ctx(), None);
+        if is_waiting {
+            self.had_to_wait = true;
+            self.drop_waiting_input(ui.ctx());
+            self.prompt.stop_composing(ui.ctx(), &mut self.app);
+            ui.input_mut(|input| drop(crate::keys::take_keyboard_input(input)));
+        }
         // Before anything puts input of an earlier frame back. Keys act only
         // inside a frame, so a dialog that came up between two was opened by an
         // event, and nobody has seen it. One that a key opened keeps the keys
@@ -834,13 +885,10 @@ impl Shell {
         if !self.windows.has_pane(PaneId::Workflow) {
             crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         }
-        // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
-        clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
-        // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
-        // `Event::Paste`.
-        clipboard::request_paste_for_shift_chord(ui.ctx());
-        let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
-        dialogs::prepare(ui.ctx(), &mut self.app);
+        let focus = self.prepare_prompt(ui.ctx());
+        if !is_waiting {
+            dialogs::prepare(ui.ctx(), &mut self.app);
+        }
         // While an overlay dialog (`dialogs::overlay_open`) is up, keys
         // stay with it (Esc closes the dialog, not the turn). The quit
         // confirmation is app-core's own modal: `locks_prompt` reports it, so
@@ -859,18 +907,16 @@ impl Shell {
         //
         // A question of the workflow editor is drawn with egui's own widgets, so
         // the keys are left to those.
-        let overlay_holds_keys = dialogs::workflow_editor::is_in_front(&self.app)
-            || (!self.app.quit_confirm_open
-                && !dialogs::locks_prompt(&self.app)
-                && dialogs::overlay_open(ui.ctx()));
-        if !overlay_holds_keys {
+        if !is_waiting && !self.overlay_holds_keys(ui.ctx()) {
             self.route_keys(ui.ctx(), focus);
         }
         // A press that arrived after this frame's typing moves the caret it
         // edits only now, so the text ahead of it was edited where it was typed
         // rather than at the caret the pointer chose afterwards. The frame's own
         // presses (before the typing) were taken by `dialogs::prepare`.
-        dialogs::apply_deferred_caret_presses(ui.ctx(), &mut self.app);
+        if !is_waiting {
+            dialogs::apply_deferred_caret_presses(ui.ctx(), &mut self.app);
+        }
         // `/quit` (or any other path that stops the app) closes the window,
         // which ends `run_gui` the same way closing the window does.
         if !self.app.is_running {
@@ -885,6 +931,33 @@ impl Shell {
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
         self.follow_dialogs(ui.ctx());
+        self.note_overlays(ui.ctx());
+        // What the last clicks and keys of this frame have opened was not drawn yet.
+        let front = self.front_of_main(ui.ctx());
+        if front.is_some() && front != self.drawn_front {
+            self.drops_input = true;
+            ui.ctx().request_repaint();
+        }
+        self.note_focused_window(ui.ctx());
+    }
+
+    /// Whether the keys of the window being drawn are for one of the GUI's own
+    /// overlays or for the question of the workflow editor, not for the App.
+    fn overlay_holds_keys(&self, ctx: &egui::Context) -> bool {
+        dialogs::workflow_editor::is_in_front(&self.app)
+            || (!self.app.quit_confirm_open
+                && !dialogs::locks_prompt(&self.app)
+                && dialogs::overlay_open(ctx))
+    }
+
+    /// Draw what lies over the window being drawn: the dialogs, and the keys that
+    /// can follow the leader.
+    fn show_dialogs(&mut self, ctx: &egui::Context, palette: &Palette) {
+        if self.app.palette.is_some() {
+            dialogs::palette::set_action_keys(ctx, self.keys.action_keys());
+        }
+        self.show_leader_keys(ctx, palette);
+        self.show_overlays(ctx, palette);
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.

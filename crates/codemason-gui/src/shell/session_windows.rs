@@ -22,21 +22,21 @@ use egui::{Event, Pos2};
 
 use super::Shell;
 use super::dock_view::messages_body;
-use super::input::KeysFrom;
+use super::input::{KeysFrom, drop_typed_and_clicked};
 use super::panel_windows::{is_typed, waiting_note};
-use crate::dialogs::{self, ActiveDialog, context_menu};
+use crate::dialogs::{self, Front, context_menu, research_review};
 use crate::keys::{KeyRouter, take_keyboard_input};
 use crate::material::button::{ButtonKind, button};
-use crate::material::text_field;
 use crate::metrics::{space, text_size};
 use crate::page::{FIELD_MAX_SHARE, PageStyle, field_height, page_ui};
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::{BRING_BACK, OWN_WINDOW_NOTE, SHOW_WINDOW, WindowKey, forget_old_focus};
+use crate::panel_windows::{
+    BRING_BACK, OWN_WINDOW_NOTE, SHOW_WINDOW, WindowKey, forget_old_focus, viewport_id,
+};
 use crate::panels::messages::{self, MessagesView};
 use crate::panels::prompt::{PromptInput, is_in_own_window, prompt_id, prompt_ui};
 use crate::panels::queue::queue_ui;
 use crate::panels::status_bar::session_status_ui;
-use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
 use crate::title_bar;
 
@@ -52,6 +52,8 @@ pub(super) struct SessionWindow {
     messages: MessagesView,
     /// Whether its prompt has got the keyboard, which it gets when it opens.
     had_focus: bool,
+    /// What it has shown in front of the transcript in its last frame.
+    drawn_front: Option<Front>,
 }
 
 impl SessionWindow {
@@ -61,6 +63,7 @@ impl SessionWindow {
             keys,
             messages: MessagesView::default(),
             had_focus: false,
+            drawn_front: None,
         }
     }
 
@@ -86,9 +89,6 @@ impl Shell {
     /// has. Which session is selected does not change.
     ///
     /// The status line says so when the session is not open.
-    ///
-    /// No code may open such a window for a person before permission requests, main
-    /// requests and files work there (SPEC.md, section 6.1e).
     ///
     /// # Arguments
     ///
@@ -119,9 +119,6 @@ impl Shell {
     /// If that fails, no window opens, the status line says why, and the draft
     /// stays where it is.
     ///
-    /// No code may open such a window for a person before permission requests, main
-    /// requests and files work there (SPEC.md, section 6.1e).
-    ///
     /// # Arguments
     ///
     /// * `ctx` - the context of the main window.
@@ -146,16 +143,18 @@ impl Shell {
     pub fn bring_session_back(&mut self, ctx: &egui::Context, id: &str) {
         self.windows.remove(&WindowKey::Session(id.to_string()));
         self.session_windows.remove(id);
+        research_review::forget_window(ctx, viewport_id(WindowKey::Session(id.to_string())));
         self.app.close_session_window(id);
         ctx.request_repaint();
     }
 
     /// Forget the windows of the sessions that were closed, deleted or archived.
-    pub(super) fn drop_gone_session_windows(&mut self) {
+    pub(super) fn drop_gone_session_windows(&mut self, ctx: &egui::Context) {
         let open = self.app.session_windows();
         for key in self.windows.keys() {
             if matches!(&key, WindowKey::Session(id) if !open.contains(id)) {
                 self.windows.remove(&key);
+                research_review::forget_window(ctx, viewport_id(&key));
             }
         }
         self.session_windows.retain(|id, _| open.contains(id));
@@ -197,13 +196,17 @@ impl Shell {
             let prompt = prompt_id(&ctx);
             ctx.memory_mut(|m| m.request_focus(prompt));
         }
-        // Asked before the session is entered: a menu of the main window's prompt
-        // does not stop this one.
-        let is_blocked = blocks_session_windows(&ctx, &self.app);
+        self.settle_dialog_home(&ctx);
+        let key = WindowKey::Session(id.to_string());
+        let is_blocked = self.waits_for_dialog(&ctx, Some(&key));
+        // Its title is that of another session, so before this one is entered.
+        let waiting = is_blocked.then(|| self.waiting_text());
         let has_input = ctx.input(|i| {
             let mut events = i.events.iter();
-            events
-                .any(|it| is_typed(it) || matches!(it, Event::PointerButton { pressed: true, .. }))
+            !i.raw.dropped_files.is_empty()
+                || events.any(|it| {
+                    is_typed(it) || matches!(it, Event::PointerButton { pressed: true, .. })
+                })
         });
         if has_input && !is_blocked {
             // As a press outside the session list does in the main window. The list
@@ -212,37 +215,60 @@ impl Shell {
             self.app.sidebar.menu = None;
         }
         let before = self.shown_in_main();
-        let calls_main = self.in_session(id, |shell| {
-            shell.entered_session_ui(ui, title, palette, is_blocked)
+        let window = self.session_windows.get(id);
+        let drawn = window.and_then(|window| window.drawn_front.clone());
+        let had_dialog = dialogs::blocks_other_windows(&ctx, &self.app);
+        let selected = self.app.session.session_id.clone();
+        let drawn = self.in_session(id, |shell| {
+            shell.entered_session_ui(ui, title, palette, waiting.as_deref(), drawn)
         });
-        if calls_main == Some(true) {
-            self.windows.raise_main(&ctx);
+        if let Some(window) = self.session_windows.get_mut(id) {
+            window.drawn_front = drawn.flatten();
+        }
+        // A folder that was trusted here can have a new session, which is selected. What
+        // is typed in the main window until its next frame was for the one before.
+        self.drops_input |= self.app.session.session_id != selected;
+        // What this pass has opened is in this window, as is seen here.
+        drop(self.app.take_dialog_opener());
+        if !had_dialog && dialogs::blocks_other_windows(&ctx, &self.app) {
+            self.open_dialog_home(&ctx, &key);
         }
         self.raise_main_for_new_panels(&ctx, before);
+        self.run_main_requests(&ctx);
         // The system resizes a window with an inset title bar itself.
         if matches!(self.frame, Frame::Integrated(_)) {
             title_bar::resize_edges(&ctx);
         }
     }
 
-    /// Draw the window of the current session, which is entered.
+    /// Draw the window of the current session, which is entered. With `waiting`, it
+    /// only says that a dialog is open in another window. `drawn` is what was in
+    /// front in the last frame.
     ///
     /// # Returns
     ///
-    /// Whether a person clicked on the note that the main window waits.
+    /// What is in front in this one.
     fn entered_session_ui(
         &mut self,
         ui: &mut egui::Ui,
         title: &str,
         palette: &Palette,
-        is_blocked: bool,
-    ) -> bool {
+        waiting: Option<&str>,
+        drawn: Option<Front>,
+    ) -> Option<Front> {
         let ctx = ui.ctx().clone();
+        let is_blocked = waiting.is_some();
         if is_blocked {
             self.prompt.drop_deferred();
             self.prompt.stop_composing(&ctx, &mut self.app);
             ctx.input_mut(|input| drop(take_keyboard_input(input)));
         } else {
+            let front = Front::of(&ctx, &self.app);
+            if front.is_some() && front != drawn {
+                // It was typed and clicked for what was on the screen before.
+                self.prompt.drop_deferred();
+                drop_typed_and_clicked(&ctx);
+            }
             self.route_session_keys(&ctx);
         }
         if title_bar::app_drawn(&self.frame) {
@@ -277,41 +303,69 @@ impl Shell {
                     messages_body(ui, &mut self.app, &mut self.messages, palette);
                 });
             });
-        let mut calls_main = false;
-        if is_blocked {
-            calls_main = waiting_note(&ctx, area, palette);
+        let mut front = None;
+        if let Some(text) = waiting {
+            if waiting_note(&ctx, area, palette, text) {
+                self.raise_dialog_home(&ctx);
+            }
         } else {
-            // The dialogs that belong to the window; the main one has the others.
-            context_menu::show(&ctx, &mut self.app);
-            dialogs::confirm::show_queue_clear(&ctx, &mut self.app);
+            front = Front::of(&ctx, &self.app);
+            self.show_dialogs(&ctx, palette);
         }
         self.run_dialog_keys(&ctx);
+        self.follow_palette_actions(&ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
             self.prompt.stop_composing(&ctx, &mut self.app);
         }
-        calls_main
+        front
     }
 
     /// Route what was typed in the window of the current session, which is entered,
     /// in the order of the main window's frame.
     fn route_session_keys(&mut self, ctx: &egui::Context) {
         context_menu::apply_pending(ctx);
-        clipboard::attach_pasted_images(ctx, &mut self.app);
-        clipboard::request_paste_for_shift_chord(ctx);
-        let focus = self.prompt.prepare(ctx, &mut self.app);
-        text_field::close_menu_on_escape(ctx);
-        context_menu::prepare(ctx, &self.app);
-        let esc_stops_turn = self.esc_stops_turn(ctx, focus);
-        let actions = self.send_keys(ctx, focus, KeysFrom::SessionWindow, esc_stops_turn);
-        for action in actions {
-            let is_done = self.sources.as_ref().is_some_and(|sources| {
-                let run = self.app.run_action(&action);
-                sources.runtime.block_on(run)
-            });
-            // The main window does the rest, but with its own prompt.
-            if !is_done && !self.app.action_edits_prompt(&action) {
-                self.window_actions.push(action);
+        dialogs::workflow_editor::drop_held_keys(ctx, &self.app);
+        let focus = self.prepare_prompt(ctx);
+        dialogs::prepare(ctx, &mut self.app);
+        if !self.overlay_holds_keys(ctx) {
+            let esc_stops_turn = self.esc_stops_turn(ctx, focus);
+            let actions = self.send_keys(ctx, focus, KeysFrom::SessionWindow, esc_stops_turn);
+            for action in actions {
+                self.run_session_action(ctx, action);
             }
+            self.follow_palette_actions(ctx);
+        }
+        dialogs::apply_deferred_caret_presses(ctx, &mut self.app);
+    }
+
+    /// Run the actions that the command palette has handed to the window of the
+    /// current session, which is entered.
+    fn follow_palette_actions(&mut self, ctx: &egui::Context) {
+        while let Some(action) = self.app.take_frontend_action() {
+            self.run_session_action(ctx, action);
+        }
+    }
+
+    /// Run an action that was asked for in the window of the current session, which
+    /// is entered.
+    fn run_session_action(&mut self, ctx: &egui::Context, action: String) {
+        if matches!(action.as_str(), "view.transcript" | "window.transcript") {
+            // It is here, not in the main window.
+            let prompt = prompt_id(ctx);
+            ctx.memory_mut(|m| m.request_focus(prompt));
+            return;
+        }
+        if action == "prompt.editor" {
+            self.external_edit.start(ctx, &mut self.app);
+            return;
+        }
+        let is_done = self.sources.as_ref().is_some_and(|sources| {
+            let run = self.app.run_action(&action);
+            sources.runtime.block_on(run)
+        });
+        // The main window does the rest, but with its own prompt.
+        if !is_done && !self.app.action_edits_prompt(&action) {
+            self.window_actions.push(action);
         }
     }
 
@@ -326,16 +380,6 @@ impl Shell {
             NoteChoice::Show => self.tear_off_session(ctx, &id, None),
             NoteChoice::BringBack => self.bring_session_back(ctx, &id),
         }
-    }
-}
-
-/// Whether the windows of the sessions can only be looked at, because the main
-/// window waits for an answer. Unlike the panels they do not wait for the queue of
-/// the selected session: each has a queue of its own.
-fn blocks_session_windows(ctx: &egui::Context, app: &App) -> bool {
-    match dialogs::active(app) {
-        None | Some(ActiveDialog::QueueClear) => dialogs::overlay_open(ctx),
-        Some(_) => dialogs::blocks_panel_windows(ctx, app),
     }
 }
 

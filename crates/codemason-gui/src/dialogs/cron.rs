@@ -557,6 +557,11 @@ pub fn is_open(ctx: &egui::Context) -> bool {
         .is_some()
 }
 
+/// Close the dialog without doing anything, as Escape does.
+pub(super) fn close(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<State>(state_id()));
+}
+
 /// Re-read the runs after the shell answered a request, and say what happened.
 ///
 /// A success returns to the list with the message and a blank form, so the card
@@ -673,12 +678,12 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<CronReq
     // the cards themselves close the dialog, so a stray click cannot drop a
     // half-typed form.
     if matches!(request, Some(CronRequest::OpenReport(_))) {
-        ctx.data_mut(|data| data.remove::<State>(state_id()));
+        self::close(ctx);
         return request;
     }
     if request.is_none() && (close || modal.should_close()) {
         if state.view == View::List {
-            ctx.data_mut(|data| data.remove::<State>(state_id()));
+            self::close(ctx);
             return None;
         }
         state.view = View::List;

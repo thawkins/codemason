@@ -339,7 +339,12 @@ pub const COMPLETION_MIN_ROOM_FRACTION: f32 = 0.5;
 /// keyboard.
 #[must_use]
 pub fn prompt_id(ctx: &egui::Context) -> Id {
-    window_slot(ctx, Id::unique("codemason_prompt"))
+    window_slot(ctx, main_prompt_id())
+}
+
+/// The [`prompt_id`] of the main window, in the pass of any window.
+fn main_prompt_id() -> Id {
+    Id::unique("codemason_prompt")
 }
 
 /// Whether the prompt of the window being drawn is drawn somewhere else: this is
@@ -376,6 +381,16 @@ impl PromptInput {
     pub(crate) fn stop_composing(&mut self, ctx: &egui::Context, app: &mut App) {
         if self.composer.is_composing() {
             self.drop_preedit(ctx, app);
+        }
+    }
+
+    /// [`Self::stop_composing`] for the prompt of the main window, in the pass of
+    /// any window. That prompt stays, so the input method is told to stop too.
+    pub(crate) fn stop_composing_in_main(&mut self, ctx: &egui::Context, app: &mut App) {
+        if self.composer.is_composing() {
+            self.drop_preedit_of(ctx, app, main_prompt_id());
+            // Without an id egui has no more of them: the text is dropped anyway.
+            let _ = ctx.request_ime_reset(egui::ViewportId::ROOT); // INTENTIONAL: not awaited
         }
     }
 
@@ -604,7 +619,11 @@ impl PromptInput {
     /// composition. The platform IME is turned off with the prompt (it no
     /// longer asks for it), which drops its copy.
     fn drop_preedit(&mut self, ctx: &egui::Context, app: &mut App) {
-        let id = prompt_id(ctx);
+        self.drop_preedit_of(ctx, app, prompt_id(ctx));
+    }
+
+    /// [`Self::drop_preedit`] for the prompt with this `id`.
+    fn drop_preedit_of(&mut self, ctx: &egui::Context, app: &mut App, id: Id) {
         let preedit = self.composer.preedit().map(|p| p.text.to_owned());
         let range = egui::TextEdit::load_state(ctx, id).and_then(|state| state.cursor.char_range());
         self.composer = Composer::new();
@@ -951,7 +970,7 @@ pub fn prompt_ui(ui: &mut egui::Ui, app: &mut App) {
     if attach_menu_open(ui.ctx())
         && let Some(button) = attach_button.as_ref()
     {
-        attach_menu(ui, button.rect, &palette);
+        attach_menu(ui, app, button.rect, &palette);
     } else if attach_menu_open(ui.ctx()) {
         // The button was not drawn this frame (another pane took the prompt's
         // place); close the menu rather than leave it floating with no anchor.
@@ -1089,10 +1108,11 @@ fn apply_editor_output(
 ///
 /// * `ui` - the ui the prompt was drawn in (the menu is drawn in a foreground
 ///   `Area`, so it is not clipped by the pane).
+/// * `app` - the App, whose current session gets what is chosen.
 /// * `anchor` - the `+` button's rectangle; the menu's bottom-left sits at its
 ///   top-left, so it opens upwards from the dock's bottom edge.
 /// * `palette` - the colours.
-fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
+fn attach_menu(ui: &mut egui::Ui, app: &App, anchor: egui::Rect, palette: &Palette) {
     let ctx = ui.ctx().clone();
     // Above the button: the prompt sits on the dock's bottom edge, so a menu
     // below it would open off screen.
@@ -1123,7 +1143,7 @@ fn attach_menu(ui: &mut egui::Ui, anchor: egui::Rect, palette: &Palette) {
         });
     let mut close = chosen.is_some();
     if let Some(intent) = chosen {
-        files::request(&ctx, intent);
+        files::request(&ctx, app, intent);
     } else {
         // A press anywhere outside the menu closes it. Esc is taken earlier,
         // in `prepare`, so it cannot also stop the running turn.

@@ -104,6 +104,30 @@ fn test_autofix_panel_refresh_does_not_query_on_the_calling_thread() {
     );
 }
 
+/// A read that found the request, and lands after it was removed, does not bring
+/// its card back.
+#[test]
+fn test_autofix_panel_read_from_before_a_removal_is_dropped() {
+    let mut app = app_watching_one_request();
+    app.refresh_autofix_panel();
+    support::wait_for_autofix_panel_read(&mut app);
+    assert_eq!(app.autofix_panel.rows.len(), 1);
+
+    // The worker has read the bindings, but not left them yet.
+    let watcher = app.autofix_panel.watcher.clone();
+    let read = codemason_app_core::autofix_panel::read_panel(&app.storage, watcher);
+    let slot = Arc::clone(&app.autofix_panel_read);
+    app.remove_autofix_binding("s-read", None).expect("remove");
+    assert!(app.autofix_panel.rows.is_empty(), "its card goes at once");
+    *slot.lock().expect("slot") = Some(read);
+    drop(slot);
+
+    app.refresh_autofix_panel();
+    assert!(app.autofix_panel.rows.is_empty(), "its card is back");
+    support::wait_for_autofix_panel_read(&mut app);
+    assert!(app.autofix_panel.rows.is_empty(), "the next read is newer");
+}
+
 #[test]
 fn test_autofix_panel_hidden_is_read_at_the_slower_status_cadence() {
     // The read ran every two seconds for the life of the app, panel shown or

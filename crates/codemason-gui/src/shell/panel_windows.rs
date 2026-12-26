@@ -21,13 +21,14 @@ use egui::{Align2, Event, Sense, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::Shell;
 use super::input::KeysFrom;
+use super::main_requests::MainCall;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
 use crate::dock_tabs;
 use crate::keys::{Focus, take_keyboard_input};
 use crate::metrics::text_size;
 use crate::palette::{Palette, rgb};
-use crate::panel_windows::{TearOff, WAITING, WindowKey, forget_old_focus};
+use crate::panel_windows::{TearOff, WindowKey, forget_old_focus};
 use crate::panels::workflow_tab::{keyboard, workflow_tab_ui};
 use crate::panels::{
     autofix, context, diff, log, memory, prompt, sessions, tasks, workflow_editor,
@@ -39,7 +40,7 @@ use crate::title_bar;
 /// A window that a person has closed, until the main window is drawn.
 #[derive(Debug, Clone)]
 pub(super) struct ClosedWindow {
-    key: WindowKey,
+    pub(super) key: WindowKey,
     /// Whether it was minimized meanwhile.
     is_minimized: bool,
 }
@@ -66,7 +67,7 @@ impl Shell {
         }
         if pane == PaneId::Workflow && !self.windows.has_pane(pane) {
             // Each window has a keyboard of its own.
-            keyboard::give_up(ctx, &mut self.app);
+            self.in_main_window(ctx, keyboard::give_up);
             workflow_editor::drop_waiting_input(ctx);
             self.workflow_call = Some(keyboard::take);
         }
@@ -79,6 +80,20 @@ impl Shell {
         ctx.request_repaint();
     }
 
+    /// Do what a tab has asked for: show its pane in a window of its own, or for the
+    /// transcript the selected session. One that has a window is raised. The session
+    /// gets none while a dialog or a question is in front, which can have come up since
+    /// it was asked for.
+    pub(super) fn open_own_window(&mut self, ctx: &egui::Context, tear: TearOff) {
+        if tear.pane == PaneId::Messages {
+            if !dialogs::replaces_tab_menu(ctx, &self.app) {
+                self.tear_off_transcript(ctx, tear.pointer);
+            }
+        } else {
+            self.tear_off(ctx, tear);
+        }
+    }
+
     /// Open the menu of a fixed tab where it was right-clicked, and draw it. It
     /// closes when a dialog opens or its tab goes away.
     pub(super) fn show_tab_menu(&mut self, ctx: &egui::Context, palette: &Palette) {
@@ -89,7 +104,8 @@ impl Shell {
                 self.layout.contains(pane)
                     && dock_tabs::tab_rect(ctx, *pane).is_some_and(|tab| tab.contains(at))
             };
-            let tab = PaneId::LEFT_TABS.into_iter().find(is_at);
+            let mut fixed = PaneId::ALL.into_iter().filter(|pane| pane.is_fixed_tab());
+            let tab = fixed.find(is_at);
             dock_tabs::set_menu(ctx, tab.map(|pane| (pane, at)));
         }
         let Some((pane, at)) = dock_tabs::open_menu(ctx) else {
@@ -100,7 +116,7 @@ impl Shell {
             dock_tabs::set_menu(ctx, None);
         } else if dock_tabs::menu_ui(ctx, at, palette) {
             let pointer = None;
-            self.tear_off(ctx, TearOff { pane, pointer });
+            self.open_own_window(ctx, TearOff { pane, pointer });
         }
     }
 
@@ -119,7 +135,7 @@ impl Shell {
         } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             dock_tabs::set_menu(ctx, None);
             let pointer = None;
-            self.tear_off(ctx, TearOff { pane, pointer });
+            self.open_own_window(ctx, TearOff { pane, pointer });
         }
         self.prompt.stop_composing(ctx, &mut self.app);
         ctx.input_mut(|input| drop(take_keyboard_input(input)));
@@ -173,27 +189,59 @@ impl Shell {
         if self.windows.has_pane(PaneId::Workflow) {
             self.workflow_call = Some(call);
         } else {
+            self.in_main_window(ctx, call);
+        }
+    }
+
+    /// Do `call`, a function of [`keyboard`], for the main window: now, or in its
+    /// next frame when another window is being drawn or none is.
+    pub(super) fn in_main_window(
+        &mut self,
+        ctx: &egui::Context,
+        call: fn(&egui::Context, &mut App),
+    ) {
+        if ctx.viewport_id() == ViewportId::ROOT && !self.awaits_frame {
             call(ctx, &mut self.app);
+        } else {
+            self.main_call = Some(call);
         }
     }
 
     /// Bring the main window to the front when a person is working in another
-    /// one, because what they asked for is there.
+    /// one, because what they asked for is there. While the desktop does not draw
+    /// it, that happens once. For a queue it only asks for attention, wherever the
+    /// person is working.
     pub(super) fn raise_main_from_window(&mut self, ctx: &egui::Context) {
-        if self.windows.has_focus(ctx) {
+        if self.runs_queued {
+            if self.main_call_state == MainCall::None {
+                self.main_call_state = MainCall::Attention;
+                self.windows.call_for_main(ctx);
+            }
+            return;
+        }
+        let is_raised = self.awaits_frame && self.main_call_state == MainCall::Raised;
+        if self.windows.has_focus(ctx) && !is_raised {
+            self.main_call_state = MainCall::Raised;
             self.windows.raise_main(ctx);
         }
     }
 
     /// Bring the window of `pane` to the front, if it has one. While a dialog
-    /// waits, that is the main window: a question about the workflow is asked
-    /// together with showing it.
+    /// waits, that is the window which shows it, mostly the main one: a question
+    /// about the workflow is asked together with showing it.
     pub(super) fn raise_panel(&mut self, ctx: &egui::Context, pane: PaneId) {
         if !self.windows.has_pane(pane) {
             return;
         }
-        if dialogs::blocks_panel_windows(ctx, &self.app) {
-            self.windows.raise_main(ctx);
+        let is_blocked = dialogs::blocks_panel_windows(ctx, &self.app);
+        if self.runs_queued {
+            if is_blocked {
+                self.raise_main_from_window(ctx);
+            } else {
+                self.windows.call_for(ctx, &pane.into());
+            }
+        } else if is_blocked {
+            self.raise_dialog_home(ctx);
         } else {
             self.windows.raise(ctx, &pane.into());
         }
@@ -202,7 +250,11 @@ impl Shell {
     /// Raise the windows of the panels that a shortcut or a command has turned
     /// on. The flags are for the docked tabs, so the tab that was in front there
     /// gets its flag back, which the shortcut has turned off.
-    pub(super) fn raise_wanted_panels(&mut self, ctx: &egui::Context) {
+    ///
+    /// # Returns
+    ///
+    /// Whether there was one.
+    pub(super) fn raise_wanted_panels(&mut self, ctx: &egui::Context) -> bool {
         let mut is_raised = false;
         for pane in PaneId::LEFT_TABS {
             if self.windows.has_pane(pane) && dock::pane_is_flag_set(&self.app, pane) {
@@ -215,6 +267,7 @@ impl Shell {
         if let Some(front) = front.filter(|pane| is_raised && !self.windows.has_pane(*pane)) {
             dock::set_flag(&mut self.app, front, true);
         }
+        is_raised
     }
 
     /// For each pane, whether the App shows it in the main window, and whether it
@@ -249,7 +302,7 @@ impl Shell {
         &mut self,
         ctx: &egui::Context,
     ) -> Vec<(WindowKey, ViewportBuilder)> {
-        self.drop_gone_session_windows();
+        self.drop_gone_session_windows(ctx);
         let mut windows = Vec::new();
         let removed = std::mem::take(&mut self.removed_windows);
         for key in self.windows.keys() {
@@ -274,10 +327,20 @@ impl Shell {
     }
 
     /// The title of the window of `key`.
-    fn title_of(&mut self, key: &WindowKey) -> String {
+    pub(super) fn title_of(&mut self, key: &WindowKey) -> String {
         match key {
             WindowKey::Panel(pane) => tab_title(&mut self.app, *pane, false),
             WindowKey::Session(id) => self.app.session_window_title(id),
+        }
+    }
+
+    /// Give the windows of the sessions their titles. The task bar shows them also
+    /// while no window is drawn, when nothing but [`Self::logic`] runs.
+    pub(super) fn retitle_session_windows(&mut self, ctx: &egui::Context) {
+        for id in self.app.session_windows() {
+            let key = WindowKey::Session(id);
+            let title = self.title_of(&key);
+            self.windows.retitle(ctx, &key, &title);
         }
     }
 
@@ -300,6 +363,9 @@ impl Shell {
                 WindowKey::Panel(pane) => self.bring_back(ctx, pane),
                 WindowKey::Session(id) => self.bring_session_back(ctx, &id),
             }
+        }
+        if let Some(call) = self.main_call.take() {
+            call(ctx, &mut self.app);
         }
         for action in std::mem::take(&mut self.window_actions) {
             self.run_action(ctx, &action);
@@ -337,18 +403,24 @@ impl Shell {
             || self.windows.has_waiting()
             || self.app.is_transcript_wanted()
             || self.app.is_workflow_tab_wanted();
-        if is_wanted && !self.has_called_main && self.windows.has_focus(ctx) {
-            self.has_called_main = true;
-            self.windows.raise_main(ctx);
+        if is_wanted {
+            self.raise_main_from_window(ctx);
         }
     }
 
-    /// Bring the main window to the front when a dialog has just stopped the
-    /// others: whatever has opened it, it is answered there.
+    /// Bring the main window to the front when a dialog there has just stopped the
+    /// others: whatever has opened it, it is answered there. One in another window
+    /// was opened by what a person did there, or has called for them already.
     pub(super) fn follow_dialogs(&mut self, ctx: &egui::Context) {
+        self.settle_dialog_home(ctx);
         let blocks_windows = dialogs::blocks_panel_windows(ctx, &self.app);
-        if blocks_windows && !self.blocked_windows {
-            self.raise_main_from_window(ctx);
+        if blocks_windows && !self.blocked_windows && self.dialog_home.is_none() {
+            // Also when it was called before and is not drawn yet: this waits for
+            // an answer.
+            if self.windows.has_focus(ctx) {
+                self.main_call_state = MainCall::Raised;
+                self.windows.raise_main(ctx);
+            }
             self.windows.raise_main_instead(ctx);
         }
         self.blocked_windows = blocks_windows;
@@ -359,11 +431,17 @@ impl Shell {
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(tokio::runtime::Handle::enter);
         let ctx = ui.ctx().clone();
-        let palette = Palette::from_tokens(&crate::theme::active_tokens(&self.app, &ctx));
+        let tokens = crate::theme::active_tokens(&self.app, &ctx);
+        let palette = Palette::from_tokens(&tokens);
         if !self.windows.contains(key) {
             // The main window has removed it, and closes it when its frame ends.
             return;
         }
+        if self.awaits_frame {
+            // Otherwise the main window does it, for all of them.
+            self.theme.sync(&ctx, &tokens);
+        }
+        self.note_focused_window(&ctx);
         let is_first = ctx.cumulative_pass_nr() == 0;
         let title = self.title_of(key);
         match key {
@@ -386,6 +464,7 @@ impl Shell {
                 key: key.clone(),
                 is_minimized: false,
             });
+            self.close_dialog_home(&ctx, key, is_asked);
         }
         let has_actions = !self.window_actions.is_empty();
         if self.awaits_frame {
@@ -393,6 +472,7 @@ impl Shell {
         }
         self.raise_wanted_panels(&ctx);
         self.follow_dialogs(&ctx);
+        self.note_overlays(&ctx);
         clipboard::forward_copies(&ctx);
         self.windows.follow_raised(&ctx);
         // The main window and the others show the same App, and the work that was
@@ -523,8 +603,11 @@ impl Shell {
                     ui.disable();
                 }
                 panel_body(ui, &mut self.app, pane, palette);
-                if is_blocked && waiting_note(ui.ctx(), area, palette) {
-                    self.windows.raise_main(ui.ctx());
+                if is_blocked {
+                    let text = self.waiting_text();
+                    if waiting_note(ui.ctx(), area, palette, &text) {
+                        self.raise_dialog_home(ui.ctx());
+                    }
                 }
             });
         // A key or a press here may have led to a panel in the main window.
@@ -577,12 +660,18 @@ fn memory_key(event: &Event) -> Option<Key> {
     }
 }
 
-/// Say over `area` that the main window waits for an answer.
+/// Say over `area` where an answer is waited for: `text`
+/// ([`Shell::waiting_text`]).
 ///
 /// # Returns
 ///
 /// Whether it was clicked.
-pub(super) fn waiting_note(ctx: &egui::Context, area: egui::Rect, palette: &Palette) -> bool {
+pub(super) fn waiting_note(
+    ctx: &egui::Context,
+    area: egui::Rect,
+    palette: &Palette,
+    text: &str,
+) -> bool {
     egui::Area::new(egui::Id::unique("codemason_panel_window_waiting"))
         .order(egui::Order::Foreground)
         .fixed_pos(area.min)
@@ -592,7 +681,7 @@ pub(super) fn waiting_note(ctx: &egui::Context, area: egui::Rect, palette: &Pale
             let surface = rgb(palette.m3.surface_container_low);
             ui.painter()
                 .rect_filled(area, 0.0, surface.gamma_multiply(0.6));
-            let text = egui::RichText::new(WAITING)
+            let text = egui::RichText::new(text)
                 .size(text_size::BODY)
                 .color(rgb(palette.m3.on_surface));
             let label = egui::Label::new(text).selectable(false);
