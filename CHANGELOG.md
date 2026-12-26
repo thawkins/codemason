@@ -348,8 +348,10 @@
 - `/prompt` and the Context panel show the prompt of the session's own backend. For a
   session with a backend of its own they described the general setting, such as your
   project folder while the tools ran in a sandbox. When that backend is no longer
-  usable, `/prompt` says so. Before the first message of a new session, the panel uses
-  the backend of the project.
+  usable, `/prompt` says so. While no session is open, such as after one could not be
+  created or loaded, the panel uses the backend of the project.
+- The window no longer draws two frames at once when background work falls due while it is
+  being drawn. It wakes a millisecond later instead.
 - `Bash` results from a Docker or Podman container whose `sh` is `dash`, such as Debian,
   no longer end with `[stderr] Terminated` after a command that worked.
 - With `--log-level debug`, `trace` or `all` the log no longer contains the address of an
