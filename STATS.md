@@ -11,10 +11,10 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,207,373 (1,194,379 in `crates/` + 12,994 in root `src/`/`tests/`) |
-| Total Rust files | 2,883 (2,851 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,770 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,609 consolidated `tests/test_*.rs` files (1,595 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 123 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,213,900 (1,200,906 in `crates/` + 12,994 in root `src/`/`tests/`) |
+| Total Rust files | 2,893 (2,861 under `crates/` + 32 in root `src/`/`tests/`) |
+| Tests defined | 21,903 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,612 consolidated `tests/test_*.rs` files (1,598 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 123 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
 | Tests executed | 21,710 run and passed by `cargo nextest run --workspace` on 2026-12-26 (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
