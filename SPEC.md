@@ -3543,7 +3543,7 @@ reason it failed (FR-014).
 
 `Workflow`, `Diff`, `Context`, `Auto-fix`, `Log`, `Tasks` and `Memory`
 (`PaneId::can_tear_off`) can each be shown in a window of the desktop, one window per
-tab. `Sessions`, `Transcript`, `Prompt` and `Queue` cannot. The window shows what the
+tab. `Sessions`, `Prompt` and `Queue` cannot; for `Transcript` see 6.1e. The window shows what the
 tab would show, so it follows the session selected in the main window, and its title is
 the tab's title.
 
@@ -3606,12 +3606,21 @@ to let go. A fixed tab cannot be dragged out while the sidebar floats. The top e
 tab strip drags the whole group, and the group of the left column stays. The menu and
 the palette work in all three cases.
 
-### 6.1e Sessions in windows of their own (inner part)
+### 6.1e Sessions in windows of their own
 
 A session can have a window of its own with its transcript, queue, prompt and a short
-status line. The parts below exist and are tested, but nothing in the app opens such a
-window for a person yet. Design:
-`docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 2.
+status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 2.
+
+- **Opening.** Drag the `Transcript` tab and let go outside the main window, as for the
+  tabs of 6.1d: the selected session gets the window. The tab stays in its place
+  (`PaneId::can_ask_for_window`, `is_fixed_tab`), and cannot be moved inside the main
+  window. A session that is not stored yet is stored first and keeps its draft and
+  attachments; if that fails, no window opens and the status line says why. A session
+  that has a window gets no second one: its window is raised. A dialog or a question that
+  comes up ends the drag.
+- **The title** is `codemason - <session name>`, with `(answer needed)` while a permission
+  request, a question, a plan, a rollback offer, a force-cleanup or the list of a research
+  waits in that session. It changes also while the main window is not drawn.
 
 - **The session of a window** (`app/session_windows.rs`). `App::open_session_window` and
   `close_session_window` keep the list of sessions that have one. `App::enter_session`

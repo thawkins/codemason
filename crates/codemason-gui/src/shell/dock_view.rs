@@ -198,7 +198,7 @@ impl Shell {
             self.follow_note(ui.ctx(), choice);
         }
         if let Some(tear) = asked.take() {
-            self.tear_off(ui.ctx(), tear);
+            self.open_own_window(ui.ctx(), tear);
         }
         sessions_rect
     }

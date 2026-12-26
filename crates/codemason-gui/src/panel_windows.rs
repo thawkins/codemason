@@ -54,7 +54,7 @@ const BESIDE: Vec2 = Vec2::new(40.0, 40.0);
 /// The request to show a pane in a window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TearOff {
-    /// The pane.
+    /// The pane. The transcript stands for the selected session.
     pub pane: PaneId,
     /// Where the pointer let go of its tab, in the main window's points.
     pub pointer: Option<Pos2>,

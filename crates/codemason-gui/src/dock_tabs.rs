@@ -14,8 +14,10 @@
 //! A tab that is let go outside the window gets a window of its own. Where the
 //! release outside never arrives (X11, Windows), leaving the window is enough.
 //! craft-ui asks about every drag through [`DockContent::resolve_drag`]. For that,
-//! the fixed tabs of the left column are drawn as if they could be moved
-//! (`permissions`), and a drop of one inside the window does nothing.
+//! the fixed tabs of the left column and the transcript are drawn as if they could be
+//! moved (`permissions`), and a drop of one inside the window does nothing. The tab of
+//! the transcript stays also when it is let go outside: the selected session gets the
+//! window.
 //!
 //! # The menu of a tab
 //!
@@ -240,8 +242,8 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
         if request.whole_group {
             return is_fixed_group(request).then(DropFeedback::default);
         }
-        if !pane.can_tear_off() || !is_outside(ctx, request.pointer) {
-            return pane.is_left_tab().then(DropFeedback::default);
+        if !pane.can_ask_for_window() || !is_outside(ctx, request.pointer) {
+            return pane.is_fixed_tab().then(DropFeedback::default);
         }
         if let Some((asked, palette)) = self.tear_off {
             if request.released {
@@ -346,7 +348,7 @@ pub(crate) fn permissions(
     pane: PaneId,
 ) -> Permissions {
     let floats = || layout.floating.iter().any(|window| window.contains(&pane));
-    if pane.is_left_tab() && (egui::Popup::is_any_open(ctx) || floats()) {
+    if pane.is_fixed_tab() && (egui::Popup::is_any_open(ctx) || floats()) {
         pane.permissions()
     } else {
         drawn_permissions(pane)

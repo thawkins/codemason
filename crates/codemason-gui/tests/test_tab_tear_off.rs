@@ -10,16 +10,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use codemason_app_core::sessions_sidebar_state;
-use codemason_gui::dock::PaneId;
+use codemason_config::permission::PermissionRequest;
+use codemason_gui::dock::{PaneId, default_layout};
 use codemason_gui::dock_tabs::{LET_GO, MOVE_TO_WINDOW, dock_id};
-use codemason_gui::panel_windows::{WAITING, viewport_id};
+use codemason_gui::panel_windows::{OWN_WINDOW_NOTE, WAITING, WindowKey, viewport_id};
 use codemason_gui::panels::diff::{MARK_REVIEWED, pane_focus_id};
 use codemason_gui::shell::PROMPT_LABEL;
 use craft_ui::docking::{Action, Layout, PanelState, is_dragging};
 use egui::accesskit::Role;
 use egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, ViewportId, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use rig::{CTRL, Rig, beside, press, rig, rig_with};
+use rig::{CTRL, Rig, beside, draft, open_sessions, press, rig, rig_with, select, selected, view};
 
 /// The first entry that craft-ui puts in the menu of a tab that can be moved.
 const STOCK_ENTRY: &str = "Float Panel";
@@ -832,5 +833,168 @@ fn a_floating_sidebar_stays_fixed() {
         drag_from(&mut rig, from, to);
         frame(&mut rig, [button(to, false)]);
         assert_eq!(layout(&rig), before, "{from}");
+    }
+}
+
+// ------------------------------------------------------------- the transcript
+
+/// Drags the transcript out of the main window and lets go there.
+fn drag_transcript_out(rig: &mut Rig) {
+    drag(rig, PaneId::Messages, OUTSIDE);
+    frame(rig, [button(OUTSIDE, false), Event::PointerGone]);
+    rig.steps(3);
+}
+
+/// The window of the session `id`.
+fn window_of(id: &str) -> ViewportId {
+    viewport_id(WindowKey::Session(id.to_string()))
+}
+
+#[test]
+fn the_transcript_can_be_dragged_out_and_its_tab_stays() {
+    let mut rig = rig();
+    let [_, id] = open_sessions(&mut rig, ["a", "b"]);
+    let root = rig.harness.input_mut().viewports.entry(ViewportId::ROOT);
+    let screen = egui::Rect::from_min_size(pos2(500.0, 200.0), vec2(1400.0, 900.0));
+    root.or_default().inner_rect = Some(screen);
+    let before = layout(&rig);
+    drag(&mut rig, PaneId::Messages, OUTSIDE);
+    assert!(has_drag_label(&rig));
+    assert_eq!(rig.windows.open(), [], "not yet let go");
+    frame(&mut rig, [button(OUTSIDE, false)]);
+    rig.steps(3);
+    let window = window_of(&id);
+    assert_eq!(rig.windows.open(), [window]);
+    assert_eq!(rig.windows.position(window), Some(pos2(420.0, 240.0)));
+    assert!(rig.windows.has_label_with(window, "message of b"));
+    assert_eq!(selected(&rig), Some(id));
+    assert!(!has_drag_label(&rig));
+    assert_eq!(layout(&rig), before, "the tab stays");
+    assert!(rig.find_tab(PaneId::Messages).is_some());
+    assert!(rig.harness.query_by_label(OWN_WINDOW_NOTE).is_some());
+
+    // While the note is shown, it raises the window.
+    rig.steps(5);
+    rig.windows.commands(window);
+    drag_transcript_out(&mut rig);
+    assert_eq!(rig.windows.open(), [window]);
+    assert_eq!(rig.times_raised(window), 1);
+    assert_eq!(layout(&rig), before);
+}
+
+/// X11 and Windows do not report the release.
+#[test]
+fn leaving_the_window_with_the_transcript_opens_one() {
+    let mut rig = rig();
+    let [id] = open_sessions(&mut rig, ["a"]);
+    let window = window_of(&id);
+    drag(&mut rig, PaneId::Messages, pos2(2.0, 40.0));
+    assert_eq!(rig.windows.open(), []);
+    frame(&mut rig, [Event::PointerGone]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [window]);
+
+    // The pointer comes back with the button still down for egui. The tab is still
+    // there, but its drag is over.
+    rig.steps(5);
+    rig.windows.commands(window);
+    frame(&mut rig, [Event::PointerMoved(pos2(700.0, 300.0))]);
+    frame(&mut rig, [Event::PointerGone]);
+    rig.steps(3);
+    assert_eq!(rig.windows.open(), [window]);
+    assert_eq!(rig.times_raised(window), 0);
+}
+
+#[test]
+fn a_transcript_that_is_not_stored_yet_keeps_its_draft() {
+    let mut rig = rig();
+    assert_eq!(selected(&rig), None);
+    focus_prompt(&mut rig);
+    rig.type_text("the draft");
+    let picture = rig.dir.path().join("picture.png");
+    rig.act(|app| app.session.pending_attachments.push(picture.clone()));
+    drag_transcript_out(&mut rig);
+    let id = selected(&rig).expect("it is stored");
+    assert_eq!(rig.windows.open(), [window_of(&id)]);
+    assert_eq!(draft(&rig, &id), "the draft");
+    let attached = view(&rig, &id, |view| view.pending_attachments.clone());
+    assert_eq!(attached, [picture]);
+}
+
+/// The selected session is torn off, then the next one, and so on.
+#[test]
+fn several_transcripts_are_torn_off_in_turn() {
+    let mut rig = rig();
+    let [a, b, c] = open_sessions(&mut rig, ["a", "b", "c"]);
+    for id in [&a, &b] {
+        select(&mut rig, id);
+        drag_transcript_out(&mut rig);
+    }
+    select(&mut rig, &c);
+    let mut wanted = [&a, &b].map(|id| window_of(id));
+    wanted.sort();
+    let mut open = rig.windows.open();
+    open.sort();
+    assert_eq!(open, wanted);
+    assert!(rig.harness.query_by_label(OWN_WINDOW_NOTE).is_none());
+
+    rig.type_in(WindowKey::Session(a.clone()), "in a");
+    focus_prompt(&mut rig);
+    rig.type_text("in c");
+    rig.type_in(WindowKey::Session(b.clone()), "in b");
+    let drafts = [&a, &b, &c].map(|id| draft(&rig, id));
+    assert_eq!(drafts, ["in a", "in b", "in c"]);
+}
+
+#[test]
+fn a_dialog_or_a_question_ends_the_drag_of_the_transcript() {
+    let show_dialog = |rig: &mut Rig, _: &str| rig.app_mut().show_shortcuts = true;
+    let ask = |rig: &mut Rig, id: &str| {
+        let request = PermissionRequest {
+            id: "one".to_string(),
+            session_id: id.to_string(),
+            permission: "bash".to_string(),
+            patterns: vec!["ls".to_string()],
+            metadata: serde_json::Value::Null,
+            tool_call_id: None,
+        };
+        rig.app_mut().session.permission_queue.push_back(request);
+    };
+    for (what, come_up) in [
+        ("a dialog", show_dialog as fn(&mut Rig, &str)),
+        ("a question", ask),
+    ] {
+        let mut rig = rig();
+        let [id] = open_sessions(&mut rig, ["a"]);
+        drag(&mut rig, PaneId::Messages, OUTSIDE);
+        assert!(has_drag_label(&rig), "{what}");
+        // Nobody has seen it when the button is let go.
+        come_up(&mut rig, &id);
+        frame(&mut rig, [button(OUTSIDE, false)]);
+        rig.steps(3);
+        assert_eq!(rig.windows.open(), [], "{what}");
+        assert!(!rig.app().has_session_window(&id), "{what}");
+    }
+}
+
+#[test]
+fn the_transcript_cannot_be_moved_inside() {
+    for start in [default_layout(), beside()] {
+        let mut rig = rig_with(&start);
+        open_sessions(&mut rig, ["a"]);
+        let targets = [
+            pos2(700.0, 300.0),
+            tab_at(&rig, PaneId::Workflow),
+            tab_at(&rig, PaneId::Tasks),
+            pos2(1390.0, 300.0),
+        ];
+        for to in targets {
+            let before = layout(&rig);
+            drag(&mut rig, PaneId::Messages, to);
+            frame(&mut rig, [button(to, false)]);
+            rig.steps(3);
+            assert_eq!(layout(&rig), before, "{to}");
+            assert_eq!(rig.windows.open(), [], "{to}");
+        }
     }
 }

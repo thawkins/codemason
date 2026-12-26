@@ -80,6 +80,16 @@ impl Shell {
         ctx.request_repaint();
     }
 
+    /// Do what a tab has asked for: show its pane in a window of its own, or for the
+    /// transcript the selected session. One that has a window is raised.
+    pub(super) fn open_own_window(&mut self, ctx: &egui::Context, tear: TearOff) {
+        if tear.pane == PaneId::Messages {
+            self.tear_off_transcript(ctx, tear.pointer);
+        } else {
+            self.tear_off(ctx, tear);
+        }
+    }
+
     /// Open the menu of a fixed tab where it was right-clicked, and draw it. It
     /// closes when a dialog opens or its tab goes away.
     pub(super) fn show_tab_menu(&mut self, ctx: &egui::Context, palette: &Palette) {
