@@ -36,7 +36,6 @@ use crate::panels::messages::{self, MessagesView};
 use crate::panels::prompt::{PromptInput, is_in_own_window, prompt_id, prompt_ui};
 use crate::panels::queue::queue_ui;
 use crate::panels::status_bar::session_status_ui;
-use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
 use crate::title_bar;
 
@@ -219,6 +218,7 @@ impl Shell {
             self.windows.raise_main(&ctx);
         }
         self.raise_main_for_new_panels(&ctx, before);
+        self.run_main_requests(&ctx);
         // The system resizes a window with an inset title bar itself.
         if matches!(self.frame, Frame::Integrated(_)) {
             title_bar::resize_edges(&ctx);
@@ -284,6 +284,7 @@ impl Shell {
             // The dialogs that belong to the window; the main one has the others.
             context_menu::show(&ctx, &mut self.app);
             dialogs::confirm::show_queue_clear(&ctx, &mut self.app);
+            self.show_leader_keys(&ctx, palette);
         }
         self.run_dialog_keys(&ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -296,14 +297,18 @@ impl Shell {
     /// in the order of the main window's frame.
     fn route_session_keys(&mut self, ctx: &egui::Context) {
         context_menu::apply_pending(ctx);
-        clipboard::attach_pasted_images(ctx, &mut self.app);
-        clipboard::request_paste_for_shift_chord(ctx);
-        let focus = self.prompt.prepare(ctx, &mut self.app);
+        let focus = self.prepare_prompt(ctx);
         text_field::close_menu_on_escape(ctx);
         context_menu::prepare(ctx, &self.app);
         let esc_stops_turn = self.esc_stops_turn(ctx, focus);
         let actions = self.send_keys(ctx, focus, KeysFrom::SessionWindow, esc_stops_turn);
         for action in actions {
+            if action == "view.transcript" {
+                // It is here, not in the main window.
+                let prompt = prompt_id(ctx);
+                ctx.memory_mut(|m| m.request_focus(prompt));
+                continue;
+            }
             let is_done = self.sources.as_ref().is_some_and(|sources| {
                 let run = self.app.run_action(&action);
                 sources.runtime.block_on(run)

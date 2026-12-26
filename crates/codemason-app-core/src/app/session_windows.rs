@@ -418,6 +418,29 @@ impl App {
         self.swap_out(entered.0, Selection::Follow);
     }
 
+    /// Do `act` while the session of a window is entered, and leave it again: it
+    /// cannot stay the current one by mistake.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - full session id.
+    /// * `act` - what to do.
+    ///
+    /// # Returns
+    ///
+    /// What `act` returned, or `None`, with nothing done, as for
+    /// [`Self::enter_session`].
+    pub fn with_entered_session<R>(
+        &mut self,
+        id: &str,
+        act: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let entered = self.enter_session(id)?;
+        let result = act(self);
+        self.leave_session(entered);
+        Some(result)
+    }
+
     /// Note which session's window has the keyboard. A session counts as read
     /// when its window gets it, and while it has it.
     ///

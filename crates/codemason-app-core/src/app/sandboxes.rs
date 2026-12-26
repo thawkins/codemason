@@ -474,7 +474,8 @@ impl App {
     }
 
     /// Closes the panel and shows the session of the sandbox called `name`, when it
-    /// is an open one. If that fails, the panel stays and says why.
+    /// is an open one. If that fails, the panel stays and says why. From the window
+    /// of a session the main window shows it, as after `/session switch`.
     pub fn sandbox_open_session(&mut self, name: &str) {
         let Some(panel) = self.sandbox_panel.as_ref() else {
             return;
@@ -484,7 +485,12 @@ impl App {
             return;
         };
         let session = row.row.sandbox.session_id.clone();
-        match self.switch_to_session(&session) {
+        let shown = if self.ask_for_selection(&session) {
+            Ok(())
+        } else {
+            self.switch_to_session(&session)
+        };
+        match shown {
             Ok(()) => {
                 self.sidebar.focused = false;
                 self.close_sandbox_panel();

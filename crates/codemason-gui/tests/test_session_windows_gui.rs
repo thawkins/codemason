@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use codemason_agent::message::Message;
 use codemason_app_core::app::{
     App, ConfiguredProvider, MessageOrigin, PendingQuestion, ProviderSource, QuestionRequest,
-    QueuedInput, SessionView,
+    QueuedInput,
 };
 use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::about;
@@ -29,46 +29,7 @@ use codemason_gui::panels::status_bar::session_status_ui;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, ViewportCommand, pos2, vec2};
 
 use egui_kittest::kittest::Queryable;
-use rig::{CTRL, Rig, rig};
-
-/// Opens a session for each of `names`, each with one message `message of <name>`,
-/// and selects the last one.
-fn open_sessions<const N: usize>(rig: &mut Rig, names: [&str; N]) -> [String; N] {
-    let folder = rig.app().cwd_path.clone();
-    let ids = names.map(|name| {
-        let mut id = String::new();
-        rig.act(|app| {
-            app.open_new_session_in(folder.clone()).expect("session");
-            id = app.session.session_id.clone().expect("id");
-            let text = format!("message of {name}");
-            app.session.messages = vec![Message::user_text(&id, text)];
-        });
-        id
-    });
-    rig.steps(5);
-    ids
-}
-
-/// Selects the session `id`.
-fn select(rig: &mut Rig, id: &str) {
-    rig.act(|app| app.switch_to_session(id).expect("select"));
-    rig.steps(5);
-}
-
-/// Changes the open sessions `ids`, and selects the last one.
-fn change<const N: usize>(
-    rig: &mut Rig,
-    ids: [&String; N],
-    change: impl Fn(&mut SessionView, &str),
-) {
-    rig.act(|app| {
-        for id in ids {
-            app.switch_to_session(id).expect("select");
-            change(&mut app.session, id);
-        }
-    });
-    rig.steps(5);
-}
+use rig::{CTRL, Rig, change, draft, open_sessions, rig, select, selected, view};
 
 /// Asks the selected session `id` for a password.
 fn ask_password(app: &mut App, id: &str) {
@@ -83,27 +44,6 @@ fn ask_password(app: &mut App, id: &str) {
             expire_at_ms: None,
             secret: true,
         }));
-}
-
-/// The open session `id`, selected or not.
-fn view<R>(rig: &Rig, id: &str, read: impl FnOnce(&SessionView) -> R) -> R {
-    let app = rig.app();
-    let mut views = std::iter::once(&app.session).chain(app.background.iter());
-    read(
-        views
-            .find(|view| view.session_id.as_deref() == Some(id))
-            .expect("the session is open"),
-    )
-}
-
-/// What is typed and not sent in the session `id`.
-fn draft(rig: &Rig, id: &str) -> String {
-    view(rig, id, |view| view.input.clone())
-}
-
-/// The session that the main window works on.
-fn selected(rig: &Rig) -> Option<String> {
-    rig.app().session.session_id.clone()
 }
 
 /// The ids of the windows, without the main one.

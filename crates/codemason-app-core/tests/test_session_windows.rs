@@ -208,6 +208,25 @@ async fn answering_a_permission_touches_one_session() {
 }
 
 #[tokio::test]
+async fn a_session_that_is_entered_for_a_closure_is_left() {
+    let root = crate::scratch_tempdir("windows-closure-");
+    let dir = project(root.path(), "one");
+    let (mut app, ids) = app_in(&[&dir, &dir]);
+    app.open_session_window(&ids[1]).expect("window");
+    let selected = app.session.session_id.clone();
+    assert_ne!(selected.as_ref(), Some(&ids[1]));
+
+    let entered = app.with_entered_session(&ids[1], |app| {
+        assert!(app.with_entered_session(&ids[1], |_| ()).is_none());
+        app.session.session_id.clone()
+    });
+    assert_eq!(entered, Some(Some(ids[1].clone())));
+    assert_eq!(app.session.session_id, selected);
+    assert!(app.with_entered_session(&ids[0], |_| ()).is_none());
+    assert_eq!(app.session.session_id, selected);
+}
+
+#[tokio::test]
 async fn the_selection_may_change_while_entered() {
     let root = crate::scratch_tempdir("windows-selection-");
     let dir = project(root.path(), "one");

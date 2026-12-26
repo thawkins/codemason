@@ -13,13 +13,14 @@
 
 use std::time::Duration;
 
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, MainOutcome};
 use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
 use codemason_app_core::sessions_sidebar_state;
 use craft_window::policy::Frame;
 use egui::{Align2, Event, Sense, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::Shell;
+use super::actions::pane_to_tear_off;
 use super::input::KeysFrom;
 use crate::dialogs;
 use crate::dock::{self, PaneId};
@@ -66,7 +67,7 @@ impl Shell {
         }
         if pane == PaneId::Workflow && !self.windows.has_pane(pane) {
             // Each window has a keyboard of its own.
-            keyboard::give_up(ctx, &mut self.app);
+            self.in_main_window(ctx, keyboard::give_up);
             workflow_editor::drop_waiting_input(ctx);
             self.workflow_call = Some(keyboard::take);
         }
@@ -173,16 +174,91 @@ impl Shell {
         if self.windows.has_pane(PaneId::Workflow) {
             self.workflow_call = Some(call);
         } else {
+            self.in_main_window(ctx, call);
+        }
+    }
+
+    /// Do `call`, a function of [`keyboard`], for the main window: now, or in its
+    /// next frame when another window is being drawn or none is.
+    pub(super) fn in_main_window(
+        &mut self,
+        ctx: &egui::Context,
+        call: fn(&egui::Context, &mut App),
+    ) {
+        if ctx.viewport_id() == ViewportId::ROOT && !self.awaits_frame {
             call(ctx, &mut self.app);
+        } else {
+            self.main_call = Some(call);
         }
     }
 
     /// Bring the main window to the front when a person is working in another
-    /// one, because what they asked for is there.
+    /// one, because what they asked for is there. While the desktop does not draw
+    /// it, that happens once.
     pub(super) fn raise_main_from_window(&mut self, ctx: &egui::Context) {
-        if self.windows.has_focus(ctx) {
-            self.windows.raise_main(ctx);
+        if !self.windows.has_focus(ctx) || (self.awaits_frame && self.has_called_main) {
+            return;
         }
+        self.has_called_main = true;
+        self.windows.raise_main(ctx);
+    }
+
+    /// Do in the main window what the windows of the sessions have asked it for.
+    /// Call it when no session is entered. It needs no frame of the main window,
+    /// which the desktop does not draw while it is minimized.
+    pub(super) fn run_main_requests(&mut self, ctx: &egui::Context) {
+        let Some(runtime) = self.runtime() else {
+            return;
+        };
+        let selected = self.app.session.session_id.clone();
+        let requests = self.app.take_main_requests();
+        if requests.is_empty() {
+            return;
+        }
+        for request in requests {
+            let outcome = runtime.block_on(self.app.run_main_request(request));
+            // What it leaves to the shell names no session, so it is followed
+            // before the next request selects another one.
+            let is_in_window = self.follow_main_request(ctx);
+            if outcome == MainOutcome::Shown && !is_in_window {
+                self.raise_main_from_window(ctx);
+            }
+        }
+        if self.app.session.session_id != selected {
+            // It was typed for the session that was selected before.
+            self.waiting_for_tab.clear();
+            self.prompt.drop_deferred();
+        }
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// Bring to the front what a request for the main window has left to the shell.
+    ///
+    /// # Returns
+    ///
+    /// Whether that is in a window of its own, so that the main one is not needed.
+    fn follow_main_request(&mut self, ctx: &egui::Context) -> bool {
+        let mut is_in_window = self.raise_wanted_panels(ctx);
+        self.follow_transcript_request(ctx);
+        let has_workflow = self.windows.has_pane(PaneId::Workflow);
+        is_in_window |= has_workflow && self.app.is_workflow_tab_wanted();
+        self.follow_workflow_request(ctx);
+        while let Some(action) = self.app.take_frontend_action() {
+            self.run_action(ctx, &action);
+            let pane = match action.as_str() {
+                "view.workflow" => Some(PaneId::Workflow),
+                action => pane_to_tear_off(action),
+            };
+            is_in_window |= pane.is_some_and(|pane| self.windows.has_pane(pane));
+        }
+        is_in_window
+    }
+
+    /// Tell the App which session's window has the keyboard. Call it in every pass
+    /// of every window.
+    pub(super) fn note_focused_window(&mut self, ctx: &egui::Context) {
+        let id = self.windows.focused_session(ctx);
+        self.app.note_focused_window(id.as_deref());
     }
 
     /// Bring the window of `pane` to the front, if it has one. While a dialog
@@ -202,7 +278,11 @@ impl Shell {
     /// Raise the windows of the panels that a shortcut or a command has turned
     /// on. The flags are for the docked tabs, so the tab that was in front there
     /// gets its flag back, which the shortcut has turned off.
-    pub(super) fn raise_wanted_panels(&mut self, ctx: &egui::Context) {
+    ///
+    /// # Returns
+    ///
+    /// Whether there was one.
+    pub(super) fn raise_wanted_panels(&mut self, ctx: &egui::Context) -> bool {
         let mut is_raised = false;
         for pane in PaneId::LEFT_TABS {
             if self.windows.has_pane(pane) && dock::pane_is_flag_set(&self.app, pane) {
@@ -215,6 +295,7 @@ impl Shell {
         if let Some(front) = front.filter(|pane| is_raised && !self.windows.has_pane(*pane)) {
             dock::set_flag(&mut self.app, front, true);
         }
+        is_raised
     }
 
     /// For each pane, whether the App shows it in the main window, and whether it
@@ -301,6 +382,9 @@ impl Shell {
                 WindowKey::Session(id) => self.bring_session_back(ctx, &id),
             }
         }
+        if let Some(call) = self.main_call.take() {
+            call(ctx, &mut self.app);
+        }
         for action in std::mem::take(&mut self.window_actions) {
             self.run_action(ctx, &action);
         }
@@ -337,9 +421,8 @@ impl Shell {
             || self.windows.has_waiting()
             || self.app.is_transcript_wanted()
             || self.app.is_workflow_tab_wanted();
-        if is_wanted && !self.has_called_main && self.windows.has_focus(ctx) {
-            self.has_called_main = true;
-            self.windows.raise_main(ctx);
+        if is_wanted {
+            self.raise_main_from_window(ctx);
         }
     }
 
@@ -348,7 +431,11 @@ impl Shell {
     pub(super) fn follow_dialogs(&mut self, ctx: &egui::Context) {
         let blocks_windows = dialogs::blocks_panel_windows(ctx, &self.app);
         if blocks_windows && !self.blocked_windows {
-            self.raise_main_from_window(ctx);
+            // Also when it was called before and is not drawn yet: this waits for
+            // an answer.
+            if self.windows.has_focus(ctx) {
+                self.windows.raise_main(ctx);
+            }
             self.windows.raise_main_instead(ctx);
         }
         self.blocked_windows = blocks_windows;
@@ -359,11 +446,17 @@ impl Shell {
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(tokio::runtime::Handle::enter);
         let ctx = ui.ctx().clone();
-        let palette = Palette::from_tokens(&crate::theme::active_tokens(&self.app, &ctx));
+        let tokens = crate::theme::active_tokens(&self.app, &ctx);
+        let palette = Palette::from_tokens(&tokens);
         if !self.windows.contains(key) {
             // The main window has removed it, and closes it when its frame ends.
             return;
         }
+        if self.awaits_frame {
+            // Otherwise the main window does it, for all of them.
+            self.theme.sync(&ctx, &tokens);
+        }
+        self.note_focused_window(&ctx);
         let is_first = ctx.cumulative_pass_nr() == 0;
         let title = self.title_of(key);
         match key {

@@ -269,6 +269,24 @@ impl PanelWindows {
         self.open_ids().any(|window| is_focused(ctx, window))
     }
 
+    /// The session whose window a person is working in.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - the context that all windows share.
+    ///
+    /// # Returns
+    ///
+    /// Its full id, or `None` when no window of a session has the focus.
+    #[must_use]
+    pub fn focused_session(&self, ctx: &egui::Context) -> Option<String> {
+        let mut open = self.windows.iter().filter(|window| window.title.is_some());
+        open.find_map(|window| match &window.key {
+            WindowKey::Session(id) if is_focused(ctx, viewport_id(&window.key)) => Some(id.clone()),
+            _ => None,
+        })
+    }
+
     /// Forget the window of `key`. It closes with the next frame of the main window.
     ///
     /// # Arguments

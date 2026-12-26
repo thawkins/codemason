@@ -151,6 +151,8 @@ pub struct Shell {
     /// What to do about the keyboard of the workflow's window when that is drawn
     /// next: [`workflow_tab::keyboard`] acts on the window that is being drawn.
     workflow_call: Option<fn(&egui::Context, &mut App)>,
+    /// The same for the keyboard of the main window.
+    main_call: Option<fn(&egui::Context, &mut App)>,
     /// The actions without a key press that were asked for in a panel window.
     /// They run in the next frame of the main one.
     window_actions: Vec<String>,
@@ -257,6 +259,7 @@ impl Shell {
             session_windows: BTreeMap::new(),
             came_back: None,
             workflow_call: None,
+            main_call: None,
             window_actions: Vec::new(),
             closed_windows: Vec::new(),
             removed_windows: Vec::new(),
@@ -668,21 +671,7 @@ impl Shell {
         if self.app.palette.is_some() {
             dialogs::palette::set_action_keys(ui.ctx(), self.keys.action_keys());
         }
-        // The leader waits for its second key: after a moment, list the keys.
-        let now = ui.input(|i| i.time);
-        if let Some(waited) = self.keys.leader_waited(now) {
-            if waited >= dialogs::which_key::WHICH_KEY_DELAY {
-                dialogs::which_key::show(ui.ctx(), &palette, &self.keys.leader_entries());
-            }
-            // Wake to show the popup, and to end the wait at its timeout.
-            let next = if waited < dialogs::which_key::WHICH_KEY_DELAY {
-                dialogs::which_key::WHICH_KEY_DELAY - waited
-            } else {
-                (self.keys.leader_timeout() - waited).max(0.0) + 0.01
-            };
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(next));
-        }
+        self.show_leader_keys(ui.ctx(), &palette);
         self.show_overlays(ui.ctx(), &palette);
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
@@ -834,12 +823,7 @@ impl Shell {
         if !self.windows.has_pane(PaneId::Workflow) {
             crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         }
-        // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
-        clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
-        // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
-        // `Event::Paste`.
-        clipboard::request_paste_for_shift_chord(ui.ctx());
-        let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
+        let focus = self.prepare_prompt(ui.ctx());
         dialogs::prepare(ui.ctx(), &mut self.app);
         // While an overlay dialog (`dialogs::overlay_open`) is up, keys
         // stay with it (Esc closes the dialog, not the turn). The quit
@@ -885,6 +869,7 @@ impl Shell {
         clipboard::forward_copies(ui.ctx());
         self.had_dialog = dialogs::is_in_front(ui.ctx(), &self.app);
         self.follow_dialogs(ui.ctx());
+        self.note_focused_window(ui.ctx());
     }
 
     /// The runtime the App's async work runs on, to enter for a whole frame.

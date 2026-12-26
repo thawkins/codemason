@@ -26,16 +26,13 @@ impl Shell {
             ctx.request_repaint();
             return;
         }
+        if let Some(pane) = pane_to_tear_off(id) {
+            self.tear_off(ctx, own_window(pane));
+            return;
+        }
         match id {
             "view.transcript" => self.go_to_tab(ctx, PaneId::Messages),
             "view.workflow" => self.go_to_tab(ctx, PaneId::Workflow),
-            "window.workflow" => self.tear_off(ctx, own_window(PaneId::Workflow)),
-            "window.diff" => self.tear_off(ctx, own_window(PaneId::Diff)),
-            "window.context" => self.tear_off(ctx, own_window(PaneId::Context)),
-            "window.autofix" => self.tear_off(ctx, own_window(PaneId::Autofix)),
-            "window.log" => self.tear_off(ctx, own_window(PaneId::Log)),
-            "window.tasks" => self.tear_off(ctx, own_window(PaneId::Tasks)),
-            "window.memory" => self.tear_off(ctx, own_window(PaneId::Memory)),
             "window.bring_back" => self.bring_all_back(ctx),
             "prompt.editor" => self.external_edit.start(ctx, &mut self.app),
             _ => tracing::debug!(action = id, "no handler for the action"),
@@ -312,6 +309,20 @@ impl Shell {
             ctx.request_repaint();
         }
         false
+    }
+}
+
+/// The pane that the catalog action `id` shows in a window of its own.
+pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
+    match id {
+        "window.workflow" => Some(PaneId::Workflow),
+        "window.diff" => Some(PaneId::Diff),
+        "window.context" => Some(PaneId::Context),
+        "window.autofix" => Some(PaneId::Autofix),
+        "window.log" => Some(PaneId::Log),
+        "window.tasks" => Some(PaneId::Tasks),
+        "window.memory" => Some(PaneId::Memory),
+        _ => None,
     }
 }
 

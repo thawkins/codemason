@@ -8,7 +8,8 @@ use std::cell::{Ref, RefMut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use codemason_app_core::app::App;
+use codemason_agent::message::Message;
+use codemason_app_core::app::{App, SessionView};
 use codemason_app_core::diff_view::file_diff;
 use codemason_app_core::workflow_editor::Document;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
@@ -165,6 +166,19 @@ impl Rig {
         self.runtime.block_on(run);
         drop(shell);
         self.steps(5);
+    }
+
+    /// Runs `commands` one after the other in the window of the session `id`, as
+    /// when its queue goes on, and draws nothing yet.
+    pub fn run_in_window(&mut self, id: &str, commands: &[&str]) {
+        let mut shell = self.harness.state().shell().borrow_mut();
+        let app = shell.app_mut();
+        let entered = app.enter_session(id).expect("it has a window");
+        for command in commands {
+            self.runtime.block_on(app.execute_slash_command(command));
+        }
+        app.leave_session(entered);
+        self.harness.ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     /// Does what a tab, a menu or a command asks the shell for.
@@ -338,4 +352,64 @@ pub fn press(modifiers: Modifiers, key: Key) -> Event {
         repeat: false,
         modifiers,
     }
+}
+
+/// Opens a session for each of `names`, each with one message `message of <name>`,
+/// and selects the last one.
+pub fn open_sessions<const N: usize>(rig: &mut Rig, names: [&str; N]) -> [String; N] {
+    let folder = rig.app().cwd_path.clone();
+    let ids = names.map(|name| {
+        let mut id = String::new();
+        rig.act(|app| {
+            app.open_new_session_in(folder.clone()).expect("session");
+            id = app.session.session_id.clone().expect("id");
+            let text = format!("message of {name}");
+            app.session.messages = vec![Message::user_text(&id, text)];
+        });
+        id
+    });
+    rig.steps(5);
+    ids
+}
+
+/// Selects the session `id`.
+pub fn select(rig: &mut Rig, id: &str) {
+    rig.act(|app| app.switch_to_session(id).expect("select"));
+    rig.steps(5);
+}
+
+/// Changes the open sessions `ids`, and selects the last one.
+pub fn change<const N: usize>(
+    rig: &mut Rig,
+    ids: [&String; N],
+    change: impl Fn(&mut SessionView, &str),
+) {
+    rig.act(|app| {
+        for id in ids {
+            app.switch_to_session(id).expect("select");
+            change(&mut app.session, id);
+        }
+    });
+    rig.steps(5);
+}
+
+/// The open session `id`, selected or not.
+pub fn view<R>(rig: &Rig, id: &str, read: impl FnOnce(&SessionView) -> R) -> R {
+    let app = rig.app();
+    let mut views = std::iter::once(&app.session).chain(app.background.iter());
+    read(
+        views
+            .find(|view| view.session_id.as_deref() == Some(id))
+            .expect("the session is open"),
+    )
+}
+
+/// What is typed and not sent in the session `id`.
+pub fn draft(rig: &Rig, id: &str) -> String {
+    view(rig, id, |view| view.input.clone())
+}
+
+/// The session that the main window works on.
+pub fn selected(rig: &Rig) -> Option<String> {
+    rig.app().session.session_id.clone()
 }

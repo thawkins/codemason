@@ -6037,12 +6037,11 @@ impl App {
     pub fn poll_timers(&mut self) {
         self.poll_status_expiry();
         for id in self.session_windows() {
-            if let Some(entered) = self.enter_session(&id) {
-                self.poll_status_expiry();
-                self.poll_run_cost_banner_expiry();
-                self.poll_question_expiry();
-                self.leave_session(entered);
-            }
+            self.with_entered_session(&id, |app| {
+                app.poll_status_expiry();
+                app.poll_run_cost_banner_expiry();
+                app.poll_question_expiry();
+            });
         }
         self.poll_run_cost_banner_expiry();
         self.poll_question_expiry();

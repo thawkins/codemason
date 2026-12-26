@@ -66,21 +66,7 @@ impl Shell {
         self.sync_panes(ctx);
         // Before the request for the workflow: a run that starts in a session
         // that has just been opened is shown.
-        if let Some(request) = self.app.take_transcript_request() {
-            self.bring_to_front(ctx, PaneId::Messages);
-            // A person who goes through the sessions in the sidebar stays there.
-            if !(self.app.sidebar.focused && self.app.sidebar.visible) {
-                if request.gets_keyboard {
-                    self.raise_main_from_window(ctx);
-                    workflow_tab::keyboard::give_up(ctx, &mut self.app);
-                } else {
-                    let workflow = self.layout.panel_state(&PaneId::Workflow);
-                    let is_covered =
-                        workflow != PanelState::Front && !self.windows.has_pane(PaneId::Workflow);
-                    workflow_tab::keyboard::give_up_unless_typing(ctx, &mut self.app, is_covered);
-                }
-            }
-        }
+        self.follow_transcript_request(ctx);
         self.follow_workflow_request(ctx);
         // Jump to the end, and the research chip.
         if crate::panels::messages::is_scroll_requested(ctx) {
@@ -112,6 +98,33 @@ impl Shell {
         }
         self.front_key_panes(ctx);
         self.sync_pinned_tabs(ctx);
+    }
+
+    /// Bring the transcript to the front if a session was opened or selected.
+    pub(super) fn follow_transcript_request(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.app.take_transcript_request() else {
+            return;
+        };
+        self.bring_to_front(ctx, PaneId::Messages);
+        // A person who goes through the sessions in the sidebar stays there.
+        if self.app.sidebar.focused && self.app.sidebar.visible {
+            return;
+        }
+        if request.gets_keyboard {
+            self.raise_main_from_window(ctx);
+            self.in_main_window(ctx, workflow_tab::keyboard::give_up);
+            return;
+        }
+        let workflow = self.layout.panel_state(&PaneId::Workflow);
+        if workflow != PanelState::Front && !self.windows.has_pane(PaneId::Workflow) {
+            self.in_main_window(ctx, |ctx, app| {
+                workflow_tab::keyboard::give_up_unless_typing(ctx, app, true);
+            });
+        } else {
+            self.in_main_window(ctx, |ctx, app| {
+                workflow_tab::keyboard::give_up_unless_typing(ctx, app, false);
+            });
+        }
     }
 
     /// Bring the workflow to the front if something has asked for it.
@@ -163,7 +176,7 @@ impl Shell {
         if tab == PaneId::Workflow {
             self.in_workflow_window(ctx, workflow_tab::keyboard::take);
         } else {
-            workflow_tab::keyboard::give_up(ctx, &mut self.app);
+            self.in_main_window(ctx, workflow_tab::keyboard::give_up);
         }
         ctx.request_repaint();
     }

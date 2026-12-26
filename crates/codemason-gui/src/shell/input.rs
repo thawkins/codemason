@@ -7,8 +7,11 @@
 use codemason_app_core::input_event::Key;
 
 use super::Shell;
+use crate::dialogs::which_key::WHICH_KEY_DELAY;
 use crate::dialogs::{self, ActiveDialog};
 use crate::keys::Focus;
+use crate::palette::Palette;
+use crate::platform::clipboard;
 
 /// The window whose keys are sent to the App.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +130,41 @@ impl Shell {
         while let Some(action) = self.app.take_frontend_action() {
             self.run_action(ctx, &action);
         }
+    }
+
+    /// Prepare the prompt of the window being drawn for this frame's input, before
+    /// its keys are routed. The shell has the prompt and the keys of that window,
+    /// and the App has its session.
+    ///
+    /// # Returns
+    ///
+    /// Where the keyboard of the window is.
+    pub(super) fn prepare_prompt(&mut self, ctx: &egui::Context) -> Focus {
+        // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
+        clipboard::attach_pasted_images(ctx, &mut self.app);
+        // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
+        // `Event::Paste`.
+        clipboard::request_paste_for_shift_chord(ctx);
+        self.prompt.prepare(ctx, &mut self.app)
+    }
+
+    /// List the keys that can follow the leader, once it has waited for a moment
+    /// in the window being drawn.
+    pub(super) fn show_leader_keys(&self, ctx: &egui::Context, palette: &Palette) {
+        let now = ctx.input(|i| i.time);
+        let Some(waited) = self.keys.leader_waited(now) else {
+            return;
+        };
+        if waited >= WHICH_KEY_DELAY {
+            dialogs::which_key::show(ctx, palette, &self.keys.leader_entries());
+        }
+        // Wake to show the popup, and to end the wait at its timeout.
+        let next = if waited < WHICH_KEY_DELAY {
+            WHICH_KEY_DELAY - waited
+        } else {
+            (self.keys.leader_timeout() - waited).max(0.0) + 0.01
+        };
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(next));
     }
 
     /// Whether Esc stops a running turn: only when it was typed into the prompt of
