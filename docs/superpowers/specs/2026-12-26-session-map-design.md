@@ -101,14 +101,15 @@ like that of a loop:
   the same time (`--parallel`) are given as `T-008, T-009 and 1 more`;
 - a bar and `6 of 14 tasks done`, then `next: <task>`. The tooltip lists every task with its
   state;
-- halted: `paused at T-007`. Stopped by a blocked task or an error: `stopped at T-007` and
-  the reason;
-- finished: `Finished. Next: /spec converge checks the code`, or the reason when the spec's
-  own status was left alone. The session says `needs you: spec finished`.
+- halted: `paused at T-007`, counts as waiting, with the button `Open session`.
 
-Paused, stopped and finished runs all need a person, count as waiting and have the button
-`Open session`. A stopped or finished card stays until the person goes to that session or a
-turn starts in it.
+When the run ends, the card becomes a completion card, as for a loop: `Spec finished:
+<name>` with `Next: /spec converge checks the code` (or why the spec's own status was left
+alone), or `Spec stopped: <name>` with `stopped at T-007` and the reason. It has the button
+`Acknowledged`, which takes the card away and does nothing else. Until then the session says
+`needs you: spec finished` or `needs you: spec stopped` and counts as waiting. The card also
+goes when a new run starts in that session; opening the session does not remove it. It does
+not outlive the app.
 
 Done means what it means in the transcript's own progress card: the task's turn ended
 without the agent reporting it as blocked. The map does not check the code.
@@ -158,8 +159,8 @@ spec run: `T-006 done (6 of 14)`, `Spec finished`, and `Spec stopped` with the r
 ## Going to a session
 
 **What waits:** a permission request, a question, a plan to approve, a paused
-Auto-fix, or a spec run that is paused, stopped or finished, or a
-loop that has ended (`Acknowledged`). Each has a button: `Answer`, or `Open
+Auto-fix, or a paused spec run, or a
+loop or spec run that has ended (`Acknowledged`). Each has a button: `Answer`, or `Open
 session` on a request or a run. `Go to next waiting (N)` goes
 through them, the longest wait first, and is not there when nothing waits. Pressing a
 session or agent card goes there too; pressing a request opens it in the browser.
