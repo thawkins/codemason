@@ -308,6 +308,13 @@
 
 ### Fixed
 
+- `cdmn workflow approve` and `reject` refuse to run outside the foreground of a terminal
+  (Linux and macOS). A workflow step or an agent could approve a waiting step through the
+  terminal that codemason was started in (#299).
+- A second Ctrl+C in `cdmn workflow` also ends the programs of the running command step.
+  They went on after codemason had exited (#308).
+- Windows: Ctrl+C in `cdmn workflow` no longer reaches the programs of a step, which could
+  store the step as failed instead of interrupted (#307).
 - A double click no longer answers a question it has just brought up. The second click
   could confirm it unread: a double click on a scheduled run's **Delete** deleted the run.
   It applies to deleting a session, agent, memory, scheduled run or research, clearing the

@@ -45,6 +45,9 @@ const SHOWN_RUNS: usize = 20;
 /// process stops what is left.
 const STEPS_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long stopping the running commands may hold up the second Ctrl+C.
+const FORCED_STOP_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Sub-commands for the `workflow` namespace.
 #[derive(Subcommand)]
 pub enum WorkflowCommand {
@@ -275,17 +278,32 @@ async fn start(
     Ok(follow(service, handle, &ctrl_c).await)
 }
 
+/// Whether this command is what a terminal is busy with. The shell of an agent
+/// has no terminal. It can open the one that codemason was started in, but it
+/// runs in a process group of its own, which is never in the foreground there.
+fn is_typed_by_a_person() -> bool {
+    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+    if !(stdin.is_terminal() && stdout.is_terminal()) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        rustix::termios::tcgetpgrp(&stdin).is_ok_and(|group| group == rustix::process::getpgrp())
+    }
+    #[cfg(not(unix))]
+    true
+}
+
 async fn decide(
     service: &WorkflowService,
     decision: &Decision,
     approve: bool,
 ) -> Result<Option<CliExit>, WorkflowError> {
-    // Only a person decides. An agent's shell has no terminal, so this comes
-    // before anything is looked up.
-    if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+    // Only a person decides, so this comes before anything is looked up.
+    if !is_typed_by_a_person() {
         cliprintln_err!(
-            "Only a person can approve or reject a step. Run this command in a terminal, \
-             without redirecting its input or output."
+            "Only a person can approve or reject a step. Run this command in the foreground of a \
+             terminal, without redirecting its input or output."
         );
         return Ok(Some(CliExit::usage()));
     }
@@ -341,7 +359,10 @@ async fn cancel(service: &WorkflowService, run: &str) -> Result<Option<CliExit>,
 
 /// Listen for Ctrl+C from now on, in place of its default of ending the
 /// process. The first press notifies, and is kept until someone waits for it.
-/// The second ends the process at once.
+/// The second ends the running commands and the process at once.
+///
+/// The commands of the steps do not get Ctrl+C themselves: they could end, and
+/// be stored as failed, before the run is interrupted.
 fn listen_for_ctrl_c() -> Arc<Notify> {
     let pressed = Arc::new(Notify::new());
     // Unlike `tokio::signal::ctrl_c`, these listen before they are first
@@ -352,12 +373,14 @@ fn listen_for_ctrl_c() -> Arc<Notify> {
     let presses = tokio::signal::windows::ctrl_c();
     match presses {
         Ok(mut presses) => {
+            codemason_tools_core::bash::handle_ctrl_c_here();
             let first = Arc::clone(&pressed);
             tokio::spawn(async move {
                 if presses.recv().await.is_some() {
                     first.notify_one();
                 }
                 if presses.recv().await.is_some() {
+                    codemason_tools_core::bash::kill_running_commands(FORCED_STOP_TIMEOUT);
                     crate::stamp_forced_exit();
                     std::process::exit(CliExit::interrupted().code);
                 }
@@ -428,8 +451,7 @@ async fn follow(
 /// Returns how the run ended when that came first.
 async fn interrupt(service: &WorkflowService, handle: &mut RunHandle) -> Option<RunEnd> {
     let id = render::short_run_id(&handle.run_id);
-    // Before anything is said: Ctrl+C also reaches the programs of the steps,
-    // and the runner would record how they end.
+    // Before anything is said: the runner records nothing more after this.
     match service.interrupt(handle).await {
         Ok(true) => cliprintln_err!(
             "Run `{id}` is interrupted. Once this command has exited, continue it with `{COMMAND} \

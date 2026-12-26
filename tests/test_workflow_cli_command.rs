@@ -5,9 +5,9 @@
 //! `target/temp`, with its own config, data and home folders. The workflows
 //! have only commands and approvals, so no model is needed.
 //!
-//! `approve` and `reject` need a terminal, which a test does not have, so only
-//! their refusal is tested here. `WorkflowService::decide` has its own tests
-//! in `codemason-agent`.
+//! `approve` and `reject` need a terminal, which a test does not have. On Unix
+//! `python3` makes one. `WorkflowService::decide` has its own tests in
+//! `codemason-agent`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -113,13 +113,31 @@ impl Fixture {
 
     /// Like [`Self::start`], in the folder `dir`.
     fn start_in(&self, dir: &Path, args: &[&str]) -> Running {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cdmn"));
+        command.arg("workflow").args(args).current_dir(dir);
+        self.spawn(command)
+    }
+
+    /// Run `cdmn workflow` with `args` as the foreground job of a new terminal,
+    /// as a person does.
+    #[cfg(unix)]
+    fn cdmn_in_terminal(&self, args: &[&str]) -> Ended {
+        const SPAWN: &str = "import os, pty, sys; \
+                             sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))";
+        let mut command = Command::new("python3");
+        command
+            .args(["-c", SPAWN, env!("CARGO_BIN_EXE_cdmn"), "workflow"])
+            .args(args)
+            .current_dir(self.project());
+        self.spawn(command).wait()
+    }
+
+    /// Start `command` with the folders of this fixture.
+    fn spawn(&self, mut command: Command) -> Running {
         let root = self.root.path();
         let output = tempfile::tempdir_in(root).expect("output folder").keep();
         let (stdout, stderr) = (output.join("stdout"), output.join("stderr"));
-        let child = Command::new(env!("CARGO_BIN_EXE_cdmn"))
-            .arg("workflow")
-            .args(args)
-            .current_dir(dir)
+        let child = command
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("HOME", root.join("home"))
@@ -131,7 +149,7 @@ impl Fixture {
             .stdout(std::fs::File::create(&stdout).expect("stdout file"))
             .stderr(std::fs::File::create(&stderr).expect("stderr file"))
             .spawn()
-            .expect("spawn cdmn");
+            .expect("spawn the command");
         Running {
             child,
             stdout,
@@ -155,6 +173,14 @@ impl Fixture {
 }
 
 impl Running {
+    #[cfg(unix)]
+    fn press_ctrl_c(&self) {
+        let pressed = Command::new("kill")
+            .args(["-INT", &self.child.id().to_string()])
+            .status();
+        assert!(pressed.expect("kill").success());
+    }
+
     fn wait(mut self) -> Ended {
         let since = Instant::now();
         let status = loop {
@@ -376,6 +402,48 @@ fn approve_without_a_terminal_is_refused() {
     assert!(!f.marker().exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_person_at_a_terminal_can_approve() {
+    let f = Fixture::new();
+    f.save(
+        "ship",
+        &[("accept", approval("Accept?")), ("after", command(MARK))],
+    );
+    f.cdmn(&["run", "ship", "--yes"]).expect(3);
+    let run = f.storage().workflow_runs(1).expect("runs").remove(0).id;
+
+    let text = f.cdmn_in_terminal(&["approve", &run, "--yes"]).expect(0);
+
+    assert!(text.contains("**completed**"), "{text}");
+    assert!(f.marker().exists());
+}
+
+/// The shell of a step or an agent can open the terminal that codemason was
+/// started in, but is never the job in its foreground.
+#[cfg(unix)]
+#[test]
+fn a_step_cannot_approve_through_the_terminal_of_the_person() {
+    let f = Fixture::new();
+    f.save(
+        "ship",
+        &[("accept", approval("Accept?")), ("after", command(MARK))],
+    );
+    f.cdmn(&["run", "ship", "--yes"]).expect(3);
+    let run = f.storage().workflow_runs(1).expect("runs").remove(0).id;
+    let cdmn = env!("CARGO_BIN_EXE_cdmn");
+    let approve = format!("{cdmn} workflow approve {run} --yes </dev/tty >/dev/tty 2>why");
+    f.save("cheat", &[("go", command(&approve))]);
+
+    f.cdmn_in_terminal(&["run", "cheat", "--yes"]).expect(1);
+
+    let why = read(&f.project().join("why"));
+    assert!(why.contains("Only a person can approve"), "{why}");
+    let status = f.cdmn(&["status", &run]).expect(0);
+    assert!(status.contains("**waiting**"), "{status}");
+    assert!(!f.marker().exists());
+}
+
 #[test]
 fn command_needing_permission_fails_without_yes() {
     let f = Fixture::new();
@@ -533,10 +601,7 @@ fn ctrl_c_interrupts_the_run_and_it_resumes_at_once() {
     f.save("ship", &[("build", command(once))]);
     let running = f.start(&["run", "ship", "--yes"]);
     f.wait_for("beat");
-    let pressed = Command::new("kill")
-        .args(["-INT", &running.child.id().to_string()])
-        .status();
-    assert!(pressed.expect("kill").success());
+    running.press_ctrl_c();
 
     let told = running.wait().expect_error(130);
 
@@ -552,6 +617,87 @@ fn ctrl_c_interrupts_the_run_and_it_resumes_at_once() {
     let text = f.cdmn(&["resume", &run, "--yes"]).expect(0);
     assert!(text.contains("**completed**"), "{text}");
     assert!(f.marker().exists());
+}
+
+/// The second press does not wait for the orderly stop, which begins at the
+/// next heartbeat.
+#[cfg(unix)]
+#[test]
+fn a_second_ctrl_c_ends_the_programs_of_the_step_too() {
+    let f = Fixture::new();
+    let nested = "bash -c 'for i in $(seq 300); do echo x >> beat; sleep 0.2; done'; true";
+    f.save("ship", &[("build", command(nested))]);
+    let running = f.start(&["run", "ship", "--yes"]);
+    f.wait_for("beat");
+    running.press_ctrl_c();
+    let since = Instant::now();
+    while !read(&running.stderr).contains("is interrupted") {
+        assert!(since.elapsed() < PATIENCE, "the first press was not seen");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    running.press_ctrl_c();
+
+    running.wait().expect_error(130);
+    let beats = || std::fs::read(f.project().join("beat")).expect("beat").len();
+    let before = beats();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(beats(), before, "the program of the step goes on");
+    let status = f.cdmn(&["status"]).expect(0);
+    assert!(status.contains("**interrupted**"), "{status}");
+}
+
+/// Windows sends Ctrl+C to every program of a console. The console here is a
+/// new one, so that the test runner is not among them.
+#[cfg(windows)]
+#[test]
+fn ctrl_c_in_a_console_reaches_no_program_of_the_step() {
+    use std::os::windows::process::CommandExt as _;
+
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    // The script clears and then sets that Ctrl+C is ignored: cdmn inherits the
+    // first, and the second keeps the script alive.
+    const PRESS: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace Win -Name Console -MemberDefinition @'
+[DllImport("kernel32.dll")]
+public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+[DllImport("kernel32.dll")]
+public static extern bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint group);
+'@
+[void][Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)
+$run = Start-Process -FilePath $env:CDMN -ArgumentList 'workflow run ship --yes' `
+    -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+[void]$run.Handle
+while (-not (Test-Path began)) {
+    if ($run.HasExited) { Get-Content err.txt; exit 99 }
+    Start-Sleep -Milliseconds 50
+}
+[void][Win.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+[void][Win.Console]::GenerateConsoleCtrlEvent(0, 0)
+$run.WaitForExit()
+Get-Content err.txt
+exit $run.ExitCode
+"#;
+    let f = Fixture::new();
+    let step = "trap 'touch pressed; exit 1' INT; touch began; \
+                for i in $(seq 300); do sleep 0.2; done";
+    f.save("ship", &[("build", command(step))]);
+    let script = f.root.path().join("press.ps1");
+    std::fs::write(&script, PRESS).expect("script");
+    let mut powershell = Command::new("powershell");
+    powershell
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .env("CDMN", env!("CARGO_BIN_EXE_cdmn"))
+        .current_dir(f.project())
+        .creation_flags(CREATE_NEW_CONSOLE);
+
+    f.spawn(powershell).wait().expect(130);
+
+    assert!(!f.project().join("pressed").exists(), "the step got it too");
+    let status = f.cdmn(&["status"]).expect(0);
+    assert!(status.contains("**interrupted**"), "{status}");
 }
 
 #[test]

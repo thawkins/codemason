@@ -8435,10 +8435,11 @@ Closing the application interrupts its runs.
   not count.
 - **Approval steps** can only be answered by a person, in the app or at a real
   terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
-  input or output is not a terminal, which an agent's shell never has. There is
-  no timeout. The terminal rule stops scripts and ordinary agent commands; it
-  is not a security boundary against a program that deliberately uses or
-  imitates your terminal.
+  input or output is not a terminal. On Unix they also refuse outside the
+  terminal's foreground job: an agent's shell can open the terminal codemason
+  was started in, but runs in a process group of its own. There is no timeout.
+  This stops scripts and agent commands; it is not a security boundary against
+  a program that imitates a terminal.
 
 ### 19H.6 Storage, ownership and recovery
 
@@ -8456,7 +8457,9 @@ its steps. `status`, `runs` and `cancel` work from any folder.
 Run status: `running`, `waiting` (only approvals remain; nothing is held in
 memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
 run and writes a heartbeat every 2 seconds. After Ctrl+C in `cdmn workflow`
-the run can be resumed at once (exit code 130). After a crash, a killed
+the run can be resumed at once (exit code 130). The commands of the steps do not
+get the Ctrl+C themselves, so none is stored as failed because of it; the runner
+stops them. A second Ctrl+C exits at once and kills the running commands. After a crash, a killed
 process or closing the app, which does not release its runs, it shows as
 `interrupted` once the heartbeat is 60 seconds old, so `resume` works about a
 minute later. `resume` repeats the unfinished steps,
