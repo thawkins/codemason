@@ -435,9 +435,9 @@ Add unit tests for the bash permission command-name extraction logic
 - **Drop files** from your file manager anywhere on the main window or on the window
   of a session. An image is attached, and any other file or folder is mentioned with
   `@`. It goes to the session which that window shows. Nothing happens while a dialog
-  or a menu of the app is open there, in a window that shows only a tab such as
-  `Log`, or in the main window while its session is in a window of its own. Only files
-  and folders can be dropped, not text or a picture from a web page.
+  or a right-click menu is open there, in a window that shows only a tab such as `Log`,
+  or in the main window while its session is in a window of its own. Only files and
+  folders can be dropped, not text or a picture from a web page.
 
 The ribbon's **File** tab has **Open** (register a project folder, as
 `/project add <path>`) and **New** (start a session in a new folder, as
@@ -1639,7 +1639,8 @@ If a tab cannot be dragged out, use its menu or the command palette:
 A session can have a window of its own, with its transcript, its queue, a full prompt
 and a short status line. You can open one for each of several sessions, put them on
 other monitors, and work in each as in the main window. Select the session first. Then
-there are three ways:
+there are three ways. None of them opens a window while a dialog or a question is in
+front:
 
 - **Drag the `Transcript` tab** out of the codemason window and let go when
   `Let go to open in its own window` appears. On Windows and on Linux with X11 the
@@ -1657,13 +1658,13 @@ one there. For a session that has a window it says
 
 **Close the window**, or press `Bring it back`, to have the session in the main window
 again. It stays open, a running turn goes on, and your draft, attachments and queued
-prompts are kept. Closing does not select the session: choose it in the session list.
+prompts are kept. If another session is selected, choose this one in the list.
 `Bring All Tabs Back` in the palette closes these windows too. If you close, archive or
 delete the session, its window closes.
 
 **The title** is `codemason - <session name>`. When the session waits for you, such as
 for a permission or an answer, it is `codemason - <session name> (answer needed)`. The
-task bar shows that also while the window is minimized.
+title changes also while the window is minimized.
 
 What to expect in such a window:
 

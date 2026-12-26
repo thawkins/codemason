@@ -186,9 +186,9 @@
   draft, attachments and queue. The windows are not opened again after a restart. See
   SPEC.md section 6.1e and "Sessions in windows of their own" in GUI-QUICKSTART.md.
 - A session in a window of its own asks its questions there, such as a permission
-  request, and only that window waits. Its title then ends with `(answer needed)`, which
-  the task bar shows too. A dialog, such as the model picker, opens in the window where
-  you asked for it; the other windows are dimmed and name that window.
+  request, and only that window waits. Its title then ends with `(answer needed)`, also
+  while the window is minimized. A dialog, such as the model picker, opens in the window
+  where you asked for it; the other windows are dimmed and name that window.
 - Drop files and folders from your file manager on the main window or on the window of a
   session. An image is attached to the next message, and anything else is mentioned with
   `@`.
@@ -387,6 +387,8 @@
 - `/github login` opens the dialog of a login that still runs again, after you closed it
   with `Esc`. The end of a login closes only its own dialog, and no longer another setup
   dialog with what you typed in it. The same goes for the check of a GitLab token.
+- The queue of a session that is selected after its turn has ended goes on by itself when
+  its next entry is a command. It could wait until something else woke the app.
 - A queued `/session switch` no longer puts the draft of one session into another.
 - `/session new --branch` gives the new session the model and agent of the session you
   asked in, also when you select another one while the worktree is made. When it fails,

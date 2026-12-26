@@ -3640,7 +3640,9 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   session's project (code index, specs, agents) and gives them back at its end.
 - **The queue and the unread mark.** A session with a window counts as selected for its
   queue: a queued command runs at its turn. It is read, and sends no notification, while
-  its window has the keyboard (`App::note_focused_window`).
+  its window has the keyboard (`App::note_focused_window`). A queue that stopped for a
+  request to the main window, for an open dialog, or because nothing showed its session
+  goes on by itself once that is over (`App::queue_can_go_on`).
 - **Where a command acts** (`app/command_place.rs`). `App::command_place` and
   `action_place` give every command, subcommand and action a place. `Session` and `App`
   run at once in the window. `Selects` (such as `/session new`) and `Panel` (such as
@@ -3696,13 +3698,17 @@ status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`
   log names its path.
 - **Dropped files** (`files::take_dropped`). Files and folders that are dropped on the main
   window or on a session's window are attached to its session as the prompt's `+` menu does.
-  Nothing happens under a dialog or an open menu, or in the main window while its session
-  has a window.
-- **Drawing.** An idle app draws none of the windows, except for the blinking cursor of the
-  one with the keyboard and, while the session list is shown, the look for pull requests
-  every 20 seconds. Each frame of the main window wakes all of them, and each draws its own
-  transcript from its own cache, so that a streaming session renders only its own reply
-  again. `benches/bench_session_windows.rs` measures it.
+  Nothing happens under a dialog, a right-click menu or the menu of the queue, or in the
+  main window while its session has a window. The `/`, `@` and `+` menus do not stop it.
+- **Drawing.** A session's window asks for no frame while nothing changes in it, except for
+  its blinking cursor while it has the keyboard. But each frame of the main window, and each
+  pass of its `logic` without one, redraws every session's window (`wake_panel_windows`),
+  whether something has changed there or not. An idle app has such frames too: twice a second
+  while the cursor blinks in the main window, every 20 seconds while the session list is
+  shown (its look for pull requests), and every 3 seconds while the workflow pane shows a
+  run (`App::next_periodic_due`). Each window draws its transcript from its own cache, so
+  that only a streamed reply is rendered again, as a whole.
+  `benches/bench_session_windows.rs` measures it.
 - **Not included.** The windows are not opened again after a restart; the sessions are. A
   window cannot be dragged back into the main one, and the terminal frontend has none.
 
