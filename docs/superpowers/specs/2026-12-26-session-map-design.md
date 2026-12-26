@@ -85,7 +85,14 @@ it, before its agents:
   checkpoints are on.
 
 A loop that waits for a person has the state of its session (`needs you: ...`) and keeps
-its card. The card goes when the loop ends; the end is an event.
+its card.
+
+When the loop ends, however it ends, the card becomes a completion card: `Loop finished:
+goal reached`, `Loop finished: budget used up`, `Loop stopped` or `Loop failed`, the goal,
+the steps, and the result of the check or the reason. It has the button `Acknowledged`,
+which takes the card away and does nothing else. Until then the session says `needs you:
+loop finished` and counts as waiting. The card also goes when a new loop starts in that
+session; opening the session does not remove it. It does not outlive the app.
 
 **Spec runs.** A session that runs `/spec impl` says `working on a spec` and has a run card
 like that of a loop:
@@ -151,7 +158,8 @@ spec run: `T-006 done (6 of 14)`, `Spec finished`, and `Spec stopped` with the r
 ## Going to a session
 
 **What waits:** a permission request, a question, a plan to approve, a paused
-Auto-fix, or a spec run that is paused, stopped or finished. Each has a button: `Answer`, or `Open
+Auto-fix, or a spec run that is paused, stopped or finished, or a
+loop that has ended (`Acknowledged`). Each has a button: `Answer`, or `Open
 session` on a request or a run. `Go to next waiting (N)` goes
 through them, the longest wait first, and is not there when nothing waits. Pressing a
 session or agent card goes there too; pressing a request opens it in the browser.

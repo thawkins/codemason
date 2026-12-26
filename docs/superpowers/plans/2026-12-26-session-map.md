@@ -20,7 +20,7 @@
 ## Global Constraints
 
 - Update rates: 1, 2, 5, 10, 30 seconds; 2 is the default. Stored under the setting `session_map_update_secs`.
-- Texts, exactly: `Session map`, `Update every`, `Fit`, `Pause`, `Resume`, `Paused`, `Working N`, `Needs you N`, `Waiting for Auto-fix N`, `Open PR N`, `Idle N`, `Events`, `Answer`, `Open session`, `Go to next waiting (N)`, `No project`, `opened`, `forked from`, `waits for`.
+- Texts, exactly: `Session map`, `Update every`, `Fit`, `Pause`, `Resume`, `Paused`, `Working N`, `Needs you N`, `Waiting for Auto-fix N`, `Open PR N`, `Idle N`, `Events`, `Answer`, `Open session`, `Acknowledged`, `Go to next waiting (N)`, `No project`, `opened`, `forked from`, `waits for`.
 - Drawing reads no files and no database. Nothing is redrawn while nothing moves, the map is not visible, or it is paused. At most 30 frames a second.
 - State is never shown by colour alone. Every card and button has an accessible name.
 - 100 sessions with 100 requests: under 8 ms a frame for layout and drawing, release build.
@@ -77,7 +77,7 @@ Decisions:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Work { Working, NeedsPermission, NeedsAnswer, NeedsPlan, SpecEnded, WaitsForAutofix, Unread, Failed, Idle, Paused, Blocked, Done }
+pub enum Work { Working, NeedsPermission, NeedsAnswer, NeedsPlan, SpecEnded, LoopEnded, WaitsForAutofix, Unread, Failed, Idle, Paused, Blocked, Done }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestStatus { AutofixPaused, Conflict, ChecksFailed, ChecksRunning, Ready, Open, Unavailable }
 
@@ -89,7 +89,9 @@ pub struct MapSession { pub id: String, pub title: String, pub branch: Option<St
     pub spec_run: Option<MapSpec>, pub agents: Vec<MapAgent>,
     pub requests: Vec<RequestKey> }
 /// The running `/loop` of a session: its `LoopSpec` with the budgets that apply, and its progress.
-pub struct MapLoop { pub spec: Arc<LoopSpec>, pub steps: u32, pub tokens: u64 }
+pub struct MapLoop { pub spec: Arc<LoopSpec>, pub steps: u32, pub tokens: u64, pub end: Option<LoopEnd> }
+/// `status` as in `Event::LoopTerminated`.
+pub struct LoopEnd { pub status: String, pub verification: Option<String>, pub reason: Option<String> }
 impl MapLoop {
     /// Used share, 0 to 1, of the budget nearest to its limit; `None` without a limit.
     pub fn progress(&self) -> Option<f32>;
@@ -103,7 +105,7 @@ pub struct MapRequest { pub key: RequestKey, pub title: String, pub url: String,
     pub detail: String, pub owner: String, pub waits_for: Vec<RequestKey> }
 pub struct Counts { pub working: usize, pub needs_you: usize, pub waits_for_autofix: usize,
     pub open_requests: usize, pub idle: usize }
-pub enum Waiting { Session { id: String }, SpecRun { session_id: String }, Request { key: RequestKey, session_id: String } }
+pub enum Waiting { Session { id: String }, SpecRun { session_id: String }, LoopEnd { session_id: String }, Request { key: RequestKey, session_id: String } }
 pub struct Filters { pub working: bool, pub needs_you: bool, pub waits_for_autofix: bool,
     pub open_requests: bool, pub idle: bool }
 
@@ -127,19 +129,20 @@ Decisions:
 - `App::session_map: SessionMapState` starts here with what the snapshot has to remember: the `work_since` clock and the last loops. Tasks 3 and 5 add their own fields to it.
 - A session is in the group `Needs you` when it, one of its agents, its spec run or one of its requests waits. `counts` are of all sessions, whatever the filters.
 - `SpecEnded` is the state of a session that does nothing and whose spec run has stopped or finished; work and questions win over it.
+- `LoopEnded` likewise for a loop whose `end` is set; when both apply, `SpecEnded` wins and the session waits for each.
 - A session with a spec run and a question of its own waits once, as `Waiting::Session`.
 - `MapRequest::detail`: `into <branch>` for a non-default target without a known request, else the open review threads (`no threads open`, `1 thread open`, `N threads open`) when known, else `Auto-fix on`, else empty.
 - `Ready` uses the same rule as the Auto-fix card in `autofix_panel.rs`: share its function, do not write a second one.
 
 - [ ] **Step 1:** Tests, expected to FAIL:
-  - `each_state_of_a_session` (one session per `Work`, except `SpecEnded`), `each_state_of_a_request` in the order of the spec.
+  - `each_state_of_a_session` (one session per `Work`, except `SpecEnded` and `LoopEnded`), `each_state_of_a_request` in the order of the spec.
   - `a_request_waits_for_the_one_it_targets`; `a_target_that_is_the_default_branch_never_waits` (another request comes from a branch `main`); `other_repositories_do_not_count`; `requests_that_target_each_other_end` (both lines, no loop).
   - `a_shared_request_is_there_once` (two sessions list its key).
   - `a_collapsed_or_filtered_teammate_still_waits`; `three_finished_agents_at_most`.
   - `unreadable_requests_are_not_ready` (`requests_unreadable = true` gives `Unavailable`).
   - `filters_choose_sessions`, `failed_is_always_shown`, `archived_sessions_are_left_out`.
   - `a_watched_idle_session_waits_for_autofix`; `a_watched_session_that_works_is_working`; `a_paused_watch_is_not_waiting_for_autofix`.
-  - `a_loop_shows_its_goal_and_budgets` (the default step budget included), `a_loop_without_limits_has_no_progress`, `a_finished_loop_is_gone`, `a_taken_lock_keeps_the_last_loop`, `a_loop_that_asks_needs_you`.
+  - `a_loop_shows_its_goal_and_budgets` (the default step budget included), `a_loop_without_limits_has_no_progress`, `a_taken_lock_keeps_the_last_loop`, `a_loop_that_asks_needs_you`.
   - `a_spec_run_shows_each_task` (also `--parallel`), `a_halted_spec_run_waits`, `a_spec_run_with_a_question_waits_once`.
   - `the_longest_wait_is_first`, `a_fork_of_a_deleted_session_has_no_source`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(test_session_map::) + test(sidebar)'`. Expected: PASS. Commit `feat: a snapshot of all sessions and their requests`.
@@ -163,9 +166,11 @@ impl MapEvents { pub fn push(&mut self, event: MapEvent); pub fn iter(&self) -> 
 
 Decisions: recorded in `handle_autofix_trigger`, after its two checks for stale triggers and with what it then did, so that the map never shows a wake-up that was not delivered as one that was. `text` comes from `kind_reason` for `ci`, `conflict` and `review`; the others get `ready to merge`, `Auto-fix paused`, `merged` or `closed` (from the summary's state), `Auto-merge failed`; an unknown kind shows the summary. `LoopTerminated` becomes an event of kind `loop` in `handle_event`, for background sessions too, with the texts of the spec chosen by its `status`. No event is stored in the database.
 
+Ended loops: the processor drops spec and tracker before it publishes `LoopTerminated`, so the completion card is made from the last loop that `SessionMapState` remembers for the session, with the steps of the event. The clock in `housekeeping` must therefore remember a running loop whether or not the map is open; a loop that ended before it was seen still gets a card, with an empty goal left out. Kept in `SessionMapState::ended_loops` by session id until `App::acknowledge_loop(&mut self, session_id: &str)` or a new loop in that session; not by opening the session, nor by a turn.
+
 Spec runs: `advance_spec_impl` clears the run in six places, and four of them (invalid id, unreadable spec, no task at the rank, failed write) leave no `SettledSpec`. All six go through one new `App::end_spec_impl(&SpecImplState, SpecOutcome)`, which clears the live state and pushes the event; the messages in the transcript and the settled cards stay as they are. It also keeps the `MapSpec`, stopped or finished, in `SessionMapState::ended_specs`, by session id, removed by `switch_to_session`, by the next turn and by a new run. Each advance pushes `T-006 done (6 of 14)`, one event for a parallel group.
 
-- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_waits` (`SpecEnded` in the snapshot, one `Waiting::SpecRun`), `an_ended_spec_run_stays_until_the_session_is_opened` (stopped and finished; also removed by a turn), `the_newest_is_first_and_fifty_are_kept`.
+- [ ] **Step 1:** Tests, expected to FAIL: `each_kind_becomes_an_event`, `a_busy_session_is_queued`, `a_full_queue_is_not_delivered`, `a_stale_trigger_is_no_event` (Auto-fix off; another request bound), `each_end_of_a_loop_is_an_event` (focused and background session), `an_ended_loop_waits_until_acknowledged` (each status; opening the session and a turn keep it), `a_new_loop_replaces_the_ended_one`, `a_loop_never_seen_still_gets_a_card`, `each_advance_of_a_spec_is_an_event`, `every_way_a_spec_run_ends_is_an_event` (all six), `an_ended_spec_run_waits` (`SpecEnded` in the snapshot, one `Waiting::SpecRun`), `an_ended_spec_run_stays_until_the_session_is_opened` (stopped and finished; also removed by a turn), `the_newest_is_first_and_fifty_are_kept`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-app-core -E 'test(session_map) + test(autofix) + test(spec)'`. Expected: PASS. Commit `feat: record Auto-fix events for the session map`.
 
 ### Task 4: The layout
@@ -213,14 +218,14 @@ pub fn session_map_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette);
 Decisions:
 - What the pane keeps lives on `App` as `session_map: SessionMapState { snapshot, read_at, update_secs, is_paused, filters }`, so that the tab and the window show one map. View, card positions in motion and `columns` are egui state.
 - The rate is read from the settings once, at start, and written when it is chosen. A stored value that is not one of the five becomes 2.
-- `map_card` reads `title, state` as its accessible name, and `<action> <title>` for its button. `action` is `None` in this pull request.
+- `map_card` reads `title, state` as its accessible name, and `<action> <title>` for its button. `action` is `None` in this pull request, except `Acknowledged` on an ended loop: it needs no jump, calls `App::acknowledge_loop`, and the card goes at once, not with the next update.
 - Motion uses `motion_time` (0 turns all of it off) and `request_repaint_after(33 ms)` for the viewport that draws, only while something moves. Otherwise the next wake is the next update.
 - Pressing a request opens its `url` with `App::open_url`. Session cards take no press yet.
 - Events: the pane keeps the highest `nr` it has seen. A new one is drawn at once for 5 s (pulse from request to session, outlines, label), without waiting for the update; its arrival already wakes the window that receives the event, and the pane asks the viewport of its own window for a frame. The strip is three lines high and scrolls. Lines take no press yet (Task 9).
 - Loops and spec runs share `material::run_card(ui, palette, rect, &RunCard { title, detail, progress, facts, tone, action })` in `src/material/run_card.rs`, on the existing `paint_linear_progress`. Token counts are shortened by the app's own formatter. Its accessible name reads all its lines.
 - When no project is shown: `panels::empty_state` with `No active sessions` and, when there are idle ones, `Show idle sessions`.
 
-- [ ] **Step 1:** Tests with egui_kittest, expected to FAIL: `cards_say_their_state_in_words`, `chips_filter_the_map`, `the_rate_is_remembered`, `a_wrong_stored_rate_is_two_seconds`, `the_map_reads_at_the_chosen_rate` (count of updates over 10 simulated seconds at 1, 2 and 5), `paused_reads_nothing_and_does_not_move`, `an_idle_map_asks_for_no_frames` (repaint delay of at least the rate), `without_animations_nothing_moves`, `an_update_keeps_the_view` (pan and zoom, then an update with a new session), `fit_shows_every_card`, `a_spec_card_follows_the_run` (advance one task, then the next update), `the_tooltip_of_a_spec_lists_every_task`, `a_stopped_spec_says_why`, `a_loop_card_says_its_criteria`, `the_tooltip_of_a_loop_has_what_does_not_fit`, `a_loop_that_ends_loses_its_card_and_is_an_event`, `an_event_is_drawn_before_the_next_update` (rate 30 s), `an_event_ends_after_five_seconds`, `an_event_of_a_hidden_session_is_in_the_strip`, `a_paused_map_lists_events_without_motion`, `every_control_is_reached_with_tab`.
+- [ ] **Step 1:** Tests with egui_kittest, expected to FAIL: `cards_say_their_state_in_words`, `chips_filter_the_map`, `the_rate_is_remembered`, `a_wrong_stored_rate_is_two_seconds`, `the_map_reads_at_the_chosen_rate` (count of updates over 10 simulated seconds at 1, 2 and 5), `paused_reads_nothing_and_does_not_move`, `an_idle_map_asks_for_no_frames` (repaint delay of at least the rate), `without_animations_nothing_moves`, `an_update_keeps_the_view` (pan and zoom, then an update with a new session), `fit_shows_every_card`, `a_spec_card_follows_the_run` (advance one task, then the next update), `the_tooltip_of_a_spec_lists_every_task`, `a_stopped_spec_says_why`, `a_loop_card_says_its_criteria`, `the_tooltip_of_a_loop_has_what_does_not_fit`, `a_loop_that_ends_gets_a_completion_card_and_is_an_event`, `acknowledged_removes_the_card_at_once` (also with a 30 s rate, and while paused), `an_event_is_drawn_before_the_next_update` (rate 30 s), `an_event_ends_after_five_seconds`, `an_event_of_a_hidden_session_is_in_the_strip`, `a_paused_map_lists_events_without_motion`, `every_control_is_reached_with_tab`.
 - [ ] **Step 2:** Implement. **Step 3:** Run `cargo nextest run -p codemason-gui -E 'test(session_map) + test(material)'`. Expected: PASS.
 - [ ] **Step 4:** Draw 100 sessions with 100 requests in a release test marked `#[ignore]`, and write the time below. **Over 8 ms: stop and show the user.** Commit `feat(gui): draw the session map`.
 
