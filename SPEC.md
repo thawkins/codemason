@@ -3611,13 +3611,16 @@ the palette work in all three cases.
 A session can have a window of its own with its transcript, queue, prompt and a short
 status line. Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 2.
 
-- **Opening.** Drag the `Transcript` tab and let go outside the main window, as for the
-  tabs of 6.1d: the selected session gets the window. The tab stays in its place
-  (`PaneId::can_ask_for_window`, `is_fixed_tab`), and cannot be moved inside the main
-  window. A session that is not stored yet is stored first and keeps its draft and
+- **Opening** (`Shell::open_own_window`). As for the tabs of 6.1d: drag the `Transcript`
+  tab and let go outside the main window, `Move to own window` in its right-click menu,
+  where it is the only entry, or `Move Transcript to Own Window` in the command palette
+  (`window.transcript`, no default key). The selected session gets the window. The tab
+  stays in its place (`PaneId::can_ask_for_window`, `is_fixed_tab`), and cannot be moved
+  inside the main window. In the window of a session, the entry of the palette goes to
+  the prompt there. A session that is not stored yet is stored first and keeps its draft and
   attachments; if that fails, no window opens and the status line says why. A session
-  that has a window gets no second one: its window is raised. A dialog or a question that
-  comes up ends the drag.
+  that has a window gets no second one: its window is raised. No window opens while a
+  dialog or a question is in front; one that comes up ends the drag and closes the menu.
 - **The title** is `codemason - <session name>`, with `(answer needed)` while a permission
   request, a question, a plan, a rollback offer, a force-cleanup or the list of a research
   waits in that session. It changes also while the main window is not drawn.

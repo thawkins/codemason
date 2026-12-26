@@ -222,3 +222,13 @@ fn every_panel_has_a_window_action() {
         assert_eq!(spec.leader_key, None, "{id}");
     }
 }
+
+#[test]
+fn the_transcript_has_a_window_action() {
+    let spec = action("window.transcript").expect("the action");
+    assert_eq!(spec.title, "Move Transcript to Own Window");
+    let keys = [spec.default_key, spec.mac_key];
+    assert_eq!(keys, [None, None]);
+    assert_eq!(spec.key, None);
+    assert_eq!(spec.leader_key, None);
+}

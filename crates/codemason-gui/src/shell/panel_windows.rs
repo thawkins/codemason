@@ -81,10 +81,14 @@ impl Shell {
     }
 
     /// Do what a tab has asked for: show its pane in a window of its own, or for the
-    /// transcript the selected session. One that has a window is raised.
+    /// transcript the selected session. One that has a window is raised. The session
+    /// gets none while a dialog or a question is in front, which can have come up since
+    /// it was asked for.
     pub(super) fn open_own_window(&mut self, ctx: &egui::Context, tear: TearOff) {
         if tear.pane == PaneId::Messages {
-            self.tear_off_transcript(ctx, tear.pointer);
+            if !dialogs::replaces_tab_menu(ctx, &self.app) {
+                self.tear_off_transcript(ctx, tear.pointer);
+            }
         } else {
             self.tear_off(ctx, tear);
         }
@@ -100,7 +104,8 @@ impl Shell {
                 self.layout.contains(pane)
                     && dock_tabs::tab_rect(ctx, *pane).is_some_and(|tab| tab.contains(at))
             };
-            let tab = PaneId::LEFT_TABS.into_iter().find(is_at);
+            let mut fixed = PaneId::ALL.into_iter().filter(|pane| pane.is_fixed_tab());
+            let tab = fixed.find(is_at);
             dock_tabs::set_menu(ctx, tab.map(|pane| (pane, at)));
         }
         let Some((pane, at)) = dock_tabs::open_menu(ctx) else {
@@ -111,7 +116,7 @@ impl Shell {
             dock_tabs::set_menu(ctx, None);
         } else if dock_tabs::menu_ui(ctx, at, palette) {
             let pointer = None;
-            self.tear_off(ctx, TearOff { pane, pointer });
+            self.open_own_window(ctx, TearOff { pane, pointer });
         }
     }
 
@@ -130,7 +135,7 @@ impl Shell {
         } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             dock_tabs::set_menu(ctx, None);
             let pointer = None;
-            self.tear_off(ctx, TearOff { pane, pointer });
+            self.open_own_window(ctx, TearOff { pane, pointer });
         }
         self.prompt.stop_composing(ctx, &mut self.app);
         ctx.input_mut(|input| drop(take_keyboard_input(input)));

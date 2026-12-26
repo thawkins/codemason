@@ -30,7 +30,8 @@ impl Shell {
         let now = ui.input(|i| i.time);
         let fade = crate::material::motion_time(ui.ctx());
         // The left column's tabs do not get craft-ui's menu: their strip is
-        // recorded again below, from whichever of its panes draws a body.
+        // recorded again below, from whichever of its panes draws a body. Nor does
+        // the tab of the transcript, which is recorded when the dock is drawn.
         crate::dock_tabs::install(ui.ctx());
         crate::dock_tabs::clear_strip(ui.ctx());
         let raised = self.raised.take();
@@ -136,6 +137,7 @@ impl Shell {
         if let Some(err) = output.error {
             tracing::warn!(%err, "dock layout not drawn");
         }
+        crate::dock_tabs::note_transcript_tab(ui.ctx());
         // The prompt pane is as tall as its field, so the field's bottom
         // stays level with the panes beside it and only its top moves.
         if let Some(height) = crate::page::field_height(ui.ctx())

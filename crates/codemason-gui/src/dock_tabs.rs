@@ -22,7 +22,7 @@
 //! # The menu of a tab
 //!
 //! A tab whose pane can have a window of its own
-//! ([`crate::dock::PaneId::can_tear_off`]) has the entry [`MOVE_TO_WINDOW`] in its
+//! ([`crate::dock::PaneId::can_ask_for_window`]) has the entry [`MOVE_TO_WINDOW`] in its
 //! menu. [`TabTitles::with_tear_off`] puts it above craft-ui's entries.
 //!
 //! craft-ui's docking renderer opens a tab menu on every tab
@@ -37,7 +37,8 @@
 //! group actions says nothing useful and offers the one gesture that would
 //! pull the strip apart. This module takes the secondary button away from the
 //! strip, and the shell opens a menu with the one entry there instead
-//! ([`take_strip_right_click`]).
+//! ([`take_strip_right_click`]). The tab of the transcript is as fixed and gets the
+//! same menu (`note_transcript_tab`); the tabs beside it keep craft-ui's.
 //!
 //! The mechanism is the one [`crate::dialogs::context_menu`] already uses to
 //! keep a right-press off the transcript: an [`egui::plugin::Plugin`] whose
@@ -46,7 +47,7 @@
 //! rectangle is recorded each frame by the dock renderer
 //! ([`set_strip`]) and read by the hook on the next pass.
 //!
-//! Only the strip is covered. The panes' bodies keep their own right-click
+//! Only the strip and that tab are covered. The panes' bodies keep their own right-click
 //! menus (the log and memory panes' Cut/Copy/Paste), and the dock's other
 //! groups keep craft-ui's menu.
 //!
@@ -216,7 +217,7 @@ impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> 
 
     /// Drawn above craft-ui's own entries, and like them.
     fn panel_menu(&mut self, ui: &mut egui::Ui, panel: &PaneId) {
-        let Some((asked, _)) = self.tear_off.filter(|_| panel.can_tear_off()) else {
+        let Some((asked, _)) = self.tear_off.filter(|_| panel.can_ask_for_window()) else {
             return;
         };
         if ui.button(MOVE_TO_WINDOW).clicked() {
@@ -398,12 +399,14 @@ pub(crate) fn end_drag(ctx: &egui::Context) {
     }
 }
 
-/// Where the left column's tab strip was drawn last frame, and the menu of its
-/// tabs.
+/// Where the left column's tab strip and the tab of the transcript were drawn last
+/// frame, and the menu of the fixed tabs.
 #[derive(Debug, Default)]
 pub struct StripMenuGuard {
     /// The strip's layer and rectangle, while the strip is drawn.
     strip: Option<(egui::LayerId, egui::Rect)>,
+    /// The same for the tab of the transcript.
+    transcript: Option<(egui::LayerId, egui::Rect)>,
     /// A secondary press landed on the strip and its release has not come
     /// yet, so the release is taken even if the pointer has since left.
     holding: bool,
@@ -416,12 +419,12 @@ pub struct StripMenuGuard {
 }
 
 impl StripMenuGuard {
-    /// Whether `pos` lies on the recorded strip and on its layer, so a menu
-    /// drawn over the strip (or a floating pane window) keeps its own
+    /// Whether `pos` lies on the recorded strip or tab and on its layer, so a menu
+    /// drawn over it (or a floating pane window) keeps its own
     /// right-clicks.
     fn over_strip(&self, ctx: &egui::Context, pos: egui::Pos2) -> bool {
-        self.strip
-            .is_some_and(|(layer, rect)| rect.contains(pos) && ctx.layer_id_at(pos) == Some(layer))
+        let mut places = self.strip.into_iter().chain(self.transcript);
+        places.any(|(layer, rect)| rect.contains(pos) && ctx.layer_id_at(pos) == Some(layer))
     }
 }
 
@@ -479,6 +482,18 @@ impl egui::plugin::Plugin for StripMenuGuard {
 /// * `rect` - the strip's rectangle, the tab row only, not the pane's body.
 pub fn set_strip(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.strip = Some((layer, rect)));
+}
+
+/// Record where the tab of the transcript was drawn this frame, for the next frame's
+/// check. Call it when the dock is drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub(crate) fn note_transcript_tab(ctx: &egui::Context) {
+    let tab = ctx.read_response(tab_id(PaneId::Messages));
+    let tab = tab.map(|tab| (tab.layer_id, tab.interact_rect));
+    ctx.with_plugin::<StripMenuGuard, _>(|guard| guard.transcript = tab);
 }
 
 /// Forget the recorded strip, so no right-click is taken while the left

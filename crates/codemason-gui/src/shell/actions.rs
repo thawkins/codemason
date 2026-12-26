@@ -28,7 +28,7 @@ impl Shell {
             return;
         }
         if let Some(pane) = pane_to_tear_off(id) {
-            self.tear_off(ctx, own_window(pane));
+            self.open_own_window(ctx, own_window(pane));
             return;
         }
         match id {
@@ -311,9 +311,11 @@ impl Shell {
     }
 }
 
-/// The pane that the catalog action `id` shows in a window of its own.
+/// The pane that the catalog action `id` shows in a window of its own. The transcript
+/// stands for the selected session.
 pub(super) fn pane_to_tear_off(id: &str) -> Option<PaneId> {
     match id {
+        "window.transcript" => Some(PaneId::Messages),
         "window.workflow" => Some(PaneId::Workflow),
         "window.diff" => Some(PaneId::Diff),
         "window.context" => Some(PaneId::Context),

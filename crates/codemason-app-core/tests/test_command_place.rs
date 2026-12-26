@@ -260,7 +260,7 @@ fn every_action_has_a_place() {
             CommandPlace::Session,
             "queue.menu mode.autopilot attach.image teammate.next teammate.prev palette.show \
              picker.model picker.agent model.cycle_recent session.undo session.redo \
-             prompt.editor view.transcript window.bring_back help.shortcuts",
+             prompt.editor view.transcript window.transcript window.bring_back help.shortcuts",
         ),
         // Alt+S, which the second table names by its key.
         (CommandPlace::Selects, "panel.sessions"),

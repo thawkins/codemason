@@ -349,7 +349,7 @@ impl Shell {
     /// Run an action that was asked for in the window of the current session, which
     /// is entered.
     fn run_session_action(&mut self, ctx: &egui::Context, action: String) {
-        if action == "view.transcript" {
+        if matches!(action.as_str(), "view.transcript" | "window.transcript") {
             // It is here, not in the main window.
             let prompt = prompt_id(ctx);
             ctx.memory_mut(|m| m.request_focus(prompt));
