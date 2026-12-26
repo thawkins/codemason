@@ -139,7 +139,7 @@ pub(crate) fn expand_home(path: &Path) -> PathBuf {
 /// The canonical form of `path`, so one folder is stored under one name. A
 /// relative path is kept: resolving it would hide the mistake, since it would
 /// mean another folder in every process.
-pub(super) fn canonical(path: PathBuf) -> PathBuf {
+pub(crate) fn canonical(path: PathBuf) -> PathBuf {
     if path.is_absolute() {
         dunce::canonicalize(&path).unwrap_or(path)
     } else {

@@ -4,37 +4,33 @@
 //! archive file containing:
 //! - A manifest with SHA-256 checksums of all files
 //! - The session transcript (messages)
-//! - Session-scoped automation sidecars (trigger rules, cron jobs, loop state)
+//! - Session-scoped automation sidecars (trigger rules, scheduled jobs, loop
+//!   state)
 //!
 //! The archive is a `.tar.gz` file that can be imported back into codemason
 //! or inspected manually.
+//!
+//! The loop state of a job is in the `loop-state` folder of the job's folder.
+//! It is never read or written through a symlink there, so that neither a
+//! cloned project nor an archive can reach another file.
+//!
+//! Depends on `codemason-storage` and on the folder rules of
+//! [`scheduled::job`](crate::scheduled::job).
 
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::BufReader;
+use std::io::{BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::message;
-use codemason_storage::storage::{CronEventRow, Storage};
-use codemason_types::cron::{CronEvent, parse_schedule};
+use crate::scheduled::job::canonical;
+use codemason_storage::storage::{SessionKind, Storage};
+use codemason_types::AppJob;
 use codemason_types::trigger::TriggerRule;
-
-/// Resolve the codemason global-state directory, failing loudly when the
-/// platform cannot provide one.
-///
-/// Consolidates all codemason global state under `~/.config/codemason/` -
-/// supersedes the legacy `~/.local/share/codemason/` XDG-data location.
-/// Falling back to the current directory would make loop-state exports read
-/// from and imports write to a location no cron runner ever inspects, so the
-/// caller surfaces a real error rather than a silent wrong path.
-fn codemason_data_dir() -> Result<PathBuf> {
-    codemason_config::user_dirs::global_state_dir()
-        .context("cannot resolve global config/state directory for loop-state I/O")
-}
 
 /// Manifest version for the archive format.
 const MANIFEST_VERSION: u32 = 1;
@@ -188,14 +184,13 @@ pub fn export_session_archive(
         Vec::new()
     };
 
-    // Get cron jobs if enabled. Only the jobs bound to this session are
-    // exported: `list_cron_events` returns every schedule in the global table,
-    // so exporting it would put other sessions' and projects' automation
-    // prompts into this session's archive.
-    let cron_jobs: Vec<CronEventRow> = if config.include_cron {
+    // Get the jobs if enabled. Only the jobs of this session are exported:
+    // the table holds the jobs of every session and project, and their prompts
+    // do not belong in this archive.
+    let cron_jobs: Vec<AppJob> = if config.include_cron {
         storage
-            .list_cron_events_for_session(session_id)
-            .context("Failed to list cron jobs")?
+            .list_app_jobs_of_session(session_id)
+            .context("Failed to list scheduled jobs")?
     } else {
         Vec::new()
     };
@@ -223,42 +218,10 @@ pub fn export_session_archive(
     let cron_job_count = cron_jobs.len();
     let mut loop_state_count = 0;
     if config.include_cron {
-        // Serialize cron jobs to JSON (skip non-serializable fields)
-        #[derive(Serialize)]
-        struct CronJobExport {
-            id: String,
-            agent_type: String,
-            prompt: String,
-            schedule_form: String,
-            start_at: Option<String>,
-            duration_secs: Option<i64>,
-            schedule_raw: String,
-            enabled: bool,
-            next_due: String,
-            created_at: String,
-            last_fired: Option<String>,
-            stateful: bool,
-            reset_session: bool,
-        }
-
-        let cron_exports: Vec<CronJobExport> = cron_jobs
+        let cron_exports = cron_jobs
             .iter()
-            .map(|c| CronJobExport {
-                id: c.id.clone(),
-                agent_type: c.agent_type.clone(),
-                prompt: c.prompt.clone(),
-                schedule_form: c.schedule_form.clone(),
-                start_at: c.start_at.clone(),
-                duration_secs: c.duration_secs,
-                schedule_raw: c.schedule_raw.clone(),
-                enabled: c.enabled,
-                next_due: c.next_due.clone(),
-                created_at: c.created_at.clone(),
-                last_fired: c.last_fired.clone(),
-                stateful: c.stateful,
-                reset_session: c.reset_session,
-            })
-            .collect();
+            .map(CronEventExport::from_job)
+            .collect::<Result<Vec<_>>>()?;
 
         let cron_path = temp_path.join("cron_jobs.json");
         let cron_json =
@@ -270,28 +233,9 @@ pub fn export_session_archive(
             let loop_state_dir = temp_path.join("loop-state");
             fs::create_dir_all(&loop_state_dir).context("Failed to create loop-state directory")?;
 
-            let data_dir = codemason_data_dir()?;
-            let loop_state_source = data_dir.join("loop-state");
-
-            if loop_state_source.exists() {
-                for cron_job in &cron_exports {
-                    if cron_job.stateful {
-                        if !codemason_types::valid_cron_id(&cron_job.id) {
-                            tracing::warn!(
-                                cron_id = %cron_job.id,
-                                "skipping loop state for an unsafe cron event id"
-                            );
-                            continue;
-                        }
-                        let source_file = loop_state_source.join(format!("{}.txt", cron_job.id));
-                        if source_file.exists() {
-                            let dest_file = loop_state_dir.join(format!("{}.txt", cron_job.id));
-                            fs::copy(&source_file, &dest_file).with_context(|| {
-                                format!("Failed to copy loop state file: {}", source_file.display())
-                            })?;
-                            loop_state_count += 1;
-                        }
-                    }
+            for job in cron_jobs.iter().filter(|job| job.stateful) {
+                if copy_loop_state(job, &loop_state_dir)? {
+                    loop_state_count += 1;
                 }
             }
         }
@@ -544,7 +488,7 @@ pub async fn import_session_archive(
         })?;
     }
 
-    // Parse trigger rules and every cron job before the first persistent
+    // Parse trigger rules and every job before the first persistent
     // write, so a malformed sidecar fails the import with nothing stored.
     let mut triggers: Vec<TriggerRule> = Vec::new();
     if config.import_triggers {
@@ -557,196 +501,313 @@ pub async fn import_session_archive(
         }
     }
 
-    // A bad schedule
-    // found mid-import used to leave the session, its messages and the jobs
-    // before it (enabled, so they fired) in storage while returning `Err`, and
-    // a retry duplicated them with no `ImportResult` to clean up from.
-    let mut cron_events: Vec<(String, CronEvent)> = Vec::new();
+    // A bad schedule found mid-import would leave a partial import, so every
+    // job is built before the first persistent write.
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let mut exports: Vec<CronEventExport> = Vec::new();
     if config.activate_cron {
         let cron_path = temp_dir.path().join("cron_jobs.json");
         if cron_path.exists() {
             let cron_content =
                 fs::read_to_string(&cron_path).context("Failed to read cron_jobs.json")?;
-            let cron_exports: Vec<CronEventExport> =
+            exports =
                 serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
-
-            for cron_export in cron_exports {
-                // Re-parse the original expression, as every creation path
-                // does, so a one-shot stays one-shot and a `from <ts>` job
-                // keeps its start, with next_due computed from it.
-                let parsed =
-                    parse_schedule(&cron_export.schedule_raw, Utc::now()).with_context(|| {
-                        format!(
-                            "Invalid schedule {:?} for cron job {}",
-                            cron_export.schedule_raw, cron_export.id
-                        )
-                    })?;
-                let mut cron_event = CronEvent::new(
-                    uuid::Uuid::new_v4().to_string(),
-                    cron_export.agent_type,
-                    cron_export.prompt,
-                    parsed.schedule,
-                    cron_export.schedule_raw,
-                    parsed.next_due,
-                );
-                cron_event.enabled = cron_export.enabled;
-                cron_event.stateful = cron_export.stateful;
-                cron_event.reset_session = cron_export.reset_session;
-                cron_events.push((cron_export.id, cron_event));
-            }
         }
     }
 
-    // Resolve the loop-state destination and read every file to restore before
-    // the first persistent write. A global-state directory that cannot be
-    // resolved or created, or a loop-state entry that cannot be read, must fail
-    // the import with nothing stored - a retry would otherwise duplicate the
-    // session, its messages and its jobs.
-    let imported_cron_ids: HashMap<String, String> = cron_events
-        .iter()
-        .map(|(old_id, event)| (old_id.clone(), event.id.clone()))
-        .collect();
-    let mut pending_loop_state: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    if config.restore_loop_state {
-        let loop_state_dir = temp_dir.path().join("loop-state");
-        if loop_state_dir.exists() {
-            let data_dir = codemason_data_dir()?;
-            let loop_state_target = data_dir.join("loop-state");
-            fs::create_dir_all(&loop_state_target)
-                .context("Failed to create loop-state directory")?;
-            for entry in fs::read_dir(&loop_state_dir)? {
-                let entry = entry?;
-                // A symlink in the archive would be read *through*: pulling
-                // the linked local file into the imported job's loop state.
-                // `DirEntry::file_type` does not follow symlinks, so only a
-                // regular file is restored.
-                if !entry.file_type()?.is_file() {
-                    tracing::warn!(
-                        entry = %entry.path().display(),
-                        "ignoring non-regular loop-state archive entry"
-                    );
-                    continue;
-                }
-                let path = entry.path();
-                // State is keyed by event id. Only state whose job was
-                // imported is restored, under the new id: the exported id
-                // may name a live job on this machine whose state must
-                // not be overwritten.
-                let Some(new_id) = path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .and_then(|old_id| imported_cron_ids.get(old_id))
-                else {
-                    continue;
-                };
-                if !codemason_types::valid_cron_id(new_id) {
-                    tracing::warn!(
-                        cron_id = %new_id,
-                        "skipping restore of loop state for an unsafe cron event id"
-                    );
-                    continue;
-                }
-                let contents = fs::read(&path).with_context(|| {
-                    format!("Failed to read loop state file: {}", path.display())
-                })?;
-                pending_loop_state
-                    .push((loop_state_target.join(format!("{new_id}.txt")), contents));
-            }
-        }
+    // Jobs store their folder in canonical form, and their session works in
+    // the same one. A session with jobs is of the kind that has a clock and
+    // may be reset by them.
+    let (session_dir, kind) = if exports.is_empty() {
+        (session_dir, SessionKind::Interactive)
+    } else {
+        (canonical(cwd.join(session_dir)), SessionKind::Scheduled)
+    };
+
+    let mut jobs: Vec<AppJob> = Vec::with_capacity(exports.len());
+    let mut imported_ids: HashMap<String, String> = HashMap::new();
+    for export in exports {
+        let old_id = export.id.clone();
+        let job = export.into_job(&session_dir, &session_id)?;
+        imported_ids.insert(old_id, job.id.clone());
+        jobs.push(job);
     }
 
-    // Generate a new session ID and create it
-    let session_id = uuid::Uuid::new_v4().to_string();
-    storage.create_session(&session_id, &session_dir.to_string_lossy())?;
-    // Storage attached the session to the project of `session_dir`.
-    let project_id = storage
-        .get_session(&session_id)?
-        .map(|row| row.project_id)
-        .unwrap_or_default();
-
-    let mut imported_count = 0u64;
-    for msg in &messages {
-        // Re-parent each message into the new session with a fresh ID
-        let imported_msg = message::Message {
-            id: uuid::Uuid::new_v4().to_string(),
-            session_id: session_id.clone(),
-            role: msg.role.clone(),
-            parts: msg.parts.clone(),
-            created_at: msg.created_at,
-            updated_at: msg.updated_at,
-            edit_seq: 0,
-        };
-        storage.create_message(&imported_msg)?;
-        imported_count += 1;
+    // Read every loop state file to restore before the first persistent write,
+    // and refuse a destination that cannot take them.
+    let loop_state = if config.restore_loop_state {
+        read_archived_loop_state(&temp_dir.path().join("loop-state"), &imported_ids)?
+    } else {
+        Vec::new()
+    };
+    if !loop_state.is_empty() {
+        loop_state_folder(&session_dir)?;
     }
 
-    // Import the trigger rules parsed above.
     // Each rule gets a fresh id (importing one archive twice must not
     // collide) and stays off unless `activate_triggers` asks for it.
-    let mut triggers_imported = 0;
-    for mut trigger in triggers {
+    for trigger in &mut triggers {
         trigger.id = codemason_types::trigger::TriggerRuleId::new();
         trigger.enabled = trigger.enabled && config.activate_triggers;
-        storage
-            .insert_trigger_rule(&session_id, &trigger)
-            .context("Failed to store an imported trigger rule")?;
-        triggers_imported += 1;
     }
 
-    // Import the cron jobs validated above.
-    let mut cron_jobs_imported = 0;
-    let mut created_cron_ids: Vec<String> = Vec::with_capacity(cron_events.len());
-    for (_old_id, cron_event) in cron_events {
-        let new_id = cron_event.id.clone();
-        storage.insert_cron_event(&cron_event)?;
-        // Bind the imported job to the imported session, so it belongs to the
-        // session it came from and is exported with it again.
-        storage.set_cron_event_session(&cron_event.id, &session_id)?;
-        created_cron_ids.push(new_id);
-        cron_jobs_imported += 1;
-    }
-
-    // Write the loop state files staged before the first write. If one cannot
-    // be written, roll the storage writes back so a failed import leaves no
-    // partial session behind.
-    let mut loop_state_restored = 0;
-    for (target_path, contents) in pending_loop_state {
-        if let Err(error) = fs::write(&target_path, &contents).with_context(|| {
-            format!(
-                "Failed to restore loop state file: {}",
-                target_path.display()
-            )
-        }) {
-            for cron_id in &created_cron_ids {
-                if let Err(cleanup) = storage.delete_cron_event(cron_id) {
-                    tracing::warn!(
-                        cron_id = %cron_id,
-                        error = %cleanup,
-                        "failed to roll back an imported cron job"
-                    );
-                }
-            }
-            if let Err(cleanup) = storage.delete_session(&session_id) {
-                tracing::warn!(
-                    session_id = %session_id,
-                    error = %cleanup,
-                    "failed to roll back an imported session"
-                );
-            }
+    let import = NewSession {
+        id: session_id,
+        directory: session_dir,
+        kind,
+        messages,
+        triggers,
+        jobs,
+        loop_state,
+    };
+    let mut written = Written::default();
+    let project_id = match import.store(storage, &mut written) {
+        Ok(project_id) => project_id,
+        Err(error) => {
+            written.remove(storage, &import.id);
             return Err(error);
         }
-        loop_state_restored += 1;
-    }
+    };
 
     Ok(ImportResult {
-        session_id,
         project_id,
-        messages_imported: imported_count as usize,
-        triggers_imported,
-        cron_jobs_imported,
-        loop_state_files_restored: loop_state_restored,
+        messages_imported: import.messages.len(),
+        triggers_imported: import.triggers.len(),
+        cron_jobs_imported: import.jobs.len(),
+        loop_state_files_restored: import.loop_state.len(),
         checksums_verified: config.verify_checksums,
+        session_id: import.id,
     })
+}
+
+/// Everything that an import stores, read and checked before the first write.
+struct NewSession {
+    id: String,
+    directory: PathBuf,
+    kind: SessionKind,
+    messages: Vec<message::Message>,
+    triggers: Vec<TriggerRule>,
+    jobs: Vec<AppJob>,
+    /// The new id of a job and its loop state.
+    loop_state: Vec<(String, Vec<u8>)>,
+}
+
+/// What an import has written outside the session's own rows, for removal
+/// when a later write fails.
+#[derive(Default)]
+struct Written {
+    jobs: Vec<String>,
+    files: Vec<PathBuf>,
+    folder: Option<PathBuf>,
+}
+
+impl NewSession {
+    /// Stores the session and returns the id of its project, noting in
+    /// `written` what is there to remove if this fails.
+    fn store(&self, storage: &Storage, written: &mut Written) -> Result<String> {
+        storage.create_session_with(
+            &self.id,
+            &self.directory.to_string_lossy(),
+            None,
+            self.kind,
+        )?;
+        // Storage attached the session to the project of its directory.
+        let project_id = storage
+            .get_session(&self.id)?
+            .map(|row| row.project_id)
+            .unwrap_or_default();
+
+        for msg in &self.messages {
+            // Re-parent each message into the new session with a fresh ID
+            storage.create_message(&message::Message {
+                id: uuid::Uuid::new_v4().to_string(),
+                session_id: self.id.clone(),
+                role: msg.role.clone(),
+                parts: msg.parts.clone(),
+                created_at: msg.created_at,
+                updated_at: msg.updated_at,
+                edit_seq: 0,
+            })?;
+        }
+        for trigger in &self.triggers {
+            storage
+                .insert_trigger_rule(&self.id, trigger)
+                .context("Failed to store an imported trigger rule")?;
+        }
+        // Before the jobs: a job may be run as soon as it is stored.
+        self.write_loop_state(written)?;
+        for job in &self.jobs {
+            if !storage.insert_app_job(job)? {
+                return Err(anyhow!("A scheduled job named {} already exists", job.id));
+            }
+            written.jobs.push(job.id.clone());
+        }
+        Ok(project_id)
+    }
+
+    /// Writes the loop state files into the folder of the session.
+    fn write_loop_state(&self, written: &mut Written) -> Result<()> {
+        if self.loop_state.is_empty() {
+            return Ok(());
+        }
+        let folder = if let Some(folder) = loop_state_folder(&self.directory)? {
+            folder
+        } else {
+            let folder = self.directory.join(LOOP_STATE_DIR);
+            fs::create_dir(&folder).with_context(|| {
+                format!(
+                    "Failed to create loop-state directory: {}",
+                    folder.display()
+                )
+            })?;
+            written.folder = Some(folder.clone());
+            folder
+        };
+        for (job_id, contents) in &self.loop_state {
+            let path = folder.join(format!("{job_id}.txt"));
+            let failed = || format!("Failed to restore loop state file: {}", path.display());
+            // Never through a file or link that is there already.
+            let mut file = File::create_new(&path).with_context(failed)?;
+            written.files.push(path.clone());
+            file.write_all(contents).with_context(failed)?;
+        }
+        Ok(())
+    }
+}
+
+impl Written {
+    /// Removes what a failed import of session `session_id` left behind. What
+    /// cannot be removed is logged.
+    fn remove(&self, storage: &Storage, session_id: &str) {
+        for job_id in &self.jobs {
+            if let Err(error) = storage.delete_app_job(job_id) {
+                tracing::warn!(job = %job_id, error = %error, "failed to roll back an imported job");
+            }
+        }
+        for path in &self.files {
+            if let Err(error) = fs::remove_file(path) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %error,
+                    "failed to roll back an imported loop state file"
+                );
+            }
+        }
+        if let Some(folder) = &self.folder
+            && let Err(error) = fs::remove_dir(folder)
+        {
+            tracing::warn!(
+                path = %folder.display(),
+                error = %error,
+                "failed to roll back a loop-state folder"
+            );
+        }
+        if let Err(error) = storage.delete_session(session_id) {
+            tracing::warn!(
+                session_id = %session_id,
+                error = %error,
+                "failed to roll back an imported session"
+            );
+        }
+    }
+}
+
+/// The folder in a job's folder that holds its loop state.
+const LOOP_STATE_DIR: &str = "loop-state";
+
+/// The `loop-state` folder of `job_folder`, if there is one.
+///
+/// # Errors
+///
+/// Returns an error if the name is taken by anything but a folder, a symlink
+/// included, or cannot be looked at.
+fn loop_state_folder(job_folder: &Path) -> Result<Option<PathBuf>> {
+    let folder = job_folder.join(LOOP_STATE_DIR);
+    match fs::symlink_metadata(&folder) {
+        Ok(found) if found.is_dir() => Ok(Some(folder)),
+        Ok(_) => Err(anyhow!(
+            "loop-state is not a directory: {}",
+            folder.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e)
+            .with_context(|| format!("Failed to read loop-state directory: {}", folder.display())),
+    }
+}
+
+/// Copies the loop state of `job` into `dest`. Returns `false` when there is
+/// none, or when it is not a regular file in a real folder.
+fn copy_loop_state(job: &AppJob, dest: &Path) -> Result<bool> {
+    if !codemason_types::valid_cron_id(&job.id) {
+        tracing::warn!(cron_id = %job.id, "skipping loop state for an unsafe job id");
+        return Ok(false);
+    }
+    let folder = match loop_state_folder(Path::new(&job.directory)) {
+        Ok(Some(folder)) => folder,
+        Ok(None) => return Ok(false),
+        Err(error) => {
+            tracing::warn!(cron_id = %job.id, error = %error, "skipping loop state");
+            return Ok(false);
+        }
+    };
+    let name = format!("{}.txt", job.id);
+    let source = folder.join(&name);
+    match fs::symlink_metadata(&source) {
+        Ok(found) if found.is_file() => {}
+        Ok(_) => {
+            tracing::warn!(path = %source.display(), "skipping loop state that is not a file");
+            return Ok(false);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => {
+            return Err(e)
+                .with_context(|| format!("Failed to read loop state file: {}", source.display()));
+        }
+    }
+    fs::copy(&source, dest.join(name))
+        .with_context(|| format!("Failed to copy loop state file: {}", source.display()))?;
+    Ok(true)
+}
+
+/// Reads the loop state in the extracted folder `dir` of the jobs that are
+/// imported, under their new ids. `imported_ids` maps an exported id to the
+/// new one.
+fn read_archived_loop_state(
+    dir: &Path,
+    imported_ids: &HashMap<String, String>,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut found = Vec::new();
+    if !dir.exists() {
+        return Ok(found);
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        // A symlink in the archive would be read *through*: pulling the linked
+        // local file into the imported job's loop state. `DirEntry::file_type`
+        // does not follow symlinks, so only a regular file is restored.
+        if !entry.file_type()?.is_file() {
+            tracing::warn!(
+                entry = %entry.path().display(),
+                "ignoring non-regular loop-state archive entry"
+            );
+            continue;
+        }
+        let path = entry.path();
+        // State is keyed by job id. Only state whose job was imported is
+        // restored, under the new id: the exported id may name a live job
+        // whose state must not be overwritten.
+        let Some(new_id) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|old_id| imported_ids.get(old_id))
+        else {
+            continue;
+        };
+        let contents = fs::read(&path)
+            .with_context(|| format!("Failed to read loop state file: {}", path.display()))?;
+        found.push((new_id.clone(), contents));
+    }
+    Ok(found)
 }
 
 /// Maximum number of files an imported archive may contain.
@@ -906,43 +967,85 @@ fn verify_archive_checksums(extract_dir: &Path, manifest: &ArchiveManifest) -> R
     Ok(())
 }
 
-/// Cron job export structure for import.
-#[derive(Debug, Clone, Deserialize)]
+/// A job as `cron_jobs.json` holds it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CronEventExport {
-    /// Exported event id; maps the job's loop-state file to its new id.
+    /// Exported job id; maps the job's loop-state file to its new id.
     id: String,
     agent_type: String,
     prompt: String,
-    // reason: schedule_form is parsed to preserve round-trip fidelity but unused here.
-    #[allow(dead_code)]
+    /// The form of the schedule, derived from `schedule_raw`.
     schedule_form: String,
-    // reason: start_at is read from export payloads but not needed for re-import.
-    #[allow(dead_code)]
     start_at: Option<String>,
-    // reason: the interval is re-derived from schedule_raw on import.
-    #[allow(dead_code)]
+    /// The interval, derived from `schedule_raw`.
     duration_secs: Option<i64>,
     schedule_raw: String,
     /// Whether the job was enabled; a disabled job stays disabled.
     enabled: bool,
-    // reason: next_due is informational from the export and not used on import.
-    #[allow(dead_code)]
     next_due: String,
-    // reason: created_at is preserved for audit traceability but not consumed.
-    #[allow(dead_code)]
     created_at: String,
-    // reason: last_fired is historical metadata that is not re-imported.
-    #[allow(dead_code)]
     last_fired: Option<String>,
     /// Whether the job runs in stateful loop mode.
     stateful: bool,
-    /// Whether each run restarts the event's session from an empty history.
+    /// Whether each run restarts the job's session from an empty history.
     ///
     /// Consumed on import so a `--keep-session` schedule keeps its history
     /// across the round trip. An archive written before the option existed has
     /// no such key and defaults to `true`, which is what those runs did.
     #[serde(default = "reset_session_default")]
     reset_session: bool,
+}
+
+impl CronEventExport {
+    /// The archive form of `job`.
+    fn from_job(job: &AppJob) -> Result<Self> {
+        let schedule = job
+            .parsed_schedule()
+            .with_context(|| format!("Invalid schedule for cron job {}", job.id))?;
+        let form = serde_json::to_value(schedule.form)?;
+        Ok(Self {
+            id: job.id.clone(),
+            agent_type: job.agent.clone(),
+            prompt: job.prompt.clone(),
+            schedule_form: form.as_str().unwrap_or_default().to_string(),
+            start_at: job.start_at.map(|at| at.to_rfc3339()),
+            duration_secs: schedule.duration_secs,
+            schedule_raw: job.schedule.clone(),
+            enabled: job.enabled,
+            next_due: job.next_due.to_rfc3339(),
+            created_at: job.created_at.to_rfc3339(),
+            last_fired: job.last_fired.map(|at| at.to_rfc3339()),
+            stateful: job.stateful,
+            reset_session: job.reset_session,
+        })
+    }
+
+    /// A job with a new id, for `session_id` in `folder`.
+    ///
+    /// The schedule text is read again, as every creation path does, so a
+    /// one-shot stays one-shot and a `from <ts>` job keeps its start, with the
+    /// due time computed from it.
+    fn into_job(self, folder: &Path, session_id: &str) -> Result<AppJob> {
+        let mut job = AppJob::new(
+            uuid::Uuid::new_v4().to_string(),
+            self.agent_type,
+            self.prompt,
+            folder.display().to_string(),
+            &self.schedule_raw,
+            Utc::now(),
+        )
+        .with_context(|| {
+            format!(
+                "Invalid schedule {:?} for cron job {}",
+                self.schedule_raw, self.id
+            )
+        })?;
+        job.session_id = Some(session_id.to_string());
+        job.enabled = self.enabled;
+        job.stateful = self.stateful;
+        job.reset_session = self.reset_session;
+        Ok(job)
+    }
 }
 
 /// Default for [`CronEventExport::reset_session`] when the key is absent.
