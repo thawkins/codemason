@@ -77,45 +77,6 @@ fn test_cron_schedule_serde_roundtrip() {
     }
 }
 
-#[test]
-fn test_cron_event_new_defaults() {
-    let ts = Utc::now();
-    let event = CronEvent::new(
-        "cron-test".to_string(),
-        "general".to_string(),
-        "Run tests".to_string(),
-        CronSchedule::repeat_now(1800),
-        "every 30m".to_string(),
-        ts,
-    );
-    assert_eq!(event.id, "cron-test");
-    assert_eq!(event.agent_type, "general");
-    assert_eq!(event.prompt, "Run tests");
-    assert_eq!(event.schedule_raw, "every 30m");
-    assert!(event.enabled);
-    assert_eq!(event.next_due, ts);
-    assert!(event.last_fired.is_none());
-    // created_at should be ~now
-    let now = Utc::now();
-    assert!(event.created_at <= now);
-}
-
-#[test]
-fn test_cron_event_serde_roundtrip() {
-    let ts = Utc::now();
-    let event = CronEvent::new(
-        "cron-123".to_string(),
-        "build".to_string(),
-        "cargo test".to_string(),
-        CronSchedule::repeat_from(ts, 86400),
-        format!("from {} every 1d", ts.to_rfc3339()),
-        ts,
-    );
-    let json = serde_json::to_string(&event).unwrap();
-    let back: CronEvent = serde_json::from_str(&json).unwrap();
-    assert_eq!(event, back);
-}
-
 // ---- Duration parser tests (FR-014, FR-018, FR-019) ----
 
 #[test]

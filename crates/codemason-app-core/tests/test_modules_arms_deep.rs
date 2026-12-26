@@ -1,10 +1,7 @@
-//! Deep arm coverage for the cron scheduler and the `/loop` and `/bench`
-//! surfaces of `codemason-tui`.
+//! Deep arm coverage for the `/loop` and `/bench` surfaces of `codemason-tui`.
 //!
-//! Drives the reachable branches of the cron fire path (stateful prompt
-//! injection, the completion monitor, a zero-duration advance), the `/loop`
-//! setup dialog's field accessors, flag parser, checkpoint toggles and start
-//! guards, and the `/bench` run guards, staleness watchdog and renderers.
+//! Drives the `/loop` setup dialog's field accessors, flag parser, checkpoint
+//! toggles and start guards, and the `/bench` run guards, staleness watchdog and renderers.
 //!
 //! Tests only - no production logic is touched. Every write goes to the
 //! harness tempdir (cwd + `XDG_CONFIG_HOME`) or `target/temp`.
@@ -19,14 +16,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use chrono::Utc;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::{LoopSetupField, LoopSetupState};
-use codemason_types::CronEvent;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -47,163 +42,6 @@ fn key(code: KeyCode) -> KeyEvent {
 /// The whole message window joined into one string.
 fn all_text(app: &App) -> String {
     slash_support::all_messages(app)
-}
-
-/// How long the cron completion-monitor test waits for a spawned run to reach a
-/// terminal state.
-///
-/// The monitor observes tasks on a 5 s poll (`spawn_completion_monitor`), so the
-/// wait has to clear at least one full cycle plus the agent's own first turn.
-/// It is a ceiling, not a fixed sleep: the test polls and exits as soon as the
-/// state is reached, so a healthy run finishes in well under a second while a
-/// genuinely stuck run still fails in bounded time.
-const MONITOR_WAIT_MS: u64 = 30_000;
-
-// ===========================================================================
-// app::cron - fire path, stateful prompt, completion monitor, advance
-// ===========================================================================
-
-/// A repeating event for a known agent fires through the real `AgentManager`
-/// spawn path (success branch), which also starts the completion monitor; a
-/// stateful event loads (and fails to load) its cross-run loop state; a
-/// zero-duration repeating event cannot advance and is disabled.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cron_tick_fires_repeating_events_and_runs_the_completion_monitor() {
-    let (_guard, _env, temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
-    let app = app_with_session();
-
-    // Install a real manager so `spawn_agent_run` succeeds instead of erroring
-    // with "AgentManager not initialized".
-    let manager = Arc::new(codemason_agent::task::AgentManager::new(
-        app.event_bus.clone(),
-        Arc::clone(&app.session_processor),
-        8,
-        120,
-    ));
-    assert!(
-        app.session_processor
-            .agent_manager
-            .set(Arc::clone(&manager))
-            .is_ok(),
-        "the manager slot must be empty on a fresh app"
-    );
-
-    let storage = Arc::clone(&app.storage);
-    let processor = Arc::clone(&app.session_processor);
-    let past = Utc::now() - chrono::Duration::hours(2);
-
-    // 1. Plain repeating event: spawns, advances, and enters the running set.
-    storage
-        .insert_cron_event(&CronEvent::new(
-            "repeat-plain".to_string(),
-            "general".to_string(),
-            "keep going".to_string(),
-            codemason_types::CronSchedule::repeat_from(past, 3600),
-            "every 1h".to_string(),
-            past,
-        ))
-        .expect("insert repeating");
-
-    // 2. Stateful repeating event: the state directory is a *directory*, so
-    //    `LoopState::load` fails and the handler falls back to a fresh state.
-    let mut stateful = CronEvent::new(
-        "repeat-stateful".to_string(),
-        "general".to_string(),
-        "stateful prompt".to_string(),
-        codemason_types::CronSchedule::repeat_from(past, 3600),
-        "every 1h".to_string(),
-        past,
-    );
-    stateful.stateful = true;
-    storage
-        .insert_cron_event(&stateful)
-        .expect("insert stateful");
-    std::fs::create_dir_all(temp.path().join("loop-state/repeat-stateful.txt"))
-        .expect("create unreadable state path");
-
-    // 3. Zero-duration repeating event: `advance_next_due` returns `None`, so
-    //    the event is disabled rather than left due.
-    storage
-        .insert_cron_event(&CronEvent::new(
-            "repeat-zero".to_string(),
-            "general".to_string(),
-            "no interval".to_string(),
-            codemason_types::CronSchedule::repeat_now(0),
-            "every 0s".to_string(),
-            past,
-        ))
-        .expect("insert zero-duration");
-
-    let handle = codemason_app_core::app::cron::start_cron_scheduler(
-        Arc::clone(&storage),
-        Arc::clone(&processor),
-        temp.path().to_path_buf(),
-    );
-
-    // Wait for the first tick to settle every event.
-    let mut settled = false;
-    for _ in 0..400 {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        let plain = storage
-            .get_cron_event("repeat-plain")
-            .ok()
-            .flatten()
-            .map(|row| row.next_due);
-        let zero = storage.get_cron_event("repeat-zero").ok().flatten();
-        if let (Some(next_due), Some(zero)) = (plain, zero) {
-            let advanced = chrono::DateTime::parse_from_rfc3339(&next_due)
-                .map(|dt| dt.with_timezone(&Utc) > Utc::now())
-                .unwrap_or(false);
-            if advanced && !zero.enabled {
-                settled = true;
-                break;
-            }
-        }
-    }
-    handle.stop();
-    assert!(
-        settled,
-        "the repeating events must be fired and advanced/disabled"
-    );
-    // `stop` is idempotent and also runs on drop.
-    handle.stop();
-
-    // Every fired event is logged, the success path included.
-    let log_dir = temp.path().join("log");
-    let log_body: String = std::fs::read_dir(&log_dir)
-        .map(|dir| {
-            dir.flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with("cron-"))
-                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
-    assert!(log_body.contains("repeat-plain"), "log: {log_body}");
-    assert!(log_body.contains("repeat-stateful"), "log: {log_body}");
-
-    // The runs the tick spawned finish asynchronously, and the completion
-    // monitor only observes them on its 5 s poll. A fixed sleep long enough for
-    // that poll can still lose the race against a slow first LLM turn under
-    // load, so poll for the terminal state instead - the same bounded-wait
-    // shape the settle loop above uses.
-    let mut reached_terminal = false;
-    let mut snapshot = Vec::new();
-    for _ in 0..(MONITOR_WAIT_MS / 100) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        snapshot = manager.tasks_snapshot().await;
-        if snapshot
-            .iter()
-            .any(|entry| entry.status != codemason_agent::task::TaskStatus::Running)
-        {
-            reached_terminal = true;
-            break;
-        }
-    }
-    assert!(
-        reached_terminal,
-        "the spawned cron runs must reach a terminal state within {MONITOR_WAIT_MS} ms: {snapshot:?}"
-    );
 }
 
 // ===========================================================================

@@ -171,3 +171,98 @@ fn search_memories_still_bumps_access_count() {
     assert_eq!(row.access_count, 1, "search bumped the access counter");
     assert!(row.last_accessed.is_some(), "last_accessed stamped");
 }
+
+/// `delete_messages` waits for a write of another process instead of failing.
+/// It reads before it deletes, and a write between the two used to end it with
+/// "database is locked".
+#[test]
+fn delete_messages_waits_for_another_process() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let path = dir.path().join("shared.db");
+    let ours = Storage::open(&path).expect("open");
+    let theirs = Storage::open(&path).expect("open");
+    for id in ["ours", "theirs"] {
+        ours.create_session(id, "/tmp/project").expect("session");
+    }
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let failure = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                theirs.set_session_unread("theirs", true).expect("write");
+            }
+        });
+        let failure = (0..300).find_map(|_| {
+            // No panic in here: the other thread would go on for ever.
+            ours.create_message(&Message::user_text("ours", "hello"))
+                .and_then(|()| ours.delete_messages("ours"))
+                .err()
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        failure
+    });
+    assert!(failure.is_none(), "{failure:?}");
+}
+
+thread_local! {
+    /// The other process of [`waits_for_a_write_lock`], while it holds the lock.
+    static WRITER: std::cell::RefCell<Option<Storage>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Ends the write of [`WRITER`]. SQLite calls this on the waiting thread when it
+/// is ready to wait for the lock; `true` lets it try again.
+fn end_the_other_write(_attempts: i32) -> bool {
+    WRITER.take().is_some_and(|theirs| {
+        let conn = theirs.conn_lock_for_test().expect("connection");
+        conn.execute_batch("ROLLBACK").expect("rollback");
+        true
+    })
+}
+
+/// Runs `write` on session `ours` while another process is writing.
+///
+/// The other write ends as soon as `write` waits for it. A transaction that has
+/// already read does not wait: SQLite refuses it at once, whatever the timing.
+fn waits_for_a_write_lock(write: impl FnOnce(&Storage) -> anyhow::Result<()>) {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let path = dir.path().join("shared.db");
+    let ours = Storage::open(&path).expect("open");
+    ours.create_session("ours", "/tmp/project")
+        .expect("session");
+    ours.create_message(&Message::user_text("ours", "hello"))
+        .expect("message");
+    ours.conn_lock_for_test()
+        .expect("connection")
+        .busy_handler(Some(end_the_other_write))
+        .expect("busy handler");
+    let theirs = Storage::open(&path).expect("open");
+    theirs
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("take the lock");
+    WRITER.set(Some(theirs));
+
+    let written = write(&ours);
+
+    let waited = WRITER.take().is_none();
+    assert!(written.is_ok(), "{written:?}");
+    assert!(waited, "the write did not meet the lock");
+}
+
+#[test]
+fn delete_session_waits_for_another_process() {
+    waits_for_a_write_lock(|ours| {
+        assert_eq!(ours.delete_session("ours")?, ["ours"]);
+        assert!(ours.get_session("ours")?.is_none());
+        Ok(())
+    });
+}
+
+#[test]
+fn replace_messages_waits_for_another_process() {
+    waits_for_a_write_lock(|ours| {
+        ours.replace_messages("ours", &[Message::user_text("ours", "short")])?;
+        assert_eq!(ours.get_messages("ours")?[0].text_content(), "short");
+        Ok(())
+    });
+}

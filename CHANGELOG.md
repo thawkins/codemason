@@ -221,10 +221,39 @@
 
 ### Changed
 
+- **Old scheduled jobs are deleted.** At the first start, codemason deletes every job
+  made with `/cron`, the Cron dialog, the `cron_*` tools or `/research schedule`,
+  and their sessions, scheduled research updates included, and `/cron log` no longer
+  shows their earlier runs. Archived sessions of these jobs are deleted too. **This
+  cannot be undone, and nothing is carried over.** Before you upgrade, run
+  `/cron list` and `/cron detail <name>` in the old version and copy what you want to
+  keep; afterwards create the jobs again. Close every running codemason (app,
+  `cdmn serve`) before you start the new version. Log and loop-state files stay on
+  disk, and `log/cron-*.jsonl` is no longer written.
+- Jobs made in the app run on the same engine as automations. Each runs in the
+  project it was added in, under the app and under `cdmn serve`, also with no window
+  open. A due time starts one run however many of them are open, and a time missed
+  while none was is made up for by one run. A job name is unique over all projects.
+  Its runs use the backend of the project, so `/backend` is refused in a job's
+  session: use `/project backend`.
+- A job whose run was interrupted and waits to be resumed now skips its next
+  scheduled time. It used to start a new run.
+- To stop a job, pause it. A paused repeating job does not start when resumed, and a
+  one-shot that has run or whose time has passed must be added again.
+- `/cron log` shows for each run when it started, what started it, how it ended and
+  why it failed or was skipped.
+- HTTP: `POST /auto/{id}` and `POST /automation/{id}/run` answer `200` instead of `202`
+  when a run has started. The OpenAPI document now names the four fields they send:
+  `run_id`, `job_id`, `trigger` and `backend`. Change a script that checks for `202`.
 - The project menu has **Delete project** instead of **Delete all sessions**. It asks
   first, and a second time when the project has active sessions, which are deleted with
-  it, as are its archived sessions. The project's folder stays on disk. It is refused
-  while one of the sessions is running, and for the only project in the list.
+  it, as are its archived sessions and its scheduled runs (`/cron`). The dialog lists
+  everything that is deleted by name, and what stays: the project's folder, the worktrees
+  of its sessions, the run history, Docker and Podman volumes, copies on a remote server
+  and workflow sessions. Files of its sessions on Kubernetes are deleted after
+  `keep_workspace_days`, also those left there by a session that was moved to another
+  backend, and the dialog says so. It is refused while one of the sessions or scheduled
+  runs is running, and for the only project in the list.
 - README.md is a short presentation of codemason with new screenshots of the current
   window. The detail it repeated is in QUICKSTART.md, SPEC.md and `docs/howtos/`. The
   pictures are drawn from made-up content by `test_screenshots_readme.rs`, so they can
@@ -243,8 +272,8 @@
   nothing, and are gone from the help, completion and the Create screen.
 - **Old automation runs are deleted.** At the first start of this version, the run
   history of automations and the sessions of those runs, archived ones included, are
-  removed and cannot be brought back. All other sessions stay, and so do the
-  automations in your config.
+  removed and cannot be brought back. Apart from the sessions of scheduled jobs
+  (above), all other sessions stay, and so do the automations in your config.
   - Close every older app and server before the first start. An older one that is
     still open can no longer record automation runs, and an older version that opens
     the database again creates the old table again. It also has its own schedule, so it
@@ -317,6 +346,8 @@
 
 ### Fixed
 
+- Research: `/research search` finds an edit that was made in the same instant in which
+  the index was written.
 - Creating an initiative with an id that another project already uses says so and asks for
   a different id. It showed a raw database error.
 - `cdmn workflow approve` and `reject` also refuse when codemason started the shell they
@@ -685,6 +716,11 @@
   it; a finished initiative is closed, which keeps its history.
 - Removed the unused parts of the system-prompt cache from `codemason-agent`.
   Nothing in the app called them, so prompts are unchanged.
+- Removed four unused helpers: `SessionProcessor::announce_instruction_files`,
+  `history::detect_incomplete_file_task` and `file_ops::ConcurrentFileReader`
+  from `codemason-agent`, with its `num_cpus` dependency, and
+  `ActivityLog::run_last_activity` from `codemason-storage`. Nothing in the app
+  called them, so nothing behaves differently.
 
 ### Security
 

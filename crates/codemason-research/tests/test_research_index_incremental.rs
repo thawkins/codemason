@@ -165,3 +165,53 @@ async fn test_research_index_update_waits_for_the_file_lock() {
         .unwrap()
         .unwrap();
 }
+
+/// Appends `word` to the report of `name` and gives the file the time `at`.
+fn edit_at(root: &std::path::Path, name: &str, word: &str, at: std::time::SystemTime) {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(report_path(root, name))
+        .unwrap();
+    writeln!(file, "\n{word}").unwrap();
+    file.set_modified(at).unwrap();
+}
+
+/// A second edit in the tick of the file clock in which the entry was built
+/// leaves the report no newer than its entry. The search finds it all the same.
+#[tokio::test]
+async fn test_research_index_search_sees_an_edit_in_the_tick_of_the_index() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(tmp.path());
+    manager.create("alpha", "Alpha", "topic").await.unwrap();
+    let built = read_cache(tmp.path()).entries[0].indexed_at.unwrap();
+
+    edit_at(tmp.path(), "alpha", "zanzibarquokka", built.into());
+
+    let hits = manager.search("zanzibarquokka", 10).await.unwrap();
+    assert_eq!(hits.len(), 1, "the edit must be found");
+}
+
+/// Once the reports have settled, a search rebuilds an index that was written
+/// right after a change. The searches after it use that index as it is.
+#[tokio::test]
+async fn test_research_index_search_settles_the_index_once() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(tmp.path());
+    manager.create("alpha", "Alpha", "topic").await.unwrap();
+    let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
+    edit_at(tmp.path(), "alpha", "zanzibarquokka", hour_ago.into());
+    let mut cache = read_cache(tmp.path());
+    cache.entries[0].indexed_at = Some(hour_ago);
+    let json = serde_json::to_string(&cache).unwrap();
+    std::fs::write(tmp.path().join(".index.json"), json).unwrap();
+
+    let hits = manager.search("zanzibarquokka", 10).await.unwrap();
+    assert_eq!(hits.len(), 1, "the edit must be found");
+    let rebuilt = read_cache(tmp.path());
+    assert!(rebuilt.entries[0].search_text.contains("zanzibarquokka"));
+
+    let hits = manager.search("zanzibarquokka", 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(read_cache(tmp.path()), rebuilt, "it is rebuilt only once");
+}

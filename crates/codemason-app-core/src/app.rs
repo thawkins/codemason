@@ -30,7 +30,6 @@ mod bench;
 pub mod cleanup;
 mod command_turn;
 mod compress;
-pub mod cron;
 mod event_handler;
 mod init;
 mod input_handler;
@@ -64,6 +63,7 @@ pub use self::command_place::{
     CommandPlace, MainOutcome, MainRequest, PLACED_COMMANDS, PlacedCommand,
 };
 mod project_delete;
+pub use project_delete::{JobToDelete, ProjectContents, SessionToDelete};
 mod project_services;
 pub(crate) mod projects;
 pub mod prompt;
@@ -73,6 +73,7 @@ mod review;
 pub use self::project_services::ProjectServices;
 pub use self::review::ReviewSettings;
 mod sandboxes;
+pub mod scheduled;
 pub use self::sandboxes::{
     SANDBOX_DELETE_WARNING, SANDBOX_OTHER_PROCESSES, SandboxAction, SandboxJobs, SandboxLoad,
     SandboxPanel, SandboxPanelRow,
@@ -99,6 +100,7 @@ pub mod research_ask;
 pub mod research_collection;
 pub mod research_documents;
 pub mod research_extract;
+pub mod research_job;
 pub mod research_menu;
 pub mod research_plan;
 pub mod research_review;

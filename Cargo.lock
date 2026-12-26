@@ -1400,7 +1400,6 @@ dependencies = [
  "kube",
  "libc",
  "lopdf",
- "num_cpus",
  "parking_lot",
  "process-wrap",
  "rand 0.10.3",

@@ -1,7 +1,7 @@
 //! What the Agent tab's **Cron** dialog lists, and the rules it applies.
 //!
 //! The dialog (`codemason_gui::dialogs::cron`) is a frontend view of the
-//! `cron_events` table: it lists the stored runs, adds one, pauses or resumes
+//! jobs of the app: it lists the stored runs, adds one, pauses or resumes
 //! one, runs one now and deletes one. Every one of those is a backend method on
 //! [`App`](crate::app::App) (`App::cron_events`, `App::cron_add`,
 //! `App::cron_set_enabled`, `App::cron_set_reset_session`, `App::cron_run_now`,
@@ -17,8 +17,7 @@
 //!   the schedule grammar's own error (`codemason_types::parse_schedule`), so
 //!   the dialog and the command refuse the same expressions;
 //! - [`schedule_summary`], [`due_summary`], [`last_run_summary`] - a row's
-//!   schedule, its next or overdue instant and when it last ran, built from the
-//!   flattened row columns rather than from command text;
+//!   schedule, its next or overdue instant and when it last ran;
 //! - [`session_summary`] - what a run's runs do with the session they share:
 //!   restart it from an empty history, or continue the one the last run left;
 //! - [`prompt_summary`] - the prompt as a card line, whitespace collapsed.
@@ -27,8 +26,7 @@
 //!
 //! A person schedules a run against their own clock, so the dialog accepts and
 //! shows local wall-clock times while every instant it stores and compares is
-//! UTC (the `start_at`, `next_due` and `last_fired` columns are RFC 3339 at UTC,
-//! and the scheduler orders runs by them):
+//! UTC:
 //!
 //! - [`local_start`] turns a typed start time that names no zone into the same
 //!   wall-clock time with its local offset spelled out, so the grammar never
@@ -40,12 +38,10 @@
 //!   summary functions write their instants at the zone they are given.
 //!
 //! Dependencies: `chrono` (instants and the machine's own zone),
-//! `codemason-storage` (the stored row) and `codemason-types` (the schedule
-//! grammar and its description).
+//! `codemason-types` (the job, the schedule grammar and its description).
 
 use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
-use codemason_storage::CronEventRow;
-use codemason_types::{CronForm, CronSchedule};
+use codemason_types::AppJob;
 
 /// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
 pub const MAX_ID_LEN: usize = codemason_types::CRON_ID_MAX_LEN;
@@ -117,12 +113,10 @@ pub fn schedule_problem(expr: &str, now: DateTime<Utc>) -> Option<String> {
 
 /// The schedule a stored row describes, in words.
 ///
-/// The row keeps the schedule flattened into `schedule_form`, `start_at` and
-/// `duration_secs`; this rebuilds the [`CronSchedule`] those columns encode and
-/// asks it for its own description ([`CronSchedule::human_readable_at`]), so the
-/// dialog and `/cron list` name a schedule the same way. An unreadable
-/// `start_at` is dropped rather than guessed at, and an unknown form is read as
-/// `repeat_now`, which is what a row without a start timestamp means.
+/// It is the schedule's own description
+/// ([`CronSchedule::human_readable_at`](codemason_types::CronSchedule::human_readable_at)),
+/// so the dialog and `/cron list` name a schedule the same way. One that cannot
+/// be read is shown as typed.
 ///
 /// # Arguments
 ///
@@ -134,18 +128,11 @@ pub fn schedule_problem(expr: &str, now: DateTime<Utc>) -> Option<String> {
 ///
 /// The description, e.g. `every 30m` or `at 2026-01-02T09:00:00+01:00`.
 #[must_use]
-pub fn schedule_summary(row: &CronEventRow, zone: FixedOffset) -> String {
-    let form = match row.schedule_form.as_str() {
-        "one_shot" => CronForm::OneShot,
-        "repeat_from" => CronForm::RepeatFrom,
-        _ => CronForm::RepeatNow,
-    };
-    CronSchedule {
-        form,
-        start_at: row.start_at.as_deref().and_then(parse_instant),
-        duration_secs: row.duration_secs,
-    }
-    .human_readable_at(zone)
+pub fn schedule_summary(row: &AppJob, zone: FixedOffset) -> String {
+    row.parsed_schedule().map_or_else(
+        |_| row.schedule.clone(),
+        |schedule| schedule.human_readable_at(zone),
+    )
 }
 
 /// When the row runs next, in words.
@@ -167,21 +154,16 @@ pub fn schedule_summary(row: &CronEventRow, zone: FixedOffset) -> String {
 /// The line, e.g. `next 2026-01-02 10:00 +01:00 (in 5h30m)` or
 /// `paused - would run 2026-01-02 10:00 +01:00`.
 #[must_use]
-pub fn due_summary(row: &CronEventRow, now: DateTime<Utc>, zone: FixedOffset) -> String {
-    let stamp = display_instant(&row.next_due, zone);
+pub fn due_summary(row: &AppJob, now: DateTime<Utc>, zone: FixedOffset) -> String {
+    let stamp = display_instant(row.next_due, zone);
     if !row.enabled {
         return format!("paused - would run {stamp}");
     }
-    match parse_instant(&row.next_due) {
-        Some(at) if at > now => format!(
-            "next {stamp} (in {})",
-            compact_duration((at - now).num_seconds())
-        ),
-        Some(at) => format!(
-            "next {stamp} (overdue {})",
-            compact_duration((now - at).num_seconds())
-        ),
-        None => format!("next {stamp}"),
+    let wait = (row.next_due - now).num_seconds();
+    if row.next_due > now {
+        format!("next {stamp} (in {})", compact_duration(wait))
+    } else {
+        format!("next {stamp} (overdue {})", compact_duration(-wait))
     }
 }
 
@@ -196,15 +178,11 @@ pub fn due_summary(row: &CronEventRow, now: DateTime<Utc>, zone: FixedOffset) ->
 ///
 /// `last run <instant>`, or [`NEVER_RUN`] for an event that has not fired.
 #[must_use]
-pub fn last_run_summary(row: &CronEventRow, zone: FixedOffset) -> String {
-    match row
-        .last_fired
-        .as_deref()
-        .map(|raw| display_instant(raw, zone))
-    {
-        Some(stamp) => format!("last run {stamp}"),
-        None => NEVER_RUN.to_string(),
-    }
+pub fn last_run_summary(row: &AppJob, zone: FixedOffset) -> String {
+    row.last_fired.map_or_else(
+        || NEVER_RUN.to_string(),
+        |at| format!("last run {}", display_instant(at, zone)),
+    )
 }
 
 /// The zone a card's instants are written in: the machine's own, as it applies
@@ -213,24 +191,18 @@ pub fn last_run_summary(row: &CronEventRow, zone: FixedOffset) -> String {
 /// Taken per card rather than once for the window so a run across a
 /// daylight-saving change reads at the wall clock it will actually fire at, and
 /// taken from the next-due instant rather than from "now" so a card's schedule,
-/// its next run and its last run are written in one zone. An unreadable
-/// `next_due` falls back to the last run and then to `now`, so a damaged row is
-/// still drawn somewhere sensible.
+/// its next run and its last run are written in one zone.
 ///
 /// # Arguments
 ///
 /// * `row` - the stored event.
-/// * `now` - the instant to fall back to.
 ///
 /// # Returns
 ///
 /// The offset the card is drawn at.
 #[must_use]
-pub fn card_zone(row: &CronEventRow, now: DateTime<Utc>) -> FixedOffset {
-    let at = parse_instant(&row.next_due)
-        .or_else(|| row.last_fired.as_deref().and_then(parse_instant))
-        .unwrap_or(now);
-    local_zone(at)
+pub fn card_zone(row: &AppJob) -> FixedOffset {
+    local_zone(row.next_due)
 }
 
 /// The machine's own offset at `at`.
@@ -281,7 +253,7 @@ pub fn session_behaviour(reset_session: bool) -> &'static str {
 ///
 /// [`RESET_SESSION`] or [`KEEP_SESSION`].
 #[must_use]
-pub fn session_summary(row: &CronEventRow) -> &'static str {
+pub fn session_summary(row: &AppJob) -> &'static str {
     session_behaviour(row.reset_session)
 }
 
@@ -309,23 +281,11 @@ pub fn prompt_summary(prompt: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-/// Parse a stored instant, e.g. `2026-01-02T09:00:00+00:00`.
-fn parse_instant(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
-}
-
-/// A stored instant as it reads at `zone`, e.g. `2026-01-02 10:00 +01:00`, or
-/// the raw text when it cannot be read.
-fn display_instant(raw: &str, zone: FixedOffset) -> String {
-    match parse_instant(raw) {
-        Some(at) => at
-            .with_timezone(&zone)
-            .format("%Y-%m-%d %H:%M %:z")
-            .to_string(),
-        None => raw.to_string(),
-    }
+/// A stored instant as it reads at `zone`, e.g. `2026-01-02 10:00 +01:00`.
+fn display_instant(at: DateTime<Utc>, zone: FixedOffset) -> String {
+    at.with_timezone(&zone)
+        .format("%Y-%m-%d %H:%M %:z")
+        .to_string()
 }
 
 /// The start time `text` names, written so the zone it means is explicit.

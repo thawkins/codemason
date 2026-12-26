@@ -13,7 +13,7 @@ use codemason_agent::session::archive::{
     ArchiveConfig, ImportConfig, export_session_archive, import_session_archive,
 };
 use codemason_agent::storage::Storage;
-use codemason_types::cron::{CronEvent, CronSchedule};
+use codemason_types::AppJob;
 use codemason_types::message::Message;
 
 /// Restores `XDG_CONFIG_HOME` on drop.
@@ -125,21 +125,21 @@ async fn export_config_flags_omit_optional_files() {
     // the session, and the job's loop-state file. Exporting with the flags off
     // must omit all three from the archive; without them the omission would be
     // unobservable.
-    let loop_state_dir = config_root.path().join("codemason").join("loop-state");
+    let folder = crate::test_temp_dir().expect("job folder");
+    let loop_state_dir = folder.path().join("loop-state");
     std::fs::create_dir_all(&loop_state_dir).expect("loop-state dir");
-    let mut cron = CronEvent::new(
+    let mut job = AppJob::new(
         "cron-optional".to_string(),
         "general".to_string(),
         "scheduled work".to_string(),
-        CronSchedule::repeat_now(300),
-        "every 5m".to_string(),
+        folder.path().display().to_string(),
+        "every 5m",
         chrono::Utc::now(),
-    );
-    cron.stateful = true;
-    storage.insert_cron_event(&cron).expect("insert cron event");
-    storage
-        .set_cron_event_session("cron-optional", &session_id)
-        .expect("bind cron to session");
+    )
+    .expect("job");
+    job.stateful = true;
+    job.session_id = Some(session_id.clone());
+    assert!(storage.insert_app_job(&job).expect("insert job"));
     std::fs::write(loop_state_dir.join("cron-optional.txt"), "loop state body")
         .expect("loop state file");
     storage

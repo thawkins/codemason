@@ -131,6 +131,8 @@ mod test_agent_switching;
 mod test_app_core_input;
 #[path = "test_app_core_moved.rs"]
 mod test_app_core_moved;
+#[path = "test_app_jobs.rs"]
+mod test_app_jobs;
 #[path = "test_app_send_sync.rs"]
 mod test_app_send_sync;
 #[path = "test_audit_followup_input.rs"]
@@ -237,8 +239,6 @@ mod test_context_panel_t015;
 mod test_cron_add_positional;
 #[path = "test_cron_panel.rs"]
 mod test_cron_panel;
-#[path = "test_cron_scheduler_run.rs"]
-mod test_cron_scheduler_run;
 #[path = "test_db_command.rs"]
 mod test_db_command;
 #[path = "test_diff_view.rs"]
@@ -487,6 +487,8 @@ mod test_plugins_list_panel;
 mod test_project_base_model;
 #[path = "test_project_command.rs"]
 mod test_project_command;
+#[path = "test_project_delete.rs"]
+mod test_project_delete;
 #[path = "test_project_menu.rs"]
 mod test_project_menu;
 #[path = "test_project_services.rs"]
@@ -551,6 +553,8 @@ mod test_research_documents;
 mod test_research_extract_app;
 #[path = "test_research_index.rs"]
 mod test_research_index;
+#[path = "test_research_job.rs"]
+mod test_research_job;
 #[path = "test_research_menu.rs"]
 mod test_research_menu;
 #[path = "test_research_plan_app.rs"]

@@ -656,7 +656,8 @@ impl ResearchManager {
 
     /// Search using the `.index.json` cache. Returns `None` when the cache
     /// is stale, missing, or unparseable - the caller should fall back to a
-    /// full scan in that case.
+    /// full scan in that case. A cache with an entry that was built too soon
+    /// after a change of its report is rebuilt once the reports have settled.
     async fn search_via_cache(
         &self,
         q_lower: &str,
@@ -683,6 +684,9 @@ impl ResearchManager {
             .iter()
             .map(|e| (e.name.as_str(), e.indexed_at.unwrap_or(cache.generated_at)))
             .collect();
+        // Taken before the reports are looked at, as in `read_item_cached`.
+        let now = Utc::now();
+        let mut outdated = false;
         let mut disk_names: FxHashSet<String> = FxHashSet::default();
         let read_dir = match tokio::fs::read_dir(&self.research_root).await {
             Ok(d) => d,
@@ -711,8 +715,10 @@ impl ResearchManager {
                     Err(_) => continue,
                 };
             disk_names.insert(dir_name.clone());
-            // Also check mtime: if the report was modified after its entry
-            // was built, the cache is stale (manual edit).
+            // Also check mtime: an entry vouches for its report only when it
+            // was built well after the last change. A second edit in the same
+            // tick of the file clock leaves the mtime as it is, so it would
+            // not show on an entry built right after the first.
             if let Ok(meta) = tokio::fs::metadata(&research_md).await
                 && let Ok(mtime) = meta.modified()
                 && let Ok(mtime_dt) = mtime.duration_since(std::time::UNIX_EPOCH)
@@ -726,18 +732,36 @@ impl ResearchManager {
                     .get(dir_name.as_str())
                     .copied()
                     .unwrap_or(cache.generated_at);
-                if mtime_utc > entry_built {
+                // An mtime in the future gives an error here: not settled.
+                let settled_at = |time: DateTime<Utc>| {
+                    (time - mtime_utc)
+                        .to_std()
+                        .is_ok_and(|age| age > SETTLED_AFTER)
+                };
+                if !settled_at(entry_built) {
                     tracing::debug!(
-                        "research: .index.json stale (report newer than cache for {})",
+                        "research: .index.json cannot vouch for the report of {}",
                         dir_name
                     );
-                    return Ok(None);
+                    // Too fresh to be indexed for good yet.
+                    if !settled_at(now) {
+                        return Ok(None);
+                    }
+                    outdated = true;
                 }
             }
         }
         let cache_names: FxHashSet<String> = cache.entries.iter().map(|e| e.name.clone()).collect();
         if cache_names != disk_names {
             tracing::debug!("research: .index.json stale (item set mismatch), falling back");
+            return Ok(None);
+        }
+        // Every report has settled, so one rebuild lets the next search use the
+        // cache. This one reads the reports.
+        if outdated {
+            if let Err(e) = self.refresh_index().await {
+                tracing::warn!(error = %e, "research: could not rebuild .index.json");
+            }
             return Ok(None);
         }
 

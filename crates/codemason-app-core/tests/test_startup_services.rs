@@ -2,7 +2,6 @@
 //! `App::run_startup`), as the removed terminal UI's `run_tui` started them:
 //!
 //! - the spec manager is installed on the App and the session processor;
-//! - the cron scheduler is running;
 //! - the scheduled job engine runs, and starts nothing while the service is off;
 //! - the background code-index startup delivers its result to the App;
 //! - startup removes stale pasted-image temp files from `target/temp`.
@@ -147,17 +146,6 @@ async fn test_startup_services_install_the_spec_manager() {
         .get()
         .expect("spec manager on the processor");
     assert_eq!(on_processor.root(), root.as_path());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
-async fn test_startup_services_start_the_cron_scheduler() {
-    let _env = scratch_env("cron");
-    let mut app = offline_app();
-
-    app.start_background_services();
-
-    assert!(app.cron_scheduler.is_some(), "the cron scheduler runs");
 }
 
 /// The runs of the job [`set_automation`] configures.

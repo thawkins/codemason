@@ -662,7 +662,7 @@ flag, which is saved to the **user-global** `codemason.json`
 
 There is a **second, narrower** way to get the prompt bypass, and it needs no
 flag: an unattended sub-agent run (`agent.mode == Subagent` - `new_agent`
-foreground, background or detached, `/spawn`, cron, server) whose tool can
+foreground, background or detached, `/spawn`, scheduled jobs, server) whose tool can
 *write* skips the interactive prompt, whatever the global `/yolo` flag says.
 
 A sub-agent has no attached user, so a prompt is not a safeguard there - the

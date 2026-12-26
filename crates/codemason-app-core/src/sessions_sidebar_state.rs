@@ -704,7 +704,7 @@ fn refresh_storage_if_dirty(app: &mut App) {
         app.storage.unread_session_ids(),
         app.storage.list_sections(),
         app.storage.session_sections(),
-        app.storage.cron_session_ids(),
+        app.storage.scheduled_session_ids(),
     ) {
         (
             Ok(groups),

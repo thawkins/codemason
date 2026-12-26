@@ -58,7 +58,7 @@ server and ACP modes are headless too and are unchanged.
 | `--new`                              | Start a fresh session instead of reopening the last ones |
 
 `cdmn session resume <id>` opens the GUI on a stored session. The background
-services (cron, automation, code index, spec manager) start as before.
+services (scheduled jobs, code index, spec manager) start as before.
 
 ### Example
 
@@ -1460,9 +1460,22 @@ Collapse all/Expand all (`C`/`E`), Archive all (`A`) and Delete
 project (`D`). Greyed items cannot run right now.
 
 Delete project asks first, and asks a second time when the project has active
-sessions, because they are deleted with it. Cancel at either question keeps
-everything. The project's folder stays on disk. Stop running sessions first; the
-only project in the list cannot be deleted.
+sessions, because they are deleted with it. The dialog lists by name everything
+that is deleted: the sessions, archived ones too, and the project's scheduled
+runs, paused ones too. `PageUp` and `PageDown` scroll a long list. If something is
+added or changed while it is open, it shows the new list and asks again. Cancel at
+either question keeps everything. The last lines say what stays, such as the
+project's folder, the worktrees of its sessions, its workflow sessions and the run
+history (in `/cron log`, for config jobs in `/automation runs <id>`).
+
+**Files of sessions on Kubernetes are deleted too**, 7 days later unless you set
+another time. The dialog says for how many sessions. That includes files a session
+left there before you moved it to another backend: the dialog has a line about them
+when a Kubernetes backend is configured and a session is not on it now. Push or copy
+out what you want to keep first ([sandbox-backends.md](docs/howtos/sandbox-backends.md), section 6.5).
+
+Stop running sessions and scheduled runs first, and wait until a running config job
+ends; the only project in the list cannot be deleted.
 
 New session (`N`) and New session on branch (`B`) open the **New session**
 dialog: one field, already holding a fresh random name such as
