@@ -148,8 +148,7 @@ There are 50 production `current_dir()` call sites.
 
 - The agent loop resolves `working_dir` from `sessions.directory`, and uses
   the process cwd only when the session row is missing:
-  `codemason-agent/src/session/loop_steps.rs:314`,
-  `session/processor.rs:4250` (`announce_instruction_files`).
+  `codemason-agent/src/session/loop_steps.rs:314`.
 - Tools receive `ToolContext.working_dir` (`codemason-tools-core/src/lib.rs:155`).
   Path containment (`check_path_within_allowed_roots_cached`, `lib.rs:425`)
   is checked against that working dir plus `allowed_roots`. File tools

@@ -24,7 +24,7 @@ storage, LLM, tools, and types crates behind the agent runtime.
 
 - tokio, futures, async-trait, serde, serde_json, serde_norway, anyhow, thiserror, tracing
 - rmcp (MCP client SDK)
-- dashmap, parking_lot, rustc-hash, num_cpus, sysinfo
+- dashmap, parking_lot, rustc-hash, sysinfo
 - chrono, uuid, regex, globset, similar, url, base64, sha2, hex
 - reqwest, html2text, readability-rs, gcf
 - dirs, fs2, ignore, walkdir, tempfile, flate2, tar
@@ -50,7 +50,7 @@ etc.).
 - **dry_run** — `codemason --dry-run` readiness report (no LLM/tool invocation).
 - **error** — Re-export of `codemason_types::CodemasonError` plus the `LoopStage` and `ErrorKind` enums.
 - **event** — Re-export of `codemason_types::event::{Event, EventBus, FinishReason}`.
-- **file_ops** — Concurrent file reader, staged edit batching.
+- **file_ops** — Staged edit batching.
 - **goal** — Goal-based autonomous stop hook (LLM evaluator).
 - **hooks** — Lifecycle hooks (on_session_start, pre/post_tool_use, etc.).
 - **id** — Newtype IDs: `SessionId`, `MessageId`, `ProviderId`, `ToolCallId`.

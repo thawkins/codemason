@@ -216,9 +216,8 @@ The largest single step. With `max_retries` + linear backoff:
 
 When the LLM returned no tool calls:
 
-1. Detect stall (dots-only output), planning (regex match on Ollama), and
-   incomplete-file-task (`detect_incomplete_file_task`,
-   `session/history.rs:533`) — `loop_steps.rs:1275`.
+1. Detect stall (dots-only output) and planning (regex match on Ollama) —
+   `loop_steps.rs:1275`.
 2. If any nudge applies, push an assistant + user nudge pair into
    `chat_messages` and return `true` (continue) — `loop_steps.rs:1303`.
 3. Post-compaction continuation nudge (once per turn) — `loop_steps.rs:1351`.
@@ -370,7 +369,6 @@ Key events the loop emits: `MessageStart`, `ToolsSent`, `RequestStarted`,
 - `is_permanent_llm_api_error` — `history.rs:376`
 - `stream_has_meaningful_partial_output` — `history.rs:437`
 - `should_retry_stream_error` — `history.rs:448`
-- `detect_incomplete_file_task` — `history.rs:533`
 
 ### 7.2 Permissions (`session/permissions.rs` + `permission/mod.rs`)
 
