@@ -1064,7 +1064,8 @@ fn confirm(
             .add_enabled_ui(ready, |ui| {
                 button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked()
             })
-            .inner;
+            .inner
+            && !crate::dialogs::is_multiple_click(ui.ctx());
         if confirmed {
             let mut action = pending.action.clone();
             if continuing {

@@ -358,7 +358,8 @@ fn ask_to_discard(
     );
     ui.add_space(space::LG);
     dialog_actions(ui, |ui| {
-        *discard = button(ui, palette, ButtonKind::Filled, None, DISCARD).clicked();
+        *discard = button(ui, palette, ButtonKind::Filled, None, DISCARD).clicked()
+            && !crate::dialogs::is_multiple_click(ui.ctx());
         *keep_editing = button(ui, palette, ButtonKind::Text, None, KEEP_EDITING).clicked();
     });
 }
