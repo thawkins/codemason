@@ -4074,6 +4074,10 @@ impl App {
     /// session. Those end after the pass or between two, so the frontend has to be
     /// told that one is needed. It asks what that function asks: a queue that would
     /// stop there again must not keep the app awake.
+    ///
+    /// Only a turn that was dispatched and has not started yet does keep it awake
+    /// ([`SessionView::is_turn_dispatched`]): it can end without an event, and then
+    /// nothing else would come back for the queue.
     pub(super) fn queue_can_go_on(&self, view: &SessionView) -> bool {
         let id = view.session_id.as_deref();
         let is_shown = || {
@@ -4092,9 +4096,11 @@ impl App {
     /// session was parked (audit AC3-04). Called on every housekeeping pass;
     /// a no-op unless the drain is waiting for focus. The marker stays set
     /// until the drain gets past its boundary guards, so a compaction started
-    /// in between only postpones the command to a later pass.
+    /// in between only postpones the command to a later pass. So does a turn that
+    /// was dispatched and has not started yet: autopilot can start one just before
+    /// this, and a second one would run beside it.
     pub async fn resume_queue_after_focus(&mut self) {
-        if self.session.queue_awaits_focus {
+        if self.session.queue_awaits_focus && !self.session.is_turn_dispatched() {
             self.advance_input_queue().await;
         }
     }

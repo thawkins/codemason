@@ -470,6 +470,18 @@ impl SessionView {
             || self.pending_send_after_compact.is_some()
     }
 
+    /// Whether a turn was dispatched that has not ended. `is_processing` says so only
+    /// from its first event on.
+    ///
+    /// The job of a turn holds the cancel flag until it is over. So this also sees the
+    /// end of one that no event tells: a prompt that could not be stored, or a skill
+    /// that ran in a session of its own. The flag alone stays set after those.
+    pub(super) fn is_turn_dispatched(&self) -> bool {
+        self.cancel_flag
+            .as_ref()
+            .is_some_and(|flag| Arc::strong_count(flag) > 1)
+    }
+
     /// Whether the next queued entry is a slash command that a person typed.
     pub(super) fn next_queued_is_command(&self) -> bool {
         self.input_queue
