@@ -5,8 +5,8 @@
 //! - 4.1 - the graph-derivation full-table loaders return every row of a
 //!   normal-sized index (the `MAX_GRAPH_LOAD_ROWS` cap never truncates real
 //!   output) and the named cap is exposed.
-//! - 4.2 - `derive_impl_edges` keeps every candidate below
-//!   `MAX_IMPL_CANDIDATES` and bounds the fan-out above it.
+//! - 4.2 - `derive_impl_edges` links an `impl` to at most one type, so a
+//!   common name cannot fan out.
 //! - 4.4 - a pathologically deep parse tree still parses without exhausting
 //!   the stack, and the `MAX_TREE_DEPTH` guard is exposed.
 //! - 4.6 - `IndexStore::rollback_transaction` is a proper transactional API:
@@ -136,63 +136,50 @@ fn test_query_all_edges_returns_all_normal_rows() {
     assert_eq!(store.query_all_edges_typed().unwrap().len(), 1);
 }
 
-/// 4.2: with a candidate count below the cap, every `Inherits` edge is still
-/// produced (below-cap behaviour is unchanged).
+/// 4.2: an `impl` links to the one type it can mean, however many other
+/// symbols share the name, so the candidate fan-out is gone.
 #[test]
-fn test_derive_impl_edges_keeps_all_candidates_below_cap() {
+fn test_derive_impl_edges_links_only_the_type() {
     let store = IndexStore::open_in_memory().unwrap();
     let file_id = store.upsert_file(&make_entry("a.rs", "h1")).unwrap();
-
-    // One impl named `Foo` plus 10 other symbols named `Foo` (well below the
-    // 32-candidate cap).
-    let mut symbols = vec![make_symbol("Foo", SymbolKind::Impl, file_id, 0)];
-    for i in 0..10 {
-        symbols.push(make_symbol("Foo", SymbolKind::Function, file_id, i + 1));
+    let mut symbols = vec![
+        make_symbol("Bar", SymbolKind::Impl, file_id, 0),
+        make_symbol("Bar", SymbolKind::Struct, file_id, 1),
+    ];
+    for i in 0..200 {
+        symbols.push(make_symbol("Bar", SymbolKind::Function, file_id, i + 2));
     }
     store.upsert_symbols(file_id, &symbols).unwrap();
+    let stored = store.get_file_symbols(file_id).unwrap();
+    let id = |kind| stored.iter().find(|s| s.kind == kind).unwrap().id;
 
     let inputs = load_graph_inputs(&store).unwrap();
-    let edges = derive_edges_from_inputs(&inputs, None);
-    let inherits = edges
-        .iter()
+    let inherits: Vec<_> = derive_edges_from_inputs(&inputs, None)
+        .into_iter()
         .filter(|e| e.kind == EdgeKind::Inherits)
-        .count();
+        .map(|e| (e.source_sym, e.target_sym))
+        .collect();
     assert_eq!(
-        inherits, 10,
-        "every non-self candidate must yield an Inherits edge below the cap"
+        inherits,
+        vec![(id(SymbolKind::Impl), id(SymbolKind::Struct))]
     );
 }
 
-/// 4.2: a candidate fan-out above the cap is bounded to at most
-/// `MAX_IMPL_CANDIDATES` (`MAX_CANDIDATES_PER_REF`) edges.
+/// 4.2: an `impl` whose type is unclear gets no `Inherits` edge.
 #[test]
-fn test_derive_impl_edges_bounds_candidates_above_cap() {
+fn test_derive_impl_edges_skips_an_unclear_type() {
     let store = IndexStore::open_in_memory().unwrap();
     let file_id = store.upsert_file(&make_entry("a.rs", "h1")).unwrap();
-
-    // One impl named `Bar` plus 200 other symbols named `Bar` - a common-name
-    // fan-out that previously produced an unbounded pair set.
-    let mut symbols = vec![make_symbol("Bar", SymbolKind::Impl, file_id, 0)];
-    for i in 0..200 {
-        symbols.push(make_symbol("Bar", SymbolKind::Function, file_id, i + 1));
-    }
+    let symbols = vec![
+        make_symbol("Foo", SymbolKind::Impl, file_id, 0),
+        make_symbol("Foo", SymbolKind::Struct, file_id, 1),
+        make_symbol("Foo", SymbolKind::Struct, file_id, 2),
+    ];
     store.upsert_symbols(file_id, &symbols).unwrap();
 
     let inputs = load_graph_inputs(&store).unwrap();
     let edges = derive_edges_from_inputs(&inputs, None);
-    let inherits = edges
-        .iter()
-        .filter(|e| e.kind == EdgeKind::Inherits)
-        .count();
-    // Bounded by the shared per-reference candidate cap (32), not the raw 200.
-    assert!(
-        inherits <= 32,
-        "impl fan-out must be capped at MAX_IMPL_CANDIDATES, got {inherits}"
-    );
-    assert!(
-        inherits > 0,
-        "some Inherits edges must still be produced under the cap"
-    );
+    assert!(edges.is_empty(), "nothing says which Foo: {edges:?}");
 }
 
 /// 4.4: the depth guard constant is exposed and is a sane, non-trivial bound.

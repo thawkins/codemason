@@ -363,6 +363,14 @@
 
 ### Fixed
 
+- Code index: the graph links a name to the one definition it most likely means, and to
+  none when that is unclear. It linked every use of a name to up to 32 definitions that
+  share it, so most links were wrong, and `codeindex_explain`, `codeindex_path`,
+  `codeindex_godnodes` and `codeindex_communities` answered from them. Run
+  `/codeindex graph build` once to replace the old links.
+- Code index: saving a file keeps the graph's links into it from other files. They were
+  lost until the next full graph build. Adding or removing a file also updates the links
+  of the names it defines.
 - What you choose in a file dialog goes to the session that asked for it, also when you
   select another one before you choose. It went to the one that was selected then. If the
   session was closed, nothing is attached and the log names the files.

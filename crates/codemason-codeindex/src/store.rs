@@ -996,6 +996,26 @@ impl IndexStore {
         collect_bounded_rows(rows, "imports")
     }
 
+    /// Find every import of `name`, in any file.
+    pub fn find_imports(&self, name: &str) -> Result<Vec<ImportEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT file_id, imported_name, source_module, alias, line, kind
+             FROM imports WHERE imported_name = ?1 ORDER BY file_id, line",
+        )?;
+        let rows = stmt.query_map([name], |row| {
+            let owning_file: i64 = row.get(0)?;
+            Ok(ImportEntry {
+                file_id: owning_file,
+                imported_name: row.get(1)?,
+                source_module: read_source_module(row, owning_file)?,
+                alias: row.get(3)?,
+                line: row.get::<_, i64>(4)? as u32,
+                kind: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     // -- Symbol Ref CRUD -----------------------------------------------------
 
     /// Insert symbol references for a file, replacing existing ones.
@@ -1251,6 +1271,17 @@ impl IndexStore {
                 edge.source_file,
                 edge.line.map(i64::from),
             ])?;
+        }
+        Ok(())
+    }
+
+    /// Delete every edge that ends at one of the given symbols.
+    pub fn delete_edges_into(&self, symbol_ids: &[i64]) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("DELETE FROM graph_edges WHERE target_sym = ?1")?;
+        for id in symbol_ids {
+            stmt.execute([id])?;
         }
         Ok(())
     }

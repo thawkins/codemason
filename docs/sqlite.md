@@ -590,6 +590,10 @@ INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
 
 **Size:** half a day. **Depends on:** nothing.
 
+**Status (2026-12-27):** change 1 is done in another form. `index_files` and
+`remove_files` collect what changed and call `graph::edges::refresh_edges` once per
+batch, which replaced `derive_edges_for_file`. Changes 2 and 3 are open.
+
 Three complementary changes, in order:
 
 1. **Cache the name-resolution table for the duration of a batch.**
