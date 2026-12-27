@@ -725,17 +725,22 @@ fn scratch_dir(name: &str) -> std::path::PathBuf {
 /// `case "$1"` arms.
 #[cfg(unix)]
 fn scripted_runtime(dir: &std::path::Path, arms: &str) -> std::path::PathBuf {
+    let runtime = dir.join("podman");
+    write_script(
+        &runtime,
+        &format!("#!/bin/sh\ncase \"$1\" in\n{arms}\nesac\nexit 0\n"),
+    );
+    runtime
+}
+
+/// Writes an executable `script` to `path`.
+#[cfg(unix)]
+fn write_script(path: &std::path::Path, script: &str) {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let runtime = dir.join("podman");
-    std::fs::write(
-        &runtime,
-        format!("#!/bin/sh\ncase \"$1\" in\n{arms}\nesac\nexit 0\n"),
-    )
-    .expect("write scripted runtime");
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
-        .expect("make scripted runtime executable");
-    runtime
+    std::fs::write(path, script).expect("write script");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .expect("make script executable");
 }
 
 /// Dispatch `Bash` with `echo hi` through `backend` for `ctx`.
@@ -762,25 +767,28 @@ async fn dispatch_bash(
 #[cfg(unix)]
 #[tokio::test]
 async fn container_append_and_rm_report_a_failed_shell_step() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     // The runtime reports the container as running and runs `exec` scripts on
     // the host inside the scratch workspace, so the real shell exit status is
-    // what `file_output` sees.
+    // what `file_output` sees. The `rm` it finds first cannot delete anything, as
+    // one in a read-only directory; that would not stop root.
     let dir = scratch_dir("container-exit-status");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    write_script(
+        &bin.join("rm"),
+        "#!/bin/sh\necho 'rm: cannot remove: Permission denied' >&2\nexit 1\n",
+    );
     let runtime = scripted_runtime(
         &dir,
-        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+        &format!(
+            "  container) echo true; exit 0 ;;\n  exec) shift 2; PATH='{}':\"$PATH\" exec \"$@\" ;;",
+            bin.display()
+        ),
     );
     let workspace = dir.join("ws");
     std::fs::create_dir_all(workspace.join("adir")).expect("dir target for append");
     std::fs::create_dir_all(workspace.join("locked")).expect("locked dir");
     std::fs::write(workspace.join("locked/keep.txt"), "x").expect("file to rm");
-    std::fs::set_permissions(
-        workspace.join("locked"),
-        std::fs::Permissions::from_mode(0o555),
-    )
-    .expect("make dir read-only");
 
     let ctx = ctx();
     let mut desc = descriptor("podman", Some("example/image:latest"));
@@ -808,12 +816,6 @@ async fn container_append_and_rm_report_a_failed_shell_step() {
         },
     )
     .await;
-    // Restore write permission so the scratch tree can be cleaned up next run.
-    std::fs::set_permissions(
-        workspace.join("locked"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .expect("restore dir permissions");
 
     assert!(
         appended.is_err(),
