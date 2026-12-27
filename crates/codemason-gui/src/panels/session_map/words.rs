@@ -261,14 +261,10 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
         (Some(_), Some(max)) => format!("{} of {max} steps", run.steps),
         (Some(_), None) => counted(run.steps as usize, "step"),
     };
-    let tokens = match spec.cost_limit {
-        Some(limit) => format!(
-            "{} of {} tokens",
-            short_tokens(run.tokens),
-            short_tokens(limit)
-        ),
-        None => format!("{} tokens", short_tokens(run.tokens)),
-    };
+    let tokens = run.tokens.map(|tokens| match spec.cost_limit {
+        Some(limit) => format!("{} of {} tokens", short_tokens(tokens), short_tokens(limit)),
+        None => format!("{} tokens", short_tokens(tokens)),
+    });
     let criteria = match &spec.verify_cmd {
         Some(command) => vec![
             Part::Text("Done when ".to_string()),
@@ -287,8 +283,8 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
             },
         ),
         field("Steps", steps.clone()),
-        field("Tokens", tokens.clone()),
     ];
+    fields.extend(tokens.clone().map(|tokens| field("Tokens", tokens)));
     for (label, values) in [
         ("May change", &spec.scope),
         ("Must not change", &spec.read_only),
@@ -307,7 +303,8 @@ pub fn loop_words(run: &MapLoop, work: Work) -> Run {
     };
 
     let Some(end) = &run.end else {
-        let mut facts = vec![steps, tokens];
+        let mut facts = vec![steps];
+        facts.extend(tokens);
         if !spec.scope.is_empty() {
             facts.push(format!("may change {}", spec.scope.join(", ")));
         }

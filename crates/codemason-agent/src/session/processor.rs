@@ -1222,6 +1222,34 @@ impl SessionProcessor {
         });
     }
 
+    /// Fills in what `spec` leaves unset from the `loop` section of the config:
+    /// a `None` budget means "the config default applies" (T-002 semantics).
+    ///
+    /// # Arguments
+    ///
+    /// * `spec` - what a loop is to be started with.
+    ///
+    /// # Returns
+    ///
+    /// The spec with the budgets the loop runs under.
+    #[must_use]
+    pub fn with_loop_defaults(&self, mut spec: LoopSpec) -> LoopSpec {
+        let loop_defaults = self.load_config_cached().r#loop.clone();
+        if spec.max_steps.is_none() {
+            spec.max_steps = Some(loop_defaults.max_steps);
+        }
+        if spec.cost_limit.is_none() {
+            spec.cost_limit = loop_defaults.cost_limit;
+        }
+        // Checkpoint-prompt timeout: a `None` spec value resolves to the
+        // config default so `active_loop_specs` always holds the effective
+        // value (the permission layer reads it from the spec).
+        if spec.checkpoint_timeout_secs.is_none() {
+            spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
+        }
+        spec
+    }
+
     /// Start a goal-driven loop run for `session_id` (spec `agentloop`).
     ///
     ///
@@ -1238,23 +1266,10 @@ impl SessionProcessor {
     /// exactly as before.
     ///
     /// [`LoopTracker`]: crate::session::loop_state::LoopTracker
-    pub async fn start_loop(&self, session_id: &str, mut spec: LoopSpec) {
-        // T-003 (FR-013, FR-014): a `None` budget in the spec means "the
-        // config default applies" (T-002 semantics); resolve it here so
-        // the tracker's budget_breach gates are always armed.
-        let loop_defaults = self.load_config_cached().r#loop.clone();
-        if spec.max_steps.is_none() {
-            spec.max_steps = Some(loop_defaults.max_steps);
-        }
-        if spec.cost_limit.is_none() {
-            spec.cost_limit = loop_defaults.cost_limit;
-        }
-        // Checkpoint-prompt timeout: a `None` spec value resolves to the
-        // config default so `active_loop_specs` always holds the effective
-        // value (the permission layer reads it from the spec).
-        if spec.checkpoint_timeout_secs.is_none() {
-            spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
-        }
+    pub async fn start_loop(&self, session_id: &str, spec: LoopSpec) {
+        // T-003 (FR-013, FR-014): resolved here so the tracker's
+        // budget_breach gates are always armed.
+        let spec = self.with_loop_defaults(spec);
         let tracker = crate::session::loop_state::LoopTracker::new(&spec);
         // T-012 (FR-018): record the workspace's git state when the session
         // directory sits inside a repository; when it does not, warn that

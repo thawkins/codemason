@@ -201,10 +201,11 @@ impl App {
     /// * `session_id` - the session it starts in.
     /// * `spec` - what it was started with.
     pub(crate) fn note_loop_start(&mut self, session_id: &str, spec: &LoopSpec) {
+        let spec = self.session_processor.with_loop_defaults(spec.clone());
         let run = MapLoop {
-            spec: Arc::new(spec.clone()),
+            spec: Arc::new(spec),
             steps: 0,
-            tokens: 0,
+            tokens: None,
             end: None,
         };
         let past = &mut self.session_map.past_loops;
@@ -225,7 +226,7 @@ impl App {
         self.note_event(session_id, None, "loop", text, Outcome::Notice);
         let seen = self.session_map.take_loop(session_id);
         let (spec, tokens) = seen.map_or_else(
-            || (Arc::new(LoopSpec::new("", "")), 0),
+            || (Arc::new(LoopSpec::new("", "")), None),
             |run| (run.spec, run.tokens),
         );
         let run = MapLoop {

@@ -160,8 +160,8 @@ pub struct MapLoop {
     pub spec: Arc<LoopSpec>,
     /// Steps taken.
     pub steps: u32,
-    /// Tokens used.
-    pub tokens: u64,
+    /// Tokens used; `None` for a loop that ended before they were read.
+    pub tokens: Option<u64>,
     /// How it ended; `None` while it runs.
     pub end: Option<LoopEnd>,
 }
@@ -191,9 +191,9 @@ impl MapLoop {
             .max_steps
             .map(|max| f64::from(self.steps) / f64::from(max.max(1)));
         let tokens = self
-            .spec
-            .cost_limit
-            .map(|limit| self.tokens as f64 / limit.max(1) as f64);
+            .tokens
+            .zip(self.spec.cost_limit)
+            .map(|(tokens, limit)| tokens as f64 / limit.max(1) as f64);
         let nearest = steps.into_iter().chain(tokens).reduce(f64::max)?;
         Some(nearest.min(1.0) as f32)
     }
@@ -888,7 +888,7 @@ fn update_loops(app: &mut App) {
             let run = MapLoop {
                 spec: Arc::clone(specs.get(id)?),
                 steps: tracker.steps(),
-                tokens: tracker.tokens(),
+                tokens: Some(tracker.tokens()),
                 end: None,
             };
             Some((id.clone(), run))

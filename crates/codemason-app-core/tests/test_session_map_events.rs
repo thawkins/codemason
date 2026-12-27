@@ -389,7 +389,7 @@ async fn an_ended_loop_waits_until_acknowledged() {
             let card = session(&map, "s");
             let run = card.loop_run.as_ref().expect("completion card");
             assert_eq!(run.spec.goal, "all tests pass", "{case}");
-            assert_eq!((run.steps, run.tokens), (0, 25), "{case}");
+            assert_eq!((run.steps, run.tokens), (0, Some(25)), "{case}");
             let end = run.end.as_ref().expect("ended");
             assert_eq!(end.status, status, "{case}");
             assert_eq!(end.verification.as_deref(), Some("ok"), "{case}");
@@ -469,6 +469,9 @@ async fn the_card_of_a_quick_loop_has_its_goal() {
     assert_eq!(run.spec.goal, "all links resolve");
     assert_eq!(run.spec.agent, "general");
     assert_eq!(run.steps, 1);
+    let config = app.session_processor.load_config_cached();
+    assert_eq!(run.spec.max_steps, Some(config.r#loop.max_steps));
+    assert_eq!(run.tokens, None, "nobody has read them");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -521,7 +524,7 @@ async fn a_broken_stored_end_is_skipped() {
     let running = MapLoop {
         spec: Arc::new(LoopSpec::new("coder", "goal")),
         steps: 1,
-        tokens: 0,
+        tokens: Some(0),
         end: None,
     };
     for (id, kind, data) in [

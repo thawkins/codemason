@@ -207,7 +207,7 @@ fn a_loop(end: Option<LoopEnd>) -> MapLoop {
     MapLoop {
         spec: Arc::new(spec),
         steps: 12,
-        tokens: 1_200_000,
+        tokens: Some(1_200_000),
         end,
     }
 }

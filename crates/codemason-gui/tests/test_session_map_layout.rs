@@ -61,7 +61,7 @@ fn a_loop() -> MapLoop {
     MapLoop {
         spec: Arc::new(LoopSpec::new("coder", "goal")),
         steps: 1,
-        tokens: 1,
+        tokens: Some(1),
         end: None,
     }
 }
