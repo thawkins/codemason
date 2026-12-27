@@ -47,6 +47,8 @@ pub enum Fault {
     Steps,
     /// The reply of the model is longer than it may be.
     Length,
+    /// The context window of the model is full.
+    Window,
     /// The reply of the model stops without a word why.
     Silent,
     /// The content filter of the provider stops the reply.
@@ -55,6 +57,8 @@ pub enum Fault {
     RemoteSteps,
     /// As [`Self::Length`], on a remote server.
     RemoteLength,
+    /// As [`Self::Window`], on a remote server.
+    RemoteWindow,
     /// As [`Self::Blocked`], on a remote server.
     RemoteBlocked,
     /// As [`Self::Steps`], by an external ACP agent.
@@ -122,6 +126,12 @@ impl LlmClient for Answers {
                 text("partial"),
                 StreamEvent::Finish {
                     reason: LlmFinishReason::Length,
+                },
+            ],
+            Some(Fault::Window) => vec![
+                text("partial"),
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::ContextWindow,
                 },
             ],
             Some(Fault::Blocked) => vec![
@@ -220,11 +230,16 @@ fn config(fault: Fault, url: Option<&str>) -> Config {
         Fault::Client
         | Fault::Steps
         | Fault::Length
+        | Fault::Window
         | Fault::Silent
         | Fault::Blocked
         | Fault::Completes
         | Fault::None => {}
-        Fault::Remote | Fault::RemoteSteps | Fault::RemoteLength | Fault::RemoteBlocked => {
+        Fault::Remote
+        | Fault::RemoteSteps
+        | Fault::RemoteLength
+        | Fault::RemoteWindow
+        | Fault::RemoteBlocked => {
             let url = url.map_or_else(
                 || {
                     // Reserved and released, so nothing listens there.
@@ -289,6 +304,10 @@ async fn cut_off_server(fault: Fault) -> Option<String> {
         Fault::RemoteLength => {
             "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\
              event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"length\"}\n\n"
+        }
+        Fault::RemoteWindow => {
+            "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\
+             event: message_end\ndata: {\"message_id\":\"m\",\"reason\":\"context_window\"}\n\n"
         }
         Fault::RemoteBlocked => {
             "event: text_delta\ndata: {\"text\":\"partial\"}\n\n\

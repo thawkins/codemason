@@ -44,6 +44,10 @@ pub enum ScriptedReply {
     /// content (the shape of a Codex `response.incomplete` with
     /// `max_output_tokens`).
     EmptyTruncated,
+    /// Text that the provider ends with the given reason.
+    Ends(&'static str, LlmFinishReason),
+    /// A `think` call that the provider ends with the given reason.
+    ToolCallEnds(LlmFinishReason),
     /// A stream that ends with no events at all (a connection that closed with
     /// no finish signal and no content).
     SilentEof,
@@ -164,6 +168,19 @@ impl LlmClient for ScriptedClient {
             ScriptedReply::EmptyTruncated => vec![StreamEvent::Finish {
                 reason: LlmFinishReason::Length,
             }],
+            ScriptedReply::Ends(text, reason) => vec![
+                StreamEvent::TextDelta {
+                    text: text.to_string(),
+                },
+                StreamEvent::Finish { reason },
+            ],
+            ScriptedReply::ToolCallEnds(reason) => {
+                let args = r#"{"thought":"go on"}"#.to_string();
+                let mut events = tool_call_events("think", args);
+                events.pop();
+                events.push(StreamEvent::Finish { reason });
+                events
+            }
             ScriptedReply::SilentEof => Vec::new(),
         };
         Ok(Box::pin(stream::iter(events)))

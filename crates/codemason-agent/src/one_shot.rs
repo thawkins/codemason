@@ -177,7 +177,12 @@ pub async fn send_one_shot(
                 | StreamEvent::ReasoningDelta { .. }
                 | StreamEvent::ReasoningEnd
                 | StreamEvent::ReasoningSignature { .. } => {}
-                StreamEvent::Finish { .. } => break,
+                StreamEvent::Finish { reason } => {
+                    if reason.cut_off().is_some() {
+                        warn!(reason = %reason, "the reply of a one-shot call was cut off");
+                    }
+                    break;
+                }
                 other => {
                     // Only the variant name is logged: `StreamEvent` carries
                     // model output (a tool-call argument fragment), and a

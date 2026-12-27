@@ -438,9 +438,6 @@ impl SessionProcessor {
                 if failed_there {
                     self.publish_turn_failed(session_id, &assistant_msg_id);
                 }
-                if let Some(cause) = cut_off {
-                    self.publish_turn_cut_off(session_id, &assistant_msg_id, cause);
-                }
                 let termination = if failed_there || matches!(reason, FinishReason::Cancelled) {
                     codemason_types::activity::TerminationReason::Interrupted
                 } else {
@@ -450,6 +447,7 @@ impl SessionProcessor {
                     session_id,
                     assistant_msg_id,
                     reason,
+                    cut_off,
                     run_id,
                     termination,
                 )
@@ -469,6 +467,7 @@ impl SessionProcessor {
                         session_id,
                         assistant_msg_id,
                         FinishReason::Cancelled,
+                        None,
                         run_id,
                         codemason_types::activity::TerminationReason::Interrupted,
                     )
@@ -510,6 +509,7 @@ impl SessionProcessor {
             session_id,
             assistant_msg_id.to_string(),
             reason,
+            None,
             run_id,
             codemason_types::activity::TerminationReason::Interrupted,
         )

@@ -1256,8 +1256,8 @@ the picture is silently lost.
   `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION` and `ESCALATION`, and its
   `promptFeedback.blockReason` for a blocked prompt. The text received before the
   block is kept, and the request is not resent. The session loop names either cut
-  in its notice (`publish_turn_end` notices `length`, `truncation` and
-  `content_filter`), so a
+  in its notice (`publish_turn_end` notices `length`, `context_window`,
+  `truncation` and `content_filter`), so a
   reply is never presented as a clean stop. An incomplete frame yields the
   `Usage` counters it reports, so a cut reply's input-token anchor is still
   written. A cut that carried no text and no tool call is resent once - while
@@ -1278,6 +1278,23 @@ the picture is silently lost.
   error naming the refusal rather than as a length cut; a missing or null
   `usage`, a missing counter or an absent `output` array keeps the truncation
   reading.
+- **Replies cut off by a full context window.** Claude ends such a reply with
+  `model_context_window_exceeded` (Anthropic, and Bedrock `InvokeModel` and
+  Converse); it becomes `FinishReason::ContextWindow` (`context_window`). The
+  other providers document no value of their own for it. `FinishReason::cut_off`
+  is the one definition of a reply that was cut off: `length`, `truncation`,
+  `context_window` and `content_filter`. Such a reply is kept and shown, and is
+  never a finished one: a `/loop` ends with `error` unless its verification
+  command passes, a teammate fails, a pull request review is not posted, the
+  report of a sub-agent (foreground and background) and of a forked skill is
+  marked as incomplete, `/spec add` and `/spec reverse --create` do not start
+  their second step, `cdmn run` prints the text and exits with 1, and the
+  OpenAI route answers `length` or `content_filter`. ACP clients get
+  `max_tokens`. Where a turn would go on by itself after a `context_window`
+  reply (a stall nudge, tool results, a failed verification, a Stop hook), it
+  compacts the history first, once in a turn and also with `compaction.auto`
+  off. If that was done already or makes the history no shorter, the turn ends
+  and the notice says that the window is full. Autopilot stops then.
 - **Tool-surface fitting.** The model-facing tool definitions are fitted to what
   the provider accepts once per step, after the pre-send compaction has settled
   the history that step sends: MCP bridge and plugin definitions (`mcp_*`,
@@ -4267,7 +4284,9 @@ server **refuses to start** rather than serve the surface unauthenticated
 `POST /v1/chat/completions` bridges the last user message to one
 `SessionProcessor` turn and answers in the OpenAI dialect:
 
-- `stream:false` returns one `chat.completion` JSON object (FR-011).
+- `stream:false` returns one `chat.completion` JSON object (FR-011). Its
+  `finish_reason` is `stop`, or `length` / `content_filter` for a reply that was
+  cut off.
 - `stream:true` returns a `text/event-stream` of `chat.completion.chunk` events -
   an opening `delta.role = "assistant"` chunk, one chunk per assistant
   `TextDelta`, and a terminal chunk carrying the mapped `finish_reason`
@@ -4815,7 +4834,7 @@ implementation (`codemason_specs::converge`).
   A turn that failed (`Event::TurnFailed` before its `MessageEnd`) changes no
   task: the run stays at the group, and the next good turn takes it up again.
   So does a turn that was cut off or whose reply was blocked: its `MessageEnd`
-  has the reason `Length`, `Truncation` or `ContentFilter`, or
+  has the reason `Length`, `ContextWindow`, `Truncation` or `ContentFilter`, or
   `Event::TurnCutOff` came before it (a local turn at its step limit, an ACP
   `max_tokens`, `max_turn_requests` or `refusal`). The session has not failed
   by that; the transcript names the tasks that are still open and one cause. A
@@ -6491,6 +6510,7 @@ Autopilot ends when:
 
 - The agent calls `agent_complete(summary)`.
 - A safety limit is reached.
+- A reply was cut off because the model's context window is full.
 - The user sends `/autopilot off` or `Esc`.
 
 While a `/spec impl` run of the session is paused (its last turn failed, was
@@ -6525,7 +6545,7 @@ file BEFORE `agent_complete`; an `agent_complete` whose promised file was
 never written is a failed run. Every completed sub-agent run (detached or
 not) also persists its FULL output to `log/subagents/<task-id>.md`, and the
 `SubagentComplete` event carries the real loop `finish_reason`
-(`stop`/`truncation`/`length`/`cancelled`/`error`) recorded by the session
+(`stop`/`truncation`/`length`/`context_window`/`content_filter`/`cancelled`/`error`) recorded by the session
 loop so a provider-side cut is reported as truncation, not a healthy finish.
 A provider that reports a **tool-use finish with no parsed tool call** is
 treated the same way (spec `uniformtools` FR-022): the step is reclassified as

@@ -16,12 +16,14 @@ use crate::test_session_map::{ALL, fresh, session, turn_ends, turn_starts};
 use crate::test_spec_impl_failed_turn::{Fault, Run};
 
 /// Every way in which a turn is cut off, with what the transcript says of it.
-const CUTS: [(Fault, &str); 10] = [
+const CUTS: [(Fault, &str); 12] = [
     (Fault::Steps, STEPS),
     (Fault::Length, LENGTH),
+    (Fault::Window, WINDOW),
     (Fault::Silent, LENGTH),
     (Fault::RemoteSteps, STEPS),
     (Fault::RemoteLength, LENGTH),
+    (Fault::RemoteWindow, WINDOW),
     (Fault::AcpSteps, STEPS),
     (Fault::AcpLength, LENGTH),
     (Fault::Blocked, BLOCKED),
@@ -30,6 +32,7 @@ const CUTS: [(Fault, &str); 10] = [
 ];
 const STEPS: &str = "reached its limit of steps";
 const LENGTH: &str = "reply was cut off";
+const WINDOW: &str = "context window is full";
 const BLOCKED: &str = "reply was blocked or refused";
 /// What the transcript says when a prompt continues the run.
 const GO_ON: &str = "Send a prompt to continue the run.";
@@ -100,7 +103,7 @@ async fn pauses(fault: Fault, cause: &str) {
         for part in [tasks, cause, "Send a prompt to continue the run."] {
             assert!(reports[0].contains(part), "{case}: {part}: {reports:?}");
         }
-        for other in [STEPS, LENGTH, BLOCKED] {
+        for other in [STEPS, LENGTH, WINDOW, BLOCKED] {
             let named = reports[0].contains(other);
             assert_eq!(named, other == cause, "{case}: {other}: {reports:?}");
         }
@@ -116,6 +119,16 @@ async fn a_turn_at_its_step_limit_never_completes_a_spec_task() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_off_reply_never_completes_a_spec_task() {
     pauses(Fault::Length, LENGTH).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_in_a_full_window_never_completes_a_spec_task() {
+    pauses(Fault::Window, WINDOW).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_remote_reply_in_a_full_window_never_completes_a_spec_task() {
+    pauses(Fault::RemoteWindow, WINDOW).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -245,9 +258,11 @@ async fn the_reason_with_which_each_turn_ends() {
         (Fault::Steps, FinishReason::ToolUse),
         (Fault::Completes, FinishReason::ToolUse),
         (Fault::Length, FinishReason::Length),
+        (Fault::Window, FinishReason::ContextWindow),
         (Fault::Silent, FinishReason::Truncation),
         (Fault::RemoteSteps, FinishReason::ToolUse),
         (Fault::RemoteLength, FinishReason::Length),
+        (Fault::RemoteWindow, FinishReason::ContextWindow),
         (Fault::AcpSteps, FinishReason::Stop),
         (Fault::AcpLength, FinishReason::Stop),
         (Fault::Blocked, FinishReason::ContentFilter),

@@ -2197,6 +2197,7 @@ async fn run_plain_interactive(
                 ) {
                     return Err(cli::CliExit::failure().into());
                 }
+                report_cut_off(session_processor, &session.id);
             }
             Err(e) => tracing::error!(error = %e, "Failed to process message"),
         }
@@ -2348,7 +2349,7 @@ async fn run_headless(
         prompt.clone()
     };
 
-    match session_processor
+    let cut_off = match session_processor
         .process_message(
             &session.id,
             &final_prompt,
@@ -2364,6 +2365,7 @@ async fn run_headless(
             ) {
                 return Err(cli::CliExit::failure().into());
             }
+            report_cut_off(session_processor, &session.id)
         }
         Err(e) => {
             tracing::error!(error = %e, "Run failed");
@@ -2372,12 +2374,27 @@ async fn run_headless(
             session_processor.shutdown_mcp().await;
             std::process::exit(1);
         }
-    }
+    };
     // Tear down MCP connections so the stdio server children codemason
     // spawned are killed before this short-lived process exits.
     session_processor.shutdown_mcp().await;
     drain_headless_autofix(autofix.as_ref()).await;
+    if cut_off {
+        // A script must not take the printed text for the whole answer.
+        return Err(cli::CliExit::failure().into());
+    }
     Ok(())
+}
+
+/// Says on stderr that the last reply of `session_id` was cut off, when it was,
+/// and returns whether that is so.
+fn report_cut_off(session_processor: &SessionProcessor, session_id: &str) -> bool {
+    let reason = session_processor.last_message_end_reason(session_id);
+    let Some(reason) = reason.filter(|reason| reason.cut_off().is_some()) else {
+        return false;
+    };
+    cliprintln_err!("the reply was cut off ({reason}); the text above may be incomplete");
+    true
 }
 
 /// How long a one-shot `cdmn run` waits for the turns its Auto-fix wake-ups

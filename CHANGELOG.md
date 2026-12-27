@@ -94,6 +94,20 @@
   The session says that the reply may be incomplete, a `/spec impl` run pauses, the report of
   a sub-agent is marked as truncated, and a workflow step or a scheduled job fails instead of
   using the reply. The text received before the block is kept.
+- A reply that Claude ended because its context window is full (Anthropic and Amazon Bedrock)
+  is treated as cut off, not as finished. The session says so and names `/compact`. A turn
+  that goes on by itself compacts the history first, once, and otherwise stops. Autopilot
+  stops too.
+- A reply that was cut off, by its length, by a full context window or by a content filter, no
+  longer counts as finished in these places: a `/loop` ends with `error`, unless its
+  verification command passes; a teammate is reported as failed; a pull request review is not
+  posted; an agent is told that the report of its sub-agent is incomplete, also in the
+  foreground, and the session is told so of a skill that ran on its own; `/spec add` and
+  `/spec reverse --create` do not start their second step; `/v1/chat/completions` without
+  streaming gives the `finish_reason` `length` or `content_filter`; and a research report says
+  that it may be incomplete. A sub-agent, workflow step or scheduled job that an external ACP
+  agent runs is judged the same way, also at the agent's limit of steps.
+- `cdmn run` prints a reply that was cut off, says so on stderr and exits with 1, not 0.
 - Autopilot no longer restarts a paused `/spec impl` run with a prompt of its own. The run
   waits for your prompt; after that autopilot works as before. It stays on during the pause,
   and its time limit still counts.

@@ -1689,10 +1689,10 @@ impl App {
     }
 
     /// Say that the second turn of `/spec add` does not follow the first one,
-    /// because that reported an error.
-    fn report_spec_add_without_update(&mut self, spec_id: &str) {
+    /// because that one `ended` without doing all of its work.
+    fn report_spec_add_without_update(&mut self, spec_id: &str, ended: &str) {
         self.on_report_block(&format!(
-            "From: /spec add\n\n[warn] The turn reported an error, so the plan was not \
+            "From: /spec add\n\n[warn] The turn {ended}, so the plan was not \
              written anew. `/spec update {spec_id}` does that."
         ));
     }
@@ -1734,13 +1734,11 @@ impl App {
             self.session.turn_failed = true;
         }
         let reported = self.session.cut_off_message.take();
-        let cut_off = match reason {
-            FinishReason::Length | FinishReason::Truncation => Some(CutOff::ReplyLength),
-            FinishReason::ContentFilter => Some(CutOff::Blocked),
-            FinishReason::Cancelled => None,
-            FinishReason::Stop | FinishReason::ToolUse => reported
-                .filter(|(id, _)| id == message_id)
-                .map(|(_, cause)| cause),
+        let cut_off = if *reason == FinishReason::Cancelled {
+            None
+        } else {
+            let reported = reported.filter(|(id, _)| id == message_id);
+            reason.cut_off().or(reported.map(|(_, cause)| cause))
         };
         self.session.cut_off = cut_off.is_some();
         if *reason == FinishReason::Cancelled {
@@ -1771,7 +1769,9 @@ impl App {
             && !stopped
         {
             if failed {
-                self.report_spec_add_without_update(&update.spec_id);
+                self.report_spec_add_without_update(&update.spec_id, "reported an error");
+            } else if cut_off.is_some() {
+                self.report_spec_add_without_update(&update.spec_id, "was cut off");
             } else {
                 self.start_spec_add_update(session_id, update).await;
             }
@@ -1790,6 +1790,11 @@ impl App {
                 let prompt = crate::app::helpers::sanitize_for_display(&answer);
                 if prompt.trim().is_empty() {
                     self.report_reverse_without_answer(&spec_name);
+                } else if cut_off.is_some() {
+                    self.on_report_block(&format!(
+                        "From: /reverse\n\n[warn] The creation prompt was cut off, so \
+                         `/spec create {spec_name}` was not run."
+                    ));
                 } else {
                     // FR-027: a `--folder` run already scaffolded the
                     // project, so its `specs/` root must receive the
@@ -1848,6 +1853,20 @@ impl App {
                 self.status = "autopilot: time limit reached".to_string();
                 self.append_assistant_text(" **Autopilot stopped** - time limit reached.");
                 self.push_log_no_agent(LogLevel::Warn, "autopilot stopped: time limit".to_string());
+            } else if cut_off == Some(CutOff::ContextWindow) {
+                // The next turn could end the same way, and so on without end.
+                self.session.autopilot_enabled = false;
+                self.session.autopilot_started_at = None;
+                self.session.autopilot_pending_continue = None;
+                self.status = "autopilot: context window is full".to_string();
+                self.append_assistant_text(
+                    " **Autopilot stopped** - the model's context window is full. Make room \
+                     with `/compact`.",
+                );
+                self.push_log_no_agent(
+                    LogLevel::Warn,
+                    "autopilot stopped: context window is full".to_string(),
+                );
             } else if !spec_is_paused(&self.session) {
                 // Schedule a continuation on the next render tick. A paused
                 // `/spec impl` run waits for the user, and the turn that takes
@@ -2449,7 +2468,7 @@ impl App {
             if let Some(update) = self.session.pending_spec_add_update.take()
                 && !stopped
             {
-                self.report_spec_add_without_update(&update.spec_id);
+                self.report_spec_add_without_update(&update.spec_id, "reported an error");
             }
             if let Some(spec_name) = self.session.pending_reverse_create.take() {
                 self.session.pending_reverse_create_folder = None;
@@ -5168,6 +5187,7 @@ impl App {
         let why = match cause {
             CutOff::StepLimit => "the turn reached its limit of steps",
             CutOff::ReplyLength => "the reply was cut off",
+            CutOff::ContextWindow => "the model's context window is full",
             CutOff::Blocked => "the reply was blocked or refused",
         };
         self.append_assistant_text(&format!(

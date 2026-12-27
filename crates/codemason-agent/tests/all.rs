@@ -160,6 +160,9 @@ mod test_concurrent_store_writes;
 #[path = "test_container_backend.rs"]
 mod test_container_backend;
 
+#[path = "test_context_window_cut_off.rs"]
+mod test_context_window_cut_off;
+
 #[path = "test_conversation_search.rs"]
 mod test_conversation_search;
 

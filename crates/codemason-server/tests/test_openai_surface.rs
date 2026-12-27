@@ -42,6 +42,8 @@ use tower::ServiceExt;
 enum Reply {
     /// A plain assistant text response.
     Text(String),
+    /// A text response that the provider ends with the reason.
+    Ends(String, LlmFinishReason),
     /// A single `Write` tool call requesting `path` = `content`.
     Write { path: String, content: String },
 }
@@ -86,6 +88,10 @@ impl LlmClient for ScriptedClient {
                 StreamEvent::TextDelta {
                     text: String::new(),
                 },
+            ],
+            Some(Reply::Ends(text, reason)) => vec![
+                StreamEvent::TextDelta { text },
+                StreamEvent::Finish { reason },
             ],
             Some(Reply::Write { path, content }) => {
                 let args = serde_json::json!({ "path": path, "content": content }).to_string();
@@ -364,6 +370,33 @@ async fn test_non_streaming_completion_shape() {
     assert!(body["usage"]["prompt_tokens"].as_u64().is_some());
     assert!(body["usage"]["completion_tokens"].as_u64().is_some());
     assert!(body["usage"]["total_tokens"].as_u64().is_some());
+}
+
+/// The client sees that the text is incomplete, streamed or not.
+#[tokio::test]
+async fn test_a_cut_off_completion_names_its_finish_reason() {
+    for (reason, expected) in [
+        (LlmFinishReason::ContextWindow, "length"),
+        (LlmFinishReason::Length, "length"),
+        (LlmFinishReason::ContentFilter, "content_filter"),
+        (LlmFinishReason::Stop, "stop"),
+    ] {
+        for stream in [false, true] {
+            let reply = Reply::Ends("partial".into(), reason.clone());
+            let (state, _bus) = state_with(vec![reply], "tok");
+            let request = serde_json::json!({
+                "model": "ollama/scripted",
+                "stream": stream,
+                "messages": [{ "role": "user", "content": "say hello" }]
+            });
+            let request = json_request("/v1/chat/completions", "tok", request);
+            let response = router(state).oneshot(request).await.expect("oneshot");
+            let text = response_text(response).await;
+            let named = format!("\"finish_reason\":\"{expected}\"");
+            assert!(text.contains(&named), "{reason}, {stream}: {text}");
+            assert!(text.contains("partial"), "{reason}, {stream}: {text}");
+        }
+    }
 }
 
 #[tokio::test]

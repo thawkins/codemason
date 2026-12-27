@@ -123,6 +123,40 @@ async fn message_end_cancelled_consumes_pending_reverse_create_folder() {
     );
 }
 
+/// Part of a prompt is no prompt for `/spec create`.
+#[tokio::test]
+async fn message_end_of_a_cut_off_reply_does_not_chain_into_spec_create() {
+    for reason in [
+        FinishReason::ContextWindow,
+        FinishReason::Length,
+        FinishReason::ContentFilter,
+    ] {
+        let mut app = new_app("s1");
+        app.session.pending_reverse_create = Some("newspec".to_string());
+        app.handle_event(Event::TextDelta {
+            session_id: "s1".to_string(),
+            text: "Build a widget".to_string(),
+        })
+        .await;
+
+        app.handle_event(Event::MessageEnd {
+            session_id: "s1".to_string(),
+            message_id: "m-cut".to_string(),
+            reason: reason.clone(),
+        })
+        .await;
+
+        assert_eq!(app.session.pending_reverse_create, None);
+        let text = joined_text(&app);
+        assert!(text.contains("Build a widget"), "{reason}: it is kept");
+        assert!(!text.contains("Generating specification"), "{reason}");
+        assert!(
+            text.contains("cut off") && text.contains("`/spec create newspec` was not run"),
+            "{reason}: {text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn message_end_reverse_create_with_folder_chains_into_spec_create() {
     let mut app = new_app("s1");
@@ -212,6 +246,28 @@ async fn message_end_autopilot_schedules_a_continuation() {
 
     assert!(app.session.autopilot_pending_continue.is_some());
     assert_eq!(app.status, " autopilot");
+}
+
+/// The next turn could end the same way, without end.
+#[tokio::test]
+async fn message_end_autopilot_stops_when_the_window_is_full() {
+    let mut app = new_app("s1");
+    app.session.autopilot_enabled = true;
+    app.session.last_task_completed_at = None;
+    app.session.autopilot_time_limit_secs = None;
+
+    app.handle_event(Event::MessageEnd {
+        session_id: "s1".to_string(),
+        message_id: "m-auto-full".to_string(),
+        reason: FinishReason::ContextWindow,
+    })
+    .await;
+
+    assert!(!app.session.autopilot_enabled);
+    assert_eq!(app.session.autopilot_pending_continue, None);
+    let text = joined_text(&app);
+    assert!(text.contains("Autopilot stopped"), "{text}");
+    assert!(text.contains("context window is full"), "{text}");
 }
 
 #[tokio::test]

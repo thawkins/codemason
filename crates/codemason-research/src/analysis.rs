@@ -173,8 +173,9 @@ pub enum AnalysisOutcome {
     /// [`AnalysisEngine::analyze_with_outcome`] generally return
     /// [`AnalysisOutcome::FallbackEmpty`] instead.
     FallbackError,
-    /// The model's structured answer parsed cleanly but stopped at the
-    /// output-token limit, so its later sections may be missing. Reported as
+    /// The model's structured answer parsed cleanly but was cut off (by its
+    /// token limit, a full context window or a content filter), so its later
+    /// sections may be missing. Reported as
     /// an LLM synthesis with a warning rather than silently (R-16).
     LlmTruncated,
 }
@@ -288,12 +289,12 @@ impl LlmUsage {
 pub struct Completion {
     /// The answer text.
     pub text: String,
-    /// `true` when the answer stopped at the output-token limit.
+    /// `true` when the answer was cut off before it was complete.
     pub truncated: bool,
 }
 
 /// Downgrade a clean parse to [`AnalysisOutcome::LlmTruncated`] when the
-/// answer behind it stopped at the output-token limit.
+/// answer behind it was cut off.
 fn mark_truncated(outcome: AnalysisOutcome, truncated: bool) -> AnalysisOutcome {
     match outcome {
         AnalysisOutcome::Llm if truncated => AnalysisOutcome::LlmTruncated,
@@ -824,7 +825,7 @@ impl LlmAnalysisEngine {
                 provider = %self.provider_id,
                 model = %self.model_id,
                 max_tokens,
-                "research: LLM answer stopped at the output-token limit"
+                "research: the LLM answer was cut off before it was complete"
             );
         }
         Ok(completion.text)
@@ -959,9 +960,9 @@ impl LlmAnalysisEngine {
                 }
                 // Keep draining after a finish: some providers report usage
                 // after it, and may send a second, plain finish that must not
-                // clear an earlier length stop.
+                // clear an earlier cut-off.
                 StreamEvent::Finish { reason } => {
-                    completion.truncated |= reason == codemason_llm::llm::LlmFinishReason::Length;
+                    completion.truncated |= reason.cut_off().is_some();
                 }
                 _ => {}
             }

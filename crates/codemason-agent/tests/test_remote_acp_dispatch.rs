@@ -40,7 +40,7 @@ use codemason_agent::scheduled::backend::{clear_session_backend, register_sessio
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_agent::task::{AgentManager, TaskStatus};
+use codemason_agent::task::{AgentManager, ReportStatus, TaskStatus};
 use codemason_agent::tool::create_default_registry;
 use codemason_config::{
     AcpAgentConfig, AcpConfig, Config as CodemasonConfig, ExecutionBackend,
@@ -635,6 +635,7 @@ async fn a_turn_that_was_cut_off_on_the_remote_server_was_cut_off_here() {
     for (cause, expected) in [
         ("step_limit", Some(CutOff::StepLimit)),
         ("reply_length", Some(CutOff::ReplyLength)),
+        ("context_window", Some(CutOff::ContextWindow)),
         ("blocked", Some(CutOff::Blocked)),
         ("a cause of a later version", None),
     ] {
@@ -676,6 +677,34 @@ async fn an_acp_agent_that_refuses_is_blocked_and_ends_as_before() {
     let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
     let entry = run.await.expect("it ends").entry;
     assert_eq!(entry.status, TaskStatus::Completed);
+}
+
+/// The reason of the end does not tell, so the status of the report does.
+#[tokio::test]
+async fn a_sub_agent_that_an_acp_agent_cuts_off_has_a_truncated_report() {
+    for (stop_reason, expected) in [
+        ("max_tokens", ReportStatus::Truncated),
+        ("max_turn_requests", ReportStatus::Truncated),
+        ("refusal", ReportStatus::Truncated),
+        ("end_turn", ReportStatus::Complete),
+    ] {
+        let ends = format!(
+            "        send({{\"id\": req[\"id\"], \"result\": {{\"stopReason\": \"{stop_reason}\"}}}})\n    else:"
+        );
+        let script = write_script(
+            &format!("rad_{stop_reason}_agent.py"),
+            &ACP_HANGING_AGENT.replace("    else:", &ends),
+        );
+        let processor = Arc::new(make_processor(acp_config("general", &script)));
+        let dir = crate::test_temp_dir().expect("tempdir");
+        let parent = new_session(&processor, dir.path());
+        let bus = Arc::clone(&processor.event_bus);
+        let manager = AgentManager::new(bus, Arc::clone(&processor), 4, 300);
+        let run = manager.spawn_sync(&parent, "general", "go", None, dir.path(), None);
+        let result = run.await.expect("it ends");
+        assert_eq!(result.entry.report_status, expected, "{stop_reason}");
+        assert_eq!(result.response, "partial", "{stop_reason}: the text stays");
+    }
 }
 
 /// An ACP agent that answers the handshake, starts to reply and then hangs.

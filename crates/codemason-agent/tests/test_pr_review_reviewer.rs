@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codemason_agent::event::{Event, EventBus};
-use codemason_agent::llm::{ChatContent, ChatRequest, ContentPart, LlmClient};
+use codemason_agent::llm::{ChatContent, ChatRequest, ContentPart, LlmClient, LlmFinishReason};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::pr_review::{PrReviewer, REVIEW_TIME_LIMIT_SECS, ReviewFailure, ReviewTarget};
 use codemason_agent::project::requests::RequestSource;
@@ -1005,6 +1005,29 @@ async fn test_reviewer_restates_unparseable_answer_once() {
         "the restatement holds the first answer: {restate_text}"
     );
     assert!(restate_text.contains("Answer with one JSON object"));
+}
+
+/// An answer that was cut off can still parse, and then lacks findings.
+#[tokio::test]
+async fn test_reviewer_fails_without_posting_when_the_answer_is_cut_off() {
+    let repo = review_repo("pr_review_reviewer_cut_off", &[("src/lib.rs", LIB_SOURCE)]);
+    let server = MockServer::start().await;
+    mount_open_pull(&repo, &server, 7).await;
+    let cut = ScriptedReply::Ends(ANSWER_LINE_2, LlmFinishReason::ContextWindow);
+    let harness = harness(&repo, vec![cut], "{}", &[]);
+    let target = target(
+        &repo,
+        &harness,
+        &server,
+        7,
+        Some("ollama/qwen3:latest"),
+        PrReviewClaimMode::OnDemand,
+    );
+
+    let reason = failure_reason(harness.reviewer.prepare(&target).await);
+
+    assert!(reason.contains("cut off"), "{reason}");
+    assert!(posts(&server).await.is_empty(), "nothing may be posted");
 }
 
 /// FR-022, FR-034: when the restated answer does not parse either, the review

@@ -21,6 +21,11 @@ pub enum FinishReason {
     ToolUse,
     /// Response was truncated because the token limit was reached.
     Length,
+    /// Response was cut off because the context window of the model is full.
+    ///
+    /// Apart from [`Self::Length`] because a longer reply is no way out here:
+    /// a request that goes on from it needs a shorter history first.
+    ContextWindow,
     /// Response was blocked by the provider's content filter.
     ContentFilter,
     /// The user cancelled the agent loop (e.g. pressed ESC).
@@ -39,7 +44,7 @@ pub enum FinishReason {
 
 impl FinishReason {
     /// The stable lowercase label persisted and rendered (`stop`, `tool_use`,
-    /// `length`, `content_filter`, `cancelled`, `truncation`).
+    /// `length`, `context_window`, `content_filter`, `cancelled`, `truncation`).
     ///
     /// The single source of truth for the label mapping, so the session's
     /// `finish_reason_label` and the remote relay's inverse mapping cannot drift.
@@ -49,6 +54,7 @@ impl FinishReason {
             Self::Stop => "stop",
             Self::ToolUse => "tool_use",
             Self::Length => "length",
+            Self::ContextWindow => "context_window",
             Self::ContentFilter => "content_filter",
             Self::Cancelled => "cancelled",
             Self::Truncation => "truncation",
@@ -62,10 +68,27 @@ impl FinishReason {
         match label {
             "tool_use" => Self::ToolUse,
             "length" => Self::Length,
+            "context_window" => Self::ContextWindow,
             "content_filter" => Self::ContentFilter,
             "cancelled" => Self::Cancelled,
             "truncation" => Self::Truncation,
             _ => Self::Stop,
+        }
+    }
+
+    /// What cut the reply off, or `None` when the reason does not say that the
+    /// reply is incomplete.
+    ///
+    /// The one definition of a cut-off reply, so that every place that judges
+    /// an outcome agrees on it. A cancelled turn is not cut off: the user ended
+    /// it.
+    #[must_use]
+    pub const fn cut_off(&self) -> Option<CutOff> {
+        match self {
+            Self::Length | Self::Truncation => Some(CutOff::ReplyLength),
+            Self::ContextWindow => Some(CutOff::ContextWindow),
+            Self::ContentFilter => Some(CutOff::Blocked),
+            Self::Stop | Self::ToolUse | Self::Cancelled => None,
         }
     }
 }
@@ -78,6 +101,8 @@ pub enum CutOff {
     StepLimit,
     /// The reply grew longer than it may be, or its stream just stopped.
     ReplyLength,
+    /// The context window of the model was full.
+    ContextWindow,
     /// The content filter of the provider stopped the reply, or the agent
     /// refused to go on.
     Blocked,
@@ -85,12 +110,13 @@ pub enum CutOff {
 
 impl CutOff {
     /// The stable label in the HTTP event stream (`step_limit`, `reply_length`,
-    /// `blocked`).
+    /// `context_window`, `blocked`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::StepLimit => "step_limit",
             Self::ReplyLength => "reply_length",
+            Self::ContextWindow => "context_window",
             Self::Blocked => "blocked",
         }
     }
@@ -101,6 +127,7 @@ impl CutOff {
         match label {
             "step_limit" => Some(Self::StepLimit),
             "reply_length" => Some(Self::ReplyLength),
+            "context_window" => Some(Self::ContextWindow),
             "blocked" => Some(Self::Blocked),
             _ => None,
         }
@@ -438,8 +465,9 @@ pub enum Event {
     /// [`FinishReason::ToolUse`], and so does one that ends with
     /// `agent_complete`. A turn that an ACP agent ended has the reason
     /// [`FinishReason::Stop`], whatever the agent said. The reasons
-    /// [`FinishReason::Length`], [`FinishReason::Truncation`] and
-    /// [`FinishReason::ContentFilter`] speak for themselves and need no such
+    /// [`FinishReason::Length`], [`FinishReason::ContextWindow`],
+    /// [`FinishReason::Truncation`] and [`FinishReason::ContentFilter`] speak
+    /// for themselves and need no such
     /// event.
     TurnCutOff {
         /// Session whose turn was cut off.
@@ -899,7 +927,8 @@ pub enum Event {
         duration_ms: u64,
         /// Why the sub-agent's final message ended, as observed by the
         /// session loop: `"stop"` (natural end), `"length"` (provider token
-        /// limit), `"truncation"` (silent end-of-stream), `"cancelled"`, or
+        /// limit), `"context_window"` (no room left), `"truncation"`
+        /// (silent end-of-stream), `"cancelled"`, or
         /// `"error"`. Consumers can flag results that are likely incomplete.
         finish_reason: String,
         /// The task registry's terminal status for the run (`completed`,
@@ -1960,6 +1989,7 @@ impl fmt::Display for FinishReason {
             Self::Stop => write!(f, "stop"),
             Self::ToolUse => write!(f, "tool_use"),
             Self::Length => write!(f, "length"),
+            Self::ContextWindow => write!(f, "context_window"),
             Self::ContentFilter => write!(f, "content_filter"),
             Self::Cancelled => write!(f, "cancelled"),
             Self::Truncation => write!(f, "truncation"),

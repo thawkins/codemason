@@ -570,6 +570,10 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
 
     match result {
         Ok(message) => {
+            let finish_reason = processor
+                .last_message_end_reason(&prepared.session_id)
+                .as_ref()
+                .map_or("stop", completed_finish_reason);
             let completion = ChatCompletion {
                 id: format!("chatcmpl-{}", uuid::Uuid::new_v4()),
                 object: "chat.completion",
@@ -581,7 +585,7 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
                         role: "assistant",
                         content: message.text_content(),
                     },
-                    finish_reason: "stop",
+                    finish_reason,
                 }],
                 usage: Usage {
                     prompt_tokens,
@@ -607,12 +611,24 @@ async fn run_completion(state: AppState, prepared: PreparedTurn) -> axum::respon
     }
 }
 
+/// The `finish_reason` of a completion whose turn has ended with `reason`.
+///
+/// The turn ran its own tools, so none of them is left for the client to call,
+/// also when a tool call was the last step.
+fn completed_finish_reason(reason: &FinishReason) -> &'static str {
+    if reason.cut_off().is_some() {
+        map_finish_reason(reason)
+    } else {
+        "stop"
+    }
+}
+
 /// Map a codemason loop [`FinishReason`] to its OpenAI `finish_reason` string.
 fn map_finish_reason(reason: &FinishReason) -> &'static str {
     match reason {
         FinishReason::Stop | FinishReason::Cancelled => "stop",
         FinishReason::ToolUse => "tool_calls",
-        FinishReason::Length | FinishReason::Truncation => "length",
+        FinishReason::Length | FinishReason::ContextWindow | FinishReason::Truncation => "length",
         FinishReason::ContentFilter => "content_filter",
     }
 }

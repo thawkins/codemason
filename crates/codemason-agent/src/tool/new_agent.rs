@@ -395,8 +395,13 @@ impl Tool for NewAgentTool {
                 .await
                 .map_err(lift_registry_refusal)?;
 
+            let mut content = result.response;
+            if result.entry.report_status == crate::task::ReportStatus::Truncated {
+                content.push_str("\n\n");
+                content.push_str(crate::task::TRUNCATED_REPORT_NOTE);
+            }
             Ok(ToolOutput {
-                content: result.response,
+                content,
                 metadata: Some(json!({
                     "task_id": result.entry.id,
                     "agent": result.entry.agent_name,
@@ -405,6 +410,7 @@ impl Tool for NewAgentTool {
                     // was cancelled mid-turn returns `Ok` too, so this must
                     // not be hard-coded to `completed`.
                     "status": result.entry.status.as_str(),
+                    "report_status": result.entry.report_status.as_str(),
                     "child_session_id": result.entry.child_session_id,
                     "time_bound_secs": result.entry.time_bound_secs
                 })),

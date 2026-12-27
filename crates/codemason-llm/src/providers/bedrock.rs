@@ -675,6 +675,9 @@ impl LlmClient for BedrockAnthropicClient {
                                     let reason = match stop_reason {
                                         "tool_use" => FinishReason::ToolUse,
                                         "max_tokens" => FinishReason::Length,
+                                        "model_context_window_exceeded" => {
+                                            FinishReason::ContextWindow
+                                        }
                                         "refusal" => FinishReason::ContentFilter,
                                         _ => FinishReason::Stop,
                                     };
@@ -1001,6 +1004,9 @@ impl LlmClient for BedrockConverseClient {
                                     let reason = match stop_reason {
                                         "tool_use" => FinishReason::ToolUse,
                                         "max_tokens" => FinishReason::Length,
+                                        "model_context_window_exceeded" => {
+                                            FinishReason::ContextWindow
+                                        }
                                         // Converse reports a refusal of Claude as
                                         // `content_filtered`.
                                         "content_filtered" | "guardrail_intervened" => {

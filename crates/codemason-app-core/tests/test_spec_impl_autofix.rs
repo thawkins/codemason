@@ -1046,6 +1046,26 @@ async fn the_second_turn_of_spec_add_ends_once_for_the_queue() {
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+/// A first turn that was cut off has not added all of it, so the plan is not
+/// written anew from that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_off_spec_add_has_no_second_turn() {
+    for (fault, turns) in [(Fault::Length, 1), (Fault::Window, 1), (Fault::None, 2)] {
+        let mut run = Box::pin(idle(fault)).await;
+        let add = "/spec add sample another feature";
+        run.app.execute_slash_command(add).await;
+        run.settle().await;
+        let stored = run.app.storage.get_messages("s").expect("messages");
+        let prompts = stored.iter().filter(|m| m.role == Role::User).count();
+        assert_eq!(prompts, turns, "{fault:?}");
+        let shown = run.view().messages.iter().map(|m| m.text_content());
+        let said = shown
+            .collect::<String>()
+            .contains("was cut off, so the plan");
+        assert_eq!(said, turns == 1, "{fault:?}");
+    }
+}
+
 /// Stop reaches the second turn of `/spec add`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_reaches_the_second_turn_of_spec_add() {

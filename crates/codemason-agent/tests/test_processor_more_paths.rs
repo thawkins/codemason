@@ -366,7 +366,7 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
                 FinishReason::ContentFilter => seen.message_end_content_filter = true,
                 FinishReason::ToolUse => seen.message_end_tool_use = true,
                 FinishReason::Cancelled => seen.message_end_cancelled = true,
-                FinishReason::Truncation => {}
+                FinishReason::ContextWindow | FinishReason::Truncation => {}
             },
             Event::ToolCallStart { .. } => seen.tool_call_start = true,
             Event::ToolCallEnd { .. } => seen.tool_call_end = true,

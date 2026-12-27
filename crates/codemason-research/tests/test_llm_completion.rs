@@ -93,6 +93,26 @@ async fn test_llm_completion_reports_a_truncated_synthesis() {
     assert_eq!(outcome, AnalysisOutcome::LlmTruncated);
 }
 
+/// Every end that leaves the answer incomplete counts, not only the limit of
+/// its own length.
+#[tokio::test]
+async fn test_llm_completion_knows_every_cut_off_answer() {
+    for (reason, truncated) in [
+        (LlmFinishReason::Length, true),
+        (LlmFinishReason::ContextWindow, true),
+        (LlmFinishReason::Truncation, true),
+        (LlmFinishReason::ContentFilter, true),
+        (LlmFinishReason::Stop, false),
+    ] {
+        let mock = MockLlm::new();
+        mock.push(Reply::Text("partial".to_string(), reason.clone()));
+        let completion = engine(&mock).complete_raw_detailed("q", None, 100).await;
+        let completion = completion.unwrap();
+        assert_eq!(completion.text, "partial");
+        assert_eq!(completion.truncated, truncated, "{reason}");
+    }
+}
+
 /// Anthropic reports usage after its length stop and then sends a plain
 /// finish; neither may be lost.
 #[tokio::test]

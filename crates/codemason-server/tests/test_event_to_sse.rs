@@ -361,6 +361,7 @@ fn test_turn_cut_off() {
     for (cause, label) in [
         (CutOff::StepLimit, "step_limit"),
         (CutOff::ReplyLength, "reply_length"),
+        (CutOff::ContextWindow, "context_window"),
         (CutOff::Blocked, "blocked"),
     ] {
         let (name, v) = parse_data(&Event::TurnCutOff {

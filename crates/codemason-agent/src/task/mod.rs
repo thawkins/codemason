@@ -374,7 +374,7 @@ impl ReportStatus {
     /// Classify a `SubagentComplete::finish_reason` label into the report
     /// status shown on the Agents panel.
     ///
-    /// A label of `"length"`, `"truncation"`, or `"content_filter"` means the
+    /// A label of `"length"`, `"context_window"`, `"truncation"`, or `"content_filter"` means the
     /// provider cut the reply short, so the report is incomplete
     /// ([`ReportStatus::Truncated`]); `"continued"` means the continuation
     /// retry recovered the tail ([`ReportStatus::Continued`]). Anything else
@@ -384,7 +384,9 @@ impl ReportStatus {
     pub fn from_finish_reason_label(label: &str) -> Self {
         match label {
             "continued" => Self::Continued,
-            "length" | "truncation" | "content_filter" | "truncated" => Self::Truncated,
+            "length" | "context_window" | "truncation" | "content_filter" | "truncated" => {
+                Self::Truncated
+            }
             _ => Self::Complete,
         }
     }
@@ -395,6 +397,12 @@ impl std::fmt::Display for ReportStatus {
         f.write_str(self.as_str())
     }
 }
+
+/// Tells an agent that the report it gets is one of a sub-agent whose reply was
+/// cut off ([`ReportStatus::Truncated`]).
+pub(crate) const TRUNCATED_REPORT_NOTE: &str = "[!]  Report is TRUNCATED: the reply of the \
+    sub-agent was cut off before it finished. Treat this report as incomplete - re-run the task \
+    with a narrower scope if you need the full text.";
 
 /// Starts the parent id under which the job engine registers the agent of a
 /// run (see [`crate::scheduled`]). The id of a session never starts with it.
@@ -1075,6 +1083,9 @@ impl AgentManager {
                 // terminal reason is what tells a cancel from a real finish.
                 let reason = self.processor.last_message_end_reason(&child_sid);
                 let cancelled = matches!(reason, Some(FinishReason::Cancelled));
+                let finish_reason = reason
+                    .as_ref()
+                    .map_or("stop", crate::session::finish_reason_label);
                 // The snapshot returned to the caller is taken under the same
                 // guard that marks the entry reported: once the guard drops, a
                 // concurrent drain may reap it, so a later lookup could fail.
@@ -1089,6 +1100,7 @@ impl AgentManager {
                     };
                     entry.result = Some(Arc::from(response.as_str()));
                     entry.completed_at = Some(Utc::now());
+                    entry.report_status = ReportStatus::from_finish_reason_label(finish_reason);
                     // The caller receives the result inline, so the entry is
                     // already "reported"; the next drain reaps it.
                     entry.reported = true;
@@ -1112,10 +1124,7 @@ impl AgentManager {
                         summary,
                         success: true,
                         duration_ms,
-                        finish_reason: reason
-                            .as_ref()
-                            .map_or("stop", crate::session::finish_reason_label)
-                            .to_string(),
+                        finish_reason: finish_reason.to_string(),
                         status: snapshot.status.as_str().to_string(),
                         output_file: None,
                     });

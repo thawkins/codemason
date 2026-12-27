@@ -52,6 +52,9 @@ mod test_new_cli_command;
 #[path = "test_plugins_cli_command.rs"]
 mod test_plugins_cli_command;
 
+#[path = "test_run_cut_off.rs"]
+mod test_run_cut_off;
+
 #[path = "test_serve_job_engine.rs"]
 mod test_serve_job_engine;
 

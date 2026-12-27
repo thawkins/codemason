@@ -879,6 +879,7 @@ async fn test_bedrock_anthropic_refusal_is_a_filtered_reply() {
         ("end_turn", FinishReason::Stop),
         ("stop_sequence", FinishReason::Stop),
         ("max_tokens", FinishReason::Length),
+        ("model_context_window_exceeded", FinishReason::ContextWindow),
         ("tool_use", FinishReason::ToolUse),
     ] {
         let sse = format!(
@@ -919,6 +920,7 @@ async fn test_converse_filtered_reply_is_recorded_as_filtered() {
         ("end_turn", FinishReason::Stop),
         ("stop_sequence", FinishReason::Stop),
         ("max_tokens", FinishReason::Length),
+        ("model_context_window_exceeded", FinishReason::ContextWindow),
         ("tool_use", FinishReason::ToolUse),
     ] {
         let sse = format!(

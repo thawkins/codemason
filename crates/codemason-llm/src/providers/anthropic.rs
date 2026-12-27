@@ -597,6 +597,9 @@ pub(crate) fn messages_event_stream(
                                 let reason = match stop_reason {
                                     "tool_use" => FinishReason::ToolUse,
                                     "max_tokens" => FinishReason::Length,
+                                    "model_context_window_exceeded" => {
+                                        FinishReason::ContextWindow
+                                    }
                                     // A safety classifier stopped the reply, before
                                     // any text or in the middle of it.
                                     "refusal" => FinishReason::ContentFilter,

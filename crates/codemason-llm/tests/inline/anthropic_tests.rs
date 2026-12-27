@@ -396,6 +396,7 @@ async fn test_anthropic_refusal_is_a_filtered_reply() {
         ("end_turn", FinishReason::Stop),
         ("stop_sequence", FinishReason::Stop),
         ("max_tokens", FinishReason::Length),
+        ("model_context_window_exceeded", FinishReason::ContextWindow),
         ("tool_use", FinishReason::ToolUse),
     ] {
         let sse = format!(

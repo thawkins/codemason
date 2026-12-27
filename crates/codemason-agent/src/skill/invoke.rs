@@ -296,6 +296,20 @@ pub async fn invoke_forked_skill(
         response_len = response_text.len(),
         "Forked skill execution complete"
     );
+    // The fork's own transcript is all that shows how it ended, so its parent
+    // is told that the reply is incomplete.
+    let reason = processor.last_message_end_reason(&forked_sid);
+    if reason.is_some_and(|reason| reason.cut_off().is_some()) {
+        processor
+            .event_bus
+            .publish(crate::event::Event::AgentNotice {
+                session_id: parent_session_id.to_string(),
+                message: format!(
+                    "The reply of the skill /{} was cut off and may be incomplete.",
+                    invocation.skill_name
+                ),
+            });
+    }
 
     Ok(ForkedSkillResult {
         skill_name: invocation.skill_name.clone(),

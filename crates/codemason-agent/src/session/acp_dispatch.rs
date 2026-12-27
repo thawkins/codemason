@@ -241,13 +241,11 @@ impl SessionProcessor {
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
             None => {
-                if let Some(cause) = cut_off {
-                    self.publish_turn_cut_off(session_id, &assistant_msg_id, cause);
-                }
                 self.publish_dispatch_turn_end(
                     session_id,
                     assistant_msg_id,
                     FinishReason::Stop,
+                    cut_off,
                     run_id,
                     codemason_types::activity::TerminationReason::Completed,
                 )
@@ -265,6 +263,7 @@ impl SessionProcessor {
                     session_id,
                     assistant_msg_id,
                     FinishReason::Cancelled,
+                    None,
                     run_id,
                     codemason_types::activity::TerminationReason::Interrupted,
                 )
@@ -282,6 +281,7 @@ impl SessionProcessor {
                     session_id,
                     assistant_msg_id,
                     FinishReason::Stop,
+                    None,
                     run_id,
                     codemason_types::activity::TerminationReason::Interrupted,
                 )
