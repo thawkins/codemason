@@ -774,7 +774,91 @@ async fn only_a_question_that_was_just_asked_for_gets_the_keyboard() {
     f.settle().await;
     let (raised, request) = f.app.take_workflow_window_request().expect("failed");
     assert_eq!(raised, id);
+    assert!(request.gets_keyboard, "the person has just chosen to save");
+}
+
+/// The person looks at one after the other.
+#[tokio::test]
+async fn only_the_first_of_several_failed_saves_gets_the_keyboard() {
+    for is_main_first in [false, true] {
+        let mut f = Fixture::new();
+        let first = f.changed_window_with("first").await;
+        let second = f.changed_window_with("second").await;
+        f.open("tab").await;
+        describe(&mut f.app, "mine");
+        f.settle_and_take_requests().await;
+        f.block_saving("first");
+        f.write("second", "theirs");
+        if is_main_first {
+            f.block_saving("tab");
+        }
+        f.app.request_quit();
+        f.answer(QuitWorkflowsAnswer::SaveAll);
+        f.settle().await;
+        assert!(is_quit_over(&f.app));
+        let main = f.app.take_workflow_tab_request();
+        let main = main.map(|request| request.gets_keyboard);
+        assert_eq!(main, is_main_first.then_some(true));
+        let mut windows = Vec::new();
+        while let Some((id, request)) = f.app.take_workflow_window_request() {
+            windows.push((id, request.gets_keyboard));
+        }
+        assert_eq!(windows, [(first, !is_main_first), (second, false)]);
+    }
+}
+
+/// What fails while the quit waits comes up by itself: the person can be typing.
+#[tokio::test]
+async fn a_failure_while_the_quit_waits_does_not_get_the_keyboard() {
+    let mut f = Fixture::new();
+    let id = f.changed_window_with("flow").await;
+    f.settle_and_take_requests().await;
+    f.block_saving("flow");
+    within(&mut f.app, id, App::save_workflow);
+    f.app.request_quit();
+    assert!(f.app.is_quit_waiting());
+    f.settle().await;
+    assert!(is_quit_over(&f.app));
+    let (raised, request) = f.app.take_workflow_window_request().expect("failed");
+    assert_eq!(raised, id);
     assert!(!request.gets_keyboard);
+}
+
+/// The save says nothing about the run, which the person believes to be started.
+#[tokio::test]
+async fn a_save_does_not_make_up_for_a_run_that_did_not_start() {
+    let mut f = Fixture::new();
+    let agents = f.temp.path().join(".codemason/agents");
+    std::fs::create_dir_all(&agents).expect("folder");
+    let agent = agents.join("helper.md");
+    let text = "---\nname: helper\ndescription: Helps\n---\nHelp.\n";
+    std::fs::write(&agent, text).expect("agent");
+    let mut flow = named("flow");
+    flow["roles"]["builder"]["agent"] = "helper".into();
+    f.save(&flow);
+    f.app.edit_workflow("flow".to_string());
+    f.finish(None).await;
+    let id = f.app.open_workflow_window();
+    f.ask_to_start(id).await;
+    f.settle_and_take_requests().await;
+    // The start is refused, and nothing is wrong with the file.
+    std::fs::remove_file(&agent).expect("remove");
+    within(&mut f.app, id, |app| {
+        app.answer_workflow_question(Answer::Start);
+        describe(app, "mine");
+        app.save_workflow();
+    });
+    f.app.request_quit();
+    assert!(f.app.is_quit_waiting());
+    f.settle().await;
+    assert!(f.on_disk("flow").contains("mine"), "it is saved");
+    assert_eq!(f.app.storage.workflow_runs(9).expect("runs").len(), 0);
+    assert!(is_quit_over(&f.app), "the person has to see it");
+    assert_eq!(f.raised(), [id]);
+    within(&mut f.app, id, |app| {
+        assert!(error(app).contains("helper"), "{}", error(app));
+        assert!(is_start_question(app));
+    });
 }
 
 /// Saving uses a name that is being typed, also when it is then refused.

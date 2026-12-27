@@ -14,7 +14,8 @@
 //! Dependencies: the state of the two sides, and `workflow_windows.rs`.
 
 use super::App;
-use crate::workflow_pane::WorkflowSide;
+use super::workflow_editor::WorkflowEditor;
+use crate::workflow_pane::{WorkflowPane, WorkflowSide};
 
 /// That the transcript is to come to the front, because a person has opened or
 /// selected a session.
@@ -40,6 +41,17 @@ pub(super) const fn shown_sides(side: WorkflowSide, is_front: bool) -> (bool, bo
     match side {
         WorkflowSide::Edit => (is_front, false),
         WorkflowSide::Run => (false, is_front),
+    }
+}
+
+/// The side that the workflow with this `editor` and `pane` is asked to show, if any.
+pub(super) fn requested_side(editor: &WorkflowEditor, pane: &WorkflowPane) -> Option<WorkflowSide> {
+    // Opening a run clears a request of the editor, so with both of them the
+    // editor's is the later one.
+    if editor.raise {
+        Some(WorkflowSide::Edit)
+    } else {
+        pane.raise.then_some(WorkflowSide::Run)
     }
 }
 
@@ -103,13 +115,7 @@ impl App {
 
     /// The side that the current workflow is asked to show, if any.
     pub(super) fn requested_workflow_side(&self) -> Option<WorkflowSide> {
-        // Opening a run clears a request of the editor, so with both of them the
-        // editor's is the later one.
-        if self.workflow_editor.raise {
-            Some(WorkflowSide::Edit)
-        } else {
-            self.workflow_pane.raise.then_some(WorkflowSide::Run)
-        }
+        requested_side(&self.workflow_editor, &self.workflow_pane)
     }
 
     /// Say whether the Workflow tab can be seen. Call it in every frame, after

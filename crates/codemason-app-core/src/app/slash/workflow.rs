@@ -538,6 +538,10 @@ impl App {
         if let Some(step) = step {
             let approval = (run_session.to_string(), step.to_string());
             if status == DisplayStatus::Waiting.as_str() {
+                // Once for the run, however many of its steps wait.
+                if !self.workflow_run_waits(run_session) {
+                    self.call_for_waiting_run(run_session);
+                }
                 self.workflow_approvals.insert(approval);
             } else {
                 self.workflow_approvals.remove(&approval);

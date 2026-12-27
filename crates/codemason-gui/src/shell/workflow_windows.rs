@@ -223,13 +223,16 @@ impl Shell {
     }
 
     /// Once no dialog stops the windows, let those call for a person that could not do
-    /// it before and still ask something. Call it when no workflow is entered.
+    /// it before and still ask something, or show a run that waits for an approval. Call
+    /// it when no workflow is entered.
     pub(super) fn call_for_waiting_questions(&mut self, ctx: &egui::Context) {
         if self.uncalled_workflows.is_empty() || dialogs::blocks_panel_windows(ctx, &self.app) {
             return;
         }
         for id in std::mem::take(&mut self.uncalled_workflows) {
-            let asks = |shell: &mut Self| shell.app.workflow_question().is_some();
+            let asks = |shell: &mut Self| {
+                shell.app.workflow_question().is_some() || shell.app.shown_workflow_run_waits()
+            };
             if self.in_workflow(ctx, id, asks) == Some(true) {
                 let key = WindowKey::Workflow(id);
                 self.windows.call_for_unless_it_stays_focused(ctx, &key);

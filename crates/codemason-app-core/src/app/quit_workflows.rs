@@ -9,8 +9,11 @@
 //! While one of the two is open no workflow asks anything. Its own question is set
 //! aside, and is asked again when the app goes on after all ([`App::stop_quit`]).
 //!
-//! A save or start that fails while the quit waits for it ends the quit, once all
-//! others are done. Each workflow that failed comes to the front with its reason.
+//! A save or start that fails ends the quit, once all others are done. Each workflow
+//! that failed shows its reason or its question. After `Save all` the first of them
+//! comes to the front with the keyboard, as the person has just asked for that, and the
+//! others call for attention. After a quit that waited all of them only call for
+//! attention: the person can be typing.
 //!
 //! What a quit asks after it has waited comes up by itself. It is asked where the person
 //! has quit ([`App::take_dialog_opener`]).
@@ -84,9 +87,10 @@ impl App {
     /// workflows are being saved.
     ///
     /// When a save fails, or a file has changed on disk, the app goes on. What was
-    /// saved stays so, and each workflow that was not comes to the front with
+    /// saved stays so, and each workflow that was not shows
     /// [`WorkflowEditor::error`](super::workflow_editor::WorkflowEditor::error) or its
-    /// question.
+    /// question. The first of them, with the main tab before the windows, comes to the
+    /// front with the keyboard. The others call for attention.
     ///
     /// # Arguments
     ///
@@ -112,13 +116,15 @@ impl App {
             QuitWorkflowsAnswer::SaveAll => {
                 question.is_saving = true;
                 self.with_every_workflow(|app| {
-                    app.workflow_editor.has_failed = false;
+                    app.workflow_editor.take_failure();
                     if !named.contains(&app.workflow_id()) {
                         return;
                     }
                     app.save_workflow();
-                    // Such as for an unfinished field.
-                    app.workflow_editor.has_failed |= !app.workflow_editor.is_committed();
+                    if !app.workflow_editor.is_committed() {
+                        // Such as for an unfinished field.
+                        app.workflow_editor.note_failed_save();
+                    }
                 });
                 self.go_on_with_quit();
             }
@@ -174,7 +180,9 @@ impl App {
     /// window of the current session.
     pub(super) fn wait_to_quit(&mut self) {
         if !self.is_quit_waiting() {
-            self.with_every_workflow(|app| app.workflow_editor.has_failed = false);
+            self.with_every_workflow(|app| {
+                app.workflow_editor.take_failure();
+            });
         }
         self.quitting = Quitting::Waiting(self.quit_opener());
     }
@@ -210,10 +218,14 @@ impl App {
         if !is_waiting || self.has_committed_workflow_work() {
             return;
         }
+        let was_just_asked = opener.is_none();
         let mut has_failed = false;
         self.with_every_workflow(|app| {
-            if std::mem::take(&mut app.workflow_editor.has_failed) {
+            if app.workflow_editor.take_failure() {
                 app.workflow_editor.show();
+                if was_just_asked && !has_failed {
+                    app.workflow_editor.asked_for = true;
+                }
                 has_failed = true;
             }
         });

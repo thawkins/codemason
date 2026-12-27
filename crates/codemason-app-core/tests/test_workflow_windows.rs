@@ -61,12 +61,17 @@ impl Fixture {
     /// Tells the app that the whole run `run` has this `status`, in the name of a
     /// session that is not open.
     async fn report(&mut self, run: &WorkflowRunRow, status: &str) {
+        self.report_step(run, None, status).await;
+    }
+
+    /// [`Self::report`] about this `step`, or without one about the whole run.
+    async fn report_step(&mut self, run: &WorkflowRunRow, step: Option<&str>, status: &str) {
         let event = Event::WorkflowRunUpdated {
             session_id: "not-open".to_string(),
             run_id: run.id.clone(),
             run_session_id: run.run_session_id.clone(),
             workflow: run.name.clone(),
-            step_id: None,
+            step_id: step.map(str::to_string),
             step_session_id: None,
             status: status.to_string(),
             message: None,
@@ -595,6 +600,72 @@ async fn the_title_names_the_workflow_and_its_state() {
     });
     f.finish(Some(id)).await;
     assert_eq!(title(&f), "codemason - flow", "the side that is shown");
+}
+
+/// A window can be covered or minimized, and the tab says nothing about its run.
+#[tokio::test]
+async fn a_run_that_waits_in_a_window_is_told_in_its_title() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    f.run_in(id).await;
+    let run = f.stored_run();
+    f.wait_for_approval(&run).await;
+    // The app has heard nothing of the approval yet.
+    assert_eq!(f.app.workflow_window_title(id), "codemason - flow");
+    while f.app.take_workflow_window_request().is_some() {}
+
+    f.report_step(&run, Some("accept"), "waiting").await;
+    let waits = "codemason - flow (answer needed)";
+    assert_eq!(f.app.workflow_window_title(id), waits);
+    let by_itself = WorkflowTabRequest {
+        gets_keyboard: false,
+    };
+    let request = f.app.take_workflow_window_request();
+    assert_eq!(request, Some((id, by_itself)));
+    assert_eq!(f.app.take_workflow_tab_request(), None);
+    // Told again, or of another step: the window has called already.
+    for step in ["accept", "ship"] {
+        f.report_step(&run, Some(step), "waiting").await;
+        assert_eq!(f.app.take_workflow_window_request(), None, "{step}");
+    }
+    f.report_step(&run, Some("ship"), "completed").await;
+
+    // Something is asked there as well: it is said once.
+    within(&mut f.app, id, |app| {
+        describe(app, "changed");
+        app.close_workflow_editor();
+        app.workflow_side = WorkflowSide::Run;
+    });
+    assert_eq!(f.app.workflow_window_title(id), waits);
+    within(&mut f.app, id, |app| {
+        app.answer_workflow_question(Answer::Cancel);
+        app.workflow_side = WorkflowSide::Edit;
+    });
+    assert_eq!(f.app.workflow_window_title(id), "codemason - flow*");
+    while f.app.take_workflow_window_request().is_some() {}
+    within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Run);
+
+    f.report_step(&run, Some("accept"), "completed").await;
+    assert_eq!(f.app.workflow_window_title(id), "codemason - flow");
+}
+
+/// It does not show that run, so the tab says that it waits.
+#[tokio::test]
+async fn a_window_on_its_edit_side_does_not_call_for_its_run() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    f.run_in(id).await;
+    let run = f.stored_run();
+    f.wait_for_approval(&run).await;
+    while f.app.take_workflow_window_request().is_some() {}
+    within(&mut f.app, id, |app| app.workflow_side = WorkflowSide::Edit);
+    f.finish(Some(id)).await;
+    f.report_step(&run, Some("accept"), "waiting").await;
+    assert_eq!(f.app.workflow_window_title(id), "codemason - flow");
+    assert_eq!(f.app.take_workflow_window_request(), None);
+    assert_eq!(f.app.workflow_tab_notice(), Some("approval waiting"));
 }
 
 #[tokio::test]

@@ -647,6 +647,97 @@ fn a_cancel_question_waits_for_a_dialog_elsewhere() {
     assert_eq!(run_status(&rig, &a), before);
 }
 
+/// Tells the app that the step `accept` of the run in `window` has this status now.
+fn report_approval(rig: &Rig, window: &WindowKey, status: &str) {
+    let run = rig.in_workflow(window, |app| {
+        let run = app.workflow_pane.run.as_ref().expect("a run");
+        run.report.run.clone()
+    });
+    let event = codemason_agent::event::Event::WorkflowRunUpdated {
+        session_id: "not-open".to_string(),
+        run_id: run.id,
+        run_session_id: run.run_session_id,
+        workflow: run.name,
+        step_id: Some("accept".to_string()),
+        step_session_id: None,
+        status: status.to_string(),
+        message: None,
+    };
+    rig.agent.send(event).expect("the window listens");
+    rig.harness.ctx.request_repaint_of(ViewportId::ROOT);
+}
+
+/// A run that starts to wait says so in the title of its window, also while no window
+/// is drawn, and calls for that window once.
+#[test]
+fn a_run_that_waits_in_a_window_calls_for_it() {
+    let (mut rig, [a, b]) = two_runs();
+    let ids = [&a, &b].map(viewport_id);
+    for id in ids {
+        rig.windows.set_focused(id, false);
+    }
+    rig.steps(10);
+    rig.wait_without_main();
+    assert_eq!(rig.windows.title(ids[0]), "codemason - flow");
+    for id in ids {
+        rig.windows.commands(id);
+    }
+    let titles = |commands: &[ViewportCommand]| -> Vec<String> {
+        let titles = commands.iter().filter_map(|it| match it {
+            ViewportCommand::Title(title) => Some(title.clone()),
+            _ => None,
+        });
+        titles.collect()
+    };
+
+    let frames = rig.windows.frames(ids[0]);
+    report_approval(&rig, &a, "waiting");
+    for _ in 0..3 {
+        rig.wait_hidden();
+    }
+    let hidden = rig.windows.commands(ids[0]);
+    assert_eq!(titles(&hidden), ["codemason - flow (answer needed)"]);
+    assert_eq!(
+        rig.windows.frames(ids[0]),
+        frames,
+        "it is not drawn for that"
+    );
+    assert_eq!(titles(&rig.windows.commands(ids[1])), [""; 0]);
+
+    for _ in 0..3 {
+        rig.wait_without_main();
+    }
+    rig.steps(10);
+    let drawn = rig.windows.commands(ids[0]);
+    let called = hidden.iter().chain(&drawn).filter(|it| **it == ATTENTION);
+    assert_eq!(called.count(), 1, "{drawn:?}");
+    assert!(!drawn.contains(&ViewportCommand::Focus), "{drawn:?}");
+    assert_eq!(calls(&rig, ids[1]), 0);
+
+    report_approval(&rig, &a, "completed");
+    rig.wait_hidden();
+    let commands = rig.windows.commands(ids[0]);
+    assert_eq!(titles(&commands), ["codemason - flow"]);
+}
+
+/// As a question does ([`a_question_that_waited_for_the_main_tab_calls_once`]).
+#[test]
+fn a_run_that_waits_behind_a_dialog_calls_after_it() {
+    let (mut rig, [a, _]) = two_runs();
+    let id = viewport_id(&a);
+    rig.windows.set_focused(id, false);
+    rig.act(|app| app.show_shortcuts = true);
+    rig.steps(10);
+    rig.windows.commands(id);
+    report_approval(&rig, &a, "waiting");
+    rig.steps(10);
+    assert_eq!(calls(&rig, id), 0, "it waits");
+    rig.act(|app| app.show_shortcuts = false);
+    rig.harness.ctx.request_repaint();
+    rig.steps(10);
+    assert_eq!(calls(&rig, id), 1);
+}
+
 /// How often `id` has asked for attention since the last look.
 fn calls(rig: &Rig, id: ViewportId) -> usize {
     let commands = rig.windows.commands(id);
@@ -771,6 +862,40 @@ fn quitting_in_the_main_window_asks_there_and_saves_all() {
     }
     assert!(main_asks(&rig, QUIT_CONFIRM_TITLE));
     assert_eq!(rig.app().session.input, "");
+}
+
+/// The person has just chosen `Save all`, so the first window whose save has failed comes
+/// to the front. The other one calls for attention.
+#[test]
+fn a_failed_save_all_brings_the_first_window_to_the_front() {
+    let (mut rig, [a, b]) = two_windows();
+    let ids = [&a, &b].map(viewport_id);
+    for (window, name) in [(&a, "flow"), (&b, "other")] {
+        describe(&rig, window, "changed");
+        rig.windows.set_focused(viewport_id(window), false);
+        // A folder in its place cannot be written.
+        let file = format!(".codemason/workflows/{name}.json");
+        let file = rig.dir.path().join(file);
+        std::fs::remove_file(&file).expect("remove");
+        std::fs::create_dir(&file).expect("folder");
+    }
+    rig.steps(10);
+    rig.act(App::request_quit);
+    rig.steps(3);
+    assert!(main_asks(&rig, QUIT_WORKFLOWS_TITLE));
+    for id in ids {
+        rig.windows.commands(id);
+    }
+    rig.harness.get_by_label(SAVE_ALL).click();
+    rig.steps(1);
+    rig.step_until("the app goes on", |app| app.quit_workflows().is_none());
+    rig.steps(10);
+    assert!(!rig.app().quit_confirm_open);
+    let [first, second] = ids.map(|id| rig.windows.commands(id));
+    let raised = first.iter().filter(|it| **it == ViewportCommand::Focus);
+    assert_eq!(raised.count(), 1, "{first:?}");
+    assert!(!second.contains(&ViewportCommand::Focus), "{second:?}");
+    assert!(second.contains(&ATTENTION), "{second:?}");
 }
 
 /// A window without a prompt shows no dialog of the app, so what is asked there is in the

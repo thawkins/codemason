@@ -24,7 +24,7 @@ use std::time::Instant;
 use super::session_origin::SessionOrigin;
 use super::state::App;
 use super::workflow_editor::{Next, WorkflowEditor};
-use super::workflow_tab::{WorkflowTabRequest, shown_sides};
+use super::workflow_tab::{WorkflowTabRequest, requested_side, shown_sides};
 use crate::workflow_pane::{WorkflowPane, WorkflowSide};
 
 /// Why a run does not start once the session of its window is closed.
@@ -116,6 +116,26 @@ impl AnyWorkflow<'_> {
     /// Whether nothing is open, asked or done in it, so that nothing is lost with it.
     fn is_empty(&self) -> bool {
         self.editor.is_empty() && self.pane.action.is_none() && !self.pane.has_opened_run()
+    }
+
+    /// Whether the workflow of a window can take its place in the main tab.
+    ///
+    /// Unlike for [`Self::is_empty`], a run that a person has opened counts only while
+    /// it is on the side that is shown: behind the other one they are done with it, and
+    /// it can be opened again. A note that is being typed cannot.
+    fn has_room(&self) -> bool {
+        // What was just asked for is shown in the next frame of the main window.
+        let side = requested_side(self.editor, self.pane).unwrap_or(self.side);
+        self.editor.is_empty()
+            && self.pane.action.is_none()
+            && self.pane.note.is_empty()
+            && !(side == WorkflowSide::Run && self.pane.has_opened_run())
+    }
+
+    /// The session of the run on the side that is shown, once that is read.
+    fn shown_run_session(&self) -> Option<&str> {
+        let view = self.pane.run.as_ref()?;
+        (self.side == WorkflowSide::Run).then_some(view.report.run.run_session_id.as_str())
     }
 
     /// Whether the housekeeping pass has something to do for it, in its `folder`.
@@ -342,10 +362,13 @@ impl App {
 
     /// Whether nothing is open, asked or done in the main tab, so that the workflow of
     /// a window comes back there when the window is closed. Also while one is entered.
+    ///
+    /// A run that a person has opened there counts only while the tab shows its `Run`
+    /// side. A note that is typed for an approval always counts.
     #[must_use]
     pub fn main_workflow_is_empty(&self) -> bool {
         self.every_workflow()
-            .any(|it| it.home.is_none() && it.is_empty())
+            .any(|it| it.home.is_none() && it.has_room())
     }
 
     /// Whether the workflow of the main tab asks something, also while that of a window
@@ -520,7 +543,8 @@ impl App {
     ///
     /// `codemason - <workflow>`: the open file, with `*` for unsaved changes, or the
     /// workflow of the run, whichever side is shown, or `Workflow` when nothing is
-    /// open. `(answer needed)` follows while the workflow asks something.
+    /// open. `(answer needed)` follows while the workflow asks something, or shows a run
+    /// that waits for an approval.
     ///
     /// A run that is not read yet has its name from the list of runs. One that is
     /// not listed either is `Workflow` until it is read.
@@ -546,10 +570,41 @@ impl App {
         if workflow.side == WorkflowSide::Edit && editor.has_unsaved_changes() {
             title.push('*');
         }
-        if editor.question.is_some() {
+        if editor.question.is_some() || self.shows_waiting_run(&workflow) {
             title.push_str(" (answer needed)");
         }
         title
+    }
+
+    /// Whether the current workflow shows a run that waits for an approval. Its window
+    /// can be covered or minimized all the same.
+    #[must_use]
+    pub fn shown_workflow_run_waits(&self) -> bool {
+        let mut all = self.every_workflow();
+        all.next().is_some_and(|it| self.shows_waiting_run(&it))
+    }
+
+    fn shows_waiting_run(&self, workflow: &AnyWorkflow<'_>) -> bool {
+        let shown = workflow.shown_run_session();
+        shown.is_some_and(|run| self.workflow_run_waits(run))
+    }
+
+    /// Whether the run in `run_session` waits for an approval.
+    pub(super) fn workflow_run_waits(&self, run_session: &str) -> bool {
+        let mut approvals = self.workflow_approvals.iter();
+        approvals.any(|(run, _)| run == run_session)
+    }
+
+    /// Have the windows that show the run in `run_session` call for a person, as it has
+    /// just begun to wait for an approval. It takes no keyboard: nobody has asked for
+    /// it. The title of the Workflow tab says it for the main one. Call it when no
+    /// workflow is entered.
+    pub(super) fn call_for_waiting_run(&mut self, run_session: &str) {
+        for it in &mut self.workflow_windows.parked {
+            if it.home.is_some() && it.as_any().shown_run_session() == Some(run_session) {
+                it.pane.raise = true;
+            }
+        }
     }
 
     /// Take the window of the workflow `id` away. The workflow is gone with it, but

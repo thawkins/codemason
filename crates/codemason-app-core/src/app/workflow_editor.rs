@@ -122,9 +122,12 @@ pub struct WorkflowEditor {
     /// app goes on, unless something else was asked. With it is what was to follow,
     /// which must not be done without the question.
     set_aside: Option<(Question, Option<Next>)>,
-    /// Something that was asked for did not happen since a quit began to wait for it.
-    /// A save that succeeds makes up for it.
-    pub(super) has_failed: bool,
+    /// A save that was asked for did not happen since a quit began to wait. One that
+    /// succeeds makes up for it.
+    save_has_failed: bool,
+    /// The same for a run or anything else, which no save makes up for: the person has
+    /// to see that it did not happen.
+    other_has_failed: bool,
     /// The folder that [`Question::Start`] was asked for.
     start_folder: PathBuf,
     /// The sessions of runs that ended while a run was being started.
@@ -417,6 +420,30 @@ impl WorkflowEditor {
         };
     }
 
+    /// Remember that work of this `kind` did not happen.
+    const fn note_failure(&mut self, kind: WorkKind) {
+        match kind {
+            WorkKind::Save => self.save_has_failed = true,
+            WorkKind::Lookup | WorkKind::List | WorkKind::Read | WorkKind::Start => {
+                self.other_has_failed = true;
+            }
+        }
+    }
+
+    /// Remember that a save that was asked for has not even started.
+    pub(super) const fn note_failed_save(&mut self) {
+        self.note_failure(WorkKind::Save);
+    }
+
+    /// Whether something that was asked for did not happen since the last call. That is
+    /// forgotten now.
+    pub(super) const fn take_failure(&mut self) -> bool {
+        let has_failed = self.save_has_failed || self.other_has_failed;
+        self.save_has_failed = false;
+        self.other_has_failed = false;
+        has_failed
+    }
+
     /// Bring the editor to the front.
     pub(super) const fn show(&mut self) {
         self.shown = true;
@@ -533,8 +560,9 @@ impl WorkflowEditor {
     /// does not bring the editor to the front: only a question does.
     ///
     /// When it was the answer to a question, that is asked again, with the reason.
-    fn refuse(&mut self, why: String) {
-        self.has_failed = true;
+    /// `kind` is that of the work that was asked for.
+    fn refuse(&mut self, kind: WorkKind, why: String) {
+        self.note_failure(kind);
         let next = self.next.take();
         match self.answering.take() {
             // The person can have asked for something else meanwhile.
@@ -555,17 +583,18 @@ impl WorkflowEditor {
 
     /// Show a failure, or ask about it. What was to follow a save follows
     /// `Overwrite` too. What was to follow a start does not: the caller has
-    /// dropped it, because the person has to see that nothing runs.
-    fn fail(&mut self, failure: Failure) {
+    /// dropped it, because the person has to see that nothing runs. `kind` is as for
+    /// [`Self::refuse`].
+    fn fail(&mut self, kind: WorkKind, failure: Failure) {
         match failure {
-            Failure::Refused(why) => self.refuse(why),
+            Failure::Refused(why) => self.refuse(kind, why),
             Failure::Changed {
                 on_disk,
                 diff,
                 text,
             } => {
                 self.show();
-                self.has_failed = true;
+                self.note_failure(kind);
                 self.maybe_only_copy = true;
                 // `Overwrite` saves the present text.
                 self.save_again = false;
@@ -764,7 +793,7 @@ impl App {
         let why = document.explain(&e);
         let editor = &mut self.workflow_editor;
         if editor.answering.is_some() {
-            editor.refuse(why);
+            editor.refuse(WorkKind::Save, why);
         } else {
             editor.error = None;
             editor.refused = Some(why);
@@ -1134,7 +1163,7 @@ impl App {
             return;
         };
         if let Err(why) = document.can_save() {
-            self.workflow_editor.refuse(why);
+            self.workflow_editor.refuse(WorkKind::Save, why);
             return;
         }
         // So that undo can stop at the text that is saved.
@@ -1194,22 +1223,22 @@ impl App {
         // It is asked again when something is in the way.
         self.workflow_editor.answering = Some(Question::Start { loaded, inputs });
         if self.workflow_editor.start_folder != self.workflow_folder() {
-            self.workflow_editor
-                .refuse(format!("{OTHER_FOLDER} {CANCEL_AND_RUN_AGAIN}"));
+            let why = format!("{OTHER_FOLDER} {CANCEL_AND_RUN_AGAIN}");
+            self.workflow_editor.refuse(WorkKind::Start, why);
             return;
         }
         let document = self.workflow_editor.document.as_ref();
         if document.is_some_and(|it| it.text() != source) {
-            self.workflow_editor
-                .refuse(format!("{EDITED} {CANCEL_AND_RUN_AGAIN}"));
+            let why = format!("{EDITED} {CANCEL_AND_RUN_AGAIN}");
+            self.workflow_editor.refuse(WorkKind::Start, why);
             return;
         }
         if let Err(why) = self.edited_workflow_can_run() {
-            self.workflow_editor.refuse(why);
+            self.workflow_editor.refuse(WorkKind::Start, why);
             return;
         }
         if let Err(e) = resolved {
-            self.workflow_editor.refuse(e.to_string());
+            self.workflow_editor.refuse(WorkKind::Start, e.to_string());
             return;
         }
         let Some(document) = self.workflow_editor.document.as_ref() else {
@@ -1221,7 +1250,8 @@ impl App {
         let starter = match self.ensure_workflow_session() {
             Ok(session) => session,
             Err(why) => {
-                self.workflow_editor.refuse(why.to_string());
+                self.workflow_editor
+                    .refuse(WorkKind::Start, why.to_string());
                 return;
             }
         };
@@ -1245,7 +1275,7 @@ impl App {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             tracing::error!("the workflow editor was used outside the runtime");
             let why = "The app cannot work with files now.";
-            self.workflow_editor.refuse(why.to_string());
+            self.workflow_editor.refuse(kind, why.to_string());
             return;
         };
         let task = runtime.spawn(work);
@@ -1270,7 +1300,7 @@ impl App {
                 self.workflow_editor.save_again = false;
                 self.workflow_editor.maybe_only_copy |= work.kind == WorkKind::Save;
                 let why = "The work stopped unexpectedly. The file may have changed.";
-                self.workflow_editor.refuse(why.to_string());
+                self.workflow_editor.refuse(work.kind, why.to_string());
             }
         }
         true
@@ -1330,11 +1360,11 @@ impl App {
                     editor.save_again = false;
                     // Whatever the reason, the file can hold anything now.
                     editor.maybe_only_copy = true;
-                    editor.fail(failure);
+                    editor.fail(WorkKind::Save, failure);
                     return;
                 }
                 editor.maybe_only_copy = false;
-                editor.has_failed = false;
+                editor.save_has_failed = false;
                 editor.answering = None;
                 if let Some(document) = editor.document.as_mut() {
                     document.mark_saved(text);
@@ -1364,7 +1394,7 @@ impl App {
                 };
                 let editor = &mut self.workflow_editor;
                 if let Err(why) = in_the_way {
-                    editor.refuse(why);
+                    editor.refuse(WorkKind::Start, why);
                     return;
                 }
                 match result {
@@ -1377,7 +1407,7 @@ impl App {
                         editor.start_folder = folder;
                         editor.ask(Question::Start { loaded, inputs });
                     }
-                    Err(failure) => editor.fail(failure),
+                    Err(failure) => editor.fail(WorkKind::Start, failure),
                 }
             }
             Done::Started { viewer, result } => {
@@ -1388,7 +1418,7 @@ impl App {
                     }
                     Err(failure) => {
                         editor.next = None;
-                        editor.fail(failure);
+                        editor.fail(WorkKind::Start, failure);
                         return self.after_workflow_work();
                     }
                 };

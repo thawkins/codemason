@@ -358,6 +358,54 @@ async fn only_a_run_that_a_person_opened_fills_the_main_tab() {
     assert_eq!(f.app.workflow_id(), main);
 }
 
+/// Nobody looks at it any more, and it can be shown again at any time.
+#[tokio::test]
+async fn a_run_behind_the_edit_side_does_not_fill_the_main_tab() {
+    let mut f = Fixture::new();
+    let run = f.start_and_park(&approvals(&["accept"])).await;
+    let id = f.window_with("other").await;
+    let before = within(&mut f.app, id, |app| text(app).to_string());
+    within(&mut f.app, id, |app| describe(app, "mine"));
+    f.app.open_workflow_pane(Some(run));
+    f.app.workflow_side = WorkflowSide::Run;
+    f.take_requests();
+    f.finish(None).await;
+    assert!(!f.app.main_workflow_is_empty(), "the run is on screen");
+
+    f.app.workflow_side = WorkflowSide::Edit;
+    let closing = f.app.close_workflow_window(id);
+    assert_eq!(closing, WorkflowClosing::BackInMain);
+    assert_eq!(name(&f.app), Some("other"));
+    assert!(text(&f.app).contains("mine"));
+    let document = f.app.workflow_editor.document.as_mut().expect("it");
+    assert!(document.undo());
+    assert_eq!(text(&f.app), before);
+}
+
+/// Also when the tab has found the run by itself, and whichever side it shows.
+#[tokio::test]
+async fn a_typed_note_in_the_main_tab_is_not_replaced() {
+    for side in [WorkflowSide::Run, WorkflowSide::Edit] {
+        let mut f = Fixture::new();
+        f.start_and_park(&approvals(&["accept"])).await;
+        let id = f.window_with("other").await;
+        f.take_requests();
+        f.app.workflow_side = WorkflowSide::Run;
+        f.app.note_workflow_tab_front(true);
+        f.finish(None).await;
+        assert!(f.app.workflow_pane.run.is_some());
+        assert!(f.app.main_workflow_is_empty(), "nobody has opened it");
+        f.app.workflow_pane.note = "looks good".to_string();
+        f.app.workflow_side = side;
+        let main = f.app.workflow_id();
+
+        let closing = f.app.close_workflow_window(id);
+        assert_eq!(closing, WorkflowClosing::Closed, "{side:?}");
+        assert_eq!(f.app.workflow_id(), main, "{side:?}");
+        assert_eq!(f.app.workflow_pane.note, "looks good", "{side:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_window_with_nothing_open_is_just_closed() {
     let mut f = Fixture::new();
