@@ -9,10 +9,11 @@
   `Move Workflow to Own Window` in the command palette. Each window keeps its own undo
   history, zoom and selection, and the session and folder it was opened with, also when you
   select another session. It asks its questions itself. Its title shows unsaved changes
-  with `*`, and `(answer needed)` while it asks something or its run waits for an approval. Closing it puts the workflow back in the `Workflow` tab if nothing is open
-  there; otherwise the workflow is closed, after a question about unsaved changes. The
-  windows are not opened again after a restart. See SPEC.md section 6.1f and "Workflows in
-  windows of their own" in GUI-QUICKSTART.md.
+  with `*`, and `(answer needed)` while it asks something or its run waits for an approval.
+  Closing it puts the workflow back in the `Workflow` tab if nothing is open there;
+  otherwise the workflow is closed, after a question about unsaved changes. The windows are
+  not opened again after a restart. See SPEC.md section 6.1f and "Workflows in windows of
+  their own" in GUI-QUICKSTART.md.
 
 ### Changed
 

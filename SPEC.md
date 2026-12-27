@@ -3782,11 +3782,11 @@ Design: `docs/superpowers/specs/2026-12-24-tear-off-tabs-design.md`, part 3.
   and the windows of the others ask for attention. If a save or a start runs
   in a window, the quit first waits until none runs anywhere, and the status line says
   `Quitting once the workflows are saved or started`. If one of those fails, the app stays
-  open too, but nothing takes the keyboard, as the person can be typing: the windows only
-  ask for attention. A later save does not make up for a run that did not start. The question and the confirmation are
-  in the window where the person quit, if that is the main one or that of a session. A
-  workflow or panel window draws no dialogs of the app, so quitting there asks in the main
-  window.
+  open too, but nothing takes the keyboard, as the person can be typing: the main tab
+  comes to the front without it, and the windows only ask for attention. A later save does
+  not make up for a run that did not start. The question and the confirmation are in the
+  window where the person quit, if that is the main one or that of a session. A workflow
+  or panel window draws no dialogs of the app, so quitting there asks in the main window.
 - **Keys, dialogs and drawing** are as in 6.1d: the editor's keys act on the workflow of the
   window, and the other shortcuts on the main window. An idle window asks for no frame,
   except that a run it shows is read every 3 seconds; each frame of the main window redraws
