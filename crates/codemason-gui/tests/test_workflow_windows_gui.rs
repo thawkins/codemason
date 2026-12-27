@@ -149,6 +149,24 @@ fn an_empty_tab_gets_a_window_that_just_closes() {
     assert_eq!(rig.app().workflow_windows(), []);
 }
 
+/// Else the start screen would be there without its list, go away while that is read, and
+/// come back.
+#[test]
+fn a_new_window_reads_its_list_from_the_start() {
+    let mut rig = rig();
+    assert_ne!(rig.state_of(PaneId::Workflow), PanelState::Front);
+    rig.ask_shell(|shell, ctx| {
+        shell.tear_off_workflow(ctx, None);
+        let app = shell.app_mut();
+        let id = *app.workflow_windows().last().expect("a window");
+        let entered = app.enter_workflow(id).expect("it has a window");
+        assert!(app.workflow_editor_reading(), "the read has not started");
+        app.exit_workflow(entered);
+    });
+    let window = rig.last_workflow_window();
+    rig.wait_for_list_in(&window);
+}
+
 // ------------------------------------------------- what stays with each workflow
 
 #[test]

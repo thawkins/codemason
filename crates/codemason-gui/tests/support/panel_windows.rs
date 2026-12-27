@@ -165,9 +165,9 @@ fn write_workflow(dir: &Path, name: &str) {
 /// Whether the start screen of the current workflow has its list, which has at least
 /// the workflow `flow` of the rig.
 ///
-/// That nothing is being read is not enough. A housekeeping pass starts to read, up to
-/// 200 ms after a window has opened. Until then the screen is there without a list, and
-/// goes away once more while that is read.
+/// That nothing is being read is not enough. A window starts to read when it opens, but
+/// for the main tab only a later pass can do it. Until then the screen is there without a
+/// list, and goes away once more while that is read.
 fn is_listed(app: &App) -> bool {
     !app.workflow_editor.found.is_empty() && !app.workflow_editor_reading()
 }

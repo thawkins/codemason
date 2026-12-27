@@ -61,6 +61,9 @@ impl Shell {
         self.in_main_window(ctx, keyboard::give_up);
         workflow_editor::drop_waiting_input(ctx);
         let id = self.app.open_workflow_window();
+        // A housekeeping pass would do it up to 200 ms later, and the start screen would
+        // be there without its list, and go away once more while that is read.
+        self.in_workflow(ctx, id, |shell| shell.app.note_workflow_tab_front(true));
         self.workflow_calls.insert(id, keyboard::take);
         self.windows.open(ctx, &WindowKey::Workflow(id), pointer);
         self.settle_workflows(ctx);
