@@ -1067,7 +1067,8 @@ You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 
 On X11, codemason also ends when the display goes away, for example when the X server is
 stopped or an `ssh -X` connection breaks. It then saves and stops the same things, without
-a question, and says in the terminal that the connection to the display was lost. If that
+a question, and says in the terminal that the connection to the display was lost. Unsaved
+changes to workflows, in the tab and in windows, are lost then. If that
 happens while the window is being drawn, it cannot save, and says so. As long as something
 still accepts connections for the display, a failure of the window is reported as a crash. On
 Wayland this does not apply: codemason ends with an error when the compositor goes away.
