@@ -324,6 +324,8 @@ mod test_runtime_context;
 mod test_sandboxes_dialog;
 #[path = "test_session_map_gui.rs"]
 mod test_session_map_gui;
+#[path = "test_session_map_ids.rs"]
+mod test_session_map_ids;
 #[path = "test_session_map_jump.rs"]
 mod test_session_map_jump;
 #[path = "test_session_map_layout.rs"]

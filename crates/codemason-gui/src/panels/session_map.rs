@@ -23,7 +23,7 @@ use codemason_app_core::session_map::{Counts, Filters, Snapshot, UPDATE_RATES};
 use codemason_storage::RunKind;
 use egui::{
     Align, CornerRadius, CursorIcon, Frame, Id, Layout, Margin, Panel, Role, Sense, Stroke,
-    StrokeKind, ViewportId, WidgetInfo, vec2,
+    StrokeKind, UiBuilder, ViewportId, WidgetInfo, vec2,
 };
 
 use crate::dialogs::spec_coverage;
@@ -258,6 +258,18 @@ fn new_events(ctx: &egui::Context, app: &App, moment: &Moment) -> Vec<ShownEvent
     shown
 }
 
+/// Draw with `add` in a scope whose ids depend on `name` alone. egui numbers what has no
+/// id of its own, so without this a control would take over the focus or the press of
+/// another one when an update adds or takes away something before it.
+fn with_own_ids<R>(
+    ui: &mut egui::Ui,
+    name: &'static str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let id = Id::unique("codemason_session_map_controls").with(name);
+    ui.scope_builder(UiBuilder::new().scope_id(id), add).inner
+}
+
 /// Draw the filters and the controls, in as many rows as they need. Returns whether
 /// `Fit` was pressed.
 fn toolbar(
@@ -326,7 +338,7 @@ fn toolbar(
 /// Draw the chips that choose which sessions are shown.
 fn chips(ui: &mut egui::Ui, app: &mut App, palette: &Palette, counts: Counts, now: Instant) {
     let mut filters = app.session_map.filters;
-    ui.horizontal_wrapped(|ui| {
+    let row = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing = vec2(space::SM, space::SM);
         for (label, count, is_on) in [
             ("Working", counts.working, &mut filters.working),
@@ -346,7 +358,8 @@ fn chips(ui: &mut egui::Ui, app: &mut App, palette: &Palette, counts: Counts, no
                 *is_on = !*is_on;
             }
         }
-    });
+    };
+    with_own_ids(ui, "chips", |ui| ui.horizontal_wrapped(row));
     if filters != app.session_map.filters {
         app.filter_session_map(filters, now);
     }
@@ -357,7 +370,7 @@ fn next_button(ui: &mut egui::Ui, app: &mut App, palette: &Palette, label: Optio
     let Some(label) = label else {
         return;
     };
-    let next = waiting_button(ui, palette, label);
+    let next = with_own_ids(ui, "next", |ui| waiting_button(ui, palette, label));
     keyboard_owner::register(ui.ctx(), next.id);
     if next.clicked() {
         app.reveal_next_waiting();
@@ -366,14 +379,18 @@ fn next_button(ui: &mut egui::Ui, app: &mut App, palette: &Palette, label: Optio
 
 /// Draw `Fit`, the pause button and the rate. Returns whether `Fit` was pressed.
 fn controls(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> bool {
-    let fit = button(ui, palette, ButtonKind::Text, None, "Fit");
+    let fit = with_own_ids(ui, "fit", |ui| {
+        button(ui, palette, ButtonKind::Text, None, "Fit")
+    });
     keyboard_owner::register(ui.ctx(), fit.id);
     let (icon, label) = if app.session_map.is_paused {
         (Icon::Resume, "Resume")
     } else {
         (Icon::Pause, "Pause")
     };
-    let pause = icon_button(ui, palette, IconButtonKind::Standard, icon, label, None);
+    let pause = with_own_ids(ui, "pause", |ui| {
+        icon_button(ui, palette, IconButtonKind::Standard, icon, label, None)
+    });
     keyboard_owner::register(ui.ctx(), pause.id);
     if pause.clicked() {
         app.session_map.is_paused = !app.session_map.is_paused;
@@ -385,15 +402,10 @@ fn controls(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> bool {
     let before = UPDATE_RATES.iter().position(|secs| *secs == before);
     let mut chosen = before.unwrap_or_default();
     let id = Id::unique("codemason_session_map_rate");
-    let field = select_sized(
-        ui,
-        palette,
-        id,
-        "Update every",
-        RATE_WIDTH,
-        &rates,
-        &mut chosen,
-    );
+    let label = "Update every";
+    let field = with_own_ids(ui, "rate", |ui| {
+        select_sized(ui, palette, id, label, RATE_WIDTH, &rates, &mut chosen)
+    });
     keyboard_owner::register(ui.ctx(), field.id);
     if field.changed()
         && let Some(secs) = UPDATE_RATES.get(chosen)
@@ -408,7 +420,10 @@ fn controls(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> bool {
 fn nothing(ui: &mut egui::Ui, app: &mut App, palette: &Palette, map: &Snapshot, now: Instant) {
     let filters = app.session_map.filters;
     let action = (map.counts.idle > 0 && !filters.idle).then_some("Show idle sessions");
-    if empty_state::nothing_ui(ui, palette, "No active sessions", action) {
+    let is_pressed = with_own_ids(ui, "nothing", |ui| {
+        empty_state::nothing_ui(ui, palette, "No active sessions", action)
+    });
+    if is_pressed {
         let filters = Filters {
             idle: true,
             ..filters
@@ -457,7 +472,10 @@ fn strip(ui: &mut egui::Ui, app: &App, palette: &Palette, moment: &Moment) -> Op
                     }
                 }
                 let size = vec2(ui.available_width(), EVENT_ROW);
-                let (rect, row) = ui.allocate_exact_size(size, Sense::click());
+                let (_, rect) = ui.allocate_space(size);
+                // A new event comes before the others, so its place does not tell it.
+                let id = Id::unique("codemason_session_map_event").with(event.nr);
+                let row = ui.interact(rect, id, Sense::click());
                 let row = row.on_hover_cursor(CursorIcon::PointingHand);
                 keyboard_owner::register(ui.ctx(), row.id);
                 if row.gained_focus() {

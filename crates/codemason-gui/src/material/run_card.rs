@@ -11,7 +11,7 @@ use std::sync::Arc;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Color32, CornerRadius, FontId, Galley, Rect, Response, Role, Sense, Stroke, StrokeKind,
-    WidgetInfo, pos2, vec2,
+    UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use super::feedback::{TRACK_HEIGHT, paint_progress_in};
@@ -130,8 +130,15 @@ pub fn run_card(
         paint(ui, palette, &response, card, pulse, right);
     }
     let buttons = buttons.into_iter().zip(places);
+    // Each has an id of its own: when the state changes, another button can take its
+    // place, which must not get its focus or a press that began on it.
+    let card_id = ui.unique_id();
     let actions = buttons
-        .map(|(button, place)| button.show(ui, palette, place, card.title))
+        .map(|(button, place)| {
+            let own = UiBuilder::new().scope_id(card_id.with(button.label));
+            ui.scope_builder(own, |ui| button.show(ui, palette, place, card.title))
+                .inner
+        })
         .collect();
     RunCardResponse {
         card: response,

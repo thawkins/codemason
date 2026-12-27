@@ -281,6 +281,26 @@ fn an_open_dialog_is_shown_instead() {
     }
 }
 
+/// Also when that is the window of a session.
+#[test]
+fn a_dialog_of_a_session_window_is_shown_instead() {
+    let (mut rig, [a, b, c], window) = rig_with_map();
+    let other = rig.tear_off_session(&b);
+    rig.tear_off(MAP);
+    rig.type_in(&other, "/quit");
+    rig.press_in(&other, Modifiers::NONE, Key::Enter);
+    assert!(rig.app().quit_confirm_open);
+    for id in [&a, &c] {
+        forget_calls(&rig);
+        reveal(&mut rig, id);
+        assert_eq!(rig.times_raised(viewport_id(&other)), 1);
+        assert_eq!(rig.times_raised(viewport_id(&window)), 0);
+        assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
+        assert_eq!(selected(&rig), Some(c.clone()));
+        assert!(rig.app().quit_confirm_open, "and it is still asked");
+    }
+}
+
 // ------------------------------------------------------------ the buttons
 
 /// The map in a window of its own beside the sessions of [`rig_with_map`], so that no
