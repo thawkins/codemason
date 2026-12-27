@@ -1,11 +1,11 @@
 //! What the dialog of scheduled jobs lists, and the rules it applies.
 //!
-//! The dialog (`codemason_gui::dialogs::cron`) is a frontend view of the
+//! The dialog (`codemason_gui::dialogs::scheduled`) is a frontend view of the
 //! scheduled jobs: it lists them, adds one, pauses or resumes one, runs one
-//! now and deletes one. Every one of those is a backend method on
+//! now, shows the runs of one and deletes one. Every one of those is a backend method on
 //! [`App`](crate::app::App) (`App::scheduled_jobs`, `App::scheduled_add`,
 //! `App::scheduled_set_enabled`, `App::scheduled_set_reset_session`,
-//! `App::scheduled_run_now`, `App::scheduled_delete`), so the dialog parses no
+//! `App::scheduled_run_now`, `App::scheduled_runs`, `App::scheduled_delete`), so the dialog parses no
 //! command text and the entries and their state are the ones `/scheduled list`
 //! reports.
 //!
@@ -17,8 +17,9 @@
 //! - [`schedule_problem`] - why a typed schedule cannot be scheduled, which is
 //!   the schedule grammar's own error (`codemason_types::parse_schedule`), so
 //!   the dialog and the command refuse the same expressions;
-//! - [`schedule_summary`], [`due_summary`], [`last_run_summary`] - a row's
-//!   schedule, its next or overdue instant and when it last ran;
+//! - [`schedule_in_words`], [`schedule_summary`], [`due_summary`],
+//!   [`next_run_summary`], [`last_run_summary`] - a job's schedule, its next or overdue instant and
+//!   when it last ran;
 //! - [`session_summary`] - what a run's runs do with the session they share:
 //!   restart it from an empty history, or continue the one the last run left;
 //! - [`prompt_summary`] - the prompt as a card line, whitespace collapsed.
@@ -39,10 +40,14 @@
 //!   summary functions write their instants at the zone they are given.
 //!
 //! Dependencies: `chrono` (instants and the machine's own zone),
+//! `codemason-agent` (the jobs as listed), `codemason-config` (their triggers) and
 //! `codemason-types` (the job, the schedule grammar and its description).
 
 use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
+use codemason_agent::scheduled::{JobDefinition, JobStart, ListedJob};
+use codemason_config::JobTrigger;
 use codemason_types::AppJob;
+use codemason_types::schedule::{Schedule, ScheduleForm};
 
 /// Longest job name [`valid_job_id`] accepts, in characters.
 pub const MAX_ID_LEN: usize = codemason_types::JOB_ID_MAX_LEN;
@@ -51,8 +56,12 @@ pub const MAX_ID_LEN: usize = codemason_types::JOB_ID_MAX_LEN;
 /// and ended with `...`.
 pub const PROMPT_PREVIEW_CHARS: usize = 120;
 
-/// The line [`last_run_summary`] returns for a run that has never fired.
-pub const NEVER_RUN: &str = "never run";
+/// What [`last_run_summary`] returns for a job that has never run.
+pub const NEVER_RUN: &str = "never";
+
+/// What [`next_run_summary`] returns for a config job with a schedule that will
+/// not start it.
+pub const NO_NEXT_RUN: &str = "none";
 
 /// The line [`session_summary`] returns for a run that deletes its session's
 /// history before each run.
@@ -162,6 +171,37 @@ pub fn due_summary(row: &AppJob, now: DateTime<Utc>, zone: FixedOffset) -> Strin
     format!("next {}", due_in_words(row.next_due, now, zone))
 }
 
+/// When `job` runs next, in words, for a line that is labelled so.
+///
+/// # Arguments
+///
+/// * `job` - the job as listed.
+/// * `now` - the instant the wait is measured from.
+/// * `zone` - the offset the instant is written at.
+///
+/// # Returns
+///
+/// The time and the wait, [`due_summary`] for a paused job of the app,
+/// [`NO_NEXT_RUN`] for a job of the config whose schedule will not
+/// start it, or `None` for one that a webhook starts.
+#[must_use]
+pub fn next_run_summary(job: &ListedJob, now: DateTime<Utc>, zone: FixedOffset) -> Option<String> {
+    let definition = match &job.definition {
+        JobDefinition::App(row) if row.enabled => {
+            return Some(due_in_words(row.next_due, now, zone));
+        }
+        JobDefinition::App(row) => return Some(due_summary(row, now, zone)),
+        JobDefinition::Config(definition) => definition,
+    };
+    match definition.trigger {
+        JobTrigger::Webhook => None,
+        JobTrigger::Schedule { .. } => Some(job.upcoming().map_or_else(
+            || NO_NEXT_RUN.to_string(),
+            |due| due_in_words(due, now, zone),
+        )),
+    }
+}
+
 /// The instant `due` at `zone` and how far it is from `now`, e.g.
 /// `2026-01-02 10:00 +01:00 (in 5h30m)` or `... (overdue 5m)`.
 pub(crate) fn due_in_words(due: DateTime<Utc>, now: DateTime<Utc>, zone: FixedOffset) -> String {
@@ -174,22 +214,95 @@ pub(crate) fn due_in_words(due: DateTime<Utc>, now: DateTime<Utc>, zone: FixedOf
     }
 }
 
-/// When the row last ran, in words.
+/// The schedule of `job` in full words, for a line that is labelled so.
+///
+/// `/scheduled` shows the short form instead ([`ListedJob::starts_on`]). Both
+/// take the schedule from [`ListedJob::start`].
 ///
 /// # Arguments
 ///
-/// * `row` - the stored event.
+/// * `job` - the job as listed.
+/// * `zone` - the offset a start time is written at.
+///
+/// # Returns
+///
+/// For example `every 2 weeks`, `every day, starting 2026-01-02 10:00 +01:00`,
+/// `once, at 2026-01-02 10:00 +01:00` or `none, runs on webhook <path>`. A
+/// schedule that cannot be read is returned as typed.
+#[must_use]
+pub fn schedule_in_words(job: &ListedJob, zone: FixedOffset) -> String {
+    let typed = match &job.definition {
+        JobDefinition::App(row) => row.schedule.as_str(),
+        JobDefinition::Config(definition) => match &definition.trigger {
+            JobTrigger::Schedule { schedule } => schedule,
+            JobTrigger::Webhook => "",
+        },
+    };
+    match job.start() {
+        JobStart::Webhook(path) => format!("none, runs on webhook {path}"),
+        JobStart::AsTyped(text) => text.to_string(),
+        JobStart::Schedule(schedule) => {
+            describe(&schedule, zone).unwrap_or_else(|| typed.to_string())
+        }
+    }
+}
+
+/// `schedule` in full words, or `None` when it lacks a part that its form needs,
+/// which a changed database can cause.
+fn describe(schedule: &Schedule, zone: FixedOffset) -> Option<String> {
+    let start = schedule.start_at.map(|at| display_instant(at, zone));
+    let every = schedule.positive_duration_secs().map(interval_in_words);
+    match schedule.form {
+        ScheduleForm::OneShot => Some(format!("once, at {}", start?)),
+        ScheduleForm::RepeatFrom => Some(format!("{}, starting {}", every?, start?)),
+        ScheduleForm::RepeatNow => every,
+    }
+}
+
+/// `every` and the length `secs`, e.g. `every day` or `every 1 day 12 hours`.
+///
+/// Months and weeks are used only for a whole number of them: `10 days` says
+/// more than `1 week 3 days`.
+fn interval_in_words(secs: i64) -> String {
+    const DAY: i64 = 86_400;
+    const WHOLE: [(&str, i64); 2] = [("month", 30 * DAY), ("week", 7 * DAY)];
+    const PARTS: [(&str, i64); 4] = [("day", DAY), ("hour", 3_600), ("minute", 60), ("second", 1)];
+
+    let mut parts = Vec::new();
+    if let Some((unit, length)) = WHOLE.into_iter().find(|(_, length)| secs % length == 0) {
+        parts.push((secs / length, unit));
+    } else {
+        let mut rest = secs;
+        for (unit, length) in PARTS {
+            if rest >= length {
+                parts.push((rest / length, unit));
+                rest %= length;
+            }
+        }
+    }
+    if let [(1, unit)] = parts.as_slice() {
+        return format!("every {unit}");
+    }
+    let parts: Vec<String> = parts
+        .into_iter()
+        .map(|(count, unit)| format!("{count} {unit}{}", if count == 1 { "" } else { "s" }))
+        .collect();
+    format!("every {}", parts.join(" "))
+}
+
+/// When a job last ran, in words.
+///
+/// # Arguments
+///
+/// * `last_run` - when its newest run started ([`ListedJob::last_run`]).
 /// * `zone` - the offset the instant is written at.
 ///
 /// # Returns
 ///
-/// `last run <instant>`, or [`NEVER_RUN`] for an event that has not fired.
+/// The instant, or [`NEVER_RUN`] for a job without a run.
 #[must_use]
-pub fn last_run_summary(row: &AppJob, zone: FixedOffset) -> String {
-    row.last_fired.map_or_else(
-        || NEVER_RUN.to_string(),
-        |at| format!("last run {}", display_instant(at, zone)),
-    )
+pub fn last_run_summary(last_run: Option<DateTime<Utc>>, zone: FixedOffset) -> String {
+    last_run.map_or_else(|| NEVER_RUN.to_string(), |at| display_instant(at, zone))
 }
 
 /// The zone a card's instants are written in: the machine's own, as it applies

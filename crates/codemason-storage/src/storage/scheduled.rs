@@ -429,6 +429,31 @@ impl Storage {
         Ok(runs)
     }
 
+    /// When the newest run of a job, over all folders, started; `None` when it
+    /// has none. Skipped runs do not count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn last_scheduled_start(
+        &self,
+        source: JobSource,
+        job_id: &str,
+    ) -> Result<Option<DateTime<Utc>>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT started_at FROM scheduled_runs WHERE source = ?1 AND job_id = ?2 \
+             AND outcome IS NOT ?3 ORDER BY started_at DESC LIMIT 1",
+        )?;
+        let skipped = RunOutcome::Skipped.as_str();
+        let started = stmt
+            .query_row(params![source.as_str(), job_id, skipped], |row| {
+                time_column(row, "started_at")
+            })
+            .optional()?;
+        Ok(started.flatten())
+    }
+
     /// The `limit` most recently started runs of all jobs, or of those of
     /// `source`, newest first.
     ///

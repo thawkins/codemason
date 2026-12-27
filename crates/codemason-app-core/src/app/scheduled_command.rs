@@ -353,16 +353,15 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
         ("Folder", job.directory.clone()),
         ("Notes", notes(job)),
     ];
-    let prompt = match &job.definition {
-        JobDefinition::App(job) => {
+    match &job.definition {
+        JobDefinition::App(definition) => {
             let shown = |at| display_instant(at, local_zone(at));
-            let last_run = job.last_fired.map_or_else(|| "never".to_string(), shown);
+            let last_run = job.last_run.map_or_else(|| "never".to_string(), shown);
             fields.extend([
-                ("Session", session_summary(job).to_string()),
-                ("Created", shown(job.created_at)),
+                ("Session", session_summary(definition).to_string()),
+                ("Created", shown(definition.created_at)),
                 ("Last run", last_run),
             ]);
-            &job.prompt
         }
         JobDefinition::Config(definition) => {
             fields.push(("Name", definition.display_name().to_string()));
@@ -373,9 +372,9 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
             if !kinds.is_empty() {
                 fields.push(("Notifications", kinds.join(", ")));
             }
-            &definition.prompt
         }
-    };
+    }
+    let prompt = job.definition.prompt();
     let fence = fence_around(prompt);
     format!(
         "## Job `{}`\n\n{}\n**Prompt:**\n\n{fence}\n{prompt}\n{fence}",

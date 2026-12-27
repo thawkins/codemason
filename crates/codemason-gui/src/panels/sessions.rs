@@ -811,15 +811,15 @@ fn schedule_id() -> IdSalt {
 ///
 /// # Arguments
 ///
-/// * `cron` - whether a schedule started the session
+/// * `scheduled` - whether a schedule started the session
 ///   ([`SidebarRow::Session`]'s flag, from the storage's session kind).
 ///
 /// # Returns
 ///
 /// The icon to paint, or `None`.
 #[must_use]
-pub fn session_clock(cron: bool) -> Option<PaintedIcon> {
-    cron.then_some(PaintedIcon::Schedule)
+pub fn session_clock(scheduled: bool) -> Option<PaintedIcon> {
+    scheduled.then_some(PaintedIcon::Schedule)
 }
 
 /// The colour of the section header keyed `key`: the Pinned section stands
@@ -1549,7 +1549,7 @@ fn count_column(ui: &egui::Ui, app: &App, rows: &[SidebarRow], palette: &Palette
 /// * `app` - the App the row describes.
 /// * `id` - the session's id.
 /// * `title` - its title, already made drawable.
-/// * `cron` - whether a schedule started the session, so its row draws the
+/// * `scheduled` - whether a schedule started the session, so its row draws the
 ///   clock ([`session_clock`]).
 /// * `palette` - the colours.
 /// * `count_width` - how wide the request-count column is
@@ -1559,7 +1559,7 @@ fn session_atoms(
     app: &App,
     id: &str,
     title: &str,
-    cron: bool,
+    scheduled: bool,
     palette: &Palette,
     count_width: f32,
 ) -> Atoms<'static> {
@@ -1575,7 +1575,7 @@ fn session_atoms(
     // first and the indent second: the clock sits between them, at the same
     // place on every session row, and the painted slot is only reserved for a
     // session a schedule started.
-    if session_clock(cron).is_some() {
+    if session_clock(scheduled).is_some() {
         atoms.push_left(Atom::custom(schedule_id(), egui::Vec2::splat(size)));
     }
     atoms.push_left(Atom::custom(row_indent_id(), vec2(SESSION_INDENT, size)));

@@ -142,6 +142,7 @@ impl Fixture {
                 stale,
                 poll: Duration::from_millis(10),
                 mcp_wait,
+                ..EngineTiming::default()
             },
         )
     }

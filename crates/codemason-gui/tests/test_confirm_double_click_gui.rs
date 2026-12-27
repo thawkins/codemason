@@ -25,7 +25,7 @@ use codemason_gui::dialogs::confirm::{
     QUEUE_CLEAR_ACTION, ROLL_BACK,
 };
 use codemason_gui::dialogs::provider::CONFIRM_CLEAR;
-use codemason_gui::dialogs::{cron, memory_edit, research_list};
+use codemason_gui::dialogs::{memory_edit, research_list, scheduled};
 use codemason_gui::keys::default_keymap;
 use codemason_storage::storage::MemoryIdentity;
 use craft_keymap::Platform;
@@ -333,28 +333,30 @@ fn a_double_click_does_not_clear_a_credential() {
 }
 
 #[test]
-fn a_double_click_does_not_delete_a_scheduled_run() {
+fn a_double_click_does_not_delete_a_scheduled_job() {
     let scratch = support::Scratch::new();
     let (_runtime, mut harness) = window(scratch.dir(), |app| {
         app.scheduled_add("nightly", "general", "every 30m", "Run the tests", true)
             .expect("the run is stored");
     });
-    cron::open(&harness.ctx, harness.state().app());
+    scheduled::open(&harness.ctx, harness.state().app());
     harness.run_steps(4);
     let runs = |harness: &Window| harness.state().app().scheduled_jobs().expect("read").len();
     check(
         &mut harness,
-        "the scheduled run",
-        (Role::Button, cron::DELETE),
+        "the scheduled job",
+        (Role::Button, scheduled::DELETE),
         |harness| {
             // The card's own Delete is where the question's is, so the first
             // click has asked already.
-            if harness.query_by_label(cron::DELETE_QUESTION).is_none() {
-                harness.get_by_label(cron::DELETE).click_accesskit();
+            if harness.query_by_label(scheduled::DELETE_QUESTION).is_none() {
+                harness.get_by_label(scheduled::DELETE).click_accesskit();
             }
         },
-        |harness| harness.get_by_label(cron::CANCEL).click_accesskit(),
-        |harness| harness.query_by_label(cron::DELETE_QUESTION).is_some() && runs(harness) == 1,
+        |harness| harness.get_by_label(scheduled::CANCEL).click_accesskit(),
+        |harness| {
+            harness.query_by_label(scheduled::DELETE_QUESTION).is_some() && runs(harness) == 1
+        },
     );
     assert_eq!(runs(&harness), 0);
 }

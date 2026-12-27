@@ -46,7 +46,6 @@ pub mod code_index;
 pub mod command_confirm;
 pub mod confirm;
 pub mod context_menu;
-pub mod cron;
 pub mod diff_view;
 pub mod dirs;
 pub mod image_view;
@@ -78,6 +77,7 @@ pub mod review_it;
 pub mod reviews;
 pub mod router;
 pub mod sandboxes;
+pub mod scheduled;
 pub mod session_menu;
 pub mod shortcuts;
 pub mod spec_create;
@@ -377,7 +377,7 @@ pub fn locks_prompt(app: &App) -> bool {
 
 /// Whether one of the GUI's own overlay dialogs is open: About, Swarm,
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
-/// dialogs, the Research Create, Plan, Review and List dialogs, the Cron dialog, the
+/// dialogs, the Research Create, Plan, Review and List dialogs, the Scheduled dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
 /// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation, the
 /// Web search settings or the question before a workflow run is cancelled.
@@ -406,7 +406,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || research_plan::is_open(ctx)
         || research_review::is_open(ctx)
         || research_list::is_open(ctx)
-        || cron::is_open(ctx)
+        || scheduled::is_open(ctx)
         || diff_view::is_open(ctx)
         || image_view::shown(ctx).is_some()
         || template::is_open(ctx)

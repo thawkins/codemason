@@ -7,7 +7,6 @@
 
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::cleanup::CleanupReport;
-use codemason_types::JobSource;
 
 use super::Shell;
 use crate::dialogs;
@@ -67,7 +66,7 @@ impl Shell {
             MenuAction::CodeIndex => dialogs::code_index::open(ctx),
             MenuAction::Swarm => dialogs::swarm::open(ctx),
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
-            MenuAction::Cron => dialogs::cron::open(ctx, &self.app),
+            MenuAction::Scheduled => dialogs::scheduled::open(ctx, &self.app),
             MenuAction::Websearch => dialogs::websearch::open_for_app(ctx, &self.app),
             MenuAction::Dirs => dialogs::dirs::open_for_app(ctx, &self.app),
             MenuAction::WebsearchTest => {
@@ -137,7 +136,7 @@ impl Shell {
         self.run_ribbon_action(ctx, RibbonAction::Menu(MenuAction::Command(command)));
     }
 
-    /// Answer the Cron dialog's request, and tell the dialog what happened.
+    /// Answer the Scheduled dialog's request, and tell the dialog what happened.
     ///
     /// Each request is app-core's own backend (`App::scheduled_add`,
     /// `App::scheduled_set_enabled`, `App::scheduled_run_now`,
@@ -145,7 +144,7 @@ impl Shell {
     /// jobs `/scheduled add`, `/scheduled remove`, `/scheduled enable` and
     /// `/scheduled disable` change, and the entries and their state are the
     /// persisted ones rather than a copy the window keeps. The dialog is then re-read
-    /// ([`dialogs::cron::reload`]), so its cards are the stored rows and the
+    /// ([`dialogs::scheduled::reload`]), so its cards are the stored rows and the
     /// outcome is on screen beside them.
     ///
     /// **Run now** spawns an agent run, which needs the runtime the window's
@@ -156,22 +155,20 @@ impl Shell {
     ///
     /// * `ctx` - the frame's context.
     /// * `request` - what the dialog asked for.
-    pub(super) fn run_cron_request(
+    pub(super) fn run_scheduled_request(
         &mut self,
         ctx: &egui::Context,
-        request: dialogs::cron::CronRequest,
+        request: dialogs::scheduled::ScheduledRequest,
     ) {
-        use dialogs::cron::CronRequest;
-        // The dialog lists app jobs only; a config job may have the same id.
-        let app_key = |id: &str| format!("{}:{id}", JobSource::App);
+        use dialogs::scheduled::ScheduledRequest;
         let outcome = match request {
             // The dialog has closed itself; the viewer opens in its place.
-            CronRequest::OpenReport(name) => {
+            ScheduledRequest::OpenReport(name) => {
                 self.app.research_open_from_menu(&name);
                 ctx.request_repaint();
                 return;
             }
-            CronRequest::Add {
+            ScheduledRequest::Add {
                 id,
                 agent,
                 schedule,
@@ -180,21 +177,21 @@ impl Shell {
             } => self
                 .app
                 .scheduled_add(&id, &agent, &schedule, &prompt, reset_session),
-            CronRequest::SetEnabled { id, enabled } => {
-                self.app.scheduled_set_enabled(&app_key(&id), enabled)
+            ScheduledRequest::SetEnabled { key, enabled } => {
+                self.app.scheduled_set_enabled(&key, enabled)
             }
-            CronRequest::SetResetSession { id, reset_session } => self
-                .app
-                .scheduled_set_reset_session(&app_key(&id), reset_session),
-            CronRequest::Delete(id) => self.app.scheduled_delete(&app_key(&id)),
-            CronRequest::Run(id) => match self.runtime() {
-                Some(runtime) => runtime.block_on(self.app.scheduled_run_now(&app_key(&id))),
+            ScheduledRequest::SetResetSession { key, reset_session } => {
+                self.app.scheduled_set_reset_session(&key, reset_session)
+            }
+            ScheduledRequest::Delete(key) => self.app.scheduled_delete(&key),
+            ScheduledRequest::Run(key) => match self.runtime() {
+                Some(runtime) => runtime.block_on(self.app.scheduled_run_now(&key)),
                 None => {
                     Err("The window's runtime is not attached, so no run was started.".to_string())
                 }
             },
         };
-        dialogs::cron::reload(ctx, &self.app, outcome);
+        dialogs::scheduled::reload(ctx, &self.app, outcome);
         ctx.request_repaint();
     }
 

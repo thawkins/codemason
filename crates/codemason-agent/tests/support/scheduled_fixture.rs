@@ -267,6 +267,7 @@ pub fn process(
             stale: Duration::from_millis(400),
             poll: Duration::from_millis(10),
             mcp_wait: Duration::from_secs(20),
+            folder_backend: Duration::from_secs(3),
         },
     );
     Process {

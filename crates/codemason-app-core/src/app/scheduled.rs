@@ -114,6 +114,17 @@ impl App {
         Ok(job.clone())
     }
 
+    /// Where the jobs of the config are set up: the path of the file, as code,
+    /// or `the config` when they come from no file.
+    #[must_use]
+    pub fn scheduled_config_place(&self) -> String {
+        let file = self.job_engine.config().file;
+        file.map_or_else(
+            || "the config".to_string(),
+            |file| format!("`{}`", file.display()),
+        )
+    }
+
     /// The id of the app job that `name` means, to change it.
     ///
     /// # Errors
@@ -126,11 +137,11 @@ impl App {
         match found.map_err(|e| start_refusal(&e, "failed to read the scheduled jobs"))? {
             JobDefinition::App(job) => Ok(job.id),
             JobDefinition::Config(job) => {
-                let file = self.job_engine.config().file.map_or_else(
-                    || "the config".to_string(),
-                    |file| format!("`{}`", file.display()),
-                );
-                Err(format!("`{}` is set up in {file}: change it there", job.id))
+                let place = self.scheduled_config_place();
+                Err(format!(
+                    "`{}` is set up in {place}: change it there",
+                    job.id
+                ))
             }
         }
     }

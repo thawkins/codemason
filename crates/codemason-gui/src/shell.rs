@@ -533,7 +533,7 @@ impl Shell {
                 Some(MenuAction::CodeIndex) => dialogs::code_index::open(ctx),
                 Some(MenuAction::Swarm) => dialogs::swarm::open(ctx),
                 Some(MenuAction::Cleanup) => dialogs::cleanup::open(ctx, &self.app),
-                Some(MenuAction::Cron) => dialogs::cron::open(ctx, &self.app),
+                Some(MenuAction::Scheduled) => dialogs::scheduled::open(ctx, &self.app),
                 Some(MenuAction::Websearch) => {
                     dialogs::websearch::open_for_app(ctx, &self.app);
                 }

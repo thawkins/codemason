@@ -1,7 +1,8 @@
 //! What is shown for a scheduled job of either source, and how a job is found
 //! by the name a person types.
 //!
-//! The commands and the dialog show these texts and add only their layout.
+//! The commands and the dialog show these texts and add only their layout. The
+//! dialog has words of its own for a schedule, made from [`ListedJob::start`].
 //! The value of a webhook's secret is never kept here, only the name of its
 //! variable and whether that is set.
 //!
@@ -10,7 +11,7 @@
 
 use chrono::{DateTime, FixedOffset, Utc};
 use codemason_config::{ConfigJob, ExecutionBackendKind, JobTrigger};
-use codemason_types::schedule::parse_schedule;
+use codemason_types::schedule::{Schedule, parse_schedule};
 use codemason_types::{AppJob, JobSource, ScheduledRun};
 
 /// The path segment that the routes of single runs take, so that no config job
@@ -42,6 +43,15 @@ impl JobDefinition {
         match self {
             Self::App(job) => &job.id,
             Self::Config(job) => &job.id,
+        }
+    }
+
+    /// What its agent is asked to do.
+    #[must_use]
+    pub fn prompt(&self) -> &str {
+        match self {
+            Self::App(job) => &job.prompt,
+            Self::Config(job) => &job.prompt,
         }
     }
 
@@ -101,6 +111,10 @@ pub struct ListedJob {
     /// A switched-off job has a time too, which can stay in the past. To show
     /// when the job runs next, use [`Self::upcoming`].
     pub next_due: Option<DateTime<Utc>>,
+    /// When its newest run started, in any folder and by whatever start. A
+    /// skipped one did not. Never set for a config job that repeats the id of an
+    /// earlier one.
+    pub last_run: Option<DateTime<Utc>>,
     /// Its schedule or webhook starts it: the job is on, and for a config job
     /// the `scheduled` block is too.
     pub switched_on: bool,
@@ -112,6 +126,18 @@ pub struct ListedJob {
     pub backend: String,
     /// `None` for a job without a webhook trigger.
     pub webhook_secret: Option<WebhookSecret>,
+}
+
+/// What starts a job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobStart<'a> {
+    /// A request to this path of the server.
+    Webhook(String),
+    /// Its schedule, whose start is the one the engine keeps to.
+    Schedule(Schedule),
+    /// The text of a schedule that cannot be read, or whose start is not
+    /// settled yet.
+    AsTyped(&'a str),
 }
 
 impl ListedJob {
@@ -154,35 +180,44 @@ impl ListedJob {
     /// shown as typed.
     #[must_use]
     pub fn starts_on(&self, zone: FixedOffset) -> String {
+        match self.start() {
+            JobStart::Webhook(path) => format!("Runs on webhook {path}"),
+            JobStart::Schedule(schedule) => schedule.human_readable_at(zone),
+            JobStart::AsTyped(text) => text.to_string(),
+        }
+    }
+
+    /// What starts the job, for a view with words of its own.
+    #[must_use]
+    pub fn start(&self) -> JobStart<'_> {
         match &self.definition {
-            JobDefinition::App(job) => job.parsed_schedule().map_or_else(
-                |_| job.schedule.clone(),
-                |schedule| schedule.human_readable_at(zone),
-            ),
+            JobDefinition::App(job) => job
+                .parsed_schedule()
+                .map_or(JobStart::AsTyped(&job.schedule), JobStart::Schedule),
             JobDefinition::Config(job) => match &job.trigger {
-                JobTrigger::Webhook => format!("Runs on webhook /scheduled/{}/webhook", job.id),
-                JobTrigger::Schedule { schedule } => self.config_schedule(schedule, zone),
+                JobTrigger::Webhook => JobStart::Webhook(format!("/scheduled/{}/webhook", job.id)),
+                JobTrigger::Schedule { schedule } => self.config_schedule(schedule),
             },
         }
     }
 
-    /// The schedule `text` of a config job in words. A clock time such as `5pm`
-    /// meant a certain day when the timer was made. Read again now it would be
-    /// another, so the stored time is shown, or the text while there is none.
-    fn config_schedule(&self, text: &str, zone: FixedOffset) -> String {
+    /// The schedule `text` of a config job. A clock time such as `5pm` meant a
+    /// certain day when the timer was made. Read again now it would be another,
+    /// so the stored time is used, or the text while there is none.
+    fn config_schedule<'a>(&self, text: &'a str) -> JobStart<'a> {
         let Ok(parsed) = parse_schedule(text, Utc::now()) else {
-            return text.to_string();
+            return JobStart::AsTyped(text);
         };
         let mut schedule = parsed.schedule;
         // Only a full date contains a hyphen.
         let clock_time = schedule.start_at.is_some() && !text.contains('-');
         if clock_time {
             if self.next_due.is_none() {
-                return text.to_string();
+                return JobStart::AsTyped(text);
             }
             schedule.start_at = self.next_due;
         }
-        schedule.human_readable_at(zone)
+        JobStart::Schedule(schedule)
     }
 
     /// The backend when it is not `local`.

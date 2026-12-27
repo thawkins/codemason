@@ -6,11 +6,13 @@
 //! dialog will not accept.
 
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
+use codemason_agent::scheduled::{JobDefinition, ListedJob};
 use codemason_app_core::scheduled_panel::{
-    DurationUnit, KEEP_SESSION, MAX_ID_LEN, NEVER_RUN, PROMPT_PREVIEW_CHARS, RESET_SESSION,
-    SCHEDULE_REQUIRED, ScheduleDraft, ScheduleKind, card_zone, due_summary, last_run_summary,
-    local_start, local_zone, nonexistent_start_message, prompt_summary, schedule_problem,
-    schedule_summary, session_behaviour, session_summary, valid_job_id,
+    DurationUnit, KEEP_SESSION, MAX_ID_LEN, NEVER_RUN, NO_NEXT_RUN, PROMPT_PREVIEW_CHARS,
+    RESET_SESSION, SCHEDULE_REQUIRED, ScheduleDraft, ScheduleKind, card_zone, due_summary,
+    last_run_summary, local_start, local_zone, next_run_summary, nonexistent_start_message,
+    prompt_summary, schedule_in_words, schedule_problem, schedule_summary, session_behaviour,
+    session_summary, valid_job_id,
 };
 use codemason_types::AppJob;
 
@@ -222,16 +224,151 @@ fn test_due_summary_says_a_paused_run_would_run() {
     );
 }
 
+/// A job as it is listed, due at 14:30.
+fn listed(definition: JobDefinition, switched_on: bool) -> ListedJob {
+    ListedJob {
+        definition,
+        directory: "/work".to_string(),
+        next_due: Some(at("2026-01-02T14:30:00Z")),
+        last_run: None,
+        switched_on,
+        running: false,
+        backend: "local".to_string(),
+        webhook_secret: None,
+    }
+}
+
+/// A job of the config that `trigger` starts.
+fn of_config(trigger: &str) -> JobDefinition {
+    let job = format!(r#"{{ "id": "report", "prompt": "Write it", "trigger": {trigger} }}"#);
+    JobDefinition::Config(serde_json::from_str(&job).expect("a valid job"))
+}
+
+#[test]
+fn test_next_run_summary_of_both_sources() {
+    let next = |job: &ListedJob| next_run_summary(job, now(), hour_east());
+    let row = row("2026-01-02T14:30:00Z");
+    let due = "2026-01-02 15:30 +01:00 (in 5h30m)";
+    let app = listed(JobDefinition::App(row.clone()), true);
+    assert_eq!(next(&app).as_deref(), Some(due));
+    let row = AppJob {
+        enabled: false,
+        ..row
+    };
+    let paused = listed(JobDefinition::App(row), false);
+    let would_run = "paused - would run 2026-01-02 15:30 +01:00";
+    assert_eq!(next(&paused).as_deref(), Some(would_run));
+
+    let schedule = r#"{ "kind": "schedule", "schedule": "every 1h" }"#;
+    let on = listed(of_config(schedule), true);
+    assert_eq!(next(&on).as_deref(), Some(due));
+    // The stored time of a job that is off is no promise.
+    let off = listed(of_config(schedule), false);
+    assert_eq!(next(&off).as_deref(), Some(NO_NEXT_RUN));
+
+    let webhook = listed(of_config(r#"{ "kind": "webhook" }"#), true);
+    assert_eq!(next(&webhook), None, "a webhook has no time");
+}
+
+/// The words for the schedule `text` of an app job, one hour east of UTC.
+fn words(text: &str) -> String {
+    let job = listed(JobDefinition::App(scheduled(text)), true);
+    schedule_in_words(&job, hour_east())
+}
+
+#[test]
+fn test_schedule_in_words_spells_out_each_unit() {
+    for (typed, shown) in [
+        ("every 1m", "every minute"),
+        ("every 30m", "every 30 minutes"),
+        ("every 60m", "every hour"),
+        ("every 2h", "every 2 hours"),
+        ("every 1d", "every day"),
+        ("every 10d", "every 10 days"),
+        ("every 7d", "every week"),
+        ("every 2w", "every 2 weeks"),
+        ("every 1mo", "every month"),
+        ("every 3mo", "every 3 months"),
+        // Lengths that are not whole weeks or months are counted in days.
+        ("every 36h", "every 1 day 12 hours"),
+        ("every 90m", "every 1 hour 30 minutes"),
+        ("every 1501m", "every 1 day 1 hour 1 minute"),
+        ("every 1081h", "every 45 days 1 hour"),
+    ] {
+        assert_eq!(words(typed), shown, "{typed}");
+    }
+}
+
+#[test]
+fn test_schedule_in_words_shows_the_start() {
+    let once = "once, at 2026-01-05 10:00 +01:00";
+    assert_eq!(words("at 2026-01-05T09:00:00Z"), once);
+    let repeating = "every 30 minutes, starting 2026-01-05 10:00 +01:00";
+    let typed = "from 2026-01-05T09:00:00Z every 30m";
+    assert_eq!(words(typed), repeating);
+
+    // It stays when the job has run, and while it is paused.
+    let ran = AppJob {
+        next_due: at("2026-02-01T09:30:00Z"),
+        last_fired: Some(at("2026-02-01T09:00:00Z")),
+        enabled: false,
+        ..scheduled(typed)
+    };
+    let job = listed(JobDefinition::App(ran), false);
+    assert_eq!(schedule_in_words(&job, hour_east()), repeating);
+}
+
+#[test]
+fn test_schedule_in_words_of_config_jobs() {
+    let of = |schedule: &str| {
+        let trigger = format!(r#"{{ "kind": "schedule", "schedule": "{schedule}" }}"#);
+        listed(of_config(&trigger), false)
+    };
+    let shown = |job: &ListedJob| schedule_in_words(job, hour_east());
+    let dated = "every 2 weeks, starting 2026-01-05 10:00 +01:00";
+    assert_eq!(shown(&of("from 2026-01-05T09:00:00Z every 14d")), dated);
+
+    // Which 5pm is settled when the timer is made: the stored time is shown,
+    // or the text while there is none.
+    let mut clock = of("from 5pm every 1d");
+    let settled = "every day, starting 2026-01-02 15:30 +01:00";
+    assert_eq!(shown(&clock), settled);
+    clock.next_due = None;
+    assert_eq!(shown(&clock), "from 5pm every 1d");
+
+    assert_eq!(shown(&of("now and then")), "now and then");
+    let webhook = listed(of_config(r#"{ "kind": "webhook" }"#), true);
+    let address = "none, runs on webhook /scheduled/report/webhook";
+    assert_eq!(shown(&webhook), address);
+}
+
+#[test]
+fn test_schedule_in_words_of_a_row_that_does_not_fit() {
+    let unreadable = AppJob {
+        schedule: "now and then".to_string(),
+        ..scheduled("every 1d")
+    };
+    let job = listed(JobDefinition::App(unreadable), true);
+    assert_eq!(schedule_in_words(&job, hour_east()), "now and then");
+    let typed = "at 2026-01-05T09:00:00Z";
+    let without_start = AppJob {
+        start_at: None,
+        ..scheduled(typed)
+    };
+    let job = listed(JobDefinition::App(without_start), true);
+    assert_eq!(schedule_in_words(&job, hour_east()), typed);
+}
+
 #[test]
 fn test_last_run_summary_narrates_never_and_last() {
     let fresh = row("2026-01-02T14:30:00+00:00");
-    assert_eq!(last_run_summary(&fresh, hour_east()), NEVER_RUN);
+    assert_eq!(last_run_summary(fresh.last_fired, hour_east()), NEVER_RUN);
 
     let mut fired = fresh;
     fired.last_fired = Some(at("2026-01-02T08:30:00+00:00"));
     assert_eq!(
-        last_run_summary(&fired, hour_east()),
-        "last run 2026-01-02 09:30 +01:00"
+        last_run_summary(fired.last_fired, hour_east()),
+        "2026-01-02 09:30 +01:00"
     );
 }
 

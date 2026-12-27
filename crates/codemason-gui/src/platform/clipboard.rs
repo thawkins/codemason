@@ -120,7 +120,7 @@ fn is_shift_paste_key(event: &egui::Event) -> bool {
 /// How many images were attached.
 pub fn attach_pasted_images(ctx: &egui::Context, app: &mut App) -> usize {
     // A dialog of the App's own owns the keyboard, and so does one of the
-    // window's overlays (`Ctrl+V` while the Memory editor or the Cron dialog is
+    // window's overlays (`Ctrl+V` while the Memory editor or the Scheduled dialog is
     // up belongs to that dialog, not to the transcript behind it): either way a
     // pasted picture must not be staged as the next message's attachment.
     // The same goes for a pane that keeps everything that is pasted into it.

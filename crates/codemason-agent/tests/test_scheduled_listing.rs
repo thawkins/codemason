@@ -356,6 +356,100 @@ async fn backend_and_notifications_are_shown() {
 }
 
 #[tokio::test]
+async fn the_last_run_of_any_start_is_shown() {
+    let world = World::new();
+    world.add("tides", "every 1h");
+    let process = world.process(vec![definition("hook"), definition("HOOK")]);
+    let last = |name: &str| job(&world.list(&process), name).last_run;
+    assert_eq!((last("app:tides"), last("hook")), (None, None));
+
+    let folder = world.a.path();
+    world.record("app", JobSource::App, "tides", folder, 60);
+    world.record("config", JobSource::Config, "hook", folder, 30);
+    let started = |id: &str| {
+        let run = world.storage.get_scheduled_run(id).expect("read");
+        Some(run.expect("the run").started_at)
+    };
+    assert_eq!(last("tides"), started("app"));
+    assert_eq!(last("hook"), started("config"));
+    let jobs = world.list(&process);
+    assert_eq!(jobs[2].last_run, None, "the second `hook` never runs");
+
+    // A skipped run did not start.
+    let skipped = ScheduledRun {
+        outcome: Some(RunOutcome::Skipped),
+        ended_at: Some(Utc::now()),
+        ..ScheduledRun::start(
+            "skipped".into(),
+            JobSource::Config,
+            "hook".into(),
+            "/work".into(),
+            RunTrigger::Webhook,
+            "local".into(),
+        )
+    };
+    let recorded = world.storage.start_scheduled_run(&skipped, other_owner());
+    assert!(recorded.expect("record a run"));
+    assert_eq!(last("hook"), started("config"));
+}
+
+/// What is logged while it is the subscriber of a thread.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Log {
+    /// How often `text` was logged.
+    fn count(&self, text: &str) -> usize {
+        let logged = self.0.lock().expect("log");
+        String::from_utf8_lossy(&logged).matches(text).count()
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The dialog reads the list every second, and a config that cannot be read is
+/// not in the cache of configs.
+#[tokio::test]
+async fn a_broken_folder_config_is_not_read_for_every_list() {
+    let world = World::new();
+    world.add("tides", "every 1h");
+    world.add("moon", "every 1h");
+    let own = world.a.path().join(".codemason");
+    std::fs::create_dir(&own).expect("config folder");
+    std::fs::write(own.join("codemason.json"), "{ broken").expect("config");
+    let process = world.process(vec![]);
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+    let loads = || log.count("config load failed");
+
+    world.list(&process);
+    assert_eq!(loads(), 1);
+    world.pause("tides");
+    assert_eq!(job(&world.list(&process), "tides").state(), "paused");
+    assert_eq!(loads(), 1, "the second list knows the backend");
+
+    wait_until("the folder is looked at again", || {
+        world.list(&process);
+        loads() == 2
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_job_that_is_off_says_so() {
     let world = World::new();
     world.add("on", "every 1h");

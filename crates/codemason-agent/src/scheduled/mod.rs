@@ -44,7 +44,7 @@ mod run;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
@@ -61,7 +61,9 @@ use handler::{HandlerRun, JobHandler, RESEARCH_AGENT};
 
 pub use app_job::{AppJobError, NewAppJob, add_app_job, set_app_job_enabled};
 pub use job::{ConfigSource, Job, JobKind, service_config};
-pub use listing::{JobDefinition, ListedJob, NameError, WebhookSecret, find_job, run_state};
+pub use listing::{
+    JobDefinition, JobStart, ListedJob, NameError, WebhookSecret, find_job, run_state,
+};
 
 /// A due time passes without a run once an engine that has the job switched off
 /// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
@@ -87,6 +89,9 @@ pub struct EngineTiming {
     /// whose tools its agent would otherwise lack. It is reported as alive
     /// meanwhile.
     pub mcp_wait: Duration,
+    /// For how long [`JobEngine::read_jobs`] remembers the backend that the
+    /// config of a folder sets.
+    pub folder_backend: Duration,
 }
 
 impl Default for EngineTiming {
@@ -96,6 +101,7 @@ impl Default for EngineTiming {
             stale: Duration::from_secs(60),
             poll: Duration::from_millis(250),
             mcp_wait: Duration::from_secs(30),
+            folder_backend: Duration::from_secs(30),
         }
     }
 }
@@ -177,6 +183,9 @@ pub struct JobEngine {
     paused: Mutex<HashMap<TimerKey, PausedDue>>,
     /// The warnings already logged, so that a tick does not repeat them.
     warned: Mutex<HashSet<String>>,
+    /// The backends that [`Self::read_jobs`] looked up in the configs of
+    /// folders, and when.
+    folder_backends: Mutex<HashMap<String, (Instant, String)>>,
     /// The handlers, by the agent name of the jobs they run.
     handlers: Mutex<HashMap<String, Arc<dyn JobHandler>>>,
 }
@@ -265,6 +274,7 @@ impl JobEngine {
             schedules: Mutex::default(),
             paused: Mutex::default(),
             warned: Mutex::default(),
+            folder_backends: Mutex::default(),
             handlers: Mutex::default(),
         })
     }
@@ -341,8 +351,6 @@ impl JobEngine {
     /// The part of [`Self::read_jobs`] that lists the jobs of the app.
     fn read_app_jobs(&self, storage: &Storage) -> anyhow::Result<Vec<ListedJob>> {
         let owner = self.run_owner();
-        // Reading the config of a folder can mean reading files.
-        let mut general_backends = HashMap::new();
         let mut listed = Vec::new();
         for job in storage.list_app_jobs()? {
             // As in `of_handled_job`: this work is done on this computer.
@@ -352,15 +360,14 @@ impl JobEngine {
             } else if let Some(setting) = app_run::project_setting(storage, &job)? {
                 setting
             } else {
-                general_backends
-                    .entry(job.directory.clone())
-                    .or_insert_with_key(|folder| app_run::general_backend(&self.processor, folder))
-                    .clone()
+                self.folder_backend(&job.directory)
             };
             let source = JobSource::App;
+            let last_run = storage.last_scheduled_start(source, &job.id)?;
             listed.push(ListedJob {
                 directory: job.directory.clone(),
                 next_due: job.parsed_schedule().ok().map(|_| job.next_due),
+                last_run: last_run.max(job.last_fired),
                 switched_on: job.enabled,
                 running: storage.has_live_scheduled_run(source, &job.id, &job.directory, owner)?,
                 backend,
@@ -369,6 +376,19 @@ impl JobEngine {
             });
         }
         Ok(listed)
+    }
+
+    /// The label of the backend that the config of `folder` sets, as looked up
+    /// in the last [`EngineTiming::folder_backend`]. A view may ask every
+    /// second, and a config that cannot be read is read, and logged, each time.
+    fn folder_backend(&self, folder: &str) -> String {
+        let mut known = self.folder_backends.lock();
+        known.retain(|_, (read_at, _)| read_at.elapsed() < self.timing.folder_backend);
+        let (_, backend) = known.entry(folder.to_string()).or_insert_with(|| {
+            let backend = app_run::general_backend(&self.processor, folder);
+            (Instant::now(), backend)
+        });
+        backend.clone()
     }
 
     /// The part of [`Self::read_jobs`] that lists the jobs of the config.
@@ -398,11 +418,17 @@ impl JobEngine {
                     !timer.done && def.trigger.schedule() == Some(timer.schedule.as_str())
                 })
                 .map(|timer| timer.next_due);
+            let last_run = if repeated {
+                None
+            } else {
+                storage.last_scheduled_start(job.source(), &job.id)?
+            };
             let running = !repeated
                 && storage.has_live_scheduled_run(job.source(), &job.id, &directory, owner)?;
             listed.push(ListedJob {
                 directory,
                 next_due,
+                last_run,
                 switched_on: service_on && def.enabled,
                 running,
                 backend: def.backend_label().to_string(),
