@@ -154,10 +154,10 @@ async fn laya(model: &'static str) -> (String, Arc<AtomicUsize>) {
     (address, hits)
 }
 
-/// An address on which nothing listens.
+/// An address on which nothing listens. The system never hands out port 1, so no
+/// server of a test running at the same time can be given it.
 fn dead_address() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    format!("http://{}", listener.local_addr().expect("address"))
+    "http://127.0.0.1:1".to_string()
 }
 
 // -- /drift on and /drift off -------------------------------------------------
