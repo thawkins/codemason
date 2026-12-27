@@ -153,7 +153,14 @@ impl Ending {
                 Ok(finish) => {
                     let _ = finish.join(); // INTENTIONAL: a panic in there was reported
                 }
-                Err(err) => tracing::warn!(%err, "cannot save after the loss of the display"),
+                // Not logged: the buffer of the log may be gone from this thread.
+                Err(err) => {
+                    launch.finish(Err(GuiLaunchError::DisplayLost {
+                        saved: false,
+                        cause: Some(format!("no thread to save on: {err}")),
+                    }));
+                    launch.wait_for_program(FINISH_WAIT);
+                }
             }
         });
     }

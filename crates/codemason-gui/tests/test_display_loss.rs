@@ -75,6 +75,14 @@ fn test_display_loss_a_server_that_closes_without_an_answer_is_there() {
     assert!(!is_server_gone(&name, WAIT));
 }
 
+#[test]
+fn test_display_loss_in_doubt_the_server_is_there() {
+    let (_listener, slow) = display();
+    for name in [&*slow, "", "wayland-0", ":", ":x", "127.0.0.1:65535"] {
+        assert!(!is_server_gone(name, WAIT), "{name:?}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn test_display_loss_a_local_server() {
@@ -164,6 +172,9 @@ fn test_display_loss_child() {
         return;
     };
     let folder = std::path::PathBuf::from(folder);
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .try_init();
     std::panic::set_hook(Box::new(|info| {
         display_loss::end_if_lost();
         eprintln!("REPORT {info}");
@@ -211,6 +222,11 @@ fn test_display_loss_child() {
                 let _drawn = shell.shell().borrow_mut();
                 std::process::exit(1);
             }
+            #[cfg(target_os = "linux")]
+            "exit without threads" => {
+                refuse_threads();
+                std::process::exit(1);
+            }
             "app panic" => {
                 let _app = display_loss::app_code();
                 panic!("of the app");
@@ -246,6 +262,23 @@ fn test_display_loss_child() {
     });
     program.join().expect("program");
     eprintln!("RETURNED");
+}
+
+/// Leaves this process so little memory that it cannot start a thread any more.
+#[cfg(target_os = "linux")]
+fn refuse_threads() {
+    let status = std::fs::read_to_string("/proc/self/status").expect("status");
+    let size = status.lines().find_map(|line| line.strip_prefix("VmSize:"));
+    let size = size.and_then(|size| size.trim().strip_suffix(" kB"));
+    let limit = (size.expect("size").parse::<u64>().expect("number") + 1024) * 1024;
+    let limited = Command::new("prlimit")
+        .arg(format!("--pid={}", std::process::id()))
+        .arg(format!("--as={limit}"))
+        .status();
+    assert!(limited.expect("prlimit").success());
+    // The stacks of ended threads are used again.
+    let park = || std::thread::Builder::new().spawn(std::thread::park);
+    while park().is_ok() {}
 }
 
 /// What the program was told of the window's end, in `file`.
@@ -304,6 +337,17 @@ fn test_display_loss_while_the_app_draws_says_that_nothing_is_saved() {
     assert!(told_while.contains("nothing was saved"), "{told_while}");
     let told_else = told("exit", &lost_display(), "lost");
     assert!(!told_else.contains("nothing was saved"), "{told_else}");
+}
+
+/// The program still hears of it, and nothing is logged on the thread that ends, where the
+/// buffer of the log is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_display_loss_without_a_thread_to_save_on_says_so() {
+    let end = end_of("exit without threads", &lost_display());
+    assert_eq!(end, (Some(1), false, false, true));
+    let told = told("exit without threads", &lost_display(), "lost");
+    assert!(told.contains("nothing was saved ("), "{told}");
 }
 
 #[test]

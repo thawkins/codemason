@@ -2241,6 +2241,12 @@ async fn launch_gui(
         launcher,
     }))
     .await;
+    window_end(result)
+}
+
+/// What the end of the window means for the program, which is told here when the display
+/// was lost.
+fn window_end(result: Result<()>) -> Result<()> {
     let Err(e) = result else { return Ok(()) };
     match e.downcast_ref() {
         // The app has saved and stopped what it does when its window is closed. That is
@@ -2249,7 +2255,8 @@ async fn launch_gui(
             cliprintln_err!("codemason: {e}");
             Ok(())
         }
-        // The process ends before `main` could print it.
+        // Said here, as `main` may not get to it: when libX11 calls `exit`, the process
+        // ends as soon as the program has. `program_end` does not say it again.
         Some(codemason_gui::GuiLaunchError::DisplayLost { saved: false, .. }) => {
             cliprintln_err!("codemason: {e}");
             Err(e)
@@ -3068,9 +3075,19 @@ fn main() -> Result<()> {
         .spawn(move || main_body(gui_launcher))
         .map_err(|e| anyhow::anyhow!("failed to spawn program body thread: {e}"))?;
     gui_host.serve();
-    body.join().unwrap_or_else(|payload| {
+    let result = body.join().unwrap_or_else(|payload| {
         std::panic::resume_unwind(payload);
-    })
+    });
+    program_end(result)
+}
+
+/// The end of `main`, which prints an error that it returns. [`window_end`] has already
+/// told of a display that was lost without a save.
+fn program_end(result: Result<()>) -> Result<()> {
+    if !is_clean_exit(&result) {
+        std::process::exit(1);
+    }
+    result
 }
 
 /// Whether the program has ended as it should, so that the next start has nothing to
