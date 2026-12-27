@@ -9,7 +9,7 @@
 #![allow(clippy::future_not_send)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use codemason_agent::event::Event;
@@ -68,6 +68,27 @@ fn named(name: &str) -> Value {
     let mut workflow = approvals(&["accept"]);
     workflow["name"] = name.into();
     workflow
+}
+
+/// What was logged.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Log {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().expect("log")).into_owned()
+    }
+}
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Fixture {
@@ -688,6 +709,74 @@ async fn the_title_names_the_workflow_and_its_state() {
     });
     f.finish(Some(id)).await;
     assert_eq!(title(&f), "codemason - flow", "the side that is shown");
+}
+
+#[tokio::test]
+async fn the_title_of_a_run_that_is_not_read_yet_comes_from_the_list() {
+    let mut f = Fixture::new();
+    let run = f.start_and_park(&approvals(&["accept"])).await;
+    let id = f.app.open_workflow_window();
+    f.finish(Some(id)).await;
+    let mut title_of = |run: &str| {
+        within(&mut f.app, id, |app| {
+            app.workflow_side = WorkflowSide::Run;
+            app.select_workflow_run(run.to_string());
+            assert!(app.workflow_pane.run.is_none(), "it is not read yet");
+        });
+        f.app.workflow_window_title(id)
+    };
+    assert_eq!(title_of(&run), "codemason - flow");
+    assert_eq!(title_of("not-listed"), "codemason - Workflow");
+}
+
+/// What was typed since the save would be asked about, if anybody could see it.
+#[tokio::test]
+async fn closing_a_closed_window_after_its_save_does_not_stop_a_quit() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    within(&mut f.app, id, |app| {
+        describe(app, "mine");
+        app.save_workflow();
+        describe(app, "more");
+        app.close_workflow_editor();
+    });
+    remove_workflow_window_for_tests(&mut f.app, id);
+    f.app.request_quit();
+    f.settle().await;
+    assert!(f.app.quit_confirm_open, "it still asks");
+}
+
+/// Nobody can see the question, so it would only make the quit vanish.
+#[tokio::test]
+async fn a_question_of_a_closed_window_is_logged_and_does_not_stop_a_quit() {
+    let mut f = Fixture::new();
+    f.open("flow").await;
+    let id = f.app.open_workflow_window();
+    let file = f.temp.path().join(".codemason/workflows/flow.json");
+    std::fs::write(&file, "their secret").expect("write");
+    within(&mut f.app, id, |app| {
+        describe(app, "mine");
+        app.save_workflow();
+        app.close_workflow_editor();
+    });
+    remove_workflow_window_for_tests(&mut f.app, id);
+    f.app.request_quit();
+    assert!(f.app.quit_confirm_open);
+
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    f.settle().await;
+    drop(guard);
+    assert!(f.app.quit_confirm_open, "it still asks");
+    let log = log.text();
+    assert!(log.contains("the file has changed on disk"), "{log}");
+    assert!(log.contains("flow.json"), "{log}");
+    assert!(!log.contains("secret"), "{log}");
 }
 
 #[tokio::test]

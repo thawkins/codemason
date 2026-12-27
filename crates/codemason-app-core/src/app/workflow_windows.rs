@@ -24,7 +24,7 @@ use std::time::Instant;
 use super::session_origin::SessionOrigin;
 use super::state::App;
 use super::workflow_editor::WorkflowEditor;
-use super::workflow_tab::WorkflowTabRequest;
+use super::workflow_tab::{WorkflowTabRequest, shown_sides};
 use crate::workflow_pane::{WorkflowPane, WorkflowSide};
 
 /// Why a run does not start once the session of its window is closed.
@@ -96,11 +96,7 @@ pub(super) struct AnyWorkflow<'a> {
 impl AnyWorkflow<'_> {
     /// Whether the housekeeping pass has something to do for it, in its `folder`.
     fn is_pending(&self, folder: &Path) -> bool {
-        let shown = (self.editor.shown, self.pane.shown);
-        let has_new_side = match self.side {
-            WorkflowSide::Edit => shown != (true, false),
-            WorkflowSide::Run => shown != (false, true),
-        };
+        let has_new_side = (self.editor.shown, self.pane.shown) != shown_sides(self.side, true);
         // A run that an action continued is followed only once adopted.
         self.pane.action.is_some()
             || self.editor.is_pending(folder)
@@ -352,6 +348,9 @@ impl App {
     /// `codemason - <workflow>`: the open file, with `*` for unsaved changes, or the
     /// workflow of the run, whichever side is shown, or `Workflow` when nothing is
     /// open. `(answer needed)` follows while the workflow asks something.
+    ///
+    /// A run that is not read yet has its name from the list of runs. One that is
+    /// not listed either is `Workflow` until it is read.
     #[must_use]
     pub fn workflow_window_title(&self, id: WorkflowId) -> String {
         let mut title = "codemason - ".to_string();
@@ -361,7 +360,14 @@ impl App {
         let (editor, pane) = (workflow.editor, workflow.pane);
         let name = match workflow.side {
             WorkflowSide::Edit => editor.document.as_ref().map(|it| &it.file().name),
-            WorkflowSide::Run => pane.run.as_ref().map(|view| &view.report.run.name),
+            WorkflowSide::Run => pane.run.as_ref().map_or_else(
+                || {
+                    let id = pane.selected_run.as_ref()?;
+                    let listed = pane.runs.iter().find(|run| run.id == *id);
+                    listed.map(|run| &run.name)
+                },
+                |view| Some(&view.report.run.name),
+            ),
         };
         title.push_str(name.map_or("Workflow", |name| name));
         if workflow.side == WorkflowSide::Edit && editor.has_unsaved_changes() {
@@ -385,8 +391,7 @@ impl App {
             return;
         };
         let mut removed = parked.remove(at);
-        // So that it does not look up which file a run would use.
-        removed.editor.shown = false;
+        removed.editor.end_with_committed_work();
         if removed.has_work_to_adopt() {
             self.workflow_windows.leaving.push(removed);
         }
@@ -438,11 +443,14 @@ impl App {
         }
         for mut leaving in std::mem::take(&mut self.workflow_windows.leaving) {
             self.exchange_workflow(&mut leaving);
-            self.poll_workflow_editor().await;
+            // What it asks nobody sees, so it does not stop a quit either.
+            self.adopt_ended_workflow_work().await;
             self.poll_workflow_action().await;
             self.exchange_workflow(&mut leaving);
             if leaving.has_work_to_adopt() {
                 self.workflow_windows.leaving.push(leaving);
+            } else {
+                leaving.editor.log_unseen();
             }
         }
     }

@@ -427,6 +427,37 @@ impl WorkflowEditor {
         }
     }
 
+    /// The window is gone: only a save or a start still ends, and nothing follows
+    /// it that a person would be asked about.
+    pub(super) fn end_with_committed_work(&mut self) {
+        self.shown = false;
+        self.next = None;
+        if !self.is_committed() {
+            self.work = None;
+        }
+    }
+
+    /// Log what a person would have to know, but never will: the window is gone.
+    /// A question is only named, because it holds what the file does.
+    pub(super) fn log_unseen(&self) {
+        let question = match &self.question {
+            Some(Question::Unsaved(_)) => Some("unsaved changes"),
+            Some(Question::Changed { .. }) => Some("the file has changed on disk"),
+            Some(Question::Start { .. }) => Some("whether to start a run"),
+            None => None,
+        };
+        if question.is_none() && self.error.is_none() {
+            return;
+        }
+        let path = self.document.as_ref().map(|it| it.file().path.display());
+        tracing::warn!(
+            path = path.map(tracing::field::display),
+            error = self.error.as_deref(),
+            question,
+            "the window of a workflow was closed before its work failed"
+        );
+    }
+
     /// Record that the run in `run_session` has ended. When it is the run being
     /// started, its last event is then handled, and nothing would remove a link.
     pub(crate) fn note_run_end(&mut self, run_session: &str) {
@@ -950,25 +981,38 @@ impl App {
         self.workflow_editor.work = Some(Work { kind, task });
     }
 
+    /// Adopt what the editor's task did if it has ended.
+    ///
+    /// # Returns
+    ///
+    /// Whether it had.
+    pub(super) async fn adopt_ended_workflow_work(&mut self) -> bool {
+        let finished = |work: &mut Work| work.task.is_finished();
+        let Some(work) = self.workflow_editor.work.take_if(finished) else {
+            return false;
+        };
+        match work.task.await {
+            Ok(done) => self.adopt_workflow_work(done),
+            Err(e) => {
+                tracing::error!(error = %e, "a task of the workflow editor died");
+                self.workflow_editor.save_again = false;
+                self.workflow_editor.maybe_only_copy |= work.kind == WorkKind::Save;
+                let why = "The work stopped unexpectedly. The file may have changed.";
+                self.workflow_editor.refuse(why.to_string());
+            }
+        }
+        true
+    }
+
     /// Adopt what the editor's task did, and look up which file a run would use
     /// when that is not known. Called from the housekeeping pass.
     pub(super) async fn poll_workflow_editor(&mut self) {
-        let finished = |work: &mut Work| work.task.is_finished();
-        if let Some(work) = self.workflow_editor.work.take_if(finished) {
-            match work.task.await {
-                Ok(done) => self.adopt_workflow_work(done),
-                Err(e) => {
-                    tracing::error!(error = %e, "a task of the workflow editor died");
-                    self.workflow_editor.save_again = false;
-                    self.workflow_editor.maybe_only_copy |= work.kind == WorkKind::Save;
-                    let why = "The work stopped unexpectedly. The file may have changed.";
-                    self.workflow_editor.refuse(why.to_string());
-                }
-            }
-            // A question that came up meanwhile stops the quit.
-            if self.workflow_editor.question.is_some() && self.quit_confirm_open {
-                self.quit_confirm_cancel();
-            }
+        // A question that came up meanwhile stops the quit.
+        if self.adopt_ended_workflow_work().await
+            && self.workflow_editor.question.is_some()
+            && self.quit_confirm_open
+        {
+            self.quit_confirm_cancel();
         }
         if !self.workflow_editor.lookup_due(&self.workflow_folder())
             || tokio::runtime::Handle::try_current().is_err()

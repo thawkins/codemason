@@ -35,6 +35,14 @@ pub struct WorkflowTabRequest {
     pub gets_keyboard: bool,
 }
 
+/// Which sides can be seen when `side` is chosen: the editor, and the run.
+pub(super) const fn shown_sides(side: WorkflowSide, is_front: bool) -> (bool, bool) {
+    match side {
+        WorkflowSide::Edit => (is_front, false),
+        WorkflowSide::Run => (false, is_front),
+    }
+}
+
 impl App {
     /// Take the request to bring the transcript to the front, if there is one: a
     /// person has opened or selected a session, and wants to see it.
@@ -111,10 +119,7 @@ impl App {
     ///
     /// * `is_front` - whether the tab is in front, wherever it is.
     pub fn note_workflow_tab_front(&mut self, is_front: bool) {
-        let (shows_editor, shows_run) = match self.workflow_side {
-            WorkflowSide::Edit => (is_front, false),
-            WorkflowSide::Run => (false, is_front),
-        };
+        let (shows_editor, shows_run) = shown_sides(self.workflow_side, is_front);
         if std::mem::replace(&mut self.workflow_pane.shown, shows_run) != shows_run && shows_run {
             self.refresh_workflow_pane();
         }
