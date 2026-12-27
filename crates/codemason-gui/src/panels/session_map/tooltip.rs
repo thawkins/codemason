@@ -5,7 +5,7 @@
 
 use codemason_app_core::agent_rows::RowTip;
 use codemason_app_core::message_blocks::{SpecTaskRow, SpecTaskState};
-use egui::{Align2, FontId, Id, Response, Role, Sense, WidgetInfo, vec2};
+use egui::{Align2, FontId, Id, Pos2, Response, Role, Sense, WidgetInfo, vec2};
 
 use crate::material::feedback::{card_divider, card_surface, rested_for_tooltip};
 use crate::material::{elided_galley, one_line};
@@ -17,33 +17,66 @@ use crate::palette::{Palette, rgb};
 const TASK_ROW: f32 = 18.0;
 const TIP_ROOM: f32 = 180.0;
 
-/// Show all there is to say about a run while the pointer rests on its `card`,
-/// or while that has the keyboard.
-pub(super) fn run_tooltip(
-    ui: &egui::Ui,
-    palette: &Palette,
-    card: &Response,
-    tip: &RowTip,
-    tasks: &[SpecTaskRow],
-) {
-    let ctx = ui.ctx();
-    let pointer = ctx.pointer_latest_pos().filter(|_| card.hovered());
-    let anchor = match pointer {
-        Some(at) if rested_for_tooltip(ctx) => at + vec2(12.0, 16.0),
-        None if card.has_focus() => {
-            let to_window = ctx.layer_transform_to_global(ui.layer_id());
-            // Clear of the focus ring.
-            to_window.unwrap_or_default() * card.rect.left_bottom() + vec2(0.0, 8.0)
+/// The tooltip that a run asks for.
+pub(super) struct RunTip {
+    /// The id of the run's card.
+    card: Id,
+    /// Where it goes in the window.
+    at: Pos2,
+    /// Whether the pointer rests on the card; else that has the keyboard.
+    is_pointed_at: bool,
+    /// What it says.
+    text: RowTip,
+    /// The tasks of a spec.
+    tasks: Vec<SpecTaskRow>,
+}
+
+impl RunTip {
+    /// All there is to say about a run while the pointer rests on its `card`, or
+    /// while that has the keyboard, unless `other` goes before it: only one tooltip
+    /// is shown at a time, that of the card under the pointer if there is one.
+    pub(super) fn of(
+        ui: &egui::Ui,
+        card: &Response,
+        text: &RowTip,
+        tasks: &[SpecTaskRow],
+        other: Option<Self>,
+    ) -> Option<Self> {
+        let ctx = ui.ctx();
+        let pointer = ctx.pointer_latest_pos().filter(|_| card.hovered());
+        let (at, is_pointed_at) = match pointer {
+            Some(at) if rested_for_tooltip(ctx) => (at + vec2(12.0, 16.0), true),
+            None if card.has_focus() => {
+                let to_window = ctx.layer_transform_to_global(ui.layer_id());
+                // Clear of the focus ring.
+                let at = to_window.unwrap_or_default() * card.rect.left_bottom();
+                (at + vec2(0.0, 8.0), false)
+            }
+            Some(_) | None => return other,
+        };
+        if other.as_ref().is_some_and(|other| other.is_pointed_at) {
+            return other;
         }
-        Some(_) | None => return,
-    };
-    let id = Id::unique("codemason_session_map_tip");
-    card_surface(ctx, id, tip, anchor, palette, false, |ui| {
-        if !tasks.is_empty() {
-            card_divider(ui, palette);
-            task_list(ui, palette, tasks);
-        }
-    });
+        Some(Self {
+            card: card.id,
+            at,
+            is_pointed_at,
+            text: text.clone(),
+            tasks: tasks.to_vec(),
+        })
+    }
+
+    /// Draw it.
+    pub(super) fn show(&self, ctx: &egui::Context, palette: &Palette) {
+        // Of the card too, as it keeps the size of what it showed last.
+        let id = Id::unique("codemason_session_map_tip").with(self.card);
+        card_surface(ctx, id, &self.text, self.at, palette, false, |ui| {
+            if !self.tasks.is_empty() {
+                card_divider(ui, palette);
+                task_list(ui, palette, &self.tasks);
+            }
+        });
+    }
 }
 
 /// List `tasks` with their states, in as many columns as the window's height

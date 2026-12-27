@@ -796,6 +796,39 @@ async fn the_tooltip_of_a_loop_has_what_does_not_fit() {
     }
 }
 
+/// The keyboard is on the card of one run while the pointer rests on another.
+#[tokio::test]
+async fn only_the_run_under_the_pointer_has_a_tooltip() {
+    // Drawn in this order: the pointer is once after the focus and once before it.
+    for (focused, pointed) in [("one", "two"), ("two", "one")] {
+        let sessions = ["one", "two"].map(|id| {
+            let mut run = a_loop(None);
+            run.spec = Arc::new(LoopSpec::new(id, format!("tidy {id}")));
+            let mut session = session(id, Work::Working);
+            session.loop_run = Some(run);
+            session
+        });
+        let (_temp, mut harness) = harness_of(map(sessions.to_vec(), Vec::new()), false);
+        // Which of the two tooltips are on the screen; only they have the bare goal.
+        let tips = |harness: &Harness<'_, App>| {
+            [focused, pointed].map(|id| has(harness, &format!("tidy {id}")))
+        };
+        let card = |id: &str| format!("Loop: tidy {id}, ");
+        harness.get_by_label_contains(&card(focused)).focus();
+        harness.run_steps(8);
+        assert_eq!(tips(&harness), [true, false], "the focus");
+
+        let at = harness.get_by_label_contains(&card(pointed)).rect();
+        harness.event(Input::PointerMoved(at.center()));
+        harness.run_steps(8);
+        assert_eq!(tips(&harness), [false, true], "the pointer");
+
+        harness.event(Input::PointerMoved(pos2(2.0, 2.0)));
+        harness.run_steps(8);
+        assert_eq!(tips(&harness), [true, false], "the focus");
+    }
+}
+
 #[tokio::test]
 async fn a_loop_that_ends_gets_a_completion_card_and_is_an_event() {
     let (_temp, mut app) = app_with(&["s"]);

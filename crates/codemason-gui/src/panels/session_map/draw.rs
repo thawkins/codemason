@@ -23,7 +23,7 @@ use egui::{
 
 use super::Moment;
 use super::layout::{CardId, LANE_PADDING, Line, LineKind, MapLayout, has_answer};
-use super::tooltip::run_tooltip;
+use super::tooltip::RunTip;
 use super::view::{Slide, View, between};
 use super::words::{self, Run, State};
 use crate::icons::Icon;
@@ -146,6 +146,7 @@ pub(super) fn draw_map(
         moves: view.slide.is_some(),
         action: None,
         focused: None,
+        tip: None,
     };
     let zoom = view.zoom_range();
     let before = view.scene;
@@ -158,6 +159,9 @@ pub(super) fn draw_map(
             scene.show(ui, &mut view.scene, |ui| content.show(ui, events))
         })
         .inner;
+    if let Some(tip) = &content.tip {
+        tip.show(ui.ctx(), palette);
+    }
     let is_moved = view.scene != before;
     view.is_fitted &= !is_moved;
     if let Some(card) = content.focused
@@ -194,6 +198,8 @@ struct Content<'a> {
     action: Option<MapAction>,
     /// The card that was reached by keyboard in this frame.
     focused: Option<Rect>,
+    /// The tooltip of a run, if one is shown.
+    tip: Option<RunTip>,
 }
 
 impl Content<'_> {
@@ -544,7 +550,7 @@ impl Content<'_> {
             controls.extend(drawn.actions);
             ((drawn.card, pressed), controls)
         });
-        run_tooltip(ui, palette, &card, &run.tip, tasks);
+        self.tip = RunTip::of(ui, &card, &run.tip, tasks, self.tip.take());
         pressed
     }
 

@@ -102,6 +102,9 @@ pub struct RunCardResponse {
 /// The card's response, named after all its lines, and those of its buttons,
 /// each named `label title`. All of them take the keyboard; the card cannot be
 /// pressed.
+///
+/// The caller gives each card a scope of its own, since the ids of the buttons come
+/// from `ui` and their labels.
 pub fn run_card(
     ui: &mut egui::Ui,
     palette: &Palette,
