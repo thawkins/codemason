@@ -7,7 +7,8 @@
 //! startup MCP connection state, opens the first session (restore, new or
 //! resume), starts the Auto-fix watcher, loads the input history, starts the
 //! background services (code index, spec manager, scheduled job engine),
-//! records the open-session list and freezes the startup timings. It also sweeps stale pasted-image temp files once.
+//! records the open-session list and freezes the startup timings. It also sweeps
+//! stale pasted-image temp files once.
 //!
 //! Depends on `codemason-agent` (session manager, startup timings),
 //! `codemason-llm` (router and OpenRouter providers) and `codemason-config`

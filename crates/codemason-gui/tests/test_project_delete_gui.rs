@@ -119,7 +119,7 @@ fn every_group_lists_its_entries_by_name() {
         ("Sessions of config jobs (1)", &["untitled 1234abcd"]),
         ("Other sessions (1)", &["helper"]),
         (
-            "Scheduled runs (2)",
+            "Scheduled jobs (2)",
             &["nightly  every 1d", "weekly  paused, every 7d"],
         ),
     ] {

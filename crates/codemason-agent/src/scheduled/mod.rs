@@ -415,7 +415,16 @@ impl JobEngine {
 
     /// The job that `name` means, as [`find_job`] finds it, without the queries
     /// that a list needs.
-    fn find_definition(&self, storage: &Storage, name: &str) -> Result<JobDefinition, StartError> {
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Name`] when `name` does not lead to one job, and
+    /// [`StartError::Storage`] if the query fails.
+    pub fn find_definition(
+        &self,
+        storage: &Storage,
+        name: &str,
+    ) -> Result<JobDefinition, StartError> {
         let app_jobs = storage.list_app_jobs()?.into_iter().map(JobDefinition::App);
         let config_jobs = self.config().jobs.into_iter().map(JobDefinition::Config);
         let jobs: Vec<_> = app_jobs.chain(config_jobs).collect();

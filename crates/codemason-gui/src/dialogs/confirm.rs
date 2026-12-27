@@ -842,7 +842,7 @@ fn deletion_list(ui: &mut egui::Ui, palette: &Palette, contents: &ProjectContent
     });
     let groups = sessions
         .into_iter()
-        .chain([("Scheduled runs", jobs.collect())]);
+        .chain([("Scheduled jobs", jobs.collect())]);
     let area = egui::ScrollArea::vertical()
         .id_salt("row_action_deleted")
         .auto_shrink([false, true])

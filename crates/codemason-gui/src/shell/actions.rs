@@ -143,8 +143,8 @@ impl Shell {
     /// `App::scheduled_set_enabled`, `App::scheduled_run_now`,
     /// `App::scheduled_delete`), so a click in the dialog changes the same stored
     /// jobs `/scheduled add`, `/scheduled remove`, `/scheduled enable` and
-    /// `/scheduled disable` change, and the entries and their state are the persisted ones rather than a copy the
-    /// window keeps. The dialog is then re-read
+    /// `/scheduled disable` change, and the entries and their state are the
+    /// persisted ones rather than a copy the window keeps. The dialog is then re-read
     /// ([`dialogs::cron::reload`]), so its cards are the stored rows and the
     /// outcome is on screen beside them.
     ///

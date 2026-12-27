@@ -779,7 +779,9 @@ impl crate::app::App {
     /// A message when the item has no schedule, the schedule is that of another
     /// project, or the delete fails.
     pub fn research_unschedule(&mut self, name: &str) -> Result<String, String> {
-        self.has_own_schedule(name)?;
+        if !self.has_own_schedule(name)? {
+            return Err(format!("research/{name} is not scheduled"));
+        }
         let line = self.scheduled_delete(&app_key(&research_job_id(name)))?;
         self.status = format!("research: unscheduled '{name}'");
         Ok(line)

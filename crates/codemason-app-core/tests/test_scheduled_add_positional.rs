@@ -421,7 +421,7 @@ async fn test_scheduled_disable_then_enable() {
         .await;
     assert_eq!(app.status, "scheduled: disabled");
     let out = last_text(&app);
-    assert!(out.contains("disabled"), "should say disabled: {out}");
+    assert!(out.contains("`nightly` paused"), "should say paused: {out}");
     let row = app
         .storage
         .app_job("nightly")
@@ -436,7 +436,10 @@ async fn test_scheduled_disable_then_enable() {
     app.execute_slash_command("/scheduled enable nightly").await;
     assert_eq!(app.status, "scheduled: enabled");
     let out = last_text(&app);
-    assert!(out.contains("enabled"), "should say enabled: {out}");
+    assert!(
+        out.contains("`nightly` resumed"),
+        "should say resumed: {out}"
+    );
     let row = app
         .storage
         .app_job("nightly")

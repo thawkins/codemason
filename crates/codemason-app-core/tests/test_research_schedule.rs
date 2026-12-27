@@ -228,7 +228,10 @@ fn test_research_unschedule_removes_the_job() {
         .expect("scheduled");
     app.research_unschedule("ai-tools").expect("removed");
     assert_eq!(app.research_schedules(), Vec::<(String, String)>::new());
-    assert!(app.research_unschedule("ai-tools").is_err());
+    assert_eq!(
+        app.research_unschedule("ai-tools"),
+        Err("research/ai-tools is not scheduled".to_string())
+    );
 }
 
 /// A job of the config may have the id that a research schedule takes.

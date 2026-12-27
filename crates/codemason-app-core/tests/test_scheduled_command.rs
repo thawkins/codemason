@@ -334,6 +334,24 @@ async fn the_details_show_what_the_list_leaves_out() {
     assert_eq!(secret, format!("`{SECRET_ENV}` (set)"));
 }
 
+/// The fence of the prompt is longer than any in it, so all of it is shown as
+/// code, with its own fences.
+#[tokio::test]
+async fn a_prompt_with_a_code_block_stays_in_one_block() {
+    let (_guard, _env, _temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
+    let mut app = make_app();
+    for (id, prompt, fence) in [
+        ("bare", "Run\n\n```\nls\n```\n\nthen stop", "````"),
+        ("long", "Run\n````sh\nls\n````\nand ``` too", "`````"),
+    ] {
+        app.scheduled_add(id, "general", "every 1d", prompt, true)
+            .expect("stored");
+        let text = answer(&mut app, &format!("/scheduled detail {id}")).await;
+        let block = format!("**Prompt:**\n\n{fence}\n{prompt}\n{fence}");
+        assert!(text.ends_with(&block), "{text}");
+    }
+}
+
 #[tokio::test]
 async fn a_prompt_cannot_break_a_table() {
     let (_guard, _env, _temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
@@ -456,6 +474,49 @@ async fn a_config_job_cannot_be_changed_here() {
     assert_eq!(std::fs::read_to_string(&file).expect("read"), FACTS);
     let text = answer(&mut app, "/scheduled").await;
     assert_eq!(row_with(&text, "`weekly`")[4], "Off in config", "{text}");
+}
+
+/// The answer names the job, not what was typed to find it.
+#[tokio::test]
+async fn pausing_and_resuming_tell_the_id_of_the_job() {
+    let (_guard, _env, _temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
+    let mut app = make_app();
+    store_job(&app, "tests", Utc::now() + TimeDelta::days(1));
+
+    let text = answer(&mut app, "/scheduled disable app:tests").await;
+    assert_eq!(
+        text,
+        "From: /scheduled disable\n\n[pause] Scheduled job `tests` paused."
+    );
+    assert_eq!(app.status, "scheduled: disabled");
+    let text = answer(&mut app, "/scheduled enable app:tests").await;
+    assert_eq!(
+        text,
+        "From: /scheduled enable\n\n[ok] Scheduled job `tests` resumed."
+    );
+    assert_eq!(app.status, "scheduled: enabled");
+}
+
+/// Changing a job finds it by its definition alone. So it works while the runs,
+/// which the list also asks for, cannot be read.
+#[tokio::test]
+async fn a_change_does_not_read_the_whole_list() {
+    let (_guard, _env, _temp) = enter_project(FACTS);
+    let mut app = make_app();
+    store_job(&app, "tests", Utc::now() + TimeDelta::days(1));
+    {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch("DROP TABLE scheduled_runs")
+            .expect("drop");
+    }
+    app.scheduled_jobs().expect_err("the list needs the runs");
+
+    app.scheduled_set_enabled("tests", false).expect("paused");
+    app.scheduled_set_reset_session("app:tests", false)
+        .expect("changed");
+    app.scheduled_delete("tests").expect("deleted");
+    let refused = app.scheduled_delete("weekly").expect_err("of the config");
+    assert!(refused.contains("change it there"), "{refused}");
 }
 
 #[tokio::test]

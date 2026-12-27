@@ -138,12 +138,10 @@ impl App {
             }
             "enable" => {
                 let enabled = self.scheduled_set_enabled(rest, true);
-                let enabled = enabled.map(|_| format!("Job `{rest}` enabled."));
                 self.answer_change("enable", enabled, "[ok]", "enabled");
             }
             "disable" => {
                 let disabled = self.scheduled_set_enabled(rest, false);
-                let disabled = disabled.map(|_| format!("Job `{rest}` disabled."));
                 self.answer_change("disable", disabled, "[pause]", "disabled");
             }
             "run" => {
@@ -378,11 +376,19 @@ fn detail(job: &ListedJob, now: DateTime<Utc>) -> String {
             &definition.prompt
         }
     };
+    let fence = fence_around(prompt);
     format!(
-        "## Job `{}`\n\n{}\n**Prompt:**\n\n```\n{prompt}\n```",
+        "## Job `{}`\n\n{}\n**Prompt:**\n\n{fence}\n{prompt}\n{fence}",
         job.id(),
         field_table(fields)
     )
+}
+
+/// The fence of a code block that `text` cannot end early: longer than every
+/// run of backticks in it.
+fn fence_around(text: &str) -> String {
+    let runs = text.split(|c| c != '`').map(str::len);
+    "`".repeat(runs.max().unwrap_or(0).max(2) + 1)
 }
 
 /// The variable of a webhook's secret and whether it is set, never its value.

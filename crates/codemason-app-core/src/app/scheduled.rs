@@ -118,10 +118,12 @@ impl App {
     ///
     /// # Errors
     ///
-    /// As [`Self::scheduled_job`], and for a job of the config a message that
+    /// Returns a message when `name` does not lead to one job or the read
+    /// fails, and for a job of the config a message that
     /// names the file to change it in.
     fn job_to_change(&self, name: &str) -> Result<String, String> {
-        match self.scheduled_job(name)?.definition {
+        let found = self.job_engine.find_definition(&self.storage, name.trim());
+        match found.map_err(|e| start_refusal(&e, "failed to read the scheduled jobs"))? {
             JobDefinition::App(job) => Ok(job.id),
             JobDefinition::Config(job) => {
                 let file = self.job_engine.config().file.map_or_else(

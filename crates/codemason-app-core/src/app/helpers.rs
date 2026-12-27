@@ -33,6 +33,24 @@ impl MentionSpan {
     }
 }
 
+/// Where the blank line before the next bare triple-backtick block of `text`
+/// starts. A block with a longer fence is passed over: what it holds, such as
+/// the prompt of a scheduled job, may contain such a block itself.
+fn next_bare_block(text: &str) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let bare = from + text[from..].find("\n\n```\n")?;
+        let longer = text[from..bare].find("\n\n````");
+        let Some(fence_at) = longer.map(|at| from + at + 2) else {
+            return Some(bare);
+        };
+        let ticks = text[fence_at..].bytes().take_while(|b| *b == b'`').count();
+        let close = format!("\n{}", "`".repeat(ticks));
+        let body = fence_at + ticks;
+        from = body + text[body..].find(&close)? + close.len();
+    }
+}
+
 pub(crate) fn try_extract_research_code_block(text: &str) -> Option<String> {
     if !text.starts_with(FROM_CMD_PREFIX) {
         return None;
@@ -44,12 +62,12 @@ pub(crate) fn try_extract_research_code_block(text: &str) -> Option<String> {
     //
     // The opening fence must be a bare triple-backtick line preceded by a blank
     // line, so the closing fence of a language-tagged block earlier in the text
-    // is not mistaken for an opener.  Four-backtick fences are not emitted by
-    // this codebase, so `\n```` never terminates a block early.
+    // is not mistaken for an opener.  A block with a longer fence stays as it
+    // is (see `next_bare_block`).
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut found = false;
-    while let Some(start) = rest.find("\n\n```\n") {
+    while let Some(start) = next_bare_block(rest) {
         let body_start = start + 5;
         let Some(end_off) = rest[body_start..].find("\n```") else {
             break;
