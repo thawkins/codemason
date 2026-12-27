@@ -302,6 +302,7 @@ fn a_window_comes_to_the_front_for_a_file_that_it_has() {
         rig.windows.commands(id);
     }
     rig.act(|app| app.edit_workflow("flow".to_string()));
+    rig.step_until("the file is read", |app| !app.workflow_editor_reading());
     rig.steps(10);
     assert_eq!(rig.times_raised(ids[0]), 1);
     assert_eq!(rig.times_raised(ids[1]), 0);
