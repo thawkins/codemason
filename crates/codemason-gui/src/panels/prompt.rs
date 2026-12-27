@@ -377,6 +377,23 @@ impl PromptInput {
         self.deferred.clear();
     }
 
+    /// Keep what was typed in this frame for the next [`PromptInput::prepare`], as the
+    /// prompt cannot take it under the dialog that is still on the screen.
+    ///
+    /// # Returns
+    ///
+    /// The focus for the rest of this frame, which is that dialog's.
+    pub(crate) fn defer_typed(&mut self, ctx: &egui::Context) -> Focus {
+        let typed = ctx.input_mut(crate::keys::take_keyboard_input);
+        self.deferred.extend(typed);
+        ctx.request_repaint();
+        Focus::Modal {
+            field_focused: false,
+            field_selection: false,
+            widget_keys: false,
+        }
+    }
+
     /// Drop the word that is being composed, because its next events go elsewhere.
     pub(crate) fn stop_composing(&mut self, ctx: &egui::Context, app: &mut App) {
         if self.composer.is_composing() {

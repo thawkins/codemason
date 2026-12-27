@@ -123,6 +123,8 @@ pub fn permission_bits_enforced() -> bool {
 
 #[path = "test_activity_rows.rs"]
 mod test_activity_rows;
+#[path = "test_any_key_dialog_gui.rs"]
+mod test_any_key_dialog_gui;
 #[path = "test_app_id.rs"]
 mod test_app_id;
 #[path = "test_autofix_panel_gui.rs"]

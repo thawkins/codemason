@@ -201,6 +201,8 @@ files can consume context window.
    require a key, such as local Ollama.)
 5. Choose a model from the provider's discovered model list.
 6. Press `Enter` to confirm.
+7. Any key closes the last dialog, `Provider configured`. You can start to type your
+   prompt at once: text goes to the prompt as well.
 
 Every list in these dialogs (provider, model, router tier, thinking level, Azure
 resource, router provider/bucket) is a modal over the window: move with

@@ -295,6 +295,45 @@ pub(crate) fn is_key_text(input: KeyInput, text: &str) -> bool {
     }
 }
 
+/// Whether the first thing typed in `events` is text for the prompt: a printable
+/// character, a paste, or what an input method composes. A space, a key without a
+/// character and a shortcut are none, whatever follows them.
+///
+/// # Arguments
+///
+/// * `events` - the input of a frame, in order.
+///
+/// # Returns
+///
+/// `false` also when nothing was typed.
+pub(crate) fn starts_with_text(events: &[egui::Event]) -> bool {
+    let is_text = |text: &str| text.chars().any(|c| !c.is_control()) && text != " ";
+    for (i, event) in events.iter().enumerate() {
+        match event {
+            egui::Event::Text(text)
+            | egui::Event::Paste(text)
+            | egui::Event::Ime(egui::ImeEvent::Commit(text)) => return is_text(text),
+            // The input method has begun a word, or ends one that is gone.
+            egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) if !text.is_empty() => {
+                return true;
+            }
+            egui::Event::Copy | egui::Event::Cut | egui::Event::PasteImage(_) => return false,
+            _ => {}
+        }
+        let Some(key) = to_key_input(event) else {
+            continue;
+        };
+        let Some(egui::Event::Text(text)) = events.get(i + 1) else {
+            return false;
+        };
+        // An Alt chord comes with its letter. Any other text that follows a chord was
+        // typed with AltGr.
+        let is_chord = !is_unmodified_by_command(key) && is_key_text(key, text);
+        return matches!(key.key, Key::Char(_)) && !is_chord && is_text(text);
+    }
+    false
+}
+
 /// The characters a text-carrying event holds: a typed `Text` or an IME
 /// commit. Pastes are not typing (the TUI receives them as a paste, never as
 /// keys), so they are not included.
