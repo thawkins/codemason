@@ -584,7 +584,8 @@ impl App {
     }
 
     /// Adopt what every workflow did in the background, start the reads that are
-    /// due, and go on with a quit that waited for them. Called from the housekeeping pass, when no workflow is entered.
+    /// due, and go on with a quit that waited for them. Called from the housekeeping
+    /// pass, when no workflow is entered.
     ///
     /// Each one is entered for it, so that its result finds the folder and session
     /// that it was made for. That also notes the id of a session that was stored

@@ -112,10 +112,16 @@ impl App {
         }
     }
 
-    /// Ask what has to be asked before the quit confirmation, or open that. Waits
-    /// first for the saves and starts that run. Does nothing while the workflows are
-    /// being saved for a quit.
+    /// Ask what has to be asked before the quit confirmation, or open that, because a
+    /// person has just done something for it. Waits first for the saves and starts
+    /// that run. Does nothing while the workflows are being saved for a quit.
     pub(super) fn ask_to_quit(&mut self) {
+        self.ask_to_quit_with(Self::ask_to_leave_workflow);
+    }
+
+    /// [`Self::ask_to_quit`], where `leave` asks the main tab when only that has to be
+    /// asked about.
+    fn ask_to_quit_with(&mut self, leave: fn(&mut Self, Next)) {
         if self.quit_workflows().is_some_and(|it| it.is_saving) {
             return;
         }
@@ -125,7 +131,7 @@ impl App {
             .any(|it| it.editor.is_committed() || it.editor.has_unsaved_changes());
         if !concerns_window {
             self.stop_quit();
-            self.with_main_workflow(|app| app.ask_to_leave_workflow(Next::Quit));
+            self.with_main_workflow(|app| leave(app, Next::Quit));
             return;
         }
         // The main tab can have been asked alone before.
@@ -198,16 +204,20 @@ impl App {
         if has_failed {
             self.stop_quit();
         } else {
-            self.quitting = Quitting::No;
-            // Something can have been typed since.
-            self.ask_to_quit();
+            // It does not save any more.
+            self.quitting = Quitting::Waiting;
+            // Something can have been typed since. The question comes up by itself, so
+            // it does not take the keyboard.
+            self.ask_to_quit_with(Self::leave_workflow);
         }
     }
 
     /// The app goes on after all: close what asks about quitting, forget what was
     /// agreed to be lost by it, and ask again what every workflow asked before.
     pub(super) fn stop_quit(&mut self) {
-        let had_agreed = std::mem::take(&mut self.quit_confirm_open);
+        // Also a second question can follow `DiscardAll`.
+        let had_agreed = self.quit_confirm_open || !matches!(self.quitting, Quitting::No);
+        self.quit_confirm_open = false;
         self.quit_confirm_selected = crate::app::QUIT_CONFIRM_CANCEL;
         self.quitting = Quitting::No;
         self.with_every_workflow(|app| {

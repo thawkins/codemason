@@ -8,13 +8,15 @@
 #![allow(clippy::future_not_send)]
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use codemason_app_core::app::workflow_editor::{Answer, Next, Question};
 use codemason_app_core::app::{
     App, AppDialog, QuitWorkflowsAnswer, WorkflowClosing, WorkflowId,
     remove_workflow_window_for_tests,
 };
-use codemason_app_core::workflow_editor::{Document, Field, Owner, Unfinished};
+use codemason_app_core::diff_view::file_diff;
+use codemason_app_core::workflow_editor::{Document, Field, Named, Owner, Unfinished};
 use codemason_workflow::Edit;
 
 #[path = "workflow_support/windows.rs"]
@@ -134,6 +136,18 @@ impl Fixture {
         self.settle().await;
         self.app.take_workflow_tab_request();
         while self.app.take_workflow_window_request().is_some() {}
+    }
+
+    /// Runs housekeeping passes until the save in the window `id` is adopted, while
+    /// that in the window `slow` never ends: each time it is asked for again.
+    async fn pass_until_saved(&mut self, id: WorkflowId, slow: WorkflowId) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while within(&mut self.app, id, |app| app.workflow_editor_busy()) {
+            assert!(Instant::now() < deadline, "the save never ended");
+            within(&mut self.app, slow, App::save_workflow);
+            self.pass().await;
+        }
+        assert!(within(&mut self.app, slow, |app| app.workflow_editor_busy()));
     }
 
     /// The windows that ask to come to the front, once.
@@ -682,4 +696,162 @@ async fn what_is_being_opened_in_a_window_is_dropped() {
         assert_eq!(windows::name(app), Some("other"));
         assert!(error(app).contains("Asking to quit"), "{}", error(app));
     });
+}
+
+/// It goes on there, with what was to follow it, and nothing follows without it.
+#[tokio::test]
+async fn a_question_survives_the_closing_of_its_window_while_quitting() {
+    for is_at_confirmation in [false, true] {
+        for answer in [Answer::Cancel, Answer::Overwrite] {
+            let mut f = Fixture::new();
+            let id = f.changed_window_with("flow").await;
+            f.changed_window_with("other").await;
+            let before = f.on_disk("flow");
+            f.write("flow", "theirs");
+            within(&mut f.app, id, |app| {
+                app.close_workflow_editor();
+                app.answer_workflow_question(Answer::Save);
+            });
+            f.finish(Some(id)).await;
+            assert!(within(&mut f.app, id, |app| is_changed_question(app)));
+
+            f.app.request_quit();
+            assert_eq!(f.asked_names(), ["flow", "other"]);
+            if is_at_confirmation {
+                f.answer(QuitWorkflowsAnswer::DiscardAll);
+                assert!(f.app.quit_confirm_open);
+            }
+            let closing = f.app.close_workflow_window(id);
+            assert_eq!(closing, WorkflowClosing::BackInMain);
+            if is_at_confirmation {
+                f.app.quit_confirm_cancel();
+            } else {
+                f.answer(QuitWorkflowsAnswer::Cancel);
+            }
+            assert!(is_changed_question(&f.app), "it is back");
+            f.app.answer_workflow_question(answer);
+            f.settle().await;
+            if answer == Answer::Cancel {
+                f.write("flow", &before);
+                f.app.save_workflow();
+                f.settle().await;
+                assert_eq!(windows::name(&f.app), Some("flow"), "it stays open");
+            } else {
+                assert_eq!(windows::name(&f.app), None, "closing was asked for");
+            }
+            assert!(f.on_disk("flow").contains("mine"));
+        }
+    }
+}
+
+/// The person can be typing elsewhere when something comes up by itself.
+#[tokio::test]
+async fn only_a_question_that_was_just_asked_for_gets_the_keyboard() {
+    let mut f = Fixture::new();
+    let id = f.changed_window_with("flow").await;
+    f.open("tab").await;
+    describe(&mut f.app, "mine");
+    f.settle_and_take_requests().await;
+    within(&mut f.app, id, App::save_workflow);
+    f.app.request_quit();
+    assert_eq!(f.app.take_workflow_tab_request(), None, "it waits");
+    f.settle().await;
+    assert!(asks_as_with_one_workflow(&f.app));
+    let request = f.app.take_workflow_tab_request().expect("deferred");
+    assert!(!request.gets_keyboard);
+    f.app.answer_workflow_question(Answer::Cancel);
+
+    f.app.request_quit();
+    assert!(asks_as_with_one_workflow(&f.app));
+    let request = f.app.take_workflow_tab_request().expect("direct");
+    assert!(request.gets_keyboard);
+    f.app.answer_workflow_question(Answer::Cancel);
+
+    within(&mut f.app, id, |app| describe(app, "more"));
+    f.block_saving("flow");
+    f.app.request_quit();
+    f.answer(QuitWorkflowsAnswer::SaveAll);
+    f.settle().await;
+    let (raised, request) = f.app.take_workflow_window_request().expect("failed");
+    assert_eq!(raised, id);
+    assert!(!request.gets_keyboard);
+}
+
+/// Saving uses a name that is being typed, also when it is then refused.
+#[tokio::test]
+async fn a_question_that_comes_back_shows_what_would_be_written() {
+    let mut f = Fixture::new();
+    let id = f.changed_window_with("flow").await;
+    f.write("flow", "theirs");
+    within(&mut f.app, id, App::save_workflow);
+    f.finish(Some(id)).await;
+    f.app.request_quit();
+    within(&mut f.app, id, |app| {
+        leave_unfinished(app);
+        let accept = Named::Step("accept".to_string());
+        document(app).type_name(accept, "agree".to_string());
+    });
+    f.answer(QuitWorkflowsAnswer::SaveAll);
+    assert!(is_quit_over(&f.app));
+    within(&mut f.app, id, |app| {
+        assert!(text(app).contains("agree"));
+        let Some(Question::Changed { on_disk, diff }) = question(app) else {
+            panic!("not asked: {:?}", question(app));
+        };
+        let old = on_disk.as_deref().expect("a file");
+        assert_eq!(*diff, file_diff(&diff.path, old, text(app)));
+    });
+}
+
+/// Also when the question that is cancelled is not the one that was answered so.
+#[tokio::test]
+async fn cancelling_a_second_question_forgets_what_was_agreed_to() {
+    let mut f = Fixture::new();
+    let id = f.changed_window_with("flow").await;
+    let later = f.window_with("later").await;
+    f.open("tab").await;
+    f.app.request_quit();
+    assert_eq!(f.asked_names(), ["flow"]);
+    within(&mut f.app, later, |app| change_under_question(app, "mine"));
+    f.answer(QuitWorkflowsAnswer::DiscardAll);
+    assert_eq!(f.asked_names(), ["flow", "later"]);
+    f.answer(QuitWorkflowsAnswer::Cancel);
+
+    // Only the main tab is asked about, until the window has the same text again.
+    for window in [id, later] {
+        within(&mut f.app, window, |app| assert!(document(app).undo()));
+    }
+    describe(&mut f.app, "mine");
+    f.app.request_quit();
+    assert!(asks_as_with_one_workflow(&f.app));
+    within(&mut f.app, id, |app| assert!(document(app).redo()));
+    f.app.answer_workflow_question(Answer::Discard);
+    assert!(!f.app.quit_confirm_open);
+    assert_eq!(f.asked_names(), ["tab", "flow"]);
+}
+
+#[tokio::test]
+async fn a_failed_save_that_was_made_good_does_not_stop_the_quit() {
+    let mut f = Fixture::new();
+    let failing = f.changed_window_with("failing").await;
+    let slow = f.changed_window_with("slow").await;
+    let before = f.on_disk("failing");
+    f.block_saving("failing");
+    for id in [failing, slow] {
+        within(&mut f.app, id, App::save_workflow);
+    }
+    f.app.request_quit();
+    f.pass_until_saved(failing, slow).await;
+    within(&mut f.app, failing, |app| {
+        assert!(error(app).contains(NOT_A_FILE), "{}", error(app));
+    });
+    std::fs::remove_dir(f.path("failing")).expect("remove");
+    f.write("failing", &before);
+    within(&mut f.app, failing, App::save_workflow);
+    f.pass_until_saved(failing, slow).await;
+    assert!(is_quit_over(&f.app), "it still waits");
+    f.app.take_workflow_window_request();
+    f.settle().await;
+    assert!(f.on_disk("failing").contains("mine"));
+    assert!(f.app.quit_confirm_open);
 }

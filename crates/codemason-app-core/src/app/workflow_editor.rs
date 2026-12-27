@@ -119,9 +119,11 @@ pub struct WorkflowEditor {
     /// Look that up again. The last answer counts until then.
     lookup_again: bool,
     /// The question that one about quitting took the place of. It comes back when the
-    /// app goes on, unless something else was asked.
-    set_aside: Option<Question>,
+    /// app goes on, unless something else was asked. With it is what was to follow,
+    /// which must not be done without the question.
+    set_aside: Option<(Question, Option<Next>)>,
     /// Something that was asked for did not happen since a quit began to wait for it.
+    /// A save that succeeds makes up for it.
     pub(super) has_failed: bool,
     /// The folder that [`Question::Start`] was asked for.
     start_folder: PathBuf,
@@ -379,7 +381,10 @@ impl WorkflowEditor {
         self.question.take_if(|it| it.is_for_window());
         // A start that fails now would be asked about again.
         self.answering.take_if(|it| it.is_for_window());
-        self.set_aside = None;
+        self.set_aside.take_if(|(it, _)| it.is_for_window());
+        if let Some((_, next)) = &mut self.set_aside {
+            next.take_if(|next| next.is_for_window());
+        }
         if self.working() == Some(WorkKind::Read) {
             self.work = None;
             // That was agreed to for the file that is not opened now.
@@ -442,19 +447,25 @@ impl WorkflowEditor {
             self.discarded = None;
         }
         let is_over = !self.has_unsaved_changes();
-        let Some(question) = self.set_aside.take().filter(|_| self.question.is_none()) else {
+        let Some((question, next)) = self.set_aside.take() else {
             return;
         };
+        if self.question.is_some() {
+            return;
+        }
         match question {
             Question::Start { .. } => self.ask(question),
-            Question::Unsaved(_) | Question::Changed { .. } if is_over => {}
+            Question::Unsaved(_) | Question::Changed { .. } if is_over => return,
             Question::Unsaved(_) | Question::Changed { .. } => {
                 // It says why what was chosen there has failed, or why the quit ended.
                 let error = self.error.take();
                 self.ask(question);
                 self.error = error;
+                // A save for the quit can have used a name that was being typed.
+                self.renew_difference();
             }
         }
+        self.next = next;
     }
 
     /// Do not quit any more once this workflow is saved, or asked about: the quit
@@ -934,7 +945,7 @@ impl App {
 
     /// Do `next`, which leaves the open document: at once, once a running save
     /// or start is done, or after asking about unsaved changes.
-    fn leave_workflow(&mut self, next: Next) {
+    pub(super) fn leave_workflow(&mut self, next: Next) {
         let is_looked_for = self.is_looked_for_first(&next);
         let editor = &mut self.workflow_editor;
         if editor.is_committed() {
@@ -962,6 +973,8 @@ impl App {
             // One question at a time.
             self.stop_quit();
             let editor = &mut self.workflow_editor;
+            // That of a question which came back, and is replaced now.
+            editor.next = None;
             editor.show();
             // What is read for this document would ask something else.
             editor.work = None;
@@ -1068,7 +1081,7 @@ impl App {
     pub(super) fn set_workflow_aside_to_quit(&mut self) {
         let editor = &mut self.workflow_editor;
         if let Some(question) = editor.question.take() {
-            editor.set_aside = Some(question);
+            editor.set_aside = Some((question, editor.next.take()));
         }
         if editor.working() == Some(WorkKind::Read) {
             editor.work = None;
@@ -1316,6 +1329,7 @@ impl App {
                     return;
                 }
                 editor.maybe_only_copy = false;
+                editor.has_failed = false;
                 editor.answering = None;
                 if let Some(document) = editor.document.as_mut() {
                     document.mark_saved(text);
