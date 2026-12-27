@@ -531,3 +531,28 @@ async fn agent_limit_with_only_an_approval_left() {
     assert_eq!(starts(&path), ["first"]);
     assert_eq!(end, refused_at("z_more"));
 }
+
+/// Agent steps wait for a place and take one, and a queued one is not counted
+/// as a start before it starts. A check by an agent finds no start left.
+#[test]
+fn agents_queue_for_a_place() {
+    block_on(async {
+        let w = world(vec![ScriptedReply::TextOnly("built it")]);
+        let steps = json!({
+            "a": held("a"),
+            "b": agent(),
+            "c": agent(),
+            "d": agent_check(),
+        });
+        let mut workflow = flow(steps, json!([]));
+        workflow["limits"] = json!({ "parallel": 1, "agent_starts": 2 });
+        // The agents end by themselves, one at a time: there is one place.
+        let acts = [Act::Release("a")];
+
+        let (path, end) = agrees(&w, &workflow, &acts, &[]).await;
+
+        let started: Vec<_> = path.iter().map(|(_, started)| started.clone()).collect();
+        assert_eq!(started, [vec!["a"], vec!["b"], vec!["c"], vec![]]);
+        assert_eq!(end, refused_at("d"));
+    });
+}
