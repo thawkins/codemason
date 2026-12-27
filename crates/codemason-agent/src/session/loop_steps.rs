@@ -2009,7 +2009,7 @@ impl SessionProcessor {
             &turn.model_ref.model_id,
             context_window,
             0,
-            &turn.session_config.compaction,
+            &self.fitted_compaction(session_id, &turn.session_config.compaction, context_window),
             &turn.client,
             &self.event_bus,
             &self.stream_config,

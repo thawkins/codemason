@@ -10,8 +10,9 @@ use codemason_config::compaction::CompactionConfig;
 use codemason_types::llm::{ChatContent, ChatMessage, ContentPart, ToolDefinition};
 
 use crate::compaction::estimator::{
-    IMAGE_TOKEN_ESTIMATE, compaction_threshold, effective_request_tokens, estimate_message_tokens,
-    estimate_request_tokens, estimate_text_tokens, evaluate_trigger,
+    IMAGE_TOKEN_ESTIMATE, compaction_hold, compaction_threshold, effective_request_tokens,
+    estimate_message_tokens, estimate_request_tokens, estimate_text_tokens, evaluate_trigger,
+    fit_keep_to_limit,
 };
 
 fn user_msg(text: &str) -> ChatMessage {
@@ -338,11 +339,11 @@ fn test_evaluate_trigger_fires_when_over_threshold() {
 
 #[test]
 fn test_evaluate_trigger_no_fire_when_under_threshold() {
-    // Default config now uses a 70% threshold.
+    // The default threshold is 40%.
     let config = CompactionConfig::default();
     let decision = evaluate_trigger(&config, 10_000, 0, 100_000, 8_000);
     assert!(!decision.should_compact);
-    assert_eq!(decision.threshold, 70_000);
+    assert_eq!(decision.threshold, 40_000);
 }
 
 #[test]
@@ -392,20 +393,20 @@ fn test_evaluate_trigger_honors_percentage_threshold() {
 }
 
 #[test]
-fn test_evaluate_trigger_default_uses_seventy_percent_floor() {
-    // With the default config the threshold is 70% of the context window,
+fn test_evaluate_trigger_default_uses_forty_percent() {
+    // With the default config the threshold is 40% of the context window,
     // making the trigger independent of the model's absolute context size.
     let config = CompactionConfig::default();
-    let small_window = evaluate_trigger(&config, 7_100, 0, 10_000, 0);
+    let small_window = evaluate_trigger(&config, 4_100, 0, 10_000, 0);
     assert!(small_window.should_compact);
-    assert_eq!(small_window.threshold, 7_000);
+    assert_eq!(small_window.threshold, 4_000);
 
-    let large_window = evaluate_trigger(&config, 71_000, 0, 100_000, 0);
+    let large_window = evaluate_trigger(&config, 41_000, 0, 100_000, 0);
     assert!(large_window.should_compact);
-    assert_eq!(large_window.threshold, 70_000);
+    assert_eq!(large_window.threshold, 40_000);
 
-    let below_floor = evaluate_trigger(&config, 6_999, 0, 10_000, 0);
-    assert!(!below_floor.should_compact);
+    let below = evaluate_trigger(&config, 3_999, 0, 10_000, 0);
+    assert!(!below.should_compact);
 }
 
 // --- PERF-036: RequestTokenTracker ------------------------------------------
@@ -574,18 +575,18 @@ fn test_anchored_request_tokens_without_anchor_prefers_reported() {
 #[test]
 fn test_anchored_request_tokens_trips_trigger_after_tool_growth() {
     let config = CompactionConfig::default();
-    let stale = 65_000u64;
+    let stale = 35_000u64;
     let stale_only = evaluate_trigger(&config, 0, stale, 100_000, 0);
     assert!(
         !stale_only.should_compact,
-        "stale count alone stays under 70%"
+        "stale count alone stays under 40%"
     );
 
-    let current = anchored_request_tokens(stale, Some(60_000), 70_000);
-    let decision = evaluate_trigger(&config, 70_000, current, 100_000, 0);
+    let current = anchored_request_tokens(stale, Some(30_000), 40_000);
+    let decision = evaluate_trigger(&config, 40_000, current, 100_000, 0);
     assert!(
         decision.should_compact,
-        "growth since the report crosses 70%"
+        "growth since the report crosses 40%"
     );
 }
 
@@ -597,14 +598,14 @@ fn test_anchored_request_tokens_trips_trigger_after_tool_growth() {
 fn test_reported_usage_below_threshold_never_compacts() {
     let config = CompactionConfig::default();
     let context_window = 200_000usize;
-    // 140k threshold (70 %); the provider reports 40k of real usage while the
+    // 80k threshold (40 %); the provider reports 40k of real usage while the
     // local estimate - which charges the whole tool catalog - claims 150k.
     let decision = evaluate_trigger(&config, 150_000, 40_000, context_window, 0);
     assert!(
         !decision.should_compact,
-        "reported usage of 40k of 200k is 20%, far under the 70% threshold"
+        "reported usage of 40k of 200k is 20%, under the 40% threshold"
     );
-    assert_eq!(decision.threshold, 140_000);
+    assert_eq!(decision.threshold, 80_000);
     assert_eq!(decision.effective_tokens, 40_000);
 }
 
@@ -781,4 +782,54 @@ fn test_request_fit_limits_apply_the_codex_measurements_only_to_codex() {
         MAX_TOOL_DEFINITIONS
     );
     assert_eq!(request_fit_max_tools("anthropic"), usize::MAX);
+}
+
+/// The fixed part of a request with the built-in tools, about.
+const FIXED: usize = 52_000;
+
+#[test]
+fn test_compaction_hold_waits_for_growth_when_a_compaction_cannot_help() {
+    let config = CompactionConfig::default();
+    let hold = |window, fixed, compacted| compaction_hold(&config, window, fixed, compacted);
+    // Room for a conversation under the limit: the limit alone decides.
+    assert_eq!(hold(200_000, FIXED, None), None);
+    assert_eq!(hold(200_000, FIXED, Some(80_000)), None);
+    // The last compaction left more than the limit: a fifth of the window.
+    assert_eq!(hold(200_000, FIXED, Some(90_000)), Some(130_000));
+    // The fixed part is over the limit: it counts as the starting size.
+    assert_eq!(hold(128_000, FIXED, None), Some(77_600));
+    assert_eq!(hold(128_000, FIXED, Some(77_000)), Some(102_600));
+    // The wait ends where the reply would no longer fit, ...
+    assert_eq!(hold(128_000, FIXED, Some(100_000)), Some(115_200));
+    // ... but a request that a compaction leaves over that size does not get
+    // smaller by another one.
+    assert_eq!(hold(128_000, FIXED, Some(116_000)), Some(141_600));
+    assert_eq!(hold(32_000, FIXED, None), Some(58_400));
+}
+
+/// An explicit limit is used as written; only the wait is added to it.
+#[test]
+fn test_compaction_hold_follows_an_explicit_threshold() {
+    let config = CompactionConfig {
+        threshold: Some(0.2),
+        ..Default::default()
+    };
+    assert_eq!(compaction_hold(&config, 200_000, FIXED, None), Some(92_000));
+    assert_eq!(compaction_hold(&config, 1_000_000, FIXED, None), None);
+}
+
+#[test]
+fn test_fit_keep_to_limit_halves_the_room_under_the_limit() {
+    let kept = |window: usize, fixed, keep| {
+        let mut config = CompactionConfig::default();
+        config.keep.tokens = Some(keep);
+        let fraction = fit_keep_to_limit(&config, window, fixed).keep_fraction();
+        (fraction * window as f64).round() as usize
+    };
+    assert_eq!(kept(200_000, FIXED, 0.2), 14_000, "(80,000 - 52,000) / 2");
+    // Never more than the setting, and the setting when nothing would fit.
+    assert_eq!(kept(200_000, FIXED, 0.05), 10_000);
+    assert_eq!(kept(1_000_000, FIXED, 0.2), 174_000);
+    assert_eq!(kept(1_000_000, 0, 0.2), 200_000);
+    assert_eq!(kept(128_000, FIXED, 0.2), 25_600);
 }

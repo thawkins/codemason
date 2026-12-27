@@ -982,7 +982,7 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 {
   "compaction": {
     "auto": true,
-    "threshold": 0.7,
+    "threshold": 0.4,
     "buffer": 0.10,
     "keep": { "tokens": 0.20 },
     "model": { "provider_id": "ollama", "model_id": "qwen2.5:1.5b" },
@@ -997,7 +997,7 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
 | `auto` | `bool` | `true` | Whether automatic pre-send compaction is enabled. When `false`, only provider context-overflow errors trigger emergency compaction. |
-| `threshold` | `Option<f64>` | `Some(0.7)` | Fraction of context window at which to trigger compaction (0.0-1.0). `None` falls back to buffer-based trigger. Used exactly as written, so `0.5` means 50 %; the 70 % floor applies only to the buffer-based fallback. |
+| `threshold` | `Option<f64>` | `Some(0.4)` | Fraction of context window at which to trigger compaction (0.0-1.0). `None` falls back to buffer-based trigger. Used exactly as written, so `0.5` means 50 %; the 70 % floor applies only to the buffer-based fallback. |
 | `buffer` | `f64` | `0.10` | Token buffer as a fraction of context window. When `threshold` is `None`, triggers when tokens exceed `context_window - max(output_tokens, context_window * buffer)`. |
 | `keep` | `KeepConfig` | `{ tokens: Some(0.20) }` | Recent turns kept verbatim after compaction. |
 | `model` | `Option<CompactionModelRef>` | `None` | Optional fast/cheap model override (`provider_id` + `model_id`) for the `/compact` summarisation call. The session's primary model is used when unset, and the pre-send auto-compaction path always uses the session's primary model (an `AgentNotice` is published when an override is configured). |
@@ -1006,6 +1006,21 @@ Context-window compaction configuration (OpenCode-derived summarisation).
 
 **`KeepConfig`**: `tokens: Option<f64>` (default `Some(0.20)`) — max fraction
 of context window preserved as the verbatim tail.
+
+A compaction makes only the conversation shorter. The system prompt and the
+tool definitions, about 52,000 tokens with the built-in tools, go out with every
+request. Where they alone are over the limit, as with the default and a window of
+128,000 tokens, or where the last compaction left the request over it, another
+one would not help. The next automatic compaction then waits until the request
+has grown by 20 % of the window. It waits at most up to the limit that applies
+when `threshold` is null, so that the reply still fits, unless the compacted
+request is over that limit too. This applies to an explicit `threshold` as well.
+`/compact` and the compaction after a reply that filled the window do not wait.
+
+The kept tail is at most half of what the limit leaves beside the system prompt
+and the tool definitions, and never more than `keep.tokens`, so that a compacted
+conversation has room to grow. When the fixed part alone is over the limit,
+`keep.tokens` applies as it is.
 
 Runtime behaviour:
 - The trigger compares the provider-reported `input_tokens` of the last request
@@ -2245,7 +2260,7 @@ need all of these — every section has defaults, so an empty `{}` is valid.
 
   "compaction": {
     "auto": true,
-    "threshold": 0.7,
+    "threshold": 0.4,
     "buffer": 0.10,
     "keep": { "tokens": 0.20 }
   },

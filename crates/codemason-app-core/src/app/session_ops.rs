@@ -1086,7 +1086,8 @@ impl App {
     ///
     /// Mirrors the agent loop's pre-send check: it fires only when
     /// `compaction.auto` is enabled and the provider-reported context usage of
-    /// the last request exceeds the configured threshold. That count is what
+    /// the last request exceeds the configured threshold, unless a compaction
+    /// cannot help yet (`SessionState::holds_compaction`). That count is what
     /// the status bar and Context panel show as the window percentage, so the
     /// decision matches the number the user is looking at.
     pub(crate) fn should_auto_compact_before_send(&self) -> bool {
@@ -1096,10 +1097,10 @@ impl App {
         {
             return false;
         }
-        if self.session.session_id.is_none()
-            || self.session.messages.is_empty()
-            || self.session.last_input_tokens == 0
-        {
+        let Some(session_id) = self.session.session_id.as_deref() else {
+            return false;
+        };
+        if self.session.messages.is_empty() || self.session.last_input_tokens == 0 {
             return false;
         }
         let config = match codemason_agent::Config::load_for(&self.cwd_path) {
@@ -1122,7 +1123,7 @@ impl App {
 
         // Use the shared estimator logic so the GUI pre-send check matches the
         // agent/server path. The threshold is a fraction of the model's context
-        // window (default 70%), which makes the trigger independent of the
+        // window (default 40%), which makes the trigger independent of the
         // model's absolute context size.
         let threshold = codemason_agent::compaction::compaction_threshold(
             context_window,
@@ -1131,6 +1132,18 @@ impl App {
             config.compaction.threshold,
         ) as u64;
         self.session.last_input_tokens > threshold
+            && !recover_poisoned(
+                self.session_processor
+                    .session_manager
+                    .session_state_cache(session_id)
+                    .lock(),
+                "session_state",
+            )
+            .holds_compaction(
+                &config.compaction,
+                context_window,
+                self.session.last_input_tokens,
+            )
     }
 
     /// Start manual compaction (the `/compact` / `/compress` slash commands)

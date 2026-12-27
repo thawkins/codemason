@@ -32,6 +32,9 @@
 //!   `context_window - max(output_tokens, context_window * buffer_fraction)`,
 //!   raised to at least 70 % of the window.
 //!
+//! Where a compaction cannot bring the request under the threshold, the next
+//! automatic one waits for growth ([`compaction_hold`]).
+//!
 //! The effective count prefers the provider-reported `input_tokens` from the
 //! previous turn when available (FR-002), falling back to the local estimate on
 //! the first request of a session or whenever the provider omits usage data.
@@ -327,8 +330,14 @@ impl RequestTokenTracker {
             self.tool_key = Some(tool_key);
         }
 
-        let system_tokens = system.map_or(0, estimate_text_tokens);
-        system_tokens + self.tool_tokens + self.message_total
+        self.fixed_tokens(system) + self.message_total
+    }
+
+    /// The part of the last [`Self::estimate`] that no compaction makes
+    /// smaller: the system prompt and the tool definitions.
+    #[must_use]
+    pub fn fixed_tokens(&self, system: Option<&str>) -> usize {
+        system.map_or(0, estimate_text_tokens) + self.tool_tokens
     }
 }
 
@@ -485,6 +494,76 @@ pub fn compaction_threshold(
             candidate.max(floor).min(context_window)
         }
     }
+}
+
+/// Fraction of the context window by which a request must grow before the next
+/// automatic compaction, when a compaction cannot bring it under the limit.
+pub const COMPACTION_GROWTH_FRACTION: f64 = 0.2;
+
+/// The request size up to which an automatic compaction is held back, because
+/// it cannot bring the request under the limit.
+///
+/// A request holds more than the conversation: the system prompt and the tool
+/// definitions go out each time, and no summary makes them smaller. When they
+/// are over the limit, or when the last compaction left the request over it,
+/// another one is no use until the request has grown by
+/// [`COMPACTION_GROWTH_FRACTION`] of the window. The wait ends early at the
+/// buffer limit (the one of `threshold: null`), so that the reply still fits,
+/// unless the request starts over that limit already.
+///
+/// # Arguments
+///
+/// * `config` - compaction configuration.
+/// * `context_window` - the model's context window in tokens.
+/// * `fixed_tokens` - size of the system prompt and the tool definitions.
+/// * `compacted_tokens` - size of the first request after the last compaction,
+///   or `None` when there was none on this window.
+///
+/// # Returns
+///
+/// The size, or `None` when a compaction can help and the limit alone decides.
+#[must_use]
+pub fn compaction_hold(
+    config: &CompactionConfig,
+    context_window: usize,
+    fixed_tokens: usize,
+    compacted_tokens: Option<usize>,
+) -> Option<usize> {
+    let limit = compaction_threshold(context_window, 0, config.buffer, config.threshold);
+    let start = fixed_tokens.max(compacted_tokens.unwrap_or(0));
+    if start <= limit {
+        return None;
+    }
+    let grown = start + (context_window as f64 * COMPACTION_GROWTH_FRACTION) as usize;
+    let cap = compaction_threshold(context_window, 0, config.buffer, None);
+    Some(if start < cap { grown.min(cap) } else { grown })
+}
+
+/// The compaction settings with the verbatim tail made to fit under the limit.
+///
+/// The tail may take half of what the limit leaves beside the system prompt
+/// and the tool definitions, so that the conversation has room to grow before
+/// the next compaction. It is never more than the configured `keep.tokens`,
+/// which stays as it is when the fixed part alone is over the limit.
+///
+/// # Arguments
+///
+/// * `config` - compaction configuration.
+/// * `context_window` - the model's context window in tokens.
+/// * `fixed_tokens` - size of the system prompt and the tool definitions.
+#[must_use]
+pub fn fit_keep_to_limit(
+    config: &CompactionConfig,
+    context_window: usize,
+    fixed_tokens: usize,
+) -> CompactionConfig {
+    let mut fitted = config.clone();
+    let limit = compaction_threshold(context_window, 0, config.buffer, config.threshold);
+    if fixed_tokens < limit && context_window > 0 {
+        let share = (limit - fixed_tokens) as f64 / 2.0 / context_window as f64;
+        fitted.keep.tokens = Some(config.keep_fraction().min(share));
+    }
+    fitted
 }
 
 /// Evaluate whether compaction should fire for the upcoming LLM request.

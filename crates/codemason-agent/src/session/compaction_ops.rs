@@ -164,7 +164,7 @@ impl SessionProcessor {
             &effective_model_ref.model_id,
             context_window,
             0,
-            &cfg.compaction,
+            &self.fitted_compaction(session_id, &cfg.compaction, context_window),
             previous_summary.as_deref(),
             &compaction_client,
             &self.event_bus,

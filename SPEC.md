@@ -1035,7 +1035,7 @@ graph LR
 | Phase | Responsibility |
 |-------|----------------|
 | Build Context | Assemble system prompt, memories, code index, conversation history |
-| Compact | Summarise conversation history when the provider-reported context usage (what the status bar shows, plus any growth since that request) exceeds the configured percentage of the model's context window (`threshold`, default 70%) or, when `threshold` is null, `context_window - max(output_tokens, compaction.buffer)` (FR-003); emergency compaction on provider context-overflow errors (FR-004) |
+| Compact | Summarise conversation history when the provider-reported context usage (what the status bar shows, plus any growth since that request) exceeds the configured percentage of the model's context window (`threshold`, default 40%) or, when `threshold` is null, `context_window - max(output_tokens, compaction.buffer)` (FR-003); emergency compaction on provider context-overflow errors (FR-004) |
 | LLM Call | Send request to selected provider |
 | Stream | Emit assistant chunks and tool call events |
 | Execute Tools | Check permissions, run tools, record results |
@@ -1846,14 +1846,14 @@ provider entry (`thinking`, `env`, `models`) still merges.
   },
   // OpenCode-derived summarisation compaction (recommended).
   // Compaction triggers when estimated request tokens exceed the configured
-  // percentage of the model's context window. `threshold: 0.7` means the
-  // summarisation runs once usage crosses 70 % of the available context,
+  // percentage of the model's context window. `threshold: 0.4` means the
+  // summarisation runs once usage crosses 40 % of the available context,
   // regardless of the model's absolute context size. When `threshold` is
   // null, the fraction-based fallback `context_window - max(output_tokens,
   // buffer)` is used instead.
   "compaction": {
     "auto": true,
-    "threshold": 0.7,
+    "threshold": 0.4,
     "buffer": 0.10,
     "keep": { "tokens": 0.20 }
   },
@@ -2030,12 +2030,12 @@ and summary output-token values).
     // overflow compaction runs on provider context-overflow errors (FR-008).
     "auto": true,
     // Fraction of the model's context window at which automatic pre-send
-    // compaction triggers (0.0–1.0). Default: 0.7 (70 %). This is the
-    // recommended, model-independent trigger: 70 % of a 32k window is 22.4k
-    // tokens, while 70 % of a 200k window is 140k tokens. The value is used
+    // compaction triggers (0.0–1.0). Default: 0.4 (40 %), the
+    // same share for every model: 80k tokens of a 200k window, and 400k tokens
+    // of a 1M window. The value is used
     // exactly as written - 0.5 means 50 %. The 70 % floor applies only to the
     // buffer-based fallback used when `threshold` is null.
-    "threshold": 0.7,
+    "threshold": 0.4,
     // Response/safety buffer as a fraction of the model's context window.
     // Only used when `threshold` is null. Compaction then triggers when
     // estimated request tokens exceed context_window - max(output_tokens,
@@ -2063,7 +2063,7 @@ and summary output-token values).
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `auto` | bool | `true` | Enable automatic pre-send compaction (FR-008) |
-| `threshold` | f64 | `0.7` | Fraction of context window that triggers compaction; model-independent, and used exactly as written (so `0.5` means 50 %) |
+| `threshold` | f64 | `0.4` | Fraction of context window that triggers compaction; model-independent, and used exactly as written (so `0.5` means 50 %) |
 | `buffer` | f64 | `0.10` | Fallback response/safety buffer as a fraction of the context window when `threshold` is null (FR-011) |
 | `keep.tokens` | f64 | `0.20` | Fraction of context window reserved for recent turns preserved verbatim (FR-011) |
 | `model` | object | none | Optional fast/cheap model override for the summarisation call (`/compact` and `compact_session` only); the session's primary model is used when unset. The pre-send auto-compaction path always uses the session's primary model and publishes an `AgentNotice` when an override is configured |
@@ -2095,6 +2095,25 @@ An explicit `threshold` is the trigger point and is honoured exactly. When
 70 % of the model's context window, so automatic pre-send compaction never fires
 on routine prompts that fill less than 70 % of the available context. Emergency
 overflow compaction is not subject to this floor.
+
+A compaction makes only the conversation shorter. The system prompt and the
+tool definitions, about 52,000 tokens with the built-in tools, go out with every
+request. Where they alone are over the limit, as with the default and a window of
+128,000 tokens, or where the last compaction left the request over it, another
+one would not help. The next automatic compaction then waits until the request
+has grown by 20 % of the window. It waits at most up to the limit that applies
+when `threshold` is null, so that the reply still fits, unless the compacted
+request is over that limit too. This applies to an explicit `threshold` as well.
+`/compact` and the compaction after a reply that filled the window do not wait.
+Both checks ask `SessionState::holds_compaction`: the one before a prompt is sent
+(`App::should_auto_compact_before_send`) and the one before each request of a
+turn. The first request after a compaction is never compacted, so one prompt is
+not compacted by both.
+
+The kept tail is at most half of what the limit leaves beside the system prompt
+and the tool definitions, and never more than `keep.tokens`, so that a compacted
+conversation has room to grow. When the fixed part alone is over the limit,
+`keep.tokens` applies as it is.
 
 The model's context window is resolved by
 `SessionProcessor::resolve_context_window` from the provider registry's static

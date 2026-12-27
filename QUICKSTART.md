@@ -435,7 +435,7 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
   // Context-window compaction (OpenCode-derived summarisation)
   "compaction": {
     "auto": true,          // auto-summarise before send (FR-008)
-    "threshold": 0.7,    // trigger above 70% of the model's context window (used exactly as written; the 70% floor applies only to the buffer fallback)
+    "threshold": 0.4,    // trigger above 40% of the model's context window, 400k of 1M (used exactly as written; where a compaction cannot get below it, the next one waits for 20% growth)
     "buffer": 0.10,       // fallback response/safety buffer as a fraction of the window when threshold is null (FR-011)
     "keep": { "tokens": 0.20 },  // fraction of the window kept as recent turns verbatim (FR-011)
     // Optional fast/cheap model for the summarisation call (/compact only):

@@ -337,7 +337,7 @@ async fn auto_compact_not_triggered_below_the_threshold() {
     app.session
         .messages
         .push(Message::user_text("slash-support", "earlier turn"));
-    // A 200k window with 40k reported usage: 20%, far under the 70% default.
+    // A 200k window with 40k reported usage: 20%, under the 40% default.
     app.session.selected_model_ctx_window = Some(200_000);
     app.session.last_input_tokens = 40_000;
 
@@ -347,6 +347,40 @@ async fn auto_compact_not_triggered_below_the_threshold() {
         app.session.pending_send_after_compact.is_none(),
         "20% usage must be sent without compacting"
     );
+}
+
+/// A compaction that left the request over the limit is not repeated before
+/// the next prompt, but once the request has grown by a fifth of the window.
+#[tokio::test]
+async fn auto_compact_waits_when_the_last_one_could_not_help() {
+    for (reported, deferred) in [(119_000, false), (131_000, true)] {
+        let (_g, _e, _t, mut app) = isolated_app();
+        configure_provider(&mut app, "ollama", "ollama/qwen3:latest");
+        app.session
+            .messages
+            .push(Message::user_text("slash-support", "earlier turn"));
+        app.session.selected_model_ctx_window = Some(200_000);
+        app.session.last_input_tokens = reported;
+        let id = app.session.session_id.clone().expect("session");
+        let state = app
+            .session_processor
+            .session_manager
+            .session_state_cache(&id);
+        {
+            let mut state = state.lock().expect("state");
+            state.clear_reported_input_tokens();
+            state.note_request(200_000, 50_000, 90_000);
+            state.set_reported_input_tokens(90_000, None);
+        }
+
+        type_and_enter(&mut app, "next turn").await;
+
+        assert_eq!(
+            app.session.pending_send_after_compact.is_some(),
+            deferred,
+            "{reported} tokens, 90,000 after the last compaction"
+        );
+    }
 }
 
 /// `compaction.auto: false` disables the automatic pre-send path entirely; the

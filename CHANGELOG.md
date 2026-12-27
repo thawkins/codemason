@@ -33,6 +33,17 @@
 
 ### Changed
 
+- A conversation is compacted at 40 % of the model's context window by default, no longer
+  at 70 %: at 400,000 tokens of a window of one million. Your own `compaction.threshold`
+  still applies as you wrote it. A `codemason.json` that codemason created, at the first
+  start or with `/init config`, has the line `"threshold": 0.7` and keeps the old value:
+  change it to `0.4` or delete the line.
+- An automatic compaction does not run at every prompt where it cannot help. The system
+  prompt and the tool definitions, about 52,000 tokens, stay in every request. Where they
+  alone are over the limit, as with a window of 128,000 tokens, or a compaction leaves more
+  than the limit, the next one waits until the request has grown by 20 % of the window.
+- A compaction keeps fewer of the latest messages where `compaction.keep.tokens` does not
+  fit under the limit, such as about 14,000 tokens of a window of 200,000.
 - The `Workflow` tab stays in the main window when you move a workflow out, and is empty
   for the next one. `Alt+2` (`Cmd+2` on macOS) always goes to that tab, and no longer to a
   window. `Bring All Tabs Back` brings back one workflow, if the tab is empty.

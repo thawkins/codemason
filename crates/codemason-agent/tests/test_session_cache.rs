@@ -4,6 +4,7 @@
 
 use codemason_agent::compaction::anchored_request_tokens;
 use codemason_agent::session::cache::*;
+use codemason_config::CompactionConfig;
 
 #[test]
 fn test_session_state_persists_last_reported_input_tokens() {
@@ -65,4 +66,35 @@ fn test_session_state_clears_the_reported_pair_after_compaction() {
         55_000,
         "with nothing reported the local estimate decides again"
     );
+}
+
+/// After a compaction the next request goes out as it is; its size, as the
+/// provider counts it, is where the wait for growth starts.
+#[test]
+fn test_session_state_holds_a_compaction_that_cannot_help() {
+    let config = CompactionConfig::default();
+    let mut state = SessionState::new("test-session");
+    state.note_request(200_000, 50_000, 90_000);
+    assert!(!state.holds_compaction(&config, 200_000, 90_000));
+
+    state.set_reported_input_tokens(90_000, None);
+    state.clear_reported_input_tokens();
+    assert!(
+        state.holds_compaction(&config, 200_000, 190_000),
+        "not sent"
+    );
+    state.note_request(200_000, 50_000, 85_000);
+    state.note_request(200_000, 50_000, 86_000);
+    assert!(state.holds_compaction(&config, 200_000, 125_000));
+    assert!(!state.holds_compaction(&config, 200_000, 125_001));
+
+    state.set_reported_input_tokens(100_000, None);
+    state.set_reported_input_tokens(110_000, None);
+    assert!(state.holds_compaction(&config, 200_000, 140_000));
+    assert!(!state.holds_compaction(&config, 200_000, 140_001));
+
+    // Another model, or a new history: nothing is known to stay over the limit.
+    assert!(!state.holds_compaction(&config, 180_000, 100_000));
+    state.clear();
+    assert!(!state.holds_compaction(&config, 200_000, 100_000));
 }

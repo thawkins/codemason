@@ -133,6 +133,9 @@ mod test_cancel_agent_status;
 
 #[path = "test_compacted_stored_history.rs"]
 mod test_compacted_stored_history;
+#[path = "test_compaction_default_threshold.rs"]
+mod test_compaction_default_threshold;
+
 #[path = "test_compaction_flow.rs"]
 mod test_compaction_flow;
 

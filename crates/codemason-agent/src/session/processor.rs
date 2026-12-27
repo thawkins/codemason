@@ -4001,6 +4001,7 @@ impl SessionProcessor {
                 &state.tool_definitions[..],
                 self.get_cached_tool_definition_bytes(),
             );
+            self.note_request(env, state, estimate);
             let current_tokens = crate::compaction::anchored_request_tokens(
                 state.last_reported_input_tokens,
                 state.reported_anchor_estimate,
@@ -4025,7 +4026,18 @@ impl SessionProcessor {
                     "pre-send compaction trigger fired"
                 );
             }
-            if decision.should_compact {
+            if decision.should_compact
+                && !self
+                    .session_manager
+                    .session_state_cache(session_id)
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .holds_compaction(
+                        &turn.session_config.compaction,
+                        context_window,
+                        current_tokens,
+                    )
+            {
                 // Summarise the stored history, replace it in storage
                 // with the compaction message plus the verbatim recent
                 // tail, and send that from this step on.
@@ -4093,12 +4105,25 @@ impl SessionProcessor {
         // next report confirms the request is back under the threshold (the
         // local estimate can undercount system/tool overhead). A summary that
         // did not shrink the history never re-arms.
+        // Up to the buffer limit the session state holds back a compaction
+        // that cannot help (`holds_compaction`); above it the window is full.
         let shrunk = outcome.compressed_tokens < outcome.original_tokens;
         if shrunk {
-            state.rearm_below_threshold = Some(threshold);
+            let full = crate::compaction::request_input_budget(
+                env.context_window,
+                &turn.session_config.compaction,
+            );
+            state.rearm_below_threshold = Some(threshold.max(full));
         }
         state.last_reported_input_tokens = 0;
         self.persist_reported_input_tokens(session_id, 0, None);
+        let estimate = state.token_tracker.estimate(
+            Some(state.system_prompt.as_ref()),
+            &state.chat_messages,
+            &state.tool_definitions[..],
+            self.get_cached_tool_definition_bytes(),
+        );
+        self.note_request(env, state, estimate);
         tracing::info!(
             original_tokens = outcome.original_tokens,
             compressed_tokens = outcome.compressed_tokens,
@@ -4106,6 +4131,48 @@ impl SessionProcessor {
             "pre-send compaction applied"
         );
         shrunk
+    }
+
+    /// Tell the session state about the request of this step
+    /// ([`crate::session::cache::SessionState::note_request`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's loop state, whose token tracker made `estimate`.
+    /// * `estimate` - local estimate of the request.
+    fn note_request(&self, env: &TurnEnv<'_>, state: &TurnState, estimate: usize) {
+        let fixed = state
+            .token_tracker
+            .fixed_tokens(Some(state.system_prompt.as_ref()));
+        self.session_manager
+            .session_state_cache(env.session_id)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note_request(env.context_window, fixed, estimate);
+    }
+
+    /// The compaction settings for `session_id`, with the verbatim tail made to
+    /// fit under the limit ([`crate::compaction::fit_keep_to_limit`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session to compact.
+    /// * `config` - the configured settings.
+    /// * `context_window` - the model's context window in tokens.
+    pub(crate) fn fitted_compaction(
+        &self,
+        session_id: &str,
+        config: &codemason_config::CompactionConfig,
+        context_window: usize,
+    ) -> codemason_config::CompactionConfig {
+        let fixed = self
+            .session_manager
+            .session_state_cache(session_id)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fixed_tokens();
+        crate::compaction::fit_keep_to_limit(config, context_window, fixed)
     }
 
     /// Whether the turn may send another request after the last reply.
@@ -5450,13 +5517,15 @@ impl SessionProcessor {
                                 .to_string(),
                         });
         }
+        let config =
+            self.fitted_compaction(session_id, &turn.session_config.compaction, context_window);
         let compact_result = crate::compaction::compact(
             session_id,
             messages,
             &turn.model_ref.model_id,
             context_window,
             0,
-            &turn.session_config.compaction,
+            &config,
             previous_summary.as_deref(),
             &turn.client,
             &self.event_bus,
@@ -5474,7 +5543,7 @@ impl SessionProcessor {
                 self.store_pre_send_compaction(
                     session_id,
                     &outcome.compaction_message,
-                    &turn.session_config.compaction,
+                    &config,
                     context_window,
                     assistant_msg_id,
                 )
