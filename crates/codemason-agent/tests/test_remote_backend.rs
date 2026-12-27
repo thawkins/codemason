@@ -94,6 +94,10 @@ fn ctx() -> ToolContext {
     }
 }
 
+/// A URL that nothing listens on. The system never hands out port 1, so no server
+/// of a test running at the same time can be given it.
+const DEAD_URL: &str = "http://127.0.0.1:1";
+
 /// A remote backend descriptor with a distinct id per call, so tests that use
 /// the process-wide remote-session cache do not collide.
 fn descriptor(url: Option<&str>) -> BackendConfig {
@@ -496,12 +500,8 @@ async fn remote_session_cache_is_keyed_by_url_not_backend_id() {
         .expect("the first server creates a session");
     assert_eq!(id, "remote-session-1");
 
-    // Reserve and release a port so nothing is listening at the second URL.
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve port");
-    let addr = reserved.local_addr().expect("addr");
-    drop(reserved);
     let mut other = desc.clone();
-    other.url = Some(format!("http://{addr}"));
+    other.url = Some(DEAD_URL.to_string());
     let second = RemoteBackend::from_descriptor(&other);
     let err = second
         .create_session("local-url-key", std::path::Path::new("/work"))
@@ -617,12 +617,7 @@ async fn relay_turn_caps_accumulated_text() {
 async fn relay_turn_fails_when_the_server_is_unreachable() {
     // FR-031, FR-034: an unreachable server fails the turn and never falls back
     // to local execution.
-    // Reserve a port, then release it so nothing is listening.
-    let reserved = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve port");
-    let addr = reserved.local_addr().expect("addr");
-    drop(reserved);
-
-    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&format!("http://{addr}"))));
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(DEAD_URL)));
     let cancel = AtomicBool::new(false);
     let mut on_update = |_u: RemoteUpdate| {};
 
