@@ -23,7 +23,12 @@
 //!         "backend": "local",      // where the agent's commands run; default local
 //!         "directory": "~/Projects/site", // folder the run works in; optional
 //!         "dispatch": [
-//!           { "kind": "slack", "channel": "alerts", "token_env": "SLACK_BOT_TOKEN" }
+//!           {
+//!             "kind": "slack",
+//!             "url": "https://hooks.slack.com/...", // without it nobody is told
+//!             "target": "alerts",                   // channel, repository or project
+//!             "token_env": "SLACK_BOT_TOKEN"        // optional
+//!           }
 //!         ]
 //!       }
 //!     ]
@@ -36,8 +41,7 @@
 //! A dispatch target names the environment variable its credential is read from
 //! (`token_env`), and a job names the one holding its webhook secret
 //! (`webhook_secret_env`); neither value is ever stored in the config file
-//! (FR-035). A `slack`/`linear`/`notion` target without a `token_env` (or a
-//! `github`/`webhook` target without a `url`) is inert, not an error.
+//! (FR-035). A target of any kind without a `url` is inert, not an error.
 
 use std::path::PathBuf;
 
@@ -218,8 +222,8 @@ pub struct DispatchTarget {
     /// The dispatch kind (`slack`, `github`, `linear`, `notion`, or `webhook`
     /// for a generic JSON POST).
     pub kind: String,
-    /// An explicit endpoint URL. Required for `webhook` and an override for
-    /// `github` (a repository issues endpoint).
+    /// The endpoint the payload is posted to. A target without one is inert,
+    /// whatever its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// The name of the environment variable holding the bearer token. The value

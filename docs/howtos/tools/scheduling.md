@@ -32,7 +32,7 @@ Create a scheduled job.
 - `from <timestamp> every <duration>` — repeating from a start time
 - `every <duration>` — repeating from now
 
-Timestamps accept ISO-8601 (`2025-01-15T09:00:00Z`) or natural language
+Timestamps accept ISO-8601 (`2027-01-15T09:00:00Z`) or natural language
 (`"5pm"`, `"5am tomorrow"`). Durations use `<int><unit>` where unit is
 `m`, `h`, `d`, `w`, or `mo`.
 

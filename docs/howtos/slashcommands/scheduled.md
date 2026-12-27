@@ -65,7 +65,7 @@ ids of config jobs ignore upper and lower case.
 | `from <time> every <duration>` | `from 9am every 1d` | Repeats, starting at the given time |
 | `every <duration>` | `every 6h` | Repeats, the first time one duration from now |
 
-A time is ISO-8601 (`2026-01-15T09:00:00Z`) or a clock time (`5pm`, `5:30pm`, `17:00`,
+A time is ISO-8601 (`2027-01-15T09:00:00Z`) or a clock time (`5pm`, `5:30pm`, `17:00`,
 `5am tomorrow`). A clock time is on your own clock and means the next one. A full date
 without a zone is read as UTC here, but as your own time in the dialog.
 
@@ -74,9 +74,11 @@ A duration is `<int><unit>`, with the unit `m` (minutes), `h` (hours), `d` (days
 
 ## Jobs of the app
 
-- A job runs in the project it was added in, whatever project is open. A job added
-  in a session with a worktree of its own is tied to that folder: once the worktree
-  is deleted, its runs end as `error`.
+- A job runs in the project it was added in, whatever project is open. `cdmn serve`
+  runs the jobs of every project too, not only of the folder it was started in, and
+  each job still works in its own folder.
+- A job added in a session with a worktree of its own is tied to that folder: once
+  the worktree is deleted, its runs end as `error`.
 - Its runs share one session, listed in the Sessions pane with a clock. The session
   restarts empty before each run, unless you add the job with `--keep-session`.
 - A run uses the backend of the project. `/backend` is refused in the job's session;
@@ -351,7 +353,7 @@ The routes know the jobs of the config only. Times are in UTC.
 | `GET` | `/scheduled` | bearer | List the jobs and their next times |
 | `GET` | `/scheduled/runs/<id>` | bearer | List the job's 100 newest runs |
 | `POST` | `/scheduled/<id>/run` | bearer | Start a run. `409` while a scheduled or manual run of the job is going in that folder, `404` for an unknown job or one that is off, `503` when the whole block is off |
-| `POST` | `/scheduled/<id>/webhook` | the job's secret | Start a run with the body as payload. `401` for a wrong secret, an unknown job or one that is off; `403` for a job without a secret |
+| `POST` | `/scheduled/<id>/webhook` | the job's secret | Start a run with the body as payload. `401` for a wrong secret, an unknown job or one that is off, also when the whole block is off; `403` for a job without a secret |
 
 Both `POST` routes answer `200` with `run_id`, `job_id`, `trigger` and `backend` as
 soon as the run has started.

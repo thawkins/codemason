@@ -73,12 +73,12 @@ const HELP: &str = "## /scheduled - Jobs that run an agent on a schedule\n\n\
      **Schedule examples:**\n\n\
      | Example | Meaning |\n\
      |---|---|\n\
-     | `at 2025-01-15T09:00:00Z` | One-shot run at 9am UTC on Jan 15 2025 |\n\
+     | `at 2027-01-15T09:00:00Z` | One-shot run at 9am UTC on Jan 15 2027 |\n\
      | `at 5pm` | One-shot at the next 5pm (today or tomorrow) |\n\
      | `every 30m` | Repeat every 30 minutes starting now |\n\
      | `from 5pm tomorrow every 1h` | Repeat hourly, first run at 5pm tomorrow |\n\
      | `every 1d` | Repeat every 24 hours starting now |\n\n\
-     **Timestamps** accept ISO-8601 (`2025-01-15T09:00:00Z`) or \
+     **Timestamps** accept ISO-8601 (`2027-01-15T09:00:00Z`) or \
      natural-language shortcuts: `5pm`, `5:30pm`, `17:00`, `5am tomorrow`.\n\n\
      **Durations:** `<int><unit>` where unit is `m` (mins), `h` (hrs), \
      `d` (days), `w` (wks), or `mo` (months).";

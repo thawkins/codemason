@@ -6593,8 +6593,8 @@ Three schedule forms are supported:
 
 | Form | Behaviour | Example |
 |------|-----------|---------|
-| `at <timestamp>` | One-shot. Fires once at the specified time. | `/scheduled add nightly general at 2025-01-15T09:00:00Z "Run tests"` |
-| `from <timestamp> every <duration>` | Repeating. First fire at the timestamp, then every duration. | `/scheduled add nightly general from 2025-01-15T09:00:00Z every 30m "Run tests"` |
+| `at <timestamp>` | One-shot. Fires once at the specified time. | `/scheduled add nightly general at 2027-01-15T09:00:00Z "Run tests"` |
+| `from <timestamp> every <duration>` | Repeating. First fire at the timestamp, then every duration. | `/scheduled add nightly general from 2027-01-15T09:00:00Z every 30m "Run tests"` |
 | `every <duration>` | Repeating, no explicit start. First fire is duration from now. | `/scheduled add nightly general every 2h "Run tests"` |
 
 Durations are a positive integer + unit:
@@ -6607,8 +6607,8 @@ Durations are a positive integer + unit:
 | `w` | weeks | `wk`, `wks` |
 | `mo` | months (30 days) | `month`, `months` |
 
-Timestamps accept ISO-8601 (e.g. `2025-01-15T09:00:00Z` or
-`2025-01-15T09:00:00+02:00`) or natural-language shortcuts resolved against
+Timestamps accept ISO-8601 (e.g. `2027-01-15T09:00:00Z` or
+`2027-01-15T09:00:00+02:00`) or natural-language shortcuts resolved against
 the user's local timezone:
 
 | Shortcut | Meaning |
