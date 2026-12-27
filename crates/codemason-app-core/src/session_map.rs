@@ -35,6 +35,7 @@ use crate::sessions_sidebar_state::{
 
 mod ends;
 mod events;
+mod jump;
 mod requests;
 mod updates;
 
@@ -398,6 +399,8 @@ pub struct SessionMapState {
     needs_you: usize,
     /// What [`wait_sources`] was when `needs_you` was counted.
     wait_sources: Option<u64>,
+    /// The session to show, until [`App::take_reveal_request`].
+    reveal: Option<String>,
 }
 
 impl SessionMapState {

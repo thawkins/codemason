@@ -65,6 +65,7 @@ mod input;
 mod main_requests;
 mod overlays;
 mod panel_windows;
+mod reveal;
 mod session_windows;
 mod shared;
 
@@ -699,6 +700,7 @@ impl Shell {
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
+            self.follow_reveal_request(ui.ctx());
             self.windows.follow_raised(ui.ctx());
             self.show_tab_menu(ui.ctx(), &palette);
         });

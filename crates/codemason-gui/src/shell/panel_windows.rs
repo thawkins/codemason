@@ -453,6 +453,7 @@ impl Shell {
             WindowKey::Panel(pane) => {
                 self.panel_window_ui(ui, *pane, &title, &palette);
                 self.run_dialog_keys(&ctx);
+                self.follow_reveal_request(&ctx);
                 // What the pane has just read can change its title, and the main
                 // window, which gives it otherwise, may not be drawn for a while.
                 let now = self.title_of(key);
