@@ -6,21 +6,23 @@
 //! typed and lays out the answers. Times are shown on the reader's own clock.
 //!
 //! Depends on `codemason-agent` (the jobs as listed), `codemason-types` (runs
-//! and Markdown tables) and [`crate::scheduled_panel`] (the words for times and
+//! and Markdown tables), [`crate::scheduled_tables`] (the columns, shared with
+//! `cdmn scheduled`) and [`crate::scheduled_panel`] (the words for times and
 //! sessions).
 
-use chrono::{DateTime, FixedOffset, Utc};
-use codemason_agent::scheduled::{AppJobError, JobDefinition, ListedJob, WebhookSecret, run_state};
+use chrono::{DateTime, Utc};
+use codemason_agent::scheduled::{AppJobError, JobDefinition, ListedJob, WebhookSecret};
 use codemason_types::{AppJob, ScheduledRun};
 
 use super::App;
 use super::mdtable::table;
 use crate::scheduled_panel::{
-    card_zone, display_instant, due_in_words, local_zone, schedule_summary, session_summary,
+    card_zone, display_instant, local_zone, schedule_summary, session_summary,
 };
-
-/// How many runs `/scheduled log` shows.
-const LOG_SHOWN: usize = 100;
+use crate::scheduled_tables::{
+    JOB_COLUMNS, LOG_SHOWN, RUN_COLUMNS, agent, empty_log, job_cells, next_due, notes, run_cells,
+    zone_of,
+};
 
 /// The `/scheduled add` flag that keeps a job's session history.
 ///
@@ -206,8 +208,7 @@ impl App {
         let name = Some(name).filter(|name| !name.is_empty());
         match self.scheduled_runs(name, LOG_SHOWN) {
             Ok(runs) if runs.is_empty() => {
-                let of_job = name.map_or_else(String::new, |name| format!(" for job `{name}`"));
-                let text = format!("[i]  No execution log entries{of_job}.");
+                let text = format!("[i]  {}", empty_log(name));
                 self.answer_scheduled("log", &text, "log empty");
             }
             Ok(runs) => {
@@ -333,62 +334,12 @@ fn added_table(job: &AppJob) -> String {
 
 /// The table of `/scheduled list`.
 fn jobs_table(jobs: &[ListedJob], now: DateTime<Utc>) -> String {
-    const HEADERS: [&str; 8] = [
-        "Id", "Source", "Agent", "Starts", "State", "Next due", "Folder", "Notes",
-    ];
     let rows = jobs.iter().map(|job| {
-        let zone = zone_of(job, now);
-        vec![
-            code(job.id()),
-            job.source().to_string(),
-            agent(job).to_string(),
-            job.starts_on(zone),
-            job.state().to_string(),
-            next_due(job, now, zone),
-            job.directory.clone(),
-            notes(job),
-        ]
+        let mut cells = job_cells(job, now);
+        cells[0] = code(&cells[0]);
+        cells.to_vec()
     });
-    table(&HEADERS, rows)
-}
-
-/// The reader's own zone at the time that is shown for `job`.
-fn zone_of(job: &ListedJob, now: DateTime<Utc>) -> FixedOffset {
-    local_zone(job.next_due.unwrap_or(now))
-}
-
-/// The agent of `job`; `default` when a job of the config names none.
-fn agent(job: &ListedJob) -> &str {
-    match &job.definition {
-        JobDefinition::App(job) => &job.agent,
-        JobDefinition::Config(job) => job.agent.as_deref().unwrap_or("default"),
-    }
-}
-
-/// When `job` runs next, or `-` when no schedule will start it.
-fn next_due(job: &ListedJob, now: DateTime<Utc>, zone: FixedOffset) -> String {
-    job.upcoming()
-        .map_or_else(|| "-".to_string(), |due| due_in_words(due, now, zone))
-}
-
-/// What is special about `job`, or `-`.
-fn notes(job: &ListedJob) -> String {
-    let mut notes = Vec::new();
-    if let Some(backend) = job.shown_backend() {
-        notes.push(format!("backend {backend}"));
-    }
-    let kinds = job.notifications();
-    if !kinds.is_empty() {
-        notes.push(format!("notifies {}", kinds.join(", ")));
-    }
-    if job.running {
-        notes.push("running".to_string());
-    }
-    notes.extend(job.warnings());
-    if notes.is_empty() {
-        return "-".to_string();
-    }
-    notes.join("; ")
+    table(&JOB_COLUMNS, rows)
 }
 
 /// What `/scheduled detail` tells of `job`.
@@ -445,19 +396,10 @@ fn secret_text(secret: &WebhookSecret) -> String {
 
 /// The table of `/scheduled log`.
 fn runs_table(runs: &[ScheduledRun]) -> String {
-    const HEADERS: [&str; 7] = [
-        "Started", "Job", "Source", "Trigger", "Outcome", "Backend", "Reason",
-    ];
     let rows = runs.iter().map(|run| {
-        vec![
-            display_instant(run.started_at, local_zone(run.started_at)),
-            code(&run.job_id),
-            run.source.to_string(),
-            run.trigger.as_str().to_string(),
-            run_state(run).to_string(),
-            run.backend.clone(),
-            run.detail.clone().unwrap_or_else(|| "-".to_string()),
-        ]
+        let mut cells = run_cells(run);
+        cells[1] = code(&cells[1]);
+        cells.to_vec()
     });
-    table(&HEADERS, rows)
+    table(&RUN_COLUMNS, rows)
 }

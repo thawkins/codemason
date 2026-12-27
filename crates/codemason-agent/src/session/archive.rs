@@ -65,8 +65,10 @@ pub struct ArchiveManifest {
     pub message_count: usize,
     /// Number of trigger rules exported.
     pub trigger_count: usize,
-    /// Number of cron jobs exported.
-    pub cron_job_count: usize,
+    /// Number of scheduled jobs exported. An archive of an older version does
+    /// not have it.
+    #[serde(default)]
+    pub job_count: usize,
     /// Number of loop state files exported.
     pub loop_state_count: usize,
     /// SHA-256 checksums of all files in the archive.
@@ -96,8 +98,8 @@ pub struct ArchiveProject {
 pub struct ArchiveConfig {
     /// Include trigger rules in the export.
     pub include_triggers: bool,
-    /// Include cron jobs in the export.
-    pub include_cron: bool,
+    /// Include scheduled jobs in the export.
+    pub include_jobs: bool,
     /// Include loop state files in the export.
     pub include_loop_state: bool,
     /// Include run-cost summaries in the export.
@@ -108,7 +110,7 @@ impl Default for ArchiveConfig {
     fn default() -> Self {
         Self {
             include_triggers: true,
-            include_cron: true,
+            include_jobs: true,
             include_loop_state: true,
             include_cost: false,
         }
@@ -121,12 +123,12 @@ impl Default for ArchiveConfig {
 /// - `manifest.json` - archive metadata and SHA-256 checksums
 /// - `transcript.json` - session messages as JSON array
 /// - `triggers.json` - trigger rules (if enabled)
-/// - `cron_jobs.json` - cron job definitions (if enabled)
-/// - `loop-state/` - loop state files for stateful cron jobs (if enabled)
+/// - `scheduled_jobs.json` - scheduled job definitions (if enabled)
+/// - `loop-state/` - loop state files for stateful scheduled jobs (if enabled)
 ///
 /// # Arguments
 ///
-/// * `storage` - Storage backend to read messages and cron jobs
+/// * `storage` - Storage backend to read messages and scheduled jobs
 /// * `session_id` - ID of the session to export
 /// * `output_path` - Path where the archive file will be written
 /// * `config` - Export configuration options
@@ -187,7 +189,7 @@ pub fn export_session_archive(
     // Get the jobs if enabled. Only the jobs of this session are exported:
     // the table holds the jobs of every session and project, and their prompts
     // do not belong in this archive.
-    let cron_jobs: Vec<AppJob> = if config.include_cron {
+    let jobs: Vec<AppJob> = if config.include_jobs {
         storage
             .list_app_jobs_of_session(session_id)
             .context("Failed to list scheduled jobs")?
@@ -214,26 +216,26 @@ pub fn export_session_archive(
         fs::write(&triggers_path, &triggers_json).context("Failed to write triggers.json")?;
     }
 
-    // Write cron_jobs.json if enabled
-    let cron_job_count = cron_jobs.len();
+    // Write scheduled_jobs.json if enabled
+    let job_count = jobs.len();
     let mut loop_state_count = 0;
-    if config.include_cron {
-        let cron_exports = cron_jobs
+    if config.include_jobs {
+        let exports = jobs
             .iter()
-            .map(CronEventExport::from_job)
+            .map(JobExport::from_job)
             .collect::<Result<Vec<_>>>()?;
 
-        let cron_path = temp_path.join("cron_jobs.json");
-        let cron_json =
-            serde_json::to_string_pretty(&cron_exports).context("Failed to serialize cron jobs")?;
-        fs::write(&cron_path, &cron_json).context("Failed to write cron_jobs.json")?;
+        let jobs_path = temp_path.join("scheduled_jobs.json");
+        let jobs_json =
+            serde_json::to_string_pretty(&exports).context("Failed to serialize scheduled jobs")?;
+        fs::write(&jobs_path, &jobs_json).context("Failed to write scheduled_jobs.json")?;
 
         // Copy loop state files if enabled
         if config.include_loop_state {
             let loop_state_dir = temp_path.join("loop-state");
             fs::create_dir_all(&loop_state_dir).context("Failed to create loop-state directory")?;
 
-            for job in cron_jobs.iter().filter(|job| job.stateful) {
+            for job in jobs.iter().filter(|job| job.stateful) {
                 if copy_loop_state(job, &loop_state_dir)? {
                     loop_state_count += 1;
                 }
@@ -255,11 +257,11 @@ pub fn export_session_archive(
         file_checksums.insert("triggers.json".to_string(), triggers_hash);
     }
 
-    // Hash cron_jobs.json if present
-    if config.include_cron {
-        let cron_path = temp_path.join("cron_jobs.json");
-        let cron_hash = sha256_file(&cron_path)?;
-        file_checksums.insert("cron_jobs.json".to_string(), cron_hash);
+    // Hash scheduled_jobs.json if present
+    if config.include_jobs {
+        let jobs_path = temp_path.join("scheduled_jobs.json");
+        let jobs_hash = sha256_file(&jobs_path)?;
+        file_checksums.insert("scheduled_jobs.json".to_string(), jobs_hash);
 
         // Hash loop state files if present
         if config.include_loop_state {
@@ -307,7 +309,7 @@ pub fn export_session_archive(
         created_at: Utc::now().to_rfc3339(),
         message_count: messages.len(),
         trigger_count,
-        cron_job_count,
+        job_count,
         loop_state_count,
         files: file_checksums,
         sensitivity_warning: "This archive contains the full session transcript which may include sensitive information such as API keys, credentials, or proprietary code. Handle with appropriate security measures.".to_string(),
@@ -330,8 +332,8 @@ pub fn export_session_archive(
 pub struct ImportConfig {
     /// Activate trigger rules from the archive.
     pub activate_triggers: bool,
-    /// Activate cron jobs from the archive.
-    pub activate_cron: bool,
+    /// Activate scheduled jobs from the archive.
+    pub activate_jobs: bool,
     /// Restore loop state files from the archive.
     pub restore_loop_state: bool,
     /// Verify SHA-256 checksums before import (fail on mismatch).
@@ -344,7 +346,7 @@ impl Default for ImportConfig {
     fn default() -> Self {
         Self {
             activate_triggers: false,
-            activate_cron: false,
+            activate_jobs: false,
             restore_loop_state: true,
             verify_checksums: true,
             import_triggers: false,
@@ -364,8 +366,8 @@ pub struct ImportResult {
     pub messages_imported: usize,
     /// Number of trigger rules imported.
     pub triggers_imported: usize,
-    /// Number of cron jobs imported.
-    pub cron_jobs_imported: usize,
+    /// Number of scheduled jobs imported.
+    pub jobs_imported: usize,
     /// Number of loop state files restored.
     pub loop_state_files_restored: usize,
     /// Checksum verification was performed.
@@ -379,7 +381,7 @@ pub struct ImportResult {
 ///
 /// # Arguments
 ///
-/// * `storage` - Storage backend to write messages and cron jobs
+/// * `storage` - Storage backend to write messages and scheduled jobs
 /// * `archive_path` - Path to the archive file to import
 /// * `config` - Import configuration options
 ///
@@ -494,14 +496,14 @@ pub async fn import_session_archive(
     // A bad schedule found mid-import would leave a partial import, so every
     // job is built before the first persistent write.
     let session_id = uuid::Uuid::new_v4().to_string();
-    let mut exports: Vec<CronEventExport> = Vec::new();
-    if config.activate_cron {
-        let cron_path = temp_dir.path().join("cron_jobs.json");
-        if cron_path.exists() {
-            let cron_content =
-                fs::read_to_string(&cron_path).context("Failed to read cron_jobs.json")?;
-            exports =
-                serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
+    let mut exports: Vec<JobExport> = Vec::new();
+    if config.activate_jobs {
+        let jobs_path = temp_dir.path().join("scheduled_jobs.json");
+        if jobs_path.exists() {
+            let jobs_content =
+                fs::read_to_string(&jobs_path).context("Failed to read scheduled_jobs.json")?;
+            exports = serde_json::from_str(&jobs_content)
+                .context("Failed to parse scheduled_jobs.json")?;
         }
     }
 
@@ -548,7 +550,7 @@ pub async fn import_session_archive(
         project_id,
         messages_imported: import.messages.len(),
         triggers_imported: import.triggers.len(),
-        cron_jobs_imported: import.jobs.len(),
+        jobs_imported: import.jobs.len(),
         loop_state_files_restored: import.loop_state.len(),
         checksums_verified: config.verify_checksums,
         session_id: import.id,
@@ -755,14 +757,14 @@ fn loop_state_folder(job_folder: &Path) -> Result<Option<PathBuf>> {
 /// none, or when it is not a regular file in a real folder.
 fn copy_loop_state(job: &AppJob, dest: &Path) -> Result<bool> {
     if !codemason_types::valid_job_id(&job.id) {
-        tracing::warn!(cron_id = %job.id, "skipping loop state for an unsafe job id");
+        tracing::warn!(job_id = %job.id, "skipping loop state for an unsafe job id");
         return Ok(false);
     }
     let folder = match loop_state_folder(Path::new(&job.directory)) {
         Ok(Some(folder)) => folder,
         Ok(None) => return Ok(false),
         Err(error) => {
-            tracing::warn!(cron_id = %job.id, error = %error, "skipping loop state");
+            tracing::warn!(job_id = %job.id, error = %error, "skipping loop state");
             return Ok(false);
         }
     };
@@ -983,9 +985,9 @@ fn verify_archive_checksums(extract_dir: &Path, manifest: &ArchiveManifest) -> R
     Ok(())
 }
 
-/// A job as `cron_jobs.json` holds it.
+/// A job as `scheduled_jobs.json` holds it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CronEventExport {
+struct JobExport {
     /// Exported job id; maps the job's loop-state file to its new id.
     id: String,
     agent_type: String,
@@ -1012,12 +1014,12 @@ struct CronEventExport {
     reset_session: bool,
 }
 
-impl CronEventExport {
+impl JobExport {
     /// The archive form of `job`.
     fn from_job(job: &AppJob) -> Result<Self> {
         let schedule = job
             .parsed_schedule()
-            .with_context(|| format!("Invalid schedule for cron job {}", job.id))?;
+            .with_context(|| format!("Invalid schedule for scheduled job {}", job.id))?;
         let form = serde_json::to_value(schedule.form)?;
         Ok(Self {
             id: job.id.clone(),
@@ -1050,7 +1052,7 @@ impl CronEventExport {
             .transpose()
             .with_context(|| {
                 format!(
-                    "Invalid start time {:?} for cron job {}",
+                    "Invalid start time {:?} for scheduled job {}",
                     self.start_at.as_deref().unwrap_or_default(),
                     self.id
                 )
@@ -1067,7 +1069,7 @@ impl CronEventExport {
         )
         .with_context(|| {
             format!(
-                "Invalid schedule {:?} for cron job {}",
+                "Invalid schedule {:?} for scheduled job {}",
                 self.schedule_raw, self.id
             )
         })?;
@@ -1083,7 +1085,7 @@ impl CronEventExport {
     }
 }
 
-/// Default for [`CronEventExport::reset_session`] when the key is absent.
+/// Default for [`JobExport::reset_session`] when the key is absent.
 const fn reset_session_default() -> bool {
     true
 }

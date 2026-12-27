@@ -12,7 +12,7 @@
 //!
 //! These helpers exist only for the CLI presentation surface
 //! (`src/main.rs`, `src/cli.rs`, `src/connectors.rs`, `src/plugins.rs`,
-//! `src/acp_server.rs`, `src/workflow_cli.rs` - the documented `println!`
+//! `src/acp_server.rs`, `src/scheduled_cli.rs`, `src/workflow_cli.rs` - the documented `println!`
 //! exception in `AGENTS-LANGUAGE.md`). Application code keeps using `tracing`.
 
 pub use codemason_types::cli_out::{write_io_log, writeln_io_log};
