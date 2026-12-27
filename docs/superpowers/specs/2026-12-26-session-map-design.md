@@ -52,6 +52,8 @@ presses its button, and is in front of the question, in whichever window shows i
 - **Sessions** are cards: title, branch, state. States: `working`, `needs you:
   permission` / `question` / `plan`, `waits for Auto-fix on #N`, `finished, unread`, `failed`, `idle`. A working or
   waiting card says since when.
+  The session of a job that was created in the app is a card like any other, since it can
+  wait for you too. Runs of jobs from the config file are not shown.
 - **Agents** are small cards below their session: running, paused and waiting ones,
   teammates (`waits for <names>` when blocked), and the 3 newest finished ones. A leader
   that is collapsed in the sidebar is open here, so that nothing that waits is hidden.
