@@ -128,6 +128,9 @@ impl App {
             // Re-read the Auto-fix panel's watched requests and watcher state.
             self.refresh_autofix_panel();
 
+            // Before a session of a workflow window can be closed.
+            self.note_home_session_ids();
+
             // Adopt what the workflow editor did in the background. A run that
             // it started asks the workflow pane for a read.
             self.poll_workflow_editor().await;

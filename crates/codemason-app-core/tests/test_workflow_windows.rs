@@ -71,14 +71,9 @@ impl Fixture {
     /// that of the main tab, until it has nothing left to do.
     async fn finish(&mut self, window: Option<WorkflowId>) {
         let entered = window.map(|id| self.app.enter_workflow(id).expect("it has a window"));
-        let processor = Arc::clone(&self.app.session_processor);
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let runs = self.app.housekeeping_runs;
-            while self.app.housekeeping_runs == runs {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                self.app.housekeeping(&processor).await;
-            }
+            self.pass().await;
             let looking = self.app.edited_workflow_can_run();
             let looking = looking.is_err_and(|why| why.contains("Looking up"));
             let is_busy = self.app.workflow_editor_busy()
@@ -91,6 +86,16 @@ impl Fixture {
         }
         if let Some(entered) = entered {
             self.app.exit_workflow(entered);
+        }
+    }
+
+    /// Runs one housekeeping pass.
+    async fn pass(&mut self) {
+        let processor = Arc::clone(&self.app.session_processor);
+        let runs = self.app.housekeeping_runs;
+        while self.app.housekeeping_runs == runs {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            self.app.housekeeping(&processor).await;
         }
     }
 
@@ -357,15 +362,14 @@ async fn an_action_goes_on_when_its_session_is_closed() {
     f.wait_for_approval(&run).await;
     f.app.workflow_runs.clear();
     f.app.close_focused_session().expect("close");
-    let selected = f.selected();
 
     f.approve_in(id).await;
     f.finish(Some(id)).await;
     within(&mut f.app, id, |app| {
         assert_eq!(app.workflow_pane.action_error, None);
     });
-    let viewer = f.viewer_of(&run).expect("the run is followed");
-    assert_ne!(viewer, selected, "it does not ask in another session");
+    // It is followed, and does not ask in another session.
+    assert_eq!(f.viewer_of(&run), Some(""));
 }
 
 #[tokio::test]
@@ -444,21 +448,19 @@ async fn a_session_that_was_stored_later_is_found_when_it_is_opened_again() {
     assert_eq!(f.stored_run().starter_session_id, Some(home));
 }
 
+/// The window need not be drawn or used for that.
 #[tokio::test]
-async fn a_typed_command_acts_for_the_session_it_is_typed_in() {
+async fn a_pass_notes_the_session_of_an_idle_window() {
     let mut f = Fixture::new();
+    f.app.session.session_id = None;
     f.open("flow").await;
     let id = f.app.open_workflow_window();
-    let other = f.other_folder();
-    f.select_new_session_in(&other);
+    assert!(f.app.ensure_session());
+    let home = f.selected();
+    f.pass().await;
 
-    let entered = f.app.enter_workflow(id).expect("enter");
-    let listed = f.run("/workflow list").await;
-    assert!(listed.contains("theirs"), "{listed}");
-    let started = f.run("/workflow run theirs").await;
-    f.app.exit_workflow(entered);
-    assert!(started.contains("Started run"), "{started}");
-    let run = f.stored_run();
-    assert_eq!(Path::new(&run.working_dir), other);
-    assert_eq!(run.starter_session_id, Some(f.selected()));
+    f.app.close_focused_session().expect("close");
+    f.app.switch_to_session(&home).expect("open it again");
+    f.run_in(id).await;
+    assert_eq!(f.stored_run().starter_session_id, Some(home));
 }

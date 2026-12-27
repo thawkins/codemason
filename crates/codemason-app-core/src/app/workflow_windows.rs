@@ -130,6 +130,7 @@ impl App {
     ///
     /// The id of the workflow, which it had in the main tab already.
     pub fn open_workflow_window(&mut self) -> WorkflowId {
+        debug_assert!(!self.is_swapped_in(), "the home is the selected session");
         let home = Home {
             session: self.session_origin(),
             folder: self.branch_directory(),
@@ -166,7 +167,7 @@ impl App {
         {
             return None;
         }
-        self.note_home_session_id();
+        self.note_home_session_ids();
         Some(EnteredWorkflow(()))
     }
 
@@ -213,20 +214,21 @@ impl App {
         swap(&mut self.workflow_side, side);
     }
 
-    /// Remember the id of the entered window's session, if it had none when the
-    /// workflow was torn off. With it the session is found again after it was
-    /// closed and opened again.
-    fn note_home_session_id(&mut self) {
-        let home = self.workflow_windows.home.as_ref();
-        let Some(origin) = home.map(|home| &home.session) else {
-            return;
-        };
-        if origin.id().is_none()
-            && let Some(renewed) = self.renewed_origin(origin)
-            && let Some(home) = &mut self.workflow_windows.home
-        {
-            home.session = renewed;
+    /// Remember the id of each window's session that had none when the workflow was
+    /// torn off, and was stored since. With it the session is found again after it
+    /// was closed and opened again.
+    pub(super) fn note_home_session_ids(&mut self) {
+        // Out of the App meanwhile, whose sessions are searched.
+        let mut windows = std::mem::take(&mut self.workflow_windows);
+        let parked = windows.parked.iter_mut().filter_map(|it| it.home.as_mut());
+        for home in windows.home.iter_mut().chain(parked) {
+            if home.session.id().is_none()
+                && let Some(renewed) = self.renewed_origin(&home.session)
+            {
+                home.session = renewed;
+            }
         }
+        self.workflow_windows = windows;
     }
 
     /// The folder of the current workflow: its window's, or that of the current
