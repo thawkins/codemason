@@ -1,16 +1,18 @@
-//! The panels and sessions that are shown in windows of their own.
+//! The panels, sessions and workflows that are shown in windows of their own.
 //!
 //! [`PanelWindows`] is the list of them, with what each needs to open: its id,
 //! its size and the place where it opens. The shell draws them
 //! (`crate::shell`), each in frames of its own. It keeps a pane out of the dock
-//! meanwhile, and shows a note ([`OWN_WINDOW_NOTE`]) in the place of a session.
+//! meanwhile, and shows a note ([`OWN_WINDOW_NOTE`]) in the place of a session. In the
+//! place of a workflow it shows an empty one.
 //!
-//! Dependencies: `egui` (viewports), `craft-window` (who draws the frame),
-//! [`crate::dock`] for the panes and [`crate::main_thread`] for the
-//! application id.
+//! Dependencies: `egui` (viewports), `codemason-app-core` for the number of a
+//! workflow, `craft-window` (who draws the frame), [`crate::dock`] for the panes and
+//! [`crate::main_thread`] for the application id.
 
 use std::time::Duration;
 
+use codemason_app_core::app::WorkflowId;
 use craft_window::policy::Frame;
 use egui::{Id, Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 
@@ -54,7 +56,8 @@ const BESIDE: Vec2 = Vec2::new(40.0, 40.0);
 /// The request to show a pane in a window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TearOff {
-    /// The pane. The transcript stands for the selected session.
+    /// The pane. The transcript stands for the selected session, and the workflow
+    /// tab for what is open in it.
     pub pane: PaneId,
     /// Where the pointer let go of its tab, in the main window's points.
     pub pointer: Option<Pos2>,
@@ -67,6 +70,8 @@ pub enum WindowKey {
     Panel(PaneId),
     /// The session with this id, with its transcript and prompt.
     Session(String),
+    /// This workflow, with its editor and its run.
+    Workflow(WorkflowId),
 }
 
 impl From<PaneId> for WindowKey {
@@ -382,7 +387,7 @@ impl PanelWindows {
     pub fn panes(&self) -> Vec<PaneId> {
         let panes = self.windows.iter().filter_map(|window| match window.key {
             WindowKey::Panel(pane) => Some(pane),
-            WindowKey::Session(_) => None,
+            WindowKey::Session(_) | WindowKey::Workflow(_) => None,
         });
         panes.collect()
     }
@@ -416,7 +421,7 @@ impl PanelWindows {
     pub fn builder(&self, key: &WindowKey, title: &str, frame: &Frame) -> Option<ViewportBuilder> {
         let window = self.windows.iter().find(|window| window.key == *key)?;
         let (size, least) = match key {
-            WindowKey::Panel(PaneId::Workflow | PaneId::Diff) => (LARGE, LEAST),
+            WindowKey::Panel(PaneId::Diff) | WindowKey::Workflow(_) => (LARGE, LEAST),
             WindowKey::Panel(_) => (SMALL, LEAST),
             WindowKey::Session(_) => (SESSION, LEAST_SESSION),
         };
@@ -462,14 +467,14 @@ struct Counts {
 }
 
 impl Counts {
-    /// The egui memory slot of the counts of the window being drawn.
-    fn slot(ctx: &egui::Context) -> Id {
-        Id::unique(("codemason_panel_window_counts", ctx.viewport_id()))
+    /// The egui memory slot of the counts of `window`.
+    fn slot(window: ViewportId) -> Id {
+        Id::unique(("codemason_panel_window_counts", window))
     }
 
     /// The counts of the window being drawn. The main window never starts again.
     fn of(ctx: &egui::Context) -> Self {
-        let slot = Self::slot(ctx);
+        let slot = Self::slot(ctx.viewport_id());
         ctx.data(|d| d.get_temp(slot)).unwrap_or_default()
     }
 }
@@ -496,8 +501,18 @@ pub fn forget_old_focus(ctx: &egui::Context) {
         counts.base.0 + ctx.cumulative_frame_nr(),
         counts.base.1 + ctx.cumulative_pass_nr(),
     );
-    let slot = Counts::slot(ctx);
+    let slot = Counts::slot(ctx.viewport_id());
     ctx.data_mut(|d| d.insert_temp(slot, counts));
+}
+
+/// Forget the counts of `window`, which never opens again.
+///
+/// # Arguments
+///
+/// * `ctx` - the context that all windows share.
+/// * `window` - the id of the closed window.
+pub(crate) fn forget_window(ctx: &egui::Context, window: ViewportId) {
+    ctx.data_mut(|d| d.remove::<Counts>(Counts::slot(window)));
 }
 
 /// The number of the frame of the window being drawn, for a record that is only good

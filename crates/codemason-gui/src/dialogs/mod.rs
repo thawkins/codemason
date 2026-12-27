@@ -204,8 +204,8 @@ pub enum ActiveDialog {
 impl From<AppDialog> for ActiveDialog {
     fn from(dialog: AppDialog) -> Self {
         match dialog {
-            // Both take the place of every other dialog. No workflow has a window yet,
-            // so there is no question about several of them to draw.
+            // Both take the place of every other dialog. The question about several
+            // workflows is not drawn yet.
             AppDialog::QuitConfirm | AppDialog::QuitWorkflows => Self::QuitConfirm,
             AppDialog::ConfigSavePicker => Self::ConfigSavePicker,
             AppDialog::Palette => Self::Palette,
@@ -467,7 +467,9 @@ pub fn blocks_panel_windows(ctx: &egui::Context, app: &App) -> bool {
 /// `true` while the other windows can only be looked at.
 #[must_use]
 pub fn blocks_other_windows(ctx: &egui::Context, app: &App) -> bool {
-    has_app_overlay(ctx) || app.has_app_dialog()
+    // The question of a workflow with a window is only seen here while that workflow is
+    // entered. The one of the main tab stops all windows, also then.
+    has_app_overlay(ctx) || app.has_app_dialog() || app.main_workflow_asks()
 }
 
 /// What is in front of the window being drawn, to tell whether a person has seen

@@ -1,7 +1,7 @@
 //! What all windows of their own have in common, those of the panels
-//! (`super::panel_windows`) and those of the sessions (`super::session_windows`):
-//! the list of them for the main window, their titles, a frame of one, and what
-//! is done for them.
+//! (`super::panel_windows`), of the sessions (`super::session_windows`) and of the
+//! workflows (`super::workflow_windows`): the list of them for the main window, their
+//! titles, a frame of one, and what is done for them.
 //!
 //! Each window draws by itself, with the same App (`super::shared`), also while the
 //! main one is not drawn. What it cannot do alone waits for the main window
@@ -37,14 +37,17 @@ pub(super) struct ClosedWindow {
 
 impl Shell {
     /// Close all windows, the last one first: its place can be described by a
-    /// tab that left before it.
+    /// tab that left before it. Of the workflows only one has room in the main window
+    /// ([`Self::bring_workflow_back`]).
     pub(super) fn bring_all_back(&mut self, ctx: &egui::Context) {
         for key in self.windows.keys().into_iter().rev() {
             match key {
                 WindowKey::Panel(pane) => self.bring_back(ctx, pane),
                 WindowKey::Session(id) => self.bring_session_back(ctx, &id),
+                WindowKey::Workflow(_) => {}
             }
         }
+        self.bring_workflow_back(ctx);
     }
 
     /// Do `call`, a function of [`keyboard`], for the main window: now, or in its
@@ -86,6 +89,7 @@ impl Shell {
         ctx: &egui::Context,
     ) -> Vec<(WindowKey, ViewportBuilder)> {
         self.drop_gone_session_windows(ctx);
+        self.drop_gone_workflow_windows(ctx);
         let mut windows = Vec::new();
         let removed = std::mem::take(&mut self.removed_windows);
         for key in self.windows.keys() {
@@ -114,14 +118,17 @@ impl Shell {
         match key {
             WindowKey::Panel(pane) => tab_title(&mut self.app, *pane, false),
             WindowKey::Session(id) => self.app.session_window_title(id),
+            WindowKey::Workflow(id) => self.app.workflow_window_title(*id),
         }
     }
 
-    /// Give the windows of the sessions their titles. The task bar shows them also
-    /// while no window is drawn, when nothing but [`Self::logic`] runs.
-    pub(super) fn retitle_session_windows(&mut self, ctx: &egui::Context) {
-        for id in self.app.session_windows() {
-            let key = WindowKey::Session(id);
+    /// Give the windows of the sessions and the workflows their titles. The task bar
+    /// shows them also while no window is drawn, when nothing but [`Self::logic`] runs.
+    pub(super) fn retitle_windows(&mut self, ctx: &egui::Context) {
+        let sessions = self.app.session_windows().into_iter();
+        let workflows = self.app.workflow_windows().into_iter();
+        let sessions = sessions.map(WindowKey::Session);
+        for key in sessions.chain(workflows.map(WindowKey::Workflow)) {
             let title = self.title_of(&key);
             self.windows.retitle(ctx, &key, &title);
         }
@@ -145,6 +152,7 @@ impl Shell {
                 }
                 WindowKey::Panel(pane) => self.bring_back(ctx, pane),
                 WindowKey::Session(id) => self.bring_session_back(ctx, &id),
+                WindowKey::Workflow(id) => self.follow_closed_workflow(ctx, id),
             }
         }
         if let Some(call) = self.main_call.take() {
@@ -173,15 +181,11 @@ impl Shell {
             });
             if is_done {
                 ctx.request_repaint_of(ViewportId::ROOT);
-            } else if action == "view.workflow" && self.windows.has_pane(PaneId::Workflow) {
-                self.go_to_tab(ctx, PaneId::Workflow);
             } else {
                 self.window_actions.push(action);
             }
         }
-        if self.windows.has_pane(PaneId::Workflow) {
-            self.follow_workflow_request(ctx);
-        }
+        self.follow_workflow_window_requests(ctx);
         let is_wanted = !self.window_actions.is_empty()
             || self.windows.has_waiting()
             || self.app.is_transcript_wanted()
@@ -225,6 +229,7 @@ impl Shell {
             self.theme.sync(&ctx, &tokens);
         }
         self.note_focused_window(&ctx);
+        self.settle_workflows(&ctx);
         let is_first = ctx.cumulative_pass_nr() == 0;
         let title = self.title_of(key);
         match key {
@@ -233,11 +238,20 @@ impl Shell {
                 self.run_dialog_keys(&ctx);
             }
             WindowKey::Session(id) => self.session_window_ui(ui, id, &title, &palette),
+            WindowKey::Workflow(id) => {
+                self.workflow_window_ui(ui, *id, &title, &palette);
+                self.run_dialog_keys(&ctx);
+            }
         }
-        let is_asked = ctx.input(|i| i.viewport().close_requested());
+        let is_asked = ctx.input(|i| i.viewport().close_requested())
+            && match key {
+                WindowKey::Panel(_) | WindowKey::Session(_) => true,
+                WindowKey::Workflow(id) => self.close_workflow(&ctx, *id),
+            };
         let is_gone = match key {
             WindowKey::Panel(pane) => *pane == PaneId::Diff && !self.app.diff_pane.shown,
             WindowKey::Session(id) => !self.app.session_windows().contains(id),
+            WindowKey::Workflow(id) => !self.app.workflow_windows().contains(id),
         };
         let was_closed = self.closed_windows.iter().any(|it| it.key == *key);
         let is_closed = is_asked || (is_gone && !was_closed);

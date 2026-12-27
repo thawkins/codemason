@@ -13,9 +13,11 @@ use codemason_app_core::workflow_pane::WorkflowSide;
 use egui::{Event, Id, Key, Modifiers};
 
 use super::super::keyboard_owner;
+use super::super::workflow::StepList;
 use super::super::workflow_canvas::{self, CardFocus};
 use super::super::workflow_tab::keyboard::{Home, in_sidebar, is_covered, is_input, pane_id};
 use super::{CANVAS, Command};
+use crate::workflow_slot::workflow_slot;
 
 /// How far a key moves the selected card, in the points of the graph.
 const NUDGE: f64 = 20.0;
@@ -49,15 +51,15 @@ impl Waiting {
 }
 
 /// The egui memory slot of what the keys of this frame ask for.
-fn commands_slot() -> Id {
-    Id::unique("codemason_workflow_editor_commands")
+fn commands_slot(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_editor_commands"))
 }
 
 /// The egui memory slot of the input that waits for the next frame. One window
-/// shows the editor at a time. When the editor goes to another one, the shell
+/// shows the workflow at a time. When the workflow goes to another one, the shell
 /// calls [`drop_waiting_input`], so that this never reaches another keyboard.
-fn waiting_slot() -> Id {
-    Id::unique("codemason_workflow_editor_waiting_input")
+fn waiting_slot(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_editor_waiting_input"))
 }
 
 /// Whether input waits for the next [`take_pane_keys`].
@@ -67,8 +69,8 @@ fn waiting_slot() -> Id {
 /// * `ctx` - the frame's context.
 #[must_use]
 pub(crate) fn has_waiting_input(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<Waiting>(waiting_slot()))
-        .is_some()
+    let slot = waiting_slot(ctx);
+    ctx.data(|d| d.get_temp::<Waiting>(slot)).is_some()
 }
 
 /// Forget the input that waits for the next [`take_pane_keys`].
@@ -77,31 +79,43 @@ pub(crate) fn has_waiting_input(ctx: &egui::Context) -> bool {
 ///
 /// * `ctx` - the frame's context.
 pub(crate) fn drop_waiting_input(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Waiting>(waiting_slot()));
+    let slot = waiting_slot(ctx);
+    ctx.data_mut(|d| d.remove::<Waiting>(slot));
+}
+
+/// Forget what the keys of the noted workflow have left, which is closed.
+pub(super) fn forget(ctx: &egui::Context) {
+    drop_waiting_input(ctx);
+    let (commands, list, name) = (commands_slot(ctx), list_id(ctx), name_id(ctx));
+    ctx.data_mut(|d| {
+        d.remove::<Vec<Command>>(commands);
+        d.remove::<String>(name);
+    });
+    StepList::forget(ctx, list);
 }
 
 /// The id of the step list, the home of an open workflow.
-pub(super) fn list_id() -> Id {
-    Id::unique("codemason_workflow_editor_steps")
+pub(super) fn list_id(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_editor_steps"))
 }
 
 /// The id of the field with the name of a new workflow, the home of the start
 /// screen.
-pub(super) fn name_id() -> Id {
-    Id::unique("codemason_workflow_editor_name")
+pub(super) fn name_id(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_editor_name"))
 }
 
 /// What takes the focus when the editor has the keyboard, but no control has.
-pub(super) fn home(app: &App) -> Home {
+pub(super) fn home(ctx: &egui::Context, app: &App) -> Home {
     let is_blocked = app.workflow_editor_blocked();
     let has_document = app.workflow_editor.document.is_some();
     let is_ready = is_blocked || has_document || !app.workflow_editor_reading();
     let control = if is_blocked || !is_ready {
         pane_id()
     } else if has_document {
-        list_id()
+        list_id(ctx)
     } else {
-        name_id()
+        name_id(ctx)
     };
     Home { control, is_ready }
 }
@@ -120,14 +134,15 @@ pub(super) fn home(app: &App) -> Home {
 /// * `ctx` - the frame's context.
 /// * `app` - the App with the editor.
 pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
+    let (commands_slot, waiting_slot) = (commands_slot(ctx), waiting_slot(ctx));
     // The pane may not have been drawn since.
-    ctx.data_mut(|d| d.remove::<Vec<Command>>(commands_slot()));
+    ctx.data_mut(|d| d.remove::<Vec<Command>>(commands_slot));
     let is_covered = is_covered(ctx, app);
     let has_keyboard = app.workflow_side == WorkflowSide::Edit
         && keyboard_owner::holds_all_keys(ctx)
         && !is_covered
         && !in_sidebar(app);
-    if let Some(waiting) = ctx.data_mut(|d| d.remove_temp::<Waiting>(waiting_slot())) {
+    if let Some(waiting) = ctx.data_mut(|d| d.remove_temp::<Waiting>(waiting_slot)) {
         let events = waiting.events_for(has_keyboard, is_covered);
         ctx.input_mut(|input| drop(input.events.splice(0..0, events)));
     }
@@ -136,7 +151,7 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
     };
     let card = workflow_canvas::card_focus(ctx, CANVAS, focused);
     let on_card = card != CardFocus::NoCard;
-    let on_step = on_card || focused == list_id();
+    let on_step = on_card || focused == list_id(ctx);
     // The start screen has nothing to undo but what is typed in its field.
     let has_document = app.workflow_editor.document.is_some();
     let command_of = |event: &Event| {
@@ -208,11 +223,11 @@ pub(crate) fn take_pane_keys(ctx: &egui::Context, app: &App) {
         });
     });
     if !waiting.events.is_empty() {
-        ctx.data_mut(|d| d.insert_temp(waiting_slot(), waiting));
+        ctx.data_mut(|d| d.insert_temp(waiting_slot, waiting));
         ctx.request_repaint();
     }
     if !commands.is_empty() && !app.workflow_editor_blocked() {
-        ctx.data_mut(|d| d.insert_temp(commands_slot(), commands));
+        ctx.data_mut(|d| d.insert_temp(commands_slot, commands));
     }
 }
 
@@ -240,8 +255,8 @@ const fn is_arrow(event: &Event) -> bool {
 
 /// What the keys of this frame ask for, in their order.
 pub(super) fn pressed_commands(ctx: &egui::Context) -> Vec<Command> {
-    ctx.data_mut(|d| d.remove_temp(commands_slot()))
-        .unwrap_or_default()
+    let slot = commands_slot(ctx);
+    ctx.data_mut(|d| d.remove_temp(slot)).unwrap_or_default()
 }
 
 /// What a key does anywhere in the pane.

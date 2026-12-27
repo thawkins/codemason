@@ -489,6 +489,8 @@ mod test_workflow_settings_gui;
 mod test_workflow_story_gui;
 #[path = "test_workflow_tabs_gui.rs"]
 mod test_workflow_tabs_gui;
+#[path = "test_workflow_windows_gui.rs"]
+mod test_workflow_windows_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 

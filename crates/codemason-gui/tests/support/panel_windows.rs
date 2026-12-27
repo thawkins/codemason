@@ -26,9 +26,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::support::{self, windows::FakeWindows};
 
-/// The panes that can have a window, with the actions that give them one.
-pub const PANES: [(PaneId, &str); 7] = [
-    (PaneId::Workflow, "window.workflow"),
+/// The panes that can have a window, with the actions that give them one. The
+/// Workflow tab stays, and what it shows gets one: [`Rig::tear_off_workflow`].
+pub const PANES: [(PaneId, &str); 6] = [
     (PaneId::Diff, "window.diff"),
     (PaneId::Context, "window.context"),
     (PaneId::Autofix, "window.autofix"),
@@ -102,13 +102,7 @@ pub fn rig_with_shell(
     let config = support::scratch_global_config("{}");
     let workflows = dir.path().join(".codemason/workflows");
     std::fs::create_dir_all(&workflows).expect("folder");
-    let flow = serde_json::json!({
-        "version": 1,
-        "name": "flow",
-        "steps": { "build": { "type": "command", "run": "true" } },
-        "links": [],
-    });
-    std::fs::write(workflows.join("flow.json"), flow.to_string()).expect("write");
+    write_workflow(dir.path(), "flow");
     let app = {
         let _enter = runtime.enter();
         let mut app = support::make_app();
@@ -153,6 +147,18 @@ pub fn rig_with_shell(
         agent,
         _config: config,
     }
+}
+
+/// Stores a workflow `name` with one step, `build`, in the project in `dir`.
+fn write_workflow(dir: &Path, name: &str) {
+    let flow = serde_json::json!({
+        "version": 1,
+        "name": name,
+        "steps": { "build": { "type": "command", "run": "true" } },
+        "links": [],
+    });
+    let file = dir.join(format!(".codemason/workflows/{name}.json"));
+    std::fs::write(file, flow.to_string()).expect("write");
 }
 
 impl Rig {
@@ -254,7 +260,17 @@ impl Rig {
     /// Opens the workflow `flow` in the editor. Until the editor has looked up
     /// which file a run would use, it refuses to run the workflow.
     pub fn open_flow(&mut self) {
-        self.act(|app| app.edit_workflow("flow".to_string()));
+        self.open_workflow("flow");
+    }
+
+    /// Stores a workflow `name` with one step, `build`.
+    pub fn write_workflow(&self, name: &str) {
+        write_workflow(self.dir.path(), name);
+    }
+
+    /// Opens the stored workflow `name` in the editor, as [`Self::open_flow`] does.
+    pub fn open_workflow(&mut self, name: &str) {
+        self.act(|app| app.edit_workflow(name.to_string()));
         self.step_until("the workflow is open", |app| {
             let looks_up = app
                 .edited_workflow_can_run()
@@ -305,6 +321,74 @@ impl Rig {
         WindowKey::Session(id.to_string())
     }
 
+    /// Gives what the Workflow tab shows a window, and returns the window. It is asked
+    /// for in a frame of the main window: between frames egui would move the focus of
+    /// the window that was drawn last.
+    pub fn tear_off_workflow(&mut self) -> WindowKey {
+        self.run("window.workflow");
+        self.last_workflow_window()
+    }
+
+    /// The window that a workflow got last.
+    pub fn last_workflow_window(&self) -> WindowKey {
+        let windows = self.app().workflow_windows();
+        WindowKey::Workflow(*windows.last().expect("a workflow has a window"))
+    }
+
+    /// Does `act` with the workflow of `window` as the current one.
+    pub fn in_workflow<R>(&self, window: &WindowKey, act: impl FnOnce(&mut App) -> R) -> R {
+        let WindowKey::Workflow(id) = window else {
+            panic!("{window:?} shows no workflow");
+        };
+        let _enter = self.runtime.enter();
+        let mut shell = self.harness.state().shell().borrow_mut();
+        let app = shell.app_mut();
+        let entered = app.enter_workflow(*id).expect("it has a window");
+        let result = act(app);
+        app.exit_workflow(entered);
+        result
+    }
+
+    /// Reads the document that is open in `window`.
+    pub fn read_in<R>(&self, window: &WindowKey, read: impl FnOnce(&Document) -> R) -> R {
+        self.in_workflow(window, |app| {
+            let document = app.workflow_editor.document.as_ref();
+            read(document.expect("an open workflow"))
+        })
+    }
+
+    /// Draws frames until `done` in the workflow of `window`.
+    pub fn step_until_in(
+        &mut self,
+        window: &WindowKey,
+        what: &str,
+        done: impl Fn(&mut App) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !self.in_workflow(window, &done) {
+            assert!(Instant::now() < deadline, "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+            self.steps(1);
+        }
+        self.steps(5);
+    }
+
+    /// Waits until the start screen in `window` lists the workflows.
+    pub fn wait_for_list_in(&mut self, window: &WindowKey) {
+        self.step_until_in(window, "the workflows are listed", |app| {
+            !app.workflow_editor_reading()
+        });
+    }
+
+    /// Opens the workflow `flow` in `window`, as its start screen does.
+    pub fn open_flow_in(&mut self, window: &WindowKey) {
+        self.in_workflow(window, |app| app.edit_workflow("flow".to_string()));
+        self.harness.ctx.request_repaint();
+        self.step_until_in(window, "the workflow is open", |app| {
+            app.workflow_editor.document.is_some() && !app.workflow_editor_busy()
+        });
+    }
+
     pub fn close_window(&mut self, window: impl Into<WindowKey>) {
         self.windows.ask_to_close(viewport_id(window));
         self.steps(5);
@@ -318,6 +402,13 @@ impl Rig {
 
     pub fn click_in(&mut self, window: impl Into<WindowKey>, label: &str) {
         self.windows.click(viewport_id(window), label);
+        self.steps(3);
+    }
+
+    /// [`Self::click_in`] on the button with this label.
+    pub fn click_button_in(&mut self, window: impl Into<WindowKey>, label: &str) {
+        self.windows
+            .click_role(viewport_id(window), Role::Button, label);
         self.steps(3);
     }
 

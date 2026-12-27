@@ -54,7 +54,9 @@ impl Shell {
     fn close_dialogs_of_others(&mut self, ctx: &egui::Context, home: Option<&WindowKey>) {
         let shown = match home {
             Some(WindowKey::Session(id)) => Some(id.clone()),
-            Some(WindowKey::Panel(_)) | None => self.app.session.session_id.clone(),
+            Some(WindowKey::Panel(_) | WindowKey::Workflow(_)) | None => {
+                self.app.session.session_id.clone()
+            }
         };
         let is_open = dialogs::has_app_overlay(ctx);
         self.app.note_frontend_dialog(is_open, shown.as_deref());
@@ -66,11 +68,12 @@ impl Shell {
     /// Whether the window of `key` is open and stays so.
     pub(super) fn is_there(&self, key: &WindowKey) -> bool {
         let is_closed = self.closed_windows.iter().any(|it| it.key == *key);
-        let has_session = match key {
+        let has_content = match key {
             WindowKey::Session(id) => self.app.has_session_window(id),
+            WindowKey::Workflow(id) => self.app.workflow_windows().contains(id),
             WindowKey::Panel(_) => true,
         };
-        has_session && !is_closed && self.windows.contains(key)
+        has_content && !is_closed && self.windows.contains(key)
     }
 
     /// Let the main window show the open dialog. It comes to the front if a person

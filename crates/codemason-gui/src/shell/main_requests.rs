@@ -94,16 +94,13 @@ impl Shell {
     fn follow_main_request(&mut self, ctx: &egui::Context) -> bool {
         let mut is_in_window = self.raise_wanted_panels(ctx);
         self.follow_transcript_request(ctx);
-        let has_workflow = self.windows.has_pane(PaneId::Workflow);
-        is_in_window |= has_workflow && self.app.is_workflow_tab_wanted();
+        is_in_window |= self.follow_workflow_window_requests(ctx);
         self.follow_workflow_request(ctx);
         while let Some(action) = self.app.take_frontend_action() {
             self.run_action(ctx, &action);
-            let pane = match action.as_str() {
-                "view.workflow" => Some(PaneId::Workflow),
-                action => pane_to_tear_off(action),
-            };
-            is_in_window |= pane.is_some_and(|pane| self.windows.has_pane(pane));
+            let pane = pane_to_tear_off(&action);
+            is_in_window |=
+                pane.is_some_and(|it| it == PaneId::Workflow || self.windows.has_pane(it));
         }
         is_in_window
     }

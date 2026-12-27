@@ -44,6 +44,7 @@ use crate::material::text_field::{fits_in_field, outlined_text_area, outlined_te
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panels::diff::full_diff_ui;
+use crate::workflow_slot::workflow_slot;
 use crate::written_out::written_out;
 
 /// The title when there are unsaved changes.
@@ -103,8 +104,9 @@ const ERROR_HEIGHT: f32 = 96.0;
 const DIFF_HEIGHT: f32 = 96.0;
 
 /// The memory slot of the question for [`answer_guard`].
-fn slot() -> Id {
-    Id::unique("codemason_workflow_question")
+fn slot(ctx: &egui::Context) -> Id {
+    // Each workflow counts its questions for itself.
+    workflow_slot(ctx, Id::unique("codemason_workflow_question"))
 }
 
 /// Whether a question of the workflow editor is the dialog in front.
@@ -128,8 +130,8 @@ pub fn is_in_front(app: &App) -> bool {
 #[must_use]
 pub(crate) fn has_just_come_up(ctx: &egui::Context, app: &App) -> bool {
     is_in_front(app)
-        && answer_guard::shown(ctx, slot()).is_none()
-        && answer_guard::shown_in_main(ctx, slot()).is_none()
+        && answer_guard::shown(ctx, slot(ctx)).is_none()
+        && answer_guard::shown_in_main(ctx, slot(ctx)).is_none()
 }
 
 /// Drop the presses of Enter, Space and Escape that come from a key that is held
@@ -165,7 +167,7 @@ pub fn drop_held_keys(ctx: &egui::Context, app: &App) {
 ///
 /// * `ctx` - the frame's context.
 pub(super) fn reset(ctx: &egui::Context) {
-    answer_guard::forget(ctx, slot());
+    answer_guard::forget(ctx, slot(ctx));
 }
 
 /// Draw the question of the workflow editor and carry out the answer. Without a
@@ -182,7 +184,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
     };
     // It is another one again once it can be answered again.
     let question = asked.number * 2 + u64::from(asked.is_busy);
-    let guard = answer_guard::draw(ctx, slot(), question);
+    let guard = answer_guard::draw(ctx, slot(ctx), question);
     // egui takes the focus away at each press of Escape, also when the key is
     // still held from the dialog before.
     let is_focus_lost =
@@ -393,7 +395,7 @@ impl Dialog<'_> {
         } else {
             "Optional"
         };
-        let id = Id::unique(("codemason_workflow_input", name));
+        let id = workflow_slot(ui.ctx(), Id::unique(("codemason_workflow_input", name)));
         let palette = self.palette;
         // The label sits on the field's top edge.
         ui.add_space(space::XS);

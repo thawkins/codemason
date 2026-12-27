@@ -21,10 +21,8 @@ use crate::dock::{self, PaneId};
 use crate::keys::{Focus, take_keyboard_input};
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::{TearOff, forget_old_focus};
-use crate::panels::workflow_tab::{keyboard, workflow_tab_ui};
-use crate::panels::{
-    autofix, context, diff, log, memory, prompt, sessions, tasks, workflow_editor,
-};
+use crate::panels::workflow_tab::workflow_tab_ui;
+use crate::panels::{autofix, context, diff, log, memory, prompt, sessions, tasks};
 use crate::platform::clipboard;
 use crate::ribbon::window_strip_ui;
 use crate::title_bar;
@@ -49,12 +47,6 @@ impl Shell {
             self.app.status = "No diff is open".to_string();
             return;
         }
-        if pane == PaneId::Workflow && !self.windows.has_pane(pane) {
-            // Each window has a keyboard of its own.
-            self.in_main_window(ctx, keyboard::give_up);
-            workflow_editor::drop_waiting_input(ctx);
-            self.workflow_call = Some(keyboard::take);
-        }
         self.windows.open(ctx, &pane.into(), tear.pointer);
         // The flag is for the docked tab: another one is in front there now.
         dock::set_flag(&mut self.app, pane, false);
@@ -76,11 +68,6 @@ impl Shell {
             return;
         }
         self.windows.remove(&pane.into());
-        if pane == PaneId::Workflow {
-            self.workflow_call = None;
-            // It was typed in the window that is closed now.
-            workflow_editor::drop_waiting_input(ctx);
-        }
         if pane.is_left_tab() {
             // As after a click on its tab.
             sessions_sidebar_state::unfocus(&mut self.app);
@@ -91,23 +78,8 @@ impl Shell {
         ctx.request_repaint();
     }
 
-    /// Do `call`, a function of [`keyboard`], for the window that shows the
-    /// workflow: now, or when its own window is drawn next.
-    pub(super) fn in_workflow_window(
-        &mut self,
-        ctx: &egui::Context,
-        call: fn(&egui::Context, &mut App),
-    ) {
-        if self.windows.has_pane(PaneId::Workflow) {
-            self.workflow_call = Some(call);
-        } else {
-            self.in_main_window(ctx, call);
-        }
-    }
-
     /// Bring the window of `pane` to the front, if it has one. While a dialog
-    /// waits, that is the window which shows it, mostly the main one: a question
-    /// about the workflow is asked together with showing it.
+    /// waits, that is the window which shows it, mostly the main one.
     pub(super) fn raise_panel(&mut self, ctx: &egui::Context, pane: PaneId) {
         if !self.windows.has_pane(pane) {
             return;
@@ -178,7 +150,7 @@ impl Shell {
 
     /// Take the keyboard from the session list when something is typed in a window,
     /// as a press outside the list does. It would get the keys otherwise.
-    fn leave_session_list(&mut self, ctx: &egui::Context) {
+    pub(super) fn leave_session_list(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.events.iter().any(is_typed))
             && self.app.sidebar.focused
             && !dialogs::is_in_front(ctx, &self.app)
@@ -191,24 +163,26 @@ impl Shell {
     /// or as shortcuts to the App. None of them types into the prompt, or answers
     /// what is in front of the main window.
     fn route_window_keys(&mut self, ctx: &egui::Context, pane: PaneId) {
-        let is_in_front = dialogs::is_in_front(ctx, &self.app);
-        let is_blocked = dialogs::blocks_panel_windows(ctx, &self.app);
-        if pane == PaneId::Workflow {
-            // Also behind a dialog: it drops what it kept for a later frame.
-            workflow_editor::take_pane_keys(ctx, &self.app);
-        } else if pane == PaneId::Diff && !is_blocked {
-            diff::take_pane_keys(ctx, &mut self.app);
+        if !dialogs::blocks_panel_windows(ctx, &self.app) {
+            if pane == PaneId::Diff {
+                diff::take_pane_keys(ctx, &mut self.app);
+            } else if pane == PaneId::Memory && !dialogs::is_in_front(ctx, &self.app) {
+                self.take_memory_keys(ctx);
+            }
         }
-        if is_blocked {
+        self.route_shortcuts(ctx);
+    }
+
+    /// Route what is left of the keys of a window without a prompt as shortcuts to the
+    /// App. While a dialog waits elsewhere they are dropped.
+    pub(super) fn route_shortcuts(&mut self, ctx: &egui::Context) {
+        if dialogs::blocks_panel_windows(ctx, &self.app) {
             ctx.input_mut(|input| drop(take_keyboard_input(input)));
             return;
         }
         clipboard::request_paste_for_shift_chord(ctx);
-        if is_in_front {
+        if dialogs::is_in_front(ctx, &self.app) {
             return;
-        }
-        if pane == PaneId::Memory {
-            self.take_memory_keys(ctx);
         }
         let has_selection =
             crate::label_selection::has_selection(ctx) || prompt::focused_has_selection(ctx);
@@ -265,19 +239,29 @@ impl Shell {
         palette: &Palette,
     ) {
         forget_old_focus(ui.ctx());
-        if pane == PaneId::Workflow {
-            // Before anything reads the keys, as in the main window.
-            crate::panels::workflow_canvas::take_escape(ui.ctx());
-            crate::panels::workflow::follow_pointer(ui.ctx());
-            if let Some(call) = self.workflow_call.take() {
-                call(ui.ctx(), &mut self.app);
-            }
-        }
         self.leave_session_list(ui.ctx());
         let before = self.shown_in_main();
         self.route_window_keys(ui.ctx(), pane);
         // One of the keys may have opened a dialog.
         let is_blocked = dialogs::blocks_panel_windows(ui.ctx(), &self.app);
+        self.framed_window_ui(ui, title, palette, is_blocked, |shell, ui| {
+            panel_body(ui, &mut shell.app, pane, palette);
+        });
+        // A key or a press here may have led to a panel in the main window.
+        self.raise_main_for_new_panels(ui.ctx(), before);
+    }
+
+    /// Draw the frame of a window that has no prompt, and what it shows with `body`.
+    /// While it `is_blocked` by a dialog elsewhere it can only be looked at, and says
+    /// so.
+    pub(super) fn framed_window_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        palette: &Palette,
+        is_blocked: bool,
+        body: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
         if is_blocked {
             ui.input_mut(|input| drop(take_keyboard_input(input)));
         }
@@ -296,7 +280,7 @@ impl Shell {
                 if is_blocked {
                     ui.disable();
                 }
-                panel_body(ui, &mut self.app, pane, palette);
+                body(self, ui);
                 if is_blocked {
                     let text = self.waiting_text();
                     if waiting_note(ui.ctx(), area, palette, &text) {
@@ -304,8 +288,6 @@ impl Shell {
                     }
                 }
             });
-        // A key or a press here may have led to a panel in the main window.
-        self.raise_main_for_new_panels(ui.ctx(), before);
         // The system resizes a window with an inset title bar itself.
         if matches!(self.frame, Frame::Integrated(_)) {
             title_bar::resize_edges(ui.ctx());
@@ -338,7 +320,8 @@ fn memory_key(event: &Event) -> Option<Key> {
 }
 
 /// Draw what a pane shows, in the dock or in its window. The panes that are only
-/// in the dock ([`PaneId::can_tear_off`]) are drawn there.
+/// in the dock ([`PaneId::can_tear_off`]) are drawn there. The workflow is drawn in its
+/// windows by `super::workflow_windows`.
 pub(super) fn panel_body(ui: &mut egui::Ui, app: &mut App, pane: PaneId, palette: &Palette) {
     match pane {
         PaneId::Workflow => workflow_tab_ui(ui, app, palette),

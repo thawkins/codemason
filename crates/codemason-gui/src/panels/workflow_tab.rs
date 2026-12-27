@@ -17,13 +17,14 @@ pub mod keyboard;
 
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::WorkflowSide;
-use egui::{Id, Vec2};
+use egui::{Id, Vec2, ViewportId};
 
 use crate::material::button::{ButtonKind, button};
 use crate::material::segmented::{HEIGHT, segment_id, segmented_buttons};
 use crate::material::strip::{Weight, line};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
+use crate::workflow_slot::workflow_slot;
 
 /// The segment that shows the editor.
 pub const EDIT: &str = "Edit";
@@ -52,10 +53,28 @@ const CONTROLS_WIDTH: f32 = 250.0;
 /// * `app` - the App whose workflow is shown.
 /// * `palette` - the colours.
 pub fn workflow_tab_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
-    match app.workflow_side {
+    // What is drawn has its ids from here, so that they stay the same when the workflow
+    // moves to a window or back.
+    let id = workflow_slot(ui.ctx(), Id::unique("codemason_workflow_tab"));
+    let own = egui::UiBuilder::new().scope_id(id);
+    ui.scope_builder(own, |ui| match app.workflow_side {
         WorkflowSide::Edit => super::workflow_editor::workflow_editor_ui(ui, app, palette),
         WorkflowSide::Run => super::workflow::workflow_ui(ui, app, palette),
-    }
+    });
+}
+
+/// Forget what the workflow that was noted last ([`crate::workflow_slot`]) has left in
+/// egui's memory, with what is kept for its own `window`. It is closed for good.
+///
+/// How far its texts were scrolled and the carets in its fields stay, as they do for
+/// each file that is closed: egui does not tell under which ids it keeps them.
+pub(crate) fn forget(ctx: &egui::Context, window: ViewportId) {
+    super::workflow_editor::forget(ctx);
+    super::workflow::forget(ctx);
+    super::workflow::forget_window(ctx, window);
+    super::workflow_canvas::forget_window(ctx, window);
+    super::keyboard_owner::forget_window(ctx, window);
+    keyboard::forget_window(ctx, window);
 }
 
 /// What was pressed in the [`header`], to be done once the side is drawn.

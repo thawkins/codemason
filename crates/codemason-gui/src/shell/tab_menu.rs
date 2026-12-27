@@ -14,7 +14,8 @@ use crate::panel_windows::TearOff;
 
 impl Shell {
     /// Do what a tab has asked for: show its pane in a window of its own, or for the
-    /// transcript the selected session. One that has a window is raised. The session
+    /// transcript the selected session, and for the workflow what is open in the tab. A
+    /// pane or session that has a window is raised. The session
     /// gets none while a dialog or a question is in front, which can have come up since
     /// it was asked for.
     pub(super) fn open_own_window(&mut self, ctx: &egui::Context, tear: TearOff) {
@@ -22,6 +23,8 @@ impl Shell {
             if !dialogs::replaces_tab_menu(ctx, &self.app) {
                 self.tear_off_transcript(ctx, tear.pointer);
             }
+        } else if tear.pane == PaneId::Workflow {
+            self.tear_off_workflow(ctx, tear.pointer);
         } else {
             self.tear_off(ctx, tear);
         }

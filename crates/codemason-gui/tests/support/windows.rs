@@ -327,6 +327,17 @@ impl FakeWindows {
         });
     }
 
+    /// [`Self::click`] on the one node that also has this role.
+    #[track_caller]
+    pub fn click_role(&self, id: ViewportId, role: Role, label: &str) {
+        self.with(id, |window| {
+            let queue = Mutex::default();
+            let root = window.root(&queue);
+            root.get_by_role_and_label(role, label).click();
+            window.events.append(&mut queue.lock());
+        });
+    }
+
     /// Press and release the secondary button in the middle of the first node in
     /// window `id` whose label is `wanted`.
     #[track_caller]

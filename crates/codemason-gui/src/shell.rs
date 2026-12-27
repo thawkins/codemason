@@ -36,7 +36,8 @@
 //! floats) are applied to the layout. A pane that has a window of its own
 //! ([`crate::panel_windows`]) is out of the layout until that is closed, and is
 //! drawn there (the private module `panel_windows`). A session can have one too,
-//! with its transcript and prompt (`session_windows`).
+//! with its transcript and prompt (`session_windows`), and so can what the Workflow tab
+//! shows, which leaves an empty tab (`workflow_windows`).
 //! With a layout file
 //! ([`Shell::with_layout_file`]) the layout and the hidden panes' places
 //! are loaded at start ([`dock::load_dock`]), and every
@@ -69,6 +70,7 @@ mod session_windows;
 mod shared;
 mod tab_menu;
 mod windows;
+mod workflow_windows;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -76,7 +78,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use codemason_agent::event::Event;
-use codemason_app_core::app::{App, UiCommand};
+use codemason_app_core::app::{App, UiCommand, WorkflowId};
 use codemason_app_core::input_event::KeyInput;
 use codemason_app_core::log_channel::TuiLogReceiver;
 use codemason_app_core::sessions_sidebar_state;
@@ -107,6 +109,7 @@ use main_requests::MainCall;
 use session_windows::SessionWindow;
 pub use shared::SharedShell;
 use windows::{ClosedWindow, waiting_note};
+use workflow_windows::WorkflowCall;
 
 pub use crate::panels::prompt::PROMPT_LABEL;
 
@@ -148,17 +151,20 @@ pub struct Shell {
     /// The pane whose window, if it was moved to one, comes to the front of the
     /// others when the dock is drawn next.
     raised: Option<PaneId>,
-    /// The panes and sessions that have a window of their own.
+    /// The panes, sessions and workflows that have a window of their own.
     windows: PanelWindows,
     /// What the windows of the sessions have beside the App, by session id.
     session_windows: BTreeMap<String, SessionWindow>,
     /// The tab of the left column whose window was closed, until its panel is
     /// turned on.
     came_back: Option<PaneId>,
-    /// What to do about the keyboard of the workflow's window when that is drawn
-    /// next: [`workflow_tab::keyboard`] acts on the window that is being drawn.
-    workflow_call: Option<fn(&egui::Context, &mut App)>,
-    /// The same for the keyboard of the main window.
+    /// What to do about the keyboards of the workflows' windows, each when it is drawn
+    /// next.
+    workflow_calls: BTreeMap<WorkflowId, WorkflowCall>,
+    /// The workflows that were open when that was looked at last, the one of the main
+    /// tab included.
+    known_workflows: Vec<WorkflowId>,
+    /// The same as `workflow_calls` for the keyboard of the main window.
     main_call: Option<fn(&egui::Context, &mut App)>,
     /// The actions without a key press that were asked for in a panel window.
     /// They run in the next frame of the main one.
@@ -282,7 +288,8 @@ impl Shell {
             windows: PanelWindows::default(),
             session_windows: BTreeMap::new(),
             came_back: None,
-            workflow_call: None,
+            workflow_calls: BTreeMap::new(),
+            known_workflows: Vec::new(),
             main_call: None,
             window_actions: Vec::new(),
             closed_windows: Vec::new(),
@@ -695,9 +702,7 @@ impl Shell {
             self.run_service_command(ui.ctx(), command);
         }
         // Also while the run is hidden, and before a click on it counts.
-        if !self.windows.has_pane(PaneId::Workflow) {
-            crate::panels::workflow::follow_pointer(ui.ctx());
-        }
+        crate::panels::workflow::follow_pointer(ui.ctx());
         let mut sessions_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
@@ -826,6 +831,7 @@ impl Shell {
         crate::label_selection::install(ui.ctx());
         self.awaits_frame = false;
         self.main_call_state = MainCall::None;
+        self.settle_workflows(ui.ctx());
         self.settle_dialog_home(ui.ctx());
         let was_waiting = std::mem::take(&mut self.had_to_wait);
         let front = self.front_of_main(ui.ctx());
@@ -884,9 +890,7 @@ impl Shell {
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
         // The workflow editor's keys, while it has the keyboard, before a text
         // field, the prompt or the App can take them.
-        if !self.windows.has_pane(PaneId::Workflow) {
-            crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
-        }
+        crate::panels::workflow_editor::take_pane_keys(ui.ctx(), &self.app);
         let focus = self.prepare_prompt(ui.ctx());
         if !is_waiting {
             dialogs::prepare(ui.ctx(), &mut self.app);

@@ -20,7 +20,7 @@ use codemason_config::permission::PermissionRequest;
 use codemason_gui::dialogs::research_plan::START_RESEARCH;
 use codemason_gui::dialogs::{self, ActiveDialog, blocks_panel_windows};
 use codemason_gui::dock::PaneId;
-use codemason_gui::panel_windows::{WAITING, viewport_id};
+use codemason_gui::panel_windows::{WAITING, WindowKey, viewport_id};
 use codemason_gui::panels::diff::MARK_REVIEWED;
 use codemason_gui::panels::memory::EDIT;
 use codemason_gui::panels::prompt::prompt_id;
@@ -69,6 +69,16 @@ fn rig_with_memories() -> Rig {
     rig.tear_off(PaneId::Memory);
     assert_eq!(rig.app().memory_cache_entries.len(), 3);
     rig
+}
+
+/// How many steps the workflow in `window` has.
+fn steps_in(rig: &Rig, window: &WindowKey) -> usize {
+    rig.read_in(window, |document| document.workflow().steps.len())
+}
+
+/// The description of the workflow in `window`.
+fn description_in(rig: &Rig, window: &WindowKey) -> String {
+    rig.read_in(window, |document| document.workflow().description.clone())
 }
 
 fn is_prompt_focused(rig: &Rig) -> bool {
@@ -162,23 +172,22 @@ fn a_permission_request_is_not_answered_from_a_panel_window() {
 
 #[test]
 fn a_permission_request_leaves_a_field_and_the_keys_of_the_workflow_alone() {
-    let workflow = PaneId::Workflow;
     let mut rig = rig();
     rig.open_flow();
-    rig.tear_off(workflow);
+    let workflow = rig.tear_off_workflow();
     ask_for_permission(&mut rig);
-    let steps = rig.document().workflow().steps.len();
-    rig.click_in(workflow, ADD_AGENT);
-    assert_eq!(rig.document().workflow().steps.len(), steps + 1);
-    rig.press_in(workflow, CTRL, Key::Z);
-    assert_eq!(rig.document().workflow().steps.len(), steps);
+    let steps = steps_in(&rig, &workflow);
+    rig.click_in(&workflow, ADD_AGENT);
+    assert_eq!(steps_in(&rig, &workflow), steps + 1);
+    rig.press_in(&workflow, CTRL, Key::Z);
+    assert_eq!(steps_in(&rig, &workflow), steps);
 
-    rig.press_in(workflow, Modifiers::NONE, Key::Escape);
-    rig.press_in(workflow, Modifiers::NONE, Key::Escape);
-    rig.click_in(workflow, settings::DESCRIPTION);
-    let before = rig.document().workflow().description.clone();
-    rig.press_in(workflow, Modifiers::NONE, Key::Y);
-    let after = rig.document().workflow().description.clone();
+    rig.press_in(&workflow, Modifiers::NONE, Key::Escape);
+    rig.press_in(&workflow, Modifiers::NONE, Key::Escape);
+    rig.click_in(&workflow, settings::DESCRIPTION);
+    let before = description_in(&rig, &workflow);
+    rig.press_in(&workflow, Modifiers::NONE, Key::Y);
+    let after = description_in(&rig, &workflow);
     assert_eq!(after.len(), before.len() + 1, "{after}");
     assert_eq!(rig.app().session.permission_queue.len(), 1);
     assert_eq!(rig.app().session.input, "");
@@ -243,20 +252,19 @@ fn the_panes_have_their_own_keys_in_their_windows() {
     rig.press_in(PaneId::Diff, Modifiers::NONE, Key::V);
     assert_eq!(layout(&rig), !before);
 
-    let workflow = PaneId::Workflow;
     rig.open_flow();
-    rig.tear_off(workflow);
-    let id = viewport_id(workflow);
-    let steps = rig.document().workflow().steps.len();
-    rig.click_in(workflow, ADD_AGENT);
+    let workflow = rig.tear_off_workflow();
+    let id = viewport_id(&workflow);
+    let steps = steps_in(&rig, &workflow);
+    rig.click_in(&workflow, ADD_AGENT);
     // Nothing of the main window takes them from it.
     rig.press_with(Modifiers::ALT, Key::S);
-    rig.press_in(workflow, CTRL, Key::Z);
-    assert_eq!(rig.document().workflow().steps.len(), steps);
+    rig.press_in(&workflow, CTRL, Key::Z);
+    assert_eq!(steps_in(&rig, &workflow), steps);
 
     // The shifted chord pastes into a field there too.
     rig.windows.commands(id);
-    rig.press_in(workflow, CTRL | Modifiers::SHIFT, Key::V);
+    rig.press_in(&workflow, CTRL | Modifiers::SHIFT, Key::V);
     let commands = rig.windows.commands(id);
     assert!(commands.contains(&ViewportCommand::RequestPaste));
     assert_eq!(rig.app().session.input, "");
@@ -358,45 +366,50 @@ fn a_refused_focus_asks_for_attention() {
 }
 
 #[test]
-fn alt_2_gives_the_workflow_window_the_keyboard() {
-    let workflow = PaneId::Workflow;
-    let id = viewport_id(workflow);
+fn alt_2_gives_the_main_tab_the_keyboard_beside_a_workflow_window() {
     let mut rig = rig();
-    rig.tear_off(workflow);
-    rig.step_until("the workflows are listed", |app| {
-        !app.workflow_editor_reading()
-    });
-    rig.press_in(workflow, Modifiers::NONE, Key::Escape);
+    let workflow = rig.tear_off_workflow();
+    let id = viewport_id(&workflow);
+    rig.wait_for_list_in(&workflow);
+    rig.press_in(&workflow, Modifiers::NONE, Key::Escape);
     assert!(!rig.windows.is_focused(id, NAME_LABEL));
     rig.times_raised(id);
 
     rig.press_with(Modifiers::ALT, Key::Num2);
-    assert_eq!(rig.times_raised(id), 1);
-    rig.type_in(workflow, "flow");
-    let name = rig.windows.value(id, Role::TextInput, NAME_LABEL);
-    assert_eq!(name.as_deref(), Some("flow"));
+    assert_eq!(rig.state_of(PaneId::Workflow), PanelState::Front);
+    assert_eq!(rig.times_raised(id), 0);
+    rig.step_until("the workflows are listed", |app| {
+        !app.workflow_editor_reading()
+    });
+    rig.type_text("flow");
+    let name = (rig.harness).get_by_role_and_label(Role::TextInput, NAME_LABEL);
+    assert_eq!(name.value().as_deref(), Some("flow"));
     assert_eq!(rig.app().session.input, "");
+    let name = rig.windows.value(id, Role::TextInput, NAME_LABEL);
+    assert_eq!(name.unwrap_or_default(), "");
 
-    // What a command opens there raises it as well.
+    // What a command opens is in the tab as well.
     rig.open_flow();
-    assert_eq!(rig.times_raised(id), 1);
-    assert!(rig.windows.is_focused(id, STEPS_LABEL));
+    assert_eq!(rig.times_raised(id), 0);
+    let steps = rig.harness.get_by_label(STEPS_LABEL);
+    assert!(steps.is_focused());
+    assert!(!rig.windows.has_label(id, STEPS_LABEL));
 }
 
 #[test]
 fn a_workflow_that_comes_up_by_itself_takes_no_focus() {
-    let workflow = PaneId::Workflow;
-    let id = viewport_id(workflow);
     let attention = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational);
     for is_focused in [false, true] {
         let mut rig = rig();
-        rig.tear_off(workflow);
+        let workflow = rig.tear_off_workflow();
+        let id = viewport_id(&workflow);
         rig.windows.set_focused(id, is_focused);
         rig.steps(10);
         rig.windows.commands(id);
         rig.windows.commands(ViewportId::ROOT);
 
-        rig.act(|app| app.open_workflow_pane(None));
+        rig.in_workflow(&workflow, |app| app.open_workflow_pane(None));
+        rig.harness.ctx.request_repaint();
         rig.steps(10);
         let commands = rig.windows.commands(id);
         assert!(!commands.contains(&ViewportCommand::Focus), "{commands:?}");
@@ -406,10 +419,11 @@ fn a_workflow_that_comes_up_by_itself_takes_no_focus() {
         assert_eq!(asked, usize::from(!is_focused), "{commands:?}");
         assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
 
-        rig.act(|app| {
+        rig.in_workflow(&workflow, |app| {
             app.open_workflow_pane(None);
             app.workflow_pane.asked_for = true;
         });
+        rig.harness.ctx.request_repaint();
         rig.steps(10);
         assert_eq!(rig.times_raised(id), 1, "a person asked for it");
     }
@@ -417,15 +431,16 @@ fn a_workflow_that_comes_up_by_itself_takes_no_focus() {
 
 #[test]
 fn a_workflow_that_comes_up_under_a_dialog_calls_for_nobody() {
-    let id = viewport_id(PaneId::Workflow);
     let mut rig = rig();
-    rig.tear_off(PaneId::Workflow);
+    let workflow = rig.tear_off_workflow();
+    let id = viewport_id(&workflow);
     rig.windows.set_focused(id, false);
     rig.act(|app| app.show_shortcuts = true);
     rig.steps(10);
     rig.windows.commands(id);
     rig.windows.commands(ViewportId::ROOT);
-    rig.act(|app| app.open_workflow_pane(None));
+    rig.in_workflow(&workflow, |app| app.open_workflow_pane(None));
+    rig.harness.ctx.request_repaint();
     rig.steps(10);
     for window in [id, ViewportId::ROOT] {
         let commands = rig.windows.commands(window);
@@ -488,14 +503,13 @@ fn a_session_that_a_window_opens_raises_the_main_one() {
 
 #[test]
 fn a_dialog_dims_the_panel_windows() {
-    let workflow = PaneId::Workflow;
-    let (log, id) = (viewport_id(PaneId::Log), viewport_id(workflow));
     let mut rig = rig();
     rig.open_flow();
-    rig.tear_off(workflow);
+    let workflow = rig.tear_off_workflow();
+    let (log, id) = (viewport_id(PaneId::Log), viewport_id(&workflow));
     rig.tear_off(PaneId::Log);
     rig.times_raised(ViewportId::ROOT);
-    let steps = rig.document().workflow().steps.len();
+    let steps = steps_in(&rig, &workflow);
 
     rig.press_in(PaneId::Log, CTRL, Key::P);
     assert!(rig.app().palette.is_some());
@@ -504,22 +518,22 @@ fn a_dialog_dims_the_panel_windows() {
         assert!(rig.windows.has_label(window, WAITING));
     }
 
-    rig.click_in(workflow, ADD_AGENT);
-    assert_eq!(rig.document().workflow().steps.len(), steps);
+    rig.click_in(&workflow, ADD_AGENT);
+    assert_eq!(steps_in(&rig, &workflow), steps);
     assert_eq!(rig.times_raised(ViewportId::ROOT), 1, "a press raises it");
-    rig.press_in(workflow, Modifiers::NONE, Key::Delete);
+    rig.press_in(&workflow, Modifiers::NONE, Key::Delete);
     rig.press_in(PaneId::Log, Modifiers::NONE, Key::Escape);
     rig.press_in(PaneId::Log, Modifiers::ALT, Key::Num1);
     assert!(rig.app().palette.is_some(), "it gets no key of a window");
-    assert_eq!(rig.document().workflow().steps.len(), steps);
+    assert_eq!(steps_in(&rig, &workflow), steps);
 
     rig.press_with(Modifiers::NONE, Key::Escape);
     assert!(rig.app().palette.is_none());
     for window in [log, id] {
         assert!(!rig.windows.has_label(window, WAITING));
     }
-    rig.click_in(workflow, ADD_AGENT);
-    assert_eq!(rig.document().workflow().steps.len(), steps + 1);
+    rig.click_in(&workflow, ADD_AGENT);
+    assert_eq!(steps_in(&rig, &workflow), steps + 1);
 }
 
 #[test]
@@ -587,13 +601,12 @@ fn calls_for_a_person(commands: &[ViewportCommand]) -> bool {
 }
 
 #[test]
-fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
-    let workflow = PaneId::Workflow;
-    let id = viewport_id(workflow);
+fn quitting_asks_about_a_workflow_window_in_the_window_that_quits() {
     let mut rig = rig();
     rig.open_flow();
-    rig.tear_off(workflow);
-    rig.click_in(workflow, ADD_AGENT);
+    let workflow = rig.tear_off_workflow();
+    let id = viewport_id(&workflow);
+    rig.click_in(&workflow, ADD_AGENT);
     // The person goes on in the main window.
     rig.windows.set_focused(id, false);
     rig.steps(10);
@@ -603,14 +616,12 @@ fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
     rig.act(App::request_quit);
     // Longer than a window has to get the focus.
     rig.steps(10);
-    assert_eq!(
-        dialogs::active(&rig.app()),
-        Some(ActiveDialog::WorkflowQuestion)
-    );
+    assert_eq!(dialogs::active(&rig.app()), Some(ActiveDialog::QuitConfirm));
     assert!(rig.windows.has_label(id, WAITING));
     let commands = rig.windows.commands(id);
     assert!(!calls_for_a_person(&commands), "{commands:?}");
-    assert_eq!(rig.times_raised(ViewportId::ROOT), 1);
+    // The person is there already.
+    assert_eq!(rig.times_raised(ViewportId::ROOT), 0);
 }
 
 /// The plan of a research run is answered in the main window, whatever panel is in
@@ -619,11 +630,13 @@ fn a_question_of_the_workflow_brings_the_main_window_to_the_front() {
 fn a_research_plan_is_answered_while_a_panel_has_a_window() {
     for pane in [PaneId::Workflow, PaneId::Log] {
         let mut rig = rig();
-        if pane == PaneId::Workflow {
+        let id = if pane == PaneId::Workflow {
             rig.open_flow();
-        }
-        rig.tear_off(pane);
-        let id = viewport_id(pane);
+            viewport_id(rig.tear_off_workflow())
+        } else {
+            rig.tear_off(pane);
+            viewport_id(pane)
+        };
         rig.windows.set_focused(id, false);
         rig.steps(10);
         let prompt = prompt_id(&rig.harness.ctx);
@@ -666,44 +679,58 @@ fn describe(app: &mut App, text: &str) {
 }
 
 /// Does `work` on the workflow in its window while the person is in another
-/// program, and expects the question that it ends with in the main window.
+/// program, and expects that the question that it ends with calls for that window.
 fn ask_after_work(work: fn(&mut App), is_wanted: fn(&Question) -> bool) {
-    ask_after_work_with_focus(false, work, is_wanted);
+    ask_after_work_with_focus(false, false, work, is_wanted);
 }
 
 /// As [`ask_after_work`]; with `has_focus` the person is still in the window when
-/// the work starts, and leaves it before the next frame.
+/// the work starts, and leaves it before the next frame. With `opens_file` they have
+/// asked for a file to be shown there, so the window comes to the front for it.
 fn ask_after_work_with_focus(
     has_focus: bool,
+    opens_file: bool,
     work: fn(&mut App),
     is_wanted: fn(&Question) -> bool,
 ) {
-    let id = viewport_id(PaneId::Workflow);
     let mut rig = rig();
+    rig.write_workflow("other");
     rig.open_flow();
-    rig.tear_off(PaneId::Workflow);
+    let workflow = rig.tear_off_workflow();
+    let id = viewport_id(&workflow);
     // A window that has lost the focus says so with its next frame. The work may
     // be done before that, so it starts after it.
     rig.windows.set_focused(id, has_focus);
     rig.steps(10);
     // What is done is adopted in a later frame.
-    rig.act(work);
+    rig.in_workflow(&workflow, work);
+    rig.harness.ctx.request_repaint();
     rig.windows.set_focused(id, false);
     rig.windows.commands(id);
     rig.windows.commands(ViewportId::ROOT);
-    assert!(rig.app().workflow_question().is_none());
-    rig.step_until("it asks", |app| app.workflow_question().is_some());
+    let asks = |app: &mut App| app.workflow_question().is_some();
+    assert!(!rig.in_workflow(&workflow, asks));
+    rig.step_until_in(&workflow, "it asks", asks);
     rig.steps(10);
-    let app = rig.app();
-    let question = app.workflow_question().expect("a question").question;
-    assert!(is_wanted(question), "{question:?}");
-    assert_eq!(rig.times_raised(ViewportId::ROOT), 1, "{question:?}");
+    rig.in_workflow(&workflow, |app| {
+        let question = app.workflow_question().expect("a question").question;
+        assert!(is_wanted(question), "{question:?}");
+    });
+    // What came up later does not take the keyboard.
     let commands = rig.windows.commands(id);
+    let attention = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational);
+    let asked = commands.iter().filter(|it| **it == attention).count();
+    // One that has the focus by its last frame is not called.
+    assert_eq!(asked, usize::from(!has_focus), "{commands:?}");
+    let raised = commands.contains(&ViewportCommand::Focus);
+    assert_eq!(raised, opens_file, "{commands:?}");
+    assert!(rig.windows.title(id).ends_with(" (answer needed)"));
+    let commands = rig.windows.commands(ViewportId::ROOT);
     assert!(!calls_for_a_person(&commands), "{commands:?}");
 }
 
 #[test]
-fn the_question_before_a_run_raises_the_main_window() {
+fn the_question_before_a_run_calls_for_its_window() {
     ask_after_work(App::run_edited_workflow, |question| {
         matches!(question, Question::Start { .. })
     });
@@ -712,7 +739,7 @@ fn the_question_before_a_run_raises_the_main_window() {
 /// The work is done before the next frame, which still has the focus of the
 /// window from the last one.
 #[test]
-fn a_question_that_is_there_at_once_raises_the_main_window_once() {
+fn a_question_that_is_there_at_once_leaves_the_main_window_alone() {
     let run = |app: &mut App| {
         app.run_edited_workflow();
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -722,13 +749,13 @@ fn a_question_that_is_there_at_once_raises_the_main_window_once() {
             std::thread::sleep(Duration::from_millis(5));
         }
     };
-    ask_after_work_with_focus(true, run, |question| {
+    ask_after_work_with_focus(true, false, run, |question| {
         matches!(question, Question::Start { .. })
     });
 }
 
 #[test]
-fn a_question_behind_a_permission_request_raises_the_main_window() {
+fn a_question_behind_a_permission_request_calls_for_its_window() {
     let run = |app: &mut App| {
         app.run_edited_workflow();
         app.session.permission_queue.push_back(permission_request());
@@ -737,7 +764,7 @@ fn a_question_behind_a_permission_request_raises_the_main_window() {
 }
 
 #[test]
-fn the_question_about_a_changed_file_raises_the_main_window() {
+fn the_question_about_a_changed_file_calls_for_its_window() {
     let save = |app: &mut App| {
         let file = app.cwd_path.join(".codemason/workflows/flow.json");
         let text = std::fs::read_to_string(&file).expect("file");
@@ -751,17 +778,16 @@ fn the_question_about_a_changed_file_raises_the_main_window() {
 }
 
 #[test]
-fn the_question_after_a_save_raises_the_main_window() {
+fn the_question_after_a_save_calls_for_its_window() {
     let save_and_leave = |app: &mut App| {
         describe(app, "saved");
         app.save_workflow();
         app.edit_workflow("other".to_string());
-        // The tab has come to the front for that already.
-        let request = app.take_workflow_tab_request();
-        assert!(request.is_some_and(|request| request.gets_keyboard));
+        // Beside other workflows it comes to the front once the file is found.
+        assert!(app.take_workflow_tab_request().is_none());
         describe(app, "typed since");
     };
-    ask_after_work(save_and_leave, |question| {
+    ask_after_work_with_focus(false, true, save_and_leave, |question| {
         matches!(question, Question::Unsaved(_))
     });
 }
@@ -807,8 +833,7 @@ fn a_dialog_opened_by_a_button_in_a_window_has_the_keyboard() {
 }
 
 #[test]
-fn the_questions_of_a_workflow_in_a_window_have_the_keyboard() {
-    let workflow = PaneId::Workflow;
+fn the_questions_of_the_main_tab_have_the_keyboard_beside_a_workflow_window() {
     let mut rig = rig();
     let file = rig.dir.path().join(".codemason/workflows/flow.json");
     let flow = serde_json::json!({
@@ -818,24 +843,12 @@ fn the_questions_of_a_workflow_in_a_window_have_the_keyboard() {
         "steps": { "accept": { "type": "approval", "message": "Fine?" } },
     });
     std::fs::write(file, flow.to_string()).expect("write");
+    rig.write_workflow("other");
+    let window = rig.tear_off_workflow();
     rig.open_flow();
-    rig.tear_off(workflow);
 
     // An input of the run, which is a field.
-    let id = viewport_id(workflow);
-    let pos = rig.windows.rect(id, Role::Button, RUN).center();
-    for pressed in [true, false] {
-        let button = egui::PointerButton::Primary;
-        let modifiers = Modifiers::NONE;
-        let event = Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers,
-        };
-        rig.windows.push(id, Event::PointerMoved(pos));
-        rig.windows.push(id, event);
-    }
+    rig.harness.get_by_role_and_label(Role::Button, RUN).click();
     rig.steps(3);
     rig.step_until("it asks", |app| app.workflow_question().is_some());
     rig.press_with(CTRL, Key::End);
@@ -852,13 +865,17 @@ fn the_questions_of_a_workflow_in_a_window_have_the_keyboard() {
     assert!(rig.app().workflow_question().is_none());
 
     // The first button of a question without a field.
-    rig.click_in(workflow, ADD_AGENT);
+    rig.harness.get_by_label(ADD_AGENT).click();
+    rig.steps(3);
     rig.act(|app| app.edit_workflow("other".to_string()));
     rig.step_until("it asks", |app| app.workflow_question().is_some());
-    let save = rig
+    // The editor behind the question has one of the same name.
+    let mut save = rig
         .harness
-        .get_by_role_and_label(Role::Button, dialogs::workflow_editor::SAVE);
-    assert!(save.is_focused());
+        .query_all_by_role_and_label(Role::Button, dialogs::workflow_editor::SAVE);
+    assert!(save.any(|save| save.is_focused()));
+    drop(save);
+    assert!(rig.windows.has_label(viewport_id(&window), WAITING));
     assert_eq!(rig.app().session.input, "");
 }
 

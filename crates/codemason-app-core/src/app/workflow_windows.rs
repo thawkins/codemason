@@ -34,7 +34,9 @@ const SESSION_CLOSED: &str = "The session of this workflow is closed, so nothing
 const NO_SESSION: &str = "No session could be created to show the run in, so nothing was started.";
 
 /// Which workflow: that of the main tab, or of a window. It moves with the workflow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// The default is the one that the main tab has when the program starts.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorkflowId(u64);
 
 /// Where the workflow of a window belongs, whatever session is selected.
@@ -155,7 +157,7 @@ impl Default for WorkflowWindows {
     /// Only the workflow of the main tab.
     fn default() -> Self {
         Self {
-            current: WorkflowId(0),
+            current: WorkflowId::default(),
             home: None,
             parked: Vec::new(),
             leaving: Vec::new(),
@@ -323,7 +325,7 @@ impl App {
             self.remove_workflow_window(id);
             return WorkflowClosing::Closed;
         }
-        if self.main_tab_is_empty() {
+        if self.main_workflow_is_empty() {
             self.move_workflow_to_main_tab(id);
             return WorkflowClosing::BackInMain;
         }
@@ -338,9 +340,20 @@ impl App {
         }
     }
 
-    fn main_tab_is_empty(&self) -> bool {
+    /// Whether nothing is open, asked or done in the main tab, so that the workflow of
+    /// a window comes back there when the window is closed. Also while one is entered.
+    #[must_use]
+    pub fn main_workflow_is_empty(&self) -> bool {
         self.every_workflow()
             .any(|it| it.home.is_none() && it.is_empty())
+    }
+
+    /// Whether the workflow of the main tab asks something, also while that of a window
+    /// is entered: its question stops every window.
+    #[must_use]
+    pub fn main_workflow_asks(&self) -> bool {
+        self.every_workflow()
+            .any(|it| it.home.is_none() && it.editor.question.is_some())
     }
 
     /// Put the workflow of a window in the place of that of the main tab, which is
