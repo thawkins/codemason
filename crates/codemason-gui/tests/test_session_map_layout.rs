@@ -27,6 +27,7 @@ fn session(id: &str) -> MapSession {
         spec_run: None,
         agents: Vec::new(),
         requests: Vec::new(),
+        approvals: Vec::new(),
     }
 }
 

@@ -821,8 +821,8 @@ mod scheduled_jobs;
 pub use scheduled_jobs::AppJobClaim;
 mod workflow_runs;
 pub use workflow_runs::{
-    CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunHead, WorkflowRunRow,
-    WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WaitingWorkflowRun, WorkflowRunHead,
+    WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
 
 /// The full schema: every table and index, all `IF NOT EXISTS`, applied in

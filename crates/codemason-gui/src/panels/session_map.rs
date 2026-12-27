@@ -6,7 +6,8 @@
 //! `App::update_session_map`, and nothing else reads while it draws. It asks for
 //! a frame 30 times a second while something moves, else for the next update
 //! only. A press on a session, an agent, an event or what waits only asks to go to
-//! its session (`App::request_reveal`); the shell does it, which knows the windows.
+//! its session or its workflow run (`App::request_reveal`,
+//! `App::request_run_reveal`); the shell does it, which knows the windows.
 //!
 //! - [`layout`] turns a snapshot into the rectangles and lines of the map.
 //! - [`words`] says what the cards say.
@@ -227,6 +228,7 @@ fn act(ctx: &egui::Context, app: &mut App, action: MapAction, now: Instant) {
             let answering = app.answering_session(&session_id);
             app.request_reveal(&answering);
         }
+        MapAction::RevealRun(run_id) => app.request_run_reveal(&run_id),
     }
 }
 

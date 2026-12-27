@@ -50,6 +50,7 @@ fn card(title: &str, tone: MapTone) -> MapCard<'_> {
         is_round: false,
         is_pressable: false,
         action: None,
+        other_action: None,
     }
 }
 
@@ -222,6 +223,49 @@ fn test_material_map_card_long_text_stays_inside() {
 }
 
 /// The state is what the button is about.
+/// Both fit over the edge of a card, each with an id of its own: the second one stays
+/// the same control when the first goes and it takes its place.
+#[test]
+fn test_material_map_card_has_room_for_two_buttons() {
+    let palette = support_material::palette();
+    let ids = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (seen, asks) = (ids.clone(), std::rc::Rc::new(std::cell::Cell::new(true)));
+    let is_asking = asks.clone();
+    let mut harness = support_material::builder().build_ui(move |ui| {
+        let card = MapCard {
+            state: "needs you: permission, approval, 12 min",
+            action: is_asking.get().then_some("Answer"),
+            other_action: Some("Open workflow"),
+            ..card("Fix it", MapTone::Waiting)
+        };
+        let drawn = map_card(ui, &palette, place(LARGE), &card, 0.0);
+        let id = |button: Option<egui::Response>| button.map(|it| it.id);
+        let pair = (id(drawn.action), id(drawn.other_action));
+        seen.borrow_mut().push(pair);
+    });
+    let of_workflow = "Open workflow Fix it";
+    let answer = harness.get_by_label("Answer Fix it").rect();
+    let workflow = harness.get_by_label(of_workflow).rect();
+    assert!(workflow.right() < answer.left(), "{workflow:?} {answer:?}");
+    let card = place(LARGE);
+    assert!(workflow.left() >= card.left() && answer.right() < card.right());
+    let texts = texts(&harness);
+    let state = texts.iter().find(|(text, ..)| text.starts_with("needs"));
+    let (_, _, at) = state.expect("the state");
+    assert!(at.bottom() <= workflow.top(), "{at:?}");
+
+    asks.set(false);
+    harness.run();
+    assert_eq!(
+        harness.get_by_label(of_workflow).rect().right(),
+        answer.right()
+    );
+    let ids = ids.borrow();
+    let (first, last) = (ids[0], ids[ids.len() - 1]);
+    assert_ne!(first.0, last.1);
+    assert!(first.1.is_some() && first.1 == last.1, "{first:?} {last:?}");
+}
+
 #[test]
 fn test_material_map_card_button_cuts_no_state_short() {
     let palette = support_material::palette();

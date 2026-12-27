@@ -1,15 +1,16 @@
-//! Going from the session map to a session: which one is asked for, and which one
-//! shows what waits.
+//! Going from the session map to a session or a workflow run: which one is asked for,
+//! and which session shows what waits.
 //!
 //! The map only asks. The frontend goes there once the map is drawn
-//! ([`App::take_reveal_request`]), as it alone knows which window shows a session.
-//! Nothing here answers, resumes or acknowledges anything.
+//! ([`App::take_reveal_request`], [`App::take_run_reveal_request`]), as it alone knows
+//! which window shows what. Nothing here answers, approves, resumes or acknowledges
+//! anything.
 //!
 //! Dependencies: the parent module for the map's state, and the App's open sessions.
 
 use std::time::Instant;
 
-use super::{ClockKey, SessionMapState, Snapshot, Waiting};
+use super::{ClockKey, Reveal, SessionMapState, Snapshot, Waiting};
 use crate::app::{App, SessionView};
 
 /// Whether `view` holds a permission request or a question of session `id`.
@@ -44,7 +45,17 @@ impl App {
     ///
     /// * `session_id` - the full id of the session, open or stored.
     pub fn request_reveal(&mut self, session_id: &str) {
-        self.session_map.reveal = Some(session_id.to_string());
+        self.session_map.reveal = Some(Reveal::Session(session_id.to_string()));
+    }
+
+    /// Asks the frontend to show a workflow run, wherever it is shown. The last one
+    /// asked for counts, session or run.
+    ///
+    /// # Arguments
+    ///
+    /// * `run_id` - the full id of the run.
+    pub fn request_run_reveal(&mut self, run_id: &str) {
+        self.session_map.reveal = Some(Reveal::WorkflowRun(run_id.to_string()));
     }
 
     /// Takes the session that was asked for with [`Self::request_reveal`].
@@ -53,7 +64,24 @@ impl App {
     ///
     /// Its full id, once.
     pub fn take_reveal_request(&mut self) -> Option<String> {
-        self.session_map.reveal.take()
+        let reveal = &mut self.session_map.reveal;
+        match reveal.take_if(|it| matches!(it, Reveal::Session(_)))? {
+            Reveal::Session(id) => Some(id),
+            Reveal::WorkflowRun(_) => None,
+        }
+    }
+
+    /// Takes the workflow run that was asked for with [`Self::request_run_reveal`].
+    ///
+    /// # Returns
+    ///
+    /// Its full id, once.
+    pub fn take_run_reveal_request(&mut self) -> Option<String> {
+        let reveal = &mut self.session_map.reveal;
+        match reveal.take_if(|it| matches!(it, Reveal::WorkflowRun(_)))? {
+            Reveal::WorkflowRun(id) => Some(id),
+            Reveal::Session(_) => None,
+        }
     }
 
     /// The open session in whose view the question of `id` can be answered.
@@ -104,8 +132,16 @@ impl App {
         };
         ids.truncate(next + 1);
         self.session_map.gone_to = ids;
-        let session = self.answering_session(wait.session_id());
-        self.request_reveal(&session);
+        match wait {
+            Waiting::WorkflowRun { run_id, .. } => self.request_run_reveal(run_id),
+            Waiting::Session { .. }
+            | Waiting::SpecRun { .. }
+            | Waiting::LoopEnd { .. }
+            | Waiting::Request { .. } => {
+                let session = self.answering_session(wait.session_id());
+                self.request_reveal(&session);
+            }
+        }
     }
 
     /// The open session that shows the team in which the session `id` works.

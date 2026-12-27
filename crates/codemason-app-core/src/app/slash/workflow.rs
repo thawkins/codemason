@@ -533,6 +533,7 @@ impl App {
         message: Option<&str>,
     ) {
         self.read_workflow_runs_again();
+        self.read_waiting_runs();
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
         if let Some(step) = step {

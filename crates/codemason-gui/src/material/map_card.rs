@@ -1,5 +1,5 @@
 //! A card of the session map: a session, an agent or a pull/merge request, with
-//! its state as an icon and in words, and at most one button.
+//! its state as an icon and in words, and at most two buttons.
 //!
 //! [`map_card`] draws into a rectangle of the caller's choosing, such as a place
 //! on a pan-and-zoom canvas. The colours of a [`MapTone`] only repeat what the
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use egui::epaint::TextShape;
 use egui::{
     Align2, Color32, CornerRadius, Galley, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind,
-    Vec2, WidgetInfo, pos2, vec2,
+    UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use super::{
@@ -139,6 +139,9 @@ pub struct MapCard<'a> {
     pub is_pressable: bool,
     /// The label of its button.
     pub action: Option<&'a str>,
+    /// The label of a second button, left of the first one. A small card has no room
+    /// for it.
+    pub other_action: Option<&'a str>,
 }
 
 /// The parts of a drawn card.
@@ -148,6 +151,8 @@ pub struct MapCardResponse {
     pub card: Response,
     /// Its button, if it has one.
     pub action: Option<Response>,
+    /// Its second button, if it has one.
+    pub other_action: Option<Response>,
 }
 
 /// Draw a card of the session map into `rect`.
@@ -156,8 +161,8 @@ pub struct MapCardResponse {
 ///
 /// * `ui` - the ui to draw in.
 /// * `palette` - the colours.
-/// * `rect` - where the card goes. Its button hangs over the bottom edge, or
-///   stands right of a small card.
+/// * `rect` - where the card goes. Its buttons hang over the bottom edge; that of a
+///   small card stands right of it.
 /// * `card` - what it shows.
 /// * `pulse` - how far its motion has come, 0 to 1 and again: a turn of the icon
 ///   of [`MapTone::Working`], a pulse of the glow of [`MapTone::Waiting`]. 0
@@ -165,8 +170,11 @@ pub struct MapCardResponse {
 ///
 /// # Returns
 ///
-/// The card's response, named `title, state`, and its button's, named
-/// `action title`. Both take the keyboard.
+/// The card's response, named `title, state`, and those of its buttons, each named
+/// `label title`. All of them take the keyboard.
+///
+/// The caller gives each card a scope of its own, since the ids of the buttons come
+/// from `ui` and their labels.
 pub fn map_card(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -182,34 +190,47 @@ pub fn map_card(
     let response = ui.allocate_rect(rect, sense);
     let name = format!("{}, {}", card.title, card.state);
     response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), &name));
-    let button = card.action.map(|label| {
-        let button = PillButton {
-            label,
-            icon: Some(Icon::ChevronRight),
-            is_outlined: false,
-            size: if card.is_small {
-                PillSize::Small
-            } else {
-                PillSize::Card
-            },
-        };
-        let place = if card.is_small {
+    let pill = |label, is_outlined| PillButton {
+        label,
+        icon: Some(Icon::ChevronRight),
+        is_outlined,
+        size: if card.is_small {
+            PillSize::Small
+        } else {
+            PillSize::Card
+        },
+    };
+    let action = card.action.map(|label| pill(label, false));
+    let other = card.other_action.filter(|_| !card.is_small);
+    let other = other.map(|label| pill(label, action.is_some()));
+    let buttons: Vec<PillButton<'_>> = other.into_iter().chain(action).collect();
+    let places = if card.is_small {
+        let beside = |button: &PillButton<'_>| {
             let size = button.size(ui);
             let min = rect.right_center() + vec2(BUTTON_GAP, -size.y / 2.0);
             Rect::from_min_size(min, size)
-        } else {
-            button.place(ui, rect, rect.right())
         };
-        (button, place)
-    });
+        buttons.iter().map(beside).collect()
+    } else {
+        button_places(ui, rect, &buttons)
+    };
     if ui.is_rect_visible(rect.expand(GLOW.1)) {
-        let below = button.map_or(f32::INFINITY, |(_, place)| place.top());
+        let below = places.first().map_or(f32::INFINITY, Rect::top);
         paint(ui, palette, &response, card, pulse, below);
     }
-    let action = button.map(|(button, place)| button.show(ui, palette, place, card.title));
+    // Each has an id of its own: when the state changes, the other button can take its
+    // place, which must not get its focus or a press that began on it.
+    let card_id = ui.unique_id();
+    let mut drawn = buttons.into_iter().zip(places).map(|(button, place)| {
+        let own = UiBuilder::new().scope_id(card_id.with(button.label));
+        ui.scope_builder(own, |ui| button.show(ui, palette, place, card.title))
+            .inner
+    });
+    let other_action = other.and_then(|_| drawn.next());
     MapCardResponse {
         card: response,
-        action,
+        action: drawn.next(),
+        other_action,
     }
 }
 

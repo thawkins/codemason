@@ -423,6 +423,30 @@ impl App {
         self.every_workflow().find(shows).map(|it| it.id)
     }
 
+    /// Have the window that has the workflow run `run` open come to the front and show
+    /// it, with the keyboard, because a person has asked for the run. A window that shows
+    /// its other side is only taken when none shows the run already. Call it when no
+    /// workflow is entered.
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - the full id of the run.
+    ///
+    /// # Returns
+    ///
+    /// Whether there is such a window.
+    pub fn call_window_with_run(&mut self, run: &str) -> bool {
+        let has_run = |it: &AnyWorkflow<'_>| {
+            it.home.is_some() && it.pane.selected_run.as_deref() == Some(run)
+        };
+        let behind = || self.every_workflow().find(has_run).map(|it| it.id);
+        let Some(window) = self.workflow_window_with_run(run).or_else(behind) else {
+            return false;
+        };
+        self.bring_workflow_to_front(window, WorkflowSide::Run);
+        true
+    }
+
     /// Have another workflow than the current one come to the front with this side,
     /// and with the keyboard, because a person has asked for what it has.
     pub(super) fn bring_workflow_to_front(&mut self, id: WorkflowId, side: WorkflowSide) {

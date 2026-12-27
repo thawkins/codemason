@@ -123,6 +123,7 @@ pub fn session(id: &str, work: Work) -> MapSession {
         spec_run: None,
         agents: Vec::new(),
         requests: Vec::new(),
+        approvals: Vec::new(),
     }
 }
 

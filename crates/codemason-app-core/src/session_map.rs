@@ -33,12 +33,14 @@ use crate::sessions_sidebar_state::{
     project_labels, refresh_if_dirty, session_agents,
 };
 
+mod approvals;
 mod ends;
 mod events;
 mod jump;
 mod requests;
 mod updates;
 
+use approvals::{WaitingRun, all_waits, approvals_of, sessions_with_runs, waits_since};
 use ends::RunEnds;
 pub(crate) use ends::read_coverage;
 pub(crate) use events::autofix_text;
@@ -60,6 +62,9 @@ pub enum Work {
     NeedsAnswer,
     /// A plan waits for the user's approval.
     NeedsPlan,
+    /// The session does nothing itself while a workflow run of it waits for an
+    /// approval.
+    NeedsApproval,
     /// The session does nothing and its `/spec impl` run has ended.
     SpecEnded,
     /// The session does nothing and its `/loop` has ended.
@@ -150,6 +155,18 @@ pub struct MapSession {
     pub agents: Vec<MapAgent>,
     /// Its open requests; each is in one [`MapProject::requests`].
     pub requests: Vec<RequestKey>,
+    /// The approvals that its workflow runs wait for, one for each run, the longest
+    /// wait first.
+    pub approvals: Vec<MapApproval>,
+}
+
+/// That a workflow run waits for an approval, or for several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapApproval {
+    /// The full id of the run.
+    pub run_id: String,
+    /// Since when the first of them waits.
+    pub since: Instant,
 }
 
 /// The `/loop` of a session: its [`LoopSpec`] with the budgets that apply, and
@@ -314,6 +331,14 @@ pub enum Waiting {
         /// The session whose Auto-fix is to be resumed.
         session_id: String,
     },
+    /// A workflow run with an approval to be decided.
+    WorkflowRun {
+        /// The full id of the run.
+        run_id: String,
+        /// The session it belongs to, which need not be on the map; for a run without
+        /// one, the run's own.
+        session_id: String,
+    },
 }
 
 impl Waiting {
@@ -324,7 +349,8 @@ impl Waiting {
             Self::Session { id } => id,
             Self::SpecRun { session_id }
             | Self::LoopEnd { session_id }
-            | Self::Request { session_id, .. } => session_id,
+            | Self::Request { session_id, .. }
+            | Self::WorkflowRun { session_id, .. } => session_id,
         }
     }
 }
@@ -369,6 +395,8 @@ enum ClockKey {
     LoopEnd(String),
     /// The wait of a request.
     Request(RequestKey),
+    /// The wait of a workflow run, by its id.
+    WorkflowRun(String),
 }
 
 impl From<&Waiting> for ClockKey {
@@ -378,8 +406,18 @@ impl From<&Waiting> for ClockKey {
             Waiting::SpecRun { session_id } => Self::SpecRun(session_id.clone()),
             Waiting::LoopEnd { session_id } => Self::LoopEnd(session_id.clone()),
             Waiting::Request { key, .. } => Self::Request(key.clone()),
+            Waiting::WorkflowRun { run_id, .. } => Self::WorkflowRun(run_id.clone()),
         }
     }
+}
+
+/// What the frontend is asked to show.
+#[derive(Debug)]
+enum Reveal {
+    /// The session with this id, until [`App::take_reveal_request`].
+    Session(String),
+    /// The workflow run with this id, until [`App::take_run_reveal_request`].
+    WorkflowRun(String),
 }
 
 /// What the session map keeps between two snapshots. It is here and not in the
@@ -409,12 +447,14 @@ pub struct SessionMapState {
     past_loops: HashMap<String, MapLoop>,
     /// The ended runs that wait to be acknowledged.
     run_ends: RunEnds,
+    /// The workflow runs that wait for an approval, the longest wait first.
+    waiting_runs: Vec<WaitingRun>,
     /// See [`SessionMapState::needs_you`].
     needs_you: usize,
     /// What [`wait_sources`] was when `needs_you` was counted.
     wait_sources: Option<u64>,
-    /// The session to show, until [`App::take_reveal_request`].
-    reveal: Option<String>,
+    /// What to show, until it is taken.
+    reveal: Option<Reveal>,
     /// Since when what is in the snapshot waits. The clock goes on while the map is
     /// paused, so it can be ahead of the snapshot.
     wait_starts: HashMap<ClockKey, Instant>,
@@ -512,6 +552,15 @@ impl App {
             });
             present.push((ClockKey::Session(id.clone()), session_work(self, id)));
         }
+        for id in sessions_with_runs(self) {
+            present.push((ClockKey::Session(id.to_string()), session_work(self, id)));
+        }
+        for run in &self.session_map.waiting_runs {
+            present.push((
+                ClockKey::WorkflowRun(run.id().to_string()),
+                Work::NeedsApproval,
+            ));
+        }
 
         let now = Instant::now();
         let before = std::mem::take(&mut self.session_map.clock);
@@ -519,13 +568,18 @@ impl App {
         self.session_map.clock = present
             .into_iter()
             .map(|(key, work)| {
-                let ended = match &key {
+                // What is stored says since when, also after a restart.
+                let stored = match &key {
+                    ClockKey::Session(id) if work == Work::NeedsApproval => {
+                        approvals_of(self, id).first().map(|it| it.since)
+                    }
+                    ClockKey::WorkflowRun(id) => waits_since(self, id),
                     ClockKey::Session(id) | ClockKey::SpecRun(id) | ClockKey::LoopEnd(id) => {
                         ends.since(id, work)
                     }
                     ClockKey::Request(_) => None,
                 };
-                let since = ended.unwrap_or_else(|| match before.get(&key) {
+                let since = stored.unwrap_or_else(|| match before.get(&key) {
                     Some((was, since)) if *was == work => *since,
                     Some(_) | None => now,
                 });
@@ -586,6 +640,8 @@ fn build(app: &App, filters: Filters) -> Snapshot {
         }
     }
 
+    // Also those of a session that is not listed, such as an archived one.
+    add_waits(app, &mut waiting, all_waits(app));
     counts.needs_you = waiting.len();
     let now = Instant::now();
     waiting.sort_by_key(|wait| {
@@ -616,6 +672,7 @@ fn count_waiting(app: &App) -> usize {
         };
         add_waits(app, &mut waiting, waits_of(app, &row.id, &agents));
     }
+    add_waits(app, &mut waiting, all_waits(app));
     waiting.len()
 }
 
@@ -663,7 +720,7 @@ fn asking_sessions(view: &SessionView) -> impl Iterator<Item = &str> {
     permissions.chain(questions).map(String::as_str)
 }
 
-/// Adds `waits`, those of one session, to `waiting`. A request that several
+/// Adds `waits` to `waiting`, each only once. A request that several
 /// sessions share waits once, for the session whose Auto-fix is paused on it if
 /// that one is listed.
 fn add_waits(app: &App, waiting: &mut Vec<Waiting>, waits: Vec<Waiting>) {
@@ -699,6 +756,10 @@ fn wait_sources(app: &App) -> Option<u64> {
     }
     for (id, kind) in app.session_map.run_ends.keys() {
         (id, kind).hash(&mut hasher);
+        has_any = true;
+    }
+    for run in &app.session_map.waiting_runs {
+        run.id().hash(&mut hasher);
         has_any = true;
     }
     if !has_any {
@@ -786,6 +847,7 @@ fn map_session(app: &App, id: &str, title: &str) -> MapSession {
         spec_run: spec_run(app, id),
         agents: map_agents(app, id),
         requests: open_requests(app, id).map(key_of).collect(),
+        approvals: approvals_of(app, id),
     }
 }
 
@@ -803,6 +865,8 @@ fn session_work(app: &App, id: &str) -> Work {
         Work::Working
     } else if let Some(work) = task_work(app, id) {
         work
+    } else if !approvals_of(app, id).is_empty() {
+        Work::NeedsApproval
     } else if app.session_map.run_ends.spec_run(id).is_some() {
         Work::SpecEnded
     } else if app.session_map.run_ends.loop_run(id).is_some() {
@@ -1014,7 +1078,8 @@ fn map_agent(app: &App, row: &SidebarRow) -> Option<MapAgent> {
     })
 }
 
-/// Whether `work` is a wait for the user's answer.
+/// Whether `work` is a wait for the user's answer in the session itself. An approval
+/// is given in the workflow.
 ///
 /// # Arguments
 ///
@@ -1024,6 +1089,7 @@ pub const fn needs_answer(work: Work) -> bool {
     match work {
         Work::NeedsPermission | Work::NeedsAnswer | Work::NeedsPlan => true,
         Work::Working
+        | Work::NeedsApproval
         | Work::SpecEnded
         | Work::LoopEnded
         | Work::WaitsForAutofix
@@ -1075,6 +1141,12 @@ fn waits_of(app: &App, id: &str, agents: &[MapAgent]) -> Vec<Waiting> {
             });
         }
     }
+    for approval in approvals_of(app, id) {
+        waits.push(Waiting::WorkflowRun {
+            run_id: approval.run_id,
+            session_id: session_id(),
+        });
+    }
     waits
 }
 
@@ -1085,7 +1157,10 @@ fn prefer_paused(app: &App, first: &mut Waiting, other: Waiting) {
         Waiting::Request { key, session_id } => {
             app.sidebar.paused_sessions.get(session_id) == Some(key)
         }
-        Waiting::Session { .. } | Waiting::SpecRun { .. } | Waiting::LoopEnd { .. } => false,
+        Waiting::Session { .. }
+        | Waiting::SpecRun { .. }
+        | Waiting::LoopEnd { .. }
+        | Waiting::WorkflowRun { .. } => false,
     };
     if !paused(first) && paused(&other) {
         *first = other;

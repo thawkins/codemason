@@ -91,6 +91,8 @@ impl App {
     ///
     /// * `now` - the time of the frame.
     pub fn read_session_map(&mut self, now: Instant) {
+        // Another process can have decided, or started a run.
+        self.read_waiting_runs();
         let map = snapshot(self, self.session_map.filters);
         self.session_map.requests_checked = WatcherHeartbeat::load(&self.storage)
             .and_then(|beat| chrono::DateTime::parse_from_rfc3339(&beat.last_tick_at).ok())

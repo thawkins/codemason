@@ -46,6 +46,7 @@ fn session(id: &str, title: &str, branch: &str, work: Work, minutes: u64) -> Map
         spec_run: None,
         agents: Vec::new(),
         requests: Vec::new(),
+        approvals: Vec::new(),
     }
 }
 

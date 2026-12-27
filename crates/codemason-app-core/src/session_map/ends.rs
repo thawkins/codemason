@@ -121,6 +121,7 @@ impl RunEnds {
             | Work::NeedsPermission
             | Work::NeedsAnswer
             | Work::NeedsPlan
+            | Work::NeedsApproval
             | Work::WaitsForAutofix
             | Work::Unread
             | Work::Failed

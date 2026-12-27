@@ -78,6 +78,8 @@ pub(super) enum MapAction {
     Coverage { session_id: String, spec_id: String },
     /// Goes to this session, or for that of an agent to where it is answered.
     Reveal(String),
+    /// Goes to this workflow run, where it is shown.
+    RevealRun(String),
 }
 
 /// An event that is drawn on the map.
@@ -446,7 +448,9 @@ impl Content<'_> {
             let pulse = self.pulse(ui, rect, tone, true);
             let palette = self.palette;
             let action = needs_answer(session.work).then_some(ANSWER);
-            let is_pressed = self.card(ui, &id, |ui| {
+            // The others are reached one after the other from the toolbar.
+            let approval = session.approvals.first();
+            let (is_pressed, goes_to_run) = self.card(ui, &id, |ui| {
                 let card = MapCard {
                     title: &session.title,
                     detail: session.branch.as_deref().unwrap_or_default(),
@@ -457,11 +461,20 @@ impl Content<'_> {
                     is_round: false,
                     is_pressable: true,
                     action,
+                    other_action: approval.map(|_| OPEN_WORKFLOW),
                 };
-                pressed(map_card(ui, palette, rect, &card, pulse))
+                let mut drawn = map_card(ui, palette, rect, &card, pulse);
+                let workflow = drawn.other_action.take();
+                let goes_to_run = workflow.as_ref().is_some_and(Response::clicked);
+                let (is_pressed, mut controls) = pressed(drawn);
+                controls.extend(workflow);
+                ((is_pressed, goes_to_run), controls)
             });
             if is_pressed {
                 self.action = Some(MapAction::Reveal(session.id.clone()));
+            }
+            if let Some(approval) = approval.filter(|_| goes_to_run) {
+                self.action = Some(MapAction::RevealRun(approval.run_id.clone()));
             }
         }
         if let Some(run) = &session.loop_run {
@@ -577,6 +590,7 @@ impl Content<'_> {
                 is_round: false,
                 is_pressable: agent.session_id.is_some(),
                 action,
+                other_action: None,
             };
             pressed(map_card(ui, palette, rect, &card, pulse))
         });
@@ -614,6 +628,7 @@ impl Content<'_> {
                 is_round: true,
                 is_pressable: true,
                 action: is_paused.then_some(OPEN_SESSION),
+                other_action: None,
             };
             let drawn = map_card(ui, palette, rect, &card, pulse);
             let controls = [Some(drawn.card.clone()), drawn.action.clone()];
@@ -706,6 +721,10 @@ const ANSWER: &str = "Answer";
 
 /// The label of the button that leads to the session where something is resumed.
 const OPEN_SESSION: &str = "Open session";
+
+/// The label of the button that leads to a workflow run that waits for an approval. It
+/// is given there.
+const OPEN_WORKFLOW: &str = "Open workflow";
 
 /// The label of the button that takes the card of an ended run away.
 const ACKNOWLEDGED: &str = "Acknowledged";

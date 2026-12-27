@@ -9,6 +9,7 @@ use codemason_agent::task::TaskStatus;
 use codemason_agent::team::MemberStatus;
 use codemason_app_core::app::{App, PlanApprovalState};
 use codemason_app_core::sessions_sidebar_state::refresh_if_dirty;
+use codemason_storage::{NewWorkflowRun, WorkflowStepStatus};
 
 use crate::test_session_map::{
     ALL, add_team, app_with, bind, edit, finished, fresh, permission, question, run_spec, task,
@@ -266,6 +267,24 @@ async fn counting_reads_no_storage() {
     assert!(app.session_map.snapshot.is_none(), "the map is not read");
 }
 
+/// Stores the run `id` of session `starter` with an approval that waits.
+fn waiting_run(app: &App, id: &str, starter: &str) {
+    let run = NewWorkflowRun {
+        id: id.to_string(),
+        name: "flow".to_string(),
+        source: "{}".to_string(),
+        inputs_json: "{}".to_string(),
+        working_dir: "/work/app".to_string(),
+        run_session_id: format!("{id}-session"),
+        starter_session_id: Some(starter.to_string()),
+    };
+    let storage = &app.storage;
+    storage.insert_workflow_run(&run, "a", 1).expect("run");
+    let waiting = WorkflowStepStatus::Waiting;
+    let step = storage.start_workflow_step(id, "a", "accept", waiting, false, 1);
+    step.expect("step");
+}
+
 /// What a housekeeping pass pays for the number. By hand, in a release build:
 /// `cargo nextest run --release -p codemason-app-core --run-ignored only -E
 /// 'test(the_count_of_a_hundred)' --success-output immediate`
@@ -288,13 +307,19 @@ async fn the_count_of_a_hundred_sessions() {
     }
     refresh_if_dirty(&mut app);
     let agents: Vec<String> = ids.iter().map(|id| format!("{id}-0")).collect();
-    for (asking, askers, what) in [
-        (0, &ids, "sessions"),
-        (1, &ids, "sessions"),
-        (20, &ids, "sessions"),
-        (1, &agents, "agents"),
-        (20, &agents, "agents"),
+    for (asking, askers, runs, what) in [
+        (0, &ids, 0, "sessions"),
+        (1, &ids, 0, "sessions"),
+        (20, &ids, 0, "sessions"),
+        (1, &agents, 0, "agents"),
+        (20, &agents, 0, "agents"),
+        (20, &ids, 20, "sessions and 20 runs"),
     ] {
+        for (n, id) in ids.iter().take(runs).enumerate() {
+            waiting_run(&app, &format!("run-{n}"), id);
+        }
+        app.sidebar.dirty = true;
+        refresh_if_dirty(&mut app);
         for (n, id) in ids.iter().take(20).enumerate() {
             let asks = (n < asking).then(|| question(&askers[n]));
             edit(&mut app, id, |view| {
@@ -313,7 +338,7 @@ async fn the_count_of_a_hundred_sessions() {
                 })
                 .collect();
             times.sort_unstable();
-            assert_eq!(app.session_map.needs_you(), asking);
+            assert_eq!(app.session_map.needs_you(), asking + runs);
             println!(
                 "{asking} {what} waiting, {pass}: median {:?}, 95% below {:?}, worst {:?}",
                 times[100], times[190], times[199]

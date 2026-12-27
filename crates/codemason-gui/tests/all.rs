@@ -326,6 +326,8 @@ mod test_ribbon_overflow_gui;
 mod test_runtime_context;
 #[path = "test_sandboxes_dialog.rs"]
 mod test_sandboxes_dialog;
+#[path = "test_session_map_approvals.rs"]
+mod test_session_map_approvals;
 #[path = "test_session_map_gui.rs"]
 mod test_session_map_gui;
 #[path = "test_session_map_ids.rs"]

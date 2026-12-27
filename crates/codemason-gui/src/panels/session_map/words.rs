@@ -84,6 +84,7 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
         Work::NeedsPermission => needs_you("permission"),
         Work::NeedsAnswer => needs_you("question"),
         Work::NeedsPlan => needs_you("plan"),
+        Work::NeedsApproval => needs_you(&approval(session.approvals.len())),
         Work::LoopEnded => needs_you("loop finished"),
         Work::SpecEnded => {
             let stopped = (session.spec_run.as_ref()).is_some_and(|s| stop_reason(s).is_some());
@@ -108,11 +109,39 @@ pub fn session_state(session: &MapSession, now: Instant) -> State {
         Work::Done => State::new("done", Icon::Check, MapTone::Done),
     };
     let is_timed = matches!(state.tone, MapTone::Working | MapTone::Waiting);
-    let since = session.since.filter(|_| is_timed);
+    let mut since = session.since.filter(|_| is_timed);
+    if let Some(longest) = session.approvals.first()
+        && session.work != Work::NeedsApproval
+    {
+        // The session does something else, and a workflow run of it waits as well.
+        let what = approval(session.approvals.len());
+        let is_waiting = state.tone == MapTone::Waiting;
+        state = if is_waiting {
+            State {
+                words: format!("{}, {what}", state.words),
+                ..state
+            }
+        } else {
+            let words = format!("{}, needs you: {what}", state.words);
+            State::new(words, Icon::Warning, MapTone::Waiting)
+        };
+        // How long the person is waited for, not how long it has worked.
+        let own = since.filter(|_| is_waiting);
+        since = Some(own.map_or(longest.since, |own| own.min(longest.since)));
+    }
     if let Some(age) = since.and_then(|since| age(now.saturating_duration_since(since))) {
         state.words = format!("{}, {age}", state.words);
     }
     state
+}
+
+/// What `count` runs of a session wait for.
+fn approval(count: usize) -> String {
+    if count == 1 {
+        "approval".to_string()
+    } else {
+        format!("{count} approvals")
+    }
 }
 
 /// The state of a session that waits for the person because of `what`.
@@ -135,6 +164,7 @@ pub fn agent_state(agent: &MapAgent) -> State {
         Work::NeedsPermission => waiting("asks for permission"),
         Work::NeedsAnswer => waiting("asks a question"),
         Work::NeedsPlan => waiting("has a plan to approve"),
+        Work::NeedsApproval => waiting("waits for an approval"),
         Work::WaitsForAutofix => State::new("waits for Auto-fix", Icon::Eye, MapTone::Watching),
         Work::Failed => State::new("failed", Icon::Cross, MapTone::Bad),
         Work::Idle => resting("idle"),
