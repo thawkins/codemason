@@ -20,6 +20,7 @@
 
 use egui::{Id, ViewportId};
 
+use crate::dialogs::answer_guard::is_multiple_click;
 use crate::dialogs::material_modal_response;
 use crate::material::button::{ButtonKind, button};
 use crate::material::dialog::{dialog_actions, dialog_body};
@@ -221,7 +222,9 @@ impl<'a> Confirmation<'a> {
             && ctx.input(|i| i.key_pressed(egui::Key::Enter));
         // Esc or a click outside cancels too.
         let cancelled = cancel || modal.should_close();
-        let confirmed = confirm || entered;
+        // Nor does the second click of a double click confirm: the first one was for what
+        // was there before, and can have opened the dialog.
+        let confirmed = (confirm && !is_multiple_click(ctx)) || entered;
         if cancelled || confirmed {
             ctx.data_mut(|d| d.remove::<bool>(self.state_id(window)));
             // Cancel wins when both arrive: egui answers a keyboard-focused

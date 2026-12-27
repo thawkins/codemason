@@ -298,6 +298,12 @@ impl Shell {
 /// key that is held down, or what was typed and clicked before the question was on the
 /// screen. Call it before anything else reads the input.
 ///
+/// Dropping the older input is a second layer. The first one is in the dialogs, which
+/// take nothing as an answer in the frame in which they come up. For the questions of
+/// the editor that is `answer_guard`. For the cancel question it is the `fresh` mark of
+/// `Confirmation`, which stops the keys; egui itself lets no click reach a button that
+/// was not there in the frame before.
+///
 /// # Returns
 ///
 /// Whether the workflow asks something in its window.

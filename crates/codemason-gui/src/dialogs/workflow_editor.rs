@@ -37,6 +37,7 @@ use egui::{FontId, Id, Key, RichText, ScrollArea};
 
 use super::{
     ActiveDialog, Headline, answer_guard, has_own_keyboard, material_hint, material_modal_framed,
+    workflow_cancel,
 };
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, button};
@@ -138,15 +139,16 @@ pub(crate) fn has_just_come_up(ctx: &egui::Context, app: &App) -> bool {
 }
 
 /// Drop the presses of Enter, Space and Escape that come from a key that is held
-/// down, while a question of the editor or about quitting is in front: answering
-/// one can bring up the other.
+/// down, while a question of the editor, about quitting or about cancelling a run is
+/// in front: answering one can bring up the other, and the key that has pressed
+/// `Cancel run` would confirm that.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the frame's context, before anything reads its keys.
 /// * `app` - the App whose dialogs are read.
 pub fn drop_held_keys(ctx: &egui::Context, app: &App) {
-    if has_own_keyboard(app) || app.quit_confirm_open {
+    if has_own_keyboard(app) || app.quit_confirm_open || workflow_cancel::is_open(ctx) {
         drop_repeated(ctx);
     }
 }

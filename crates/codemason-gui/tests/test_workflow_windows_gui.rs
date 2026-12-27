@@ -8,6 +8,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use codemason_agent::workflow::DisplayStatus;
 use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::app::{App, QuitWorkflowsAnswer};
 use codemason_app_core::workflow_editor::{Edit, Selection};
@@ -1209,6 +1210,40 @@ fn a_cancel_question_closes_with_its_window() {
     assert!(!title.contains("answer needed"), "{title}");
 }
 
+/// It also ends with the run. The title says so at once, though the App, which gives the
+/// windows their titles, has nothing else to do.
+#[test]
+fn a_cancel_question_ends_with_its_run() {
+    let (mut rig, [a, _]) = two_runs();
+    let id = viewport_id(&a);
+    let title = rig.windows.title(id);
+    rig.click_button_in(&a, CANCEL_RUN);
+    rig.steps(3);
+    assert_eq!(rig.windows.title(id), format!("{title} (answer needed)"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while rig.wait_hidden() > 0 {
+        assert!(Instant::now() < deadline, "it never rests");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rig.in_workflow(&a, |app| {
+        let run = app.workflow_pane.run.as_mut().expect("a run");
+        run.report.status = DisplayStatus::Completed;
+    });
+    rig.windows.commands(id);
+    rig.harness.ctx.request_repaint_of(id);
+    rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+    assert!(!shows(&rig, &a, CANCEL_RUN_TITLE));
+    let shell = rig.harness.state().shell();
+    let logic = |ctx: &egui::Context| shell.borrow_mut().logic(ctx);
+    let ran = rig.windows.step_hidden(&rig.harness.ctx, 0.0, logic);
+    assert!(ran, "the main window is not woken");
+    let commands = rig.windows.commands(id);
+    assert!(
+        commands.contains(&ViewportCommand::Title(title)),
+        "{commands:?}"
+    );
+}
+
 #[test]
 fn a_window_with_a_question_waits_for_a_dialog_elsewhere() {
     let (mut rig, [a, b]) = two_windows_and_a_tab();
@@ -1440,6 +1475,18 @@ fn a_quit_that_waited_for_a_save_asks_where_it_was_typed() {
         if is_closed {
             rig.windows.ask_to_close(id);
             rig.windows.draw_waiting(&rig.harness.ctx, 0.0);
+            // The main window comes to the front for the session. The save is not
+            // adopted before that is over.
+            rig.app_mut().jobs_last_poll = Instant::now() + Duration::from_secs(3600);
+            // The person goes to another program: a dialog raises the main window by
+            // itself while one of the others has the focus.
+            for window in [&a, &b] {
+                rig.windows.set_focused(viewport_id(window), false);
+            }
+            rig.steps(10);
+            assert!(rig.app().is_quit_waiting());
+            rig.windows.commands(ViewportId::ROOT);
+            rig.app_mut().jobs_last_poll = Instant::now();
         }
         rig.step_until("it goes on", |app| !app.is_quit_waiting());
         let title = if has_more {
@@ -1448,6 +1495,11 @@ fn a_quit_that_waited_for_a_save_asks_where_it_was_typed() {
             QUIT_CONFIRM_TITLE
         };
         assert_eq!(main_asks(&rig, title), is_closed, "{has_more}");
+        if is_closed {
+            rig.steps(10);
+            let calls = calls(&rig, ViewportId::ROOT);
+            assert_eq!(calls, 1, "the main window calls for a person");
+        }
         if !is_closed {
             assert!(shows(&rig, &session, title), "{has_more}");
             assert!(!rig.windows.has_label(id, QUIT_WAITS));

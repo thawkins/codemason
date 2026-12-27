@@ -144,6 +144,8 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
     });
     let Some(run) = run.map(|view| &view.report.run) else {
         dialog("").close(ctx);
+        // The title of the window says that it asks, and only the App's pass renews it.
+        ctx.request_repaint_of(ViewportId::ROOT);
         return;
     };
     let body = format!(

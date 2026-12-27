@@ -131,13 +131,16 @@ impl Shell {
         if !self.app.has_app_dialog() || !is_first {
             return;
         }
-        match opener {
-            DialogOpener::Main => self.windows.call_for_main(ctx),
+        let home = match opener {
+            DialogOpener::Main => None,
+            // It can be closed by now, and the dialog is in the main window then.
             DialogOpener::Window(id) => {
-                let key = WindowKey::Session(id);
-                if !self.is_there(&key) {
-                    return;
-                }
+                Some(WindowKey::Session(id)).filter(|key| self.is_there(key))
+            }
+        };
+        match home {
+            None => self.windows.call_for_main(ctx),
+            Some(key) => {
                 self.windows.call_for(ctx, &key);
                 self.dialog_home = Some(key);
             }

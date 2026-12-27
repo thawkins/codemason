@@ -14,6 +14,7 @@ use codemason_agent::workflow::{DisplayStatus, RunHead, RunReport, WaitingApprov
 use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::{RunView, WorkflowPaneAction};
 use codemason_gui::Shell;
+use codemason_gui::dialogs::command_confirm::Confirmation;
 use codemason_gui::dialogs::workflow_cancel::{self, CONFIRM_CANCEL_RUN, KEEP_RUN};
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
@@ -836,6 +837,96 @@ fn cancel_asks_first() {
     rig.finish_action();
     assert!(rig.cancel_requested("run-a"));
     assert!(!rig.cancel_requested("run-b"));
+}
+
+/// A key that is held down on `Cancel run` opens the question, and answers nothing.
+#[test]
+fn a_held_enter_does_not_confirm_the_cancel_question() {
+    let mut rig = rig();
+    rig.tab_to(Role::Button, CANCEL_RUN);
+    // egui takes each press without a release between them for a repeated one.
+    for _ in 0..6 {
+        rig.harness.key_down(Key::Enter);
+        rig.harness.step();
+        assert!(!rig.app().workflow_action_running());
+    }
+    rig.harness.get_by_label(CONFIRM_CANCEL_RUN);
+    rig.harness.key_up(Key::Enter);
+    rig.harness.run_steps(3);
+    assert!(!rig.cancel_requested("run-a"));
+
+    // A new press is an answer.
+    rig.press(Key::Enter);
+    rig.finish_action();
+    assert!(rig.cancel_requested("run-a"));
+}
+
+/// Nor does the second click of a double click on what opens a confirmation, when that
+/// has its button in the same place.
+#[test]
+fn a_double_click_does_not_confirm_what_the_first_click_opened() {
+    #[derive(Default)]
+    struct State {
+        /// Where the button that opens it is.
+        place: Option<egui::Rect>,
+        confirmed: usize,
+    }
+    const OPEN: &str = "Open it";
+    const QUESTION: Confirmation = Confirmation::new(
+        "test_confirmation",
+        "test_confirmation_modal",
+        "Really?",
+        "It cannot be undone.",
+        "Do it",
+        "Keep it",
+        "Enter does it  Esc keeps it",
+    );
+    let palette = palette();
+    let mut harness = Harness::new_ui_state(
+        move |ui, state: &mut State| {
+            if let Some(place) = state.place
+                && ui.put(place, egui::Button::new(OPEN)).clicked()
+            {
+                QUESTION.open(ui.ctx());
+            }
+            state.confirmed += usize::from(QUESTION.show(ui.ctx(), &palette));
+        },
+        State::default(),
+    );
+    QUESTION.open(&harness.ctx);
+    harness.run_steps(20);
+    let place = harness.get_by_label("Do it").rect();
+    QUESTION.close(&harness.ctx);
+    harness.state_mut().place = Some(place);
+    harness.run_steps(20);
+
+    // The time stands still during the clicks.
+    let now = harness.ctx.input(|i| i.time);
+    let click = |harness: &mut Harness<'_, State>| {
+        harness.event(egui::Event::PointerMoved(place.center()));
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: place.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.step();
+    };
+    for _ in 0..3 {
+        harness.input_mut().time = Some(now);
+        click(&mut harness);
+        harness.input_mut().time = Some(now);
+        harness.step();
+        assert!(QUESTION.is_open(&harness.ctx), "it waits for an answer");
+        assert_eq!(harness.state().confirmed, 0);
+    }
+    // A click of its own is an answer.
+    harness.input_mut().time = Some(now + 5.0);
+    click(&mut harness);
+    assert_eq!(harness.state().confirmed, 1);
+    assert!(!QUESTION.is_open(&harness.ctx));
 }
 
 #[test]
