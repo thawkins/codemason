@@ -29,10 +29,13 @@ use codemason_app_core::workflow_pane::{
     Exit, RunView, StepState, StepView, WorkflowPane, WorkflowPaneAction, shown_text,
 };
 use codemason_storage::WorkflowStepRow;
-use egui::{EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, WidgetInfo};
+use egui::{
+    EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, ViewportId,
+    WidgetInfo,
+};
 
 use super::keyboard_owner;
-use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
 use super::workflow_tab::keyboard::{self, Home, pane_id, takes_keyboard};
 use super::workflow_tab::{header, no_active_workflow};
 use crate::dialogs::{is_multiple_click, workflow_cancel};
@@ -47,6 +50,7 @@ use crate::material::{one_line, paint_focus_ring};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
 use crate::panel_windows::pass_nr;
+use crate::workflow_slot::workflow_slot;
 
 /// The name under which the graph keeps its view.
 const CANVAS: &str = "run";
@@ -146,14 +150,30 @@ struct Reveal {
 
 /// The egui memory slot of the [`Reveal`]. Each window has one of its own, as it
 /// has its own count of passes.
-fn reveal_slot(ctx: &egui::Context) -> Id {
-    Id::unique(("codemason_workflow_reveal", ctx.viewport_id()))
+fn reveal_slot(window: ViewportId) -> Id {
+    Id::unique(("codemason_workflow_reveal", window))
 }
 
 /// The egui memory slot of the rectangle that [`SHOW_APPROVAL`] had when the pointer
 /// pressed it, for as long as the pointer stays in it. It is a place in one window.
-fn pressed_show_slot(ctx: &egui::Context) -> Id {
-    Id::unique(("codemason_workflow_pressed_show", ctx.viewport_id()))
+fn pressed_show_slot(window: ViewportId) -> Id {
+    Id::unique(("codemason_workflow_pressed_show", window))
+}
+
+/// Forget what the pane has noted for `window`, which is closed for good.
+pub(super) fn forget_window(ctx: &egui::Context, window: ViewportId) {
+    ctx.data_mut(|d| {
+        d.remove::<Reveal>(reveal_slot(window));
+        d.remove::<egui::Rect>(pressed_show_slot(window));
+    });
+}
+
+/// Forget what the noted workflow has left in egui's memory, as it is closed.
+pub(super) fn forget(ctx: &egui::Context) {
+    workflow_canvas::forget(ctx, CANVAS);
+    StepList::forget(ctx, list_id(ctx));
+    let picker = picker_slot(ctx);
+    ctx.data_mut(|d| d.remove::<Id>(picker));
 }
 
 /// Whether the pointer was in `rect` in all of `events`. A pointer that is gone has
@@ -187,7 +207,7 @@ fn note_pressed_show(ctx: &egui::Context, mut rect: egui::Rect) {
         // egui also takes a click just beside a button.
         rect.extend_with(at);
         if stays_in(rect, &events[index..]) {
-            let slot = pressed_show_slot(ctx);
+            let slot = pressed_show_slot(ctx.viewport_id());
             ctx.data_mut(|d| d.insert_temp(slot, rect));
         }
     }
@@ -205,7 +225,7 @@ fn note_pressed_show(ctx: &egui::Context, mut rect: egui::Rect) {
 ///
 /// * `ctx` - the frame's context.
 pub fn follow_pointer(ctx: &egui::Context) {
-    let slot = pressed_show_slot(ctx);
+    let slot = pressed_show_slot(ctx.viewport_id());
     let Some(rect) = ctx.data(|d| d.get_temp::<egui::Rect>(slot)) else {
         return;
     };
@@ -266,9 +286,10 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     pane_body(ui, pane, palette, place, is_reading, blocked, &mut request);
                 });
         });
-    let picker = ui.data(|d| d.get_temp::<Id>(picker_slot()));
+    let picker = picker_slot(ui.ctx());
+    let picker = ui.data(|d| d.get_temp::<Id>(picker));
     let drawn = |id| keyboard_owner::registered_now(ui.ctx(), id);
-    let first = [Some(list_id()), picker]
+    let first = [Some(list_id(ui.ctx())), picker]
         .into_iter()
         .flatten()
         .find(|id| drawn(*id));
@@ -299,7 +320,7 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                     step: step.clone(),
                     pass: pass_nr(ui.ctx()),
                 };
-                let slot = reveal_slot(ui.ctx());
+                let slot = reveal_slot(ui.ctx().viewport_id());
                 ui.data_mut(|d| d.insert_temp(slot, reveal));
             }
             app.workflow_pane.select_step(Some(step));
@@ -323,7 +344,7 @@ fn pane_body(
     request: &mut Option<Request>,
 ) {
     // Taken in any case, so that it never scrolls to something drawn later.
-    let slot = reveal_slot(ui.ctx());
+    let slot = reveal_slot(ui.ctx().viewport_id());
     let reveal = ui.data_mut(|d| d.remove_temp::<Reveal>(slot));
     if !pane.runs.is_empty() || pane.run.is_some() {
         run_picker(ui, pane, palette, request);
@@ -447,8 +468,8 @@ fn pane_button(
 }
 
 /// The egui memory slot of the run picker's id.
-fn picker_slot() -> Id {
-    Id::unique("codemason_workflow_run_picker_field")
+fn picker_slot(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_run_picker_field"))
 }
 
 /// The choice of the run to show.
@@ -483,9 +504,10 @@ fn run_picker(
     let labels: Vec<&str> = runs.iter().map(|(_, label)| label.as_str()).collect();
     // The label sits on the field's top edge.
     ui.add_space(space::XS);
-    let id = Id::unique("codemason_workflow_run_picker");
+    let id = workflow_slot(ui.ctx(), Id::unique("codemason_workflow_run_picker"));
     let response = select(ui, palette, id, RUN_LABEL, &labels, &mut chosen);
-    ui.data_mut(|d| d.insert_temp(picker_slot(), response.id));
+    let slot = picker_slot(ui.ctx());
+    ui.data_mut(|d| d.insert_temp(slot, response.id));
     takes_keyboard(ui, &response);
     if response.changed()
         && let Some((id, _)) = runs.get(chosen)
@@ -605,8 +627,8 @@ fn card_of(step: &StepView, selected: bool) -> StepCard<'_> {
 }
 
 /// The id of the step list, which takes the keyboard for all its rows.
-fn list_id() -> Id {
-    Id::unique("codemason_workflow_steps")
+fn list_id(ctx: &egui::Context) -> Id {
+    workflow_slot(ctx, Id::unique("codemason_workflow_steps"))
 }
 
 /// The first step that waits for a decision after the row `at`, going round to
@@ -667,7 +689,7 @@ fn step_list(
 
     let rows = run.steps.iter().enumerate();
     let list = StepList {
-        id: list_id(),
+        id: list_id(ui.ctx()),
         label: STEPS_LABEL,
         shown: &run.report.run.id,
         rows: rows
@@ -706,6 +728,16 @@ pub(super) struct StepList<'a> {
 }
 
 impl StepList<'_> {
+    /// The egui memory slot of the row of the list `id` that was scrolled to last.
+    fn in_view_slot(id: Id) -> Id {
+        id.with("in_view")
+    }
+
+    /// Forget the list `id`, whose workflow is closed.
+    pub(super) fn forget(ctx: &egui::Context, id: Id) {
+        ctx.data_mut(|d| d.remove::<Option<(String, String)>>(Self::in_view_slot(id)));
+    }
+
     /// Draw the list over the available width.
     ///
     /// Returns its response and the row that the person selected. The caller
@@ -719,7 +751,7 @@ impl StepList<'_> {
 
         // The row of a newly selected step scrolls into view, once, so that a
         // person can still scroll away from it.
-        let slot = self.id.with("in_view");
+        let slot = Self::in_view_slot(self.id);
         let title = self
             .at
             .and_then(|at| self.rows.get(at))
@@ -882,7 +914,7 @@ fn decision(
             // which scrolls these buttons under the pointer.
             return;
         }
-        let slot = pressed_show_slot(ui.ctx());
+        let slot = pressed_show_slot(ui.ctx().viewport_id());
         let is_at_show = ui.data(|d| d.get_temp::<egui::Rect>(slot)).is_some();
         // A key decides wherever the pointer is.
         let is_pressed = |button: &Response| {

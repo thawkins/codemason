@@ -350,7 +350,7 @@ pub fn on_close_request(ctx: &egui::Context, app: &mut App) {
         return;
     }
     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-    if !app.quit_confirm_open {
+    if !app.quit_confirm_open && app.quit_workflows().is_none() {
         app.request_quit();
         // The question must be answerable: a hidden or minimised window is the
         // one it is hardest to answer, so bring it back.

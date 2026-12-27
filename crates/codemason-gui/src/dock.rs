@@ -32,7 +32,8 @@
 //! The panes of [`PaneId::can_tear_off`], the fixed tabs among them, can be shown
 //! in a window of their own instead ([`crate::panel_windows`]). The fixed tabs have
 //! a menu for it and can be dragged out ([`crate::dock_tabs`]). A pane with a window
-//! is not in the layout; [`with_panes_back`] puts it there for the saved file.
+//! is not in the layout; [`with_panes_back`] puts it there for the saved file. The tabs
+//! of the transcript and the workflow stay in it: what they show gets the window.
 //!
 //! The shell renders the layout with craft-ui's `DockArea` and maps each
 //! pane to its panel (`crate::panels`).
@@ -196,31 +197,28 @@ impl PaneId {
     ///
     /// # Returns
     ///
-    /// `true` for the workflow, the diff and the fixed tabs of the left column.
+    /// `true` for the diff and the fixed tabs of the left column.
     #[must_use]
     pub const fn can_tear_off(self) -> bool {
         match self {
-            Self::Workflow
-            | Self::Diff
-            | Self::Context
-            | Self::Autofix
-            | Self::Log
-            | Self::Tasks
-            | Self::Memory => true,
-            Self::Messages | Self::Prompt | Self::Sessions | Self::Queue => false,
+            Self::Diff | Self::Context | Self::Autofix | Self::Log | Self::Tasks | Self::Memory => {
+                true
+            }
+            Self::Messages | Self::Workflow | Self::Prompt | Self::Sessions | Self::Queue => false,
         }
     }
 
     /// Whether the pane's tab can ask for a window of its own: the panes that leave
-    /// the dock ([`Self::can_tear_off`]), and the transcript. The tab of that stays,
-    /// and the selected session gets the window.
+    /// the dock ([`Self::can_tear_off`]), the transcript and the workflow. The tabs of
+    /// these two stay: the selected session gets the window, or the workflow that the
+    /// tab shows, which is empty then.
     ///
     /// # Returns
     ///
     /// `true` for a tab that can be let go outside the main window.
     #[must_use]
     pub const fn can_ask_for_window(self) -> bool {
-        matches!(self, Self::Messages) || self.can_tear_off()
+        matches!(self, Self::Messages | Self::Workflow) || self.can_tear_off()
     }
 
     /// Whether the pane has a tab that cannot be moved in the main window: the

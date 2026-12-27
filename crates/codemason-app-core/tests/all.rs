@@ -875,6 +875,8 @@ mod test_model_picker_fallback_window;
 mod test_plugin_hosts;
 #[path = "test_quit_confirmation.rs"]
 mod test_quit_confirmation;
+#[path = "test_quit_workflows.rs"]
+mod test_quit_workflows;
 #[path = "test_sandboxes_command.rs"]
 mod test_sandboxes_command;
 #[path = "test_slash_mid_turn.rs"]
@@ -897,5 +899,9 @@ mod test_workflow_editor;
 mod test_workflow_pane;
 #[path = "test_workflow_tab.rs"]
 mod test_workflow_tab;
+#[path = "test_workflow_windows.rs"]
+mod test_workflow_windows;
+#[path = "test_workflow_windows_files.rs"]
+mod test_workflow_windows_files;
 #[path = "test_wrap_it.rs"]
 mod test_wrap_it;

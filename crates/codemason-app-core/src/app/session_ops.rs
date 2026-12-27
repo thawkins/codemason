@@ -1970,6 +1970,8 @@ impl App {
             // key while it asks, so no character may reach the input buffer
             // behind it.
             || self.quit_confirm_open
+            // So is the question about all workflows that comes before it.
+            || self.quit_workflows().is_some()
             // A question of the workflow editor is a dialog too, also while its
             // answer is carried out.
             || self.workflow_question().is_some()

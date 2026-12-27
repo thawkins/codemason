@@ -63,7 +63,11 @@ impl Overlay {
             (Self::WebsearchTest, websearch_test::is_open(ctx)),
             (Self::Dirs, dirs::is_open(ctx)),
             (Self::TrustFolder, trust_folder::is_open(ctx)),
-            (Self::WorkflowCancel, workflow_cancel::is_open(ctx)),
+            // That of a workflow's own window stops only that one.
+            (
+                Self::WorkflowCancel,
+                workflow_cancel::is_open_in(ctx, egui::ViewportId::ROOT),
+            ),
         ]
         .into_iter()
         .filter_map(|(overlay, is_open)| is_open.then_some(overlay))

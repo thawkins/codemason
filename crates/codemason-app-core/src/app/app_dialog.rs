@@ -21,6 +21,9 @@ use crate::input_event::{Key, KeyInput, Modifiers};
 pub enum AppDialog {
     /// The quit confirmation (`App::quit_confirm_open`).
     QuitConfirm,
+    /// The question about all workflows with unsaved changes, before quitting
+    /// (`App::quit_workflows`).
+    QuitWorkflows,
     /// The `/config list` save picker (`App::config_save_picker`).
     ConfigSavePicker,
     /// The command palette (`App::palette`).
@@ -147,6 +150,7 @@ impl App {
         });
         let dialogs = [
             (AppDialog::QuitConfirm, self.quit_confirm_open),
+            (AppDialog::QuitWorkflows, self.quit_workflows().is_some()),
             (
                 AppDialog::ConfigSavePicker,
                 self.config_save_picker.is_some(),
@@ -232,6 +236,7 @@ impl App {
             // its window shows then.
             AppDialog::Palette
             | AppDialog::QuitConfirm
+            | AppDialog::QuitWorkflows
             | AppDialog::ConfigSavePicker
             | AppDialog::ThemeEditor
             | AppDialog::ThemePicker

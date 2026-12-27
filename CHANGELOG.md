@@ -2,8 +2,33 @@
 
 ## [Unreleased]
 
+### Added
+
+- Workflows in windows of their own: edit, run and watch several workflows at once. Drag
+  the `Workflow` tab out, or use `Move to own window` in its right-click menu, or
+  `Move Workflow to Own Window` in the command palette. Each window keeps its own undo
+  history, zoom and selection, and the session and folder it was opened with, also when you
+  select another session. It asks its questions itself. Its title shows unsaved changes
+  with `*`, and `(answer needed)` while it asks something or its run waits for an approval.
+  Closing it puts the workflow back in the `Workflow` tab if nothing is open there;
+  otherwise the workflow is closed, after a question about unsaved changes. The windows are
+  not opened again after a restart. See SPEC.md section 6.1f and "Workflows in windows of
+  their own" in GUI-QUICKSTART.md.
+
+### Changed
+
+- The `Workflow` tab stays in the main window when you move a workflow out, and is empty
+  for the next one. `Alt+2` (`Cmd+2` on macOS) always goes to that tab, and no longer to a
+  window. `Bring All Tabs Back` brings back one workflow, if the tab is empty.
+- What a workflow in a window asks, such as before a run starts, is asked in that window
+  and no longer in the main one, and stops only that window.
+- Quitting asks one question about all workflows with unsaved changes, with `Save all`,
+  `Discard all` and `Cancel`, once a workflow in a window has some.
+
 ### Fixed
 
+- Holding Enter on a workflow's `Cancel run` no longer confirms the question that it
+  brings up. A cancelled run cannot be resumed.
 - Code index: the database (`.codemason/codeindex/index.db`) gives unused space back to
   the disk. It kept the size of the largest index it ever held, here 939 MB of which
   770 MB was empty. The next full reindex, which also runs when a project opens,

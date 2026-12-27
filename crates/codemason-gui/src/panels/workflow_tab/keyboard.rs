@@ -28,7 +28,7 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::sessions_sidebar_state;
-use egui::{Event, Id, Key, Response};
+use egui::{Event, Id, Key, Response, ViewportId};
 
 use super::super::keyboard_owner;
 use super::super::prompt::prompt_id;
@@ -59,8 +59,8 @@ struct Owner {
 
 /// The egui memory slot of the [`Owner`]. Each window has a slot of its own, as
 /// for the other two, because it has its own focus.
-fn owner_slot(ctx: &egui::Context) -> Id {
-    Id::unique(("codemason_workflow_tab_keyboard", ctx.viewport_id()))
+fn owner_slot(window: ViewportId) -> Id {
+    Id::unique(("codemason_workflow_tab_keyboard", window))
 }
 
 /// A person has asked for the pane, which gets the keyboard once it can be used,
@@ -83,8 +83,8 @@ struct Request {
 }
 
 /// The egui memory slot of the [`Request`].
-fn request_slot(ctx: &egui::Context) -> Id {
-    Id::unique(("codemason_workflow_tab_request", ctx.viewport_id()))
+fn request_slot(window: ViewportId) -> Id {
+    Id::unique(("codemason_workflow_tab_request", window))
 }
 
 /// What is typed goes nowhere, because the tab was covered while the person typed
@@ -98,8 +98,17 @@ struct Held {
 }
 
 /// The egui memory slot of [`Held`].
-fn held_slot(ctx: &egui::Context) -> Id {
-    Id::unique(("codemason_workflow_tab_held", ctx.viewport_id()))
+fn held_slot(window: ViewportId) -> Id {
+    Id::unique(("codemason_workflow_tab_held", window))
+}
+
+/// Forget who has the keyboard in `window`, which is closed for good.
+pub(super) fn forget_window(ctx: &egui::Context, window: ViewportId) {
+    ctx.data_mut(|d| {
+        d.remove::<Owner>(owner_slot(window));
+        d.remove::<Request>(request_slot(window));
+        d.remove::<Held>(held_slot(window));
+    });
 }
 
 /// The id of what has the focus meanwhile.
@@ -159,7 +168,11 @@ pub fn give_up(ctx: &egui::Context, app: &mut App) {
     if in_sidebar(app) {
         sessions_sidebar_state::unfocus(app);
     }
-    let (owner, request, held) = (owner_slot(ctx), request_slot(ctx), held_slot(ctx));
+    let (owner, request, held) = (
+        owner_slot(ctx.viewport_id()),
+        request_slot(ctx.viewport_id()),
+        held_slot(ctx.viewport_id()),
+    );
     ctx.data_mut(|d| {
         d.remove::<Owner>(owner);
         d.remove::<Request>(request);
@@ -179,7 +192,7 @@ pub fn give_up(ctx: &egui::Context, app: &mut App) {
 /// * `app` - the App with the prompt.
 /// * `is_covered` - whether the tab can no longer be seen.
 pub fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: bool) {
-    let slot = held_slot(ctx);
+    let slot = held_slot(ctx.viewport_id());
     let is_held = ctx.data(|d| d.get_temp::<Held>(slot)).is_some();
     if !is_held && last_owner(ctx).is_none() {
         give_up(ctx, app);
@@ -202,7 +215,7 @@ pub fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: boo
 /// * `app` - the App with the prompt.
 pub fn hold(ui: &egui::Ui, app: &App) {
     let ctx = ui.ctx();
-    let slot = held_slot(ctx);
+    let slot = held_slot(ctx.viewport_id());
     let Some(mut held) = ctx.data(|d| d.get_temp::<Held>(slot)) else {
         return;
     };
@@ -239,7 +252,7 @@ pub fn hold(ui: &egui::Ui, app: &App) {
 /// The [`Owner`], if the tab was drawn in this frame or in the last one.
 fn last_owner(ctx: &egui::Context) -> Option<Owner> {
     let frame = frame_nr(ctx);
-    let slot = owner_slot(ctx);
+    let slot = owner_slot(ctx.viewport_id());
     ctx.data(|d| d.get_temp::<Owner>(slot))
         .filter(|owner| owner.frame + 1 >= frame)
 }
@@ -259,7 +272,10 @@ fn ask(ctx: &egui::Context, app: &mut App, at_once: bool) {
         was_covered: is_covered(ctx, app),
         at_once,
     };
-    let (slot, held) = (request_slot(ctx), held_slot(ctx));
+    let (slot, held) = (
+        request_slot(ctx.viewport_id()),
+        held_slot(ctx.viewport_id()),
+    );
     ctx.data_mut(|d| {
         d.insert_temp(slot, request);
         d.remove::<Held>(held);
@@ -269,7 +285,7 @@ fn ask(ctx: &egui::Context, app: &mut App, at_once: bool) {
 /// The [`Request`] that is still open.
 fn open_request(ctx: &egui::Context) -> Option<Request> {
     let frame = frame_nr(ctx);
-    let slot = request_slot(ctx);
+    let slot = request_slot(ctx.viewport_id());
     ctx.data(|d| d.get_temp::<Request>(slot))
         .filter(|request| request.frame + 1 >= frame)
 }
@@ -290,7 +306,7 @@ fn take_request(
     let Some(mut request) = open_request(ctx) else {
         return false;
     };
-    let slot = request_slot(ctx);
+    let slot = request_slot(ctx.viewport_id());
     ctx.data_mut(|d| d.remove::<Request>(slot));
     let frame = frame_nr(ctx);
     if request.at_once {
@@ -359,7 +375,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
     } = home;
     let ctx = ui.ctx();
     let frame = frame_nr(ctx);
-    let slot = owner_slot(ctx);
+    let slot = owner_slot(ctx.viewport_id());
     let last = last_owner(ctx);
     let owner = last.map(|owner| owner.control);
     let was_covered = last.and_then(|owner| owner.covered);
@@ -378,7 +394,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
         })
     };
     // The sidebar has the keys of the main window only.
-    let is_in_main = ctx.viewport_id() == egui::ViewportId::ROOT;
+    let is_in_main = ctx.viewport_id() == ViewportId::ROOT;
     let is_elsewhere = is_in_main && in_sidebar(app) || pressed.is_some_and(|at| !is_inside(at));
     let is_requested = take_request(ctx, app, is_ready, is_covered, is_elsewhere);
     let next = if is_elsewhere {
@@ -439,7 +455,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
 /// * `ctx` - the frame's context.
 #[must_use]
 pub(crate) fn waits_for_keyboard(ctx: &egui::Context) -> bool {
-    let slot = held_slot(ctx);
+    let slot = held_slot(ctx.viewport_id());
     let is_held = ctx.data(|d| d.get_temp::<Held>(slot)).is_some();
     is_held || last_owner(ctx).is_some_and(|owner| owner.covered.is_some())
 }
@@ -467,7 +483,7 @@ pub(in crate::panels) fn is_covered(ctx: &egui::Context, app: &App) -> bool {
 /// Whether a dialog is open in front of the window. All of them are in the main
 /// one, and some leave the others alone.
 fn has_dialog(ctx: &egui::Context, app: &App) -> bool {
-    if ctx.viewport_id() != egui::ViewportId::ROOT {
+    if ctx.viewport_id() != ViewportId::ROOT {
         return crate::dialogs::blocks_panel_windows(ctx, app);
     }
     crate::dialogs::locks_prompt(app) || crate::dialogs::overlay_open(ctx)

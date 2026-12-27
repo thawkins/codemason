@@ -8,9 +8,9 @@
 //!
 //! Dependencies: `egui`.
 
-use egui::Id;
+use egui::{Id, ViewportId};
 
-use crate::window_slot::window_slot;
+use crate::window_slot::{slot_of, window_slot};
 
 /// How a question was drawn last.
 #[derive(Debug, Clone, Copy, Default)]
@@ -94,6 +94,11 @@ pub(super) fn shown_in_main(ctx: &egui::Context, slot: Id) -> Option<u64> {
 
 /// Forget the dialog of `slot`, which is not drawn now.
 pub(super) fn forget(ctx: &egui::Context, slot: Id) {
-    let slot = window_slot(ctx, slot);
+    forget_in(ctx, ctx.viewport_id(), slot);
+}
+
+/// [`forget`] for the window `window`, whichever is being drawn.
+pub(super) fn forget_in(ctx: &egui::Context, window: ViewportId, slot: Id) {
+    let slot = slot_of(window, slot);
     ctx.data_mut(|d| d.remove_temp::<Shown>(slot));
 }

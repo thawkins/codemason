@@ -441,6 +441,13 @@ impl WorkflowPane {
         self.has_looked
     }
 
+    /// Whether a person has opened a run, or has asked for the newest and it is not
+    /// known yet whether there is one. One that a read has chosen by itself does not
+    /// count.
+    pub(crate) const fn has_opened_run(&self) -> bool {
+        self.is_opened && (self.selected_run.is_some() || !self.has_looked)
+    }
+
     /// Whether a read is on its way or waits to be adopted by
     /// `App::refresh_workflow_pane`.
     #[must_use]

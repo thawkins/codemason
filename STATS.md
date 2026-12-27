@@ -11,12 +11,12 @@ per-version change summaries and the commits behind the figures below live in
 
 | Metric | Value |
 |---|---|
-| Total Rust lines | 1,214,291 (1,201,297 in `crates/` + 12,994 in root `src/`/`tests/`) |
-| Total Rust files | 2,894 (2,862 under `crates/` + 32 in root `src/`/`tests/`) |
-| Tests defined | 21,912 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
-| Test files | 1,616 consolidated `tests/test_*.rs` files (1,602 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 123 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
+| Total Rust lines | 1,222,392 (1,209,270 in `crates/` + 13,122 in root `src/`/`tests/`) |
+| Total Rust files | 2,914 (2,879 under `crates/` + 35 in root `src/`/`tests/`) |
+| Tests defined | 22,058 (`#[test]` / `#[tokio::test]` attributes across `crates/`, `src/`, and root `tests/`; the tree has no `#[rstest]`) |
+| Test files | 1,620 consolidated `tests/test_*.rs` files (1,606 under the crate `tests/` trees + 14 in the root `tests/` tree), plus 123 `tests/inline/*` modules, 20 `tests/all.rs` roots and the shared support/prelude helpers (counted from `git ls-files` on the current tree) |
 | Test binaries | 20 consolidated `[[test]] name = "all"` integration targets (one per crate, plus the root `codemason` package) plus the crate lib targets and the root bin |
-| Tests executed | 21,852 run by `cargo nextest run --workspace` on 2026-12-27, all passed but one, which passed after its fix (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
+| Tests executed | 21,998 run by `cargo nextest run --workspace` on 2026-12-27, all passed (29 more skipped, 10 of them the tests against a Kubernetes cluster) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 17 (+1 in `vendor/html2text`) |
 | Tools registered | 159 in 22 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |

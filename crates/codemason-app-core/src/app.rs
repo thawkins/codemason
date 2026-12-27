@@ -13,7 +13,9 @@ mod output_content;
 mod panel_windows;
 mod pending;
 pub mod quit;
+mod quit_workflows;
 pub use self::panel_windows::PanelsInWindows;
+pub use self::quit_workflows::{QuitWorkflows, QuitWorkflowsAnswer};
 #[doc(hidden)]
 pub use helpers::short_id;
 pub use helpers::{hard_break_lines, image_dimensions_or_placeholder, sanitize_for_display};
@@ -194,13 +196,22 @@ pub mod workflow_editor;
 mod workflow_pane;
 mod workflow_tab;
 pub use self::workflow_tab::{TranscriptRequest, WorkflowTabRequest};
+mod workflow_windows;
+pub use self::workflow_windows::{EnteredWorkflow, WorkflowClosing, WorkflowId};
 
-/// Test hook: whether the workflow editor's task has ended and waits for the
+/// Test hook: whether the task of a workflow editor has ended and waits for the
 /// housekeeping pass to adopt what it did, so a GUI test can wait for the work
 /// without a frame (`tests/test_panel_windows_keys.rs` of `codemason-gui`).
 #[doc(hidden)]
 pub fn workflow_work_is_done_for_tests(app: &App) -> bool {
-    app.workflow_editor.work_is_done()
+    app.workflow_work_is_done()
+}
+
+/// Test hook: take the window of the workflow `id` away, as closing it does
+/// (`tests/test_workflow_windows.rs`).
+#[doc(hidden)]
+pub fn remove_workflow_window_for_tests(app: &mut App, id: WorkflowId) {
+    app.remove_workflow_window(id);
 }
 
 /// Test hook: drive one pass of the shared sub-agent launch poll
