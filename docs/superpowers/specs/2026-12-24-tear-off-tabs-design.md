@@ -1,7 +1,7 @@
 # Tear-off tabs and session windows
 
-Status: approved 2026-12-24. Parts 1 and 2 are built (`SPEC.md`, 6.1d and 6.1e); part 3
-is not. It builds on the two tabs of the
+Status: approved 2026-12-24. All three parts are built (`SPEC.md`, 6.1d, 6.1e and
+6.1f). It builds on the two tabs of the
 [workflow editor](2026-12-23-workflow-editor-design.md).
 
 ## Intent
