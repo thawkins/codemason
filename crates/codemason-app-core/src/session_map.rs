@@ -448,7 +448,7 @@ impl App {
     /// # Returns
     ///
     /// When the change was noticed; `None` for a session that is not open in
-    /// this process and waits for nothing.
+    /// this process, runs no task and waits for nothing.
     #[must_use]
     pub fn work_since(&self, id: &str) -> Option<Instant> {
         let key = ClockKey::Session(id.to_string());
@@ -496,6 +496,10 @@ impl App {
             {
                 present.push((ClockKey::SpecRun(id.clone()), Work::Paused));
             }
+        }
+        for task in &self.active_tasks {
+            let id = &task.child_session_id;
+            present.push((ClockKey::Session(id.clone()), session_work(self, id)));
         }
         for key in &self.sidebar.paused_requests {
             present.push((ClockKey::Request(key.clone()), Work::Paused));
@@ -785,7 +789,9 @@ fn map_session(app: &App, id: &str, title: &str) -> MapSession {
     }
 }
 
-/// What session `id` itself is doing; its agents are not looked at.
+/// What session `id` itself is doing; its agents are not looked at. Only an open
+/// session has a view, but a job also runs in one that is not open: its run is a
+/// task whose own session is this one.
 fn session_work(app: &App, id: &str) -> Work {
     if let Some(kind) = pending_kind(app, id) {
         return needs(kind);
@@ -793,6 +799,8 @@ fn session_work(app: &App, id: &str) -> Work {
     let view = view_of(app, id);
     if view.is_some_and(|v| v.is_processing) {
         Work::Working
+    } else if let Some(work) = task_work(app, id) {
+        work
     } else if app.session_map.run_ends.spec_run(id).is_some() {
         Work::SpecEnded
     } else if app.session_map.run_ends.loop_run(id).is_some() {
@@ -805,6 +813,18 @@ fn session_work(app: &App, id: &str) -> Work {
         Work::Unread
     } else {
         Work::Idle
+    }
+}
+
+/// What the live task that runs in session `id` is doing, if there is one.
+fn task_work(app: &App, id: &str) -> Option<Work> {
+    match app.active_subagent_task(id)?.status {
+        TaskStatus::Running | TaskStatus::Terminating => Some(Work::Working),
+        TaskStatus::Suspended => Some(Work::Paused),
+        TaskStatus::Completed
+        | TaskStatus::Failed
+        | TaskStatus::Cancelled
+        | TaskStatus::TimedOut => None,
     }
 }
 
