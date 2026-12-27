@@ -131,7 +131,7 @@ pub fn schedule_problem(expr: &str, now: DateTime<Utc>) -> Option<String> {
 ///
 /// # Arguments
 ///
-/// * `row` - the stored event.
+/// * `row` - the stored job.
 /// * `zone` - the offset the start time is written at ([`card_zone`] is the
 ///   zone a card shows its own instants in).
 ///
@@ -156,7 +156,7 @@ pub fn schedule_summary(row: &AppJob, zone: FixedOffset) -> String {
 ///
 /// # Arguments
 ///
-/// * `row` - the stored event.
+/// * `row` - the stored job.
 /// * `now` - the instant the wait is measured from.
 /// * `zone` - the offset the instant is written at.
 ///
@@ -242,8 +242,6 @@ pub fn schedule_in_words(job: &ListedJob, zone: FixedOffset) -> String {
     };
     match job.start() {
         JobStart::Webhook(path) => format!("none, runs on webhook {path}"),
-        // Its stored time is that of the next run, not what was asked for.
-        JobStart::ClockTime { typed, .. } => typed.to_string(),
         JobStart::AsTyped(text) => text.to_string(),
         JobStart::Schedule(schedule) => {
             describe(&schedule, zone).unwrap_or_else(|| typed.to_string())
@@ -319,7 +317,7 @@ pub fn last_run_summary(last_run: Option<DateTime<Utc>>, zone: FixedOffset) -> S
 ///
 /// # Arguments
 ///
-/// * `row` - the stored event.
+/// * `row` - the stored job.
 ///
 /// # Returns
 ///
@@ -345,14 +343,14 @@ pub fn local_zone(at: DateTime<Utc>) -> FixedOffset {
 
 /// What a run's runs do with the session they share, in words.
 ///
-/// A schedule keeps one session (titled with the event id), so the option is
+/// A schedule keeps one session (titled with the job id), so the option is
 /// what that session's history means from one run to the next. It is written on
 /// the run's own card and named in `/scheduled detail`, because it changes what a run
 /// is handed: a fresh history, or the transcript of the run before it.
 ///
 /// # Arguments
 ///
-/// * `reset_session` - the event's stored option.
+/// * `reset_session` - the job's stored option.
 ///
 /// # Returns
 ///
@@ -367,11 +365,11 @@ pub fn session_behaviour(reset_session: bool) -> &'static str {
     }
 }
 
-/// [`session_behaviour`] for a stored event.
+/// [`session_behaviour`] for a stored job.
 ///
 /// # Arguments
 ///
-/// * `row` - the stored event.
+/// * `row` - the stored job.
 ///
 /// # Returns
 ///

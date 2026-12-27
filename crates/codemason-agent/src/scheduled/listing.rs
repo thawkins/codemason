@@ -140,15 +140,8 @@ pub enum JobStart<'a> {
     Webhook(String),
     /// Its schedule, whose start is the one the engine keeps to.
     Schedule(Schedule),
-    /// A schedule of the config that starts at a clock time, such as `5pm`.
-    ClockTime {
-        /// The text of the schedule.
-        typed: &'a str,
-        /// The schedule with the time it is next due as its start. `None` while
-        /// the engine has set none.
-        next: Option<Schedule>,
-    },
-    /// The text of a schedule that cannot be read.
+    /// The text of a schedule that is shown as typed: one that cannot be read,
+    /// and one of the config that starts at a clock time, such as `5pm`.
     AsTyped(&'a str),
 }
 
@@ -188,22 +181,14 @@ impl ListedJob {
     }
 
     /// What starts the job: its schedule in words, with times written at
-    /// `zone`, or the path of its webhook. A schedule that cannot be read is
-    /// shown as typed.
+    /// `zone`, or the path of its webhook. What [`Self::start`] gives as typed
+    /// is shown so.
     #[must_use]
     pub fn starts_on(&self, zone: FixedOffset) -> String {
         match self.start() {
             JobStart::Webhook(path) => format!("Runs on webhook {path}"),
-            JobStart::Schedule(schedule)
-            | JobStart::ClockTime {
-                next: Some(schedule),
-                ..
-            } => schedule.human_readable_at(zone),
-            JobStart::ClockTime {
-                typed: text,
-                next: None,
-            }
-            | JobStart::AsTyped(text) => text.to_string(),
+            JobStart::Schedule(schedule) => schedule.human_readable_at(zone),
+            JobStart::AsTyped(text) => text.to_string(),
         }
     }
 
@@ -216,27 +201,24 @@ impl ListedJob {
                 .map_or(JobStart::AsTyped(&job.schedule), JobStart::Schedule),
             JobDefinition::Config(job) => match &job.trigger {
                 JobTrigger::Webhook => JobStart::Webhook(format!("/scheduled/{}/webhook", job.id)),
-                JobTrigger::Schedule { schedule } => self.config_schedule(schedule),
+                JobTrigger::Schedule { schedule } => Self::config_schedule(schedule),
             },
         }
     }
 
     /// The schedule `text` of a config job. A clock time such as `5pm` meant a
     /// certain day when the timer was made. Read again now it would be another,
-    /// so the stored time is used, which each run moves on.
-    fn config_schedule<'a>(&self, text: &'a str) -> JobStart<'a> {
+    /// and the stored time is that of the next run, which each run moves on. So
+    /// such a schedule is shown as typed.
+    fn config_schedule(text: &str) -> JobStart<'_> {
         let Ok(parsed) = parse_schedule(text, Utc::now()) else {
             return JobStart::AsTyped(text);
         };
-        let mut schedule = parsed.schedule;
         // Only a full date contains a hyphen.
-        let clock_time = schedule.start_at.is_some() && !text.contains('-');
-        if clock_time {
-            schedule.start_at = self.next_due;
-            let next = self.next_due.map(|_| schedule);
-            return JobStart::ClockTime { typed: text, next };
+        if parsed.schedule.start_at.is_some() && !text.contains('-') {
+            return JobStart::AsTyped(text);
         }
-        JobStart::Schedule(schedule)
+        JobStart::Schedule(parsed.schedule)
     }
 
     /// The backend when it is not `local`.

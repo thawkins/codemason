@@ -457,7 +457,8 @@ impl Storage {
     }
 
     /// When the newest run of a job, over all folders, started; `None` when it
-    /// has none. Skipped runs do not count.
+    /// has none. Skipped runs do not count. The id of a config job is matched in
+    /// any ASCII letter case, as in [`Self::list_config_runs_any_case`].
     ///
     /// # Errors
     ///
@@ -467,11 +468,15 @@ impl Storage {
         source: JobSource,
         job_id: &str,
     ) -> Result<Option<DateTime<Utc>>> {
+        let job = match source {
+            JobSource::App => "job_id = ?2",
+            JobSource::Config => "job_id = ?2 COLLATE NOCASE",
+        };
         let conn = lock_conn_read!(self)?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT started_at FROM scheduled_runs WHERE source = ?1 AND job_id = ?2 \
-             AND outcome IS NOT ?3 ORDER BY started_at DESC LIMIT 1",
-        )?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT started_at FROM scheduled_runs WHERE source = ?1 AND {job} \
+             AND outcome IS NOT ?3 ORDER BY started_at DESC LIMIT 1"
+        ))?;
         let skipped = RunOutcome::Skipped.as_str();
         let started = stmt
             .query_row(params![source.as_str(), job_id, skipped], |row| {

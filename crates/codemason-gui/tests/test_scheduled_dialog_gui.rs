@@ -296,6 +296,7 @@ fn test_scheduled_dialog_run_now_asks_first() {
     harness.run();
     harness.run();
     harness.get_by_label(RUN_QUESTION);
+    harness.get_by_label("`nightly` (app) starts once, now. Its schedule is unchanged.");
 
     // Cancel leaves the run alone: starting one costs tokens, so it may not
     // happen on a click that was only meant to ask.
@@ -1013,7 +1014,7 @@ fn a_config_card_can_be_run_and_read_but_not_changed() {
         { "id": "weekly", "trigger": { "kind": "schedule", "schedule": "every 7d" },
           "enabled": false }
     ] } }"#;
-    let (_runtime, harness) = dialog_over(config, |_| {});
+    let (_runtime, mut harness) = dialog_over(config, |_| {});
 
     for shown in [
         "weekly",
@@ -1033,6 +1034,12 @@ fn a_config_card_can_be_run_and_read_but_not_changed() {
         assert_eq!(buttons(&harness, change), 0, "{change}");
     }
     assert!(!shows(&harness, SESSION_LABEL));
+
+    press(&mut harness, RUN_NOW, 0);
+    window(&harness).get_by_role_and_label(
+        Role::Label,
+        "`weekly` (config) starts once, now. Its schedule is unchanged.",
+    );
 }
 
 #[test]

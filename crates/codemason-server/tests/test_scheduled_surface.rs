@@ -216,6 +216,18 @@ async fn a_second_manual_run_answers_409() {
     assert_eq!(body_json(other).await["job_id"], "nightly");
 }
 
+/// The ids of config jobs ignore letter case, in the history as at the start.
+#[tokio::test]
+async fn the_history_of_a_job_is_found_in_any_letter_case() {
+    let app = router(scheduled_state("tok"));
+    let started = send(&app, "POST", "/scheduled/NIGHTLY/run").await;
+    assert_eq!(started.status(), StatusCode::OK);
+
+    let runs = body_json(send(&app, "GET", "/scheduled/runs/NIGHTLY").await).await;
+    assert_eq!(runs.as_array().map(Vec::len), Some(1));
+    assert_eq!(runs[0]["job_id"], "nightly");
+}
+
 #[tokio::test]
 async fn a_manual_run_of_an_unknown_or_switched_off_job_is_refused() {
     let app = router(scheduled_state("tok"));

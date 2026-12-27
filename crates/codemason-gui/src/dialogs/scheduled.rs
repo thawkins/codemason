@@ -206,8 +206,9 @@ pub const DELETE_QUESTION: &str = "Delete this scheduled job?";
 /// The question the run-now confirmation asks.
 pub const RUN_QUESTION: &str = "Run this now?";
 
-/// The line under [`RUN_QUESTION`]: what a manual run does to the schedule.
-const RUN_DETAIL: &str = "It starts once, now. Its schedule is unchanged.";
+/// The end of the line under [`RUN_QUESTION`], after the job's id and source:
+/// what a manual run does to the schedule.
+const RUN_DETAIL: &str = "starts once, now. Its schedule is unchanged.";
 
 /// The badge on a research schedule's card.
 pub const RESEARCH_BADGE: &str = "Research";
@@ -738,12 +739,17 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<Schedul
                     );
                 }
                 View::ConfirmRun(key) => {
+                    // The same id can be that of a job of each source.
+                    let job = key
+                        .split_once(':')
+                        .map(|(source, id)| format!("`{id}` ({source})"))
+                        .unwrap_or_else(|| format!("`{key}`"));
                     confirm_ui(
                         ui,
                         palette,
                         &mut state,
                         RUN_QUESTION,
-                        RUN_DETAIL,
+                        &format!("{job} {RUN_DETAIL}"),
                         RUN_NOW,
                         ScheduledRequest::Run(key),
                         &mut request,

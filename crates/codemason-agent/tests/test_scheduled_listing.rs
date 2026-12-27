@@ -205,6 +205,7 @@ async fn schedules_are_shown_in_words() {
     let process = world.process(vec![
         scheduled("dated", "from 2035-01-02T08:00:00Z every 60m"),
         scheduled("clock", "at 5pm"),
+        scheduled("daily", "from 5pm every 1d"),
         scheduled("broken", "now and then"),
     ]);
     let shown = |id: &str| job(&world.list(&process), id).starts_on(hour_east());
@@ -212,14 +213,23 @@ async fn schedules_are_shown_in_words() {
     assert_eq!(shown("once"), "at 2035-01-02T09:00:00+01:00");
     assert_eq!(shown("dated"), "every 1h from 2035-01-02T09:00:00+01:00");
     assert_eq!(shown("broken"), "now and then");
-    // Which 5pm is settled when the timer is made, not when it is shown.
+    // A clock time is shown as typed, also once its timer has a time: that is
+    // the next run, which moves, and the lists show it apart.
     assert_eq!(shown("clock"), "at 5pm");
     let due: DateTime<Utc> = "2035-03-04T16:00:00Z".parse().expect("a time");
     let set = world
         .storage
         .set_scheduled_timer("clock", "", "at 5pm", due);
     set.expect("set the timer");
-    assert_eq!(shown("clock"), "at 2035-03-04T17:00:00+01:00");
+    assert_eq!(shown("clock"), "at 5pm");
+    let folder = job(&world.list(&process), "daily").directory.clone();
+    let set = world
+        .storage
+        .set_scheduled_timer("daily", &folder, "from 5pm every 1d", due);
+    set.expect("set the timer");
+    let daily = job(&world.list(&process), "daily").clone();
+    assert_eq!(daily.next_due, Some(due));
+    assert_eq!(daily.starts_on(hour_east()), "from 5pm every 1d");
 }
 
 #[tokio::test]
@@ -975,4 +985,34 @@ async fn a_deleted_config_job_is_found_in_any_letter_case() {
     // Only ASCII letters: these are two jobs.
     assert_eq!(read("\u{c9}T\u{e9}"), "4");
     assert_eq!(read("\u{e9}T\u{e9}"), "5");
+}
+
+/// A config id is the same job in any letter case, so changing the case in the
+/// config keeps the older runs. The ids of app jobs stay exact.
+#[tokio::test]
+async fn a_config_id_in_another_letter_case_keeps_its_history() {
+    let world = World::new();
+    world.add("tides", "every 1h");
+    // Written `Nightly` when the runs below were made.
+    let process = world.process(vec![definition("nightly")]);
+    for (id, source, job, seconds) in [
+        ("old", JobSource::Config, "Nightly", 30),
+        ("app", JobSource::App, "TIDES", 20),
+    ] {
+        world.record(id, source, job, world.a.path(), seconds);
+        world.finish(id);
+    }
+    let read = |name: &str| {
+        let runs = process.engine.read_runs(&world.storage, Some(name), 10);
+        run_ids(&runs.expect("runs")).join(" ")
+    };
+    assert_eq!(read("nightly"), "old");
+    assert_eq!(read("config:NIGHTLY"), "old");
+    assert_eq!(read("tides"), "");
+
+    let jobs = world.list(&process);
+    let run = world.storage.get_scheduled_run("old").expect("read");
+    let started = run.expect("the run").started_at;
+    assert_eq!(job(&jobs, "nightly").last_run, Some(started));
+    assert_eq!(job(&jobs, "tides").last_run, None);
 }

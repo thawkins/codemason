@@ -6759,8 +6759,8 @@ which opens a Material modal (`codemason_gui::dialogs::scheduled`) over the jobs
   `Research`), a labelled line **Schedule:** in full words (`every 2 weeks`), its
   agent, next and last run, folder, a backend other than `local`, its notifications, its
   prompt as a one-line preview, and its warnings. A config job that starts at a clock
-  time shows its schedule as it was typed, because its stored time is that of the next
-  run;
+  time shows its schedule as it was typed, here and in `/scheduled` and
+  `cdmn scheduled`, because its stored time is that of the next run;
 - **Run now** asks first, then starts one run through `App::scheduled_run_now`. A
   manual run does not move the schedule: `next_due` is unchanged and a one-shot is not
   disabled. A stateful job carries its cross-run loop state, as a scheduled run does;

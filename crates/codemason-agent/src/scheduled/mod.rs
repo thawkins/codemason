@@ -700,7 +700,8 @@ impl JobEngine {
         Ok((self.record_start(started).await?, Some(Ok(work))))
     }
 
-    /// The `limit` newest runs of the config job `id`, newest first.
+    /// The `limit` newest runs of the config job `id`, in any ASCII letter
+    /// case, newest first.
     ///
     /// # Errors
     ///
@@ -708,7 +709,7 @@ impl JobEngine {
     pub async fn list_runs(&self, id: &str, limit: usize) -> anyhow::Result<Vec<ScheduledRun>> {
         let id = id.to_string();
         self.processor
-            .storage_op(move |s| s.list_scheduled_runs(JobSource::Config, &id, limit))
+            .storage_op(move |s| s.list_config_runs_any_case(&id, limit))
             .await
     }
 
@@ -734,7 +735,14 @@ impl JobEngine {
             return Ok(storage.list_recent_runs(None, limit)?);
         };
         match find_definition_in(storage, self.view_config(), name) {
-            Ok(job) => return Ok(storage.list_scheduled_runs(job.source(), job.id(), limit)?),
+            Ok(job) => {
+                let runs = match job.source() {
+                    JobSource::App => storage.list_scheduled_runs(JobSource::App, job.id(), limit),
+                    // Also those from before the id changed its letter case.
+                    JobSource::Config => storage.list_config_runs_any_case(job.id(), limit),
+                };
+                return Ok(runs?);
+            }
             Err(StartError::Name(NameError::Unknown(_))) => {}
             Err(e) => return Err(e),
         }

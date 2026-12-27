@@ -300,7 +300,7 @@ background agent: `experimental.background_agent_timeout`, one hour by default.
 | Column | Shows |
 |---|---|
 | Id, Source, Agent | The job, `app` or `config`, and its agent |
-| Starts | The schedule, or `Runs on webhook /scheduled/<id>/webhook` |
+| Starts | The schedule, a config job's clock time as you typed it, or `Runs on webhook /scheduled/<id>/webhook` |
 | State | `on`, `paused` (app) or `Off in config` (config) |
 | Next due | The next time and the wait |
 | Folder | Where a scheduled run works |
