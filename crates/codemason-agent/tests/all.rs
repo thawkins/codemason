@@ -163,9 +163,6 @@ mod test_container_backend;
 #[path = "test_conversation_search.rs"]
 mod test_conversation_search;
 
-#[path = "test_cron_tools.rs"]
-mod test_cron_tools;
-
 #[path = "test_cross_await_mutex.rs"]
 mod test_cross_await_mutex;
 
@@ -547,6 +544,9 @@ mod test_scheduled_notify;
 
 #[path = "test_scheduled_tick.rs"]
 mod test_scheduled_tick;
+
+#[path = "test_scheduled_tools.rs"]
+mod test_scheduled_tools;
 
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;

@@ -1,20 +1,20 @@
-//! Tests for the cron scheduler tools (`cron_add`, `cron_remove`, `cron_list`,
-//! `cron_enable`, `cron_disable`).
+//! Tests for the scheduled job tools (`scheduled_add`, `scheduled_remove`, `scheduled_list`,
+//! `scheduled_enable`, `scheduled_disable`).
 //!
-//! These tools mirror the `/cron` slash commands and provide the LLM with
-//! direct access to the cron scheduler via `codemason_storage::Storage`.
+//! These tools are the counterparts of `/scheduled` and give the LLM
+//! direct access to the scheduled jobs via `codemason_storage::Storage`.
 
 use chrono::Utc;
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
-use codemason_agent::tool::{Tool, ToolContext, cron::*};
+use codemason_agent::tool::{Tool, ToolContext, scheduled::*};
 use codemason_storage::RunOwner;
 use codemason_types::{JobSource, RunTrigger, ScheduledRun};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const WD: &str = "/test/project-cron";
+const WD: &str = "/test/project-scheduled";
 
 fn ctx_with_storage(storage: Arc<Storage>, session_id: &str) -> ToolContext {
     ToolContext {
@@ -46,44 +46,44 @@ fn ctx_with_storage(storage: Arc<Storage>, session_id: &str) -> ToolContext {
 // -- Tool identity --------------------------------------------------------
 
 #[test]
-fn test_cron_add_identity() {
-    let tool = CronAddTool;
-    assert_eq!(tool.name(), "cron_add");
+fn test_scheduled_add_identity() {
+    let tool = ScheduledAddTool;
+    assert_eq!(tool.name(), "scheduled_add");
     assert!(tool.description().contains("schedule"));
-    assert_eq!(tool.permission_category(), "cron:write");
+    assert_eq!(tool.permission_category(), "scheduled:write");
 }
 
 #[test]
-fn test_cron_remove_identity() {
-    let tool = CronRemoveTool;
-    assert_eq!(tool.name(), "cron_remove");
-    assert_eq!(tool.permission_category(), "cron:write");
+fn test_scheduled_remove_identity() {
+    let tool = ScheduledRemoveTool;
+    assert_eq!(tool.name(), "scheduled_remove");
+    assert_eq!(tool.permission_category(), "scheduled:write");
 }
 
 #[test]
-fn test_cron_list_identity() {
-    let tool = CronListTool;
-    assert_eq!(tool.name(), "cron_list");
-    assert_eq!(tool.permission_category(), "cron:read");
+fn test_scheduled_list_identity() {
+    let tool = ScheduledListTool;
+    assert_eq!(tool.name(), "scheduled_list");
+    assert_eq!(tool.permission_category(), "scheduled:read");
 }
 
 #[test]
-fn test_cron_enable_identity() {
-    let tool = CronEnableTool;
-    assert_eq!(tool.name(), "cron_enable");
-    assert_eq!(tool.permission_category(), "cron:write");
+fn test_scheduled_enable_identity() {
+    let tool = ScheduledEnableTool;
+    assert_eq!(tool.name(), "scheduled_enable");
+    assert_eq!(tool.permission_category(), "scheduled:write");
 }
 
 #[test]
-fn test_cron_disable_identity() {
-    let tool = CronDisableTool;
-    assert_eq!(tool.name(), "cron_disable");
-    assert_eq!(tool.permission_category(), "cron:write");
+fn test_scheduled_disable_identity() {
+    let tool = ScheduledDisableTool;
+    assert_eq!(tool.name(), "scheduled_disable");
+    assert_eq!(tool.permission_category(), "scheduled:write");
 }
 
 #[test]
-fn test_cron_add_schema_requires_all_fields() {
-    let schema = CronAddTool.parameters_schema();
+fn test_scheduled_add_schema_requires_all_fields() {
+    let schema = ScheduledAddTool.parameters_schema();
     let required = schema["required"].as_array().expect("required array");
     for field in ["id", "agent", "schedule", "prompt"] {
         assert!(
@@ -93,14 +93,14 @@ fn test_cron_add_schema_requires_all_fields() {
     }
 }
 
-// -- cron_add -------------------------------------------------------------
+// -- scheduled_add -------------------------------------------------------------
 
 #[tokio::test]
-async fn test_cron_add_creates_event() {
+async fn test_scheduled_add_creates_job() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let out = CronAddTool
+    let out = ScheduledAddTool
         .execute(
             json!({
                 "id": "nightly",
@@ -121,18 +121,18 @@ async fn test_cron_add_creates_event() {
     let row = storage
         .app_job("nightly")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert_eq!(row.agent, "general");
     assert_eq!(row.prompt, "Run tests");
-    assert!(row.enabled, "new events should be enabled by default");
+    assert!(row.enabled, "new jobs should be enabled by default");
 }
 
 #[tokio::test]
-async fn test_cron_add_duplicate_fails() {
+async fn test_scheduled_add_duplicate_fails() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "dup", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
             &ctx,
@@ -140,7 +140,7 @@ async fn test_cron_add_duplicate_fails() {
         .await
         .expect("first add");
 
-    let result = CronAddTool
+    let result = ScheduledAddTool
         .execute(
             json!({"id": "dup", "agent": "coder", "schedule": "every 2h", "prompt": "B"}),
             &ctx,
@@ -150,11 +150,11 @@ async fn test_cron_add_duplicate_fails() {
 }
 
 #[tokio::test]
-async fn test_cron_add_invalid_schedule() {
+async fn test_scheduled_add_invalid_schedule() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let result = CronAddTool
+    let result = ScheduledAddTool
         .execute(
             json!({"id": "bad", "agent": "general", "schedule": "nonsense", "prompt": "x"}),
             &ctx,
@@ -167,11 +167,11 @@ async fn test_cron_add_invalid_schedule() {
 }
 
 #[tokio::test]
-async fn test_cron_add_missing_param() {
+async fn test_scheduled_add_missing_param() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let result = CronAddTool
+    let result = ScheduledAddTool
         .execute(
             json!({"id": "x", "agent": "general", "schedule": "every 1h"}),
             &ctx,
@@ -180,31 +180,34 @@ async fn test_cron_add_missing_param() {
     assert!(result.is_err(), "missing prompt should fail");
 }
 
-// -- cron_list -------------------------------------------------------------
+// -- scheduled_list -------------------------------------------------------------
 
 #[tokio::test]
-async fn test_cron_list_empty() {
+async fn test_scheduled_list_empty() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let out = CronListTool.execute(json!({}), &ctx).await.expect("list");
-    assert!(out.content.contains("No scheduled events"));
+    let out = ScheduledListTool
+        .execute(json!({}), &ctx)
+        .await
+        .expect("list");
+    assert!(out.content.contains("No scheduled jobs"));
     assert_eq!(out.metadata.unwrap()["count"].as_u64(), Some(0));
 }
 
 #[tokio::test]
-async fn test_cron_list_shows_events() {
+async fn test_scheduled_list_shows_jobs() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
             &ctx,
         )
         .await
         .expect("add a");
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "b", "agent": "coder", "schedule": "every 2h", "prompt": "B"}),
             &ctx,
@@ -212,7 +215,10 @@ async fn test_cron_list_shows_events() {
         .await
         .expect("add b");
 
-    let out = CronListTool.execute(json!({}), &ctx).await.expect("list");
+    let out = ScheduledListTool
+        .execute(json!({}), &ctx)
+        .await
+        .expect("list");
     assert!(out.content.contains("`a`"));
     assert!(out.content.contains("`b`"));
     assert!(out.content.contains("general"));
@@ -220,14 +226,14 @@ async fn test_cron_list_shows_events() {
     assert_eq!(out.metadata.unwrap()["count"].as_u64(), Some(2));
 }
 
-// -- cron_remove ------------------���----------------------------------------
+// -- scheduled_remove ------------------���----------------------------------------
 
 #[tokio::test]
-async fn test_cron_remove_existing() {
+async fn test_scheduled_remove_existing() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "rm", "agent": "general", "schedule": "every 1h", "prompt": "x"}),
             &ctx,
@@ -235,7 +241,7 @@ async fn test_cron_remove_existing() {
         .await
         .expect("add");
 
-    let out = CronRemoveTool
+    let out = ScheduledRemoveTool
         .execute(json!({"id": "rm"}), &ctx)
         .await
         .expect("remove");
@@ -246,25 +252,25 @@ async fn test_cron_remove_existing() {
 }
 
 #[tokio::test]
-async fn test_cron_remove_not_found() {
+async fn test_scheduled_remove_not_found() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let out = CronRemoveTool
+    let out = ScheduledRemoveTool
         .execute(json!({"id": "nope"}), &ctx)
         .await
         .expect("remove");
     assert!(out.content.contains("not found"));
 }
 
-// -- cron_enable / cron_disable ----------------------------------���--------
+// -- scheduled_enable / scheduled_disable ----------------------------------���--------
 
 #[tokio::test]
-async fn test_cron_disable_then_enable() {
+async fn test_scheduled_disable_then_enable() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "toggle", "agent": "general", "schedule": "every 1h", "prompt": "x"}),
             &ctx,
@@ -273,34 +279,34 @@ async fn test_cron_disable_then_enable() {
         .expect("add");
 
     // Should start enabled.
-    let row = storage.app_job("toggle").expect("q").expect("event");
+    let row = storage.app_job("toggle").expect("q").expect("job");
     assert!(row.enabled);
 
     // Disable.
-    let out = CronDisableTool
+    let out = ScheduledDisableTool
         .execute(json!({"id": "toggle"}), &ctx)
         .await
         .expect("disable");
     assert!(out.content.contains("disabled"));
-    let row = storage.app_job("toggle").expect("q").expect("event");
+    let row = storage.app_job("toggle").expect("q").expect("job");
     assert!(!row.enabled);
 
     // Re-enable.
-    let out = CronEnableTool
+    let out = ScheduledEnableTool
         .execute(json!({"id": "toggle"}), &ctx)
         .await
         .expect("enable");
     assert!(out.content.contains("enabled"));
-    let row = storage.app_job("toggle").expect("q").expect("event");
+    let row = storage.app_job("toggle").expect("q").expect("job");
     assert!(row.enabled);
 }
 
 #[tokio::test]
-async fn test_cron_enable_not_found() {
+async fn test_scheduled_enable_not_found() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let out = CronEnableTool
+    let out = ScheduledEnableTool
         .execute(json!({"id": "ghost"}), &ctx)
         .await
         .expect("enable");
@@ -308,11 +314,11 @@ async fn test_cron_enable_not_found() {
 }
 
 #[tokio::test]
-async fn test_cron_disable_not_found() {
+async fn test_scheduled_disable_not_found() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    let out = CronDisableTool
+    let out = ScheduledDisableTool
         .execute(json!({"id": "ghost"}), &ctx)
         .await
         .expect("disable");
@@ -322,36 +328,38 @@ async fn test_cron_disable_not_found() {
 // -- registry registration ------------------------------------------------
 
 #[test]
-fn test_cron_tools_registered() {
+fn the_tools_have_the_new_names_and_permissions() {
     let registry = codemason_agent::tool::create_default_registry();
-    for name in [
-        "cron_add",
-        "cron_remove",
-        "cron_list",
-        "cron_enable",
-        "cron_disable",
+    for (name, category) in [
+        ("scheduled_add", "scheduled:write"),
+        ("scheduled_remove", "scheduled:write"),
+        ("scheduled_list", "scheduled:read"),
+        ("scheduled_enable", "scheduled:write"),
+        ("scheduled_disable", "scheduled:write"),
     ] {
-        assert!(
-            registry.get(name).is_some(),
-            "tool '{name}' should be registered"
-        );
+        let tool = registry.get(name);
+        let tool = tool.unwrap_or_else(|| panic!("tool '{name}' should be registered"));
+        assert_eq!(tool.permission_category(), category, "{name}");
     }
+    let mut old = registry.list();
+    old.retain(|name| name.starts_with("cron_"));
+    assert!(old.is_empty(), "{old:?}");
 }
 
 // -- the session option ---------------------------------------------------
 
 /// `reset_session` is optional and defaults to restarting the run's session.
 ///
-/// The cron dialog and `/cron add` set the same flag, so the tool has to write
+/// The Scheduled dialog and `/scheduled add` set the same flag, so the tool has to write
 /// it too: an agent that schedules a job meant to build on its own earlier
 /// findings would otherwise get a session wiped before every run.
 #[tokio::test]
-async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
+async fn test_scheduled_add_reset_session_defaults_on_and_can_be_turned_off() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
 
-    // Omitted: the behaviour every event had before the option existed.
-    CronAddTool
+    // Omitted: the behaviour every job had before the option existed.
+    ScheduledAddTool
         .execute(
             json!({
                 "id": "plain",
@@ -366,14 +374,14 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
     let plain = storage
         .app_job("plain")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert!(
         plain.reset_session,
         "an omitted reset_session restarts the session each run"
     );
 
     // Named explicitly: each run continues the session its last run left.
-    let out = CronAddTool
+    let out = ScheduledAddTool
         .execute(
             json!({
                 "id": "digest",
@@ -389,19 +397,22 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
     let digest = storage
         .app_job("digest")
         .expect("query")
-        .expect("event should exist");
+        .expect("job should exist");
     assert!(
         !digest.reset_session,
         "reset_session: false is stored as given"
     );
     assert!(
         out.content.contains("continues its session each run"),
-        "the created event says what its runs start from: {}",
+        "the created job says what its runs start from: {}",
         out.content
     );
 
     // The list reports it, so a run's setting is not only visible at creation.
-    let listed = CronListTool.execute(json!({}), &ctx).await.expect("list");
+    let listed = ScheduledListTool
+        .execute(json!({}), &ctx)
+        .await
+        .expect("list");
     assert!(
         listed.content.contains("restarts its session each run")
             && listed.content.contains("continues its session each run"),
@@ -410,7 +421,7 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
     );
 
     // And the schema advertises it, or a model cannot know to set it.
-    let schema = CronAddTool.parameters_schema();
+    let schema = ScheduledAddTool.parameters_schema();
     assert_eq!(
         schema["properties"]["reset_session"]["type"].as_str(),
         Some("boolean"),
@@ -429,23 +440,29 @@ async fn test_cron_add_reset_session_defaults_on_and_can_be_turned_off() {
 // -- where a job belongs, and what is refused ------------------------------
 
 #[tokio::test]
-async fn a_webhook_or_notification_field_is_refused() {
+async fn add_refuses_a_field_only_config_jobs_have() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
     assert_eq!(
-        CronAddTool.parameters_schema()["additionalProperties"],
+        ScheduledAddTool.parameters_schema()["additionalProperties"],
         json!(false)
     );
 
-    for field in ["webhook", "notify"] {
+    for (field, value) in [
+        ("webhook", json!("https://example.com/hook")),
+        ("webhook_secret_env", json!("HOOK_SECRET")),
+        ("notify", json!([])),
+        ("dispatch", json!("steer")),
+        ("backend", json!("local")),
+    ] {
         let mut input =
             json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"});
-        input[field] = json!("https://example.com/hook");
-        let refused = CronAddTool.execute(input, &ctx).await;
+        input[field] = value;
+        let refused = ScheduledAddTool.execute(input, &ctx).await;
         let error = refused.expect_err("an unknown field").to_string();
         assert!(error.contains(&format!("`{field}`")), "{error}");
+        assert_eq!(storage.list_app_jobs().expect("read"), [], "{field}");
     }
-    assert_eq!(storage.list_app_jobs().expect("read"), []);
 }
 
 #[tokio::test]
@@ -456,7 +473,7 @@ async fn a_tool_job_runs_in_the_folder_of_its_session() {
     let mut ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
     ctx.working_dir = folder.path().join("sub").join("..");
 
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
             &ctx,
@@ -493,7 +510,7 @@ async fn the_list_shows_no_config_job() {
     };
     let started = storage.start_scheduled_run(&run, owner);
     assert!(started.expect("run of a config job"));
-    CronAddTool
+    ScheduledAddTool
         .execute(
             json!({"id": "a", "agent": "general", "schedule": "every 1h", "prompt": "A"}),
             &ctx,
@@ -501,24 +518,33 @@ async fn the_list_shows_no_config_job() {
         .await
         .expect("add");
 
-    let out = CronListTool.execute(json!({}), &ctx).await.expect("list");
+    let out = ScheduledListTool
+        .execute(json!({}), &ctx)
+        .await
+        .expect("list");
 
     assert!(out.content.contains("`a`"), "{}", out.content);
     assert!(!out.content.contains("config-job"), "{}", out.content);
     assert_eq!(out.metadata.expect("metadata")["count"], json!(1));
 
     // The other tools answer as for an id that nothing has.
-    let tools: [&dyn Tool; 3] = [&CronRemoveTool, &CronEnableTool, &CronDisableTool];
+    let tools: [&dyn Tool; 3] = [
+        &ScheduledRemoveTool,
+        &ScheduledEnableTool,
+        &ScheduledDisableTool,
+    ];
     for tool in tools {
         let mut answers = Vec::new();
-        for id in ["config-job", "no-such-job"] {
+        for id in ["no-such-job", "config-job", "config:config-job"] {
             let out = tool.execute(json!({ "id": id }), &ctx).await;
             let out = out.expect("an answer");
             assert!(out.content.contains("not found"), "{}", out.content);
             let metadata = out.metadata.expect("metadata").to_string();
             answers.push((out.content.replace(id, "ID"), metadata.replace(id, "ID")));
         }
-        assert_eq!(answers[0], answers[1], "{}", tool.name());
+        for answer in &answers[1..] {
+            assert_eq!(*answer, answers[0], "{}", tool.name());
+        }
     }
     let timer = storage.scheduled_timer("config-job", "").expect("read");
     assert!(timer.is_some_and(|timer| !timer.done));
@@ -527,20 +553,20 @@ async fn the_list_shows_no_config_job() {
 }
 
 #[tokio::test]
-async fn an_event_whose_time_has_passed_is_not_enabled() {
+async fn a_job_whose_time_has_passed_is_not_enabled() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
     let ctx = ctx_with_storage(Arc::clone(&storage), "sess-1");
     let input = json!({
         "id": "once", "agent": "general", "schedule": "at 2020-01-01T00:00:00Z", "prompt": "A"
     });
-    CronAddTool.execute(input, &ctx).await.expect("add");
+    ScheduledAddTool.execute(input, &ctx).await.expect("add");
     let id = json!({"id": "once"});
-    CronDisableTool
+    ScheduledDisableTool
         .execute(id.clone(), &ctx)
         .await
         .expect("disable");
 
-    let refused = CronEnableTool.execute(id, &ctx).await;
+    let refused = ScheduledEnableTool.execute(id, &ctx).await;
 
     let error = refused.expect_err("its time has passed").to_string();
     assert!(error.contains("has passed"), "{error}");

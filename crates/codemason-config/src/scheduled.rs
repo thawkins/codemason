@@ -180,7 +180,7 @@ pub enum JobTrigger {
     /// Fired by an inbound webhook POST to `/auto/<id>` (FR-013).
     Webhook,
     /// Fired when the scheduler reaches the due time (FR-014). Uses the same
-    /// schedule grammar as the cron tool (`every 2m`, `at <ts>`, ...).
+    /// schedule grammar as `scheduled_add` (`every 2m`, `at <ts>`, ...).
     Schedule {
         /// The schedule expression, parsed with `codemason_types::parse_schedule`.
         schedule: String,

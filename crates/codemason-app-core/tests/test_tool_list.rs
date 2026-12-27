@@ -236,7 +236,7 @@ fn split_tool_list_parses_every_model_status_and_rejects_an_unknown_one() {
         | read | sent | internal | Read a file |\n\
         | git_status | pinned | internal | Git status |\n\
         | webfetch | loaded | internal | Fetch a URL |\n\
-        | cron_add | deferred | internal | Schedule a run |\n\
+        | scheduled_add | deferred | internal | Schedule a run |\n\
         | gitlab_list_issues | not sent | internal | List issues |\n";
     let rows = split_tool_list(report).expect("rows");
     let statuses: Vec<ToolModelStatus> = rows.iter().map(|row| row.status).collect();
@@ -271,7 +271,7 @@ fn the_tool_list_block_colours_statuses_by_fr017() {
         | read | sent | internal | Read a file |\n\
         | git_status | pinned | internal | Git status |\n\
         | webfetch | loaded | internal | Fetch a URL |\n\
-        | cron_add | deferred | internal | Schedule a run |\n\
+        | scheduled_add | deferred | internal | Schedule a run |\n\
         | gitlab_list_issues | not sent | internal | List issues |\n";
     let msg = Message::new(
         "s",
@@ -300,12 +300,15 @@ fn the_tool_list_block_colours_statuses_by_fr017() {
         Some(ThemeColor::Error)
     );
     // `deferred` takes a distinct, non-error colour (the warning colour).
-    assert_eq!(status_of("cron_add"), ToolStatus::Deferred);
+    assert_eq!(status_of("scheduled_add"), ToolStatus::Deferred);
     assert_eq!(
-        status_of("cron_add").theme_color(),
+        status_of("scheduled_add").theme_color(),
         Some(ThemeColor::Warning)
     );
-    assert_ne!(status_of("cron_add").theme_color(), Some(ThemeColor::Error));
+    assert_ne!(
+        status_of("scheduled_add").theme_color(),
+        Some(ThemeColor::Error)
+    );
     // `pinned` and `loaded` are muted.
     assert_eq!(status_of("git_status"), ToolStatus::Pinned);
     assert_eq!(
@@ -447,7 +450,7 @@ async fn tool_list_statuses_match_the_adopted_set_with_a_pinned_and_a_loaded_bun
         "a loaded bundle's tool is loaded"
     );
     assert_eq!(
-        status("cron_add"),
+        status("scheduled_add"),
         ToolModelStatus::Deferred,
         "a deferred tool"
     );
@@ -559,7 +562,7 @@ fn test_message_to_lines_renders_the_tool_list_as_fixed_width_columns() {
         | read | sent | internal | Read a file |\n\
         | Bash | sent | internal | Run a command |\n\
         | git_status | pinned | internal | Git status |\n\
-        | cron_add | deferred | internal | Schedule a run |\n\
+        | scheduled_add | deferred | internal | Schedule a run |\n\
         | gitlab_list_issues | not sent | internal | List issues |\n";
     let msg = Message::new(
         "s",

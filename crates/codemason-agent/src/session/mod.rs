@@ -285,7 +285,7 @@ impl SessionManager {
         self.create_session_with(directory, Some(parent_id), kind)
     }
 
-    /// Creates a session of `kind` with no parent (an automation run).
+    /// Creates a session of `kind` with no parent (a run of a config job).
     ///
     /// # Errors
     ///

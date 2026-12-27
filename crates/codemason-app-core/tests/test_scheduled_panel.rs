@@ -524,7 +524,7 @@ fn test_prompt_summary_cuts_a_long_prompt() {
 /// The session option's own line: what every run starts from.
 ///
 /// A schedule keeps one session, so the option is what that session's history
-/// means from one run to the next - and the card, `/scheduled detail` and `cron_list`
+/// means from one run to the next - and the card, `/scheduled detail` and `scheduled_list`
 /// all say which it is rather than leaving it to be guessed.
 #[test]
 fn test_session_summary_names_what_each_run_starts_from() {

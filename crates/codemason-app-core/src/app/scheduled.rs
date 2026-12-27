@@ -6,7 +6,7 @@
 //! A job of the config can be listed and started here, but is changed only in
 //! its file. A job of the app belongs to the project it was added in and runs
 //! there, whatever project is open. The rules are those of [`codemason_agent::scheduled`],
-//! shared with the `cron_*` tools; the engine of the process starts the runs.
+//! shared with the `scheduled_*` tools; the engine of the process starts the runs.
 //! The dialog passes values (a name, a schedule, a prompt) rather than command
 //! text, so a prompt carrying quotes or a leading `--` is exactly the prompt it
 //! names.

@@ -10,7 +10,7 @@
 //! - Utility functions
 //! - Security guards (`guard`)
 //! - Activity-log event schema and types
-//! - Cron scheduling types
+//! - Scheduled job types
 
 #![deny(unsafe_code)]
 

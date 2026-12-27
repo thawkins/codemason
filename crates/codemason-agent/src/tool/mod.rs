@@ -120,8 +120,8 @@ pub mod spec_read;
 pub mod spec_search;
 pub mod spec_task_update;
 
-/// Cron scheduler tools (LLM-callable equivalents of `/cron` slash commands).
-pub mod cron;
+/// Scheduled job tools (the LLM-callable counterparts of `/scheduled`).
+pub mod scheduled;
 pub mod trigger;
 
 /// Metadata builder for consistent tool output metadata.
@@ -2092,13 +2092,13 @@ pub fn create_default_registry() -> ToolRegistry {
     registry.register(Arc::new(spec_search::SpecSearchTool));
     registry.register(Arc::new(spec_task_update::SpecTaskUpdateTool));
     registry.register(Arc::new(spec_coverage::SpecCoverageTool));
-    // Cron scheduler tools
-    registry.register(Arc::new(cron::CronAddTool));
+    // Scheduled job tools
+    registry.register(Arc::new(scheduled::ScheduledAddTool));
     registry.register(Arc::new(trigger::TriggerAddTool));
-    registry.register(Arc::new(cron::CronRemoveTool));
-    registry.register(Arc::new(cron::CronListTool));
-    registry.register(Arc::new(cron::CronEnableTool));
-    registry.register(Arc::new(cron::CronDisableTool));
+    registry.register(Arc::new(scheduled::ScheduledRemoveTool));
+    registry.register(Arc::new(scheduled::ScheduledListTool));
+    registry.register(Arc::new(scheduled::ScheduledEnableTool));
+    registry.register(Arc::new(scheduled::ScheduledDisableTool));
     // Background task manager (M3)
     registry.register(Arc::new(bg::BgTool));
     // M8 - durable initiatives and skill management
