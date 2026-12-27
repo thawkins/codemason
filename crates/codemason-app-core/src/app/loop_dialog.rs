@@ -568,7 +568,7 @@ command, scope, read-only or tool-set restriction.
 
 See docs/howtos/loopprogramming.md for worked examples.",
     );
-    app.status = "loop: help".to_string();
+    app.status = crate::status_text::LOOP_HELP.to_string();
 }
 
 /// Resolve the configured `loop` section once, falling back to defaults when

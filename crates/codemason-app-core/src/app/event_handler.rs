@@ -4165,7 +4165,7 @@ impl App {
                                 self.status = crate::status_text::message_sent(teammate_name);
                             }
                             Err(e) => {
-                                self.status = format!("Failed to send message: {e}");
+                                self.status = crate::status_text::message_send_failed(&e);
                             }
                         }
                     }

@@ -117,6 +117,126 @@ pub const TEAMMATE_TEAM_ENDED: &str = "[error] this teammate's team has ended";
 /// The part of [`service_not_started`] that does not name the service.
 pub const SERVICE_NOT_STARTED: &str = "failed to start";
 
+/// `/spec help` ran.
+pub const SPEC_HELP: &str = "spec: help";
+
+/// No spec is active any more.
+pub const SPEC_DEACTIVATED: &str = "spec: deactivated";
+
+/// `/spec deactivate` was used with no active spec.
+pub const NO_ACTIVE_SPEC: &str = "spec: no active spec";
+
+/// `/spec reverse` got arguments it cannot use.
+pub const SPEC_REVERSE_USAGE: &str = "spec: reverse usage";
+
+/// `/spec govcreate` got arguments it cannot use.
+pub const SPEC_GOVCREATE_USAGE: &str = "spec: govcreate usage";
+
+/// `/spec govcreate` was used with no model chosen.
+pub const SPEC_GOVCREATE_NO_MODEL: &str = "spec govcreate: no model";
+
+/// `/spec validate` ran.
+pub const SPEC_VALIDATION_COMPLETE: &str = "spec: validation complete";
+
+/// `/spec search` ran.
+pub const SPEC_SEARCH_COMPLETE: &str = "spec: search complete";
+
+/// `/spec status` ran, with or without a new status.
+pub const SPEC_STATUS_UPDATED: &str = "spec: status updated";
+
+/// `/spec task` ran.
+pub const SPEC_TASK_COMPLETE: &str = "spec: task complete";
+
+/// `/spec coverage` ran.
+pub const SPEC_COVERAGE_COMPLETE: &str = "spec: coverage complete";
+
+/// No file name can be made from the focus of `/spec checklist`.
+pub const SPEC_CHECKLIST_NO_NAME: &str = "spec: checklist focus has no usable name";
+
+/// `/team forcecleanup` waits for an answer.
+pub const FORCECLEANUP_CONFIRM: &str = "forcecleanup confirmation required";
+
+/// `/team forcecleanup` removed the team.
+pub const TEAM_FORCE_CLEANED_UP: &str = "team force cleaned up";
+
+/// The part of [`team_create_failed`] that does not name the reason.
+pub const TEAM_CREATE_FAILED: &str = "Failed to create team";
+
+/// The part of [`message_send_failed`] that does not name the reason.
+pub const MESSAGE_SEND_FAILED: &str = "Failed to send message";
+
+/// `/inbox help` ran.
+pub const INBOX_HELP: &str = "inbox: help";
+
+/// `/inbox list` showed the entries.
+pub const INBOX_LIST: &str = "inbox: list";
+
+/// `/inbox clear` emptied the inbox.
+pub const INBOX_CLEARED: &str = "inbox: cleared";
+
+/// `/queue clear` emptied the input queue.
+pub const QUEUE_CLEARED: &str = "queue: cleared";
+
+/// `/queue next` found no entry.
+pub const QUEUE_NEXT_EMPTY: &str = "queue: next empty";
+
+/// `/loop help` ran.
+pub const LOOP_HELP: &str = "loop: help";
+
+/// `/loop` got an argument it cannot use.
+pub const LOOP_INVALID_ARGUMENT: &str = "loop: invalid argument";
+
+/// `/config help` ran.
+pub const CONFIG_HELP: &str = "config: help";
+
+/// `/config show` ran.
+pub const CONFIG_SHOW: &str = "config: show";
+
+/// `/config list` found no saved configuration.
+pub const CONFIG_LIST_EMPTY: &str = "config: list empty";
+
+/// `/config` got a sub-command it does not have.
+pub const CONFIG_USAGE: &str = "config: usage";
+
+/// A command that needs a model was used with none chosen.
+pub const NO_MODEL_SELECTED: &str = "[warn] No model selected - use /model to choose";
+
+/// There is no model to report on.
+pub const NO_ACTIVE_MODEL: &str = "[warn] No active model selected";
+
+/// `/model help` ran.
+pub const MODEL_HELP: &str = "model: help";
+
+/// `/model` got a sub-command it does not have.
+pub const MODEL_USAGE: &str = "Usage: /model [show]";
+
+/// `/model show` ran.
+pub const ACTIVE_MODEL_METADATA: &str = "active model metadata";
+
+/// `/provider help` ran.
+pub const PROVIDER_HELP: &str = "provider: help";
+
+/// `/provider` got a sub-command it does not have.
+pub const PROVIDER_USAGE: &str = "provider: usage";
+
+/// `/cancel help` ran.
+pub const CANCEL_HELP: &str = "cancel: help";
+
+/// `/cancel` lacks its task ID.
+pub const CANCEL_NEEDS_ID: &str = "[warn] Please provide a task ID prefix: /cancel <id>";
+
+/// `/update help` ran.
+pub const UPDATE_HELP: &str = "update: help";
+
+/// `/doctor help` ran.
+pub const DOCTOR_HELP: &str = "doctor: help";
+
+/// `/github help` ran.
+pub const GITHUB_HELP: &str = "github: help";
+
+/// `/gitlab help` ran.
+pub const GITLAB_HELP: &str = "gitlab: help";
+
 /// "enabled" or "disabled".
 const fn on_off(enabled: bool) -> &'static str {
     if enabled { "enabled" } else { "disabled" }
@@ -349,6 +469,117 @@ pub fn spec_status_update_failed(id: &str) -> String {
     format!("spec: {id} status update failed")
 }
 
+/// `/spec` has no sub-command `command`.
+#[must_use]
+pub fn spec_unknown_command(command: &str) -> String {
+    format!("Unknown /spec subcommand: {command}. Try /spec help")
+}
+
+/// Why `/spec list` failed: `flag` came without its value.
+#[must_use]
+pub fn spec_flag_needs_value(flag: &str) -> String {
+    format!("{flag} needs a value")
+}
+
+/// Why `/spec list` failed: it has no option `argument`.
+#[must_use]
+pub fn spec_unknown_argument(argument: &str) -> String {
+    format!("unknown argument '{argument}'")
+}
+
+/// Why `/spec task` failed: a task cannot have this `status`.
+#[must_use]
+pub fn spec_unknown_task_status(status: &str) -> String {
+    format!("unknown task status '{status}'")
+}
+
+/// Why `/spec task` failed: the spec `id` has no `task`.
+#[must_use]
+pub fn spec_task_not_found(task: &str, id: &str) -> String {
+    format!("task {task} not found in {id}")
+}
+
+/// The spec `id` is the active one.
+#[must_use]
+pub fn spec_activated(id: &str) -> String {
+    format!("spec: {id} activated")
+}
+
+/// The folder of the spec `id` was deleted.
+#[must_use]
+pub fn spec_deleted(id: &str) -> String {
+    format!("spec: deleted specs/{id}")
+}
+
+/// `/spec impl` found no spec `id`.
+#[must_use]
+pub fn spec_not_found(id: &str) -> String {
+    format!("spec: spec {id} not found")
+}
+
+/// `/spec impl` was refused, because the spec `id` has this `status` already.
+#[must_use]
+pub fn spec_already(id: &str, status: &str) -> String {
+    format!("spec: {id} is {status}")
+}
+
+/// `/spec impl` was refused, because `count` checklist items of `id` are open.
+#[must_use]
+pub fn spec_waits_for_checklists(id: &str, count: usize) -> String {
+    format!("spec: {id} waits for {count} checklist item(s)")
+}
+
+/// `/spec impl --dry-run` ran for the spec `id`.
+#[must_use]
+pub fn spec_dry_run_complete(id: &str) -> String {
+    format!("spec: {id} dry-run complete")
+}
+
+/// The plan of the spec `id` has no text.
+#[must_use]
+pub fn spec_plan_empty(id: &str) -> String {
+    format!("spec: PLAN.md is empty for {id}")
+}
+
+/// The plan of the spec `id` has no task table.
+#[must_use]
+pub fn spec_no_tasks(id: &str) -> String {
+    format!("spec: no tasks found in PLAN.md for {id}")
+}
+
+/// `/spec tasks` wrote `count` tasks of the spec `id`.
+#[must_use]
+pub fn spec_tasks_written(id: &str, count: impl std::fmt::Display) -> String {
+    format!("spec: wrote specs/{id}/TASKS.md ({count} tasks)")
+}
+
+/// As [`spec_tasks_written`], when the plan had its own quickstart.
+#[must_use]
+pub fn spec_tasks_written_quickstart_kept(id: &str, count: impl std::fmt::Display) -> String {
+    format!(
+        "{}; kept the plan's quickstart.md",
+        spec_tasks_written(id, count)
+    )
+}
+
+/// `/spec analyze` found `findings` problems in the spec `id`.
+#[must_use]
+pub fn spec_analysed(id: &str, findings: usize) -> String {
+    format!("spec: {id} analysed, {findings} finding(s)")
+}
+
+/// The agent compares the spec `id` with the code.
+#[must_use]
+pub fn spec_converging(id: &str) -> String {
+    format!("spec: converging {id}")
+}
+
+/// The agent writes a checklist for the spec `id`.
+#[must_use]
+pub fn spec_writing_checklist(id: &str) -> String {
+    format!("spec: writing checklist for {id}")
+}
+
 /// The team `name` was created.
 #[must_use]
 pub fn team_created(name: &str) -> String {
@@ -416,6 +647,48 @@ pub fn no_teammate_matching(name: &str) -> String {
 #[must_use]
 pub fn ambiguous_teammate(names: &[&str]) -> String {
     format!("Ambiguous: matches {}", names.join(", "))
+}
+
+/// A team could not be created for `reason`.
+#[must_use]
+pub fn team_create_failed(reason: impl std::fmt::Display) -> String {
+    format!("{TEAM_CREATE_FAILED}: {reason}")
+}
+
+/// Why a team could not be created, for [`team_create_failed`].
+#[must_use]
+pub fn blueprint_not_installed(blueprint: &str) -> String {
+    format!("blueprint '{blueprint}' is not installed")
+}
+
+/// A message to a teammate could not be sent for `reason`.
+#[must_use]
+pub fn message_send_failed(reason: impl std::fmt::Display) -> String {
+    format!("{MESSAGE_SEND_FAILED}: {reason}")
+}
+
+/// An inbox entry was marked with `status`.
+#[must_use]
+pub fn inbox_marked(status: &str) -> String {
+    format!("inbox: {status}")
+}
+
+/// The command that marks an inbox entry with `status` lacks the entry.
+#[must_use]
+pub fn inbox_usage(status: &str) -> String {
+    format!("inbox: {status} usage")
+}
+
+/// `/queue list` ran; `entries` is the count with its noun.
+#[must_use]
+pub fn queue_listed(entries: &str) -> String {
+    format!("queue: {entries}")
+}
+
+/// No task has an ID that begins with `prefix`.
+#[must_use]
+pub fn no_task_matching(prefix: &str) -> String {
+    format!("No task matching '{prefix}'")
 }
 
 /// The local service `service` did not start.
