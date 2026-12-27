@@ -490,7 +490,7 @@ async fn test_session_menu_delete_refuses_while_a_sub_agent_runs() {
 /// Stop control of its own, and its session is not the focused view whose Stop
 /// button cancels it.
 #[tokio::test]
-async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
+async fn test_session_menu_delete_stops_a_scheduled_run_and_removes_its_session() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let run = "test2-run-0001";
     app.storage
@@ -500,7 +500,7 @@ async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
             None,
             codemason_storage::SessionKind::Scheduled,
         )
-        .expect("cron session");
+        .expect("scheduled session");
     app.active_tasks.push(codemason_agent::task::TaskEntry {
         id: "t2".to_string(),
         // The scheduler started it; `run` is only where it runs.
@@ -546,16 +546,16 @@ async fn test_session_menu_delete_stops_a_cron_run_and_removes_its_session() {
     );
 }
 
-/// A cron session deleted before this window's task mirror has heard of its run
+/// A scheduled session deleted before this window's task mirror has heard of its run
 /// is still deleted *and* its run is stopped.
 ///
-/// The mirror is event-driven, and a cron run's start event is addressed to the
+/// The mirror is event-driven, and a scheduled run's start event is addressed to the
 /// run's parent (`scheduled-<run>`), which this window does not track as a
 /// session - so the mirror can be missing the task entirely until the periodic
 /// reconciliation, which runs after the delete. The delete reads the live
 /// registry as well, which knows the run from the moment it is registered.
 #[tokio::test]
-async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
+async fn test_session_menu_delete_cancels_a_scheduled_run_the_mirror_never_saw() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let manager = support::attach_runtime(&mut app, 30);
     let run = "test2-run-0002";
@@ -566,7 +566,7 @@ async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
             None,
             codemason_storage::SessionKind::Scheduled,
         )
-        .expect("cron session");
+        .expect("scheduled session");
     app.active_tasks.clear();
     assert!(
         app.active_tasks.is_empty(),
@@ -597,7 +597,7 @@ async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
         .await;
     assert!(
         app.row_action_confirm_open(),
-        "a running cron session is deletable: {}",
+        "a running scheduled session is deletable: {}",
         app.status
     );
     app.handle_key_event(key(KeyCode::Right)).await;
@@ -619,7 +619,7 @@ async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
     );
 }
 
-/// A cron session that is *open* and processing its scheduled run's turn is
+/// A scheduled session that is *open* and processing its scheduled run's turn is
 /// still deletable: the run is cancelled and the view closed.
 ///
 /// Opening the session binds the run's turn to the view, so the session reports
@@ -627,7 +627,7 @@ async fn test_session_menu_delete_cancels_a_cron_run_the_mirror_never_saw() {
 /// the delete guard and `close_focused_session` used to refuse on that, which
 /// made the row undeletable for as long as it was open and its run was going.
 #[tokio::test]
-async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running() {
+async fn test_session_menu_delete_closes_an_opened_scheduled_session_that_is_running() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let run = "test2-run-0003";
     app.storage
@@ -637,13 +637,13 @@ async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running(
             None,
             codemason_storage::SessionKind::Scheduled,
         )
-        .expect("cron session");
+        .expect("scheduled session");
     app.execute_slash_command(&format!("/session switch {run}"))
         .await;
     assert_eq!(
         app.session.session_id.as_deref(),
         Some(run),
-        "the cron session is the open view: {}",
+        "the scheduled session is the open view: {}",
         app.status
     );
     // What the view reports while its scheduled run's turn is executing.
@@ -673,7 +673,7 @@ async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running(
         .await;
     assert!(
         app.row_action_confirm_open(),
-        "an open cron session whose run is going is deletable: {}",
+        "an open scheduled session whose run is going is deletable: {}",
         app.status
     );
     app.handle_key_event(key(KeyCode::Right)).await;
@@ -690,7 +690,7 @@ async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running(
     );
 }
 
-/// A run executing in a closed session (a cron run in its own session) is
+/// A run executing in a closed session (a scheduled run in its own session) is
 /// still busy: resetting would delete the transcript the run writes back.
 #[tokio::test]
 async fn test_session_menu_reset_refuses_a_run_in_a_closed_session() {
@@ -698,7 +698,7 @@ async fn test_session_menu_reset_refuses_a_run_in_a_closed_session() {
     let run = "test2-run-0100";
     app.storage
         .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
-        .expect("cron session");
+        .expect("scheduled session");
     app.storage
         .create_message(&codemason_agent::message::Message::user_text(run, "hello"))
         .expect("message");
@@ -733,7 +733,7 @@ async fn test_session_menu_reset_refuses_a_registry_run_in_a_closed_session() {
     let run = "test2-run-0101";
     app.storage
         .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
-        .expect("cron session");
+        .expect("scheduled session");
     app.active_tasks.clear();
     let _flag = manager.insert_task_for_test(running_task("t-reset-reg", "scheduled-run-1", run));
 
@@ -750,16 +750,16 @@ async fn test_session_menu_reset_refuses_a_registry_run_in_a_closed_session() {
 /// The started-elsewhere exemption applies only to the run itself: a user
 /// turn running in the same session is not exempt.
 #[tokio::test]
-async fn test_session_menu_delete_refuses_a_user_turn_beside_a_cron_run() {
+async fn test_session_menu_delete_refuses_a_user_turn_beside_a_scheduled_run() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let run = "test2-run-0102";
     app.storage
         .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
-        .expect("cron session");
+        .expect("scheduled session");
     app.execute_slash_command(&format!("/session switch {run}"))
         .await;
     assert_eq!(app.session.session_id.as_deref(), Some(run));
-    // A turn this window dispatched carries a cancel flag; the exempt cron
+    // A turn this window dispatched carries a cancel flag; the exempt scheduled
     // run merely bound to the view does not.
     app.session.is_processing = true;
     app.session.cancel_flag = Some(Arc::new(AtomicBool::new(false)));
@@ -832,16 +832,16 @@ async fn test_session_menu_archive_refuses_a_session_with_a_running_child() {
     );
 }
 
-/// Archiving the focused session stops a cron run started in it on someone
+/// Archiving the focused session stops a scheduled run started in it on someone
 /// else's behalf, as deleting it does, and closes the view.
 #[tokio::test]
-async fn test_session_menu_archive_stops_a_cron_run_in_the_focused_session() {
+async fn test_session_menu_archive_stops_a_scheduled_run_in_the_focused_session() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     let manager = support::attach_runtime(&mut app, 30);
     let run = "test2-run-0103";
     app.storage
         .create_session_with(run, "/nonexistent/menu", None, SessionKind::Scheduled)
-        .expect("cron session");
+        .expect("scheduled session");
     app.execute_slash_command(&format!("/session switch {run}"))
         .await;
     assert_eq!(app.session.session_id.as_deref(), Some(run));
@@ -862,7 +862,7 @@ async fn test_session_menu_archive_stops_a_cron_run_in_the_focused_session() {
     }
     assert!(
         cancel_flag.load(Ordering::Relaxed),
-        "the cron run was told to stop"
+        "the scheduled run was told to stop"
     );
     assert_ne!(
         app.session.session_id.as_deref(),

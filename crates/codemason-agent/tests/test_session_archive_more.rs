@@ -757,7 +757,7 @@ async fn an_archive_of_an_older_version_brings_no_jobs() {
         .expect("jobs json");
     let sidecars = [
         ("transcript.json", &transcript[..]),
-        ("cron_jobs.json", &jobs[..]),
+        ("cron_jobs.json", &jobs[..]), // old-name-ok: a file of an old archive
         ("loop-state/job-old.txt", &b"carried state"[..]),
     ];
     let checksums: serde_json::Map<_, _> = sidecars
@@ -773,7 +773,7 @@ async fn an_archive_of_an_older_version_brings_no_jobs() {
     fields
         .remove("job_count")
         .expect("the count of this version");
-    fields.insert("cron_job_count".to_string(), 1.into());
+    fields.insert("cron_job_count".to_string(), 1.into()); // old-name-ok: a key of an old archive
     let manifest = serde_json::to_vec(&manifest).expect("manifest json");
     let mut entries = vec![("manifest.json", &manifest[..])];
     entries.extend(sidecars);

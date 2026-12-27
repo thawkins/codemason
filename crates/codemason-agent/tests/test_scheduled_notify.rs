@@ -64,7 +64,7 @@ fn dispatch_payloads_are_provider_shaped() {
 fn resolve_token_reads_only_the_named_env_var() {
     // FR-035: the token is read from the environment at dispatch time.
     let unset = DispatchTarget {
-        token_env: Some("CODEMASON_AUTOMATION_TEST_TOKEN_XYZ".to_string()),
+        token_env: Some("CODEMASON_SCHEDULED_TEST_TOKEN_XYZ".to_string()),
         ..target("slack")
     };
     assert!(resolve_token(&unset).is_none());

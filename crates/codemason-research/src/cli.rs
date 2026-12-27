@@ -310,7 +310,7 @@ pub enum ResearchCliCommand {
     Schedule {
         /// URL-safe research item name.
         name: String,
-        /// A cadence word or a cron schedule expression (`every 2d`).
+        /// A cadence word or a schedule expression (`every 2d`).
         schedule: String,
         /// Alert after every run, not only when findings change.
         notify_always: bool,

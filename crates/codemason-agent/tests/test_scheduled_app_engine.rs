@@ -817,7 +817,11 @@ async fn a_restarting_job_starts_empty() {
     assert!(requests[0].contains("prompt of report"));
     assert!(requests[1].contains("second prompt"));
     assert!(!requests[1].contains("prompt of report"), "{}", requests[1]);
-    assert!(!requests[1].contains("automation done"), "{}", requests[1]);
+    assert!(
+        !requests[1].contains("scheduled work done"),
+        "{}",
+        requests[1]
+    );
     let unread = world.storage.unread_session_ids().expect("unread");
     assert!(!unread.contains(&session));
     let mut of_the_run = Vec::new();
@@ -846,7 +850,11 @@ async fn a_continuing_job_keeps_its_history() {
 
     assert_eq!(outcomes(&runs), [SUCCESS, SUCCESS]);
     let requests = world.script.requests();
-    assert!(requests[1].contains("automation done"), "{}", requests[1]);
+    assert!(
+        requests[1].contains("scheduled work done"),
+        "{}",
+        requests[1]
+    );
 }
 
 #[tokio::test]

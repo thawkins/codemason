@@ -9,7 +9,7 @@ use codemason_config::{Config, ConfigJob, DispatchTarget, JobTrigger, ScheduledC
 
 #[test]
 fn absent_scheduled_block_is_disabled_by_default() {
-    // FR-013, FR-014: a project that never opted in runs no automations.
+    // FR-013, FR-014: a project that never opted in runs no scheduled jobs.
     let config = Config::default();
     assert!(config.scheduled.is_none());
     assert!(!config.scheduled_enabled());
@@ -130,12 +130,12 @@ fn the_block_is_named_scheduled_with_jobs() {
 #[test]
 fn the_old_block_is_ignored() {
     let config: Config = serde_json::from_str(
-        r#"{"automation": {"automations": [{"id": "a", "trigger": {"kind": "webhook"}}]}}"#,
+        r#"{"automation": {"automations": [{"id": "a", "trigger": {"kind": "webhook"}}]}}"#, // old-name-ok: proves that the block is gone
     )
     .expect("an unknown block loads without error");
     assert!(config.scheduled.is_none());
     let text = serde_json::to_string(&config).expect("serialise");
-    assert!(!text.contains("\"automation\""));
+    assert!(!text.contains("\"automation\"")); // old-name-ok: proves that the block is gone
 }
 
 /// Keeps the `keys` field of every event, which is where `merge_project` names

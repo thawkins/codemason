@@ -206,7 +206,7 @@ fn test_human_readable_form_in_description() {
 // -- ScheduleForm matches ---------------------------------------------
 
 #[test]
-fn test_cron_form_one_shot_in_readable() {
+fn test_schedule_form_one_shot_in_readable() {
     let ts = Utc::now();
     let sched = Schedule::one_shot(ts);
     assert_eq!(sched.form, ScheduleForm::OneShot);
@@ -214,14 +214,14 @@ fn test_cron_form_one_shot_in_readable() {
 }
 
 #[test]
-fn test_cron_form_repeat_now_in_readable() {
+fn test_schedule_form_repeat_now_in_readable() {
     let sched = Schedule::repeat_now(3_600);
     assert_eq!(sched.form, ScheduleForm::RepeatNow);
     assert!(sched.human_readable().starts_with("every "));
 }
 
 #[test]
-fn test_cron_form_repeat_from_in_readable() {
+fn test_schedule_form_repeat_from_in_readable() {
     let ts = Utc::now();
     let sched = Schedule::repeat_from(ts, 3_600);
     assert_eq!(sched.form, ScheduleForm::RepeatFrom);

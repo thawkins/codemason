@@ -9,7 +9,7 @@
 //!
 //! Only a person opens, changes, saves or starts anything here: the methods are
 //! for a press in a frontend or a typed `/workflow` command. No tool, event,
-//! timer or automation may call them.
+//! timer or scheduled job may call them.
 //!
 //! Dependencies: [`crate::workflow_editor`] (the document),
 //! `codemason_agent::workflow` (files and runs), [`crate::diff_view`].

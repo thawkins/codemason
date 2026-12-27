@@ -1,5 +1,5 @@
 //! PR 263 review: the process-wide item claim that keeps a scheduled update,
-//! a cron Run now, an interactive run, a move and a delete of one item from
+//! a Run now of its job, an interactive run, a move and a delete of one item from
 //! running at once.
 
 use codemason_research::run_claim::{ItemRunClaim, claimed_items};

@@ -4,8 +4,7 @@
 //! archive file containing:
 //! - A manifest with SHA-256 checksums of all files
 //! - The session transcript (messages)
-//! - Session-scoped automation sidecars (trigger rules, scheduled jobs, loop
-//!   state)
+//! - Sidecars of the session (trigger rules, scheduled jobs, loop state)
 //!
 //! The archive is a `.tar.gz` file that can be imported back into codemason
 //! or inspected manually.

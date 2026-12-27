@@ -342,7 +342,7 @@ fn the_tools_have_the_new_names_and_permissions() {
         assert_eq!(tool.permission_category(), category, "{name}");
     }
     let mut old = registry.list();
-    old.retain(|name| name.starts_with("cron_"));
+    old.retain(|name| name.starts_with("cron_")); // old-name-ok: proves that the tools are gone
     assert!(old.is_empty(), "{old:?}");
 }
 

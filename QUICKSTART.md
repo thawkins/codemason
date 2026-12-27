@@ -2731,7 +2731,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/codeindex godnodes [n]` | Show top-N most-connected symbols |
 | `/codeindex help` | Show code index help |
 | `/context refresh` \| `/context help` | Manage the prompt context cache (`refresh` recomputes file tree, git status and README); `Alt+C` brings the pinned context-window tab to the front |
-| `/cron add \|remove\|enable\|disable\|list\|detail\|log\|help` | Schedule and manage recurring agent runs |
+| `/scheduled [list]\|add\|remove\|enable\|disable\|detail\|run\|log\|help` | Manage the jobs that run an agent on a schedule |
 | `/spec create <name> <title> [--from-research <name>]` | Create a new spec (SPEC.md + PLAN.md + TESTPLAN.md) |
 | `/spec specify <name> <feature> [--from-research <name>]` | Generate SPEC.md only (EARS spec with clarification markers) |
 | `/spec plan <name> <tech-context>` | Generate PLAN.md from existing SPEC.md with tech context |
@@ -2791,61 +2791,90 @@ wins over the one stored here.
 
 ### Benchmark Workflow
 
-## Cron Scheduling
+## Scheduled Jobs
 
-Codemason supports scheduling agent runs with a cron-like system. Use the
-`/cron` slash command to add, remove, list, and view scheduled jobs. A job
-belongs to the project you add it in, and **Delete project** in the project menu
-deletes it with the project.
+A scheduled job runs an agent at a time, again and again, or for a webhook. Each time it
+runs is a run, and every run is kept in a history. Jobs run while the app or `cdmn serve`
+is open. There are two places to define one:
+
+- **In the app**, with `/scheduled add` or the **Scheduled** dialog. The job belongs to
+  the project you add it in, and **Delete project** in the project menu deletes it with
+  the project.
+- **In your user config**, for a job with a webhook or notifications: see
+  [Jobs in the config](#jobs-in-the-config).
+
+`/scheduled`, the dialog and `cdmn scheduled` show both kinds, of all projects.
 
 ### Schedule Forms
 
 | Form | Behaviour | Example |
 |------|-----------|--------|
-| `at <timestamp>` | One-shot — fires once at the specified time | `/cron add nightly general at 2025-01-15T09:00 "Run tests"` |
-| `from <timestamp> every <duration>` | Repeating — first fire at the timestamp, then every duration | `/cron add nightly general from 2025-01-15T09:00 every 30m "Run tests"` |
-| `every <duration>` | Repeating — first fire is duration from now | `/cron add nightly general every 2h "Run tests"` |
+| `at <timestamp>` | One-shot — runs once at the specified time | `/scheduled add nightly general at 2027-01-15T09:00:00Z "Run tests"` |
+| `from <timestamp> every <duration>` | Repeating — first run at the timestamp, then every duration | `/scheduled add nightly general from 2027-01-15T09:00:00Z every 30m "Run tests"` |
+| `every <duration>` | Repeating — first run is duration from now | `/scheduled add nightly general every 2h "Run tests"` |
 
 Durations use a positive integer + unit: `m` (minutes), `h` (hours),
 `d` (days), `w` (weeks), `mo` (months = 30 days). Plural aliases
 (`mins`, `hrs`, `days`, `wks`, `months`) are also accepted.
 
-Timestamps are ISO-8601 (e.g. `2025-01-15T09:00:00Z` or
-`2025-01-15T09:00:00+02:00`).
+Timestamps are ISO-8601 (e.g. `2027-01-15T09:00:00Z` or
+`2027-01-15T09:00:00+02:00`) or a clock time of your own (`5pm`, `17:00`,
+`5am tomorrow`).
 
 ### Commands
 
 | Command | Description |
 |---------|--------------|
-| `/cron add <cronname> <agent> <schedule> "<prompt>"` | Schedule a new event (`cronname` becomes the event ID) |
-| `/cron add --keep-session <cronname> <agent> <schedule> "<prompt>"` | The same, but each run continues the session its last run left instead of restarting it |
-| `/cron remove <event_id>` | Remove a scheduled event |
-| `/cron enable <event_id>` | Enable a previously disabled event |
-| `/cron disable <event_id>` | Disable an event |
-| `/cron detail <event_id>` | Show full details of a single event |
-| `/cron list` | List all events with human-readable schedules |
-| `/cron log [event_id]` | Show execution log (optionally filtered by event id) |
-| `/cron help` | Show usage |
+| `/scheduled` or `/scheduled list` | List all jobs, of the app and of the config |
+| `/scheduled add <name> <agent> <schedule> "<prompt>"` | Create a job in the open project (`name` becomes its id) |
+| `/scheduled add --keep-session <name> <agent> <schedule> "<prompt>"` | The same, but each run continues the session its last run left instead of restarting it |
+| `/scheduled remove <id>` | Delete a job of the app |
+| `/scheduled enable <id>` | Resume a paused job of the app |
+| `/scheduled disable <id>` | Pause a job of the app |
+| `/scheduled detail <id>` | Show everything about a job |
+| `/scheduled run <id>` | Start a job now; its schedule stays as it is |
+| `/scheduled log [id]` | Show the 100 newest runs, of all jobs or of one |
+| `/scheduled help` | Show usage |
 
-### Cron Dialog
+If a job of the app and one of the config have the same id, name them `app:<id>` and
+`config:<id>`. In a shell:
 
-The ribbon's Agent tab ends with a **Schedule** group carrying **Cron**, which
-opens a dialog over the same events `/cron list` shows. Each event is a card
-with its state (`Live` or `Paused`), its schedule, agent, next and last run,
-a preview of its prompt, and a **Restart the session before each run** box:
+```
+cdmn scheduled               # list the jobs and when they run next
+cdmn scheduled log on-issue  # its runs, with the reason of a failure
+cdmn scheduled run nightly   # run it to its end and print the reply
+```
 
-- **Pause** / **Resume** turns the event on or off immediately (it is the same
-  flag `/cron disable` and `/cron enable` write);
-- **Restart the session before each run** says what each run starts from - an
-  empty transcript (ticked, the default) or the history its last run left
-  (clear). It is the same option `/cron add --keep-session` sets, and it can be
-  changed on a stored run without deleting and recreating it; it takes effect
-  at the next run, so ticking it never deletes a transcript you are reading;
-- **Run now** asks first, then starts the run once without moving its
+`cdmn scheduled run` exits with 0 on success, 1 when the run failed or could not
+start, and 2 for an unknown id or one that two jobs share. See
+[the `/scheduled` page](docs/howtos/slashcommands/scheduled.md) for all the rules.
+
+### The Scheduled Dialog
+
+The ribbon's Agent tab ends with a **Schedule** group carrying **Scheduled**, which
+opens a dialog over the same jobs. Each job is a card with its source (`app` or
+`config`), its state, a **Schedule:** line in full words, its agent, next and last run,
+its folder and a preview of its prompt. Every card has:
+
+- **Run now**, which asks first, then starts the job once without moving its
   schedule;
-- **Delete** asks first, then removes the event;
-- **New run** asks for a name, agent, schedule, prompt and the same session
-  option - the `/cron add` arguments - and stays disabled until they are usable.
+- **History**, the newest runs of the job.
+
+A job of the config is changed in its file, which the card names. A job of the app
+also has:
+
+- **Pause** / **Resume**, which turns the job off or on immediately, as
+  `/scheduled disable` and `/scheduled enable` do;
+- **Restart the session before each run**, which says what each run starts from - an
+  empty transcript (ticked, the default) or the history its last run left
+  (clear). It is the same option `/scheduled add --keep-session` sets, and it can be
+  changed on a stored job without deleting and recreating it; it takes effect
+  at the next run, so ticking it never deletes a transcript you are reading;
+- **Delete**, which asks first, then removes the job.
+
+**New job** asks for a name, agent, schedule, prompt and the same session
+option - the `/scheduled add` arguments - and **Create job** stays disabled until they
+are usable.
 
 The dialog closes from the **X** at the right of its headline, or with `Esc`, or
 with a click outside it - all three are the same action, so `Esc` from a
@@ -2853,8 +2882,8 @@ confirmation or from the form goes back to the cards and leaves what you typed
 alone; only the cards themselves close the dialog.
 
 Times in the dialog are your own clock: a start time typed with no zone
-(`2026-01-02 09:00`, `09:00`, `5pm tomorrow`) means your local time and the run
-fires then, while a time that names its offset (`2026-01-02T09:00:00Z`) is used
+(`2026-01-02 09:00`, `09:00`, `5pm tomorrow`) means your local time and the job
+runs then, while a time that names its offset (`2026-01-02T09:00:00Z`) is used
 as given. A wall clock your zone skips - `2027-03-14 02:30` where the clocks go
 forward over that hour - is refused instead of moved to a neighbouring instant,
 so the field is marked and the dialog says the time does not exist; give another
@@ -2863,22 +2892,22 @@ cards write their schedule and their next and last run in local time too.
 Everything is stored as UTC, so the schedule is the same instant wherever
 codemason is restarted.
 
-While the dialog is open it wakes once a second and re-reads the stored events,
+While the dialog is open it wakes once a second and re-reads the jobs,
 so the wait under each card counts down on its own (`in 5m30s`, then `overdue
-12s`) and a run the scheduler fires behind the dialog is on the card - a new
-`last run` line, and the run's own session in the Sessions pane - without the
+12s`) and a run that starts behind the dialog is on the card - a new
+`Last run` line, and the run's own session in the Sessions pane - without the
 pointer being moved to force a redraw.
 
 Everything the dialog changes is stored in the database, so jobs and their
 state survive a restart.
 
-### How It Works
+### How Jobs of the App Run
 
 - A job runs in the project it was added in, whatever project is open. A job added
   in a session with a worktree of its own is tied to that folder: once the worktree
   is deleted, its runs end as `error`.
 - Jobs run while the app or `cdmn serve` is open, also with no window. Due jobs
-  are looked for every `automation.scheduler_tick_secs` (default 30). With several
+  are looked for every `scheduled.scheduler_tick_secs` (default 30). With several
   processes open, each due time starts one run.
 - A time that passed while nothing was open is made up for by one run at the next
   start.
@@ -2889,7 +2918,7 @@ state survive a restart.
   Renaming it is safe. Deleting it while a run is going stops a run of this app, but
   not one of `cdmn serve`.
 - A research update (`/research schedule`) has no session. Its result is in
-  `/cron log`.
+  `/scheduled log`.
 - The run uses the agents, the model and the backend of the job's project. To change
   the backend, use `/project backend`: `/backend` is refused in a job's session. A
   missing folder ends the run as `error`, and so does an unknown agent in a scheduled
@@ -2900,11 +2929,89 @@ state survive a restart.
 - To stop a job, pause or delete it. A paused repeating job skips the times that
   pass, and resuming does not start it at once. A one-shot that has run, or whose
   time passed while it was paused, cannot be resumed: add it again with a new time.
-- `/cron log [name]` shows the 100 newest runs: start, job, what started it,
-  outcome and the reason of a failed or skipped one, or the result of a research
+- `/scheduled log [id]` shows the 100 newest runs: start, job, what started it,
+  outcome, backend and the reason of a failed or skipped one, or the result of a research
   update. The reply of any other run is in the job's session.
-- `cdmn session export-archive` includes a session's jobs; `cdmn session import`
-  leaves them out.
+- `cdmn session export-archive` includes a session's jobs unless you give
+  `--no-scheduled`; `cdmn session import` leaves them out.
+
+### Jobs in the Config
+
+A job in the config can also start for a **webhook**, notify other services and name its
+folder and backend (spec `openhands` FR-013, FR-014, FR-018, FR-033).
+
+Declare these jobs under the `scheduled` block in the user-global
+`~/.config/codemason/codemason.json` (a project-local `.codemason/codemason.json` may not
+set `scheduled`):
+
+```jsonc
+{
+  "scheduled": {
+    "enabled": true,
+    "jobs": [
+      {
+        "id": "on-issue",
+        "agent": "general",
+        "prompt": "Triage issue {{payload}}",
+        "trigger": { "kind": "webhook" },
+        "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET",
+        "backend": "local"
+      },
+      {
+        "id": "nightly",
+        "prompt": "Run the tests and report failures.",
+        "trigger": { "kind": "schedule", "schedule": "every 24h" },
+        "directory": "~/Projects/site"
+      }
+    ]
+  }
+}
+```
+
+These jobs are on when the block is present, unless it sets `enabled: false`. Without
+the block none of them runs. Set `"enabled": false` on a job to switch off just that one.
+Jobs of the app are not affected by either.
+
+Good to know:
+
+- `directory` is the folder the job works in. Without it, that is the folder the app
+  or server was started in.
+- Do not use the id `runs`. The address `/scheduled/runs/<id>` belongs to the histories,
+  so such a job cannot be reached over HTTP.
+- Each due time starts one run, even with several windows and servers open. The
+  exception is a repeating job without `directory`: it runs once in each folder an
+  app or server was started in. Set `directory` to have it run once.
+- A time you missed because nothing was open is made up for by one run at the next
+  start.
+- A scheduled run is skipped while the previous one is still going.
+- The app applies a config change by itself. Restart `cdmn serve` after changing a
+  job, or it may keep running the old version.
+- A one-time job (`at ...`) runs once. To run it again, change its schedule text.
+- `backend` is a kind (`local`, `docker`, `podman`, `remote`, `kubernetes`) or the `id` of an entry
+  in `backends`. Any other value fails the run before a tool runs; it never moves to
+  the host. The run history gives the reason.
+- A next time of `-` means that no app or server has picked the job up in this folder yet.
+
+The routes of `cdmn serve` know the jobs of the config only:
+
+```sh
+# Webhook: no server token, but the job's own secret (the value
+# of the env var named by webhook_secret_env). A GitHub webhook can instead
+# sign the body: X-Hub-Signature-256: sha256=<HMAC-SHA256>.
+curl -s -X POST http://127.0.0.1:3000/scheduled/on-issue/webhook \
+  -H "Authorization: Bearer $ON_ISSUE_WEBHOOK_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"issue":"42","title":"fix login"}'
+# → 200 {"run_id":"...","job_id":"on-issue","trigger":"webhook","backend":"local"}
+
+# Inspect run history (bearer-authenticated)
+curl -s http://127.0.0.1:3000/scheduled/runs/on-issue \
+  -H "Authorization: Bearer <token>"
+```
+
+A completed run can notify Slack, GitHub, Linear, Notion, or a generic webhook;
+each dispatch target names the environment variable holding its credential
+(`token_env`), so no secret is stored in `codemason.json`.
 
 ## Trigger Rules
 
@@ -3114,103 +3221,6 @@ curl http://localhost:3000/orchestrator/metrics \
   -H 'Authorization: Bearer <token>'
 # → {"active_jobs":0,"completed_jobs":3,"timeouts":0,"errors":0}
 ```
-
----
-
-## Automations
-
-An automation is a job that runs an agent on a **schedule** or for a **webhook**.
-Jobs run while the app or `cdmn serve` is open, and every run is kept in a history
-(spec `openhands` FR-013, FR-014, FR-018, FR-033).
-
-Declare automations under the `automation` block in the user-global
-`~/.config/codemason/codemason.json` (a project-local `.codemason/codemason.json` may not
-set `automation`):
-
-```jsonc
-{
-  "automation": {
-    "enabled": true,
-    "automations": [
-      {
-        "id": "on-issue",
-        "agent": "general",
-        "prompt": "Triage issue {{payload}}",
-        "trigger": { "kind": "webhook" },
-        "webhook_secret_env": "ON_ISSUE_WEBHOOK_SECRET",
-        "backend": "local"
-      },
-      {
-        "id": "nightly",
-        "prompt": "Run the tests and report failures.",
-        "trigger": { "kind": "schedule", "schedule": "every 24h" },
-        "directory": "~/Projects/site"
-      }
-    ]
-  }
-}
-```
-
-The service is on when the block is present, unless it sets `enabled: false`; an
-absent block leaves it inert.
-
-Set `"enabled": false` on a job to switch off just that one.
-
-Good to know:
-
-- `directory` is the folder the job works in. Without it, that is the folder the app
-  or server was started in.
-- Each due time starts one run, even with several windows and servers open. The
-  exception is a repeating job without `directory`: it runs once in each folder an
-  app or server was started in. Set `directory` to have it run once.
-- A time you missed because nothing was open is made up for by one run at the next
-  start.
-- A scheduled run is skipped while the previous one is still going.
-- The app applies a config change by itself. Restart `cdmn serve` after changing a
-  job, or it may keep running the old version.
-- A one-time job (`at ...`) runs once. To run it again, change its schedule text.
-- `backend` is a kind (`local`, `docker`, `podman`, `remote`, `kubernetes`) or the `id` of an entry
-  in `backends`. Any other value fails the run before a tool runs; it never moves to
-  the host. The run history gives the reason.
-
-### GUI and CLI
-
-```
-/automation                  # list the jobs and when they run next
-/automation runs on-issue    # run history, with the reason of a failure
-/automation run nightly      # start a run now
-/automation help
-
-cdmn automation list
-cdmn automation runs on-issue
-cdmn automation run nightly  # run it here and print the reply
-```
-
-`cdmn automation run` exits with 0 on success, 1 when the run failed or could not
-start, and 2 for an unknown id. A next time of `-` means that no app or server has
-picked the job up in this folder yet. See
-[the `/automation` page](docs/howtos/slashcommands/automation.md) for the rest.
-
-### HTTP
-
-```sh
-# Webhook ingress: no server token, but the automation's own secret (the value
-# of the env var named by webhook_secret_env). A GitHub webhook can instead
-# sign the body: X-Hub-Signature-256: sha256=<HMAC-SHA256>.
-curl -s -X POST http://127.0.0.1:3000/auto/on-issue \
-  -H "Authorization: Bearer $ON_ISSUE_WEBHOOK_SECRET" \
-  -H "Content-Type: application/json" \
-  -d '{"issue":"42","title":"fix login"}'
-# → 200 {"run_id":"...","job_id":"on-issue","trigger":"webhook","backend":"local"}
-
-# Inspect run history (bearer-authenticated)
-curl -s http://127.0.0.1:3000/automation/runs/on-issue \
-  -H "Authorization: Bearer <token>"
-```
-
-A completed run can notify Slack, GitHub, Linear, Notion, or a generic webhook;
-each dispatch target names the environment variable holding its credential
-(`token_env`), so no secret is stored in `codemason.json`.
 
 ---
 

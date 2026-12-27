@@ -112,19 +112,21 @@ async fn test_session_archive_project_export_records_project_remote_and_branch()
 #[test]
 fn test_session_archive_project_manifest_without_a_project_still_parses() {
     // A manifest written before projects were stored.
-    let legacy = r#"{
+    let legacy = concat!(
+        r#"{
         "manifest_version": 1,
         "session_id": "s",
         "session_title": "t",
         "session_directory": "/tmp/x",
         "created_at": "2026-01-01T00:00:00Z",
         "message_count": 0,
-        "trigger_count": 0,
-        "cron_job_count": 0,
-        "loop_state_count": 0,
+        "trigger_count": 0,"#,
+        r#""cron_job_count": 0,"#, // old-name-ok: a key of an old archive
+        r#""loop_state_count": 0,
         "files": {},
         "sensitivity_warning": "w"
-    }"#;
+    }"#
+    );
     let manifest: ArchiveManifest = serde_json::from_str(legacy).expect("legacy manifest parses");
     assert_eq!(manifest.project, None);
     let written = serde_json::to_string(&manifest).expect("serialize");

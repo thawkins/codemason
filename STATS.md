@@ -75,7 +75,7 @@ The registered-tool count is a live registry fact, not a constant: `cdmn run
 --dry-run --json <prompt>` prints the per-family breakdown, and 22 families
 currently sum to
 159 (`file: 27`, `team: 20`, `gitlab: 21`, `git: 19`, `github: 13`,
-`codeindex: 10`, `none: 10`, `web: 5`, `cron: 5`, `spec: 5`, `agent: 5`,
+`codeindex: 10`, `none: 10`, `web: 5`, `scheduled: 5`, `spec: 5`, `agent: 5`,
 `task: 4`, `bash: 3`, `system: 3`, `plan: 2`, and one each for `model`,
 `network`, `shell`, `skill`, `storage`, `ask_user`, `trigger`). `team_task_cancel` is
 what moved `team` 19 -> 20; the `agent` family reads 5 because `team_wait` is

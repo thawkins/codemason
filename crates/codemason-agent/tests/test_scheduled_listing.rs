@@ -846,8 +846,8 @@ async fn a_run_by_name_can_be_waited_for() {
     process.engine.register(Arc::new(Instant));
 
     for (name, reply) in [
-        ("tides", Some("automation done")),
-        ("hook", Some("automation done")),
+        ("tides", Some("scheduled work done")),
+        ("hook", Some("scheduled work done")),
         ("moon", None),
     ] {
         let waited = process.engine.run_by_name_to_end(name, world.b.path());

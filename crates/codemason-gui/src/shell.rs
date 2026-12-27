@@ -901,7 +901,7 @@ impl Shell {
     }
 
     /// Answer every file dialog with `answer_with` instead of a native
-    /// dialog (tests and automation); `None` shows native dialogs again.
+    /// dialog (for tests and scripted runs); `None` shows native dialogs again.
     ///
     /// # Arguments
     ///

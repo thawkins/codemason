@@ -322,14 +322,14 @@ fn help_names_every_sub_command() {
 fn the_old_command_and_flag_are_unknown() {
     let profile = Profile::new("ollama/none", json!([]));
 
-    let out = profile.cdmn(&["automation", "list"]);
+    let out = profile.cdmn(&["automation", "list"]); // old-name-ok: proves that the command is gone
     assert_eq!(out.status.code(), Some(2));
     let told = stderr(&out);
     assert!(told.contains("unrecognized subcommand"), "{told}");
     assert!(!told.contains("scheduled"), "{told}");
 
     let export = ["session", "export-archive", "nosuch"];
-    let old = profile.cdmn(&[&export[..], &["--no-cron"]].concat());
+    let old = profile.cdmn(&[&export[..], &["--no-cron"]].concat()); // old-name-ok: proves that the flag is gone
     assert_eq!(old.status.code(), Some(2));
     assert!(stderr(&old).contains("unexpected argument"));
     // The new flag is read: only the session is missing.

@@ -41,13 +41,13 @@ work) or dismissed (dropped without action). `clear` empties the inbox.
 From: /inbox list
 # | ID | Source | Status | Content (60-char preview)
 Empty inbox prints:
-Inbox is empty. Findings are added by stateful cron jobs that use the
+Inbox is empty. Findings are added by stateful scheduled jobs that use the
 `<inbox>` tag protocol.
 ```
 
 ```
 From: /inbox list
-| 1 | a1b2c3d4 | cron/nightly | pending | Flaky test test_render_cost_scaling failed 3x...
+| 1 | a1b2c3d4 | nightly | pending | Flaky test test_render_cost_scaling failed 3x...
 1 finding(s) in inbox.
 ```
 
@@ -81,5 +81,5 @@ Statuses land in the status bar (`inbox: list`, `inbox: claimed`, and so on).
 
 ## Related
 
-- `/cron`  -  the scheduled jobs
+- `/scheduled`  -  the scheduled jobs
 - `/task`  -  move a claimed finding into the session task list

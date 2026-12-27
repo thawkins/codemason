@@ -504,7 +504,7 @@ fn test_parsed_schedule_fields_consistent() {
 }
 
 #[test]
-fn test_all_three_forms_produce_correct_cron_form() {
+fn test_all_three_forms_produce_correct_schedule_form() {
     let now = Utc::now();
 
     let one_shot = parse_schedule("at 2025-01-15T09:00:00Z", now).unwrap();

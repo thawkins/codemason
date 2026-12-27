@@ -13,14 +13,13 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/bench` | [bench](bench.md) | Benchmark runner: /bench list\|init <suite-or-all-or-full>\|show\|run <target>\|status\|open last\|cancel |
 | `/backend` | [backend](backend.md) | Execution backend: /backend [<kind>] - open the switcher, or switch to a kind |
 | `/sandboxes` | [sandbox-backends, 6.6](../sandbox-backends.md#66-the-sandboxes-command) | Sandboxes on Kubernetes clusters: /sandboxes \| list \| stop <session> \| delete <session> [--yes] \| cleanup [--yes] \| help |
-| `/automation` | [automation](automation.md) | Automation service: /automation [list] - runs <id>, run <id>, help |
+| `/scheduled` | [scheduled](scheduled.md) | Jobs that run an agent on a schedule: /scheduled [list] \| add <name> <agent> <schedule> "<prompt>" \| remove\|enable\|disable\|detail\|run <id> \| log [id] \| help |
 | `/workflow` | [SPEC 19H](../../../SPEC.md#19h-workflows-codemason-workflow-codemason-agentsrcworkflow) | Saved workflows: /workflow [list] \| show\|validate\|run <name> \| runs \| status\|approve\|reject\|cancel\|resume <run> \| help |
 | `/clear` | [clear](clear.md) | Clear message history for the current session |
 | `/clip` | [clip](clip.md) | Copy the rendered message-window contents to the system clipboard |
 | `/cancel` | [cancel](cancel.md) | Cancel a background task (/cancel <task_id_prefix> \| /cancel help) |
 | `/config` | [config](config.md) | Configuration: /config show\|save\|list\|help |
 | `/context` | [context](context.md) | Manage context cache: /context refresh \| /context help |
-| `/cron` | [cron](cron.md) | Schedule agent runs: /cron add <cronname> <agent> <schedule> "<prompt>"\|remove\|enable\|disable\|list\|log\|help |
 | `/compact` | [compact](compact.md) | Summarise and compact the conversation history; `prune [--all] [--dry-run]` deletes superseded summaries |
 | `/inbox` | [inbox](inbox.md) | Triage inbox: /inbox list\|claim <id>\|dismiss <id>\|clear\|help |
 | `/cost` | [cost](cost.md) | Show session token usage and estimated cost |

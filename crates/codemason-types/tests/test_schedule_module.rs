@@ -1,4 +1,4 @@
-//! Cron unit tests relocated out of the inline `#[cfg(test)]` block in
+//! Schedule unit tests relocated out of the inline `#[cfg(test)]` block in
 //! `src/schedule.rs` (ANTIPAT M2.5/F1). All tested items are public API -
 //! the inline block is deleted from library source.
 
@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use codemason_types::schedule::*;
 
 #[test]
-fn test_cron_form_serde_roundtrip() {
+fn test_schedule_form_serde_roundtrip() {
     for form in [
         ScheduleForm::OneShot,
         ScheduleForm::RepeatFrom,
@@ -20,7 +20,7 @@ fn test_cron_form_serde_roundtrip() {
 }
 
 #[test]
-fn test_cron_form_serde_snake_case() {
+fn test_schedule_form_serde_snake_case() {
     assert_eq!(
         serde_json::to_string(&ScheduleForm::OneShot).unwrap(),
         "\"one_shot\""
@@ -36,7 +36,7 @@ fn test_cron_form_serde_snake_case() {
 }
 
 #[test]
-fn test_cron_schedule_one_shot() {
+fn test_schedule_one_shot() {
     let ts = Utc::now();
     let s = Schedule::one_shot(ts);
     assert_eq!(s.form, ScheduleForm::OneShot);
@@ -47,7 +47,7 @@ fn test_cron_schedule_one_shot() {
 }
 
 #[test]
-fn test_cron_schedule_repeat_from() {
+fn test_schedule_repeat_from() {
     let ts = Utc::now();
     let s = Schedule::repeat_from(ts, 1800);
     assert_eq!(s.form, ScheduleForm::RepeatFrom);
@@ -58,7 +58,7 @@ fn test_cron_schedule_repeat_from() {
 }
 
 #[test]
-fn test_cron_schedule_repeat_now() {
+fn test_schedule_repeat_now() {
     let s = Schedule::repeat_now(3600);
     assert_eq!(s.form, ScheduleForm::RepeatNow);
     assert_eq!(s.start_at, None);
@@ -68,7 +68,7 @@ fn test_cron_schedule_repeat_now() {
 }
 
 #[test]
-fn test_cron_schedule_serde_roundtrip() {
+fn test_schedule_serde_roundtrip() {
     let ts = Utc::now();
     for s in [
         Schedule::one_shot(ts),

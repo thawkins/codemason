@@ -157,7 +157,7 @@ async fn a_successful_run_is_recorded_with_its_output() {
     assert!(output.ends_with(Path::new("log/scheduled").join(format!("{}.md", run.id))));
     assert_eq!(
         std::fs::read_to_string(output).expect("read output"),
-        "automation done"
+        "scheduled work done"
     );
     let stored = f.engine.get_run(&run.id).await.expect("get").expect("run");
     assert_eq!(stored.outcome, Some(RunOutcome::Success));
@@ -178,7 +178,7 @@ async fn a_foreground_run_returns_its_reply() {
         .await
         .expect("run");
 
-    assert_eq!(finished.reply.as_deref(), Some("automation done"));
+    assert_eq!(finished.reply.as_deref(), Some("scheduled work done"));
     assert_eq!(finished.run.outcome, Some(RunOutcome::Success));
     assert_eq!(f.run(&finished.run.id).outcome, Some(RunOutcome::Success));
     assert!(f.manager.tasks_now().is_empty(), "the task is taken away");

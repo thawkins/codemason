@@ -145,7 +145,7 @@ below documents the current state of all subsystems.
 - [14. Teams](#14-teams)
 - [15. Swarm Mode](#15-swarm-mode)
 - [16. Autopilot Mode](#16-autopilot-mode)
-- [16A. Cron Scheduling](#16a-cron-scheduling)
+- [16A. Scheduled](#16a-scheduled)
 - [17. Orchestrator & Multi-Agent Coordination](#17-orchestrator--multi-agent-coordination)
 
 ### Part VI: External Integrations
@@ -1487,7 +1487,7 @@ delay**, and **origin-scoped credential attachment**.
 | `MAX_CANDIDATES_PER_REF` / `MAX_EDGES_PER_PASS` | `codemason-codeindex::graph::edges` | edge derivation carries a per-reference fan-out cap and a global edge budget |
 | `MAX_GAP_EXPANSION` / `MAX_CONTRADICTION_REQUIREMENTS` | `codemason-specs::validate` | numbering-gap expansion and contradiction detection are bounded |
 | `MAX_MESSAGE_BYTES` / `validate_hook_command` / `HOOK_TIMEOUT` | `codemason-agent::team` | mailbox messages are size-capped, team hook commands are validated, hooks time out at 30 s with a process-group kill, and feedback is capped |
-| `positive_duration_secs` / checked arithmetic | `codemason-types::cron` | `CronSchedule` returns `None` instead of panicking on an invariant violation and uses `checked_mul` / `saturating_mul` |
+| `positive_duration_secs` / checked arithmetic | `codemason-types::schedule` | `Schedule` returns `None` instead of panicking on an invariant violation and uses `checked_mul` / `saturating_mul` |
 | `split_bash_command` substitution depth | `codemason-agent::session::permissions` | a `;`/`&&` inside `$( ... )` does not split the command into a separately-judged sub-command |
 | `same_origin` / `same_origin_as` | `codemason-tools-vcs::http_client`, `::github`, `::gitlab` | the Bearer token and the GitLab `PRIVATE-TOKEN` are attached only when the resolved URL matches the configured origin (`GitHubClient::get`, `GitLabClient::get_paged`), and the shared client follows a redirect only when it stays on the origin the chain started from (at most five hops), so a custom credential header cannot be replayed cross-host. A log download the API answers with a 302 to a signed object-storage URL is the one documented exception: `GitHubClient::download` walks the hops on `manual_redirect_client` (no redirects of its own, `redirect_target` refuses a non-HTTP target, `MAX_DOWNLOAD_REDIRECTS` hops) and attaches the token only while the hop stays on the configured instance |
 
@@ -1679,7 +1679,7 @@ to `codemason.json`.
 
 An **unattended sub-agent run** - any run with `agent.mode == Subagent`,
 whether spawned by `new_agent` (foreground, background or detached), `/spawn`,
-cron or the server - gets a YOLO-equivalent prompt scope **for its write-capable
+a scheduled job or the server - gets a YOLO-equivalent prompt scope **for its write-capable
 tools only**, regardless of the global `/yolo` flag. A sub-agent has no attached
 user, so an interactive prompt is not a safeguard but a stall: the call would
 wait out the watchdog and the run would be lost.
@@ -1705,7 +1705,7 @@ inspection sub-agent is handed the YOLO write scope instead of the ordinary
 prompt policy. The list therefore names every read category the registry actually
 declares - `file:read`, `codeindex`, `web`, `web:read`, `network`, `model`,
 `model:read`, `shell:open`, `memory:read`, `spec:read`, `skill:read`,
-`git:read`, `github:read`, `gitlab:read`, `cron:read`, `agent:read`, `team:read`,
+`git:read`, `github:read`, `gitlab:read`, `scheduled:read`, `agent:read`, `team:read`,
 `task`, `system` - and deliberately excludes the mutating `team:tasks`, which
 `team_task_claim` and `team_task_complete` share with the read-only
 `team_task_list`. `tests/test_read_only_permission_categories.rs` enforces three
@@ -3019,7 +3019,7 @@ the project's menu. Greyed items cannot run now and do nothing.
 | Select all | `S` | Selects every session listed under the heading |
 | Collapse all / Expand all | `C` / `E` | Collapses or expands every section |
 | Archive all (N) | `A` | Archives the N sessions listed under the heading (pinned and sectioned ones are not listed there); a running one is skipped and reported |
-| Delete project | `D` | Asks first (default Cancel). The dialog lists by name all that is deleted, in groups with their number: active sessions, archived sessions, sessions of config jobs, other sessions (a sub-agent session without its parent), and the project's scheduled runs (`/cron`), paused ones and research updates included; the sub-sessions of a session are given as a number, and a long list scrolls, also with `PageUp` / `PageDown`. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Both questions name the sessions and the scheduled runs. What is listed is what is deleted: something added while a question is open, or a scheduled run that was replaced, changed or resumed, brings the dialog up again with the new list. Then the scheduled runs are deleted in one transaction, every session of the project is deleted as `Delete` does, and the project leaves the list (`App::request_delete_project`, `Storage::delete_idle_app_jobs`, `ProjectManager::remove`). A scheduled run belongs to the project of its session, or without one to the project its folder is in (`Storage::list_app_jobs_of_project`). Its folder, its sessions' worktrees, the run history (in `/cron log`, for config jobs in `/automation runs`), its Docker and Podman volumes, the copies of its sessions on a remote server and its workflow sessions stay (a workflow session below another session goes with that one); the dialog names those that the project has. The workspace files of sessions on Kubernetes do not stay: the cleanup deletes them `keep_workspace_days` after their session (7 by default, 0 = at once), and the dialog says for how many sessions and when, by the backend each session has now. A session that was moved off Kubernetes (`/backend`) may have left a workspace there, which is deleted likewise: when a configured Kubernetes entry is not the backend of one of the sessions, one more line says that any files left there go too, and when. The cluster is not asked. While the config cannot be read the deletion is refused, because that cannot be told. The project is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions or scheduled runs, or a config job in one of its sessions, is running, the latter two also in another process, and for the only project |
+| Delete project | `D` | Asks first (default Cancel). The dialog lists by name all that is deleted, in groups with their number: active sessions, archived sessions, sessions of config jobs, other sessions (a sub-agent session without its parent), and the project's scheduled jobs (`/scheduled`), paused ones and research updates included; the sub-sessions of a session are given as a number, and a long list scrolls, also with `PageUp` / `PageDown`. When the project has active sessions - every one the sidebar lists for it, pinned, sectioned and filtered-out ones included - a second question (default Cancel) says how many; declining either keeps everything. Both questions name the sessions and the scheduled jobs. What is listed is what is deleted: something added while a question is open, or a scheduled job that was replaced, changed or resumed, brings the dialog up again with the new list. Then the scheduled jobs are deleted in one transaction, every session of the project is deleted as `Delete` does, and the project leaves the list (`App::request_delete_project`, `Storage::delete_idle_app_jobs`, `ProjectManager::remove`). A scheduled job belongs to the project of its session, or without one to the project its folder is in (`Storage::list_app_jobs_of_project`). Its folder, its sessions' worktrees, the run history (in `/scheduled log`), its Docker and Podman volumes, the copies of its sessions on a remote server and its workflow sessions stay (a workflow session below another session goes with that one); the dialog names those that the project has. The workspace files of sessions on Kubernetes do not stay: the cleanup deletes them `keep_workspace_days` after their session (7 by default, 0 = at once), and the dialog says for how many sessions and when, by the backend each session has now. A session that was moved off Kubernetes (`/backend`) may have left a workspace there, which is deleted likewise: when a configured Kubernetes entry is not the backend of one of the sessions, one more line says that any files left there go too, and when. The cluster is not asked. While the config cannot be read the deletion is refused, because that cannot be told. The project is listed again, with its settings and memories, when a session is next created in the folder. If the focused session is in the project, the focus first moves to another project. Refused while one of its sessions or scheduled jobs, or a config job in one of its sessions, is running, the latter two also in another process, and for the only project |
 
 **Project Properties.** A modal dialog (`crates/codemason-app-core/src/project_properties.rs`)
 with three settings; a setting left unset follows the global configuration.
@@ -3076,7 +3076,7 @@ A session copies its project's backend into `sessions.execution_backend`
 when it is created (a sub-agent session copies its parent's, a fork its
 source's), so changing the project's backend affects new sessions only.
 Each turn resolves the session's backend once
-(`SessionProcessor::session_config_for`): an automation's override
+(`SessionProcessor::session_config_for`): a scheduled job's override
 (FR-033) wins, then the stored kind or `backends` entry
 (`Config::with_backend`) or the stored backend of a job (19F.3), then the
 global one. If the stored value cannot be read, or its entry is not in
@@ -3694,7 +3694,7 @@ files for its session.
 | `/sandboxes [list\|stop <session>\|delete <session> [--yes]\|cleanup [--yes]\|help]` | Sandboxes on Kubernetes clusters: with no argument opens the dialog that lists, stops and deletes them. `cleanup` covers archived and deleted sessions, files included. `delete` and `cleanup` only say what they would delete without `--yes`. See section 19D.3a |
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
-| `/automation [list]\|runs <id>\|run <id>\|help` | List and run the scheduled jobs of the user config (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
+| `/scheduled [list]\|add\|remove\|enable\|disable\|detail\|run\|log\|help` | Manage the scheduled jobs of the app and run those of the user config (spec `openhands` FR-013, FR-014, FR-018). CLI parity via `cdmn scheduled` for `list`, `run` and `log`. See sections 16A and 19F |
 | `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|view [run]\|edit [name]\|new <name>\|help` | Saved multi-agent workflows: write, start, watch, approve, cancel and resume them. `/workflow cancel`, `view`, `edit` and `new` also run while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`, except `view`, `edit` and `new`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
@@ -3884,10 +3884,10 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/providers` | List providers |
 | GET | `/v1/models` | OpenAI-compatible model list (spec `openhands` FR-003) |
 | POST | `/v1/chat/completions` | OpenAI-compatible chat completion; `stream:false` returns JSON, `stream:true` returns `chat.completion.chunk` SSE (spec `openhands` FR-003, FR-011, FR-012) |
-| POST | `/auto/{id}` | Public automation webhook ingress: start a run with the request body as context (spec `openhands` FR-013) |
-| GET | `/automation` | List configured automations (bearer) |
-| GET | `/automation/runs/{id}` | List an automation's run history (bearer) |
-| POST | `/automation/{id}/run` | Start a manual run now; `409` while one is live in the same folder (bearer) |
+| POST | `/scheduled/{id}/webhook` | Public webhook of a scheduled job: start a run with the request body as context (spec `openhands` FR-013) |
+| GET | `/scheduled` | List the scheduled jobs of the config (bearer) |
+| GET | `/scheduled/runs/{id}` | List the newest runs of a config job (bearer) |
+| POST | `/scheduled/{id}/run` | Start a manual run now; `409` while one is live in the same folder (bearer) |
 | GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research session of `type` `report` (default), `compare` or `track` (returns `202 Accepted` with `Location` header; `503` when a comparison or tracker has no model) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
@@ -3960,9 +3960,9 @@ curl -H "Authorization: Bearer $CODEMASON_TOKEN" ...
 
 The token is `openai.token`, else `CODEMASON_TOKEN` from the environment. If
 neither is set, `cdmn serve` generates a token for that run and prints it to
-stderr; every protected route requires it. The webhook ingress `POST /auto/<id>`
-is the only unauthenticated action route, and it requires the automation's own
-secret (`webhook_secret_env`; `Authorization: Bearer <secret>` or
+stderr; every protected route requires it. The webhook
+`POST /scheduled/<id>/webhook` is the only unauthenticated action route, and it
+requires the job's own secret (`webhook_secret_env`; `Authorization: Bearer <secret>` or
 `X-Hub-Signature-256`).
 
 The OpenAI-compatible surface (`/v1/models`, `/v1/chat/completions`) uses the
@@ -5087,7 +5087,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research unarchive <name>` | Return an archived item to the list |
 | `/research config` | Print the effective `research` settings as JSON: `codemason.json` with each unset knob and `clarify` filled in from the built-in defaults (a knob with no built-in value, such as `max_search_calls`, stays out) |
 | `/research export <name> [--format pdf\|docx\|html\|bib\|ris] [--update]` | Export the newest report (`export.rs`) to `research/<name>/export/RESEARCH-<date>.<ext>`; `pdf` is the default. `--update` exports the newest newsletter of a tracker to `export/UPDATE-<edition>.<ext>`. HTML is one self-contained page rendered by `pulldown-cmark` with raw HTML escaped, never passed through; only `http`, `https` and `mailto` links and those to a file beside it are links, and of others the words stay. PDF (`codemason_tools_extended::pdf_write::write_pdf_file`) and DOCX (a minimal WordprocessingML package written with `zip`) share a block model of headings, paragraphs, list items, code and tables; a link keeps its URL in parentheses. BibTeX (`@online`/`@misc`) and RIS (`ELEC`/`GEN`) read the numbered source table (`References Index`, or the `CORPA` companion's `Sources Reference`) and list only the sources the report cites as `[#N]`, or all when it cites none; a document without such a table is an error, and no file is written. CLI `cdmn research export <name> --format <fmt>`; HTTP `GET /research/{name}/export?format=&update=` returns the file as an attachment (`400` unknown format, `404` unknown item, no newsletter or no list of sources). GUI: the viewer's **Export** menu, which writes the document that is open, and the List row menu's **Export as ...** entries. |
-| `/research schedule <name> <daily\|weekly\|monthly\|every <dur>> [--notify-always]`, `/research unschedule <name>` | Re-run an item on the job engine (`research_schedule.rs`). The schedule is the app job `research-<name>` (19F.6) with the reserved agent `research` and the prompt `/research update <name> [--notify-always]`; the engine runs that update through the `ResearchUpdates` handler instead of starting an agent. Job ids are unique over all projects, so a second project cannot schedule an item of the same name. What counts as a change depends on the type. For a report, the report before and after the run is diffed with `parse_report`/`diff_reports`. For a comparison, `comparison_changes` compares the saved comparisons: changed values, alternatives added or removed, and a changed ranking; a last comparison that cannot be read always alerts. For both, when something changed (or with `--notify-always`) the summary is written to `research/<name>/CHANGES-<date>.md`. For a tracker, the alert has the counts of the run's own newsletter and opens `UPDATE-<edition>.md`; no `CHANGES` file is written, and its first run alerts only with `--notify-always`. The person is warned when a tracker's `--age` is shorter than the time between runs. A `ResearchAlert` is published as a sentinel-prefixed `AgentNotice`, which sets `App::research_alert` whatever session is focused. Rescheduling replaces the job. GUI: List row menu **Schedule updates...** (Daily/Weekly/Monthly/Custom segmented buttons - Custom takes a schedule expression with a live **Next run** preview from `research_schedule::schedule_preview`, the parser `cron_add` uses, and cannot be confirmed while it does not parse - and an "Only notify when something changes" checkbox) and **Remove schedule**, next run under the row's status badge, Cron dialog cards with a **Research** badge, "Updates research/<name>" in place of the prompt and an **Open report** action (closes the dialog and opens the item), and a snackbar with **View changes**. The CLI refuses these verbs. Schedules run while the app or `cdmn serve` is open; under `cdmn serve` no alert is shown and the run history records it. |
+| `/research schedule <name> <daily\|weekly\|monthly\|every <dur>> [--notify-always]`, `/research unschedule <name>` | Re-run an item on the job engine (`research_schedule.rs`). The schedule is the app job `research-<name>` (19F.6) with the reserved agent `research` and the prompt `/research update <name> [--notify-always]`; the engine runs that update through the `ResearchUpdates` handler instead of starting an agent. Job ids are unique over all projects, so a second project cannot schedule an item of the same name. What counts as a change depends on the type. For a report, the report before and after the run is diffed with `parse_report`/`diff_reports`. For a comparison, `comparison_changes` compares the saved comparisons: changed values, alternatives added or removed, and a changed ranking; a last comparison that cannot be read always alerts. For both, when something changed (or with `--notify-always`) the summary is written to `research/<name>/CHANGES-<date>.md`. For a tracker, the alert has the counts of the run's own newsletter and opens `UPDATE-<edition>.md`; no `CHANGES` file is written, and its first run alerts only with `--notify-always`. The person is warned when a tracker's `--age` is shorter than the time between runs. A `ResearchAlert` is published as a sentinel-prefixed `AgentNotice`, which sets `App::research_alert` whatever session is focused. Rescheduling replaces the job. GUI: List row menu **Schedule updates...** (Daily/Weekly/Monthly/Custom segmented buttons - Custom takes a schedule expression with a live **Next run** preview from `research_schedule::schedule_preview`, the parser `scheduled_add` uses, and cannot be confirmed while it does not parse - and an "Only notify when something changes" checkbox) and **Remove schedule**, next run under the row's status badge, Scheduled dialog cards with a **Research** badge, "Updates research/<name>" in place of the prompt and an **Open report** action (closes the dialog and opens the item), and a snackbar with **View changes**. The CLI refuses these verbs. Schedules run while the app or `cdmn serve` is open; under `cdmn serve` no alert is shown and the run history records it. |
 | `/research ask <name> <question>` | Answer a question from the item's own sources (`ask.rs`). The `sources/web-NN.md` bodies (NN is the report's `[#N]`) are split into ~3,200-character passages and ranked against the question plus the last two questions by term overlap weighted by rarity (no embeddings); the top 12 go to the model with a system prompt to answer only from them, cite `[#N]`, and begin with `NOT COVERED:` when they do not cover the question. Cited sources not among the passages are recorded in `unknown_citations`. Each `AskTurn` (question, answer, cited, unknown_citations, covered, asked_at) is appended to `research/<name>/ASK.jsonl`. The app uses the session's selected model (`OneShotAskModel` over `send_one_shot`) and publishes the result as a sentinel-prefixed `AgentNotice` that updates `App::research_ask`; a typed command also reports it in the transcript. HTTP `POST /research/{name}/ask` `{question}` returns the turn (`400` empty question or no sources, `404` unknown item, `503` no model, `502` model failure). The CLI refuses the verb. GUI: research viewer tabs **Report / Sources / Ask** (`research_view_tabs.rs`): a source list with the selected source's text; a chat thread (`material::card::chat_bubble`) with citation chips that open the source, a caution chip for an unknown citation, an error banner for a not-covered answer, **Research this further** (continue with the question), and a composer with **Send question**. |
 | `--review-plan` / `/research plan approve\|cancel <name>` | Plan review before searching (`plan_review.rs`). A single-pass run whose `SessionConfig::review_plan` is set and whose session has a `PlanGate` (`with_plan_gate`) decomposes the topic with the web gatherer's decomposer and calls `PlanGate::review(PlanProposal{name, topic, queries})` before any search; `PlanDecision::Approve(queries)` (trimmed, deduplicated; empty = as proposed) is searched through `FixedQueries` with no second decomposition, `Cancel` ends the run as `ResearchError::Cancelled`, and no answer within `review_plan_timeout_secs` (0 = 300) approves the proposal. Iterative and supervisor runs skip review. The app attaches `AppPlanGate`, which keeps the run's oneshot in `App::research_plan_gates` and publishes a sentinel `AgentNotice`; the App shows `App::research_plan` and `research_plan_decide` sends the answer. Further plans wait behind the one on screen, oldest first, and the next is shown when it is decided or its run stops waiting; a plan belongs to its project folder and item name (`PlanKey`), and the command answers the run of the current session's project, so the status line offers it only for those and names the project of another. The timeout also runs while a plan waits behind another one, which is then searched as proposed. For half a second after a plan appears the dialog takes no answer. GUI: modal **Review the research plan** (the queries as a `material::editable` list - one field per query with a remove button, and an add field - **Start research**, **Cancel run**). The CLI, HTTP runs and scheduled updates attach no gate and never pause. |
 | `--no-review` | The check of a comparison's or tracker's list before its research (`research_review.rs`). Interactive create, update and continue runs attach `AppRecipeGate` (`ResearchSession::with_recipe_gate`), which leaves the `RecipePlan` on the App's `ReviewDesk`, wakes the App with a sentinel `AgentNotice` and waits; the App lists it in `App::research_reviews` (`PendingReview{name, topic, plan, deadline, session_id}`), one per waiting run and tagged with the session that started it. The gate owns the clock: with no answer in 5 minutes (`REVIEW_TIME`) it approves the plan unchanged, and `research_review_edited` stops the clock for good. `research_review_decide` refuses a list the run could not work from (`recipe::plan_problem`) and keeps the review open; `Cancel` stops the run as the card's Stop does. Any end of the run closes its review. When the owning session is closed the run goes on with the list as it stands, and closing the app stops the run. GUI: the screen **Check the comparison** / **Check what to track** (`dialogs::research_review`; changes to the list in `research_review_edit.rs`, which uses the run's own name rules and limits). It opens by itself for the oldest review of the session in front once the prompt is empty, no other dialog is open and nothing was pressed for 2 seconds; one review after the other. Any change of the list, a character in an add field, an opened **Better is** menu or a refused addition counts as an edit; looking and focusing do not. A removed alternative that a site named goes to **Also seen**, a typed one is dropped; a removed property or detail is offered under **Removed** and comes back with its direction, weight and what it looks for. An add field takes one name per Enter, commas included. Names typed and not added count when **Continue** is pressed, which is disabled with the reason beside it while the list cannot be used. Esc, the close button or a click outside hide the screen; the card's **Review list** opens it again. For half a second after the screen opens the pointer does nothing on it, hiding included, and as long where a row or chip was just taken away. When the time runs out the screen stays inert for 3 seconds, says so and closes; Esc or the close button take it away at once. `--no-review`, the CLI, HTTP runs and scheduled updates never pause. |
@@ -6580,12 +6580,12 @@ token counters.
 
 ---
 
-## 16A. Cron Scheduling
+## 16A. Scheduled
 
-Codemason supports scheduling agent runs with a cron-like system. Users can
-schedule one-shot or repeating events, each with a designated agent type and an
-initial prompt. These are the jobs created in the app: the job engine (19F) stores
-and runs them. This section holds their schedule grammar, commands and dialog.
+A scheduled job runs an agent at a time, again and again, or for a webhook; each time
+it runs is a run. Jobs are created in the app or declared in the user config. The job
+engine (19F) stores and runs both. This section holds the schedule grammar, the
+commands and the dialog, which show the jobs of both sources.
 
 ### 16A.1 Schedule Grammar
 
@@ -6593,9 +6593,9 @@ Three schedule forms are supported:
 
 | Form | Behaviour | Example |
 |------|-----------|---------|
-| `at <timestamp>` | One-shot. Fires once at the specified time. | `/cron add nightly general at 2025-01-15T09:00 "Run tests"` |
-| `from <timestamp> every <duration>` | Repeating. First fire at the timestamp, then every duration. | `/cron add nightly general from 2025-01-15T09:00 every 30m "Run tests"` |
-| `every <duration>` | Repeating, no explicit start. First fire is duration from now. | `/cron add nightly general every 2h "Run tests"` |
+| `at <timestamp>` | One-shot. Fires once at the specified time. | `/scheduled add nightly general at 2025-01-15T09:00:00Z "Run tests"` |
+| `from <timestamp> every <duration>` | Repeating. First fire at the timestamp, then every duration. | `/scheduled add nightly general from 2025-01-15T09:00:00Z every 30m "Run tests"` |
+| `every <duration>` | Repeating, no explicit start. First fire is duration from now. | `/scheduled add nightly general every 2h "Run tests"` |
 
 Durations are a positive integer + unit:
 
@@ -6620,63 +6620,94 @@ the user's local timezone:
 | `12pm` | Noon |
 | `12am` | Midnight |
 
-### 16A.2 Slash Commands
+### 16A.2 Commands
 
 | Command | Description |
 |---------|-------------|
-| `/cron add <cronname> <agent> <schedule> "<prompt>"` | Schedule a new event (`cronname` becomes the event ID) |
-| `/cron add --keep-session <cronname> <agent> <schedule> "<prompt>"` | The same, but each run continues the session its last run left instead of restarting it |
-| `/cron remove <event_id>` | Remove a scheduled event |
-| `/cron enable <event_id>` | Enable a previously disabled event |
-| `/cron disable <event_id>` | Disable an event (skipped by the scheduler) |
-| `/cron list` | List all events with human-readable schedule descriptions |
-| `/cron detail <event_id>` | Show full details of a single event (untruncated prompt) |
-| `/cron log [event_id]` | Show execution log (optionally filtered by event id) |
-| `/cron help` | Show usage |
+| `/scheduled` or `/scheduled list` | List the jobs of both sources and of all projects |
+| `/scheduled add [--keep-session] <name> <agent> <schedule> "<prompt>"` | Create a job in the open project; `name` becomes its id. With `--keep-session` each run continues the session its last run left instead of restarting it |
+| `/scheduled remove <id>` | Delete a job of the app |
+| `/scheduled enable <id>` / `disable <id>` | Resume or pause a job of the app |
+| `/scheduled detail <id>` | Show everything about a job (untruncated prompt) |
+| `/scheduled run <id>` | Start a job now, without moving its schedule |
+| `/scheduled log [id]` | Show the 100 newest runs of all jobs, or of one, also of a deleted one |
+| `/scheduled help` | Show usage |
 
-The model can also manage cron events directly via the LLM-callable tools
-`cron_add`, `cron_remove`, `cron_list`, `cron_enable`, and `cron_disable`.
+`cdmn scheduled` has `list` (also without a sub-command), `run`, `log` and `help`
+(`src/scheduled_cli.rs`). Both take their columns from
+`codemason_app_core::scheduled_tables`, and both show times on the reader's own clock.
 
-### 16A.2a Cron Dialog
+**Listing and finding** are in `codemason-agent/src/scheduled/listing.rs`. A
+`ListedJob` is a job of either source with its folder, next time, last run, state,
+backend and warnings. `find_job` finds one by its id, or by `app:<id>` or
+`config:<id>`; an id that both sources have is refused without the prefix. Config ids
+ignore ASCII case, app ids do not. `log` for a name no job has shows the runs stored
+under it.
 
-The ribbon's **Agent** tab ends with a **Schedule** group carrying **Cron**,
-which opens a Material modal (`codemason_gui::dialogs::cron`) over the same
-`scheduled_jobs` rows `/cron list` reports (the jobs of all projects), read through
-`App::cron_events`:
+| Shown for a job | How |
+|-----------------|-----|
+| Source and state | `app` or `config`; `on`, `paused` (app) or `Off in config` (config) |
+| Webhook | `Runs on webhook /scheduled/<id>/webhook` in place of a schedule |
+| Notes | A backend other than `local`, the kinds of the notifications, `running` |
+| Warnings | No webhook secret named, or its variable not set; an id that an earlier config job has; the id `runs`, which cannot be reached over HTTP |
 
-- one card per event, naming its state as a badge (`Live` or `Paused`), its
-  schedule and agent, when it next runs (or, for a paused event, when it
-  *would* run), when it last ran, and its prompt as a one-line preview;
-- **Pause** / **Resume** writes the enabled flag immediately through
-  `App::cron_set_enabled`, the same backend `/cron disable` and `/cron enable`
-  reach - it is reversible, so it does not ask;
+Only the name of a secret's variable and whether it is set are shown, never the value.
+`remove`, `enable` and `disable` refuse a config job and name the file to change it in
+(`ScheduledConfig::file`).
+
+The model manages the jobs of the app with the tools `scheduled_add`,
+`scheduled_remove`, `scheduled_list`, `scheduled_enable` and `scheduled_disable`
+(permissions `scheduled:read` and `scheduled:write`). They neither list nor change
+config jobs, and show times in UTC.
+
+### 16A.2a Scheduled Dialog
+
+The ribbon's **Agent** tab ends with a **Schedule** group carrying **Scheduled**,
+which opens a Material modal (`codemason_gui::dialogs::scheduled`) over the jobs that
+`/scheduled list` reports, read through `App::scheduled_jobs`:
+
+- one card per job, with badges for its source and state (and `running` or
+  `Research`), a labelled line **Schedule:** in full words (`every 2 weeks`), its
+  agent, next and last run, folder, a backend other than `local`, its notifications, its
+  prompt as a one-line preview, and its warnings. A config job that starts at a clock
+  time shows its schedule as it was typed, because its stored time is that of the next
+  run;
+- **Run now** asks first, then starts one run through `App::scheduled_run_now`. A
+  manual run does not move the schedule: `next_due` is unchanged and a one-shot is not
+  disabled. A stateful job carries its cross-run loop state, as a scheduled run does;
+- **History** shows the 50 newest runs of the job (`App::scheduled_runs`).
+
+The card of a config job names the file to edit. That of an app job also has:
+
+- **Pause** / **Resume**, which writes the enabled flag immediately through
+  `App::scheduled_set_enabled`, the same backend `/scheduled disable` and
+  `/scheduled enable` reach - it is reversible, so it does not ask;
 - **Restart the session before each run** (`material::checkbox`'s two-line
-  row) is the event's stored session option, and acts at once like Pause
-  (`App::cron_set_reset_session`): ticked, each run of the event starts from an
+  row), the job's stored session option, which acts at once like Pause
+  (`App::scheduled_set_reset_session`): ticked, each run of the job starts from an
   empty transcript; clear, each run continues the history its last run left.
   The change takes effect at the next run, so ticking it never deletes a
   transcript that is being read;
-- **Run now** asks first, then starts one background agent run through
-  `App::cron_run_now`. A manual run does not move the schedule: `next_due` is
-  unchanged and a one-shot is not disabled. A stateful job carries its cross-run
-  loop state, as a scheduled run does;
-- **Delete** asks first (Enter confirms, Esc returns), then removes the row
-  through `App::cron_delete`, the backend `/cron remove` reaches;
-- **New run** opens the same modal on a form of the four `/cron add` options,
-  built from Material controls rather than typed command text: the name, the
-  agent as an exposed dropdown over the session's agent roster
-  (`material::select`), the schedule as a radio group over the grammar's three
-  forms (`material::radio`) showing only the parts the chosen form needs - an
-  interval field beside a select over the grammar's units, or a start time, or
-  both - the prompt, and the same session option as a tick box (on by default),
-  with a supporting line naming what the run will be handed. The parts are
-  composed into the exact expression
-  `/cron add` takes and read back under the controls (`Schedule: from ...
-  every 2h`), so a schedule cannot be spelled in a way the grammar refuses.
-  Create stays disabled until the name passes the name rule and is not taken,
-  the schedule has every part its form needs and parses, and the agent and
-  prompt are filled; `App::cron_add` applies the same rules again, so the
-  dialog and the command refuse the same invocations.
+- **Delete**, which asks first (Enter confirms, Esc returns), then removes the job
+  through `App::scheduled_delete`, the backend `/scheduled remove` reaches.
+
+**New job** opens the same modal on a form of the `/scheduled add` options,
+built from Material controls rather than typed command text: the name, the
+agent as an exposed dropdown over the session's agent roster
+(`material::select`), the schedule as a radio group over the grammar's three
+forms (`material::radio`) showing only the parts the chosen form needs - an
+interval field beside a select over the grammar's units, or a start time, or
+both - the prompt, and the same session option as a tick box (on by default),
+with a supporting line naming what the run will be handed. The parts are
+composed into the exact expression `/scheduled add` takes and read back under the
+controls (`Schedule: from ... every 2h`), so a schedule cannot be spelled in a way
+the grammar refuses. **Create job** stays disabled until the name passes the name rule
+and is not taken, the schedule has every part its form needs and parses, and the agent
+and prompt are filled; `App::scheduled_add` applies the same rules again, so the
+dialog and the command refuse the same invocations.
+
+While the dialog is open it reads the jobs again once a second. When the job of an open
+confirmation or history is gone by then, it says so and returns to the cards.
 
 Every action writes the stored row, so the entries and their state (enabled,
 next due, last fired) are persistent with nothing extra to save: they are the
@@ -6687,7 +6718,7 @@ shows, the form, which view is up) is window state, and the dialog is part of
 **Times are local to read and write, UTC to store.** The stored columns
 (`start_at`, `next_due`, `last_fired`) are RFC 3339 instants at UTC and the
 job engine orders runs by them, but everything the dialog accepts and shows is
-the reader's own clock (`codemason_app_core::cron_panel`):
+the reader's own clock (`codemason_app_core::scheduled_panel`):
 
 - a start time that names no zone - `2026-01-02 09:00`, `2026-01-02T09:00:00` -
   is read as local time and written into the schedule with the local offset
@@ -6699,17 +6730,16 @@ the reader's own clock (`codemason_app_core::cron_panel`):
 - a card writes each instant at the local zone (`card_zone`), taken at the
   run's next due time so a run across a daylight-saving change reads at the wall
   clock it will actually fire at. The confirmation a create answers with
-  (`Scheduled run ... created; first due ...`) names the first run on that clock
+  (`Scheduled job ... created; first due ...`) names the first run on that clock
   too.
 
-`/cron add` itself is unchanged: a timestamp typed there with no zone is still
-UTC, as its grammar documents.
+In `/scheduled add` a full timestamp with no zone is read as UTC. The answers of
+`/scheduled` and `cdmn scheduled` show local time; HTTP and the tools show UTC.
 
 ### 16A.3 Running, logging and guards
 
 See 19F. It covers when a job runs, its folder and session, what holds a run back,
-pausing, the run history that `/cron log` shows, and `cdmn serve`. No
-`log/cron-*.jsonl` file is written.
+pausing, the run history that `/scheduled log` shows, and `cdmn serve`.
 
 ### 16A.4 Past-Start Advancement
 
@@ -7262,7 +7292,7 @@ reason as well.
 
 The loop registers the tools of each server as soon as it is connected
 (`SessionProcessor::connect_launch_mcp_servers`), so they are also offered where no
-GUI runs: `cdmn serve`, `cdmn automation run`, `cdmn run`. A turn fixes its tools when
+GUI runs: `cdmn serve`, `cdmn scheduled run`, `cdmn run`. A turn fixes its tools when
 it begins, and only a run of a scheduled job waits for the loop (19F.3), by
 `SessionProcessor::mcp_launch`, which is settled once every server is connected, has
 failed or is disabled.
@@ -7965,42 +7995,43 @@ cdmn acp-server
 
 The job engine runs two kinds of job. A job of the user config runs an agent on a
 schedule, for a webhook or by hand (spec `openhands` T-016; FR-013, FR-014, FR-018,
-FR-033). A job created in the app (`/cron`, the Cron dialog, the `cron_*` tools,
-`/research schedule`) runs on a schedule or by hand (19F.6). 19F.1 to 19F.5
+FR-033). A job created in the app (`/scheduled`, the Scheduled dialog, the
+`scheduled_*` tools, `/research schedule`) runs on a schedule or by hand (19F.6). 19F.1 to 19F.5
 describe config jobs unless they say otherwise. Design:
-`docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md`. The config block and
-the commands call a config job an automation. Both kinds use the schedule grammar of
-16A.1.
+`docs/superpowers/specs/2026-12-23-scheduled-jobs-design.md`. Both kinds use the
+schedule grammar of 16A.1.
 
 ### 19F.1 Definitions and triggers
 
-A job is declared under the `automation` block in the user-global `codemason.json`
-(`crates/codemason-config/src/automation.rs`, `AutomationConfig`); a project config
-may not set it. The service is off when the block is absent or sets
-`enabled: false`; a block that omits `enabled` is on (`Config::automation_enabled`).
-While it is off no job runs, a manual start is refused, a webhook is answered like an
-unknown id and the lists show no next time. Each `AutomationDefinition` carries an id, an agent, a prompt
+A job is declared under the `scheduled` block in the user-global `codemason.json`
+(`crates/codemason-config/src/scheduled.rs`, `ScheduledConfig`), in its `jobs` list; a
+project config may not set it. Config jobs are off when the block is absent or sets
+`enabled: false`; a block that omits `enabled` is on (`Config::scheduled_enabled`).
+While it is off no config job runs, a manual start is refused, a webhook is answered like an
+unknown id and the lists show no next time. Each `ConfigJob` carries an id, an agent, a prompt
 template (`{{payload}}` is the webhook body), a trigger, a backend, an optional
 `directory` and optional dispatch targets:
 
 | Trigger | Starts from |
 | ------- | ----------- |
-| `{ "kind": "webhook" }` | An inbound `POST /auto/<id>` (FR-013) |
+| `{ "kind": "webhook" }` | An inbound `POST /scheduled/<id>/webhook` (FR-013) |
 | `{ "kind": "schedule", "schedule": "every 2m" }` | The engine's tick, once the time has come (FR-014) |
 
 Of several jobs with one id, ignoring case, the first is used and the log says so
-once. A job with an invalid schedule never runs, which is also logged once.
+once. A job with an invalid schedule never runs, which is also logged once. A job with
+the id `runs` cannot be reached over HTTP, because `GET /scheduled/runs/{id}` takes that
+address.
 
-**Webhook ingress (FR-013).** `crates/codemason-server/src/routes/automation.rs`
-registers `POST /auto/{id}` as a **public** route (like `/health`), because an
+**Webhook (FR-013).** `crates/codemason-server/src/routes/scheduled.rs`
+registers `POST /scheduled/{id}/webhook` as a **public** route (like `/health`), because an
 external system such as a GitHub webhook has no bearer token. The request body
 is compacted to JSON and supplied to the run as prompt context.
 
 - **Credentials.** The request must carry the job's own secret (named by
   `webhook_secret_env`) as `Authorization: Bearer` or a GitHub
   `X-Hub-Signature-256`. A job with no secret configured answers `403`.
-- **Uniform refusal.** A missing or wrong credential, an unknown id and a disabled
-  service all answer the same `401`, so the public route cannot be used to
+- **Uniform refusal.** A missing or wrong credential, an unknown id and a job
+  that is off all answer the same `401`, so the public route cannot be used to
   enumerate jobs.
 - **Rate limit.** It is per job (`webhook:{id}`), so flooding one id does not
   lock out the others.
@@ -8026,10 +8057,10 @@ config and the list of app jobs. Three tables hold the state (`codemason-storage
 | `scheduled_timers` | `id`, `directory` (empty for a one-shot), the `schedule` text, `next_due`, `done`, `last_fired`; key `(id, directory)` |
 | `scheduled_runs` | Job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (the reason), `owner`, `heartbeat_ms`, `suspended` |
 
-The upgrade to version 29 drops the `automation_runs` table that held the earlier
-history, and deletes the sessions of those runs with their sub-agent sessions. The
-upgrade to version 31 does the same for the `cron_events` table of the earlier cron
-scheduler and the sessions of kind `cron`. Its jobs are not carried over.
+The upgrade to version 29 drops the table that held the earlier history of config jobs,
+and deletes the sessions of those runs with their sub-agent sessions. The upgrade to
+version 31 does the same for the earlier jobs of the app and their sessions. These jobs
+are not carried over.
 
 **Timers.** A due time is computed when the timer is created or its text changes, so
 `at 5pm` means one 5pm. An engine writes a timer only when the schedule changes in
@@ -8063,7 +8094,7 @@ has passed runs once.
 
 **Clock changes.** A clock time that does not exist on its day resolves one hour
 later, one that occurs twice to the earlier moment (`codemason_types::parse_schedule`,
-shared with cron).
+shared by both kinds of job).
 
 **Interruption.** The engine that records a run owns it and updates `heartbeat_ms`
 every 10 seconds. A run whose heartbeat is older than 60 seconds is closed as `error`
@@ -8141,7 +8172,7 @@ The override covers the session of the run. The rest follows from these rules:
 | `skipped` | The run did not start because another one was live |
 
 The reply of a successful run is written to `<run id>.md` in `output_dir`, by default
-`log/automation/` in the job's folder. Then the outcome is stored, the dispatch
+`log/scheduled/` in the job's folder. Then the outcome is stored, the dispatch
 targets are told and the history is pruned to `run_history_cap` runs per job, skipped
 ones included. A skipped run prunes it too, since the live run may go on for long.
 
@@ -8159,17 +8190,20 @@ its URL and does not change the outcome. A skipped or interrupted run sends none
 
 | Surface | Command / path |
 | ------- | -------------- |
-| GUI | `/automation [list]`, `/automation runs <id>`, `/automation run <id>`, `/automation help` |
-| CLI | `cdmn automation list\|runs <id>\|run <id>\|help` |
-| HTTP | `POST /auto/{id}` (public), `GET /automation`, `GET /automation/runs/{id}`, `POST /automation/{id}/run` (bearer) |
+| GUI | `/scheduled` and the Scheduled dialog (16A.2, 16A.2a) |
+| CLI | `cdmn scheduled [list]\|run <id>\|log [id]\|help` |
+| HTTP | `POST /scheduled/{id}/webhook` (public), `GET /scheduled`, `GET /scheduled/runs/{id}`, `POST /scheduled/{id}/run` (bearer) |
 | OpenAPI | The three admin routes and the webhook route are in the route table (`crates/codemason-server/src/routes/openapi.rs`) |
 
-`cdmn automation run` waits for the run and prints the reply. It exits with 0 on
-success, 1 when the run failed or could not start, and 2 for wrong usage or an
-unknown id. The lists show the stored next time: `-` until an app or server has
-picked the job up in that folder.
+The commands and the dialog cover both kinds of job, HTTP config jobs only.
 
-See `docs/howtos/slashcommands/automation.md` for the full manual.
+`cdmn scheduled run` waits for the run and prints the reply. It exits with 0 on
+success, 1 when the run failed or could not start, and 2 for wrong usage, an unknown
+id or one that two jobs share. Both `POST` routes answer `200` once the run has
+started. The lists show the stored next time: `-` until an app or server has picked a
+config job up in that folder.
+
+See `docs/howtos/slashcommands/scheduled.md` for the full manual.
 
 ### 19F.6 Jobs created in the app
 
@@ -8177,7 +8211,7 @@ See `docs/howtos/slashcommands/automation.md` for the full manual.
 agent, prompt, `directory`, schedule text, `start_at` (what a clock time such as
 `5pm` meant when the job was created), `session_id`, `enabled`, `stateful`,
 `reset_session`, `next_due`, `last_fired` and `created_at`. The rules for adding,
-pausing and resuming are in `scheduled/app_job.rs`; `/cron`, the dialog and the
+pausing and resuming are in `scheduled/app_job.rs`; `/scheduled`, the dialog and the
 tools share them. A job has no webhook, notification target, token or backend of its
 own.
 
@@ -8185,7 +8219,7 @@ own.
 on in one transaction, or disables a one-shot, so each due time starts once across
 processes. A run of the job that is live in any folder, or suspended (interrupted
 and waiting to be resumed), skips the due time; a one-shot stays due. A manual run is
-refused then. `automation.enabled` does not apply to these jobs,
+refused then. `scheduled.enabled` does not apply to these jobs,
 `scheduler_tick_secs` does. A missed time starts one run at the next start.
 
 **Folder.** A run works in the job's `directory`, whatever folder its engine was
@@ -8220,8 +8254,9 @@ whole run.
 **`cdmn serve`** runs the app jobs of all projects, each in its own folder, with no
 window open.
 
-**Archives.** A session export includes the session's jobs
-(`cron_jobs.json`); `cdmn session import` leaves them out.
+**Archives.** A session export includes the session's jobs (`scheduled_jobs.json`),
+unless `cdmn session export-archive` is given `--no-scheduled`; `cdmn session import`
+leaves them out.
 
 ---
 

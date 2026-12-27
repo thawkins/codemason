@@ -1,5 +1,5 @@
 //! Coverage for the smaller config sections: the LLM security analyzer,
-//! the trigger system, the automation service, OpenAI-surface defaults, and
+//! the trigger system, the scheduled jobs, OpenAI-surface defaults, and
 //! the plugin/connector store accessors.
 
 use codemason_config::openai::OpenAiConfig;
@@ -69,7 +69,7 @@ fn test_mcp_notification_mode_helpers_and_serde() {
 }
 
 #[test]
-fn test_automation_config_helpers() {
+fn test_scheduled_config_helpers() {
     let cfg = ScheduledConfig::default();
     assert!(cfg.is_enabled());
     assert_eq!(cfg.run_history_cap, 500);
@@ -81,18 +81,18 @@ fn test_automation_config_helpers() {
             { "id": "a", "prompt": "p", "trigger": { "kind": "webhook" } }
         ] }"#,
     )
-    .expect("parse automations");
+    .expect("parse jobs");
     // `get` is case-insensitive.
     assert!(cfg.get("A").is_some());
     assert!(cfg.get("missing").is_none());
     assert_eq!(cfg.enabled_definitions().count(), 1);
-    let def = cfg.get("a").expect("automation");
+    let def = cfg.get("a").expect("job");
     assert_eq!(def.display_name(), "a");
     assert_eq!(def.backend_label(), "local");
 }
 
 #[test]
-fn test_automation_definition_name_and_dispatch() {
+fn test_config_job_name_and_dispatch() {
     let def: ConfigJob = serde_json::from_str(
         r#"{ "id": "nightly", "name": "Nightly", "backend": "podman",
              "dispatch": [ { "kind": " Slack " } ],
@@ -161,7 +161,7 @@ fn test_config_top_level_openai_and_security_analyzer_round_trip() {
 }
 
 #[test]
-fn test_config_automation_accessors() {
+fn test_config_scheduled_accessors() {
     let config: Config =
         serde_json::from_str(r#"{ "scheduled": { "enabled": true, "jobs": [] } }"#)
             .expect("parse config");

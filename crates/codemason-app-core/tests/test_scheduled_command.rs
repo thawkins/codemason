@@ -775,7 +775,8 @@ async fn the_old_commands_are_unknown() {
     let unknown = answer(&mut app, "/nosuchcommand list").await;
     assert_eq!(app.status, "Unknown command: /nosuchcommand");
 
-    for old in ["cron", "automation"] {
+    let removed = ["cron", "automation"]; // old-name-ok: proves that the commands are gone
+    for old in removed {
         let text = answer(&mut app, &format!("/{old} list")).await;
         assert_eq!(text, unknown.replace("nosuchcommand", old));
         assert_eq!(app.status, format!("Unknown command: /{old}").as_str());

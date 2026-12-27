@@ -716,10 +716,10 @@ async fn the_old_routes_are_gone() {
     let app = router(state.clone());
 
     for (method, uri, bearer) in [
-        ("GET", "/automation", "Bearer tok"),
-        ("GET", "/automation/runs/on-issue", "Bearer tok"),
-        ("POST", "/automation/on-issue/run", "Bearer tok"),
-        ("POST", "/auto/on-issue", secret.as_str()),
+        ("GET", "/automation", "Bearer tok"), // old-name-ok: proves that the route is gone
+        ("GET", "/automation/runs/on-issue", "Bearer tok"), // old-name-ok: proves that the route is gone
+        ("POST", "/automation/on-issue/run", "Bearer tok"), // old-name-ok: proves that the route is gone
+        ("POST", "/auto/on-issue", secret.as_str()), // old-name-ok: proves that the route is gone
     ] {
         let answered = status(&app, method, uri, Some(bearer)).await;
         assert_eq!(answered, StatusCode::NOT_FOUND, "{method} {uri}");

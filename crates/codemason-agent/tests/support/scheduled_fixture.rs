@@ -62,7 +62,7 @@ pub struct Script {
 impl Script {
     pub fn replying() -> Self {
         Self {
-            reply: "automation done".to_string(),
+            reply: "scheduled work done".to_string(),
             finish: LlmFinishReason::Stop,
             gate: None,
             two_steps: false,

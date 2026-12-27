@@ -159,6 +159,11 @@ print_step "Retired tool-spelling guard..."
 bash "$(dirname "$0")/scripts/check-tool-rename.sh" --self-test || print_failure "Tool-rename guard self-test failed"
 bash "$(dirname "$0")/scripts/check-tool-rename.sh" || print_failure "Tool-rename guard failed"
 
+# Old names of scheduled jobs: no alias exists for them.
+print_step "Old scheduled-job names guard..."
+bash "$(dirname "$0")/scripts/check-old-names.sh" --self-test || print_failure "Old-names guard self-test failed"
+bash "$(dirname "$0")/scripts/check-old-names.sh" || print_failure "Old-names guard failed"
+
 # =============================================================================
 # 3. Clippy
 # =============================================================================

@@ -3,7 +3,7 @@
 //! `test_widgets_and_events_extra.rs` covers the widget rendering arms and a
 //! subset of the `tool_input_summary` / `tool_result_summary` match arms. This
 //! file fills the remaining summary arms (git / gitlab / github / lsp / codeindex
-//! / spec / team / cron / memory) and the message-widget render branches those
+//! / spec / team / scheduled / memory) and the message-widget render branches those
 //! tests leave untouched (multiedit per-file stats, agent_complete summary,
 //! wait_agents task table, error without detail, red-marker continuation lines,
 //! thinking-placeholder edges, and the `Widget` impl).
