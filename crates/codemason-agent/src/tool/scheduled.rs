@@ -70,7 +70,7 @@ impl Tool for ScheduledAddTool {
          Schedule grammar supports three forms: 'at <timestamp>' (one-shot), \
          'from <timestamp> every <duration>' (repeating from a start time), and \
          'every <duration>' (repeating from now). Timestamps accept ISO-8601 \
-         ('2025-01-15T09:00:00Z') or natural-language ('5pm', '5:30pm', '17:00', \
+         ('2027-01-15T09:00:00Z') or natural-language ('5pm', '5:30pm', '17:00', \
          '5am tomorrow'). Durations use <int><unit> where unit is m, h, d, w, or mo. \
          New jobs are enabled by default. Common gotcha: the 'id' must be unique; \
          inserting a duplicate id fails."

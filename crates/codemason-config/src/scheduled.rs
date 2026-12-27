@@ -108,11 +108,6 @@ impl ScheduledConfig {
     pub fn get(&self, id: &str) -> Option<&ConfigJob> {
         self.jobs.iter().find(|a| a.id.eq_ignore_ascii_case(id))
     }
-
-    /// Every enabled job.
-    pub fn enabled_definitions(&self) -> impl Iterator<Item = &ConfigJob> {
-        self.jobs.iter().filter(|a| a.enabled)
-    }
 }
 
 /// A named, schedulable or webhook-triggered agent run (FR-013, FR-014).

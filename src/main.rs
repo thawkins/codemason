@@ -1641,9 +1641,6 @@ fn load_startup_config(cli: &Cli) -> Result<Config> {
         // user-global `codemason.json` is never read in `--config` mode and a write
         // there would never round-trip (the "/yolo does not persist" report).
         codemason_config::Config::set_config_write_target(Some(path.clone()));
-        if let Some(scheduled) = parsed.scheduled.as_mut() {
-            scheduled.file = std::path::absolute(&path).ok();
-        }
         parsed.config_paths.push(path);
         parsed
     } else {

@@ -74,7 +74,7 @@ fn test_scheduled_config_helpers() {
     assert!(cfg.is_enabled());
     assert_eq!(cfg.run_history_cap, 500);
     assert_eq!(cfg.scheduler_tick_secs, 30);
-    assert!(cfg.enabled_definitions().next().is_none());
+    assert!(!cfg.jobs.iter().any(|job| job.enabled));
 
     let cfg: ScheduledConfig = serde_json::from_str(
         r#"{ "jobs": [
@@ -85,7 +85,7 @@ fn test_scheduled_config_helpers() {
     // `get` is case-insensitive.
     assert!(cfg.get("A").is_some());
     assert!(cfg.get("missing").is_none());
-    assert_eq!(cfg.enabled_definitions().count(), 1);
+    assert_eq!(cfg.jobs.iter().filter(|job| job.enabled).count(), 1);
     let def = cfg.get("a").expect("job");
     assert_eq!(def.display_name(), "a");
     assert_eq!(def.backend_label(), "local");

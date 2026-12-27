@@ -34,6 +34,7 @@ use codemason_gui::dialogs::research_review::{
     ADD_DETAIL, CONTINUE_RUN, HIDE, NEW_DETAIL, TRACK_TITLE,
 };
 use codemason_gui::dialogs::research_view::{FIND_LABEL, RESEARCH_VIEW_TITLE};
+use codemason_gui::dialogs::scheduled;
 use codemason_gui::dialogs::shortcuts::SHORTCUTS_TITLE;
 use codemason_gui::dialogs::swarm::{self, SWARM_TITLE};
 use codemason_gui::dialogs::{ActiveDialog, active, app_dialog, session_question};
@@ -1210,6 +1211,14 @@ fn a_bound_dialog_closes_when_the_selection_changes_under_it() {
     assert!(main_has(&rig, SWARM_TITLE));
     select_new(&mut rig);
     assert!(!main_has(&rig, SWARM_TITLE));
+
+    // Its cards offer the agents of the session's project, and run and open there.
+    let ctx = rig.harness.ctx.clone();
+    scheduled::open(&ctx, &rig.app());
+    rig.steps(3);
+    assert!(scheduled::is_open(&ctx));
+    select_new(&mut rig);
+    assert!(!scheduled::is_open(&ctx));
 
     // What to remove is chosen for the session that gets the report. A pass that runs
     // already goes on.
