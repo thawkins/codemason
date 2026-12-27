@@ -202,13 +202,15 @@ impl App {
 **Interfaces - Produces:** `WindowKey::Workflow(WorkflowId)`; `Shell::tear_off_workflow(&mut self, ctx, pointer: Option<Pos2>)`; `workflow_slot::note(ctx, WorkflowId)` for the window being drawn, and `workflow_slot::workflow_slot(ctx, Id) -> Id`, which leaves the id as it is for workflow 0.
 
 - `PaneId::Workflow` no longer leaves the dock: `can_tear_off` is false and `can_ask_for_window` true, as for the transcript. Unlike that tab it can still be moved inside the main window. Drag, menu and palette open the window of what the tab shows.
+- A selected session that is not stored yet is stored first (`ensure_session`), as `tear_off_transcript` does. It would be dropped when another one is selected, and the window could start no run. If that fails, the window opens all the same.
+- What the panels remember about a document or a question by its number (`document_number()`, `Asked::number`) is remembered by `workflow_id()` too: the numbers count per workflow.
 - Every fixed id of the workflow panels, the scroll and text-field states included, goes through `workflow_slot`, so that zoom, selection and typed text stay with the workflow when it moves.
 - `workflow_call` is kept for each window. A window's frame enters its workflow, draws the title strip and `workflow_tab_ui`, routes keys as the panel window did, and exits it.
 - A window's request comes to the front if the person asked, else it calls for attention. This works while the main window is not drawn, as do the title and closing.
 - `Bring All Tabs Back` and `Alt+2` are as in the table of decisions.
 
 - [ ] **Step 1:** List the tests of part 1 that say the Workflow tab leaves the dock, with the reason for each, in the task report. In a test over several panes, only the `Workflow` case moves to a test of its own, with the new expectation. The rest of the assertions stays word for word.
-- [ ] **Step 2:** Tests, expected to FAIL: `two_workflows_are_torn_off_one_after_the_other` (drag, menu and palette), `each_window_keeps_its_zoom_and_selection`, `typing_in_one_changes_only_that_one`, `undo_acts_in_the_window_with_the_keyboard`, `closing_brings_it_back_with_its_zoom`, `the_title_follows_a_rename_and_a_change`, `a_window_comes_to_the_front_for_a_file_that_it_has`, `bring_all_back_leaves_workflows_that_would_be_closed`, `a_window_goes_on_while_the_main_one_is_minimized`, `idle_workflow_windows_draw_nothing`, `selecting_a_session_changes_only_the_main_tab`.
+- [ ] **Step 2:** Tests, expected to FAIL: `two_workflows_are_torn_off_one_after_the_other` (drag, menu and palette), `each_window_keeps_its_zoom_and_selection`, `typing_in_one_changes_only_that_one`, `undo_acts_in_the_window_with_the_keyboard`, `closing_brings_it_back_with_its_zoom`, `the_title_follows_a_rename_and_a_change`, `a_window_comes_to_the_front_for_a_file_that_it_has`, `bring_all_back_leaves_workflows_that_would_be_closed`, `a_window_goes_on_while_the_main_one_is_minimized`, `idle_workflow_windows_draw_nothing`, `selecting_a_session_changes_only_the_main_tab`, `a_workflow_torn_off_in_a_new_session_can_still_run_after_another_is_selected`.
 - [ ] **Step 3:** Implement. **Step 4:** Run the crate's tests. Expected: PASS. Commit `feat: workflows in windows of their own`.
 
 ### Task 7: Questions in the windows
